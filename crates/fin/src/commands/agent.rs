@@ -337,7 +337,7 @@ pub fn run(
         AgentCmd::Spawn(a) => {
             let payload = spawn_payload(a, brief_text(project, &a.brief)?)?;
             let started = backend.project_call("agent.session.start", payload)?;
-            let s = &started["session"];
+            let s = &started["sessionInfo"];
             let mut out = json!({ "session": s["id"] });
             if let Some(b) = s.get("rootBranch").filter(|b| !b.is_null()) {
                 out["branch"] = b.clone();
@@ -366,14 +366,14 @@ pub fn run(
         ),
         AgentCmd::Stop(a) => {
             let ended = backend.server_call("agent.session.end", json!({ "sessionId": a.id }))?;
-            Ok(brief_view(&ended["session"]))
+            Ok(brief_view(&ended["sessionInfo"]))
         }
         AgentCmd::Rollback(a) => {
             let r = backend.server_call(
                 "agent.session.rollback",
                 json!({ "sessionId": a.id, "toRun": a.to_run }),
             )?;
-            let mut out = brief_view(&r["session"]);
+            let mut out = brief_view(&r["sessionInfo"]);
             for k in ["undone", "branches", "conversation"] {
                 out[k] = r[k].clone();
             }
@@ -387,7 +387,7 @@ pub fn run(
         }
         AgentCmd::Resume(a) => {
             let r = backend.server_call("agent.session.resume", resume_payload(a))?;
-            let mut out = brief_view(&r["session"]);
+            let mut out = brief_view(&r["sessionInfo"]);
             if let Some(run) = r.get("run").filter(|x| !x.is_null()) {
                 out["run"] = run["id"].clone();
             }
@@ -395,7 +395,7 @@ pub fn run(
         }
         AgentCmd::Interrupt(a) => {
             let r = backend.server_call("agent.session.interrupt", json!({ "sessionId": a.id }))?;
-            Ok(brief_view(&r["session"]))
+            Ok(brief_view(&r["sessionInfo"]))
         }
     }
 }

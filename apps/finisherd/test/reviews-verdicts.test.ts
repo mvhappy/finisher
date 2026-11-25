@@ -130,7 +130,7 @@ async function scenario(local: NdjsonClient): Promise<{ projectId: string; items
   ok(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
   const items: ReviewItem[] = [];
   for (const name of ["one", "two"]) {
-    const { branch } = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: `b-${name}`, author: "ann", name, from: "main" }));
+    const { branchInfo: branch } = ok<{ branchInfo: BranchView }>(await local.call("branch.create", { projectId, txId: `b-${name}`, author: "ann", name, from: "main" }));
     for (const t of ["1", "2", "3"]) {
       const head = ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId })).branches.find((b) => b.id === branch.id)!.head;
       ok(await commit(local, projectId, { ...tx(`${name}${t}`, head, [edit(`${name}${t}`)]), branch: branch.id }));

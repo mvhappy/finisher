@@ -112,7 +112,7 @@ fn apply_from_stdin_and_file() {
     let head = rev(sd, &dir).as_u64().unwrap();
     let r = ok(apply(sd, &dir, &[], &spec(five(&t), None)));
     assert_eq!(r["rev"], head + 1, "{r}");
-    let resolved = r["resolved"].as_array().unwrap();
+    let resolved = r["steps"].as_array().unwrap();
     assert_eq!(resolved.len(), 5, "{r}");
     for (i, step) in resolved.iter().enumerate() {
         assert_eq!(step["index"], i, "{r}");
@@ -310,7 +310,7 @@ fn apply_dry_run_delta() {
     ));
     assert_eq!(dry["dryRun"], true, "{dry}");
     assert!(dry.get("rev").is_none(), "{dry}");
-    assert_eq!(dry["resolved"].as_array().unwrap().len(), 5, "{dry}");
+    assert_eq!(dry["steps"].as_array().unwrap().len(), 5, "{dry}");
     assert_eq!(rev(sd, &dir), head);
     // `dry_run_predicts_head_moved`.
     person_commits(sd, &dir, "person");

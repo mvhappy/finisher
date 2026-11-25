@@ -64,10 +64,12 @@ pub struct JobView {
     /// A plugin job's rights (only the plugin host sets them).
     #[serde(default)]
     pub rights: Option<JobRights>,
+    /// The project's id.
     #[serde(default)]
-    pub project: Option<String>,
+    pub project_id: Option<String>,
+    /// The library's id.
     #[serde(default)]
-    pub library: Option<String>,
+    pub library_id: Option<String>,
     #[serde(default)]
     pub parent: Option<String>,
     pub priority: Priority,

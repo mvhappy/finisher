@@ -60,11 +60,15 @@ pub(super) fn with_fonts(mut resolved: Value, fonts: &Option<Value>) -> Value {
     resolved
 }
 
-/// A batch's echo is a list of steps: its fonts go on the document.
-pub(super) fn batch_fonts(doc: &mut Value, fonts: Option<Value>) {
-    if let Some(f) = fonts
-        && doc["resolved"].is_array()
-    {
-        doc["fonts"] = f;
+/// Puts the echo on the document: a single command's part as `resolved`; a batch's list of
+/// steps as `steps` (#571: `resolved` is one command's object), its fonts on the document.
+pub(super) fn put_echo(doc: &mut Value, resolved: Value, fonts: Option<Value>) {
+    if resolved.is_array() {
+        doc["steps"] = resolved;
+        if let Some(f) = fonts {
+            doc["fonts"] = f;
+        }
+    } else {
+        doc["resolved"] = resolved;
     }
 }

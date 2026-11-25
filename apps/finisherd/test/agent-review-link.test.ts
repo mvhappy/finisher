@@ -182,7 +182,7 @@ describe("a session's review request", () => {
     const { local, projectId, ready } = await boot();
     const planned = await start(local, projectId, { mode: "plan" });
     expect(code(await request(planned.client, projectId, "main"))).toBe("SCOPE_DENIED");
-    const other = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: id(), author: "ann", name: "feature", from: "main" })).branch.id;
+    const other = ok<{ branchInfo: BranchView }>(await local.call("branch.create", { projectId, txId: id(), author: "ann", name: "feature", from: "main" })).branchInfo.id;
     await edit(local, projectId, other);
     const { client: a, session: s } = await start(local, projectId, { mode: "draft" });
     // A person's branch is outside the session's reach (Task 11 review, S1).
@@ -519,7 +519,7 @@ describe("the runtime's archive of a branch (5E residual)", () => {
   test("supersedes the branch's mergeConflict items, as branch.set does", async () => {
     const { local, projectId } = await boot();
     const clip = minted(await commit(local, projectId, tx(id(), 1, [insert(0, 5, asset)])), "$c");
-    const feature = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: id(), author: "ann", name: "feature", from: "main" })).branch.id;
+    const feature = ok<{ branchInfo: BranchView }>(await local.call("branch.create", { projectId, txId: id(), author: "ann", name: "feature", from: "main" })).branchInfo.id;
     const del = { op: "clip.delete", clip };
     ok(await commit(local, projectId, { ...tx(id(), (await branch(local, projectId, feature)).head, [del]), branch: feature }));
     ok(await commit(local, projectId, tx(id(), (await branch(local, projectId, "main")).head, [del])));

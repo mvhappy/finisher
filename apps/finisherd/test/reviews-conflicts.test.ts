@@ -140,9 +140,9 @@ describe("merge conflicts", () => {
     clients.push(console);
     const agent = await credentialClient(running!, console, "agent");
     clients.push(agent.client);
-    const made = ok<{ branch: BranchView }>(await agent.client.call("branch.create", { projectId, txId: "b-work", author: agent.author, name: "work", from: "main" }));
-    const work = made.branch.id;
-    ok(await commit(agent.client, projectId, { ...tx("w1", made.branch.head, [edit("w1")]), branch: work, author: agent.author }));
+    const made = ok<{ branchInfo: BranchView }>(await agent.client.call("branch.create", { projectId, txId: "b-work", author: agent.author, name: "work", from: "main" }));
+    const work = made.branchInfo.id;
+    ok(await commit(agent.client, projectId, { ...tx("w1", made.branchInfo.head, [edit("w1")]), branch: work, author: agent.author }));
     // A conflict item for the pair (work -> other) that the review merge's archive must end.
     const other = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
     ok(await commitOn(projectId, other, "o1", [del()]));

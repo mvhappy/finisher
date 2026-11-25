@@ -623,7 +623,7 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
 
   test("targetNotAllowed: a review into another protected branch; the policy's into admits it", async () => {
     const b = await boot();
-    const release = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "release", from: "main" })).branch.id;
+    const release = ok<{ branchInfo: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "release", from: "main" })).branchInfo.id;
     policy(b.projectId);
     const author = await start(b.local, b.projectId, { mode: "auto" });
     const root = author.session.rootBranch!;

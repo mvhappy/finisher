@@ -84,7 +84,7 @@ fn context_for_session() {
     assert_eq!(c["role"], "editor");
     assert_eq!(c["harness"], "builtin");
     assert!(c["model"].is_string(), "{c}");
-    assert_eq!(kinds_of(&c["budget"]), kinds(), "{c}");
+    assert_eq!(kinds_of(&c["budgets"]), kinds(), "{c}");
     assert_eq!(c["approvalsTotal"], 1, "{c}");
     assert_eq!(c["approvals"][0]["id"], card, "{c}");
     assert_eq!(c["approvals"][0]["command"], "checkpoint", "{c}");
@@ -112,13 +112,13 @@ fn context_for_person() {
     assert_eq!(c["tries"], json!([]));
     // A `fin try` moves the person's default: the context follows `fin-config.json`.
     let t = ok(host.fin(&dir, &["try", "idea"]));
-    let tried = t["branch"]["display"].as_str().unwrap().to_string();
+    let tried = t["branchInfo"]["display"].as_str().unwrap().to_string();
     let c = ok(host.fin(&dir, &["context"]));
     assert_eq!(c["branch"], tried.as_str(), "{c}");
     assert_eq!(c["tries"], json!([tried]), "{c}");
     assert_eq!(c["triesTotal"], 1, "{c}");
     assert!(
-        c.get("session").is_none() && c.get("budget").is_none(),
+        c.get("session").is_none() && c.get("budgets").is_none(),
         "{c}"
     );
 }
@@ -215,7 +215,7 @@ fn context_under_800_tokens() {
     // The fixture needs a cut: a list shorter than its total.
     assert!(shown.len() < 200, "the fixture needs a cut: {c}");
     eprintln!("context: {tokens} tokens, {} tries shown", shown.len());
-    assert_eq!(kinds_of(&c["budget"]), kinds(), "{c}");
+    assert_eq!(kinds_of(&c["budgets"]), kinds(), "{c}");
 }
 
 #[test]
@@ -233,9 +233,9 @@ fn budget_prints_every_kind() {
         run.stdout
     );
     let b = ok(run);
-    assert_eq!(kinds_of(&b["budget"]), kinds(), "{b}");
+    assert_eq!(kinds_of(&b["budgets"]), kinds(), "{b}");
     for k in KINDS {
-        let line = line(&b["budget"], k);
+        let line = line(&b["budgets"], k);
         assert_eq!(
             keys(line),
             ["kind", "left", "limit", "reserved", "used"],
@@ -249,9 +249,9 @@ fn budget_prints_every_kind() {
         );
     }
     // The defaults (`agent/budget.ts` `DEFAULT_BUDGET`): the run's caps beside the ledger's.
-    assert_eq!(line(&b["budget"], "tokens")["limit"], 2_000_000);
-    assert_eq!(line(&b["budget"], "modelCalls")["limit"], 60);
-    assert_eq!(line(&b["budget"], "toolCalls")["limit"], 200);
+    assert_eq!(line(&b["budgets"], "tokens")["limit"], 2_000_000);
+    assert_eq!(line(&b["budgets"], "modelCalls")["limit"], 60);
+    assert_eq!(line(&b["budgets"], "toolCalls")["limit"], 200);
 }
 
 #[test]
@@ -263,13 +263,13 @@ fn budget_only_answer_is_budget() {
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
     let b = ok(host.agent(&s, &ws, &["budget"]));
-    assert_eq!(keys(&b), ["budget"], "{b}");
+    assert_eq!(keys(&b), ["budgets"], "{b}");
     // `fin context` carries the same lines (one server view).
     let c = ok(host.agent(&s, &ws, &["context"]));
     for k in ["tokens", "moneyMicros", "modelCalls", "toolCalls"] {
         assert_eq!(
-            line(&c["budget"], k)["limit"],
-            line(&b["budget"], k)["limit"],
+            line(&c["budgets"], k)["limit"],
+            line(&b["budgets"], k)["limit"],
             "{k}"
         );
     }

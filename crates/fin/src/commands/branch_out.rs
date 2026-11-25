@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::log::out::MergeSummary;
 
-/// `fin branch new` and `fin try`: the `branch` record on the parent, and the new branch.
+/// `fin branch new` and `fin try`: the `branch` record on the parent, and the new branch
+/// (`branchInfo`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchNewOutput {
@@ -16,7 +17,7 @@ pub struct BranchNewOutput {
     pub tx_id: String,
     #[serde(default)]
     pub dry_run: Option<bool>,
-    pub branch: BranchView,
+    pub branch_info: BranchView,
 }
 
 /// `fin branch ls`.
@@ -26,7 +27,7 @@ pub struct BranchLsOutput {
     pub branches: Vec<BranchView>,
 }
 
-/// `fin branch default`: the default branch (`null`: `main`); `branch` when one was set
+/// `fin branch default`: the default branch (`null`: `main`); `branchInfo` when one was set
 /// outside an agent session.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -35,7 +36,7 @@ pub struct BranchDefaultOutput {
     #[schemars(required)]
     pub default: Option<String>,
     #[serde(default)]
-    pub branch: Option<BranchView>,
+    pub branch_info: Option<BranchView>,
     #[serde(default)]
     pub dry_run: Option<bool>,
 }
@@ -67,7 +68,7 @@ pub struct TryArchived {
     pub tx_id: String,
     #[serde(default)]
     pub dry_run: Option<bool>,
-    pub branch: BranchView,
+    pub branch_info: BranchView,
     pub switched_to: String,
     #[serde(default)]
     pub default_kept: Option<bool>,

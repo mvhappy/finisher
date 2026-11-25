@@ -88,9 +88,9 @@ async function branch(projectId: string, name: string, author: string, txIds: Re
   const kind = /^(agent|mcp):/.exec(author)?.[1] as "agent" | "mcp" | undefined;
   const by = kind === undefined ? { client: local, author } : await credentialClient(running!, await connect("console"), kind);
   if (by.client !== local) clients.push(by.client);
-  const made = ok<{ branch: BranchView }>(await by.client.call("branch.create", { projectId, txId: `b-${name}`, author: by.author, name, from: "main" }));
-  for (const t of txIds) await commitOn(projectId, made.branch.id, t, [edit(t)]);
-  return made.branch.id;
+  const made = ok<{ branchInfo: BranchView }>(await by.client.call("branch.create", { projectId, txId: `b-${name}`, author: by.author, name, from: "main" }));
+  for (const t of txIds) await commitOn(projectId, made.branchInfo.id, t, [edit(t)]);
+  return made.branchInfo.id;
 }
 
 async function commitOn(projectId: string, branchId: string, txId: string, ops: unknown[], author = "test"): Promise<CommittedTx> {

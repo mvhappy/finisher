@@ -282,16 +282,16 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         By::Person,
         &["--branch", "r1", "review", "request", "--title", "R1"],
     ),
-    ("review.show", By::Person, &["review", "show", "@/item/id"]),
+    ("review.show", By::Person, &["review", "show", "@/review/id"]),
     (
         "review.refresh",
         By::Person,
-        &["review", "refresh", "@/item/id"],
+        &["review", "refresh", "@/review/id"],
     ),
     (
         "review.comment",
         By::Person,
-        &["review", "comment", "@/item/id", "looks good"],
+        &["review", "comment", "@/review/id", "looks good"],
     ),
     (
         "review.decide",
@@ -301,7 +301,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     (
         "review.merge",
         By::Person,
-        &["review", "merge", "@/item/id"],
+        &["review", "merge", "@/review/id"],
     ),
     ("review.ls", By::Person, &["review", "ls"]),
     ("branch.new", By::Person, &["branch", "new", "r2"]),
@@ -318,7 +318,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     (
         "review.close",
         By::Person,
-        &["review", "close", "@/item/id", "--dismissed"],
+        &["review", "close", "@/review/id", "--dismissed"],
     ),
     // edits (`asset` … `style`): a write answers its delta, the command's part in `resolved`
     ("asset.add", By::Person, &["asset", "add", "logo.png"]),

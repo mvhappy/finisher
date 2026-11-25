@@ -183,11 +183,11 @@ describe("per-author items of a shared root", () => {
     expect(item.author).toBe(sessionAuthor(solo.session));
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [s1]: "willMerge", [p1]: "willMerge" });
     // A try of its own: not its root, so the whole try.
-    const made = ok<{ branch: BranchView }>(await solo.client.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", name: "try-1", from: root }));
-    await edit(solo.client, b.projectId, made.branch.id, 4);
-    const onTry = await request(solo.client, b.projectId, made.branch.id);
+    const made = ok<{ branchInfo: BranchView }>(await solo.client.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", name: "try-1", from: root }));
+    await edit(solo.client, b.projectId, made.branchInfo.id, 4);
+    const onTry = await request(solo.client, b.projectId, made.branchInfo.id);
     expect(onTry.review.author).toBeUndefined();
-    expect(onTry.review.source).toBe(made.branch.id);
+    expect(onTry.review.source).toBe(made.branchInfo.id);
   });
 });
 
@@ -232,7 +232,7 @@ describe("a co-writer's records hidden from the plan (#307 review)", () => {
     const { parent, co, root } = await writers(b);
     await edit(co.client, b.projectId, root);
     // A person's fork of the root after the co-writer's record: that record is common history.
-    const fork = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "fork", from: root })).branch;
+    const fork = ok<{ branchInfo: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "fork", from: root })).branchInfo;
     ok(await b.local.call("agent.session.end", { sessionId: co.session.id }));
     await server.core.reviewLink.settled();
     const a1 = await edit(parent.client, b.projectId, root, 2);
@@ -359,7 +359,7 @@ describe("archive at the last writer's end (#352)", () => {
     const c1 = id();
     ok(await commit(co.client, b.projectId, { ...tx(c1, (await branchOf(b.local, b.projectId, root)).head, [DEL_C1]), branch: root }));
     // Another branch deletes the same clip: merging the root into it conflicts.
-    const other = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "other", from: "main" })).branch;
+    const other = ok<{ branchInfo: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "other", from: "main" })).branchInfo;
     ok(await commit(b.local, b.projectId, { ...tx(id(), other.head, [DEL_C1]), branch: other.id }));
     expect(code(await b.local.call("history.merge", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: other.id }))).toBe("CONFLICT");
     expect(await conflicts(b, root)).toMatchObject([{ state: "open", target: other.id }]);

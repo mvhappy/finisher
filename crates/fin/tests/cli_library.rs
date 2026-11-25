@@ -108,7 +108,7 @@ fn ls_status_files_show_search_output_and_json() {
     // An absolute folder under the root is turned into a relative one.
     let abs = server.root.join("raw/clips");
     let by_abs = ok(run(&["library", "files", "Raw", abs.to_str().unwrap()]));
-    assert_eq!(by_abs["dir"]["display"], "clips");
+    assert_eq!(by_abs["folder"]["display"], "clips");
 
     let file = ok(run(&["library", "show", "Raw", "clips/b.mov"]));
     assert_eq!(file["file"]["display"], "clips/b.mov", "{file}");
@@ -207,7 +207,7 @@ fn show_by_id_resolves_ambiguity() {
         );
         return;
     }
-    let job = ok(fin(sd, cwd, &["library", "scan", "Raw", "--full"]))["job"]["id"]
+    let job = ok(fin(sd, cwd, &["library", "scan", "Raw", "--full"]))["job"]
         .as_str()
         .unwrap()
         .to_string();
@@ -241,8 +241,8 @@ fn scan_prints_job_and_returns() {
         vec!["library", "scan", "Raw", "--dir", "clips"],
     ] {
         let scan = ok(run(&args));
-        assert_eq!(scan["job"]["kind"], "library.scan", "{args:?}: {scan}");
-        assert!(scan["job"]["id"].is_string());
+        assert!(scan["job"].is_string(), "{args:?}: {scan}");
+        assert!(scan["state"].is_string(), "{args:?}: {scan}");
     }
     assert_error(
         &run(&["library", "scan", "Raw", "--dir", "nope"]),
@@ -264,7 +264,7 @@ fn scan_prints_job_and_returns() {
     ]));
     assert_eq!(
         set["library"]["scan"],
-        json!({ "poll": 300, "fullScan": "weekly" }),
+        json!({ "poll": { "kind": "interval", "seconds": 300 }, "fullScan": "weekly" }),
         "{set}"
     );
     assert_ne!(set["library"]["state"], "paused");
@@ -277,7 +277,7 @@ fn fin_wait_on_scan_job() {
     };
     let (sd, cwd) = (&server.sd, &server.root);
     write(&server.root.join("raw"), "later.mov");
-    let job = ok(fin(sd, cwd, &["library", "scan", "Raw", "--full"]))["job"]["id"]
+    let job = ok(fin(sd, cwd, &["library", "scan", "Raw", "--full"]))["job"]
         .as_str()
         .unwrap()
         .to_string();

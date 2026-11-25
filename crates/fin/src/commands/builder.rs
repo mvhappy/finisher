@@ -94,7 +94,7 @@ pub fn rename_json(value: &mut Value, names: &BTreeMap<String, String>) {
 mod expect;
 #[path = "builder_fonts.rs"]
 mod fonts_echo;
-use fonts_echo::{batch_fonts, with_fonts};
+use fonts_echo::{put_echo, with_fonts};
 
 pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreError {
     if let Some(map) = e.details.as_object_mut() {
@@ -587,9 +587,8 @@ impl<'a> Builder<'a> {
             "txId": committed.tx.tx_id,
             "bindings": committed.bindings,
             "diff": committed.diff,
-            "resolved": resolved,
         });
-        batch_fonts(&mut doc, fonts);
+        put_echo(&mut doc, resolved, fonts);
         Ok(doc)
     }
 }

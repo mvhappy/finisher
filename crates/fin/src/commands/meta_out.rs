@@ -100,26 +100,13 @@ pub struct Principal {
     pub kind: String,
     pub id: String,
     pub scopes: Vec<String>,
-    pub projects: AllOrList,
-    pub branches: AllOrList,
+    /// Project ids; `["*"]` is every one.
+    pub projects: Vec<String>,
+    /// Branch ids; `["*"]` is every one.
+    pub branches: Vec<String>,
     pub human: bool,
     /// The person this principal is (arch D53): `owner` on `local`, `console` and a device;
     /// absent on every other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
-}
-
-/// `"*"` (every one) or a list of ids.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum AllOrList {
-    All(Every),
-    List(Vec<String>),
-}
-
-/// `"*"`: every one, and no other string.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub enum Every {
-    #[serde(rename = "*")]
-    All,
 }

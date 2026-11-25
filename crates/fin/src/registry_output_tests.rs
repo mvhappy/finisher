@@ -381,13 +381,17 @@ fn strict_store_parts_are_their_types() {
     }
 }
 
-/// A principal's `projects` and `branches` are `"*"` or a list (`PrincipalSchema`), no other
-/// string (#325 review O1).
+/// A principal's `projects` and `branches` are lists of ids, `["*"]` every one
+/// (`PrincipalSchema`, #571): a bare `"*"` no longer reads.
 #[test]
-fn all_or_list_takes_only_the_star() {
-    use crate::commands::schema::out::AllOrList;
-    assert!(serde_json::from_value::<AllOrList>(json!("*")).is_ok());
-    assert!(serde_json::from_value::<AllOrList>(json!(["p1"])).is_ok());
-    assert!(serde_json::from_value::<AllOrList>(json!("p1")).is_err());
-    assert!(serde_json::from_value::<AllOrList>(json!("")).is_err());
+fn principal_reach_is_a_list() {
+    use crate::commands::schema::out::Principal;
+    let p = |projects: Value| {
+        serde_json::from_value::<Principal>(json!({
+            "kind": "agent", "id": "a", "scopes": [], "projects": projects, "branches": ["*"], "human": false
+        }))
+    };
+    assert!(p(json!(["*"])).is_ok());
+    assert!(p(json!(["p1"])).is_ok());
+    assert!(p(json!("*")).is_err());
 }

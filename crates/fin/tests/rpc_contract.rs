@@ -379,7 +379,10 @@ fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str,
         tx("fx-m0", 4, json!([clip(0)])),
     );
     let created = Conn::open(server, subst).replay("branch-create");
-    assert_eq!(created["exit"]["value"]["branch"]["id"], br1, "{created}");
+    assert_eq!(
+        created["exit"]["value"]["branchInfo"]["id"], br1,
+        "{created}"
+    );
     let listed = Conn::open(server, subst).replay("branch-list");
     assert_eq!(
         listed["exit"]["value"]["branches"]

@@ -9,7 +9,7 @@ use crate::client::{Client, TIMEOUT};
 use crate::{auth, endpoint};
 
 fn anonymous() -> Value {
-    json!({ "kind": "anonymous", "id": "", "scopes": ["public"], "projects": "*", "branches": "*", "human": false })
+    json!({ "kind": "anonymous", "id": "", "scopes": ["public"], "projects": ["*"], "branches": ["*"], "human": false })
 }
 
 pub fn run() -> Result<Value, CoreError> {
@@ -38,7 +38,7 @@ mod tests {
     #[test]
     fn whoami_answer_reads_a_subject_and_its_absence() {
         let with: WhoamiOutput = serde_json::from_value(json!({
-            "principal": { "kind": "local", "id": "local", "scopes": [], "projects": "*", "branches": "*", "human": false, "subject": "owner" }
+            "principal": { "kind": "local", "id": "local", "scopes": [], "projects": ["*"], "branches": ["*"], "human": false, "subject": "owner" }
         }))
         .expect("an answer with a subject reads");
         assert_eq!(with.principal.subject.as_deref(), Some("owner"));

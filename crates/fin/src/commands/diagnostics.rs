@@ -223,13 +223,25 @@ fn export(backend: &dyn Backend, g: &Globals, a: &ExportArgs) -> Result<Value, C
             .map(Vec::as_slice)
             .unwrap_or_default()
         {
-            output::stream_line(line);
+            output::stream_line(&renamed_ctx(line));
         }
         match page["next"].as_str() {
             Some(next) => cursor = Some(next.to_string()),
             None => return Ok(Value::Null),
         }
     }
+}
+
+/// A stored entry as `fin` prints it: its `ctx.project` (the journal keeps the stored name) is
+/// `ctx.projectId`, as a project id is everywhere else (#571: `project` is a project's view).
+fn renamed_ctx(line: &Value) -> Value {
+    let mut out = line.clone();
+    if let Some(ctx) = out.get_mut("ctx").and_then(Value::as_object_mut)
+        && let Some(p) = ctx.remove("project")
+    {
+        ctx.insert("projectId".into(), p);
+    }
+    out
 }
 
 // ---- purge, project, consent --------------------------------------------------------------

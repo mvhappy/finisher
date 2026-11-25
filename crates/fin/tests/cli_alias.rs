@@ -112,7 +112,7 @@ fn a_retired_alias_is_refused_with_the_new_words() {
 #[test]
 fn batch_and_apply_lines_name_the_current_command() {
     let r = ok(batch(&[line("lane.add"), line("track.add")]));
-    let lines = r["resolved"].as_array().unwrap();
+    let lines = r["steps"].as_array().unwrap();
     assert_eq!(lines[0]["cmd"], "track.add", "{r}");
     assert_eq!(lines[0]["deprecated"], notice(), "{r}");
     assert_eq!(lines[1]["cmd"], "track.add", "{r}");
@@ -120,7 +120,7 @@ fn batch_and_apply_lines_name_the_current_command() {
     assert!(r.get("deprecated").is_none(), "{r}");
 
     let r = ok(apply(&[line("track.add"), line("lane.add")]));
-    let edits = r["resolved"].as_array().unwrap();
+    let edits = r["steps"].as_array().unwrap();
     assert_eq!(edits[1]["cmd"], "track.add", "{r}");
     assert_eq!(edits[1]["deprecated"], notice(), "{r}");
     assert!(edits[0].get("deprecated").is_none(), "{r}");
@@ -259,13 +259,13 @@ fn alias_lines_commit_against_a_server() {
         Some(&format!("{}\n", line("lane.add"))),
     ));
     assert_eq!(r["rev"], head + 1, "{r}");
-    assert_eq!(r["resolved"][0]["cmd"], "track.add", "{r}");
-    assert_eq!(r["resolved"][0]["deprecated"], notice(), "{r}");
+    assert_eq!(r["steps"][0]["cmd"], "track.add", "{r}");
+    assert_eq!(r["steps"][0]["deprecated"], notice(), "{r}");
     let spec = json!({ "version": 1, "edits": [line("lane.add")] });
     std::fs::write(dir.join("spec.json"), spec.to_string()).unwrap();
     let r = ok(run(&dir, &["apply", "spec.json"], None));
     assert_eq!(r["rev"], head + 2, "{r}");
-    assert_eq!(r["resolved"][0]["deprecated"], notice(), "{r}");
+    assert_eq!(r["steps"][0]["deprecated"], notice(), "{r}");
     let r = ok(run(&dir, &["lane", "add", "--kind", "audio"], None));
     assert_eq!(r["deprecated"], notice(), "{r}");
     assert_eq!(r["rev"], head + 3, "{r}");

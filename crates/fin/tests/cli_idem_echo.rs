@@ -196,9 +196,15 @@ fn keyed_batch_retry_echoes_the_commit() {
     );
     let lines = lines.as_str();
     let first = t.batch("batch-key", lines);
-    assert_eq!(first["resolved"][0]["resolved"]["edgePosition"], "5", "{first}");
-    assert_eq!(first["resolved"][1]["resolved"]["at"], "9", "{first}");
-    assert_eq!(first["resolved"][2]["resolved"]["edgePosition"], "10", "{first}");
+    assert_eq!(
+        first["steps"][0]["resolved"]["edgePosition"], "5",
+        "{first}"
+    );
+    assert_eq!(first["steps"][1]["resolved"]["at"], "9", "{first}");
+    assert_eq!(
+        first["steps"][2]["resolved"]["edgePosition"], "10",
+        "{first}"
+    );
     let again = t.batch("batch-key", lines);
     assert_eq!(again["rev"], first["rev"]);
     assert_eq!(again["diff"], first["diff"]);

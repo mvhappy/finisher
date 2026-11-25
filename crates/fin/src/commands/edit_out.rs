@@ -2,7 +2,7 @@
 //! same delta, [`WriteOutput`], tagged by `kind` (`committed` or `planned`, #571): the commit's
 //! `rev` (or `dryRun` for a plan), its `txId`,
 //! `bindings` and `diff`, and `resolved`, the command's own part (`item::out`,
-//! `caption::out`). `batch` and `apply` answer [`StepsOutput`]: `resolved` lists each step's
+//! `caption::out`). `batch` and `apply` answer [`StepsOutput`]: `steps` lists each step's
 //! part under its command name ([`BatchLine`], [`ApplyEdit`]), and a caption's font pins go on
 //! the document. A step's part is `null` when a retry could neither plan it nor find the op it
 //! made (`echo.rs`). `asset reprobe`, which the server commits, answers [`ReprobeOutput`];
@@ -81,7 +81,8 @@ pub struct CommittedSteps<L> {
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
-    pub resolved: Vec<L>,
+    /// Each step's part, in order.
+    pub steps: Vec<L>,
     #[serde(default)]
     pub fonts: Option<s::FontsEcho>,
 }
@@ -94,7 +95,8 @@ pub struct PlannedSteps<L> {
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
-    pub resolved: Vec<L>,
+    /// Each step's part, in order.
+    pub steps: Vec<L>,
     #[serde(default)]
     pub fonts: Option<s::FontsEcho>,
 }

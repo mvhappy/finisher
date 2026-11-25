@@ -157,12 +157,13 @@ pub struct ConsentStamp {
     pub basis: Basis,
 }
 
-/// What an entry is about (`fin_core`'s `Ctx`).
+/// What an entry is about (`fin_core`'s `Ctx`); `fin` prints the stored `project` as
+/// `projectId` (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EntryCtx {
     #[serde(default)]
-    pub project: Option<ProjectId>,
+    pub project_id: Option<ProjectId>,
     #[serde(default)]
     pub branch: Option<BranchId>,
     #[serde(default)]

@@ -936,7 +936,7 @@ fn batch_modes_are_closed() {
     // The lowercase spellings the flags take are what a batch line takes.
     let r = batch(ok_line);
     assert_eq!(r.code, 0, "{}", r.stdout);
-    assert_eq!(r.json["resolved"][0]["resolved"]["mode"], "lift");
+    assert_eq!(r.json["steps"][0]["resolved"]["mode"], "lift");
 }
 
 /// Review #49: every edit command's `mode` schema lists its values.

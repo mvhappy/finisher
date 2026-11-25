@@ -68,7 +68,7 @@ pub struct ContextOutput {
     #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
-    pub budget: Option<Vec<BudgetLine>>,
+    pub budgets: Option<Vec<BudgetLine>>,
     /// The session's own open cards.
     #[serde(default)]
     pub approvals: Option<Vec<Card>>,
@@ -96,7 +96,7 @@ pub struct ContextOutput {
 #[serde(deny_unknown_fields)]
 pub struct BudgetOutput {
     #[serde(default)]
-    pub budget: Option<Vec<BudgetLine>>,
+    pub budgets: Option<Vec<BudgetLine>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

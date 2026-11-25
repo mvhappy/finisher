@@ -894,7 +894,7 @@ fn offline_rebuild_exports_unexported_commits_first() {
     let rebuilt = ok(fin(&server.sd, &dir, &["project", "rebuild"]));
     assert_eq!(rebuilt["offline"], true, "{rebuilt}");
     assert_eq!(rebuilt["report"]["salvaged"], 0, "{rebuilt}");
-    assert_eq!(rebuilt["report"]["records"], 1, "{rebuilt}");
+    assert_eq!(rebuilt["report"]["recordsTotal"], 1, "{rebuilt}");
 
     server.restart();
     assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 1);

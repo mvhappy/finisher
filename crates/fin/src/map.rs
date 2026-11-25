@@ -38,7 +38,7 @@ pub fn map() -> Value {
         ],
         "time": "12.4s | 00:12.4 | 01:00:12.4 | f300 (frames) | 62/5; deltas are signed: +0.5s, -1s",
         "modes": "ripple (default for clips) | overwrite (default for other kinds; lift for deletes) | roll (trims); echoed as resolved.mode",
-        "writeHelp": "{rev, txId, bindings, diff, resolved}; --dry-run: {dryRun:true, txId, bindings, diff, resolved}",
+        "writeHelp": "{rev, txId, bindings, diff, resolved}; --dry-run: {dryRun:true, txId, bindings, diff, resolved}; batch, apply: steps (each {cmd, resolved}) in place of resolved",
         "errorHelp": "{error:{code, message, details, fix}}",
         "exit": "0 ok, 2 USAGE, 3 validation, 4 CONFLICT, 5 SERVER_UNAVAILABLE, 6 internal, 7 denied (needs a person; do not retry), 8 APPROVAL_PENDING (a person was asked: wait, then repeat)",
         "pluginsHelp": "fin @<pub>/<name> <command> --<arg> <v>; fin help @<pub>/<name> lists its commands",

@@ -95,7 +95,7 @@ fn create_try(
 /// `--dry-run` answered from the log is not one either), and not a retry whose branch was
 /// kept or dropped since.
 fn adopt(g: &Globals, r: &Value) -> bool {
-    !g.dry_run && r["dryRun"] != json!(true) && r["branch"]["state"] == json!("active")
+    !g.dry_run && r["dryRun"] != json!(true) && r["branchInfo"]["state"] == json!("active")
 }
 
 /// What a `keep`/`drop` retried with `--idem-key` acted on, read from its committed record.
@@ -186,14 +186,14 @@ fn start(backend: &dyn Backend, g: &Globals, name: Option<&str>) -> Result<Value
     };
     let r = create_try(backend, g, name, &from)?;
     let dry = r["dryRun"] == json!(true);
-    let view = r["branch"].clone();
+    let view = r["branchInfo"].clone();
     if adopt(g, &r) {
         let id = branch_id(&view)?;
         let parent = view["parent"].as_str().unwrap_or("main");
         config::start_try(&sd, &project_id, id, parent)?;
     }
     let mut doc = record_doc(&r["record"], dry);
-    doc["branch"] = view;
+    doc["branchInfo"] = view;
     Ok(doc)
 }
 
@@ -260,7 +260,7 @@ fn finish(backend: &dyn Backend, g: &Globals, keep: bool) -> Result<Value, CoreE
         let mut doc = record_doc(&r, dry);
         let mut archived = view.clone();
         archived["state"] = json!("archived");
-        doc["branch"] = archived;
+        doc["branchInfo"] = archived;
         doc
     };
     if g.dry_run {
@@ -298,12 +298,12 @@ fn session_start(
     };
     let r = create_try(backend, g, name, &from)?;
     let dry = r["dryRun"] == json!(true);
-    let view = r["branch"].clone();
+    let view = r["branchInfo"].clone();
     if adopt(g, &r) {
         agent_session::record_try(backend, branch_id(&view)?)?;
     }
     let mut doc = record_doc(&r["record"], dry);
-    doc["branch"] = view;
+    doc["branchInfo"] = view;
     Ok(doc)
 }
 
@@ -359,7 +359,7 @@ fn session_finish(backend: &dyn Backend, g: &Globals, keep: bool) -> Result<Valu
         let mut doc = record_doc(&r, dry);
         let mut archived = view.clone();
         archived["state"] = json!("archived");
-        doc["branch"] = archived;
+        doc["branchInfo"] = archived;
         doc
     };
     if !g.dry_run && entry.is_some() {

@@ -190,9 +190,9 @@ fn branch_new_ls_rename_archive() {
     let (server, dir, tag) = setup!("branch_new_ls_rename_archive");
     let t = T(&server, &dir, &tag);
     let made = t.run(&["branch", "new", "b1"]);
-    assert_eq!(made["branch"]["id"], t.id("br1"), "{made}");
-    assert_eq!(made["branch"]["name"], "b1");
-    assert_eq!(made["branch"]["parent"], "main");
+    assert_eq!(made["branchInfo"]["id"], t.id("br1"), "{made}");
+    assert_eq!(made["branchInfo"]["name"], "b1");
+    assert_eq!(made["branchInfo"]["parent"], "main");
     assert!(made["rev"].is_u64() && made["txId"].is_string(), "{made}");
     assert_eq!(t.names(false), ["main", "b1"]);
 
@@ -507,7 +507,7 @@ fn try_without_name_then_keep() {
     let (server, dir, tag) = setup!("try_without_name_then_keep");
     let t = T(&server, &dir, &tag);
     let started = t.run(&["try"]);
-    assert_eq!(started["branch"]["name"], t.id("try-1"), "{started}");
+    assert_eq!(started["branchInfo"]["name"], t.id("try-1"), "{started}");
     let cfg = t.config();
     assert_eq!(t.tries(), json!({ t.id("br1"): "main" }), "{cfg}");
     assert!(
@@ -545,7 +545,7 @@ fn try_drop_archives() {
     t.run(&["try", "scratch"]);
     t.insert(&[], "t1");
     let dropped = t.run(&["try", "drop"]);
-    assert_eq!(dropped["branch"]["state"], "archived", "{dropped}");
+    assert_eq!(dropped["branchInfo"]["state"], "archived", "{dropped}");
     assert_eq!(t.names(false), ["main"]);
     assert_eq!(t.tries(), json!({}));
     assert_eq!(t.clips(&[]), Vec::<String>::new());

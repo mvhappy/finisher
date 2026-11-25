@@ -410,8 +410,8 @@ fn batch_is_one_transaction_with_numbered_placeholders() {
         run.json["bindings"],
         json!({ "$clip1": "c3", "$clip3": "c4" })
     );
-    assert_eq!(run.json["resolved"][1]["resolved"]["at"], "12");
-    assert_eq!(run.json["resolved"][2]["line"], 4);
+    assert_eq!(run.json["steps"][1]["resolved"]["at"], "12");
+    assert_eq!(run.json["steps"][2]["line"], 4);
     let bad = env.run_with_stdin(&["batch"], r#"{"cmd":"clip.delete","args":{"clip":"c9"}}"#);
     assert_error(&bad, 3, "NOT_FOUND");
     assert_eq!(bad.json["error"]["details"]["line"], 1);

@@ -96,13 +96,13 @@ const branches = async (projectId: string) => (await call<{ branches: BranchView
 /** A branch of `main` by `author` with one commit per id in `txIds`. */
 async function branch(projectId: string, name: string, by: string, txIds: ReadonlyArray<string>): Promise<string> {
   const { client, author } = await writer(by);
-  const made = ok<{ branch: BranchView }>(await client.call("branch.create", { projectId, txId: `b-${name}`, author, name, from: "main" }));
-  let base = made.branch.head;
+  const made = ok<{ branchInfo: BranchView }>(await client.call("branch.create", { projectId, txId: `b-${name}`, author, name, from: "main" }));
+  let base = made.branchInfo.head;
   for (const t of txIds) {
-    ok(await commit(client, projectId, { ...tx(t, base, [edit(t)]), branch: made.branch.id, author }));
+    ok(await commit(client, projectId, { ...tx(t, base, [edit(t)]), branch: made.branchInfo.id, author }));
     base++;
   }
-  return made.branch.id;
+  return made.branchInfo.id;
 }
 
 const items = async (projectId: string, state?: string) => (await call<{ items: ReviewItem[] }>("review.list", { projectId, kind: "branchReview", ...(state === undefined ? {} : { state }) })).items;

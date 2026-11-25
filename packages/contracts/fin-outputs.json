@@ -4683,16 +4683,17 @@
               "const": "committed",
               "type": "string"
             },
-            "resolved": {
-              "items": {
-                "$ref": "#/$defs/ApplyEdit"
-              },
-              "type": "array"
-            },
             "rev": {
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "steps": {
+              "description": "Each step's part, in order.",
+              "items": {
+                "$ref": "#/$defs/ApplyEdit"
+              },
+              "type": "array"
             },
             "txId": {
               "type": "string"
@@ -4704,7 +4705,7 @@
             "txId",
             "bindings",
             "diff",
-            "resolved"
+            "steps"
           ],
           "type": "object"
         },
@@ -4756,7 +4757,8 @@
               "const": "planned",
               "type": "string"
             },
-            "resolved": {
+            "steps": {
+              "description": "Each step's part, in order.",
               "items": {
                 "$ref": "#/$defs/ApplyEdit"
               },
@@ -4772,7 +4774,7 @@
             "txId",
             "bindings",
             "diff",
-            "resolved"
+            "steps"
           ],
           "type": "object"
         }
@@ -10370,16 +10372,17 @@
               "const": "committed",
               "type": "string"
             },
-            "resolved": {
-              "items": {
-                "$ref": "#/$defs/BatchLine"
-              },
-              "type": "array"
-            },
             "rev": {
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "steps": {
+              "description": "Each step's part, in order.",
+              "items": {
+                "$ref": "#/$defs/BatchLine"
+              },
+              "type": "array"
             },
             "txId": {
               "type": "string"
@@ -10391,7 +10394,7 @@
             "txId",
             "bindings",
             "diff",
-            "resolved"
+            "steps"
           ],
           "type": "object"
         },
@@ -10443,7 +10446,8 @@
               "const": "planned",
               "type": "string"
             },
-            "resolved": {
+            "steps": {
+              "description": "Each step's part, in order.",
               "items": {
                 "$ref": "#/$defs/BatchLine"
               },
@@ -10459,7 +10463,7 @@
             "txId",
             "bindings",
             "diff",
-            "resolved"
+            "steps"
           ],
           "type": "object"
         }
@@ -11191,9 +11195,9 @@
           "type": "string"
         },
         "BranchView": {
-          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
           "properties": {
-            "createdBy": {
+            "author": {
               "type": "string"
             },
             "display": {
@@ -11232,15 +11236,15 @@
             "forkSeq",
             "head",
             "state",
-            "createdBy"
+            "author"
           ],
           "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin branch default`: the default branch (`null`: `main`); `branch` when one was set\noutside an agent session.",
+      "description": "`fin branch default`: the default branch (`null`: `main`); `branchInfo` when one was set\noutside an agent session.",
       "properties": {
-        "branch": {
+        "branchInfo": {
           "anyOf": [
             {
               "$ref": "#/$defs/BranchView"
@@ -11297,9 +11301,9 @@
           "type": "string"
         },
         "BranchView": {
-          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
           "properties": {
-            "createdBy": {
+            "author": {
               "type": "string"
             },
             "display": {
@@ -11338,7 +11342,7 @@
             "forkSeq",
             "head",
             "state",
-            "createdBy"
+            "author"
           ],
           "type": "object"
         }
@@ -11388,9 +11392,9 @@
           "type": "string"
         },
         "BranchView": {
-          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
           "properties": {
-            "createdBy": {
+            "author": {
               "type": "string"
             },
             "display": {
@@ -11429,15 +11433,15 @@
             "forkSeq",
             "head",
             "state",
-            "createdBy"
+            "author"
           ],
           "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin branch new` and `fin try`: the `branch` record on the parent, and the new branch.",
+      "description": "`fin branch new` and `fin try`: the `branch` record on the parent, and the new branch\n(`branchInfo`).",
       "properties": {
-        "branch": {
+        "branchInfo": {
           "$ref": "#/$defs/BranchView"
         },
         "deprecated": {
@@ -11477,7 +11481,7 @@
       "required": [
         "rev",
         "txId",
-        "branch"
+        "branchInfo"
       ],
       "title": "branch.new",
       "type": "object"
@@ -11580,7 +11584,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`fin budget`'s answer: the budget part (none for a person).",
       "properties": {
-        "budget": {
+        "budgets": {
           "default": null,
           "items": {
             "$ref": "#/$defs/BudgetLine"
@@ -14048,7 +14052,7 @@
             "null"
           ]
         },
-        "budget": {
+        "budgets": {
           "default": null,
           "items": {
             "$ref": "#/$defs/BudgetLine"
@@ -14383,7 +14387,7 @@
           "type": "object"
         },
         "EntryCtx": {
-          "description": "What an entry is about (`fin_core`'s `Ctx`).",
+          "description": "What an entry is about (`fin_core`'s `Ctx`); `fin` prints the stored `project` as\n`projectId` (#571).",
           "properties": {
             "actor": {
               "anyOf": [
@@ -14418,7 +14422,7 @@
               ],
               "default": null
             },
-            "project": {
+            "projectId": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/ProjectId"
@@ -20233,7 +20237,7 @@
         "JobRights": {
           "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
           "properties": {
-            "branch": {
+            "branchReach": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/RightsBranch"
@@ -20242,7 +20246,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set for an agent session: its branch subtree."
+              "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
             },
             "class": {
               "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -20531,25 +20535,11 @@
           "type": "string"
         },
         "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
+          "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "RightsBranch": {
           "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
@@ -20691,8 +20681,9 @@
           "minimum": 0,
           "type": "integer"
         },
-        "library": {
+        "libraryId": {
           "default": null,
+          "description": "The library's id.",
           "type": [
             "string",
             "null"
@@ -20741,8 +20732,9 @@
           "default": null,
           "description": "The latest progress of an unfinished job (in memory only)."
         },
-        "project": {
+        "projectId": {
           "default": null,
+          "description": "The project's id.",
           "type": [
             "string",
             "null"
@@ -20929,7 +20921,7 @@
         "JobRights": {
           "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
           "properties": {
-            "branch": {
+            "branchReach": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/RightsBranch"
@@ -20938,7 +20930,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set for an agent session: its branch subtree."
+              "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
             },
             "class": {
               "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -21091,8 +21083,9 @@
               "minimum": 0,
               "type": "integer"
             },
-            "library": {
+            "libraryId": {
               "default": null,
+              "description": "The library's id.",
               "type": [
                 "string",
                 "null"
@@ -21141,8 +21134,9 @@
               "default": null,
               "description": "The latest progress of an unfinished job (in memory only)."
             },
-            "project": {
+            "projectId": {
               "default": null,
+              "description": "The project's id.",
               "type": [
                 "string",
                 "null"
@@ -21420,25 +21414,11 @@
           "type": "string"
         },
         "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
+          "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "RightsBranch": {
           "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
@@ -21655,7 +21635,7 @@
         "JobRights": {
           "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
           "properties": {
-            "branch": {
+            "branchReach": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/RightsBranch"
@@ -21664,7 +21644,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set for an agent session: its branch subtree."
+              "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
             },
             "class": {
               "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -21817,8 +21797,9 @@
               "minimum": 0,
               "type": "integer"
             },
-            "library": {
+            "libraryId": {
               "default": null,
+              "description": "The library's id.",
               "type": [
                 "string",
                 "null"
@@ -21867,8 +21848,9 @@
               "default": null,
               "description": "The latest progress of an unfinished job (in memory only)."
             },
-            "project": {
+            "projectId": {
               "default": null,
+              "description": "The project's id.",
               "type": [
                 "string",
                 "null"
@@ -22146,25 +22128,11 @@
           "type": "string"
         },
         "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
+          "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "RightsBranch": {
           "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
@@ -22378,7 +22346,7 @@
         "JobRights": {
           "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
           "properties": {
-            "branch": {
+            "branchReach": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/RightsBranch"
@@ -22387,7 +22355,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set for an agent session: its branch subtree."
+              "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
             },
             "class": {
               "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -22540,8 +22508,9 @@
               "minimum": 0,
               "type": "integer"
             },
-            "library": {
+            "libraryId": {
               "default": null,
+              "description": "The library's id.",
               "type": [
                 "string",
                 "null"
@@ -22590,8 +22559,9 @@
               "default": null,
               "description": "The latest progress of an unfinished job (in memory only)."
             },
-            "project": {
+            "projectId": {
               "default": null,
+              "description": "The project's id.",
               "type": [
                 "string",
                 "null"
@@ -22869,25 +22839,11 @@
           "type": "string"
         },
         "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
+          "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "RightsBranch": {
           "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
@@ -23093,7 +23049,7 @@
         "JobRights": {
           "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
           "properties": {
-            "branch": {
+            "branchReach": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/RightsBranch"
@@ -23102,7 +23058,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set for an agent session: its branch subtree."
+              "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
             },
             "class": {
               "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -23391,25 +23347,11 @@
           "type": "string"
         },
         "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
+          "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "RightsBranch": {
           "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
@@ -23551,8 +23493,9 @@
           "minimum": 0,
           "type": "integer"
         },
-        "library": {
+        "libraryId": {
           "default": null,
+          "description": "The library's id.",
           "type": [
             "string",
             "null"
@@ -23601,8 +23544,9 @@
           "default": null,
           "description": "The latest progress of an unfinished job (in memory only)."
         },
-        "project": {
+        "projectId": {
           "default": null,
+          "description": "The project's id.",
           "type": [
             "string",
             "null"
@@ -24245,7 +24189,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin library files`: one folder, its subfolders and files; `next` is the next page's\ncursor (`LibraryFilesSuccess`).",
+      "description": "`fin library files`: one folder (`folder`), its subfolders and files; `next` is the next page's\ncursor (`LibraryFilesSuccess`).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -24265,9 +24209,6 @@
           ],
           "type": "object"
         },
-        "dir": {
-          "$ref": "#/$defs/LibraryDir"
-        },
         "dirs": {
           "items": {
             "$ref": "#/$defs/LibraryDir"
@@ -24279,6 +24220,9 @@
             "$ref": "#/$defs/LibraryFile"
           },
           "type": "array"
+        },
+        "folder": {
+          "$ref": "#/$defs/LibraryDir"
         },
         "lastPollAt": {
           "default": null,
@@ -24306,7 +24250,7 @@
         }
       },
       "required": [
-        "dir",
+        "folder",
         "dirs",
         "files",
         "stale",
@@ -24317,13 +24261,6 @@
     },
     "library.ls": {
       "$defs": {
-        "AllKinds": {
-          "description": "`all`.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
-        },
         "FullSchedule": {
           "description": "How often a library is scanned in full.",
           "enum": [
@@ -24332,20 +24269,6 @@
             "manual"
           ],
           "type": "string"
-        },
-        "Kinds": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AllKinds"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "The kinds a library probes: `all`, or a list."
         },
         "LastScan": {
           "description": "The library's last scan this run of the server.",
@@ -24443,7 +24366,11 @@
               ]
             },
             "kinds": {
-              "$ref": "#/$defs/Kinds"
+              "description": "The kinds a library probes; `[\"*\"]` is every kind.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "lastPollAt": {
               "default": null,
@@ -24483,8 +24410,8 @@
                 "null"
               ]
             },
-            "root": {
-              "description": "The root on this server; `aliases`, the paths other machines know it by.",
+            "rootPath": {
+              "description": "The root's path on this server; `aliases`, the paths other machines know it by.",
               "type": "string"
             },
             "scan": {
@@ -24512,7 +24439,7 @@
           "required": [
             "id",
             "name",
-            "root",
+            "rootPath",
             "aliases",
             "storage",
             "state",
@@ -24576,25 +24503,40 @@
           },
           "type": "object"
         },
-        "OnDemand": {
-          "description": "`demand`.",
-          "enum": [
-            "demand"
-          ],
-          "type": "string"
-        },
         "Poll": {
-          "anyOf": [
+          "description": "`{kind: \"demand\"}` (polled on demand) or `{kind: \"interval\", seconds}`.",
+          "oneOf": [
             {
-              "$ref": "#/$defs/OnDemand"
+              "properties": {
+                "kind": {
+                  "const": "demand",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
             },
             {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+              "properties": {
+                "kind": {
+                  "const": "interval",
+                  "type": "string"
+                },
+                "seconds": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "seconds"
+              ],
+              "type": "object"
             }
-          ],
-          "description": "`demand`, or a fixed interval in seconds."
+          ]
         },
         "ScanMode": {
           "description": "A scan's mode.",
@@ -24667,185 +24609,6 @@
     },
     "library.scan": {
       "$defs": {
-        "FsAccess": {
-          "enum": [
-            "read",
-            "readWrite"
-          ],
-          "type": "string"
-        },
-        "FsScope": {
-          "oneOf": [
-            {
-              "const": "pluginData",
-              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
-              "type": "string"
-            }
-          ]
-        },
-        "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
-          "properties": {
-            "code": {
-              "type": "string"
-            },
-            "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
-            },
-            "fix": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "code",
-            "message",
-            "details"
-          ],
-          "type": "object"
-        },
-        "JobItemError": {
-          "description": "One failed item of a batch job (`JobItemErrorSchema`).",
-          "properties": {
-            "error": {
-              "$ref": "#/$defs/JobError"
-            },
-            "item": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "item",
-            "error"
-          ],
-          "type": "object"
-        },
-        "JobOwner": {
-          "description": "A job's owner: the submitting principal's `{kind, id}`, or `system`'s (`JobOwnerSchema`).",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "id"
-          ],
-          "type": "object"
-        },
-        "JobProgress": {
-          "description": "A job's latest progress (`ProgressSchema`): `done` (of `total`) `unit`s, reported at\n`updatedAt` (ms since the Unix epoch).",
-          "properties": {
-            "done": {
-              "format": "double",
-              "type": "number"
-            },
-            "phase": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "total": {
-              "default": null,
-              "format": "double",
-              "type": [
-                "number",
-                "null"
-              ]
-            },
-            "unit": {
-              "$ref": "#/$defs/ProgressUnit"
-            },
-            "updatedAt": {
-              "description": "Milliseconds since the Unix epoch.",
-              "format": "unix-ms",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "done",
-            "unit",
-            "updatedAt"
-          ],
-          "type": "object"
-        },
-        "JobRights": {
-          "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
-          "properties": {
-            "branch": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/RightsBranch"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Set for an agent session: its branch subtree."
-            },
-            "class": {
-              "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
-              "type": "string"
-            },
-            "generation": {
-              "description": "The class's policy generation when the rights were computed (spec §3.3): it increments\nwhen a credential of the class is narrowed or revoked or its agent session tree changes.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "grants": {
-              "description": "The plugin's granted permissions at submit.",
-              "items": {
-                "$ref": "#/$defs/Permission"
-              },
-              "type": "array"
-            },
-            "libraries": {
-              "$ref": "#/$defs/Reach"
-            },
-            "principal": {
-              "$ref": "#/$defs/RightsPrincipal",
-              "description": "The invoker the plugin acts for (audit and journal name `plugin:<id>@<version>` acting\nfor it)."
-            },
-            "projects": {
-              "$ref": "#/$defs/Reach"
-            },
-            "rightsHash": {
-              "description": "The hash of the plugin-relevant rights above (class, scopes, projects, branch, libraries,\ngrants; not the principal, so callers of one class with identical rights share it): 32\nlower-case hex characters, computed by the host (spec §3.3's authority key, Decision 28).",
-              "type": "string"
-            },
-            "scopes": {
-              "description": "The invoker's scopes that the plugin's grants map to.",
-              "items": {
-                "$ref": "#/$defs/PluginScope"
-              },
-              "type": "array"
-            }
-          },
-          "required": [
-            "principal",
-            "class",
-            "scopes",
-            "projects",
-            "libraries",
-            "grants",
-            "rightsHash",
-            "generation"
-          ],
-          "type": "object"
-        },
         "JobState": {
           "description": "A job's state (`JOB_STATES`).",
           "enum": [
@@ -24858,492 +24621,10 @@
             "interrupted"
           ],
           "type": "string"
-        },
-        "JobVia": {
-          "description": "The plugin a job was submitted through (`JobViaSchema`).",
-          "properties": {
-            "plugin": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "plugin"
-          ],
-          "type": "object"
-        },
-        "JobView": {
-          "description": "`fin job show` and `fin job cancel` (once the run ended): one job as the server shows it\n(`JobViewSchema`); the element of the other answers' `jobs` and `job`.",
-          "properties": {
-            "attempts": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "createdAt": {
-              "description": "Milliseconds since the Unix epoch, as `startedAt`, `finishedAt` and `nextRunAt`.",
-              "format": "unix-ms",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "dedupeKey": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "error": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/JobError"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "Why a job did not succeed (a `cancelled` one: `JOB_CANCELLED`)."
-            },
-            "family": {
-              "type": "string"
-            },
-            "finishedAt": {
-              "default": null,
-              "description": "Set once the job ended (`succeeded`, `failed`, `cancelled`, `interrupted`).",
-              "format": "unix-ms",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "id": {
-              "type": "string"
-            },
-            "idemKey": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "itemErrors": {
-              "default": null,
-              "description": "A batch kind's failed items.",
-              "items": {
-                "$ref": "#/$defs/JobItemError"
-              },
-              "type": [
-                "array",
-                "null"
-              ]
-            },
-            "kind": {
-              "type": "string"
-            },
-            "kindVersion": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "library": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "maxAttempts": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "nextRunAt": {
-              "default": null,
-              "description": "When a retry is due.",
-              "format": "unix-ms",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "owner": {
-              "$ref": "#/$defs/JobOwner"
-            },
-            "params": {
-              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
-            },
-            "parent": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "priority": {
-              "$ref": "#/$defs/Priority"
-            },
-            "progress": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/JobProgress"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "The latest progress of an unfinished job (in memory only)."
-            },
-            "project": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "result": {
-              "default": null,
-              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
-            },
-            "rights": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/JobRights"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "A plugin job's rights (only the plugin host sets them)."
-            },
-            "startedAt": {
-              "default": null,
-              "description": "Milliseconds since the Unix epoch.",
-              "format": "unix-ms",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "state": {
-              "$ref": "#/$defs/JobState"
-            },
-            "via": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/JobVia"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "The plugin the job was submitted through."
-            },
-            "warm": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "id",
-            "kind",
-            "kindVersion",
-            "family",
-            "params",
-            "owner",
-            "priority",
-            "state",
-            "attempts",
-            "maxAttempts",
-            "warm",
-            "createdAt"
-          ],
-          "type": "object"
-        },
-        "Origin": {
-          "description": "`https://host[:port]`.",
-          "type": "string"
-        },
-        "Permission": {
-          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
-          "oneOf": [
-            {
-              "properties": {
-                "perm": {
-                  "const": "project:read",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "perm": {
-                  "const": "project:write",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "perm": {
-                  "const": "media:read",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "perm": {
-                  "const": "media:file",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "perm": {
-                  "const": "jobs:submit",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "perm": {
-                  "const": "gpu",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "origins": {
-                  "items": {
-                    "$ref": "#/$defs/Origin"
-                  },
-                  "type": "array"
-                },
-                "perm": {
-                  "const": "net",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm",
-                "origins"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "mode": {
-                  "$ref": "#/$defs/SecretMode"
-                },
-                "names": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "perm": {
-                  "const": "secrets",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm",
-                "names",
-                "mode"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "access": {
-                  "$ref": "#/$defs/FsAccess"
-                },
-                "perm": {
-                  "const": "fs",
-                  "type": "string"
-                },
-                "scope": {
-                  "$ref": "#/$defs/FsScope"
-                }
-              },
-              "required": [
-                "perm",
-                "scope",
-                "access"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "hooks": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "perm": {
-                  "const": "hooks:observe",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm",
-                "hooks"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "hooks": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "perm": {
-                  "const": "hooks:modify",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "perm",
-                "hooks"
-              ],
-              "type": "object"
-            }
-          ]
-        },
-        "PluginScope": {
-          "description": "A sub-project 5 scope a plugin job may hold, each from one permission (spec §3.7):\n`project:read` → `project.read`; `project:write` → `project.write` (only the `tx.commit` of\nthe command's returned transaction); `media:read` → `library.read` (and asset reads);\n`jobs:submit` → `jobs.submit` (the plugin's own kinds only, 8C).",
-          "enum": [
-            "project.read",
-            "project.write",
-            "library.read",
-            "jobs.submit"
-          ],
-          "type": "string"
-        },
-        "Priority": {
-          "description": "A job's priority (`PRIORITIES`).",
-          "enum": [
-            "interactive",
-            "normal",
-            "background"
-          ],
-          "type": "string"
-        },
-        "ProgressUnit": {
-          "description": "What a job's progress counts (`ProgressUnitSchema`).",
-          "enum": [
-            "bytes",
-            "items",
-            "frames",
-            "seconds"
-          ],
-          "type": "string"
-        },
-        "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
-        },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
-        },
-        "RightsPrincipal": {
-          "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "id"
-          ],
-          "type": "object"
-        },
-        "SecretMode": {
-          "oneOf": [
-            {
-              "const": "brokered",
-              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
-              "type": "string"
-            },
-            {
-              "const": "raw",
-              "description": "The plugin receives the secret's value.",
-              "type": "string"
-            }
-          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin library scan`: the scan's job, queued (`LibraryScanSuccess`; `fin wait <job>` waits).",
+      "description": "`fin library scan`: the scan's job by its id and its state, queued (`LibraryScanSuccess`;\n`fin wait <job>` waits, `fin job show <job>` shows it).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -25364,11 +24645,15 @@
           "type": "object"
         },
         "job": {
-          "$ref": "#/$defs/JobView"
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
         }
       },
       "required": [
-        "job"
+        "job",
+        "state"
       ],
       "title": "library.scan",
       "type": "object"
@@ -25418,7 +24703,7 @@
             "kind": {
               "type": "string"
             },
-            "library": {
+            "libraryId": {
               "description": "The library's id.",
               "type": "string"
             },
@@ -25449,7 +24734,7 @@
             }
           },
           "required": [
-            "library",
+            "libraryId",
             "fileId",
             "relKey",
             "display",
@@ -25529,13 +24814,6 @@
     },
     "library.set": {
       "$defs": {
-        "AllKinds": {
-          "description": "`all`.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
-        },
         "FullSchedule": {
           "description": "How often a library is scanned in full.",
           "enum": [
@@ -25544,20 +24822,6 @@
             "manual"
           ],
           "type": "string"
-        },
-        "Kinds": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AllKinds"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "The kinds a library probes: `all`, or a list."
         },
         "LastScan": {
           "description": "The library's last scan this run of the server.",
@@ -25655,7 +24919,11 @@
               ]
             },
             "kinds": {
-              "$ref": "#/$defs/Kinds"
+              "description": "The kinds a library probes; `[\"*\"]` is every kind.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "lastPollAt": {
               "default": null,
@@ -25695,8 +24963,8 @@
                 "null"
               ]
             },
-            "root": {
-              "description": "The root on this server; `aliases`, the paths other machines know it by.",
+            "rootPath": {
+              "description": "The root's path on this server; `aliases`, the paths other machines know it by.",
               "type": "string"
             },
             "scan": {
@@ -25724,7 +24992,7 @@
           "required": [
             "id",
             "name",
-            "root",
+            "rootPath",
             "aliases",
             "storage",
             "state",
@@ -25788,25 +25056,40 @@
           },
           "type": "object"
         },
-        "OnDemand": {
-          "description": "`demand`.",
-          "enum": [
-            "demand"
-          ],
-          "type": "string"
-        },
         "Poll": {
-          "anyOf": [
+          "description": "`{kind: \"demand\"}` (polled on demand) or `{kind: \"interval\", seconds}`.",
+          "oneOf": [
             {
-              "$ref": "#/$defs/OnDemand"
+              "properties": {
+                "kind": {
+                  "const": "demand",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
             },
             {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+              "properties": {
+                "kind": {
+                  "const": "interval",
+                  "type": "string"
+                },
+                "seconds": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "seconds"
+              ],
+              "type": "object"
             }
-          ],
-          "description": "`demand`, or a fixed interval in seconds."
+          ]
         },
         "ScanMode": {
           "description": "A scan's mode.",
@@ -26115,13 +25398,6 @@
     },
     "library.status": {
       "$defs": {
-        "AllKinds": {
-          "description": "`all`.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
-        },
         "FullSchedule": {
           "description": "How often a library is scanned in full.",
           "enum": [
@@ -26130,20 +25406,6 @@
             "manual"
           ],
           "type": "string"
-        },
-        "Kinds": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AllKinds"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "The kinds a library probes: `all`, or a list."
         },
         "LastScan": {
           "description": "The library's last scan this run of the server.",
@@ -26241,7 +25503,11 @@
               ]
             },
             "kinds": {
-              "$ref": "#/$defs/Kinds"
+              "description": "The kinds a library probes; `[\"*\"]` is every kind.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "lastPollAt": {
               "default": null,
@@ -26281,8 +25547,8 @@
                 "null"
               ]
             },
-            "root": {
-              "description": "The root on this server; `aliases`, the paths other machines know it by.",
+            "rootPath": {
+              "description": "The root's path on this server; `aliases`, the paths other machines know it by.",
               "type": "string"
             },
             "scan": {
@@ -26310,7 +25576,7 @@
           "required": [
             "id",
             "name",
-            "root",
+            "rootPath",
             "aliases",
             "storage",
             "state",
@@ -26374,25 +25640,40 @@
           },
           "type": "object"
         },
-        "OnDemand": {
-          "description": "`demand`.",
-          "enum": [
-            "demand"
-          ],
-          "type": "string"
-        },
         "Poll": {
-          "anyOf": [
+          "description": "`{kind: \"demand\"}` (polled on demand) or `{kind: \"interval\", seconds}`.",
+          "oneOf": [
             {
-              "$ref": "#/$defs/OnDemand"
+              "properties": {
+                "kind": {
+                  "const": "demand",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
             },
             {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+              "properties": {
+                "kind": {
+                  "const": "interval",
+                  "type": "string"
+                },
+                "seconds": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "seconds"
+              ],
+              "type": "object"
             }
-          ],
-          "description": "`demand`, or a fixed interval in seconds."
+          ]
         },
         "ScanMode": {
           "description": "A scan's mode.",
@@ -30035,12 +29316,12 @@
           ],
           "type": "object"
         },
-        "plugin": {
+        "installed": {
           "$ref": "#/$defs/InstalledRow"
         }
       },
       "required": [
-        "plugin"
+        "installed"
       ],
       "title": "plugin.disable",
       "type": "object"
@@ -30183,12 +29464,12 @@
           ],
           "type": "object"
         },
-        "plugin": {
+        "installed": {
           "$ref": "#/$defs/InstalledRow"
         }
       },
       "required": [
-        "plugin"
+        "installed"
       ],
       "title": "plugin.enable",
       "type": "object"
@@ -30703,13 +29984,13 @@
           ],
           "type": "object"
         },
-        "plugin": {
+        "installed": {
           "$ref": "#/$defs/InstalledRow"
         }
       },
       "required": [
         "action",
-        "plugin"
+        "installed"
       ],
       "title": "plugin.install",
       "type": "object"
@@ -31451,13 +30732,13 @@
           ],
           "type": "object"
         },
-        "plugin": {
+        "installed": {
           "$ref": "#/$defs/InstalledRow"
         }
       },
       "required": [
         "action",
-        "plugin"
+        "installed"
       ],
       "title": "plugin.update",
       "type": "object"
@@ -31862,9 +31143,9 @@
           "type": "string"
         },
         "BranchView": {
-          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
           "properties": {
-            "createdBy": {
+            "author": {
               "type": "string"
             },
             "display": {
@@ -31903,7 +31184,7 @@
             "forkSeq",
             "head",
             "state",
-            "createdBy"
+            "author"
           ],
           "type": "object"
         },
@@ -34065,17 +33346,17 @@
     "review.close": {
       "$defs": {
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -34259,12 +33540,12 @@
           ],
           "type": "object"
         },
-        "item": {
+        "review": {
           "$ref": "#/$defs/ReviewItem"
         }
       },
       "required": [
-        "item"
+        "review"
       ],
       "title": "review.close",
       "type": "object"
@@ -34299,7 +33580,8 @@
             "itemId": {
               "type": "string"
             },
-            "principal": {
+            "principalId": {
+              "description": "The principal (`kind:id`).",
               "type": "string"
             },
             "txId": {
@@ -34313,7 +33595,7 @@
           "required": [
             "id",
             "itemId",
-            "principal",
+            "principalId",
             "body",
             "createdAt"
           ],
@@ -34403,7 +33685,8 @@
             "itemId": {
               "type": "string"
             },
-            "principal": {
+            "principalId": {
+              "description": "The principal (`kind:id`).",
               "type": "string"
             },
             "txId": {
@@ -34417,7 +33700,7 @@
           "required": [
             "id",
             "itemId",
-            "principal",
+            "principalId",
             "body",
             "createdAt"
           ],
@@ -34562,17 +33845,17 @@
           "type": "string"
         },
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -34651,7 +33934,7 @@
             "branch": {
               "type": "string"
             },
-            "generation": {
+            "branchGeneration": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/Generation"
@@ -34659,7 +33942,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "`branchGeneration` on the wire (#571: `generation` is a policy generation, a number)."
             },
             "hash": {
               "type": [
@@ -34811,10 +34095,11 @@
               },
               "type": "array"
             },
-            "source": {
-              "$ref": "#/$defs/ReviewHead"
+            "sourceHead": {
+              "$ref": "#/$defs/ReviewHead",
+              "description": "`sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches)."
             },
-            "target": {
+            "targetHead": {
               "$ref": "#/$defs/ReviewHead"
             },
             "truncated": {
@@ -34822,8 +34107,8 @@
             }
           },
           "required": [
-            "source",
-            "target",
+            "sourceHead",
+            "targetHead",
             "entries",
             "conflicts",
             "truncated"
@@ -34893,7 +34178,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
+      "description": "`fin review show`, `refresh` and `decide`: the review, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
       "properties": {
         "comments": {
           "items": {
@@ -34925,9 +34210,6 @@
           ],
           "type": "object"
         },
-        "item": {
-          "$ref": "#/$defs/ReviewItem"
-        },
         "plan": {
           "anyOf": [
             {
@@ -34938,6 +34220,9 @@
             }
           ],
           "default": null
+        },
+        "review": {
+          "$ref": "#/$defs/ReviewItem"
         },
         "stale": {
           "type": "boolean"
@@ -34954,7 +34239,7 @@
         }
       },
       "required": [
-        "item",
+        "review",
         "stale",
         "decisions",
         "comments"
@@ -34965,17 +34250,17 @@
     "review.ls": {
       "$defs": {
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -35159,7 +34444,7 @@
           ],
           "type": "object"
         },
-        "items": {
+        "reviews": {
           "items": {
             "$ref": "#/$defs/ReviewItem"
           },
@@ -35167,7 +34452,7 @@
         }
       },
       "required": [
-        "items"
+        "reviews"
       ],
       "title": "review.ls",
       "type": "object"
@@ -35175,17 +34460,17 @@
     "review.merge": {
       "$defs": {
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -35349,7 +34634,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review merge`: the item, the merge, whether the target\nmoved since the snapshot and whether the source was archived.",
+      "description": "`fin review merge`: the review, the merge, whether the target\nmoved since the snapshot and whether the source was archived.",
       "properties": {
         "archived": {
           "type": "boolean"
@@ -35372,18 +34657,18 @@
           ],
           "type": "object"
         },
-        "item": {
-          "$ref": "#/$defs/ReviewItem"
-        },
         "merge": {
           "description": "`fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold\n`fin-core`'s ops, which take them, so it stays `Value`."
+        },
+        "review": {
+          "$ref": "#/$defs/ReviewItem"
         },
         "targetMoved": {
           "type": "boolean"
         }
       },
       "required": [
-        "item",
+        "review",
         "merge",
         "targetMoved",
         "archived"
@@ -35421,7 +34706,8 @@
             "itemId": {
               "type": "string"
             },
-            "principal": {
+            "principalId": {
+              "description": "The principal (`kind:id`).",
               "type": "string"
             },
             "txId": {
@@ -35435,7 +34721,7 @@
           "required": [
             "id",
             "itemId",
-            "principal",
+            "principalId",
             "body",
             "createdAt"
           ],
@@ -35580,17 +34866,17 @@
           "type": "string"
         },
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -35669,7 +34955,7 @@
             "branch": {
               "type": "string"
             },
-            "generation": {
+            "branchGeneration": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/Generation"
@@ -35677,7 +34963,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "`branchGeneration` on the wire (#571: `generation` is a policy generation, a number)."
             },
             "hash": {
               "type": [
@@ -35829,10 +35116,11 @@
               },
               "type": "array"
             },
-            "source": {
-              "$ref": "#/$defs/ReviewHead"
+            "sourceHead": {
+              "$ref": "#/$defs/ReviewHead",
+              "description": "`sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches)."
             },
-            "target": {
+            "targetHead": {
               "$ref": "#/$defs/ReviewHead"
             },
             "truncated": {
@@ -35840,8 +35128,8 @@
             }
           },
           "required": [
-            "source",
-            "target",
+            "sourceHead",
+            "targetHead",
             "entries",
             "conflicts",
             "truncated"
@@ -35911,7 +35199,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
+      "description": "`fin review show`, `refresh` and `decide`: the review, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
       "properties": {
         "comments": {
           "items": {
@@ -35943,9 +35231,6 @@
           ],
           "type": "object"
         },
-        "item": {
-          "$ref": "#/$defs/ReviewItem"
-        },
         "plan": {
           "anyOf": [
             {
@@ -35956,6 +35241,9 @@
             }
           ],
           "default": null
+        },
+        "review": {
+          "$ref": "#/$defs/ReviewItem"
         },
         "stale": {
           "type": "boolean"
@@ -35972,7 +35260,7 @@
         }
       },
       "required": [
-        "item",
+        "review",
         "stale",
         "decisions",
         "comments"
@@ -35983,17 +35271,17 @@
     "review.request": {
       "$defs": {
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -36157,7 +35445,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review request`: the item, `existing` when the pair already had an open one.",
+      "description": "`fin review request`: the review, `existing` when the pair already had an open one.",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -36180,12 +35468,12 @@
         "existing": {
           "type": "boolean"
         },
-        "item": {
+        "review": {
           "$ref": "#/$defs/ReviewItem"
         }
       },
       "required": [
-        "item",
+        "review",
         "existing"
       ],
       "title": "review.request",
@@ -36221,7 +35509,8 @@
             "itemId": {
               "type": "string"
             },
-            "principal": {
+            "principalId": {
+              "description": "The principal (`kind:id`).",
               "type": "string"
             },
             "txId": {
@@ -36235,7 +35524,7 @@
           "required": [
             "id",
             "itemId",
-            "principal",
+            "principalId",
             "body",
             "createdAt"
           ],
@@ -36380,17 +35669,17 @@
           "type": "string"
         },
         "RequestedBy": {
-          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
               "default": null
             },
-            "principal": {
+            "principalId": {
               "type": "string"
             }
           },
           "required": [
-            "principal"
+            "principalId"
           ],
           "type": "object"
         },
@@ -36469,7 +35758,7 @@
             "branch": {
               "type": "string"
             },
-            "generation": {
+            "branchGeneration": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/Generation"
@@ -36477,7 +35766,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "`branchGeneration` on the wire (#571: `generation` is a policy generation, a number)."
             },
             "hash": {
               "type": [
@@ -36629,10 +35919,11 @@
               },
               "type": "array"
             },
-            "source": {
-              "$ref": "#/$defs/ReviewHead"
+            "sourceHead": {
+              "$ref": "#/$defs/ReviewHead",
+              "description": "`sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches)."
             },
-            "target": {
+            "targetHead": {
               "$ref": "#/$defs/ReviewHead"
             },
             "truncated": {
@@ -36640,8 +35931,8 @@
             }
           },
           "required": [
-            "source",
-            "target",
+            "sourceHead",
+            "targetHead",
             "entries",
             "conflicts",
             "truncated"
@@ -36711,7 +36002,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
+      "description": "`fin review show`, `refresh` and `decide`: the review, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
       "properties": {
         "comments": {
           "items": {
@@ -36743,9 +36034,6 @@
           ],
           "type": "object"
         },
-        "item": {
-          "$ref": "#/$defs/ReviewItem"
-        },
         "plan": {
           "anyOf": [
             {
@@ -36756,6 +36044,9 @@
             }
           ],
           "default": null
+        },
+        "review": {
+          "$ref": "#/$defs/ReviewItem"
         },
         "stale": {
           "type": "boolean"
@@ -36772,7 +36063,7 @@
         }
       },
       "required": [
-        "item",
+        "review",
         "stale",
         "decisions",
         "comments"
@@ -36825,7 +36116,7 @@
             "kind": {
               "type": "string"
             },
-            "library": {
+            "libraryId": {
               "description": "The library's id.",
               "type": "string"
             },
@@ -36856,7 +36147,7 @@
             }
           },
           "required": [
-            "library",
+            "libraryId",
             "fileId",
             "relKey",
             "display",
@@ -40298,9 +39589,9 @@
           "type": "string"
         },
         "BranchView": {
-          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
           "properties": {
-            "createdBy": {
+            "author": {
               "type": "string"
             },
             "display": {
@@ -40339,15 +39630,15 @@
             "forkSeq",
             "head",
             "state",
-            "createdBy"
+            "author"
           ],
           "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin branch new` and `fin try`: the `branch` record on the parent, and the new branch.",
+      "description": "`fin branch new` and `fin try`: the `branch` record on the parent, and the new branch\n(`branchInfo`).",
       "properties": {
-        "branch": {
+        "branchInfo": {
           "$ref": "#/$defs/BranchView"
         },
         "deprecated": {
@@ -40387,7 +39678,7 @@
       "required": [
         "rev",
         "txId",
-        "branch"
+        "branchInfo"
       ],
       "title": "try",
       "type": "object"
@@ -40403,9 +39694,9 @@
           "type": "string"
         },
         "BranchView": {
-          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
           "properties": {
-            "createdBy": {
+            "author": {
               "type": "string"
             },
             "display": {
@@ -40444,7 +39735,7 @@
             "forkSeq",
             "head",
             "state",
-            "createdBy"
+            "author"
           ],
           "type": "object"
         }
@@ -40454,7 +39745,7 @@
       "oneOf": [
         {
           "properties": {
-            "branch": {
+            "branchInfo": {
               "$ref": "#/$defs/BranchView"
             },
             "defaultKept": {
@@ -40509,7 +39800,7 @@
             "kind",
             "rev",
             "txId",
-            "branch",
+            "branchInfo",
             "switchedTo"
           ],
           "type": "object"
@@ -41273,7 +40564,7 @@
         "JobRights": {
           "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
           "properties": {
-            "branch": {
+            "branchReach": {
               "anyOf": [
                 {
                   "$ref": "#/$defs/RightsBranch"
@@ -41282,7 +40573,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set for an agent session: its branch subtree."
+              "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
             },
             "class": {
               "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -41435,8 +40726,9 @@
               "minimum": 0,
               "type": "integer"
             },
-            "library": {
+            "libraryId": {
               "default": null,
+              "description": "The library's id.",
               "type": [
                 "string",
                 "null"
@@ -41485,8 +40777,9 @@
               "default": null,
               "description": "The latest progress of an unfinished job (in memory only)."
             },
-            "project": {
+            "projectId": {
               "default": null,
+              "description": "The project's id.",
               "type": [
                 "string",
                 "null"
@@ -41764,25 +41057,11 @@
           "type": "string"
         },
         "Reach": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReachAll"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-        },
-        "ReachAll": {
-          "description": "`\"all\"`: every project (or library) of this server.",
-          "enum": [
-            "all"
-          ],
-          "type": "string"
+          "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "RightsBranch": {
           "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
@@ -41867,32 +41146,15 @@
     },
     "whoami": {
       "$defs": {
-        "AllOrList": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Every"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ],
-          "description": "`\"*\"` (every one) or a list of ids."
-        },
-        "Every": {
-          "description": "`\"*\"`: every one, and no other string.",
-          "enum": [
-            "*"
-          ],
-          "type": "string"
-        },
         "Principal": {
           "description": "A principal (`@finisher/contracts`' `PrincipalSchema`): `kind` (`human`, `agent`, `mcp`,\n`local`, `console`, `anonymous`, …), its scopes and the projects and branches it may reach.",
           "properties": {
             "branches": {
-              "$ref": "#/$defs/AllOrList"
+              "description": "Branch ids; `[\"*\"]` is every one.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "human": {
               "type": "boolean"
@@ -41904,7 +41166,11 @@
               "type": "string"
             },
             "projects": {
-              "$ref": "#/$defs/AllOrList"
+              "description": "Project ids; `[\"*\"]` is every one.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "scopes": {
               "items": {

@@ -1,8 +1,7 @@
 //! The `library` group's answers (arch D54 outputs, #325 Task 4c): the server's `library.*`
 //! answers as [`super::run`] and [`super::search::run`] pass them on unchanged
 //! (`@finisher/contracts`, `library.ts`). A library is [`LibraryView`], `LibraryViewSchema`; a
-//! scan's job is the job group's [`JobView`] (the server's `publicJob`: `params` is `{}`, no
-//! `result`). A file's `probe` stays `Value`: it is fin-probe's `Probe`, which takes unknown
+//! scan names its job by id with its state (#571 item 4). A file's `probe` stays `Value`: it is fin-probe's `Probe`, which takes unknown
 //! keys (and `fin` does not depend on fin-probe).
 
 use std::collections::BTreeMap;
@@ -12,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::registry_output::UnixMs;
 use serde_json::Value;
 
-use crate::commands::job::out::JobView;
+use crate::commands::job::out::JobState;
 
 /// `fin library ls`: the libraries this principal reaches (`LibraryListSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -41,19 +40,21 @@ pub struct StatusOutput {
     pub in_use: bool,
 }
 
-/// `fin library scan`: the scan's job, queued (`LibraryScanSuccess`; `fin wait <job>` waits).
+/// `fin library scan`: the scan's job by its id and its state, queued (`LibraryScanSuccess`;
+/// `fin wait <job>` waits, `fin job show <job>` shows it).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScanOutput {
-    pub job: JobView,
+    pub job: String,
+    pub state: JobState,
 }
 
-/// `fin library files`: one folder, its subfolders and files; `next` is the next page's
+/// `fin library files`: one folder (`folder`), its subfolders and files; `next` is the next page's
 /// cursor (`LibraryFilesSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FilesOutput {
-    pub dir: LibraryDir,
+    pub folder: LibraryDir,
     pub dirs: Vec<LibraryDir>,
     pub files: Vec<LibraryFile>,
     #[serde(default)]
@@ -106,8 +107,8 @@ pub struct SetOutput {
 pub struct LibraryView {
     pub id: String,
     pub name: String,
-    /// The root on this server; `aliases`, the paths other machines know it by.
-    pub root: String,
+    /// The root's path on this server; `aliases`, the paths other machines know it by.
+    pub root_path: String,
     pub aliases: Vec<String>,
     pub storage: Storage,
     #[serde(default)]
@@ -119,7 +120,8 @@ pub struct LibraryView {
     #[serde(default)]
     pub include: Option<Vec<String>>,
     pub exclude: Vec<String>,
-    pub kinds: Kinds,
+    /// The kinds a library probes; `["*"]` is every kind.
+    pub kinds: Vec<String>,
     pub scan: ScanSettings,
     pub hydrate: bool,
     #[serde(default)]
@@ -155,21 +157,6 @@ pub enum LibraryState {
     Paused,
 }
 
-/// The kinds a library probes: `all`, or a list.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Kinds {
-    All(AllKinds),
-    List(Vec<String>),
-}
-
-/// `all`.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub enum AllKinds {
-    All,
-}
-
 /// How often a library is polled and scanned in full (`ScanSettingsSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -178,19 +165,12 @@ pub struct ScanSettings {
     pub full_scan: FullSchedule,
 }
 
-/// `demand`, or a fixed interval in seconds.
+/// `{kind: "demand"}` (polled on demand) or `{kind: "interval", seconds}`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Poll {
-    Demand(OnDemand),
-    Seconds(u64),
-}
-
-/// `demand`.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub enum OnDemand {
     Demand,
+    Interval { seconds: u64 },
 }
 
 /// How often a library is scanned in full.
@@ -393,7 +373,7 @@ pub struct FileStage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchHit {
     /// The library's id.
-    pub library: String,
+    pub library_id: String,
     pub file_id: u64,
     pub rel_key: String,
     pub display: String,

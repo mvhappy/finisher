@@ -387,7 +387,7 @@ fn agent_actor_from_fin_session_and_fin_call() {
     assert!(
         commands(&all, "marker.add")
             .iter()
-            .all(|e| e["ctx"]["project"].is_string())
+            .all(|e| e["ctx"]["projectId"].is_string())
     );
 }
 
@@ -529,7 +529,7 @@ fn diagnostics_export_filters_limit_and_as_upload() {
     assert!(!lines(sd, root, &["--since", "2000-01-01"]).is_empty());
     let mine = lines(sd, root, &["--project", &id]);
     assert!(
-        mine.len() >= 3 && mine.iter().all(|e| e["ctx"]["project"] == id.as_str()),
+        mine.len() >= 3 && mine.iter().all(|e| e["ctx"]["projectId"] == id.as_str()),
         "{mine:?}"
     );
     // `--project` takes the folder as well.

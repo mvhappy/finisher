@@ -282,7 +282,7 @@ pub struct SuggestOutput {
 #[serde(deny_unknown_fields)]
 pub struct InstallOutput {
     pub action: InstallAction,
-    pub plugin: InstalledRow,
+    pub installed: InstalledRow,
 }
 
 /// What an install did (`PluginInstallSuccess.action`).
@@ -307,7 +307,7 @@ pub struct RemoveOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StateOutput {
-    pub plugin: InstalledRow,
+    pub installed: InstalledRow,
 }
 
 /// `fin plugin commands [<id>]`: the plugin commands this principal can run, from the server or
