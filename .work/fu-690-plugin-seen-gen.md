@@ -7,7 +7,8 @@ Issue #690, last two items (design ruling 2026-11-25):
    the cursor at its own generation; `server.hello` feature `plugin.command.seenGeneration`.
 
 ## Status
-- Done and verified; awaiting review and merge into sp4c-edit-breadth.
+- Done; review (Opus 5.5) fixes applied: plugin-run seen advice, commit-channel comments, lenient
+  cursor generation. home/sp4c-edit-breadth merged in. Awaiting merge.
 
 ## Next step
 - Review; merge; close #690 citing the merge commit.
@@ -17,6 +18,6 @@ Issue #690, last two items (design ruling 2026-11-25):
   after both), plugin_command.rs, the arch and sp7 specs; arch-321-presence edits the arch spec.
 
 ## Last verification
-- cli_seen_write 16/16, live plugin_command 8/8 (FIN_REQUIRE_SERVER=1), fin-plugin-api all pass.
-- vitest plugins-commands-seen + plugins-commands 34/34 (the 3 new person cases fail on the old host).
-- contracts 182 pass; finisherd typecheck clean; clippy -D warnings clean; gates 56/56.
+- After merging home/sp4c-edit-breadth: cli_seen_write 17/17, live plugin_command 8/8
+  (FIN_REQUIRE_SERVER=1), vitest plugins-commands-seen + plugins-commands 34/34, finisherd
+  typecheck clean, clippy -p fin --no-deps -D warnings clean, gates 56/56.
