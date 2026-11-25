@@ -1,36 +1,12 @@
 //! The 4C settings, caption, style, eval and fonts commands' registry entries (plan 4C Task
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
-use crate::commands::{cache, diagnostics, eval, fonts, project};
-use crate::registry::{Command, Mark, act, edit, read, schema_of};
-use crate::registry_output::{lines_of, output_of, read_output_with_rev};
+use crate::commands::{cache, diagnostics, fonts, project};
+use crate::registry::{Command, act, edit, read, schema_of};
+use crate::registry_output::{lines_of, output_of};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    Command {
-        output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            910,
-            "eval.frame",
-            "eval",
-            "--at <time>",
-            "frame plan at a time (server only; captions measured from pinned fonts)",
-            || schema_of::<eval::FrameArgs>("eval.frame"),
-        )
-    },
-    Command {
-        output: read_output_with_rev::<eval::out::EvalAudioOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            920,
-            "eval.audio",
-            "eval",
-            "--range <a..b>",
-            "audio plan over a range (server only)",
-            || schema_of::<eval::AudioArgs>("eval.audio"),
-        )
-    },
     Command {
         output: output_of::<crate::commands::media_caps::out::CapsOutput>(),
         ..read(

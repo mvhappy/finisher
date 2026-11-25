@@ -16,6 +16,8 @@ pub mod caption;
 pub mod clip;
 #[path = "effect.rs"]
 pub mod effect;
+#[path = "eval.rs"]
+pub mod eval;
 #[path = "graphic.rs"]
 pub mod graphic;
 #[path = "history.rs"]
@@ -75,6 +77,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (mask::ORDER, mask::COMMANDS),
     (caption::ORDER, caption::COMMANDS),
     (style::ORDER, style::COMMANDS),
+    (eval::ORDER, eval::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -102,4 +105,5 @@ pub const ROWS: &[&[Row]] = &[
     mask::ROWS,
     caption::ROWS,
     style::ROWS,
+    eval::ROWS,
 ];
