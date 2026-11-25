@@ -14,6 +14,8 @@ pub mod project;
 pub mod read;
 #[path = "review.rs"]
 pub mod review;
+#[path = "try_cmd.rs"]
+pub mod try_cmd;
 
 /// Every feature's `ORDER` and command rows, by `(ORDER, feature)`. Registry order is each
 /// row's `ord` (`registry::commands`), so this order decides nothing.
@@ -24,6 +26,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (branch::ORDER, branch::COMMANDS),
     (history::ORDER, history::COMMANDS),
     (review::ORDER, review::COMMANDS),
+    (try_cmd::ORDER, try_cmd::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -34,4 +37,5 @@ pub const ROWS: &[&[Row]] = &[
     branch::ROWS,
     history::ROWS,
     review::ROWS,
+    try_cmd::ROWS,
 ];

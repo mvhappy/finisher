@@ -78,17 +78,6 @@ pub(crate) const NONE: &[&str] = &[];
 
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
-    row!("try", rpc!("branch.create"), &["projectId", "from", "name"]),
-    row!(
-        "try.keep",
-        rpc!("history.merge"),
-        &["projectId", "from", "into"]
-    ),
-    row!(
-        "try.drop",
-        rpc_if!("branch.set", "archived" => Match::Is(true)),
-        &["projectId", "branch", "archived"]
-    ),
     row!("style.ls", rpc!(), NONE),
     row!(
         "eval.frame",
