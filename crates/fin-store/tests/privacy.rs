@@ -366,7 +366,12 @@ fn a_copy_waits_for_its_sources_files() {
         a.close().unwrap();
         for f in fs::read_dir(e.dir.join(".finisher")).unwrap() {
             let p = f.unwrap().path();
-            if p.file_name().unwrap().to_str().unwrap().starts_with("lease.") {
+            if p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("lease.")
+            {
                 fs::remove_file(p).unwrap();
             }
         }

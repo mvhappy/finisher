@@ -191,7 +191,11 @@ pub(crate) fn note_segment_writer(conn: &Connection, id: &str) -> Result<(), Sto
 pub(crate) fn forget_past_server_ids(conn: &Connection, id: &str) -> Result<(), StoreError> {
     let ids = server_ids(conn)?;
     if ids.iter().any(|i| i != id) {
-        let kept: Vec<&str> = ids.iter().map(String::as_str).filter(|i| *i == id).collect();
+        let kept: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|i| *i == id)
+            .collect();
         set_meta(conn, "serverIds", &serde_json::to_string(&kept)?)?;
     }
     Ok(())

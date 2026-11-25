@@ -1005,8 +1005,16 @@ fn branch_records_are_frames_for_every_author() {
     };
 
     let sum = p.s.seen_summary(&b, 2, 3, "bob").unwrap();
-    assert_eq!((sum.through, sum.others.len()), (3, 0), "no notice of ann's branch record");
-    assert_eq!(bob_on_b(&mut p, "b1", 2, 0.5), (4, Some(4)), "his cursor passes it");
+    assert_eq!(
+        (sum.through, sum.others.len()),
+        (3, 0),
+        "no notice of ann's branch record"
+    );
+    assert_eq!(
+        bob_on_b(&mut p, "b1", 2, 0.5),
+        (4, Some(4)),
+        "his cursor passes it"
+    );
 
     p.s.set_branch(fin_store::BranchSet {
         tx_id: "rn".into(),
@@ -1021,6 +1029,14 @@ fn branch_records_are_frames_for_every_author() {
     .unwrap();
     assert_eq!(p.s.head(&b), 5, "the rename is b's rev 5");
     let sum = p.s.seen_summary(&b, 4, 5, "bob").unwrap();
-    assert_eq!((sum.through, sum.others.len()), (5, 0), "no notice of ann's rename");
-    assert_eq!(bob_on_b(&mut p, "b2", 4, 0.6), (6, Some(6)), "his cursor passes it");
+    assert_eq!(
+        (sum.through, sum.others.len()),
+        (5, 0),
+        "no notice of ann's rename"
+    );
+    assert_eq!(
+        bob_on_b(&mut p, "b2", 4, 0.6),
+        (6, Some(6)),
+        "his cursor passes it"
+    );
 }

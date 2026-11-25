@@ -325,7 +325,9 @@ fn an_unknown_member_of_a_log_position_is_counted_not_refused() {
         from: None,
         at: Some(pos.clone()),
     });
-    let mut merge = committed(&project(), 5, vec![marker("$m", 1, "one")]).unwrap().0;
+    let mut merge = committed(&project(), 5, vec![marker("$m", 1, "one")])
+        .unwrap()
+        .0;
     merge.set_link(Link::Merge {
         merge_id: "m1".into(),
         from: "br1".into(),

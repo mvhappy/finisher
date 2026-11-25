@@ -112,8 +112,8 @@ pub fn own_frames(author: &str, records: &[&CommittedTx]) -> Vec<bool> {
                 c.link.as_deref(),
                 Some(Link::Branch { .. } | Link::BranchSet { .. })
             );
-            let frame = meta
-                || (c.tx.author == author && !copy && (c.tx.seen_rev.is_some() || !compared));
+            let frame =
+                meta || (c.tx.author == author && !copy && (c.tx.seen_rev.is_some() || !compared));
             compared |= !frame;
             frame
         })
