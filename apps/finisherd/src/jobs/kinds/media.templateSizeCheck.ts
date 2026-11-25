@@ -4,9 +4,9 @@
 // single-use worker as the base check is.
 // - `prepare` is the base check's (`copyStaged`): the bytes staged for `params.blake3`.
 // - Limits: **60 s** (`timeoutS`; a test-hooks build takes `FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S`),
-//   and memory by class (`templateSizeMemory`: 512 MiB enforced / 1 GiB sampled at 1024 and 2048,
-//   1 GiB / 1.5 GiB at 4096, 2 GiB / 3 GiB at 8192), with the worker's own address space by class
-//   on Linux; the frame's own plan is the look's budget (768 MiB). One attempt.
+//   and memory by class (`templateSizeMemory`: 512 MiB enforced / 1 GiB sampled / 1 GiB of commit
+//   charge under a Windows job object at 1024 and 2048, 1 GiB / 1.5 GiB / 2 GiB at 4096,
+//   2 GiB / 3 GiB / 4 GiB at 8192), with the worker's own address space by class on Linux; the frame's own plan is the look's budget (768 MiB). One attempt.
 // - Identity (`dedupe`): the bytes' BLAKE3 and the side.
 import type { TemplateSizeCheckParams, TemplateSizeCheckResult } from "@finisher/core-types";
 import { MEDIA_TEMPLATE_SIZE_CHECK, MEDIA_TEMPLATE_SIZE_CHECK_VERSION, templateSizeMemory } from "../../media/template-size-check.ts";

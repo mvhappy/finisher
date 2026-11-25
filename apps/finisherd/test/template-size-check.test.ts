@@ -327,12 +327,14 @@ describe("the kind's limits", () => {
     expect(kind.warm).toBe(false);
     const memory = kind.memory as (p: { side: number }) => unknown;
     expect([1024, 2048, 4096, 8192].map((side) => memory({ side }))).toEqual([
-      { fixedMiB: 512, sampledMiB: 1024 },
-      { fixedMiB: 512, sampledMiB: 1024 },
-      { fixedMiB: 1024, sampledMiB: 1536 },
-      { fixedMiB: 2048, sampledMiB: 3072 },
+      { fixedMiB: 512, sampledMiB: 1024, commitMiB: 1024 },
+      { fixedMiB: 512, sampledMiB: 1024, commitMiB: 1024 },
+      { fixedMiB: 1024, sampledMiB: 1536, commitMiB: 2048 },
+      { fixedMiB: 2048, sampledMiB: 3072, commitMiB: 4096 },
     ]);
-    expect(templateSizeMemory(4096)).toEqual({ fixedMiB: 1024, sampledMiB: 1536 });
+    expect(templateSizeMemory(4096)).toEqual({ fixedMiB: 1024, sampledMiB: 1536, commitMiB: 2048 });
+    // Never less commit charge than the base check (#462): a Windows host would otherwise keep a refusal the base passes.
+    for (const side of [1024, 2048, 4096, 8192]) expect(templateSizeMemory(side).commitMiB).toBeGreaterThanOrEqual(1024);
     const dedupe = kind.dedupe as (p: unknown) => string;
     expect(dedupe({ blake3: "b3", side: 2048 })).toBe('["media.templateSizeCheck","b3",2048]');
   });

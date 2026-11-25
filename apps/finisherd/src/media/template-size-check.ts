@@ -26,18 +26,23 @@ export function isSizeClass(side: unknown): side is number {
   return typeof side === "number" && TEMPLATE_SIZE_CLASSES.includes(side);
 }
 
-/** A sized check's memory by class (fin-media's `template_size_limits`, whose address space the worker sets). */
-const MEMORY_MIB: Readonly<Record<number, { readonly enforced: number; readonly sampled: number }>> = {
-  1024: { enforced: 512, sampled: 1024 },
-  2048: { enforced: 512, sampled: 1024 },
-  4096: { enforced: 1024, sampled: 1536 },
-  8192: { enforced: 2048, sampled: 3072 },
+/**
+ * A sized check's memory by class (fin-media's `template_size_limits`, whose address space the
+ * worker sets): resident where the kernel enforces it, the sampler's backstop, and the commit
+ * charge under a Windows job object (as the base check's, #462: twice the resident limit, the
+ * class's address space).
+ */
+const MEMORY_MIB: Readonly<Record<number, { readonly enforced: number; readonly sampled: number; readonly commit: number }>> = {
+  1024: { enforced: 512, sampled: 1024, commit: 1024 },
+  2048: { enforced: 512, sampled: 1024, commit: 1024 },
+  4096: { enforced: 1024, sampled: 1536, commit: 2048 },
+  8192: { enforced: 2048, sampled: 3072, commit: 4096 },
 };
 
 /** The memory rule of a check at `side`: the class's where the kernel enforces it, else the sampler's backstop. */
 export function templateSizeMemory(side: number): MemoryRule {
-  const m = MEMORY_MIB[side] ?? (MEMORY_MIB[8192] as { enforced: number; sampled: number });
-  return { fixedMiB: m.enforced, sampledMiB: m.sampled };
+  const m = MEMORY_MIB[side] ?? (MEMORY_MIB[8192] as { enforced: number; sampled: number; commit: number });
+  return { fixedMiB: m.enforced, sampledMiB: m.sampled, commitMiB: m.commit };
 }
 
 /** Under the `sampled` memory policy, the highest worker peak whose pass at `side` is kept: half the class's sampler limit. */
