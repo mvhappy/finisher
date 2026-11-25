@@ -185,6 +185,25 @@ pub(crate) fn check_body(
     Ok(())
 }
 
+/// A generator `body`'s refusal for want of a spec (`details.reason: notYet`, client policy:
+/// its track kind) from [`check_body`]'s `result`, held back so the caller raises it after the
+/// checks that need no spec (owner ruling 2026-11-25, #706, #757). It is the last check
+/// `check_body` makes of a generator, so none is skipped. Any other refusal is raised.
+pub(crate) fn defer_not_yet(
+    body: &ItemBody,
+    result: Result<(), CoreError>,
+) -> Result<Option<CoreError>, CoreError> {
+    match result {
+        Err(e)
+            if matches!(body, ItemBody::Generator { .. })
+                && e.details["reason"] == json!("notYet") =>
+        {
+            Ok(Some(e))
+        }
+        r => r.map(|()| None),
+    }
+}
+
 /// `INVALID_OP {reason: notYet}`: a client may not create a generator item until 8H pins the
 /// pack that declares its kind (no `ParamSpec` to check its params against). Replay and
 /// internal applies take one (schema 9 holds the member; arch D47, #314).
@@ -268,19 +287,19 @@ pub(crate) fn validate(
     // resolves, which a generator's `notYet` (an update to wait for) must not mask (#706).
     // Policy only, as the `notYet` is client only: replay runs neither.
     check_unlocked(track, None, bindings)?;
-    if let ItemBody::Generator { generator, .. } = &i.body
-        && !bindings.internal()
-    {
-        return Err(not_yet(generator));
-    }
-    check_body(
-        project,
-        &project.timelines[ti.timeline].id,
-        track,
+    // A generator's `notYet`s (its kind, its track) wait for every check that needs no spec:
+    // the body's, the position's and the carve's (#757).
+    let deferred = defer_not_yet(
         &i.body,
-        i.duration,
-        frame_of(project, ti)?,
-        bindings,
+        check_body(
+            project,
+            &project.timelines[ti.timeline].id,
+            track,
+            &i.body,
+            i.duration,
+            frame_of(project, ti)?,
+            bindings,
+        ),
     )?;
     if let ItemBody::Nested {
         timeline,
@@ -322,6 +341,14 @@ pub(crate) fn validate(
     if i.mode == InsertMode::Overwrite {
         let frame = policy_frame(project, ti, bindings)?;
         check_carve(track, i.at, i.at.checked_add(i.duration)?, frame)?;
+    }
+    if let ItemBody::Generator { generator, .. } = &i.body
+        && !bindings.internal()
+    {
+        return Err(not_yet(generator));
+    }
+    if let Some(e) = deferred {
+        return Err(e);
     }
     bindings.check_new(project, &i.id, IdKind::of_item(&i.body))?;
     Ok(ti)

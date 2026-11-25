@@ -178,15 +178,9 @@ fn policy(
     if !fits {
         return Ok(());
     }
-    // A client's kind and params first (`notYet`: a later step may lift either), then the
-    // track's kind. Which tracks a pack's kind fits is its pack's to say (8H): replay and
-    // internal applies (a redo, a merge's internal copy) take one on any track.
-    if !bindings.internal() {
-        if s.kind.builtin().is_none() {
-            return Err(not_yet(&s.kind));
-        }
-        client_params(&s.kind, &s.params)?;
-    }
+    // A built-in's track kind is the model's; which tracks a pack's kind fits is its pack's to
+    // say (8H): replay and internal applies (a redo, a merge's internal copy) take one on any
+    // track.
     if s.kind.builtin().is_some() {
         check_kind(track, &s.kind)?;
     }
@@ -206,7 +200,16 @@ fn policy(
     }
     let half = s.duration.checked_div(Rational::from_int(2))?;
     check_handles(project, track, a, half, true)?;
-    check_handles(project, track, b, half, false)
+    check_handles(project, track, b, half, false)?;
+    // A client's kind and params last (`notYet`: a later step may lift either), after every
+    // check that needs no spec (owner ruling 2026-11-25, #706, #757).
+    if !bindings.internal() {
+        if s.kind.builtin().is_none() {
+            return Err(not_yet(&s.kind));
+        }
+        client_params(&s.kind, &s.params)?;
+    }
+    Ok(())
 }
 
 /// A built-in's track-kind fit is the model's contract, not D47's extension point: it binds

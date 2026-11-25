@@ -85,11 +85,6 @@ fn checked_params(
         .with_fix("an added effect is enabled; turn it off with param.set"));
     }
     let known = params::effect_kinds().contains(&a.kind.as_str());
-    // An unknown (pack) kind has no spec until 8H: refused from a client only, so replay and
-    // internal applies (undo, merge copies, a later schema's records) keep it.
-    if !known && bindings.policy() && !bindings.internal() {
-        params::find(&ScopeOf::Effect { kind: &a.kind }, "")?;
-    }
     let mut out = BTreeMap::new();
     for (k, v) in &a.params {
         let path = format!("effects.{}.{k}", a.id);
@@ -107,6 +102,12 @@ fn checked_params(
     if !known {
         let owner = format!("effect {}", a.id);
         kind_params::check_param_count(&owner, EFFECTS, out.len(), MAX_KIND_PARAMS)?;
+        // An unknown (pack) kind has no spec until 8H: refused from a client only, so replay
+        // and internal applies (undo, merge copies, a later schema's records) keep it. After
+        // its params' structural bounds, which need no spec (#757).
+        if bindings.policy() && !bindings.internal() {
+            params::find(&ScopeOf::Effect { kind: &a.kind }, "")?;
+        }
     }
     Ok(out)
 }
