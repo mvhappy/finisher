@@ -119,6 +119,32 @@ fn a_plugin_tx_stamped_host_plus_one_is_refused_naming_both_versions() {
     );
 }
 
+/// A plugin built against an SDK below the host's breaking step (the newest schema the host's
+/// client-op steps cannot bring up) is refused with the plugin's own fix, a rebuild against this
+/// host's SDK; never the "update Finisher" fix of a plugin ahead of the host (#720).
+#[test]
+fn a_plugin_tx_below_the_breaking_step_keeps_the_rebuild_fix() {
+    let old = (0..SCHEMA_VERSION)
+        .rev()
+        .find(|&v| !fin_core::upgrade::client_ops::client_ops_readable(v))
+        .expect("a schema below every client-op step");
+    let out = outcome(json!({
+        "kind": "tx", "schemaVersion": old,
+        "ops": [{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }],
+    }));
+    assert_eq!(out["ok"], false, "{out}");
+    let e = &out["invalid"];
+    assert_eq!(e["code"], "SCHEMA_VERSION", "{out}");
+    assert_eq!(
+        e["details"],
+        json!({ "expected": SCHEMA_VERSION, "actual": old })
+    );
+    assert_eq!(
+        e["fix"], "rebuild the plugin against this host's SDK",
+        "{out}"
+    );
+}
+
 /// #720 (owner ruling, option 1): a plugin outcome stamped host + 1 with a floor the host meets
 /// and plain ops is read by the host's strict read and applied at the host's version, the floor
 /// taken off; the same with a floor above the host keeps the `SCHEMA_VERSION` refusal above.

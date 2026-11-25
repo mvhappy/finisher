@@ -11,10 +11,10 @@
 mod pending_support;
 
 use fin_core::upgrade::{RECORD_FLOOR_KEY, floor_for};
-use fin_core::{CoreError, MIN_READER_SCHEMA, SCHEMA_VERSION};
+use fin_core::{CommittedTx, CoreError, MIN_READER_SCHEMA, SCHEMA_VERSION};
 use fin_wasm::core::pending::Event;
 use fin_wasm::core::session::Session;
-use pending_support::{GENERATION, Server, commit_form, proposal, server};
+use pending_support::{GENERATION, Server, commit_form, op, proposal, server, trim};
 use serde_json::{Value, json};
 
 /// The floor this build writes beside its version: below it, as after an additive step.
@@ -188,4 +188,67 @@ fn server_refused_is_final_only_for_a_server_that_reads_no_edit() {
     let e = again.server_refused(&e, SCHEMA_VERSION).expect("final");
     assert_server_too_old(&e);
     assert_server_too_old(&again.writable().unwrap_err());
+}
+
+/// The head as a server at `version` serves it, at the store's own generation, stamped `test`
+/// (the proposals' author): it sends `seenRev` and judges (arch D41).
+fn stamped_at(s: &Server, version: u32) -> Session {
+    let mut p = serde_json::to_value(s.head()).unwrap();
+    p["schemaVersion"] = json!(version);
+    let g = s.store.generation_token("main");
+    let g = json!({ "incarnation": g.incarnation, "n": g.n }).to_string();
+    let mut sess = Session::from_snapshot(&p.to_string(), s.rev(), Some(&g)).unwrap();
+    sess.set_author(Some("test")).unwrap();
+    sess
+}
+
+/// An older server's foreign record arriving while txs are queued (#720): upcast, it feeds the
+/// seen-rev judgment and the rebase exactly as the same record at this build's version does for
+/// a twin session; the queue then sends (with the floor), resolves on the older server's own
+/// records, and ends at the server's head with nothing untracked.
+#[test]
+fn an_older_foreign_record_while_queued_is_judged_and_rebased_as_at_this_version() {
+    let mut s = server();
+    let mut sess = stamped_at(&s, older());
+    let mut twin = stamped_at(&s, SCHEMA_VERSION);
+    let (c1, c2) = (s.id("c1"), s.id("c2"));
+    for x in [&mut sess, &mut twin] {
+        x.propose(&proposal("t1", &[op(trim(&c1, -1))])).unwrap();
+        x.propose(&proposal("t2", &[marker(&s, "$m")])).unwrap();
+        x.take_events();
+    }
+    let item = |c: &CommittedTx, version: u32| {
+        let mut v = serde_json::to_value(c).unwrap();
+        v["tx"]["schemaVersion"] = json!(version);
+        v.to_string()
+    };
+    let other = s.foreign("o1", vec![trim(&c1, -1), trim(&c2, -1)]);
+    assert_eq!(sess.apply(&item(&other, older())).unwrap(), s.rev());
+    assert_eq!(twin.apply(&item(&other, SCHEMA_VERSION)).unwrap(), s.rev());
+    let events = sess.take_events();
+    assert!(!events.is_empty(), "the queue was judged and rebased");
+    assert_eq!(events, twin.take_events());
+    assert_eq!(sess.pending(), twin.pending());
+    while let Some(head) = sess.pending().first().map(|r| r.tx_id.clone()) {
+        let form = sess.mark_sent(&head).unwrap();
+        let other = twin.mark_sent(&head).unwrap();
+        assert_eq!(form.tx, other.tx, "the same tx, seenRev included");
+        assert_eq!((form.floor, other.floor), (Some(floor()), None));
+        match commit_form(&mut s, form) {
+            Ok(c) => {
+                sess.apply(&item(&c, older())).unwrap();
+                twin.apply(&item(&c, SCHEMA_VERSION)).unwrap();
+            }
+            Err(e) => {
+                sess.reject(&head, e.clone()).unwrap();
+                twin.reject(&head, e).unwrap();
+            }
+        }
+        assert_eq!(sess.take_events(), twin.take_events());
+    }
+    assert!(twin.pending().is_empty());
+    assert_eq!(sess.project(), &s.head());
+    assert_eq!(twin.project(), &s.head());
+    assert!(sess.pending_untracked().is_empty());
+    sess.writable().unwrap();
 }
