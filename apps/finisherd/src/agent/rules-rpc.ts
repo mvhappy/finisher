@@ -15,7 +15,7 @@
 // any rule with `projectId`), its record with it (#678 review). Adoption (#687 P2, `adopt.ts`): a
 // project listing gives the remembered file's hash (`rememberedHash`) and flags its lines
 // `adoptable`, `declined`, or adopted (`origin: adopt`); `agent.project.trust` with
-// `expectedRememberedHash` adopts the adoptable ones (audited `agent.project.trust` with
+// `expectedRememberedHash` and `expectedAdopt` adopts the adoptable ones it was shown (audited `agent.project.trust` with
 // `rememberedHash` and `adopted`, and one `agent.rule.add {from: adopt}` per rule); removing an
 // adopted rule without `projectId` declines it on this server (`declined: true`), the file untouched.
 import type { FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";

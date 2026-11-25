@@ -236,6 +236,8 @@ export const AgentRulesLocalizeSuccess = Schema.Struct({
  * and a file changed since is `INVALID_REQUEST {field: expectedHash, reason: changed}` (a later
  * change stops it applying again).
  */
+/** At most this many ids in `expectedAdopt`: more than a 256 KiB remembered file can hold. */
+export const EXPECTED_ADOPT_MAX = 8192;
 export const AgentProjectTrustPayload = Schema.Struct({
   projectId: Schema.String,
   expectedHash: RulesHash,
@@ -244,8 +246,8 @@ export const AgentProjectTrustPayload = Schema.Struct({
   /** Also trust `finisher.hooks.json` as the person saw it (`agent.hooks.list`'s `hooksHash`); absent: its hooks stay as they are. */
   expectedHooksHash: Schema.optionalKey(RulesHash),
   /**
-   * Also adopt every `adoptable` allow of `finisher.remembered.json` as the person saw it
-   * (`agent.rules.list`'s `rememberedHash`, #687 P2): a file changed since is `INVALID_REQUEST
+   * Binds adoption to `finisher.remembered.json` as the person saw it (`agent.rules.list`'s
+   * `rememberedHash`, #687 P2; the lines adopted are `expectedAdopt`'s): a file changed since is `INVALID_REQUEST
    * {field: expectedRememberedHash, reason: changed}` and nothing changes, the trust included.
    * Absent (an older client): nothing is adopted.
    */
@@ -255,7 +257,7 @@ export const AgentProjectTrustPayload = Schema.Struct({
    * only those still adoptable, never one it did not show (a listing taken before another trust can
    * be stale while both hashes hold). Absent: nothing is adopted.
    */
-  expectedAdopt: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)))),
+  expectedAdopt: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))).check(Schema.isMaxLength(EXPECTED_ADOPT_MAX))),
   challenge: ChallengeField,
 });
 export const AgentProjectTrustSuccess = Schema.Struct({

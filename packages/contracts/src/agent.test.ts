@@ -20,7 +20,7 @@ import {
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
-import { AgentProjectTrustPayload, AgentProjectTrustSuccess, AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess, ListedRule } from "./rules.ts";
+import { AgentProjectTrustPayload, AgentProjectTrustSuccess, EXPECTED_ADOPT_MAX, AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess, ListedRule } from "./rules.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
 import { defaultScopes, PrincipalKind } from "./auth.ts";
@@ -453,6 +453,13 @@ describe("adoption at trust (#687 P2)", () => {
     expect(payload({ projectId: "p", expectedHash: "none", challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: "abc" })._tag).toBe("Failure");
+    // The ids shown as adopted: each a rule id, at most EXPECTED_ADOPT_MAX of them.
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ["a", "b"], challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: [""], challenge: "ABC123" })._tag).toBe("Failure");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ["x".repeat(129)], challenge: "ABC123" })._tag).toBe("Failure");
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX), challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX + 1), challenge: "ABC123" })._tag).toBe("Failure");
     const success = Schema.decodeUnknownExit(AgentProjectTrustSuccess);
     expect(success({ projectId: "p", rulesHash: "none", rules: 0, trustedAt: 1, adopted: 2, rememberedHash: H })._tag).toBe("Success");
     // An older server's answer: neither.

@@ -54,13 +54,14 @@
 //   (`rules-file.ts` `encodeRemembered`); reading needs no layout. A file holding a git conflict
 //   marker line is skipped whole as `conflicted`, never parsed or resolved, its records kept.
 // - **Adoption at trust** (#687 P2, `adopt.ts`): a trust sent with `expectedRememberedHash` (the
-//   listing's `rememberedHash`, the remembered file's bytes as shown, `none` for no file) records
-//   every adoptable allow of the file for this server, in the trust's transaction. The file is
+//   listing's `rememberedHash`, the remembered file's bytes as shown, `none` for no file) and
+//   `expectedAdopt` (the ids shown as adoptable) records those still adoptable for this server, in
+//   the trust's transaction: never a line not shown, fewer when one was declined or adopted since. The file is
 //   read once, uncached, and what is hashed is what is parsed and adopted; every hash is checked
 //   before anything is written, so a change since (`INVALID_REQUEST {field: expectedRememberedHash,
 //   reason: changed}`) changes nothing, the trust included. A file read whole as nothing (not rules,
-//   another version, conflicted) adopts nothing and the trust goes through; without the hash (an
-//   older client) nothing is adopted.
+//   another version, conflicted) adopts nothing and the trust goes through; without the hash or the
+//   ids (an older client) nothing is adopted.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { PortableCommand, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";

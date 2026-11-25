@@ -3,7 +3,7 @@
 // which a `remember` writes on the server that remembered it. A person trusting the project on
 // another server adopts the others' allows there: every adoptable one, in one go, inside the trust
 // (`trust.ts` `trustProject`), bound to the remembered file as the person was shown it
-// (`expectedRememberedHash`). People only: it rides `agent.project.trust` (`agent.admin`, people,
+// (`expectedRememberedHash`) and to the lines shown as adopted (`expectedAdopt`): never more. People only: it rides `agent.project.trust` (`agent.admin`, people,
 // with the typed code), so no agent ever adopts.
 //
 // - **Adoptable**: an entry the reader took (exact, `allow`, no `where`; `trust.ts`), of
