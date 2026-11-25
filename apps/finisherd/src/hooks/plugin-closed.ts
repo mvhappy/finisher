@@ -5,7 +5,8 @@
 // purpose (three `PLUGIN_CRASHED` job ends in ten minutes, `plugins/host/crash-loop.ts`, through
 // the plugin's own commands with crafted arguments); if a crash loop removed its hooks, that
 // would switch off a `PreMerge` or `PreCommand` guard. So while a code plugin is **enabled** but
-// its state is `crashLoop` or `revoked` (or its manifest cannot be read: `unreadable`), each of its handlers on a `blockingBefore` event that
+// its state is `crashLoop` or `revoked` (or its manifest cannot be read: `unreadable`; or its store
+// folder is gone: `storeMissing`, owner decision OD2, 7F plan Task 15), each of its handlers on a `blockingBefore` event that
 // would receive the event (declared, `hooks:observe` granted, in reach: `plugins/host/hooks.ts`)
 // blocks with `HOOK_BLOCKED {reason: <state>, plugin, pluginState}` and the fix below; no job
 // runs. Observe-only, awaited and `PostCommand` handlers lapse. Only a person's disable or removal
@@ -22,32 +23,40 @@ import type { FinError, HookEvent } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { HookFailureKind } from "./process.ts";
 
-export type PluginBlockState = "crashLoop" | "revoked" | "unreadable";
+export type PluginBlockState = "crashLoop" | "revoked" | "unreadable" | "storeMissing";
 
 const WHY: Readonly<Record<PluginBlockState, string>> = {
   crashLoop: "is in a crash loop (it crashed three times within ten minutes)",
   revoked: "was revoked",
   unreadable: "has a manifest the server cannot read",
+  storeMissing: "has its plugin files missing: reinstall it",
 };
 
-/** The fix a person is given: what lifts the blocker. */
-export function pluginBlockedFix(id: string, state: PluginBlockState): string {
+/** The fix a person is given: what lifts the blocker (`version`: the installed one, named for `storeMissing`). */
+export function pluginBlockedFix(id: string, state: PluginBlockState, version?: string): string {
   const back =
     state === "crashLoop"
       ? `fix the plugin's crash and re-enable it (finisherd plugin enable ${id})`
       : state === "revoked"
         ? "install a version its revocation does not name (a bundled plugin: reinstall Finisher)"
-        : "restore its store folder (reinstall it)";
+        : state === "storeMissing"
+          ? `reinstall it (finisherd plugin install ${id}${version === undefined ? "" : `@${version}`})`
+          : "restore its store folder (reinstall it)";
   return `the plugin ${id} ${WHY[state]}, so its blocking hooks fail closed: a person may ${back}, or disable it (finisherd plugin disable ${id}) or remove it to lift them`;
 }
 
 /** `HOOK_BLOCKED` for a handler of a plugin that is not active. */
-export function pluginBlockedError(event: HookEvent, b: { readonly hook: string; readonly reason: string; readonly layer: string }, p: { readonly id: string; readonly state: PluginBlockState }): FinError {
+export function pluginBlockedError(
+  event: HookEvent,
+  b: { readonly hook: string; readonly reason: string; readonly layer: string },
+  p: { readonly id: string; readonly state: PluginBlockState; readonly version?: string },
+): FinError {
+  const why = p.state === "storeMissing" ? "plugin files missing: reinstall" : `the plugin ${p.id} ${WHY[p.state]}`;
   return finError(
     "HOOK_BLOCKED",
-    `the ${event} hook ${b.hook} blocked this: the plugin ${p.id} ${WHY[p.state]}, and its blocking hooks fail closed`,
+    `the ${event} hook ${b.hook} blocked this: ${why}${p.state === "storeMissing" ? ` (the plugin ${p.id})` : ""}, and its blocking hooks fail closed`,
     { hook: b.hook, reason: b.reason, event, layer: b.layer, plugin: p.id, pluginState: p.state },
-    pluginBlockedFix(p.id, p.state),
+    pluginBlockedFix(p.id, p.state, p.version),
   );
 }
 

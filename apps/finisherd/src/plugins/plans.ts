@@ -147,6 +147,9 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
     if (!internal && tables.openPlans(by, deps.clock()) >= MAX_OPEN_PLANS) return yield* Effect.fail(tooMany(by));
     const installed = tables.installedFull(req.id);
     const base = baseOf(tables, req.id);
+    // Reinstalling the installed version whose store folder is gone (#192: the fix of a guard
+    // failing closed `storeMissing`) plans it as an install; the commit keeps the row's switch.
+    const refill = installed !== undefined && installed.source !== "dev" && req.version === installed.version && !(yield* attemptJson<Array<{ dir: string }>>(() => native.installedDirs())).some((d) => d.dir === installed.dir);
     const listed = yield* attemptJson<Array<{ id: string }>>(() => native.search("{}"));
     const known = [...new Set([...tables.installed().map((p) => p.id), ...listed.map((l) => l.id)])].filter((id) => id !== req.id).sort();
     const body = {
@@ -154,7 +157,7 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       source: { kind: "registry", registry, ...(req.version === undefined ? {} : { version: req.version }) },
       update: req.update === true,
       allowDowngrade: req.allowDowngrade === true,
-      ...(installed === undefined ? {} : { installed: installedPlugin(installed, tables.grants(req.id), commandNamesOf(tables.store).running(req.id)) }),
+      ...(installed === undefined || refill ? {} : { installed: installedPlugin(installed, tables.grants(req.id), commandNamesOf(tables.store).running(req.id)) }),
       knownIds: known,
       // The host's record of the plugin's command names, kept after an uninstall (#727): the plan refuses re-pointing.
       commandSets: commandNamesOf(tables.store).sets(req.id),

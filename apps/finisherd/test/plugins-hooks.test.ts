@@ -739,6 +739,52 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     }
   });
 
+  // Owner decision OD2 (2026-11-17; 7F plan Task 15): deleting a plugin's store folder must not
+  // lift its guards. The start keeps such a plugin enabled (`store-sync.ts`, plugins-review); here
+  // the folder goes while the server runs, which reaches the same state at the next dispatch.
+  test("store_missing_guard_plugin_stays_enabled_and_blocks (#192): its granted blocking events block with plugin files missing: reinstall; observe handlers lapse; a restored folder or a person's disable lifts it", { timeout: 60_000 }, async () => {
+    const b = await boot(spec);
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    ok(await merge(b));
+    ok(await edit(a, b.projectId, root));
+    const away = join(tmp, "probe-away");
+    cpSync(storeDir(), away, { recursive: true });
+    rmSync(storeDir(), { recursive: true });
+    const jobs = (await hookJobs(b)).length;
+
+    const e = await merge(b);
+    expect(code(e)).toBe("HOOK_BLOCKED");
+    expect(details(e)).toMatchObject({ hook: name(".manifest"), reason: "storeMissing", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "storeMissing" });
+    expect(e.ok ? "" : e.error.message).toContain("plugin files missing: reinstall");
+    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin install ${PLUGIN}@1.0.0`);
+    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin disable ${PLUGIN}`);
+    expect(details(await edit(a, b.projectId, root))).toMatchObject({ hook: name(".manifest"), reason: "storeMissing", event: "PreCommand" });
+    // Nothing ran, and the observe-only handler lapsed: only the synthetic blockers are listed.
+    expect((await hookJobs(b)).length).toBe(jobs);
+    expect((await pluginRows(b)).every((h) => h.id === ".manifest")).toBe(true);
+    expect(withTables((t) => t.installedOne(PLUGIN))).toMatchObject({ enabled: true, state: "active" });
+
+    // The files back (a reinstall puts the same version's folder back): the guards run again.
+    cpSync(away, storeDir(), { recursive: true });
+    ok(await merge(b));
+    ok(await edit(a, b.projectId, root));
+    expect((await pluginRows(b)).map((h) => h.id)).toEqual(["gate", "guard", "seen"]);
+
+    // Gone again; only a person's disable lifts the block.
+    rmSync(storeDir(), { recursive: true });
+    expect(details(await merge(b))).toMatchObject({ reason: "storeMissing" });
+    ok(await confirmed(await srv().console(), "plugin.disable", { id: PLUGIN }));
+    ok(await merge(b));
+    ok(await edit(a, b.projectId, root));
+  });
+
+  test("store_missing_without_blocking_grants_lapses (#192): a plugin granted no blocking event blocks nothing when its folder is gone", { timeout: 30_000 }, async () => {
+    const b = await boot({ ...spec, grants: [observe("SessionEnd")] });
+    rmSync(storeDir(), { recursive: true });
+    ok(await merge(b));
+  });
+
   test("in_flight_crash_loop_or_revocation_fails_closed: a hook job that fails PLUGIN_CRASH_LOOP or PLUGIN_REVOKED blocks; PLUGIN_DISABLED does not", () => {
     expect(jobFailure({ code: "PLUGIN_CRASH_LOOP" })).toMatchObject({ kind: "unavailable", closed: "crashLoop" });
     expect(jobFailure({ code: "PLUGIN_REVOKED" })).toMatchObject({ kind: "unavailable", closed: "revoked" });

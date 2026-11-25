@@ -69,7 +69,8 @@ export interface PluginsShape {
   /** Installs, updates and checks the plugins that come with the app (Task 10); runs at start. */
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
   /** Aligns the store's folders with the rows: orphans are deleted, rows without a folder disabled. */
-  readonly reconcileStore: () => Effect.Effect<void, FinError>;
+  /** The start's store check (`store-sync.ts`): its notices, each also logged as a warning. */
+  readonly reconcileStore: () => Effect.Effect<readonly string[], FinError>;
   /**
    * Records every installed code plugin's command names (#550) at start: plugins installed
    * before the table, and any an older build changed since. One whose manifest no longer
@@ -215,8 +216,9 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     bundled: bundled.status,
     syncBundled: () => bundled.sync(),
     reconcileStore: () =>
-      Effect.map(reconcileStore(native, tables, clock), (r) => {
+      Effect.flatMap(reconcileStore(native, tables, clock), (r) => {
         problems = r.problems;
+        return Effect.as(Effect.forEach(r.notices, (n) => Effect.logWarning(n), { discard: true }), r.notices);
       }),
     recordCommandNames: () =>
       Effect.andThen(
