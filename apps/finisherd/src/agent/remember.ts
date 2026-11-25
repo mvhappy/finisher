@@ -68,7 +68,8 @@ import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { cardPortable, type PortableNow, portableNowAt } from "./portable-names.ts";
-import type { PathWorker } from "./path-worker.ts";
+import { LATE } from "./path-job.ts";
+import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { bindingFor, isRootCommand, type RootRegistry } from "./portable-roots.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
@@ -98,31 +99,50 @@ const readFile = (path: string) => readRulesFile(path, USE);
 
 const NOTICE_UNTRUSTED = `The rule is written to ${REMEMBERED_FILE} and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.`;
 
+/** What the answer-time lookup found off the event loop (`portableNowOf`): the card's portable name, and the session's workspace's real path for a card named relative to it. */
+export interface AnswerNow {
+  readonly portable?: PortableNow;
+  readonly workspace?: string;
+}
+
 /**
  * The command a card remembers: its subject's, or for a built-in workspace card named relative
- * to the workspace (`subject.workspace`) the decided name it was made from (module docs).
+ * to the workspace (`subject.workspace`) the decided name it was made from (module docs), under
+ * the real workspace the answer-time lookup resolved (`real`; without it none, #530 review).
  */
-function commandOf(d: RememberDeps, a: Approval): string | undefined {
+function commandOf(d: RememberDeps, a: Approval, real: string | undefined): string | undefined {
   const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
   const root = isObject(a.subject) ? a.subject.workspace : undefined;
   if (command === undefined || (root !== "real" && root !== "given")) return command;
   const s = d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
-  return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId));
+  return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId), process.platform, real);
+}
+
+/** The session's workspace's real path now, off the event loop (a path job); undefined when it is gone, fails or does not answer. */
+async function realWorkspaceOf(d: RememberDeps, given: string): Promise<string | undefined> {
+  const platform = d.platform ?? process.platform;
+  const job = { workspace: given, platform: typeof platform === "string" ? platform : process.platform, naming: { workspace: given } };
+  const answer = await (d.paths ?? pathWorker()).run(job, platform);
+  return answer === LATE || answer.named === undefined || !answer.named.ok ? undefined : answer.named.workspace;
 }
 
 /**
- * The answer-time lookup a portable card needs at `project` (module docs), off the event loop: its
- * portable name now, for `remember`'s `portableNow`. It writes nothing, so `agent.approval.answer`
- * runs it interruptibly and then writes and records the answer in one uninterruptible step
+ * The answer-time lookup (module docs), off the event loop: for a card named relative to the real
+ * workspace, that workspace's real path now (#530 review: never resolved on the loop); at
+ * `project`, the card's portable name now. It writes nothing, so `agent.approval.answer` runs it
+ * interruptibly and then writes and records the answer in one uninterruptible step
  * (`approvals.ts`; #717 review B1: an answer interrupted mid-lookup writes no rule).
  */
-export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<PortableNow | undefined> {
-  const command = scope === "project" ? commandOf(d, a) : undefined;
-  const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
+export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<AnswerNow | undefined> {
+  const s = d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
+  const given = dir === undefined ? undefined : join(dir, "workspace", a.sessionId);
+  const workspace = given !== undefined && isObject(a.subject) && a.subject.workspace === "real" ? await realWorkspaceOf(d, given) : undefined;
+  const command = scope === "project" ? commandOf(d, a, workspace) : undefined;
   // Under the session's workspace resolved now (#687 P4): a `${workspace}` name, or a `${project}` one outside it.
-  return command === undefined || dir === undefined ? undefined : portableNowAt(command, dir, d.platform, join(dir, "workspace", a.sessionId), d.roots?.roots() ?? [], d.paths);
+  const portable = command === undefined || dir === undefined || cardPortable(a.subject, command) === undefined ? undefined : await portableNowAt(command, dir, d.platform, given, d.roots?.roots() ?? [], d.paths);
+  return portable === undefined && workspace === undefined ? undefined : { ...(portable === undefined ? {} : { portable }), ...(workspace === undefined ? {} : { workspace }) };
 }
 
 /** `portableNowOf`, then `remember`, then its audit row (`commit`): a test helper (the answer path splits them, `approvals.ts`). */
@@ -133,16 +153,21 @@ export async function rememberAnswer(d: RememberDeps, a: Approval, decision: App
 }
 
 /**
- * The rule a `remember` asks for, written where its scope says (module docs). `portableNow`: the
- * card's portable name at answer time (`portableNowOf`); without it a portable card is refused
- * `project`, never looked up here on the event loop.
+ * The rule a `remember` asks for, written where its scope says (module docs). `looked`: what the
+ * answer-time lookup found (`portableNowOf`); without its portable name a portable card is
+ * refused `project`, and without its workspace a card named relative to the real workspace
+ * remembers nothing: neither is looked up here on the event loop.
  */
-export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: PortableNow): Remembered {
+export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, looked?: AnswerNow): Remembered {
+  const portableNow = looked?.portable;
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
   // Only the scopes the card offers (module docs, #592, #672): `approvals.ts` refuses first.
   if (!scopesOf(a).includes(scope)) throw scopeRefused(a, scope);
-  const command = commandOf(d, a);
+  const command = commandOf(d, a, looked?.workspace);
+  if (command === undefined && isObject(a.subject) && a.subject.workspace === "real") {
+    throw finError("INVALID_REQUEST", "this approval's workspace did not resolve in time, so its file cannot be named to remember", { field: "remember", reason: "workspaceUnresolved" }, "answer without remember, or retry once the workspace's folder answers");
+  }
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // At `project`, a portable card writes its portable name (module docs): that is what must be exact.
   const portable = scope === "project" ? cardPortable(a.subject, command) : undefined;

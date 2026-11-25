@@ -192,6 +192,8 @@ export interface Explained {
   readonly portable?: string;
   /** What the decision resolved each target to, for a request that binds (`RequestPaths.opened`): the built-in tools open exactly that. */
   readonly opened?: readonly Decided[];
+  /** An ask's workspace real path, as the decision's path job resolved it (`RequestPaths.workspace`): a built-in card names its path relative to it. */
+  readonly workspace?: string;
   /**
    * What did not answer in time, when the decision failed closed for it: a deny so caused is the
    * retryable `decisionLate` (first decision or one taken again after a card, `builtin/workspace-rules.ts`,
@@ -407,13 +409,15 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const facts: Facts = {};
       const x: Explained = yield* decide(s, req, facts);
       const opened = facts.paths?.opened();
+      // A card's root (`builtin/workspace-rules.ts`): only an ask carries it.
+      const workspace = x.decision === "ask" ? facts.paths?.workspace() : undefined;
       // A deny that waited on nothing late (a matching rule, a check answered in time) stands as it is.
       const late = x.decision === "deny" && facts.certain === true ? undefined : (facts.late ?? facts.paths?.late);
       // A file tool's rememberable ask: its card's target by its portable name, when it has one.
       const paths = facts.paths;
       const files = x.decision === "ask" && x.remember !== false && paths?.class === "file" ? yield* Effect.orElseSucceed(Effect.tryPromise(() => paths.targets()), () => null) : undefined;
       const portable = files?.find((t) => t.name === x.command)?.portable;
-      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late === undefined ? {} : { late }), ...(portable === undefined ? {} : { portable }) } satisfies Explained;
+      return { ...x, ...(opened === undefined ? {} : { opened }), ...(workspace === undefined ? {} : { workspace }), ...(late === undefined ? {} : { late }), ...(portable === undefined ? {} : { portable }) } satisfies Explained;
     });
   return {
     explain,

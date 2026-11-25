@@ -143,7 +143,8 @@ describe("harness.ask (AM-2)", () => {
   });
 
   test("cli_request_with_no_rule_asks: a codex request no rule names asks under harness.ask, on its most specific name", async () => {
-    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME });
+    // With the workspace its path job resolved (`Explained.workspace`, #530 review).
+    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME, workspace: realpathSync.native(join(dirs.get("P1")!, "workspace", "S1")) });
     expect(await explain(cli("WebFetch", null))).toMatchObject({ ...HARNESS_ASK, command: "tool:WebFetch" });
     // Every mode, the policy's allow included.
     for (const mode of ["plan", "draft", "auto"] as const) expect(await explain(READ, session({ mode })), mode).toMatchObject(HARNESS_ASK);

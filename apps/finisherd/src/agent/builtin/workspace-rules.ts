@@ -82,7 +82,7 @@ import { denied, interrupted, pause, shape, WAIT_SLICE_MS, waitingOnApprovals } 
 import type { Late } from "../path-identity.ts";
 import { pathFree } from "./path-free.ts";
 import { type BuiltinToolsDeps, builtinTools } from "./tools.ts";
-import { realWorkspace, relativeName } from "./workspace-names.ts";
+import { relativeName } from "./workspace-names.ts";
 import { segments, WORKSPACE_TOOLS } from "./workspace-tools.ts";
 
 const RPC = "provider.request";
@@ -236,7 +236,8 @@ async function decidedAgain(d: WorkspaceRulesDeps, c: ToolCall, first: Explained
 
 /** The card's subject: its name relative to the workspace (`workspace-names.ts`). */
 function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<Explained["layer"]>, input: unknown, platform: NodeJS.Platform) {
-  const named = relativeName(x.command, call.cwd, realWorkspace(call.cwd), platform);
+  // The real workspace as the decision resolved it, never on the event loop (#530 review).
+  const named = relativeName(x.command, call.cwd, x.workspace, platform);
   // A name outside the workspace is the request's own words, never remembered.
   const command = named?.command ?? `tool:${call.tool}(${String((input as { path?: unknown } | null)?.path ?? ".")})`;
   // Its `${workspace}` name (#687 P4), relative to the real workspace only: offers `session` and `project` (`remember-scopes.ts`).

@@ -43,13 +43,13 @@ export interface WriteJob {
   readonly resolved: boolean;
 }
 
-/** A card's target at answer time (`portable-names.ts`): its kernel path, and the session's workspace's real path. */
+/** A card's target at answer time (`portable-names.ts`): its kernel path, and the session's workspace's real path (`remember.ts`: the workspace alone). */
 export interface NamingJob {
-  readonly target: string;
+  readonly target?: string;
   readonly workspace?: string;
 }
 
-/** A naming's answer: `ok: false` when the workspace fails otherwise than gone; else the target's kernel path (null: it does not resolve) and the workspace's real path (absent: not asked, or gone). */
+/** A naming's answer: `ok: false` when the workspace fails otherwise than gone; else the target's kernel path (null: it does not resolve, or none asked) and the workspace's real path (absent: not asked, or gone). */
 export type Named = { readonly ok: false } | { readonly ok: true; readonly real: string | null; readonly workspace?: string };
 
 /** The overlap check at a session's start or on the providers line (`cli-overlap.ts` `overlapRefusal`): the rule, the writable roots as given, the projects whose session roots count. */
@@ -164,7 +164,7 @@ function nameNow(job: NamingJob, env: PathEnv): Named {
       if (code !== "ENOENT" && code !== "ENOTDIR") return { ok: false };
     }
   }
-  return { ok: true, real: kernelPath(job.target, env), ...(workspace === undefined ? {} : { workspace }) };
+  return { ok: true, real: job.target === undefined ? null : kernelPath(job.target, env), ...(workspace === undefined ? {} : { workspace }) };
 }
 
 /**
@@ -174,7 +174,7 @@ function nameNow(job: NamingJob, env: PathEnv): Named {
  */
 export function touchedBy(job: PathJob): string[] {
   const ws = typeof job.workspace === "string" ? job.workspace : job.workspace.real;
-  if (job.naming !== undefined) return [ws, job.naming.target, ...(job.naming.workspace === undefined ? [] : [job.naming.workspace])];
+  if (job.naming !== undefined) return [ws, ...[job.naming.target, job.naming.workspace].filter((p) => p !== undefined)];
   if (job.spell === undefined) return [];
   const env = { platform: job.platform, path: pathForPlatform(job.platform) };
   const out = [ws];

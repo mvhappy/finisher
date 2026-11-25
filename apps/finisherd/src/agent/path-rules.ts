@@ -306,6 +306,7 @@ export class RequestPaths {
   readonly #big: boolean;
   #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
   #decided: readonly Decided[] | undefined;
+  #workspace: string | undefined;
   #late: Late | undefined;
   #roots: Promise<{ readonly project: string | undefined; readonly sessions: string | null | undefined }> | undefined;
 
@@ -329,6 +330,15 @@ export class RequestPaths {
    */
   opened(): readonly Decided[] | undefined {
     return this.#decided;
+  }
+
+  /**
+   * The workspace's real path as this decision's path job resolved it (`path-spell.ts`); undefined
+   * when nothing needed it, it did not resolve, or the job did not answer: never resolved again on
+   * the event loop (#530 review; a card names its path relative to it, `builtin/workspace-rules.ts`).
+   */
+  workspace(): string | undefined {
+    return this.#workspace;
   }
 
   /** What did not answer within its wait, so the rules failed closed (module docs, "Cost"); undefined: nothing. */
@@ -355,6 +365,7 @@ export class RequestPaths {
     if (r === undefined) return none;
     this.#decided = r.decided;
     const { spelled, cwd, resolved } = r;
+    if (resolved) this.#workspace = cwd;
     return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };
   }
 

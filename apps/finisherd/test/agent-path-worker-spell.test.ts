@@ -14,8 +14,11 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type Explained, providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { PathWorker } from "../src/agent/path-worker.ts";
 import { portableNowAt } from "../src/agent/portable-names.ts";
+import { portableNowOf, remember, type RememberDeps } from "../src/agent/remember.ts";
+import type { Approval } from "@finisher/contracts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { cardPath } from "./support/card-path.ts";
+import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const HOST = process.platform;
 const DEAD_ENTRY = new URL("./support/path-worker-dead.ts", import.meta.url);
@@ -253,5 +256,28 @@ describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)",
     expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
     // A dead workspace names nothing either.
     expect(await portableNowAt(command, proj, HOST, ws, [], worker([ws]))).toBeUndefined();
+  });
+  describe("a built-in card's workspace is the one the decision resolved, never resolved on the loop (#530 review)", () => {
+    const ask = { id: "a", effect: "ask", command: "tool:Read(*)", layer: "user", source: "test", createdAt: 0 } satisfies Rule;
+    const call = { tool: "workspace_read", input: { path: "./a.txt" }, bind: true };
+
+    test("the decision carries the workspace's real path; on a dead workspace it is an ask, late, with none", async () => {
+      expect(await decider([ask], worker(), "configured")(call)).toMatchObject({ decision: "ask", rule: "a", workspace: ws });
+      const r = await ticking(() => decider([ask], worker([ws]), "configured")(call));
+      expect(r.value).toMatchObject({ decision: "ask", rule: "a", late: { what: "path" } });
+      expect(r.value.workspace).toBeUndefined();
+      expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+    });
+
+    test("answer time: the real workspace is looked up in the path worker; a dead one remembers nothing", async () => {
+      const a = { id: "A1", sessionId: "S1", subject: { command: "tool:workspace_read(./a.txt)", workspace: "real" } } as unknown as Approval;
+      const deps = (paths: PathWorker) => ({ sessions: { get: () => session }, dirOf: () => proj, platform: HOST, paths }) as unknown as RememberDeps;
+      expect(await portableNowOf(deps(worker()), a, "session")).toEqual({ workspace: ws });
+      const r = await ticking(() => portableNowOf(deps(worker([ws])), a, "session"));
+      expect(r.value).toBeUndefined();
+      expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+      // Without the workspace the lookup resolved, `remember` refuses: it never resolves one on the loop.
+      expect(() => remember(deps(worker()), a, "allow", "session", PEOPLE, r.value)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceUnresolved" }) }));
+    });
   });
 });

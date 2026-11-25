@@ -111,7 +111,7 @@ import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
 import { NEVER_REMEMBERED, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
-import type { PortableNow } from "./portable-names.ts";
+import type { AnswerNow } from "./remember.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** How long a person has to answer a rule or provider card (spec §7.3). */
@@ -337,10 +337,10 @@ export interface ApprovalsDeps {
   readonly opened?: (s: Session, a: Approval, node: Record<string, unknown>) => void | Promise<void>;
   /** Records a person's answer (`Runtime.approve`, which also settles a provider request). */
   readonly approve?: (id: string, decision: ApprovalDecision, by: Principal) => Effect.Effect<{ approval: Approval }, FinError>;
-  /** Writes the rule a `remember` asks for (`remember.ts`), synchronously; `portableNow`: `portableNow`'s answer. */
-  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: PortableNow) => Remembered;
-  /** The card's portable name at answer time, looked up off the loop before the write (`remember.ts` `portableNowOf`; #717). */
-  readonly portableNow?: (a: Approval, scope: RememberScope) => Promise<PortableNow | undefined>;
+  /** Writes the rule a `remember` asks for (`remember.ts`), synchronously; `now`: `portableNow`'s answer. */
+  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, now?: AnswerNow) => Remembered;
+  /** The card's portable name and workspace at answer time, looked up off the loop before the write (`remember.ts` `portableNowOf`; #717, #530). */
+  readonly portableNow?: (a: Approval, scope: RememberScope) => Promise<AnswerNow | undefined>;
 }
 
 /** Thrown inside the ask's transaction to roll it back: no run is left to wait on the card. */

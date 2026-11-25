@@ -631,9 +631,14 @@ describe("ruledWorkspaceTools waiting on a card", () => {
   });
 
   test("the card is named by the injected platform: a Windows decided name is relative to the workspace on any host (#592)", async () => {
-    const r = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", wait: () => Effect.succeed("allow" as const) });
-    await r.tools.run({ ...CALL, cwd: "C:\\w\\S1" }, new AbortController().signal);
+    // The decision's own resolved workspace (`Explained.workspace`, #530 review): the card never resolves one.
+    const r = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", first: { workspace: "C:\\w\\S1" }, wait: () => Effect.succeed("allow" as const) });
+    await r.tools.run({ ...CALL, cwd: "C:\\w\\given" }, new AbortController().signal);
     expect(r.subjects[0]).toMatchObject({ command: "tool:workspace_read(./f.txt)", workspace: "real" });
+    // Without it (a decision whose workspace did not resolve), only the configured spelling names it.
+    const g = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", wait: () => Effect.succeed("allow" as const) });
+    await g.tools.run({ ...CALL, cwd: "C:\\w\\S1" }, new AbortController().signal);
+    expect(g.subjects[0]).toMatchObject({ command: "tool:workspace_read(./f.txt)", workspace: "given" });
   });
 
   test("an abort during the wait is SESSION_INTERRUPTED: the card is withdrawn and the call never runs", async () => {
