@@ -18,5 +18,5 @@ Coordinator: owner answer on cap (16 Mi vs 10 M) and the worker's memory size; t
   the cap passes 4 GiB AS / 3 GiB resident and ends as a worker crash.
 
 ## Last verification
-See report: cargo tests (fin-container, fin-probe, fin-media, fin-library, fin-workers
-media_probe, fin-node render_facts), clippy -D warnings, vitest 9 files, typecheck.
+Round 3: golden + long PCM tests, fin-container/probe/library/media/codecs tests, fin-workers
+media_probe+media_pcm+apple_aac_probe, render_facts, clippy (+fin-codecs, fin-wasm), vitest 9 files 196 passed, typecheck: all pass.
