@@ -457,6 +457,14 @@ fn every_variant() -> Vec<Op> {
         .into(),
     );
     ops.push(fin_core::MaskRemove { item: "c1".into() }.into());
+    // The test-only synthetic op (#317).
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    ops.push(
+        fin_core::ops::SkewProbeOp {
+            value: Some(fin_core::SkewProbe::Seen),
+        }
+        .into(),
+    );
     // Adding a variant breaks this match, so the list above cannot silently fall behind.
     for op in &ops {
         match op {
@@ -519,6 +527,8 @@ fn every_variant() -> Vec<Op> {
             | Op::CaptionSetStyle(_)
             | Op::MaskSet(_)
             | Op::MaskRemove(_) => {}
+            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+            Op::SkewProbe(_) => {}
         }
     }
     ops

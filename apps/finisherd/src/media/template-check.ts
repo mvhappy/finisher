@@ -61,7 +61,7 @@ import type { RenderManifest, TemplateCheckResult, TemplateChecked, TemplateChec
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./look-check-queue.ts";
@@ -107,7 +107,7 @@ export function templateUnchecked(fingerprint: string, reason: TemplateUnchecked
 /** `error` naming `asset` (the commit gate's) and the fingerprint checked. */
 function naming(e: Pick<FinErrorData, "code" | "message" | "details"> & { readonly fix?: string | undefined }, fingerprint: string, asset: string | undefined): FinError {
   const details = { ...((e.details as object | undefined) ?? {}), ...(asset === undefined ? {} : { asset }), fingerprint };
-  return finError(e.code, e.message, details, e.fix);
+  return finErrorRaw(e.code, e.message, details, e.fix);
 }
 
 /**

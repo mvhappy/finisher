@@ -134,6 +134,8 @@ pub fn plan_undo_to(
                     link: Some(Box::new(Link::Undo {
                         undoes: vec![unit.id.clone()],
                     })),
+                    // Planned, not served: the store's write echoes the floor it stores.
+                    min_schema_version: None,
                 });
                 head = rebased.applied.project;
             }

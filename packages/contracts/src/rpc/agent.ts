@@ -9,7 +9,7 @@ import { AgentGuidePayload, AgentGuideSuccess } from "../agent-guide.ts";
 import { AgentNotePayload, AgentNoteSuccess } from "../agent-note.ts";
 import { AgentApprovalAnswerPayload, AgentApprovalAnswerSuccess, AgentApprovalListPayload, AgentApprovalListSuccess, AgentApprovalWaitPayload, AgentApprovalWaitSuccess, AgentProvidersPayload, AgentProvidersSuccess, AgentSelfSuccess, AgentSelfTryPayload, AgentSessionControlPayload, AgentSessionControlSuccess, AgentSessionDeletePayload, AgentSessionDeleteSuccess, AgentSessionGetPayload, AgentSessionGetSuccess, AgentSessionListPayload, AgentSessionListSuccess, AgentSessionPromptPayload, AgentSessionPromptSuccess, AgentSessionResumePayload, AgentSessionResumeSuccess, AgentSessionRollbackPayload, AgentSessionRollbackSuccess, AgentSessionStartPayload, AgentSessionStartSuccess, AgentSessionSteerPayload, AgentSessionSteerSuccess, AgentSessionWaitPayload, AgentSessionWaitSuccess, AgentWatchPayload, WatchItem } from "../agent.ts";
 import { AgentHooksListPayload, AgentHooksListSuccess } from "../hooks.ts";
-import { AgentProjectTrustPayload, AgentProjectTrustSuccess, AgentRulesAddPayload, AgentRulesAddSuccess, AgentRulesListPayload, AgentRulesListSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess } from "../rules.ts";
+import { AgentProjectTrustPayload, AgentProjectTrustSuccess, AgentRulesAddPayload, AgentRulesAddSuccess, AgentRulesListPayload, AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess } from "../rules.ts";
 import { AgentSavedPromptListPayload, AgentSavedPromptListSuccess, AgentSavedPromptRunPayload, AgentSavedPromptRunSuccess } from "../saved-prompts.ts";
 import type { PrincipalKind } from "../auth.ts";
 import { FinError } from "../errors.ts";
@@ -43,6 +43,7 @@ export const RPCS = [
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),
   Rpc.make("agent.rules.add", { payload: AgentRulesAddPayload, success: AgentRulesAddSuccess, error: FinError }),
   Rpc.make("agent.rules.remove", { payload: AgentRulesRemovePayload, success: AgentRulesRemoveSuccess, error: FinError }),
+  Rpc.make("agent.rules.localize", { payload: AgentRulesLocalizePayload, success: AgentRulesLocalizeSuccess, error: FinError }), // #672
   Rpc.make("agent.project.trust", { payload: AgentProjectTrustPayload, success: AgentProjectTrustSuccess, error: FinError }),
   Rpc.make("agent.hooks.list", { payload: AgentHooksListPayload, success: AgentHooksListSuccess, error: FinError }), // 7F
   Rpc.make("agent.savedPrompt.list", { payload: AgentSavedPromptListPayload, success: AgentSavedPromptListSuccess, error: FinError }),
@@ -124,7 +125,11 @@ export const RULES: RulesFor<typeof RPCS> = {
   // change with the typed code. A rule's or trust's project is checked for reach.
   "agent.rules.list": { scopes: ["agent.read"], resolve: PROJECT },
   "agent.rules.add": { scopes: ["agent.admin"], resolve: PROJECT, only: "people" },
-  "agent.rules.remove": { scopes: ["agent.admin"], only: "people" },
+  // A local rule, or one of a project's finisher.remembered.json (#678 review; its project checked for reach).
+  "agent.rules.remove": { scopes: ["agent.admin"], resolve: PROJECT, only: "people" },
+  // #672: rewrites the project's shared finisher.rules.json (and, #678, appends this server's other
+  // remembered allows to finisher.remembered.json); a dry run changes nothing, so it needs no code.
+  "agent.rules.localize": { scopes: ["agent.admin"], resolve: PROJECT, only: "people", unconfirmedIf: (p) => (p.dryRun === true ? "readOnly" : undefined) },
   "agent.project.trust": { scopes: ["agent.admin"], resolve: PROJECT, only: "people" },
   "agent.hooks.list": { scopes: ["agent.admin"], resolve: PROJECT, only: "people", unconfirmed: "readOnly" }, // 7F: the hooks, a person's to read
   // Saved prompts (7B Task 10, spec §6.4): anyone may read the list; running one starts a session

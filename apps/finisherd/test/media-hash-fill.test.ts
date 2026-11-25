@@ -10,7 +10,7 @@ import { type FinError, type JobView, type Principal } from "@finisher/contracts
 import { blake3Hex, Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { finError, toFinError } from "../src/errors.ts";
+import { finError, finErrorRaw, toFinError } from "../src/errors.ts";
 import { type MediaHashHost, fileLine, mediaHashKind } from "../src/jobs/kinds/media.hash.ts";
 import { sampledFingerprintOf } from "../src/media/asset-url.ts";
 import { HASH_AUTHOR, HashFill } from "../src/media/hash-fill.ts";
@@ -263,7 +263,7 @@ describe("review of Tasks 11 and 15", () => {
   test("a hash that could not be recorded is logged and fails the waiting call (B2)", async () => {
     const { fill, asset, addLarge, state, logged } = await setup();
     const { id } = await addLarge("big.bin", MiB);
-    state.refuse = finError("STORE_BUSY", "the store is busy", {});
+    state.refuse = finErrorRaw("STORE_BUSY", "the store is busy", {});
     await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id, { wait: true })))).resolves.toMatchObject({ code: "STORE_BUSY" });
     expect(logged.join("\n")).toMatch(/hash of asset .* was not recorded on main: STORE_BUSY/);
     expect((await asset(id)).contentHash).toBeUndefined();

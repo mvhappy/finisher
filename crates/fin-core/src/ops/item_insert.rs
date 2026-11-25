@@ -262,13 +262,17 @@ pub(crate) fn validate(
     bindings: &Bindings,
 ) -> Result<TrackAt, CoreError> {
     let i = payload(op)?;
+    let ti = track_index(project, &bindings.resolve(&i.track)?)?;
+    let track = ti.get(project);
+    // The lock first, as `param.set` and `effect.add`: a locked track is the conflict a person
+    // resolves, which a generator's `notYet` (an update to wait for) must not mask (#706).
+    // Policy only, as the `notYet` is client only: replay runs neither.
+    check_unlocked(track, None, bindings)?;
     if let ItemBody::Generator { generator, .. } = &i.body
         && !bindings.internal()
     {
         return Err(not_yet(generator));
     }
-    let ti = track_index(project, &bindings.resolve(&i.track)?)?;
-    let track = ti.get(project);
     check_body(
         project,
         &project.timelines[ti.timeline].id,
@@ -300,7 +304,6 @@ pub(crate) fn validate(
     // Policy (skipped on replay). An insert inside an item also overlaps it, which replay
     // still rejects through the structural track check.
     if bindings.policy() {
-        check_unlocked(track, None, bindings)?;
         if i.at < Rational::zero() {
             return Err(invalid_range(
                 "insert position must not be negative",

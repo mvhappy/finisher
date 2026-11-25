@@ -242,6 +242,10 @@ describe("destinations", () => {
       expect(await code(out), out).toBe("EXPORT_DESTINATION");
     }
     expect(existsSync(join(dir, "assets", "frames"))).toBe(false);
+    // The project's state files (fin-sandbox PROJECT_STATE, #678 review): no folder at their names.
+    for (const out of ["finisher.remembered.json", "finisher.rules.json/frames", "finisher.project.json"]) expect(await code(out), out).toBe("EXPORT_DESTINATION");
+    expect(existsSync(join(dir, "finisher.remembered.json"))).toBe(false);
+    expect(existsSync(join(dir, "finisher.rules.json"))).toBe(false);
     if (process.platform !== "win32") {
       symlinkSync(join(dir, "assets"), join(dir, "sneaky"));
       expect(await code("sneaky/inner")).toBe("EXPORT_DESTINATION");

@@ -17,7 +17,7 @@ import type { PreviewFramePlan, PreviewFramesParams } from "@finisher/core-types
 import type { Engine, MediaCache } from "@finisher/fin-node";
 import { mediaPreviewFramesPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -125,7 +125,7 @@ function checkRequest(r: PreviewFramesRequest): FinError | undefined {
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the preview frames job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the preview frames job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 /** Whether the entry `key` holds `file` (it is served for `projects` when it does). */
@@ -155,7 +155,7 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
       const deadline = () => (started ??= deadlineIn(deps.waitMs ?? LOOK_WAIT_MS));
       return yield* once(owner, req, deadline).pipe(
         Effect.catchIf(moved, () => once(owner, req, deadline)),
-        Effect.mapError((e) => (moved(e) ? finError(e.code, "the branch moved while the preview frames were drawn", { ...(e.details as object), retryable: true }, "ask for the frames again") : e)),
+        Effect.mapError((e) => (moved(e) ? finErrorRaw(e.code, "the branch moved while the preview frames were drawn", { ...(e.details as object), retryable: true }, "ask for the frames again") : e)),
       );
     });
   const once = (owner: JobOwner, req: PreviewFramesRequest, shared: () => Deadline): Effect.Effect<PreviewFramesAnswer, FinError> =>

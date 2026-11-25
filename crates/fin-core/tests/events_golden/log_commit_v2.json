@@ -1,0 +1,1 @@
+{"baseRev":3,"intent":[{"author":"k1:3f000000000000000000000000000000","baseRev":3,"branch":"br1","ops":[{"delta":"1/2","edge":"end","item":"c1","mode":"ripple","op":"item.trim"}],"schemaVersion":9,"txId":"01JC0000000000000000000002"}],"micros":812,"ops":{"item.trim":1},"outcome":"accepted","record":"edit"}

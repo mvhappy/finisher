@@ -208,6 +208,7 @@ fn candidate_steps_mirror_restores_inside_positions() {
     assert_eq!(plan.merged, ["e1", "e2"]);
     let copy = &plan.planned[0];
     let committed = CommittedTx {
+        min_schema_version: None,
         rev: 2,
         tx: copy.intent.clone(),
         diff: copy.applied.diff.clone(),

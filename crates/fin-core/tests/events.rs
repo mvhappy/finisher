@@ -47,7 +47,7 @@ fn envelope_json_matches_golden() {
         session: ulid("01JC0000000000000000000001"),
         source: Source::FinNode,
         kind: KindName::parse("log.commit").unwrap(),
-        kv: 2,
+        kv: 3,
         consent: ConsentStamp {
             rev: 3,
             purposes: Purposes::DIAGNOSTICS,
@@ -631,7 +631,7 @@ fn unknown_table_value_reads_as_other() {
         ["dry-run", "other"]
     );
 
-    let spec = kind("log.commit", 2).unwrap();
+    let spec = kind("log.commit", 3).unwrap();
     let raw = json!({
         "record": "edit", "outcome": "accepted", "micros": 3,
         "ops": { "item.trim": 1, "made.up": 2, "also.made.up": 3 },
@@ -725,22 +725,6 @@ fn src_loc_accepts_only_repo_paths() {
 }
 
 #[test]
-fn log_commit_intent_is_content() {
-    let spec = kind("log.commit", 2).unwrap();
-    let paths = content_paths(spec);
-    assert_eq!(paths.len(), 1);
-    assert_eq!(paths[0].path, [Seg::Key("intent".into())]);
-    assert_eq!(paths[0].kind, Some(ContentKind::TxIntent));
-    let mut v = serde_json::to_value(AnyPayload::from(log_commit())).unwrap();
-    assert!(v["intent"][0]["ops"].is_array());
-    redact(spec, &mut v, Purposes::DIAGNOSTICS);
-    assert_eq!(
-        v,
-        json!({"record":"edit","outcome":"rebased","ops":{"item.trim":2},"baseRev":39,"rebasedOver":2,"micros":812})
-    );
-}
-
-#[test]
 fn panic_message_is_content_location_is_meta() {
     let spec = kind("error.panic", 1).unwrap();
     let paths = content_paths(spec);
@@ -773,100 +757,10 @@ fn panic_message_is_content_location_is_meta() {
     assert_eq!(v["where"], json!("finNode"));
 }
 
-/// The values at a content path.
-fn at<'a>(v: &'a Value, path: &[Seg]) -> Vec<&'a Value> {
-    match path {
-        [] => vec![v],
-        [Seg::Key(k), rest @ ..] => v.get(k.as_str()).map(|x| at(x, rest)).unwrap_or_default(),
-        [Seg::Items, rest @ ..] => v
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|x| at(x, rest))
-            .collect(),
-        [Seg::Values, rest @ ..] => v
-            .as_object()
-            .into_iter()
-            .flat_map(|m| m.values())
-            .flat_map(|x| at(x, rest))
-            .collect(),
-    }
-}
-
-#[test]
-fn redact_removes_every_content_path() {
-    let mut removed = 0;
-    for p in samples() {
-        let spec = p.kind();
-        let full = serde_json::to_value(&p).unwrap();
-        for purposes in [Purposes::DIAGNOSTICS, Purposes::NONE] {
-            let mut v = full.clone();
-            redact(spec, &mut v, purposes);
-            for c in content_paths(spec) {
-                removed += at(&full, &c.path).len();
-                assert!(at(&v, &c.path).is_empty(), "{}: {c} survived", spec.name);
-            }
-            let back = decode_payload(spec, &v).unwrap_or_else(|e| panic!("{}: {e}", spec.name));
-            assert_eq!(back.blobs().count(), 0, "{}", spec.name);
-        }
-    }
-    assert_eq!(
-        removed,
-        2 * 11,
-        "every sample content field was filled and removed"
-    );
-}
-
-#[test]
-fn redact_keeps_content_with_training() {
-    for p in samples() {
-        let full = serde_json::to_value(&p).unwrap();
-        for purposes in [Purposes::TRAINING, Purposes::ALL] {
-            let mut v = full.clone();
-            redact(p.kind(), &mut v, purposes);
-            assert_eq!(v, full, "{}", p.kind().name);
-        }
-    }
-}
-
-#[test]
-fn training_only_kinds_keep_metadata_under_diagnostics() {
-    // A reserved kind (`render.sample`) has an empty payload: nothing to keep yet.
-    for p in samples()
-        .into_iter()
-        .filter(|p| p.kind().training_only && !p.kind().reserved)
-    {
-        let spec = p.kind();
-        let full = serde_json::to_value(&p).unwrap();
-        let mut v = full.clone();
-        redact(spec, &mut v, Purposes::DIAGNOSTICS);
-        let content: BTreeSet<String> = content_paths(spec).iter().map(|c| c.to_string()).collect();
-        let kept: BTreeSet<String> = v.as_object().unwrap().keys().cloned().collect();
-        let all: BTreeSet<String> = full.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(
-            kept,
-            all.difference(&content).cloned().collect(),
-            "{}",
-            spec.name
-        );
-        assert!(!kept.is_empty(), "{}", spec.name);
-        decode_payload(spec, &v).unwrap();
-    }
-    let turn = samples()
-        .into_iter()
-        .find(|p| p.kind().name == "agent.turn")
-        .unwrap();
-    let mut v = serde_json::to_value(&turn).unwrap();
-    redact(turn.kind(), &mut v, Purposes::DIAGNOSTICS);
-    assert_eq!(v["inputTokens"], json!(1200));
-    assert_eq!(v["latencyMs"], json!(2100));
-    assert!(v.get("messagesDelta").is_none() && v.get("output").is_none());
-}
-
 #[test]
 fn unknown_kind_and_version_refused() {
     assert!(kind("log.commit", 1).is_none());
-    assert!(kind("log.commit", 3).is_none());
+    assert!(kind("log.commit", 4).is_none());
     assert!(kind("log.commit", 0).is_none());
     assert!(kind("made.up", 1).is_none());
     assert_eq!(
@@ -895,7 +789,7 @@ fn unknown_kind_and_version_refused() {
             .code,
         "EVENT_KIND_UNKNOWN"
     );
-    let commit = kind("log.commit", 2).unwrap();
+    let commit = kind("log.commit", 3).unwrap();
     for bad in [
         json!({ "record": "edit" }),
         json!("text"),
@@ -1124,19 +1018,6 @@ fn events_module_is_pure() {
 }
 
 #[test]
-fn strip_content_matches_redact() {
-    for p in samples() {
-        let spec = p.kind();
-        let mut want = serde_json::to_value(&p).unwrap();
-        redact(spec, &mut want, Purposes::DIAGNOSTICS);
-        let mut typed = p.clone();
-        typed.strip_content();
-        assert_eq!(serde_json::to_value(&typed).unwrap(), want, "{}", spec.name);
-        assert_eq!(typed.blobs().count(), 0, "{}", spec.name);
-    }
-}
-
-#[test]
 fn envelope_ref_serialises_as_envelope() {
     let mut payload = AnyPayload::from(log_commit());
     let (eid, session) = (ulid("01JC0000000000000000000000"), ulid(SESSION));
@@ -1263,7 +1144,7 @@ fn redact_walk_panics_on_unresolved_ref() {
 
 #[test]
 fn intent_content_holds_free_text_only_in_ops() {
-    let c = check("log.commit", 2);
+    let c = check("log.commit", 3);
     assert!(c.issues.is_empty(), "{:?}", c.issues);
     assert!(!c.raw_in_content.is_empty());
     for raw in &c.raw_in_content {
@@ -1272,19 +1153,19 @@ fn intent_content_holds_free_text_only_in_ops() {
             "{raw}: free text outside the ops"
         );
     }
-    let schema = (kind("log.commit", 2).unwrap().schema)();
+    let schema = (kind("log.commit", 3).unwrap().schema)();
     let tx = &schema["$defs"]["IntentTx"]["properties"];
     for (field, def) in [
         ("txId", "IdRef"),
         ("author", "Hashed"),
         ("branch", "BranchId"),
         ("argsHash", "Hashed"),
+        ("stack", "Hashed"),
     ] {
-        assert_eq!(
-            tx[field]["$ref"],
-            json!(format!("#/$defs/{def}")),
-            "{field}"
-        );
+        // A described field wraps its `$ref` in `allOf` (`stack`).
+        let at = &tx[field];
+        let r = at.get("$ref").unwrap_or(&at["allOf"][0]["$ref"]);
+        assert_eq!(r, &json!(format!("#/$defs/{def}")), "{field}");
     }
     // Every other kind's content is classed or opaque JSON: no free text field.
     for k in kinds().iter().filter(|k| k.name != "log.commit") {

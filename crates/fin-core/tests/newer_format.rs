@@ -3,6 +3,12 @@
 //! (`REPLAY_FAILED`, `INVALID_FORMAT`); the floor a writer stamps beside the version is
 //! omitted while it equals the version, and written since the first additive step (9 → 10,
 //! #316).
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -61,6 +67,7 @@ fn newer(e: &CoreError, kind: &str, version: u32, floor: u32, class: &str) {
 }
 
 /// One version up with no floor: the floor is the version, above the reader.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn newer_record_without_a_floor_is_breaking() {
     let mut v = record_value();
@@ -165,6 +172,7 @@ fn replaying_a_newer_intent_is_newer_format() {
 /// written now carries it right after `schemaVersion`; an older version's floor is omitted (it
 /// equals that version). The project JSON never holds one: a snapshot's floor is beside it
 /// (`SNAPSHOT_FLOOR_KEY`, in the store's row or a `.fsnap` header).
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_floor_is_omitted_while_it_equals_the_version() {
     assert_eq!((MIN_READER_SCHEMA, S), (9, 10));

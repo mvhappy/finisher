@@ -54,7 +54,10 @@
 //   normalise, or whose `..` walk reaches another file, a search (Glob, Grep, LS,
 //   `workspace_list`), more than 16 targets and an oversized input are never lifted, and their
 //   cards say `remember: false` (`Explained.remember`; `path-rules.ts` "Lifts" and "Cost": the
-//   targets are resolved once, only when an ask needs them).
+//   targets are resolved once, only when an ask needs them). A target of the session's project
+//   is also named by its portable name (`portable-names.ts`, #687 P1): a portable remembered allow
+//   lifts by it, and an ask's card carries its target's (`Explained.portable`), so `project` can
+//   remember it.
 // - **While the `agent` profile is not enforced** (owner Q3a, 2026-11-12; the request's
 //   `unconfined`: its session sandbox runs `direct`, or under a launcher that confines nothing;
 //   `"cli"` when only the CLI process starts `direct`, owner question O5, and then only the
@@ -114,12 +117,12 @@ import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
 import type { SessionWorkspace } from "./session-workspace.ts";
+import { SHELL_TOOLS } from "./shell-tools.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
-/** The shell's names (AM-7, 7D Task 20): Claude Code's `Bash` and Codex's `shell`. */
-export const SHELL_TOOLS: readonly string[] = ["Bash", "shell"];
+export { SHELL_TOOLS } from "./shell-tools.ts";
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
  * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's own `shell`
@@ -185,6 +188,8 @@ export interface Explained {
   readonly folder?: string;
   /** An ask no remembered allow can lift (a search, a path that does not normalise or walks elsewhere): its card offers no remember. */
   readonly remember?: false;
+  /** An ask's card target by its portable name (`portable-names.ts`, #687 P1): `remember` at `project` writes it. */
+  readonly portable?: string;
   /** What the decision resolved each target to, for a request that binds (`RequestPaths.opened`): the built-in tools open exactly that. */
   readonly opened?: readonly Decided[];
   /**
@@ -295,6 +300,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         platform: d.platform ?? process.platform,
         writeTools: WRITE_TOOLS,
         ...(req.bind === true ? { bind: true } : {}),
+        ...(dirOfSession === undefined ? {} : { project: dirOfSession }),
         text,
         ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
       };
@@ -384,8 +390,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         // lifted: a search, a path that does not normalise or walks elsewhere); its card names the
         // first that is not.
         const files = yield* targets;
-        const all = files === undefined ? [{ name: specific, liftable: true }] : (files ?? []);
-        const lifted = all.map((t) => (t.liftable && exactlyRememberable(t.name) ? harnessLift(t.name, s, layered.rules, layered.lifts) : undefined));
+        const all: NonNullable<typeof files> = files === undefined ? [{ name: specific, liftable: true }] : (files ?? []);
+        const lifted = all.map((t) => (t.liftable && (exactlyRememberable(t.name) || t.portable !== undefined) ? harnessLift(t.name, s, layered.rules, layered.lifts, t.portable) : undefined));
         const miss = lifted.findIndex((l) => l === undefined);
         const remember = all.length === 0 || all.some((t) => !t.liftable) ? { remember: false as const } : {};
         if (all.length === 0 || miss >= 0) return { decision: "ask", reason: "harness", rule: HARNESS_ASK_RULE, layer: "local", command: all[miss]?.name ?? specific, ...remember } satisfies Explained;
@@ -401,7 +407,11 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const opened = facts.paths?.opened();
       // A deny that waited on nothing late (a matching rule, a check answered in time) stands as it is.
       const late = x.decision === "deny" && facts.certain === true ? undefined : (facts.late ?? facts.paths?.late);
-      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late === undefined ? {} : { late }) } satisfies Explained;
+      // A file tool's rememberable ask: its card's target by its portable name, when it has one.
+      const paths = facts.paths;
+      const files = x.decision === "ask" && x.remember !== false && paths?.class === "file" ? yield* Effect.orElseSucceed(Effect.tryPromise(() => paths.targets()), () => null) : undefined;
+      const portable = files?.find((t) => t.name === x.command)?.portable;
+      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late === undefined ? {} : { late }), ...(portable === undefined ? {} : { portable }) } satisfies Explained;
     });
   return {
     explain,

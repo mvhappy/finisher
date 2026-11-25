@@ -8,7 +8,7 @@
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
-use fin_core::plugin_paths::{redact_for_plugin, redact_value};
+use fin_core::plugin_paths::{Roots, redact_for_plugin, redact_value_in};
 use fin_core::{CoreError, Project};
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
@@ -80,10 +80,11 @@ pub fn plugin_redact_project(project_json: String) -> Result<String> {
 }
 
 /// `pluginRedactPaths`: `json` (a plugin-bound hook payload) with every string outside the
-/// project replaced by its file name (#511, `fin_core::plugin_paths::redact_value`), as JSON
-/// (keys sorted). `INVALID_REQUEST` when it is not JSON.
+/// project replaced by its file name (#511, `fin_core::plugin_paths::redact_value`), then each
+/// path inside longer text, under `roots` (the host's folders) and by shape (#545,
+/// `redact_value_in`), as JSON (keys sorted). `INVALID_REQUEST` when it is not JSON.
 #[napi(catch_unwind)]
-pub fn plugin_redact_paths(json: String) -> Result<String> {
+pub fn plugin_redact_paths(json: String, roots: Option<Vec<String>>) -> Result<String> {
     guarded(
         || {
             let mut v: serde_json::Value = serde_json::from_str(&json).map_err(|e| {
@@ -92,7 +93,7 @@ pub fn plugin_redact_paths(json: String) -> Result<String> {
                     format!("the payload is not JSON: {e}"),
                 ))
             })?;
-            redact_value(&mut v);
+            redact_value_in(&mut v, &Roots::new(roots.iter().flatten()));
             encode(&v)
         },
         || {},

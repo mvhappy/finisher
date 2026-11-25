@@ -1,12 +1,12 @@
 // The pure retry policy and isolation (5C-1 plan Task 10, Decisions 31, 32).
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { finError } from "../../src/errors.ts";
+import { finError, finErrorRaw } from "../../src/errors.ts";
 import type { JobHostExitInfo } from "../../src/jobs/host.ts";
 import { afterRun, backoffMs, budget, classify, type FailureFacts, type IsolationState, nextRun, nextStep, startIsolation, withoutDone } from "../../src/jobs/isolation.ts";
 
 const exit = (o: Partial<JobHostExitInfo> & { reason: string }): JobHostExitInfo => ({ stderrTail: "", lifetimeMs: 1, ...o }) as unknown as JobHostExitInfo;
-const err = (code: string) => finError(code, code);
+const err = (code: string) => finErrorRaw(code, code);
 
 describe("classification", () => {
   test("classification_table", () => {

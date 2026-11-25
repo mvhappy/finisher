@@ -80,6 +80,10 @@ impl LogRec {
             diff: self.diff.clone(),
             bindings: self.record.bindings.clone(),
             link,
+            min_schema_version: crate::upgrade::served_floor(
+                self.record.schema_version,
+                self.record.min_schema_version,
+            ),
         })
     }
 }

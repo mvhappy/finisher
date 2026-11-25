@@ -102,6 +102,8 @@ test("clippy_flags_each_disallowed_method", (t) => {
   mkdirSync(join(dir, "src"));
   writeFileSync(join(dir, "Cargo.toml"), '[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2024"\n[workspace]\n');
   writeFileSync(join(dir, "clippy.toml"), CLIPPY);
+  // The fixture sits outside the repository: it runs the repository's toolchain, not rustup's default (a host may have none).
+  writeFileSync(join(dir, "rust-toolchain.toml"), readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "rust-toolchain.toml")));
   writeFileSync(join(dir, "src/lib.rs"), `pub fn all(p: &std::path::Path) {\n${calls.join("\n")}\n}\n`);
   const r = spawnSync("cargo", ["clippy", "--offline", "--message-format=json"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28 });
   const flagged = new Set();
