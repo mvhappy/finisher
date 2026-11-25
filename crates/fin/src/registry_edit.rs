@@ -2,34 +2,10 @@
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
 use crate::commands::item::out as i;
-use crate::commands::{bin, clip, item, marker, media, timeline, track, transition};
+use crate::commands::{bin, item, marker, media, timeline, track, transition};
 use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    edit::<i::ClipInsert>(
-        400,
-        "clip.insert",
-        "clip",
-        "--track <t> --at <time|after:cN|end> --asset <aN> [--in <time>] (--dur <time>|--out <time>) [--mode ripple|overwrite] [--no-audio] [--audio-track <t>]",
-        "insert a clip (ripple by default) with its linked audio; binds $clip ($audio, $link)",
-        || one_of(schema_of::<clip::InsertArgs>("clip.insert"), "dur", "out"),
-    ),
-    edit::<i::ClipTrim>(
-        410,
-        "clip.trim",
-        "clip",
-        "<cN> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
-        "move one edge by a signed delta (ripple by default); echoes edgePosition",
-        || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
-    ),
-    edit::<i::ClipDelete>(
-        420,
-        "clip.delete",
-        "clip",
-        "<cN> [--mode ripple|lift]",
-        "delete a clip (ripple closes the gap, lift leaves it)",
-        || schema_of::<clip::DeleteArgs>("clip.delete"),
-    ),
     edit::<i::ImageInsert>(
         430,
         "image.insert",

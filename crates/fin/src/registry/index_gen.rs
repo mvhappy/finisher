@@ -8,6 +8,8 @@ use crate::registry_rpcs::Row;
 pub mod asset;
 #[path = "branch.rs"]
 pub mod branch;
+#[path = "clip.rs"]
+pub mod clip;
 #[path = "history.rs"]
 pub mod history;
 #[path = "project.rs"]
@@ -30,6 +32,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (review::ORDER, review::COMMANDS),
     (try_cmd::ORDER, try_cmd::COMMANDS),
     (asset::ORDER, asset::COMMANDS),
+    (clip::ORDER, clip::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -42,4 +45,5 @@ pub const ROWS: &[&[Row]] = &[
     review::ROWS,
     try_cmd::ROWS,
     asset::ROWS,
+    clip::ROWS,
 ];

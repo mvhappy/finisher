@@ -56,29 +56,9 @@ macro_rules! insert {
         )
     };
 }
-pub(crate) use op;
+pub(crate) use {op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
-    row!(
-        "clip.insert",
-        &[
-            RpcUse {
-                method: "tx.commit",
-                matches: &[(OP, Match::Eq("item.insert")), (KIND, Match::Eq("clip"))]
-            },
-            RpcUse {
-                method: "tx.commit",
-                matches: &[(OP, Match::Eq("clip.insert"))]
-            },
-        ],
-        TX
-    ),
-    row!("clip.trim", op_or_alias!("item.trim", "clip.trim"), TX),
-    row!(
-        "clip.delete",
-        op_or_alias!("item.delete", "clip.delete"),
-        TX
-    ),
     row!("image.insert", insert!("image"), TX),
     row!("graphic.insert", insert!("graphic"), TX),
     row!("item.insert", insert!("nested"), TX),
