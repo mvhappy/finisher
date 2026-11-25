@@ -525,3 +525,28 @@ fn a_snapshot_rows_kind_is_read_from_the_index() {
         .unwrap();
     assert_eq!(kind(0), (None, None));
 }
+
+/// A write whose lease refusal was held back for a subtree reason (spec 4 §4.9.3) and whose
+/// `f` caught it is still refused, never a silent planned success.
+#[test]
+fn a_caught_held_back_refusal_still_refuses() {
+    let (tmp, _a) = store();
+    let mut b = Store::open(&tmp.path().join("data"), &tmp.path().join("p")).unwrap();
+    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    // Some other branch is read-only by its subtree, so the lease's refusal is held back.
+    b.import.scopes.insert(
+        "elsewhere".into(),
+        crate::BranchReadOnly {
+            reason: ReadOnlyReason::ChainFork,
+            scope: "elsewhere".into(),
+        },
+    );
+    let err = b
+        .write("caught", false, |ctx| {
+            assert!(ctx.refuse_scoped(MAIN).is_err(), "the held-back refusal");
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "PROJECT_READ_ONLY");
+    assert_eq!(b.take_write_outcome(), None);
+}

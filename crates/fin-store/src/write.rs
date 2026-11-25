@@ -29,7 +29,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::branch::lineage;
 use crate::db::{self, SNAPSHOT_EVERY};
-use crate::{Head, Store, StoreError, branch_not_found, refresh};
+use crate::{Head, ReadOnlyReason, Store, StoreError, branch_not_found, refresh};
 
 /// How old a passed lease check a write may rely on. Safe because a write only touches the
 /// local database: every write to the folder (each segment export) takes its own full check.
@@ -375,6 +375,8 @@ impl Store {
             return Ok(None);
         }
         let mut deferred = None;
+        // The lease reason behind `deferred`, kept after `f` takes the refusal.
+        let mut held_back = None;
         let fenced = if dry_run {
             None
         } else {
@@ -390,6 +392,7 @@ impl Store {
                 if !self.branch_reasons_possible() {
                     return Err(e);
                 }
+                held_back = Some(reason);
                 // A subtree reason and `REMOTE_OWNER` outrank the lease's (spec 4 §4.9.3),
                 // and which branch this write changes is known only inside `f`: it runs
                 // rolled back.
@@ -468,6 +471,13 @@ impl Store {
         } = ctx;
         let Some(epoch) = epoch else {
             txn.rollback()?;
+            if !dry_run {
+                // A real write without an epoch had its lease refusal held back: `f` met it
+                // and may have caught it, but the write is refused all the same, never a
+                // silent plan.
+                let reason = held_back.unwrap_or(ReadOnlyReason::LeaseLost);
+                return Err(crate::import::read_only_error(&self.project_id, reason));
+            }
             self.write_outcome = Some(WriteOutcome::Planned);
             return Ok(Some(out));
         };
