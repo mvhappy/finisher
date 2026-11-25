@@ -156,6 +156,72 @@ fn a_failed_seed_rebuild_keeps_the_branch_read_only_until_a_manual_rebuild() {
     commit(&mut s, "late", vec![asset("/m/late.mov")]);
 }
 
+/// A failure of the disk, not of the data: full, or a transient I/O error.
+fn transient(n: u32) -> fin_store::StoreError {
+    match n {
+        0 => fin_store::StoreError::Db(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+            None,
+        )),
+        1 => fin_store::StoreError::Io {
+            path: "project.fdb.rebuild-x".into(),
+            source: std::io::Error::from(std::io::ErrorKind::StorageFull),
+        },
+        _ => fin_store::StoreError::Db(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR_WRITE),
+            None,
+        )),
+    }
+}
+
+/// Disk-full and transient I/O failures wait and retry with a growing backoff while the branch
+/// stays read-only (#762, owner ruling 2026-11-25 amending #578); nothing is recorded.
+#[test]
+fn a_disk_full_or_io_failure_waits_and_retries_with_backoff() {
+    let e = env();
+    let mut s = lied(&e);
+    let mut wait = 60;
+    for n in 0..3 {
+        let job = s.take_due_seed_rebuild().expect("due");
+        assert!(
+            s.finish_seed_rebuild(&job, SeedRebuildOutcome::Failed(transient(n)))
+                .is_none()
+        );
+        assert_eq!(meta(&s, "seedRebuildFailed"), None, "try {n}");
+        assert_eq!(seed_warning(&s)["rebuild"], "waiting", "try {n}");
+        let err: CoreError = try_commit(&mut s, "late", vec![asset("/m/late.mov")]).unwrap_err();
+        assert_eq!(err.details["reason"], "CATCHING_UP", "{err:?}");
+        // Not before the wait, which doubles each time.
+        e.advance(wait - 1);
+        assert!(!s.seed_rebuild_due(), "try {n}: due before {wait} s");
+        e.advance(2);
+        assert!(s.seed_rebuild_due(), "try {n}: not due after {wait} s");
+        wait *= 2;
+    }
+    // Then it goes through, and the branch takes writes.
+    assert!(rebuild_now(&mut s).is_some());
+    commit(&mut s, "late", vec![asset("/m/late.mov")]);
+}
+
+/// A failure of the data (here a corrupt read) is no reason to wait: recorded, as before.
+#[test]
+fn a_deterministic_failure_still_records_seed_rebuild_failed() {
+    let e = env();
+    let mut s = lied(&e);
+    let job = s.take_due_seed_rebuild().expect("due");
+    let corrupt = fin_store::StoreError::Db(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+        None,
+    ));
+    assert!(
+        s.finish_seed_rebuild(&job, SeedRebuildOutcome::Failed(corrupt))
+            .is_none()
+    );
+    assert_eq!(meta(&s, "seedRebuildFailed").as_deref(), Some("DB_ERROR"));
+    e.advance(61);
+    assert!(!s.seed_rebuild_due(), "not tried again");
+}
+
 /// A cancel during the build's import pass stops it there: no segment is read after it, and
 /// no verify runs (#578 review: a long call must not wait for the rest of the build).
 #[test]

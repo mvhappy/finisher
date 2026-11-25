@@ -20,9 +20,12 @@
 //!   (another store has the database open: wait), the swap (`files::swap`, the old database
 //!   kept as `replaced-*`), a new connection, and the next tick's import pass. A changed
 //!   database discards the build and tries again after [`WAIT_CHANGED`]; a folder that could
-//!   not be read in full (`REBUILD_DEFERRED`, `REBUILD_WOULD_LOSE`) after [`WAIT_FOLDER`]. Any
-//!   other failure is recorded (`seedRebuildFailed`): the branches stay read-only until
-//!   `fin project rebuild`, as after a failed rebuild at an open.
+//!   not be read in full (`REBUILD_DEFERRED`, `REBUILD_WOULD_LOSE`) after [`WAIT_FOLDER`]. A
+//!   failure of the disk, not of the data (full, or a transient I/O error: [`transient`]),
+//!   is tried again after a wait that starts at [`WAIT_DISK_FIRST`] and doubles up to
+//!   [`WAIT_DISK_MAX`] (#762, owner ruling 2026-11-25 amending #578); the branches stay
+//!   read-only meanwhile. Any other failure is recorded (`seedRebuildFailed`): the branches
+//!   stay read-only until `fin project rebuild`, as after a failed rebuild at an open.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,6 +48,12 @@ pub const WAIT_CHANGED: Duration = Duration::from_secs(60);
 /// A build that found the folder incomplete, or the database in use by another store, is
 /// tried again after this.
 pub const WAIT_FOLDER: Duration = Duration::from_secs(10 * 60);
+
+/// A build that failed on the disk ([`transient`]) is first tried again after this; each
+/// further such failure doubles the wait, up to [`WAIT_DISK_MAX`].
+pub const WAIT_DISK_FIRST: Duration = Duration::from_secs(60);
+/// The longest wait after a disk failure.
+pub const WAIT_DISK_MAX: Duration = Duration::from_secs(30 * 60);
 
 /// The error code of a cancelled build (never recorded: [`SeedRebuildOutcome::Cancelled`]).
 const CANCELLED: &str = "REBUILD_CANCELLED";
@@ -299,7 +308,7 @@ impl Store {
             SeedRebuildOutcome::Built(b) => b,
             SeedRebuildOutcome::Cancelled => return None,
             SeedRebuildOutcome::Failed(e) => {
-                self.seed_rebuild_failed(&CoreError::from(e).code);
+                self.seed_rebuild_failed(e);
                 return None;
             }
         };
@@ -314,7 +323,7 @@ impl Store {
         match self.swap_seed_rebuild(*built) {
             Ok(r) => Some(r),
             Err(e) => {
-                self.seed_rebuild_failed(&CoreError::from(e).code);
+                self.seed_rebuild_failed(e);
                 None
             }
         }
@@ -336,11 +345,18 @@ impl Store {
     }
 
     /// A failed build: one that waits for the folder (or for another store to let go of the
-    /// database) is tried again later; any other is recorded, and the affected branches stay
-    /// read-only until `fin project rebuild`.
-    fn seed_rebuild_failed(&mut self, code: &str) {
+    /// database) is tried again later, one that failed on the disk after a growing wait; any
+    /// other is recorded, and the affected branches stay read-only until `fin project rebuild`.
+    fn seed_rebuild_failed(&mut self, e: StoreError) {
+        if transient(&e) {
+            let wait = self.phase.seed_rebuild_backoff.unwrap_or(WAIT_DISK_FIRST);
+            self.phase.seed_rebuild_backoff = Some((wait * 2).min(WAIT_DISK_MAX));
+            self.wait_seed_rebuild(wait);
+            return;
+        }
+        let code = CoreError::from(e).code;
         if matches!(
-            code,
+            code.as_str(),
             "REBUILD_DEFERRED" | "REBUILD_WOULD_LOSE" | "DB_IN_USE"
         ) {
             self.wait_seed_rebuild(WAIT_FOLDER);
@@ -348,7 +364,7 @@ impl Store {
         }
         // Not recorded: the next due check tries again (a database that cannot be written
         // fails the next write too).
-        let _ = db::set_meta(&self.conn, crate::diffs::SEED_REBUILD_FAILED, code);
+        let _ = db::set_meta(&self.conn, crate::diffs::SEED_REBUILD_FAILED, &code);
     }
 
     /// The swap under the exclusive `db.lock`, then the store's state for the new database.
@@ -385,8 +401,37 @@ impl Store {
         self.adopt_rebuilt(Some(report.clone()))?;
         self.import.keep_read_only(read_only);
         self.phase.seed_rebuild_wait = None;
+        self.phase.seed_rebuild_backoff = None;
         self.phase.seed_rebuild_discarded = 0;
         self.queue_rebuilt();
         Ok(report)
     }
 }
+
+/// A failure of the disk, not of the data (module docs): SQLite's disk full (`SQLITE_FULL`)
+/// or I/O error (`SQLITE_IOERR` and its extended codes), or an OS error that the disk is full
+/// (`ENOSPC`, a quota), the device failed (`EIO`) or the call may succeed later (`EAGAIN`,
+/// interrupted, timed out). Anything else, a corrupt or unreadable record among it, is not.
+fn transient(e: &StoreError) -> bool {
+    use std::io::ErrorKind;
+    match e {
+        StoreError::Db(rusqlite::Error::SqliteFailure(f, _)) => matches!(
+            f.code,
+            rusqlite::ErrorCode::DiskFull | rusqlite::ErrorCode::SystemIoFailure
+        ),
+        StoreError::Io { source, .. } => {
+            matches!(
+                source.kind(),
+                ErrorKind::StorageFull
+                    | ErrorKind::QuotaExceeded
+                    | ErrorKind::WouldBlock
+                    | ErrorKind::Interrupted
+                    | ErrorKind::TimedOut
+            ) || cfg!(unix) && source.raw_os_error() == Some(EIO)
+        }
+        _ => false,
+    }
+}
+
+/// `EIO` (the same on Linux and macOS).
+const EIO: i32 = 5;

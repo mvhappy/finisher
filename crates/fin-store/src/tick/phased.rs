@@ -54,6 +54,9 @@ pub(crate) struct Phase {
     /// In-session seed rebuilds discarded because the database changed while they built,
     /// since the last swap (status `SEED_DIFFERS` `details.discarded`).
     pub(crate) seed_rebuild_discarded: u32,
+    /// The wait after the in-session seed rebuild's next disk failure (`None`: the first,
+    /// `crate::rebuild::live`'s `WAIT_DISK_FIRST`; #762).
+    pub(crate) seed_rebuild_backoff: Option<std::time::Duration>,
     /// Rows this store's connection changed in committed transactions
     /// (`crate::rebuild::watch_commits`).
     pub(crate) commits: Arc<crate::rebuild::Commits>,
