@@ -174,7 +174,7 @@ impl Store {
                 .flatten();
             let when = match &failed {
                 Some(code) => format!("its rebuild from the log alone failed ({code})"),
-                None => "the next open rebuilds it from the log alone".to_string(),
+                None => "it is rebuilt from the log alone while the project stays open (once the server is quiet and every record is exported), or at the next open".to_string(),
             };
             // Those branches and their descendants are read-only, `CATCHING_UP` (#578).
             let read_only: Vec<String> = crate::db::branches(&self.conn)
@@ -195,12 +195,12 @@ impl Store {
                 ),
                 details: Some(match &failed {
                     Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code, "compactionWaits": true, "readOnly": read_only }),
-                    None => serde_json::json!({ "seqs": seeds, "rebuild": "nextOpen", "compactionWaits": true, "readOnly": read_only }),
+                    None => serde_json::json!({ "seqs": seeds, "rebuild": "due", "compactionWaits": true, "readOnly": read_only }),
                 }),
                 fix: Some(
                     match failed {
                         Some(_) => "run fin project rebuild (it takes no snapshot); fin project verify shows the difference",
-                        None => "reopen the project (or run fin project rebuild); fin project verify shows the difference",
+                        None => "wait for the rebuild (or run fin project rebuild); fin project verify shows the difference",
                     }
                     .into(),
                 ),

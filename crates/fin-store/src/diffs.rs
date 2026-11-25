@@ -17,9 +17,10 @@
 //! (arch D39) is no basis for either: the seed keeps its row and is not compared.
 //!
 //! Option B (#384): ticks replay in the background ([`step`], one [`SNAPSHOT_EVERY`]
-//! interval per tick), so the comparison never waits for a read, and the next open rebuilds a
-//! database whose seed differed from the log alone ([`seed_rebuild_due`]; `crate::rebuild`,
-//! `Why::SeedDiffers`).
+//! interval per tick), so the comparison never waits for a read, and a database whose seed
+//! differed is rebuilt from the log alone ([`seed_rebuild_due`]; `crate::rebuild`,
+//! `Why::SeedDiffers`): in session (`crate::rebuild::live`, #578) or at the next open. Until
+//! then the branch and its descendants are read-only, `CATCHING_UP` ([`catching_up`]).
 
 use rusqlite::{Connection, params};
 

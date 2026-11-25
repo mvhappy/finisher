@@ -45,6 +45,9 @@ pub(crate) struct Phase {
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
     pub(crate) replay_failed: Option<(String, String)>,
+    /// The in-session seed rebuild waits until then (`crate::rebuild::live`; on the lease
+    /// clock).
+    pub(crate) seed_rebuild_wait: Option<Instant>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) hooks: super::hooks::TickHooks,
 }

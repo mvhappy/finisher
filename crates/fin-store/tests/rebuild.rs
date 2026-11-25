@@ -998,7 +998,7 @@ fn a_seed_rebuild_waiting_for_the_folder_is_tried_again() {
     let w = seed_differs(&s).expect("still warned");
     assert_eq!(
         w.details.unwrap()["rebuild"],
-        "nextOpen",
+        "due",
         "not recorded as failed"
     );
     s.close().unwrap();

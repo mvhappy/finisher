@@ -177,6 +177,12 @@ impl ImportState {
         self.read_only
     }
 
+    /// Keeps a verdict of the last pass on a fresh state, until the next pass decides (an
+    /// in-session seed rebuild's swap does no folder work, `crate::rebuild::live`).
+    pub(crate) fn keep_read_only(&mut self, read_only: Option<ReadOnlyReason>) {
+        self.read_only = read_only;
+    }
+
     /// Whether the last pass found a file or record that needs a newer Finisher (whatever
     /// outranks it in [`ImportState::read_only`]).
     pub(crate) fn newer(&self) -> bool {

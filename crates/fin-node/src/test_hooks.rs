@@ -76,6 +76,19 @@ impl Engine {
         self.inner.auto.set_backup_pause_for_test(u64::from(ms));
     }
 
+    /// Each in-session seed rebuild from now on waits `ms` once built, before it is swapped in
+    /// (cut short when cancelled).
+    #[napi(catch_unwind)]
+    pub fn pause_auto_seed_rebuild_for_test(&self, ms: u32) {
+        self.inner.auto.set_rebuild_pause_for_test(u64::from(ms));
+    }
+
+    /// Whether an in-session seed rebuild is running.
+    #[napi(catch_unwind)]
+    pub fn auto_seed_rebuild_running_for_test(&self) -> bool {
+        self.inner.auto.rebuild_running()
+    }
+
     /// Whether an automatic backup is running.
     #[napi(catch_unwind)]
     pub fn auto_backup_running_for_test(&self) -> bool {

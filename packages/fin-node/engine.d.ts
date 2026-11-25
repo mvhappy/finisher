@@ -244,6 +244,10 @@ export declare class Engine {
   pauseAutoBackupForTest(ms: number): void;
   /** @internal Test builds only: whether an automatic backup is running. */
   autoBackupRunningForTest(): boolean;
+  /** @internal Test builds only: each in-session seed rebuild waits `ms` once built, before its swap. */
+  pauseAutoSeedRebuildForTest(ms: number): void;
+  /** @internal Test builds only: whether an in-session seed rebuild is running. */
+  autoSeedRebuildRunningForTest(): boolean;
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch: string, fromRev: number): void;
   /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */
