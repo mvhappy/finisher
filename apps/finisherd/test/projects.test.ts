@@ -54,6 +54,17 @@ describe("ProjectRegistry", () => {
     expect(revs).toEqual(Array.from({ length: N }, (_, i) => i + 2));
   });
 
+  test("onRootsChanged: a project opened or closed and a roots change tell the plugin host's scrub (#697)", async () => {
+    let told = 0;
+    const r = await registry({ onRootsChanged: () => void told++ });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    expect(told).toBe(1);
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    expect(told).toBe(2);
+    r.rootsChanged?.();
+    expect(told).toBe(3);
+  });
+
   test("open checks the project it was told to expect, before registering it (review of Task 5, H2)", async () => {
     const r = await registry();
     const [dirA, dirB] = [join(tmp, "a"), join(tmp, "b")];
