@@ -16,11 +16,11 @@
 //!   another author changed it (#714), and one she removed or moved past ours' item is not.
 //!
 //! These reads run below the records of hers the judge takes as moving her frame only: those
-//! that were judged, and those with no record of another author below them in the window
-//! (`seen::own_frames`, #746). Any other record of hers (an undo, redo or copy, never judged)
-//! is compared as another author's, so it cannot carry his unseen change into what ours reads
-//! (#703 P1-P3). Her judged write from the same seen rev that changes what she saw after his
-//! record is itself refused at commit.
+//! that were judged, and those, no copy, with no compared record below them in the window
+//! (`seen::own_frames`, #746). Any other record of hers (a copy, or an undo or redo, never
+//! judged) is compared as another author's, so it cannot carry his unseen change into what
+//! ours reads (#703 P1-P3). Her judged write from the same seen rev that changes what she saw
+//! after his record is itself refused at commit.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,8 +1,8 @@
 //! #746: an own record the judge never checked (an undo, a redo, a copy: one without
-//! `seenRev`) above another author's record of the window is no frame of hers. She did not
-//! read his change when it was written, so what it carried into what ours reads is a change
-//! she has not seen: it is compared as another author's record. A judged record of hers, or
-//! one with no record of another author below it in the window, still only moves her frame.
+//! `seenRev`) above a compared record of the window, or any copy of hers (a merge or a
+//! cherry-pick), is no frame of hers. She did not read the change it carried, so it is a
+//! change she has not seen: the record is compared as another author's. A judged record of
+//! hers, or an undo or redo with no compared record below it, still only moves her frame.
 //!
 //! P1-P3 are the histories #703 recorded (behind #723 C): each passed the judge, and her own
 //! record, judged from the same seen rev, is refused.
@@ -14,7 +14,7 @@ use crate::common::moves::link;
 use crate::seen_support::{named, opacity};
 use fin_core::rebase::{Judge, reasons};
 use fin_core::{ApplyMode, ChangeKind, DeleteMode, Edge, InsertMode, ItemDelete, ItemTrim};
-use fin_core::{Op, TrimMode};
+use fin_core::{Link, Op, TrimMode};
 
 fn trim(item: &str, edge: Edge, d: i64) -> Op {
     ItemTrim {
@@ -131,7 +131,8 @@ fn an_undo_of_hers_alone_in_the_window_moves_her_frame() {
 
 /// The cost of the rule: bob's record (unrelated) lies below her undo in the window, so the
 /// undo is compared, and ours, which sets what it put back, is refused naming it (labelled by
-/// the rebase's same-parameter rule); one re-read clears it. The control: the same write of hers judged (not an undo) moves her frame only.
+/// the rebase's same-parameter rule); one re-read clears it. The control: the same write of
+/// hers judged (not an undo) moves her frame only.
 #[test]
 fn an_undo_of_hers_above_another_authors_record_is_compared() {
     let start = || {
@@ -272,4 +273,68 @@ fn placement_85_ours_read_back_through_an_unjudged_removal_of_hers() {
     }];
     let got = commutes(&log, (0, 3), &ours);
     assert!(matches!(got, Ok(Case::Refused)), "{got:?}");
+}
+
+/// Alice's copy of bob's record (a merge or a cherry-pick from his branch: hers, without
+/// `seenRev`), `m<rev>`: what it carries is his change, which she never read.
+fn copied(log: &mut Log, ops: Vec<Op>, pick: bool) {
+    let id = format!("m{}", log.records.len());
+    log.commit("alice", &id, ops);
+    let c = log.records.last_mut().unwrap();
+    c.tx.seen_rev = None;
+    c.link = Some(Box::new(if pick {
+        Link::CherryPick {
+            origin: "b1".into(),
+            from: "b".into(),
+            origin_hash: None,
+            recovers: None,
+        }
+    } else {
+        Link::Merge {
+            merge_id: id.clone(),
+            from: "b".into(),
+            origin: "b1".into(),
+        }
+    }));
+}
+
+/// The judge's counter-example (#746 review): main `t2`: `c1|c2|c3|c4`, alice's cursor at 0.
+/// Bob, on his branch, trims `c3`'s end in by 3 frames; alice merges it (or picks it) into
+/// main. Ours trims `c4`'s start out by 3 frames, into the gap his trim left, where in her
+/// frame `c3` ends. No record of another author lies below her copy, but it carries his
+/// change: a copy never only moves her frame. Refused, naming the copy, with the fix that
+/// says her own record ran over what she had not read.
+#[test]
+fn a_copy_of_hers_with_nothing_below_is_compared() {
+    for pick in [false, true] {
+        let mut log = Log::new(base4c(&shape(
+            vec![vec![], vec![12; 4], vec![]],
+            false,
+            false,
+        )));
+        copied(&mut log, vec![trim("c3", Edge::End, -3)], pick);
+        let all = log.judge(0, 1, vec![trim("c4", Edge::Start, -3)]);
+        let all = all.unwrap_or_else(|| panic!("pick {pick}: passed"));
+        assert_eq!(all[0].against_tx.as_deref(), Some("m0"), "pick {pick}");
+        assert!(all[0].fix.contains("had not read"), "{}", all[0].fix);
+    }
+}
+
+/// An unjudged record of hers above her copy, with no record of another author below either,
+/// is compared too: the copy is, and the clause counts compared records (`theirs |= !frame`).
+/// Alice merges bob's trim of `c3`, then (unjudged) sets `c3`'s opacity; ours sets it too:
+/// refused, naming her unjudged record (a same-parameter hit outranks the copy's).
+#[test]
+fn an_unjudged_record_above_her_copy_is_compared() {
+    let mut log = Log::new(base4c(&shape(
+        vec![vec![], vec![12; 4], vec![]],
+        false,
+        false,
+    )));
+    copied(&mut log, vec![trim("c3", Edge::End, -3)], false);
+    unjudged(&mut log, vec![opacity("c3", 0.4)]);
+    let all = log
+        .judge(0, 2, vec![opacity("c3", 0.5)])
+        .expect("a conflict");
+    assert_eq!(all[0].against_tx.as_deref(), Some("u1"), "{all:?}");
 }

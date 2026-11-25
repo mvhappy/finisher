@@ -1,7 +1,7 @@
 //! The seen-rev judgment (arch D41, #303; sub-project 4 §4.3). A write whose author last read
 //! the branch at `seenRev` is judged over the window `(w, head]`, `w = min(seenRev, baseRev)`,
 //! against the records of other authors there ([`super::Judge`], `seen_judge`). A record of
-//! the write's own author that was judged, or that has no record of another author below it
+//! the write's own author that was judged, or (no copy) that has no compared record below it
 //! in the window, only moves the frame; any other record of hers is compared as another
 //! author's ([`own_frames`], #746).
 //!
@@ -32,6 +32,7 @@ use serde_json::json;
 use crate::apply::ApplyMode;
 use crate::model::Project;
 use crate::ops::Op;
+use crate::record::Link;
 use crate::tx::{Change, CommittedTx, Shift, Tx};
 
 use super::conflict::{Conflict, Conflicts, reasons};
@@ -88,19 +89,25 @@ pub(super) struct Hit {
 
 /// Per record of `records` (the window, in rev order), whether it only moves the frame of
 /// `author`, ours' author, and is never compared (#746): a record of hers that was judged (it
-/// carries `seenRev`: the store judges every write that does, and the history's records and
-/// copies carry none, `history::copied_intent`), or one with no record of another author below
-/// it in the window, which met nothing she had not seen. Any other record of hers (an undo,
-/// redo or copy above his record) may have carried his unseen change into what ours reads,
-/// so it is compared as his.
-pub(super) fn own_frames(author: &str, records: &[&CommittedTx]) -> Vec<bool> {
-    let mut theirs = false;
+/// carries `seenRev`: the store judges every write that does, and any planner that re-runs or
+/// rebases a record drops it, `history::copied_intent`), or one with no compared record below
+/// it in the window, which met nothing she had not seen. Never a copy (a merge or a
+/// cherry-pick): it carries another author's change whoever made it. Any other record of hers
+/// (an undo or redo above a compared record, a copy) is compared as another author's would be.
+/// The store's cursor stops below the first compared record (`seenThrough`), so the content
+/// of such a record is never taken as seen.
+pub fn own_frames(author: &str, records: &[&CommittedTx]) -> Vec<bool> {
+    let mut compared = false;
     records
         .iter()
         .map(|c| {
-            let hers = c.tx.author == author;
-            theirs |= !hers;
-            hers && (c.tx.seen_rev.is_some() || !theirs)
+            let copy = matches!(
+                c.link.as_deref(),
+                Some(Link::Merge { .. } | Link::CherryPick { .. })
+            );
+            let frame = c.tx.author == author && !copy && (c.tx.seen_rev.is_some() || !compared);
+            compared |= !frame;
+            frame
         })
         .collect()
 }
@@ -116,7 +123,7 @@ pub(super) fn infer_mode(tx: &Tx) -> ApplyMode {
 
 /// The best finding of each of `n` ops ([`rank`]), as conflicts.
 pub(super) fn judged(
-    tx_id: &str,
+    (tx_id, author): (&str, &str),
     records: &[&CommittedTx],
     n: usize,
     hits: Vec<Hit>,
@@ -131,7 +138,10 @@ pub(super) fn judged(
     let all = best
         .into_iter()
         .flatten()
-        .map(|h| conflict(tx_id, records[h.rec], h))
+        .map(|h| {
+            let c = records[h.rec];
+            conflict(tx_id, c, h, c.tx.author == author)
+        })
         .collect();
     Conflicts::new(all)
 }
@@ -172,7 +182,7 @@ pub fn remap_conflict(
         changes,
         shifts,
     };
-    Some(Conflicts::one(conflict(tx_id, first, h)))
+    Some(Conflicts::one(conflict(tx_id, first, h, false)))
 }
 
 /// What of record `c` met `op`, the first op a remap changed: its shifts on the tracks the
@@ -211,7 +221,7 @@ fn rank(h: &Hit) -> (u8, usize) {
     (tier, h.rec)
 }
 
-fn conflict(tx_id: &str, c: &CommittedTx, h: Hit) -> Conflict {
+fn conflict(tx_id: &str, c: &CommittedTx, h: Hit, own: bool) -> Conflict {
     let since = Since {
         rev: c.rev,
         author: c.tx.author.clone(),
@@ -219,6 +229,14 @@ fn conflict(tx_id: &str, c: &CommittedTx, h: Hit) -> Conflict {
         shifts: h.shifts,
     };
     let mut out = Conflict::new(tx_id, h.op, h.reason, Some(c.tx.tx_id.clone()));
+    if own {
+        out.fix = OWN_FIX.to_string();
+    }
     out.details = Some(Box::new(json!({ "since": since })));
     out
 }
+
+/// The fix of a conflict naming a record of the write's own author ([`own_frames`]): her
+/// undo, redo or copy, never judged, ran over changes she had not read.
+const OWN_FIX: &str = "your own undo, redo or copy (details.since) ran over changes you had not \
+    read; read the branch again and decide";

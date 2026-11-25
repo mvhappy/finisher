@@ -23,14 +23,15 @@
 //! (decided, plan Task 3): it costs a re-read and a retry.
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
-//! A record of our own author that was judged (it carries `seenRev`), or that has no record of
-//! another author below it in the window, is never compared ([`own_frames`], #746): our
-//! positions are mapped back through its shifts only, even one that appended in form (#714).
-//! Any other record of hers (an undo, redo or copy above his record) is compared as his. An entity it put back is still compared
-//! below it, where it existed (an undo of a removal hides no earlier change); where it did
-//! not, it reads absent both before and after. A record of another author that only appended
-//! to a track ([`super::seen_pos::exempt`]) leaves a position at or past the new end unhit,
-//! and the position follows to the old end.
+//! A record of our own author that was judged (it carries `seenRev`), or that is no copy and
+//! has no compared record below it in the window, is never compared ([`own_frames`], #746):
+//! our positions are mapped back through its shifts only, even one that appended in form
+//! (#714). Any other record of hers (a copy, or an undo or redo above a compared record) is
+//! compared as another author's, read back through its shifts only. An entity it put back is
+//! still compared below it, where it existed (an undo of a removal hides no earlier change);
+//! where it did not, it reads absent both before and after. A record of another author that
+//! only appended to a track ([`super::seen_pos::exempt`]) leaves a position at or past the new
+//! end unhit, and the position follows to the old end.
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -419,7 +420,7 @@ impl<'a> Judge<'a> {
             ));
         }
         Ok(judged(
-            &self.tx_id,
+            (&self.tx_id, &self.author),
             &self.records,
             self.plans.len(),
             self.hits,
@@ -455,7 +456,12 @@ impl<'a> Judge<'a> {
                 ));
             }
         }
-        Ok(judged(&tx.tx_id, &records, tx.ops.len(), hits))
+        Ok(judged(
+            (&tx.tx_id, &tx.author),
+            &records,
+            tx.ops.len(),
+            hits,
+        ))
     }
 }
 

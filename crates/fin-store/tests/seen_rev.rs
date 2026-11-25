@@ -885,3 +885,74 @@ fn lone_writer_past_1024_records_commits() {
         .unwrap_err();
     assert_eq!(first(&e).0, "SEEN_TOO_OLD", "{e:?}");
 }
+
+/// A branch `b` forked from main's head by ann (her `branch` record is main's rev 3), with
+/// bob's opacity on `c3` committed on it: its record's txId is `b1`.
+fn bob_on_a_branch(p: &mut P) -> String {
+    let made =
+        p.s.create_branch(fin_store::BranchCreate {
+            tx_id: "mk".into(),
+            author: "ann".into(),
+            name: Some("b".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap();
+    let b = made.branch.id;
+    let head = p.s.head(&b);
+    let c3 = p.c[2].clone();
+    let mut t = tx("b1", "bob", head, vec![opacity(&c3, 0.5)]);
+    t.branch = b.clone();
+    p.s.commit(t).unwrap();
+    b
+}
+
+/// #746: a copy ann made of bob's record (a merge or a cherry-pick: hers, without `seenRev`)
+/// carries his change, which she never read. Her next write, from her cursor below it, is
+/// judged over it as over his record, and when it commits its `seenThrough` stops below the
+/// copy: the copy's content is not seen.
+#[test]
+fn the_cursor_does_not_advance_past_a_copy() {
+    for pick in [false, true] {
+        let mut p = project();
+        let b = bob_on_a_branch(&mut p);
+        if pick {
+            p.s.cherry_pick(fin_store::CherryPickReq {
+                tx_id: "cp".into(),
+                author: "ann".into(),
+                origin: "b1".into(),
+                into: MAIN.into(),
+                dry_run: false,
+                args_hash: None,
+            })
+            .unwrap();
+        } else {
+            p.s.merge(fin_store::MergeReq {
+                tx_id: "mg".into(),
+                author: "ann".into(),
+                from: b,
+                into: MAIN.into(),
+                skip_conflicting: false,
+                include: None,
+                source_up_to: None,
+                dry_run: false,
+                args_hash: None,
+                source_generation: None,
+            })
+            .unwrap();
+        }
+        assert_eq!(p.s.head(MAIN), 4, "pick {pick}: the copy is main's rev 4");
+        // Her own `branch` record (3) is passed over; the copy (4) is not.
+        let (c, through) = ann_at(&mut p, &format!("k{pick}"), 2, 0, 0.4);
+        assert_eq!((c.rev, through), (5, Some(3)), "pick {pick}");
+        // What the copy changed is his: her write on it is refused, naming her copy.
+        let c3 = p.c[2].clone();
+        let e = p
+            .send(seen_tx("k9", "ann", 5, 3, vec![opacity(&c3, 0.1)]))
+            .unwrap_err();
+        assert_eq!(first(&e).0, "SAME_PARAM", "pick {pick}: {e:?}");
+        assert_eq!(since(&e)["author"], "ann", "pick {pick}");
+    }
+}
