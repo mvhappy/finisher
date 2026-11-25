@@ -222,14 +222,21 @@ impl Graphic {
     }
 
     /// Writes the job's `in/template-checks.json`: a passing check of `bytes` (the file's, unless
-    /// a test names others) for the manifest's fingerprint, or none.
+    /// a test names others) for the manifest's fingerprint at every size class, or none.
     fn checked(&self, job: &Job, bytes: Option<&[u8]>) {
+        self.checked_at(job, bytes, 8192);
+    }
+
+    /// [`Graphic::checked`] with passes up to the class `side` only (#238).
+    fn checked_at(&self, job: &Job, bytes: Option<&[u8]>, side: u32) {
         let checks = TemplateChecks {
             version: TEMPLATE_CHECKS_VERSION,
             checks: bytes
                 .map(|b| TemplateChecked {
                     fingerprint: "fp-lottie".into(),
                     blake3: blake3::hash(b).to_hex().to_string(),
+                    side,
+                    refused: None,
                 })
                 .into_iter()
                 .collect(),
@@ -268,6 +275,17 @@ fn look(job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
 
 /// [`look`] on the warm worker `p` (its caches kept from the jobs before).
 fn look_on(p: &mut Proc, job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
+    let (res, rgba, _) = look_replying(p, job, params, no_calls);
+    (res, rgba)
+}
+
+/// [`look_on`], the worker's host calls answered by `reply`; also each progress report's phase.
+fn look_replying(
+    p: &mut Proc,
+    job: &Job,
+    params: &LookParams,
+    reply: impl FnMut(&str, &Value) -> Result<Value, fin_jobs::JobError>,
+) -> (LookResult, Vec<u8>, Vec<Option<String>>) {
     let start = job.start(
         "media.look",
         serde_json::to_value(params).unwrap(),
@@ -279,11 +297,11 @@ fn look_on(p: &mut Proc, job: &Job, params: &LookParams) -> (LookResult, Vec<u8>
         ],
     );
     p.send(&HostMsg::Start(start));
-    let run = p.drive(no_calls);
+    let run = p.drive(reply);
     let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
     assert_eq!(size, OUT);
-    (res, rgba)
+    (res, rgba, run.phases.clone())
 }
 
 /// The reference's provider: the same thorvg raster the worker must draw.
@@ -380,6 +398,99 @@ fn unchecked_template_not_loaded_at_look() {
         assert_eq!(skip[0]["details"]["reason"], reason, "{skip}");
         assert_eq!(skip[0]["details"]["retryable"], retryable, "{skip}");
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
+}
+
+/// #238: a look drawing the template at 644 × 215 (class 1024) with only the base check's pass
+/// listed skips the layer `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side: 1024}`, retryable,
+/// and draws nothing; with a pass at 1024 it draws.
+#[test]
+fn larger_raster_skips_size_unchecked_with_class() {
+    if !gpu_or_skip("larger_raster_skips_size_unchecked_with_class") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let at = Rational::zero();
+    let bytes = std::fs::read(fx.path()).unwrap();
+    let job = fx.job();
+    fx.checked_at(&job, Some(&bytes), 256);
+    let (res, rgba) = look(&job, &fx.params(at));
+    let skip = serde_json::to_value(&res.skipped).unwrap();
+    assert_eq!(skip[0]["code"], "TEMPLATE_UNCHECKED", "{skip}");
+    assert_eq!(skip[0]["details"]["reason"], "sizeUnchecked", "{skip}");
+    assert_eq!(skip[0]["details"]["side"], 1024, "{skip}");
+    assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
+    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    let job = fx.job();
+    fx.checked_at(&job, Some(&bytes), 1024);
+    let (res, _) = look(&job, &fx.params(at));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+}
+
+/// #238: a class with no verdict listed is asked of the host (`media.templateSizeCheck
+/// {fingerprint, blake3, side}`), which waits for that class's check: the pass it answers draws
+/// the template in this look, asked once for the job's two frames; an answer of other bytes'
+/// verdicts is not believed.
+#[test]
+fn look_waits_for_the_host_size_check() {
+    if !gpu_or_skip("look_waits_for_the_host_size_check") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let bytes = std::fs::read(fx.path()).unwrap();
+    let blake3 = blake3::hash(&bytes).to_hex().to_string();
+    let mut params = fx.params(Rational::zero());
+    params.at.push(Rational::new(1, 2).unwrap());
+    params.plan_samples.push(PlanSample {
+        at: params.at[1],
+        blake3: plan_hash(&fx.plan(params.at[1])),
+    });
+    for (answer_b3, drawn) in [(blake3.clone(), true), ("0".repeat(64), false)] {
+        let job = fx.job();
+        fx.checked_at(&job, Some(&bytes), 256);
+        let mut asked = Vec::new();
+        let mut p = spawn_with(&["media", "--warm"], &worker_env());
+        p.hello();
+        let (res, _, phases) = look_replying(&mut p, &job, &params, |method, v| {
+            asked.push((method.to_owned(), v.clone()));
+            Ok(
+                json!({ "checked": { "fingerprint": "fp-lottie", "blake3": answer_b3, "side": 1024 } }),
+            )
+        });
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].0, "media.templateSizeCheck");
+        assert_eq!(
+            asked[0].1,
+            json!({ "fingerprint": "fp-lottie", "blake3": blake3, "side": 1024 })
+        );
+        assert_eq!(res.skipped.is_empty(), drawn, "{:?}", res.skipped);
+        // A progress report on each side of the wait (the host's stall watch, #238 review F2).
+        let waits = phases
+            .iter()
+            .filter(|p| p.as_deref() == Some("media.templateSizeCheck"));
+        assert_eq!(waits.count(), 2, "{phases:?}");
+    }
+}
+
+/// #238: the class is decided before thorvg loads the template: a template thorvg refuses
+/// (`TEMPLATE_INVALID {reason: loadFailed}` once loaded) at a class with no pass is skipped
+/// `sizeUnchecked`, never loaded.
+#[test]
+fn thorvg_not_loaded_before_class_decision() {
+    if !gpu_or_skip("thorvg_not_loaded_before_class_decision") {
+        return;
+    }
+    // Frames outside the shim's bounds (op ≤ ip): thorvg's load refuses it.
+    let mut t = template(&[]);
+    t["op"] = json!(0);
+    let fx = Graphic::new(t);
+    let bytes = std::fs::read(fx.path()).unwrap();
+    for (side, code) in [(1024, "TEMPLATE_INVALID"), (256, "TEMPLATE_UNCHECKED")] {
+        let job = fx.job();
+        fx.checked_at(&job, Some(&bytes), side);
+        let (res, _) = look(&job, &fx.params(Rational::zero()));
+        let skip = serde_json::to_value(&res.skipped).unwrap();
+        assert_eq!(skip[0]["code"], code, "{side}: {skip}");
     }
 }
 

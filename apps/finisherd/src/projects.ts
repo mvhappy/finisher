@@ -5,6 +5,7 @@ import type { BranchView, CommitAnswer, CompactReport, ProjectStatusView, Rebuil
 import type { FinError, TxGetResult } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope, Semaphore } from "effect";
+import { isBusy } from "./busy-retry.ts";
 import { attempt, attemptJson, closedUnder, finError, isEngineDead } from "./errors.ts";
 import type { CallMeta } from "./diagnostics.ts";
 import { callEngine, type HistoryOp, type HistoryPayload, type HistoryResults, metaJson, publishResult, writeMetaJson, type Written } from "./history.ts";
@@ -12,7 +13,7 @@ import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
 import { engineEvicted, opStream } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
-import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, pastExclusive, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
+import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
 import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
@@ -34,7 +35,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onRebuilt, onCommitted, commitGate, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -83,7 +84,8 @@ export function makeProjectRegistry(
     const shuttingDown = () => finError("SERVER_SHUTTING_DOWN", "finisherd is shutting down", {}, "retry once the server is back");
 
     const onEngineEvent = (p: OpenProject, json: string, seq: number): void => {
-      if (byId.get(p.engine.projectId) === p) routeEngineEvent(hubs, p, json, seq, evict);
+      if (byId.get(p.engine.projectId) !== p) return;
+      if (routeEngineEvent(hubs, p, json, seq, evict) === "rebuilt" && onRebuilt !== undefined) queueMicrotask(() => onRebuilt(p.engine.projectId));
     };
 
     const register = ({ engine, root }: { engine: Engine; root: TrustedRoot }, dir: string, name?: string): OpenProject => {
@@ -193,34 +195,47 @@ export function makeProjectRegistry(
         Effect.sync(() => void ((p.active -= 1), (p.lastUsed = Date.now()))),
       );
 
-    /**
-     * An engine call on `p`; a panic or a dead engine evicts `p`. One the exclusive call (`locked`)
-     * makes `ENGINE_BUSY` runs again after it (`pastExclusive`); the exclusive call itself is `own`.
-     */
-    const call = <A>(p: OpenProject, f: (engine: Engine, roots: string) => Promise<string>, own = false): Effect.Effect<A, FinError> =>
-      using(
-        p,
-        Effect.tapError(
-          attemptJson<A>(() => {
-            const run = () => f(p.engine, JSON.stringify(rootsFor(p.dir, rootDirs)));
-            return own ? run() : pastExclusive(p, run);
-          }),
-          (e) => Effect.sync(() => (isEngineDead(e) ? evict(p) : undefined)),
-        ),
-      );
+    /** One engine call on `p`; a panic or a dead engine evicts `p`. */
+    const engineCall = <A>(p: OpenProject, f: (engine: Engine, roots: string) => Promise<string>): Effect.Effect<A, FinError> =>
+      Effect.tapError(attemptJson<A>(() => f(p.engine, JSON.stringify(rootsFor(p.dir, rootDirs)))), (e) => Effect.sync(() => (isEngineDead(e) ? evict(p) : undefined)));
 
-    /** `f`, the exclusive call: `p.exclusive` from its start on the engine until it settles. */
-    const exclusive = (p: OpenProject, f: (engine: Engine) => Promise<string>) => (engine: Engine): Promise<string> => {
-      const run = f(engine);
-      const mark: Promise<void> = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      p.exclusive = mark;
-      return run.finally(() => {
-        if (p.exclusive === mark) p.exclusive = undefined;
+    /**
+     * `effect` (an engine call on `p`) once the registry's own long call on `p` (`locked`) is
+     * over; one that met its `ENGINE_BUSY` anyway (sent just before it took the store) runs again
+     * after it. A client never meets the `ENGINE_BUSY` of a long call it did not ask for (#363:
+     * the matte sweep at every open); a client's own long call's (D4) stays its answer.
+     */
+    const afterOwnLong = <A>(p: OpenProject, effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
+      Effect.suspend(() => {
+        const own = p.ownLong;
+        const seen = p.ownLongs ?? 0;
+        return Effect.catchIf(
+          own === undefined ? effect : Effect.andThen(Effect.promise(() => own), effect),
+          (e) => isBusy(e) && (p.ownLong !== undefined || (p.ownLongs ?? 0) !== seen),
+          () => afterOwnLong(p, effect),
+        );
       });
-    };
+
+    /** `effect` as the registry's own long call on `p` (`afterOwnLong`); the commit lock keeps one at a time. */
+    const asOwnLong = <A>(p: OpenProject, effect: Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
+      Effect.suspend(() => {
+        let over = (): void => undefined;
+        const mine = new Promise<void>((r) => (over = r));
+        p.ownLong = mine;
+        p.ownLongs = (p.ownLongs ?? 0) + 1;
+        return Effect.ensuring(
+          effect,
+          Effect.sync(() => {
+            if (p.ownLong === mine) p.ownLong = undefined;
+            over();
+          }),
+        );
+      });
+
+    /** An engine call on `p`, after the registry's own long call (`afterOwnLong`); a panic or a dead engine evicts `p`. */
+    const call = <A>(p: OpenProject, f: (engine: Engine, roots: string) => Promise<string>): Effect.Effect<A, FinError> =>
+      using(p, afterOwnLong(p, engineCall<A>(p, f)));
+
 
     /**
      * `f` on the open project; when the registry closed the engine under it (between `get` and
@@ -477,7 +492,7 @@ export function makeProjectRegistry(
         Effect.suspend(() => {
           const p = byId.get(projectId);
           if (p === undefined) return Effect.fail(engineEvicted(projectId, closedHere.has(projectId) ? "closed" : "evicted"));
-          return using(p, p.commitLock.withPermits(1)(Effect.uninterruptible(call(p, exclusive(p, f), true))));
+          return using(p, p.commitLock.withPermits(1)(Effect.uninterruptible(asOwnLong(p, engineCall(p, (e) => f(e))))));
         }),
       ...branchReads(resolveBranch, on),
 

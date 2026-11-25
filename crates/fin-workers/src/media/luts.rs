@@ -171,6 +171,7 @@ mod tests {
             reads: LayerReads::ProxyFirst,
             svg_checks: &svg_checks,
             template_checks: &template_checks,
+            template_sizes: None,
             out: Size::new(64, 36),
             frame: Resolution {
                 width: 64,

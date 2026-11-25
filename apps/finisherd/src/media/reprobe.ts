@@ -5,7 +5,8 @@
 // The handler reads the branch head once (the asset, its path, its fingerprint, the model's
 // schema version), probes the file through `probeFor` (the probe `asset.probe` and so `fin
 // asset add` use: a restricted principal's open stays beneath its root), refuses a file whose
-// fingerprint moved (`ASSET_CHANGED`: that is a relink, not a reprobe), and with `deep` runs
+// fingerprint moved (`ASSET_CHANGED`: that is a relink, not a reprobe; a file over the in-process
+// sample limit is probed by a cold `media.probe` job, MEDIAIO-2 part 2), and with `deep` runs
 // `media.probeDeep` first, refusing an asset this machine cannot decode (`CODEC_UNAVAILABLE`,
 // with the decoder's `failure`). It then commits the op as a client tx at the head it read,
 // under the caller's `txId` and `argsHash`, through the same commit path as `tx.commit`.
@@ -23,6 +24,7 @@ import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { deadlineIn } from "./deadline.ts";
 import { PROBE_WAIT_MS, type ProbeDeepDeps, probeDeep } from "./probe-deep.ts";
+import { MEDIA_PROBE_WAIT_MS, type MediaProbeWorker } from "./probe-worker.ts";
 import { assetFile } from "./roots.ts";
 
 export interface ReprobeRequest {
@@ -39,6 +41,8 @@ export interface ReprobeRequest {
 export interface ReprobeDeps extends ProbeDeepDeps {
   readonly registry: ProbeDeepDeps["registry"] & Pick<ProjectRegistryShape, "commit" | "dirOf" | "rootsOf" | "txGet">;
   readonly projects: ChainProjects;
+  /** MEDIAIO-2 part 2: the cold `media.probe` of a file over the in-process sample limit; absent: that limit's `MEDIA_LIMIT` stands. */
+  readonly mediaProbes?: MediaProbeWorker;
 }
 
 interface AssetJson {
@@ -117,8 +121,8 @@ export function reprobe(
       if (logged !== undefined) return yield* logged;
     }
     // `--deep`: one deadline for the file's probe and the deep probe after it (D4), the one
-    // fin reads the call with (plus slack).
-    const deadline = deadlineIn(deps.waitMs ?? PROBE_WAIT_MS);
+    // fin reads the call with (plus slack); without it the file's probe has the worker probe's.
+    const deadline = deadlineIn(deps.waitMs ?? (req.deep === true ? PROBE_WAIT_MS : MEDIA_PROBE_WAIT_MS));
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
     const snap = yield* deps.registry.snapshot(req.projectId, branch);
     const project = (snap.project ?? {}) as { schemaVersion?: unknown; assets?: Record<string, AssetJson> };
@@ -131,7 +135,8 @@ export function reprobe(
       return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not a media asset`, { asset: req.asset, kind: a.kind ?? null }, "reprobe a video or audio asset"));
     }
     const path = yield* assetFile(deps.registry, req.projectId, req.asset, a);
-    const probed: Probe = yield* probeFor(principal, deps.projects, req.projectId, path);
+    const worker = deps.mediaProbes === undefined ? undefined : { probes: deps.mediaProbes, deadline };
+    const probed: Probe = yield* probeFor(principal, deps.projects, req.projectId, path, undefined, undefined, worker);
     if (probed.fingerprint !== a.fingerprint || probed.kind !== "media") {
       const reason = probed.fingerprint !== a.fingerprint ? "fingerprint" : "kind";
       return yield* Effect.fail(

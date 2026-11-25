@@ -26,6 +26,7 @@
 import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
+import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
 import { Context, Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError, finErrorRaw } from "../errors.ts";
@@ -82,8 +83,8 @@ export interface ProxyServiceDeps {
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   readonly cache: () => MediaCache | undefined;
-  /** fin-node's `probe` (JSON); tests replace it. */
-  readonly probe?: (path: string) => Promise<string>;
+  /** The file's probe (`Probe` JSON) for `projectId`: by default fin-node's in-process probe, a file over its sample limit probed by a `media.probe` job (`media/probe-worker.ts`, MEDIAIO-2 part 2). */
+  readonly probe?: (path: string, projectId?: string) => Promise<string>;
   readonly log?: (message: string) => void;
   /** Test-hooks builds only (`FIN_TEST_PROXY_DELAY_MS`): holds a waiting `media.proxy` answer this long. */
   readonly testDelayMs?: number;
@@ -212,7 +213,7 @@ export function scrubPath(e: FinError, path: string, asset: string): FinError {
 }
 
 export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
-  const probe = deps.probe ?? probeFile;
+  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }), probeFile);
   const log = deps.log ?? (() => {});
   /** The source codec and duration of a file, by path and fingerprint (a new fingerprint probes again). */
   const codecs = new Map<string, { readonly codec: string; readonly audio?: SourceAudio; readonly duration?: string }>();
@@ -230,12 +231,12 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
   const system = systemJobs(deps.engine);
   const inCache = (key: string, projectId: string): Effect.Effect<boolean, FinError> => Effect.map(hit(key, projectId), (m) => m !== undefined);
 
-  const sourceCodec = (path: string, fingerprint: string, asset: string): Effect.Effect<{ readonly codec: string; readonly audio?: SourceAudio; readonly duration?: string }, FinError> => {
+  const sourceCodec = (path: string, fingerprint: string, asset: string, projectId: string): Effect.Effect<{ readonly codec: string; readonly audio?: SourceAudio; readonly duration?: string }, FinError> => {
     const id = `${path}\0${fingerprint}`;
     const known = codecs.get(id);
     if (known !== undefined) return Effect.succeed(known);
     return Effect.flatMap(
-      attempt(() => probe(path)).pipe(Effect.mapError((e) => scrubPath(e, path, asset))),
+      attempt(() => probe(path, projectId)).pipe(Effect.mapError((e) => scrubPath(e, path, asset))),
       (json) => {
         const media = (JSON.parse(json) as { media?: { duration?: unknown; video?: { codec?: unknown } } }).media;
         const codec = media?.video?.codec;
@@ -276,7 +277,7 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
   const sourceOf = (projectId: string, branch: string, asset: string, a: AssetJson): Effect.Effect<Source, FinError> =>
     Effect.gen(function* () {
       const { path, ...facts } = yield* factsOf(projectId, branch, asset, a);
-      const { codec, audio, duration } = yield* sourceCodec(path, facts.fingerprint, asset);
+      const { codec, audio, duration } = yield* sourceCodec(path, facts.fingerprint, asset, projectId);
       return { ...facts, sourceCodec: codec, ...(audio === undefined ? {} : { sourceAudio: audio }), ...(duration === undefined ? {} : { duration }) };
     });
 

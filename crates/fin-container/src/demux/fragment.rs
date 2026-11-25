@@ -108,6 +108,7 @@ pub(crate) fn append<R: Read + Seek>(
             if samples.len() as u64 + count > max {
                 return Err(limit("maxSamples", samples.len() as u64 + count, max));
             }
+            crate::limits::note_samples(samples.len() as u64 + count);
             for i in 0..count as usize {
                 let (duration, size, flags, cts) = match &trun.samples {
                     TrunSamples::Explicit(e) => (e[i].duration, e[i].size, e[i].flags, e[i].cts),

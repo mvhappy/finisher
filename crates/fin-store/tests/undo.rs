@@ -871,3 +871,66 @@ fn a_retry_on_another_stack_is_a_reused_key() {
     };
     assert_eq!(s.undo(named).unwrap(), own);
 }
+
+/// A redo of an undo another author wrote is refused (#659): a person's rollback undo on a
+/// session's stack is not the session's to redo, a parent's rollback undo of its child not the
+/// child's; nothing is written, a dry run is refused too, and the writer redoes it. A person's
+/// undo on the owner's stack stays every device's (`a_second_device_undoes_the_first_devices_edit`).
+#[test]
+fn a_redo_of_an_undo_another_author_wrote_is_refused() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    edit(&mut s, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, "b2", BOB, vec![insert(&t, "$v", 0, 5)]);
+    let on_bob = |id: &str, author: &str| HistoryReq {
+        stack: Some(BOB.into()),
+        ..req(id, author, MAIN)
+    };
+    let refused = |s: &mut Store, r: HistoryReq, undo: &str, by: &str| {
+        let before = rows(s);
+        for r in [
+            HistoryReq {
+                dry_run: true,
+                ..r.clone()
+            },
+            r,
+        ] {
+            let err = code(s.redo(r).unwrap_err());
+            assert_eq!(
+                (
+                    err.code.as_str(),
+                    err.details["reason"].as_str(),
+                    err.details["undo"].as_str(),
+                    err.details["undoAuthor"].as_str(),
+                    err.details["stack"].as_str(),
+                ),
+                (
+                    "NOTHING_TO_REDO",
+                    Some("foreignUndo"),
+                    Some(undo),
+                    Some(by),
+                    Some(BOB)
+                )
+            );
+        }
+        assert_eq!(rows(s), before, "nothing written");
+    };
+    // A person's rollback: the session's own redo and another session's are refused.
+    assert_eq!(s.undo(on_bob("pu", "device:d1")).unwrap().undone, ["b2"]);
+    refused(&mut s, req("x1", BOB, MAIN), "pu", "device:d1");
+    refused(&mut s, on_bob("x2", CAROL), "pu", "device:d1");
+    // Any of the person's devices redoes it.
+    assert_eq!(s.redo(on_bob("pr", "fin")).unwrap().undone, ["pu"]);
+    // A parent's rollback (`CAROL` acting on its child `BOB`'s stack): the child and a person
+    // are refused, the parent redoes it.
+    assert_eq!(s.undo(on_bob("cu", CAROL)).unwrap().undone, ["pr"]);
+    refused(&mut s, req("x3", BOB, MAIN), "cu", CAROL);
+    refused(&mut s, on_bob("x4", "fin"), "cu", CAROL);
+    assert_eq!(s.redo(on_bob("cr", CAROL)).unwrap().undone, ["cu"]);
+    // The session's own undo: its own redo, or a rollback's from outside.
+    assert_eq!(undo(&mut s, "bu", BOB).undone, ["cr"]);
+    assert_eq!(s.redo(on_bob("rr", "fin")).unwrap().undone, ["bu"]);
+    assert_eq!(undo(&mut s, "bu2", BOB).undone, ["rr"]);
+    assert_eq!(redo(&mut s, "br2", BOB).undone, ["bu2"]);
+}

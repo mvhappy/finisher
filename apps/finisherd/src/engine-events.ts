@@ -10,14 +10,15 @@ import type { OpenProject } from "./open-project.ts";
  * engine's `epoch` and the event's `seq`, so a subscriber drops what its first status already
  * covers); a fatal error evicts the engine. `ENGINE_BUSY` never arrives here: it is a call's
  * answer, passed through to the client. The caller checks `p` is still the registered engine.
+ * Returns the event's type (`undefined`: not an event).
  */
-export function routeEngineEvent(hubs: Hubs, p: OpenProject, json: string, seq: number, evict: (p: OpenProject) => void): void {
+export function routeEngineEvent(hubs: Hubs, p: OpenProject, json: string, seq: number, evict: (p: OpenProject) => void): EngineEvent["type"] | undefined {
   const id = p.engine.projectId;
   let e: EngineEvent;
   try {
     e = JSON.parse(json) as EngineEvent;
   } catch {
-    return;
+    return undefined;
   }
   const publish = (event: ProjectEvent) => hubs.publishEvent(id, { event, source: p.epoch, seq });
   switch (e.type) {
@@ -51,4 +52,5 @@ export function routeEngineEvent(hubs: Hubs, p: OpenProject, json: string, seq: 
     case "collect":
       break;
   }
+  return e.type;
 }

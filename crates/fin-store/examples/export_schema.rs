@@ -122,6 +122,9 @@ fn main() {
         g.subschema_for::<fin_media::jobs::TemplateCheckParams>();
         g.subschema_for::<fin_media::jobs::TemplateCheckResult>();
         g.subschema_for::<fin_media::jobs::TemplateChecks>();
+        // `media.templateSizeCheck` (#238): params and result.
+        g.subschema_for::<fin_media::jobs::TemplateSizeCheckParams>();
+        g.subschema_for::<fin_media::jobs::TemplateSizeCheckResult>();
         // `media.matteEncode` (6D Task 17) and its test-hooks producer.
         g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
         g.subschema_for::<fin_media::jobs::MatteEncodeResult>();
@@ -140,6 +143,8 @@ fn main() {
         g.subschema_for::<fin_media::cache::CacheGcResult>();
         g.subschema_for::<fin_media::jobs::ProbeDeepParams>();
         g.subschema_for::<fin_media::jobs::ProbeDeepResult>();
+        // `media.probe` (MEDIAIO-2 part 2): params; its result is a `Probe`.
+        g.subschema_for::<fin_media::jobs::MediaProbeParams>();
         // `media.proxy` (6B-1 Task 14): params, result, `media.proxy.status`.
         g.subschema_for::<fin_media::jobs::ProxyParams>();
         g.subschema_for::<fin_media::jobs::ProxyResult>();

@@ -23,33 +23,31 @@ export interface OpenProject {
   lastUsed: number;
   /** Set once the registry closed it (idle, `project.close`, moved; not an eviction): a call that raced it reopens. */
   retired: boolean;
-  /** While its exclusive call (`locked`: the matte sweep at open, #363) runs: settles when it has. */
-  exclusive?: Promise<void> | undefined;
+  /**
+   * The registry's own long call on it (`locked`: the matte sweep at open, #363) while it runs,
+   * and how many have started: another call waits it out instead of meeting its `ENGINE_BUSY`.
+   */
+  ownLong?: Promise<void> | undefined;
+  ownLongs?: number;
 }
 
-/** The long call `locked` makes (`Engine.sweepMattes`); one it makes `ENGINE_BUSY` is run again after it. */
-const EXCLUSIVE_OPERATION = "sweepMattes";
-
-const busyByExclusive = (e: unknown): boolean => {
-  const { code, details } = (e ?? {}) as { code?: unknown; details?: { operation?: unknown } };
-  return code === "ENGINE_BUSY" && details?.operation === EXCLUSIVE_OPERATION;
-};
-
 /**
- * `run` on `p`'s engine, run again once `p`'s exclusive call has settled whenever that call
- * made it `ENGINE_BUSY` (the engine refuses a short call during a long one before doing
- * anything, so running it again is safe): no call fails because of the matte sweep at open, and
- * the wait is a promise, never a parked thread (NODE-3). Any other `ENGINE_BUSY` (verify,
- * rebuild, compact, takeover, recover) stays the caller's to retry, as before.
+ * `run` on `p`'s engine after the registry's own long call on it (`ownLong`: the matte sweep at
+ * open, #363), and run again once that call is over whenever it met its `ENGINE_BUSY` (sent
+ * just before the long call took the store; the engine refuses it before doing anything, so
+ * running it again is safe): the promise counterpart of the registry's `afterOwnLong`, for the
+ * engine calls made at open outside `call` (`pushRoots`, `holdLibraries`). A promise awaited,
+ * never a parked thread (NODE-3); a client's own long call's `ENGINE_BUSY` stays its answer.
  */
-export async function pastExclusive<T>(p: Pick<OpenProject, "exclusive">, run: () => Promise<T>): Promise<T> {
+export async function pastOwnLong<T>(p: Pick<OpenProject, "ownLong" | "ownLongs">, run: () => Promise<T>): Promise<T> {
   for (;;) {
+    const seen = p.ownLongs ?? 0;
+    if (p.ownLong !== undefined) await p.ownLong;
     try {
       return await run();
     } catch (e) {
-      if (!busyByExclusive(e)) throw e;
-      // Settled already (its answer came first): the store is back, run again at once.
-      await (p.exclusive ?? Promise.resolve());
+      const busy = (e as { code?: unknown } | null | undefined)?.code === "ENGINE_BUSY";
+      if (!busy || (p.ownLong === undefined && (p.ownLongs ?? 0) === seen)) throw e;
     }
   }
 }
@@ -81,11 +79,11 @@ export const rootsFor = (dir: string, dirs: (() => RootDirs) | undefined): Roots
 /**
  * Tells `p`'s engine where its locations lead (`Engine.setRoots`: its font assets' files). It
  * runs on the engine's worker, in order with the long calls there (the matte sweep's included),
- * and through `pastExclusive` all the same; a closed engine's refusal is dropped, any other
+ * and through `pastOwnLong` all the same; a closed engine's refusal is dropped, any other
  * failure logged.
  */
-export function pushRoots(p: Pick<OpenProject, "engine" | "dir" | "exclusive">, dirs: (() => RootDirs) | undefined): void {
-  void pastExclusive(p, () => p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs)))).catch((e: unknown) => {
+export function pushRoots(p: Pick<OpenProject, "engine" | "dir" | "ownLong" | "ownLongs">, dirs: (() => RootDirs) | undefined): void {
+  void pastOwnLong(p, () => p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs)))).catch((e: unknown) => {
     const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
     if (code !== "ENGINE_CLOSED") process.stderr.write(`finisherd: the roots of project ${p.engine.projectId} were not updated: ${String(message ?? e)}\n`);
   });
@@ -120,7 +118,7 @@ export function holdLibraries(
   use: (libraryIds: ReadonlyArray<string>, projectId: string) => { release(): void },
   dirs?: () => RootDirs,
 ): void {
-  void pastExclusive(p, () => p.engine.snapshot(MAIN)).then(
+  void pastOwnLong(p, () => p.engine.snapshot(MAIN)).then(
     (json) => {
       const assets = (JSON.parse(json) as { project?: { assets?: unknown } }).project?.assets;
       const held = use(libraryIdsOf(assets, dirs?.().libraries, p.dir), p.engine.projectId);

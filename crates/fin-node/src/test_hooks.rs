@@ -83,6 +83,35 @@ impl Engine {
         self.inner.auto.set_rebuild_pause_for_test(u64::from(ms));
     }
 
+    /// The next in-session seed rebuild's reconnect after its swap fails (#762): the store
+    /// refuses every call, and its ticks fail with `DB_ERROR {reason: DISCONNECTED}`.
+    #[napi(catch_unwind)]
+    pub fn fail_next_seed_rebuild_reconnect_for_test(&self) {
+        self.inner.auto.fail_next_reconnect_for_test();
+    }
+
+    /// The next maintenance reap of a running automatic backup waits, holding the backup's slot,
+    /// until a long call has the store and the backup has finished (#762: the outcome the
+    /// backup could not tell the store is kept for that call).
+    #[napi(catch_unwind)]
+    pub fn hold_next_backup_reap_for_test(&self) {
+        self.inner.auto.hold_next_reap_for_test();
+    }
+
+    /// Where a reap armed by `holdNextBackupReapForTest` is: `armed`, `holding`, then `inOrder`
+    /// (a long call took the store while the backup ran, and it finished meanwhile) or
+    /// `outOfOrder`; `off` when none was armed.
+    #[napi(catch_unwind)]
+    pub fn backup_reap_hold_for_test(&self) -> String {
+        self.inner.auto.reap_hold_for_test().to_owned()
+    }
+
+    /// `[started, reported]`: the automatic backups started, and the outcomes told to the store.
+    #[napi(catch_unwind)]
+    pub fn auto_backup_counts_for_test(&self) -> Vec<u32> {
+        self.inner.auto.backup_counts_for_test()
+    }
+
     /// Whether an in-session seed rebuild is running.
     #[napi(catch_unwind)]
     pub fn auto_seed_rebuild_running_for_test(&self) -> bool {

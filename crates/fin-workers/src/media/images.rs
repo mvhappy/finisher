@@ -241,6 +241,7 @@ mod tests {
             project: &project,
             svg_checks: &svg_checks,
             template_checks: &template_checks,
+            template_sizes: None,
             reads: LayerReads::Originals,
             out: Size::new(64, 36),
             frame: Resolution {

@@ -173,6 +173,7 @@ impl Fx {
             reads: LayerReads::Originals,
             svg_checks: &self.svg_checks,
             template_checks: &self.template_checks,
+            template_sizes: None,
             out: Size::new(640, 360),
             frame: Resolution {
                 width: 1920,
