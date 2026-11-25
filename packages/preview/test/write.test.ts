@@ -1,6 +1,7 @@
 // `commitGuarded` (#317, arch D39, D49): a client's write goes out only when its copy of the
 // branch may write (`Session.writable()`); a partial copy is refused `NEWER_FORMAT
-// {class: "additive"}` by its own core and nothing is sent.
+// {class: "additive"}` by its own core and nothing is sent. A client one model step ahead (#720):
+// the older server's `SCHEMA_VERSION` refusal of its newer stamp is the final `SERVER_TOO_OLD`.
 import { describe, expect, it, vi } from "vitest";
 import type { FinErrorLike, TxCommitParams } from "../src/session/rpc.ts";
 import { commitGuarded, type WritableHandle } from "../src/session/write.ts";
@@ -44,6 +45,45 @@ describe("commitGuarded", () => {
     const txCommit = vi.fn(async () => ({}) as never);
     const h = { ...handle(), generation: undefined };
     await expect(commitGuarded({ current: () => h }, { txCommit }, { projectId: "p1", tx: TX })).rejects.toMatchObject({ code: "INVALID_FORMAT" });
+    expect(txCommit).not.toHaveBeenCalled();
+  });
+
+  it("older_server_refusal_is_server_too_old_once", async () => {
+    const tx = { ...(TX as object), schemaVersion: 11 } as TxCommitParams["tx"];
+    const refusal: FinErrorLike = { code: "SCHEMA_VERSION", message: "ops of model schema 11 cannot be read at schema 10", details: { expected: 10, actual: 11 } };
+    const txCommit = vi.fn(async () => {
+      throw refusal;
+    });
+    const h = handle();
+    const session = { current: () => h };
+    const want = { code: "SERVER_TOO_OLD", details: { serverSchema: 10, clientSchema: 11 }, fix: "update the server to model schema 11" };
+    await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
+    // Final: the next write on the same session is refused before anything is sent.
+    await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
+    expect(txCommit).toHaveBeenCalledTimes(1);
+    // A copy read again (a new handle) asks the server afresh.
+    await expect(commitGuarded({ current: () => handle() }, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
+    expect(txCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it("schema_refusal_not_below_the_clients_own_passes_through", async () => {
+    let refusal: FinErrorLike | undefined;
+    const txCommit = vi.fn(async () => {
+      throw refusal;
+    });
+    const h = handle();
+    const session = { current: () => h };
+    for (const expected of [9, 10]) {
+      refusal = { code: "SCHEMA_VERSION", message: "too old", details: { expected, actual: 9 } };
+      await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx: TX })).rejects.toBe(refusal);
+    }
+    expect(txCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it("server_too_old_from_the_core_sends_nothing", async () => {
+    const tooOld: FinErrorLike = { code: "SERVER_TOO_OLD", message: "m", details: { serverSchema: 8, clientSchema: 10 }, fix: "update the server to model schema 10" };
+    const txCommit = vi.fn(async () => ({}) as never);
+    await expect(commitGuarded({ current: () => handle(tooOld) }, { txCommit }, { projectId: "p1", tx: TX })).rejects.toEqual(tooOld);
     expect(txCommit).not.toHaveBeenCalled();
   });
 });
