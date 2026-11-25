@@ -78,6 +78,40 @@ export const OPEN_OBJECT_KEYS = new Map([
   // An approval card's subject (`kind`, `status`): the command and its resolved arguments,
   // or a budget's ask.
   ["subject", [["kind", "status"]]],
+  // A JSON Schema document (#740): any schema, by the meta-schema. A command's input schema in
+  // `fin help` (`synopsis`, `summary`) and a plugin command's argument schema (`title`,
+  // `writes`).
+  ["inputSchema", [["synopsis", "summary"]]],
+  ["args", [["title", "writes"]]],
+]);
+
+/**
+ * The stored boundary (#740, coordinator 2026-11-25; agent spec §11.2): fin-core's stored and
+ * model types, whose names and shapes never change for an output's sake (#571's "stored shapes
+ * never change", as `snapshot.get`'s `project`). An output references one with the marker
+ * `"x-stored": true` where it names the type (on the property, a nullable's branch, or a list's
+ * items or a map's values: schemars' `extend("x-stored" = true)`, the contracts' `stored`); the
+ * value must be typed, by a `$ref` to one of these definitions (in the output's `$defs`, or the
+ * model contract's, `models`), but its members stay outside the key-type, union-tag, timestamp
+ * and other rules. The marker anywhere else, or on a ref to another definition, is
+ * OUTPUT_STORED_REF; an untyped value under it OUTPUT_UNTYPED; a name here that no output
+ * references is OUTPUT_STORED_STALE in a run of every output (`complete`).
+ */
+export const STORED_DEFS = new Map([
+  ["AnyPayload", "a journal kind's payload, one schema per kind (diagnostics.export)"],
+  ["AudioPlan", "fin-core's audio plan, the mixer's model (eval.audio's plan)"],
+  ["Change", "a committed diff's change (diff.changes[], log tx.changes[])"],
+  ["CommitAnswer", "tx.commit's answer: the CommittedTx as stored"],
+  ["CommittedTx", "an op-log record as stored (tx.get, branch.create, history pages, a merge's committed)"],
+  ["Conflict", "a merge conflict as control.db stores it in a review's subject (review.subject.conflicts[])"],
+  ["FramePlan", "fin-core's frame plan, the renderer's model (eval.frame's plan)"],
+  ["Op", "an op as stored (log tx.ops[], presence drag ops[])"],
+  ["ParamValue", "a parameter value, untagged by design (value, params, overrides, set)"],
+  ["PatchRecord", "a stored patch record"],
+  ["Probe", "fin-probe's Probe as stored in the library (probe)"],
+  ["Project", "the whole project model (project.create --dry-run's project), as snapshot.get's"],
+  ["Shift", "a committed diff's ripple shift (diff.shifts[], log tx.shifts[])"],
+  ["VideoInfo", "an asset's video stream as the model stores it (asset.reprobe's video; its display keeps its name)"],
 ]);
 
 /** Whether `key` is genuinely open in the object `s` holding it (`OPEN_OBJECT_KEYS`). */
@@ -278,16 +312,71 @@ function checkTimestamp(key, s, res, where, fin, out) {
   }
 }
 
+const isNullType = (b) => b && (b.type === "null" || (Array.isArray(b.type) && b.type.length === 1 && b.type[0] === "null"));
+const REF = /^#\/(\$defs|definitions)\/(.+)$/;
+
+/**
+ * The schemas a stored reference `p` names, when the marker stands on `p` or on the way to them
+ * (a nullable's branch, `allOf` of one, a list's items, a map's values); `null`: no marker.
+ */
+function storedLeaves(p) {
+  let marked = false;
+  const leaves = [];
+  const visit = (s, depth) => {
+    if (!s || typeof s !== "object" || depth > 6) return void leaves.push(s);
+    if (s["x-stored"] === true) marked = true;
+    if (typeof s.$ref === "string") return void leaves.push(s);
+    const br = branchesOf(s) ?? (Array.isArray(s.allOf) && s.allOf.length === 1 ? s.allOf : undefined);
+    if (br) return void br.filter((b) => !isNullType(b)).forEach((b) => visit(b, depth + 1));
+    if (s.items !== undefined && !Array.isArray(s.items)) return visit(s.items, depth + 1);
+    const ap = s.additionalProperties;
+    if (ap && typeof ap === "object" && Object.keys(s.properties ?? {}).length === 0) return visit(ap, depth + 1);
+    leaves.push(s);
+  };
+  visit(p, 0);
+  return marked ? leaves : null;
+}
+
+/** A stored reference at `where` (#740): each leaf a `$ref` to a listed definition, typed. */
+function checkStored(leaves, res, defs, where, ctx) {
+  for (const leaf of leaves) {
+    const name = typeof leaf?.$ref === "string" ? leaf.$ref.match(REF)?.[2] : undefined;
+    const def = name === undefined ? undefined : (defs[name] ?? ctx.models[name]);
+    if (name === undefined && (leaf === undefined || isUntyped(leaf, res))) {
+      ctx.out.push(finding("OUTPUT_UNTYPED", where.key, where, `${where.id}: ${where.path}: a stored value that says nothing of its type; reference its definition`));
+    } else if (name === undefined || !STORED_DEFS.has(name)) {
+      ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: x-stored marks only a reference to a stored definition (${[...STORED_DEFS.keys()].join(", ")}), not ${name ?? "an inline schema"}`));
+    } else if (def === undefined) {
+      ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: ${name} names no definition (the output's $defs or the model contract's)`));
+    } else {
+      ctx.stored.add(name);
+      if (isUntyped(def, res) || isOpenObject(def, res)) {
+        ctx.out.push(finding("OUTPUT_UNTYPED", where.key, where, `${where.id}: ${where.path}: the stored definition ${name} says nothing of its type`));
+      }
+    }
+  }
+}
+
 function walk(s, res, where, ctx, seen) {
   s = res(s);
   if (!s || typeof s !== "object") return;
   if (seen.has(s)) return;
   seen.add(s);
+  if (s["x-stored"] === true) {
+    ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: x-stored marks where a stored type is referenced (a property, a list's items, a map's values), not a definition or a union's member`));
+  }
   checkUnion(s, res, where, ctx.out);
   for (const b of branchesOf(s) ?? []) walk(b, res, where, ctx, seen);
   for (const b of s.allOf ?? []) walk(b, res, where, ctx, seen);
   for (const [key, p] of Object.entries(s.properties ?? {})) {
     const at = { id: where.id, key, path: where.path === "(root)" ? key : `${where.path}.${key}` };
+    const stored = storedLeaves(p);
+    if (stored !== null) {
+      // A stored type (#740): typed by its reference, its members outside the rules.
+      checkStored(stored, res, ctx.defs, at, ctx);
+      if (SESSION_KEY.test(key)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));
+      continue;
+    }
     const types = typesOf(p, res);
     const loc = `${at.id} (${at.path})`;
     if (types.length > 0) {
@@ -310,7 +399,10 @@ function walk(s, res, where, ctx, seen) {
     walk(p, res, { ...at, open }, ctx, new Set(seen));
   }
   const list = { ...where, path: `${where.path}[]` };
-  const items = Array.isArray(s.items) ? s.items : s.items !== undefined ? [s.items] : [];
+  // A list with neither `items` nor `prefixItems` says nothing of its elements (Effect's
+  // `Array(Unknown)`): its element is untyped (#740).
+  const bare = (s.type === "array" || (Array.isArray(s.type) && s.type.includes("array"))) && s.prefixItems === undefined;
+  const items = Array.isArray(s.items) ? s.items : s.items !== undefined ? [s.items] : bare ? [{}] : [];
   for (const b of [...items, ...(s.prefixItems ?? [])]) element(b, res, list, ctx, seen, true);
   const map = { ...where, path: `${where.path}{}` };
   // A map's values are judged when it is only a map: one whose values are untyped is an open
@@ -351,12 +443,23 @@ const sample = (locs) => `${[...new Set(locs)].slice(0, 3).join(", ")}${new Set(
  * `complete`: `outputs` holds every output there is, so an `at` naming an output not among them
  * is stale too.
  */
-export function conventions(outputs, { fin = false, exceptions = [], openObjects = true, elements = true, complete = false } = {}) {
+export function conventions(outputs, { fin = false, exceptions = [], openObjects = true, elements = true, complete = false, models = {} } = {}) {
   const fn = (v) => (typeof v === "function" ? v : () => v);
-  const ctx = { out: [], keys: {}, untyped: {}, fin: fn(fin), openObjects: fn(openObjects), elements: fn(elements) };
+  const ctx = { out: [], keys: {}, untyped: {}, stored: new Set(), models, fin: fn(fin), openObjects: fn(openObjects), elements: fn(elements) };
   for (const id of Object.keys(outputs).sort()) {
     const root = outputs[id];
-    walk(root, resolver(root), { id, key: "", path: "(root)" }, ctx, new Set());
+    const res = resolver(root);
+    ctx.defs = root.$defs ?? root.definitions ?? {};
+    const where = { id, key: "", path: "(root)" };
+    // A whole answer may be a stored type (`tx.commit`'s CommitAnswer).
+    const stored = storedLeaves(root);
+    if (stored !== null) checkStored(stored, res, ctx.defs, where, ctx);
+    else walk(root, res, where, ctx, new Set());
+  }
+  if (complete) {
+    for (const name of STORED_DEFS.keys()) {
+      if (!ctx.stored.has(name)) ctx.out.push(finding("OUTPUT_STORED_STALE", name, null, `${name} is a stored definition no output references; remove it from STORED_DEFS`));
+    }
   }
   for (const [key, byType] of Object.entries(ctx.keys)) {
     const types = Object.keys(byType);
@@ -392,13 +495,33 @@ export function conventions(outputs, { fin = false, exceptions = [], openObjects
 }
 
 /**
+ * The one-time growths of the allow-list an owner or coordinator approved, by the issue that
+ * records the approval: an entry new in a branch with `approved` naming one of these (and a
+ * `reason` naming the issue that decides its fix) is no addition (`exceptionsAdded`). A new
+ * approval is a reviewed change to this map.
+ */
+export const APPROVALS = new Map([
+  ["#740", "coordinator 2026-11-25: the media job results whose real types clash with another output's keys stay untyped until the owner decides on renames"],
+]);
+
+/**
  * The exception entries (`rule key at`) `after` lists that `before` did not (`undefined`: no
  * such file). A place (`<id> <path>`) inside an output `before` excepted whole is no addition:
- * pinning narrows an exception (#740).
+ * pinning narrows an exception (#740). Nor is an entry new here that carries an approval
+ * (`approved`, one of `approvals`) and whose `reason` names an issue; an `approved` naming no
+ * approval, or whose reason names no other issue, is reported as an addition whatever the base
+ * held. Places the base already listed are never additions, approved or not.
  */
-export function exceptionsAdded(before, after) {
+export function exceptionsAdded(before, after, approvals = APPROVALS) {
   if (before === undefined || after === undefined) return [];
-  const ids = (text) => JSON.parse(text).flatMap((e) => (Array.isArray(e.at) && e.at.length > 0 ? e.at.map((a) => `${e.rule} ${e.key} at ${a}`) : [`${e.rule} ${e.key}`]));
-  const had = new Set(ids(before));
-  return ids(after).filter((k) => !had.has(k) && !had.has(k.replace(/^(\S+ \S+ at \S+) .*$/, "$1")));
+  const places = (e) => (Array.isArray(e.at) && e.at.length > 0 ? e.at.map((a) => `${e.rule} ${e.key} at ${a}`) : [`${e.rule} ${e.key}`]);
+  const had = new Set(JSON.parse(before).flatMap(places));
+  const out = [];
+  for (const e of JSON.parse(after)) {
+    const added = places(e).filter((k) => !had.has(k) && !had.has(k.replace(/^(\S+ \S+ at \S+) .*$/, "$1")));
+    const approved = e.approved !== undefined && approvals.has(e.approved) && /#\d+/.test(String(e.reason ?? "").replaceAll(e.approved, ""));
+    if (e.approved !== undefined && !approved) out.push(...places(e).map((k) => `${k} (approved: ${e.approved} is no approval, or its reason names no other issue deciding the fix)`));
+    else if (!approved) out.push(...added);
+  }
+  return out;
 }

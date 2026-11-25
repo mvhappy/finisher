@@ -100,14 +100,14 @@ pub enum StoreEvent {
     Collect(crate::collect::CollectPolicy),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadOnly {
     pub reason: ReadOnlyReason,
     pub fix: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchStatus {
     /// The branch id.
@@ -130,7 +130,7 @@ pub struct BranchStatus {
 }
 
 /// Records set aside now (`current` quarantine rows).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QuarantineSummary {
     pub count: u32,
@@ -143,7 +143,7 @@ pub struct QuarantineSummary {
 
 /// One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings
 /// (fin-node, 4C Decision 34) also `details` and a `fix`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "StatusWarning")]
 pub struct Warning {
@@ -158,7 +158,7 @@ pub struct Warning {
 }
 
 /// `fin project status` (serialised camelCase).
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStatus {
     pub project_id: String,

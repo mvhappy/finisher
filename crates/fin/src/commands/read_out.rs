@@ -1,9 +1,10 @@
 //! The `read` group's answers (arch D54 outputs, #325 Task 4a): `look`, `listen`, `render`
 //! and `view` (`status` is [`super::view::StatusOutput`]). The parts a worker or the server
 //! makes are their values as sent (`fin-media`'s `LookResult`, `ListenResult` and
-//! `ExportReport`, the server's job view), named in each field's documentation. A report's
-//! `file` is `fin-media`'s `ExportFile`, which refuses unknown keys; `fin` does not depend on
-//! `fin-media`, so it stays `Value` here.
+//! `ExportReport`, the server's job view), named in each field's documentation, typed by
+//! their mirrors (`media_wire_out`, #740; `fin` does not depend on `fin-media`). The parts whose
+//! keys clash with another output's stay `Value` until the owner decides on renames (#740's
+//! follow-up; `scripts/output-conventions-allow.json`).
 
 use fin_core::Rational;
 use schemars::JsonSchema;
@@ -129,7 +130,7 @@ pub struct Template {
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
-    pub unsupported: Option<Value>,
+    pub unsupported: Option<fin_core::CoreError>,
 }
 
 /// The content pack serving a template.
@@ -177,7 +178,7 @@ pub struct RenderUnfollowed {
 pub struct RenderDone {
     pub job: String,
     /// The report's `file` (`fin-media`'s `ExportFile`).
-    pub file: crate::registry_output::Object,
+    pub file: crate::commands::media_wire_out::ExportFile,
     pub lines: Vec<String>,
     #[serde(default)]
     pub picked: Option<Picked>,
@@ -201,23 +202,23 @@ pub struct Picked {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderReport {
-    pub file: crate::registry_output::Object,
+    pub file: crate::commands::media_wire_out::ExportFile,
     pub bytes: u64,
     pub blake3: String,
     pub duration: Rational,
     pub frames: u64,
     pub rate: Rational,
     /// The encoded frame (the report's `size`; #571: `size` counts bytes elsewhere).
-    pub dimensions: crate::registry_output::Object,
-    pub range: crate::registry_output::Object,
+    pub dimensions: crate::commands::item::out::Size,
+    pub range: crate::commands::media_wire_out::ReportRange,
     /// The template used (the report's `template`; #571: `template` is a name elsewhere).
     pub template_ref: crate::registry_output::Object,
     pub purpose: String,
     pub video: crate::registry_output::Object,
     pub audio: crate::registry_output::Object,
     pub av_offset_samples: f64,
-    pub fell_back: Vec<Value>,
-    pub verify: crate::registry_output::Object,
+    pub fell_back: Vec<crate::commands::media_wire_out::FellBack>,
+    pub verify: crate::commands::media_wire_out::ReportVerify,
     pub digests: Value,
     /// `fin_core`'s errors as warnings: the one warning shape (#571).
     pub warnings: Vec<crate::registry_output::Warning>,
@@ -225,7 +226,7 @@ pub struct RenderReport {
     pub audio_version: u32,
     #[serde(default)]
     pub text_engine: Option<String>,
-    pub plan_samples: Vec<Value>,
+    pub plan_samples: Vec<crate::commands::media_wire_out::PlanSample>,
     pub rev: u64,
     pub branch: String,
 }

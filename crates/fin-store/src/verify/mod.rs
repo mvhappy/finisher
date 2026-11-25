@@ -84,7 +84,7 @@ use crate::storage_kind::StorageKind;
 use crate::{MAIN, Store, StoreError, db};
 
 /// One check's outcome.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
     pub name: String,
@@ -94,7 +94,7 @@ pub struct Check {
 }
 
 /// [`Store::verify`]: `ok` when every check is.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyReport {
     pub ok: bool,

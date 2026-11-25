@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use fin_core::{AssetKind, Rational};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::super::item::out::resolved;
 
@@ -71,7 +70,7 @@ resolved! {
         pub kind: AssetKind,
         pub path: String,
         #[serde(default)]
-        pub location: Option<crate::registry_output::Object>,
+        pub location: Option<fin_core::AssetLocation>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub bin: Option<String>,
@@ -101,7 +100,8 @@ resolved! {
         pub kind: String,
         pub enabled: bool,
         pub index: usize,
-        pub params: BTreeMap<String, Value>,
+        #[schemars(extend("x-stored" = true))]
+        pub params: BTreeMap<String, fin_core::ParamValue>,
         pub animated: Vec<String>,
     }
 }

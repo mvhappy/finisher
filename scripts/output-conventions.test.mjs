@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { conventions, exceptionsAdded } from "./output-conventions.mjs";
+import { APPROVALS, conventions, exceptionsAdded, STORED_DEFS } from "./output-conventions.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MS = { type: "integer", format: "unix-ms" };
@@ -71,7 +71,7 @@ test("one type per key across outputs, map keys aside", () => {
   const f = run({ a: obj({ job: { type: "string" } }), b: obj({ job: obj({ id: { type: "string" } }) }) });
   assert.equal(f.length, 1);
   assert.match(f[0], /^OUTPUT_KEY_TYPE: job is object in b \(job\); string in a \(job\)/);
-  assert.match(run({ a: obj({ n: { anyOf: [{ type: "integer" }, { type: "array" }] } }) })[0], /^OUTPUT_KEY_TYPE: n is /);
+  assert.match(run({ a: obj({ n: { anyOf: [{ type: "integer" }, { type: "array", items: S0 }] } }) })[0], /^OUTPUT_KEY_TYPE: n is /);
   assert.deepEqual(run({ a: obj({ m: { type: "object", additionalProperties: { type: "integer" } } }), b: obj({ x: { type: "string" } }) }), []);
   assert.deepEqual(run({ a: obj({ job: { type: "string" } }), b: obj({ job: { type: "integer" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job", at: ["a"] }] }).length, 2, "a key's types are not an exception");
 });
@@ -215,7 +215,7 @@ test("an exception holds only for the outputs (or places) it names", () => {
   assert.deepEqual(whole.map((x) => x.replace(/: a session.*| names a whole.*/, "")), ["OUTPUT_SESSION_KEY: a: sessionId", "OUTPUT_EXCEPTION_SCOPE: OUTPUT_SESSION_KEY sessionId at a"]);
   // an output this run does not check is not judged stale, unless the run holds every output
   assert.deepEqual(run({ c: obj({ x: { type: "string" } }) }, { exceptions: onA }), []);
-  assert.deepEqual(run({ c: obj({ x: { type: "string" } }) }, { exceptions: onA, complete: true }), [
+  assert.deepEqual(run({ c: obj({ x: { type: "string" } }) }, { exceptions: onA, complete: true }).filter((x) => !x.startsWith("OUTPUT_STORED_STALE")), [
     "OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY sessionId at a sessionId names no output there is; remove it from the allow-list",
   ]);
 });
@@ -240,10 +240,77 @@ test("an exception that matches no finding is stale; one without outputs fails",
   assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_SESSION_KEY: a: child: ")), unscoped.join("\n"));
 });
 
+test("a stored type is typed by its reference; its members stay outside the rules (#740)", () => {
+  const Change = obj({ op: { type: "integer" }, at: { type: "string" }, sessionId: { type: "string" } });
+  const ref = (name, more = {}) => ({ $ref: `#/$defs/${name}`, "x-stored": true, ...more });
+  const doc = (properties, defs = { Change }) => ({ $defs: defs, ...obj(properties) });
+  // its members (`op` a number, `at` a string, `sessionId`) are not judged, nor folded into the key map
+  const clean = { a: doc({ changes: { type: "array", items: ref("Change") } }), b: obj({ op: { type: "string" } }) };
+  assert.deepEqual(run(clean), []);
+  // on a nullable's branch, on the list, on a map's values
+  assert.deepEqual(run({ a: doc({ c: { anyOf: [ref("Change"), { type: "null" }] } }) }), []);
+  assert.deepEqual(run({ a: doc({ c: { type: "array", "x-stored": true, items: { $ref: "#/$defs/Change" } } }) }), []);
+  assert.deepEqual(run({ a: doc({ c: { type: "object", additionalProperties: ref("Change") } }) }), []);
+  // without the marker the members are judged as any other
+  const plain = { a: doc({ changes: { type: "array", items: { $ref: "#/$defs/Change" } } }), b: obj({ op: { type: "string" } }) };
+  assert.ok(run(plain).some((f) => f.startsWith("OUTPUT_KEY_TYPE: op is ")), run(plain).join("\n"));
+  // a definition not listed, an inline schema, a missing definition: OUTPUT_STORED_REF
+  const Other = obj({ n: { type: "integer" } });
+  assert.match(run({ a: doc({ o: ref("Other") }, { Other }) })[0], /^OUTPUT_STORED_REF: a: o: x-stored marks only a reference to a stored definition .*not Other$/);
+  assert.match(run({ a: doc({ o: { type: "object", properties: { n: S0 }, "x-stored": true } }) })[0], /^OUTPUT_STORED_REF: a: o: .*not an inline schema$/);
+  assert.match(run({ a: doc({ o: ref("Probe") }) })[0], /^OUTPUT_STORED_REF: a: o: Probe names no definition/);
+  // one branch beside the stored one is no stored reference either
+  assert.match(run({ a: doc({ o: { anyOf: [ref("Change"), S0] } }) })[0], /^OUTPUT_STORED_REF: a: o: /);
+  // the model contract's definitions serve a reference the output's own $defs lack
+  assert.deepEqual(run({ a: doc({ p: ref("Probe") }, {}) }, { models: { Probe: obj({ kind: S0 }) } }), []);
+  // still typed: an untyped value or definition under the marker is OUTPUT_UNTYPED
+  assert.match(run({ a: doc({ o: { "x-stored": true } }) })[0], /^OUTPUT_UNTYPED: a: o: a stored value that says nothing/);
+  assert.match(run({ a: doc({ o: ref("Change") }, { Change: {} }) })[0], /^OUTPUT_UNTYPED: a: o: the stored definition Change says nothing/);
+  assert.match(run({ a: doc({ o: ref("Change") }, { Change: { type: "object" } }) })[0], /^OUTPUT_UNTYPED: a: o: the stored definition Change/);
+  // the marker on an inline union's member, or on a definition, not on a reference
+  assert.ok(run({ a: { $defs: {}, ...obj({ o: { anyOf: [{ ...obj({ k: { const: "x", type: "string" } }), "x-stored": true }, obj({ k: { const: "y", type: "string" } })] } }) } }).some((f) => f.startsWith("OUTPUT_STORED_REF: a: o: ")));
+  const onDef = run({ a: { $defs: { D: { ...obj({ n: S0 }), "x-stored": true } }, ...obj({ o: { $ref: "#/$defs/D" } }) } });
+  assert.deepEqual(onDef.map((f) => f.slice(0, 40)), ["OUTPUT_STORED_REF: a: o: x-stored marks "]);
+  // a whole answer may be stored
+  assert.deepEqual(run({ a: { $defs: { Change }, ...ref("Change") } }), []);
+  // a run of every output names a listed definition no output references
+  const stale = run(clean, { complete: true });
+  assert.deepEqual(stale, [...STORED_DEFS.keys()].filter((n) => n !== "Change").map((n) => `OUTPUT_STORED_STALE: ${n} is a stored definition no output references; remove it from STORED_DEFS`));
+});
+
+test("the stored definitions are named, explained and in the model contract (#740)", () => {
+  const models = JSON.parse(readFileSync(join(ROOT, "packages/core-types/schema/fin-core.schema.json"), "utf8")).$defs;
+  assert.deepEqual([...STORED_DEFS.keys()], [...STORED_DEFS.keys()].sort());
+  for (const [name, why] of STORED_DEFS) {
+    assert.ok(name in models, `${name} is no definition of the model contract`);
+    assert.ok(why.length > 10, name);
+  }
+});
+
+test("a list without items says nothing of its elements (#740)", () => {
+  assert.match(run({ a: obj({ xs: { type: "array" } }) })[0], /^OUTPUT_UNTYPED: a: xs\[\]: /);
+  assert.deepEqual(run({ a: obj({ xs: { type: "array" } }) }, { elements: false }), []);
+  assert.deepEqual(run({ a: obj({ xs: { type: "array", prefixItems: [S0] } }) }), []);
+});
+
+test("an approved one-time growth of the allow-list is no addition (#740)", () => {
+  const before = JSON.stringify([{ rule: "OUTPUT_UNTYPED", key: "a", at: ["x a"] }]);
+  const entry = (more) => ({ rule: "OUTPUT_UNTYPED", key: "gpu", at: ["media.caps gpu"], reason: "a clash; #900 decides", ...more });
+  const after = (more) => JSON.stringify([{ rule: "OUTPUT_UNTYPED", key: "a", at: ["x a"] }, entry(more)]);
+  assert.ok(APPROVALS.has("#740"));
+  assert.deepEqual(exceptionsAdded(before, after({ approved: "#740" })), []);
+  assert.deepEqual(exceptionsAdded(before, after({})), ["OUTPUT_UNTYPED gpu at media.caps gpu"]);
+  // an approval nobody gave, or a reason naming no issue to decide the fix
+  assert.match(exceptionsAdded(before, after({ approved: "#1" }))[0], /^OUTPUT_UNTYPED gpu at media.caps gpu \(approved: #1 is no approval/);
+  assert.match(exceptionsAdded(before, after({ approved: "#740", reason: "a clash (#740)" }))[0], /no other issue/);
+  // the base's own entries stay what they were, `approved` or not
+  assert.deepEqual(exceptionsAdded(after({ approved: "#740" }), after({ approved: "#740" })), []);
+});
+
 test("the committed fin outputs keep the conventions", () => {
   const outputs = JSON.parse(readFileSync(join(ROOT, "packages/contracts/fin-outputs.json"), "utf8")).outputs;
   const exceptions = JSON.parse(readFileSync(join(ROOT, "scripts/output-conventions-allow.json"), "utf8"));
-  // fin's `registry_output::Object` values, list elements and map values stay outside until typed (#740).
-  const f = conventions(outputs, { fin: true, exceptions, openObjects: false, elements: false });
+  const models = JSON.parse(readFileSync(join(ROOT, "packages/core-types/schema/fin-core.schema.json"), "utf8")).$defs;
+  const f = conventions(outputs, { fin: true, exceptions, models });
   assert.deepEqual(f, [], f.join("\n"));
 });

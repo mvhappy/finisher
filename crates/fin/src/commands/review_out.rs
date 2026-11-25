@@ -60,9 +60,8 @@ pub struct CommentResolved {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeOutput {
     pub review: ReviewItem,
-    /// `fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold
-    /// `fin-core`'s ops, which take them, so it stays `Value`.
-    pub merge: crate::registry_output::Object,
+    /// `fin-store`'s `MergeReport`; its `committed` records are stored types (#740).
+    pub merge: fin_store::wire::MergeReport,
     pub target_moved: bool,
     pub archived: bool,
 }
@@ -103,11 +102,32 @@ pub struct ReviewItem {
     #[serde(default)]
     pub merge_id: Option<String>,
     pub rederived: bool,
-    /// A conflict list or `{pluginId}`.
+    /// The conflicts or the plugin it is about, tagged by `kind` (#571).
     #[serde(default)]
-    pub subject: Option<crate::registry_output::Object>,
+    pub subject: Option<ReviewSubject>,
     #[serde(default)]
     pub author: Option<String>,
+}
+
+/// A review's subject on the wire (`ReviewSubjectSchema`): a `mergeConflict`'s conflicts
+/// (`fin_core`'s `Conflict`s the merge reported) or a `pluginSuggestion`'s plugin.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum ReviewSubject {
+    Conflicts { conflicts: Vec<fin_core::Conflict> },
+    Plugin { plugin_id: String },
+}
+
+/// The actor a call carried (`CallActorSchema`, #571): its kind, and an agent's session and
+/// tool call.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewActor {
+    pub kind: String,
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub call: Option<String>,
 }
 
 /// The heads a change list was planned at; pass it back as `--expect`.
@@ -129,7 +149,7 @@ pub struct Snapshot {
 pub struct RequestedBy {
     pub principal_id: String,
     #[serde(default)]
-    pub actor: Option<crate::registry_output::Object>,
+    pub actor: Option<ReviewActor>,
 }
 
 /// A decision on one origin transaction (`accept` or `reject`).
@@ -153,7 +173,7 @@ pub struct Comment {
     /// The principal (`kind:id`).
     pub principal_id: String,
     #[serde(default)]
-    pub actor: Option<crate::registry_output::Object>,
+    pub actor: Option<ReviewActor>,
     pub body: String,
     #[serde(default)]
     pub at: Option<String>,

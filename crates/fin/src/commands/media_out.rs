@@ -20,7 +20,9 @@ use crate::commands::media_proxy::{CodecArg, TierArg};
 /// check's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,
 /// `AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its
 /// `GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a
-/// sandbox profile's state elsewhere): none of them refuses unknown keys.
+/// sandbox profile's state elsewhere). The excluded and dropped rows and `workerInfo` are typed
+/// by their mirrors (`media_wire_out`, #740); the codec and encoder rows and `gpu` stay `Value`:
+/// their keys clash with other outputs' (`profile`, `guidance`, `device`; #740's follow-up).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapsOutput {
@@ -29,10 +31,10 @@ pub struct CapsOutput {
     pub encoders: Vec<Value>,
     /// Hardware encoders that failed their test clip (absent when none did).
     #[serde(default)]
-    pub excluded: Option<Vec<Value>>,
+    pub excluded: Option<Vec<crate::commands::media_wire_out::ExcludedEncoder>>,
     /// Platform decoders whose fixture failed or timed out (absent when none did).
     #[serde(default)]
-    pub dropped: Option<Vec<Value>>,
+    pub dropped: Option<Vec<crate::commands::media_wire_out::DroppedDecoder>>,
     /// A timeout left something out (absent when the answer is final).
     #[serde(default)]
     pub provisional: Option<bool>,
@@ -40,7 +42,7 @@ pub struct CapsOutput {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]
     pub gpu: Option<Value>,
-    pub worker_info: crate::registry_output::Object,
+    pub worker_info: crate::commands::media_wire_out::WorkerInfo,
     /// `--requalify`: the job checking the hardware encoders' export quality again.
     #[serde(default)]
     pub requalifying: Option<String>,

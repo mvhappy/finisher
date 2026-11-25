@@ -170,7 +170,7 @@ impl Params {
 }
 
 /// The lease as one server sees it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "state",
     rename_all = "camelCase",
