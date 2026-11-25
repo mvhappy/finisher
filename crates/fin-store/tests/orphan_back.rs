@@ -237,6 +237,21 @@ fn orphan_comes_back_with_its_parents_line() {
     assert!(rewound(&r.events).is_empty(), "stable");
     assert_eq!(f.generation_token(&br1).n, orphaned.n);
 
+    // Recovery offers the orphan's records (`ORPHANED`, recoverable) on a child of `x0`'s line.
+    let groups = f.recover_groups().unwrap();
+    let orphan = groups
+        .iter()
+        .find(|g| g.records_branch == br1)
+        .expect("the orphan's group");
+    assert_eq!(orphan.reasons.get("ORPHANED"), Some(&2), "{orphan:?}");
+    assert!(
+        orphan.recoverable && orphan.problems.is_empty(),
+        "{orphan:?}"
+    );
+    assert!(
+        orphan.fork_group.is_some(),
+        "on the copy of x0's line: {groups:?}"
+    );
     // A `recovered-*` copy of the orphan, made while it is orphaned: `x0`'s line, and the
     // orphan's records on a child of it.
     f.set_test_lease(2, true);
@@ -336,7 +351,16 @@ fn orphan_comes_back_with_its_parents_line() {
     assert_eq!(g.snapshot(&br1).unwrap(), c.snapshot(&br1).unwrap());
     assert_eq!(g.generation(&br1), 0);
     assert_verifies(&g);
-    let _ = states(&g);
+    // A rebuild of F from the folder (with its recovered copies exported) gives what F has.
+    f.set_test_lease(3, true);
+    let t = std::time::Instant::now();
+    f.tick_report(t).unwrap();
+    f.tick_report(t + std::time::Duration::from_secs(3))
+        .unwrap();
+    let before = states(&f);
+    let rep = f.rebuild().unwrap();
+    assert!(rep.verify.ok, "{:#?}", rep.verify);
+    assert_eq!(states(&f), before);
 }
 
 /// The malformed-ancestor trigger (spec 4 §4.9.2): `main`'s segment holding a child's fork

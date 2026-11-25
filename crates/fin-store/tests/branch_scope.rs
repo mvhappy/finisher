@@ -251,6 +251,27 @@ fn a_fork_on_a_branch_makes_only_its_subtree_read_only() {
     let t = tx(&f, "dry", one, vec![insert(1, &a1)]);
     assert!(f.plan_commit_at_generation(t, None).is_ok());
 
+    // Recovery's manual procedure names the forked branch, and only its files.
+    let rep = f
+        .recover(fin_store::RecoverReq {
+            tx_id: "rec".into(),
+            author: "rec".into(),
+            create: None,
+            import_dir: None,
+            dismiss: None,
+            dry_run: true,
+        })
+        .unwrap();
+    let manual = rep.manual.expect("a manual procedure");
+    assert!(
+        manual.contains(&format!(".finisher/segments/{one}/")),
+        "{manual}"
+    );
+    assert!(
+        manual.contains(one.as_str()) && !manual.contains("<branch>"),
+        "{manual}"
+    );
+
     // `main` and the sibling commit and export.
     on(&mut f, "m1", MAIN, vec![insert(1, &a1)]);
     on(&mut f, "s1", two, vec![insert(1, &a1)]);
