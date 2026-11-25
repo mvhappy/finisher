@@ -68,6 +68,7 @@ import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { cardPortable, type PortableNow, portableNowAt } from "./portable-names.ts";
+import type { PathWorker } from "./path-worker.ts";
 import { bindingFor, isRootCommand, type RootRegistry } from "./portable-roots.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
@@ -85,6 +86,8 @@ export interface RememberDeps {
   readonly clock: Clock;
   /** The file system a portable card's path is resolved on (tests); default this process's. */
   readonly platform?: NodeJS.Platform | PathEnv;
+  /** Resolves a card's target at answer time off the event loop (`path-worker.ts`); default this finisherd's. */
+  readonly paths?: PathWorker;
   /** The server's linked folders and libraries (#687 P5): a card's file under one is remembered by its root, its record bound to the mapping. */
   readonly roots?: RootRegistry;
 }
@@ -119,7 +122,7 @@ export async function portableNowOf(d: RememberDeps, a: Approval, scope: Remembe
   const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
   // Under the session's workspace resolved now (#687 P4): a `${workspace}` name, or a `${project}` one outside it.
-  return command === undefined || dir === undefined ? undefined : portableNowAt(command, dir, d.platform, join(dir, "workspace", a.sessionId), d.roots?.roots() ?? []);
+  return command === undefined || dir === undefined ? undefined : portableNowAt(command, dir, d.platform, join(dir, "workspace", a.sessionId), d.roots?.roots() ?? [], d.paths);
 }
 
 /** `portableNowOf`, then `remember`, then its audit row (`commit`): a test helper (the answer path splits them, `approvals.ts`). */

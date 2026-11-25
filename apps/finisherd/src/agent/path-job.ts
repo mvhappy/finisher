@@ -1,8 +1,10 @@
 // One path job of the permission engine (#288): the CLI-home guard (`cli-paths.ts`
 // `cliHomeVerdict`), its `inventoryWritable` folder (`cli-overlap.ts` `overlapOf` of the
-// inventory) and the plan/Q3a write check (`insideAsOpened`), unchanged, as plain data in and out.
-// The path worker (`path-worker.ts`) runs it off the event loop; a test's virtual file system (a
-// `PathEnv` object, which cannot cross a thread) runs it in-process.
+// inventory) and the plan/Q3a write check (`insideAsOpened`), unchanged; or (#530) a request's
+// own paths as the path rules take them (`path-spell.ts` `resolveRequest`), or a card's target as
+// answer time names it (`portable-names.ts` `portableNowAt`). Plain data in and out. The path
+// worker (`path-worker.ts`) runs it off the event loop; a test's virtual file system (a `PathEnv`
+// object, which cannot cross a thread) runs it in-process.
 //
 // - **Plain data only.** The rule crosses without `writableNow` (a function): the main thread
 //   reads it into `writable` first (`guardJob`), the list as given. Its spellings (the resolved
@@ -14,12 +16,15 @@
 //   guard reads (`guardInput`: the tool's path fields, Glob's `pattern`, a patch's `path` and
 //   `move_path`), so a `Write`'s `content`, an `Edit`'s strings or a patch's `diff` never reach the
 //   thread; a field that is not a scalar crosses as `{}` (the guard refuses it alike).
-// - **Never throws**: anything that does is the deny answer (`DENIED`).
+// - **Never throws**: anything that does is the deny answer (`DENIED`): the guard denies, the
+//   write is outside, and a spelling or a naming has no answer (the path rules fail closed).
 import type { CliHomeRule } from "./cli-home-rule.ts";
 import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { inventory } from "./cli-inventory.ts";
 import { bothSpellings, overlapOf } from "./cli-overlap-core.ts";
-import { type CliHomeVerdict, cliHomeVerdict, guardFields, insideAsOpened } from "./cli-paths.ts";
+import { cliResolve, type CliHomeVerdict, cliHomeVerdict, guardFields, insideAsOpened, kernelPath } from "./cli-paths.ts";
+import { pathForPlatform } from "./platform-path.ts";
+import { field, patchInput, put, rawOf, type Resolved, resolveRequest, type SpellJob } from "./path-spell.ts";
 import type { WorkspaceOf } from "./session-workspace.ts";
 
 /** The guard's part: the rule in force (`ruleFor`) without its `writableNow`, and what it may write. */
@@ -38,18 +43,33 @@ export interface WriteJob {
   readonly resolved: boolean;
 }
 
+/** A card's target at answer time (`portable-names.ts`): its kernel path, and the session's workspace's real path. */
+export interface NamingJob {
+  readonly target: string;
+  readonly workspace?: string;
+}
+
+/** A naming's answer: `ok: false` when the workspace fails otherwise than gone; else the target's kernel path (null: it does not resolve) and the workspace's real path (absent: not asked, or gone). */
+export type Named = { readonly ok: false } | { readonly ok: true; readonly real: string | null; readonly workspace?: string };
+
 export interface PathJob {
   readonly workspace: WorkspaceOf;
   readonly platform: NodeJS.Platform;
   readonly guard?: GuardJob;
   readonly write?: WriteJob;
+  /** A request's own paths (#530): with it, the job does nothing else. */
+  readonly spell?: SpellJob;
+  /** A card's target at answer time: with it, the job does nothing else. */
+  readonly naming?: NamingJob;
 }
 
-/** The guard's verdict (with `guard`), its folder (`inventoryWritable`), and whether every write is inside (with `write`, when the guard allowed). */
+/** The guard's verdict (with `guard`), its folder (`inventoryWritable`), and whether every write is inside (with `write`, when the guard allowed); a spelling's or a naming's answer. */
 export interface PathAnswer {
   readonly verdict?: CliHomeVerdict;
   readonly folder?: string;
   readonly inside?: boolean;
+  readonly resolved?: Resolved;
+  readonly named?: Named;
 }
 
 /** The answer when a job cannot be answered (a deadline, a dead worker, an error): the guard denies, the write is outside. */
@@ -57,32 +77,10 @@ export const DENIED: PathAnswer = Object.freeze({ verdict: "unresolvable", insid
 /** The same answer for a job past a bound (a deadline, a full queue, a stuck worker; `path-worker.ts`), told from a failure's by identity (`permissions.ts`, `Explained.late`). */
 export const LATE: PathAnswer = Object.freeze({ verdict: "unresolvable", inside: false });
 
-const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
-/** A value as it may cross (module docs): a scalar as it is, anything else `{}`. */
-const scalar = (v: unknown): unknown => (v === null || (typeof v !== "object" && typeof v !== "function") ? v : {});
-const put = (o: Record<string, unknown>, key: string, v: unknown) => {
-  if (v !== undefined) o[key] = scalar(v);
-};
-
 /** The fields of `input` the guard reads of `tool` (module docs), and nothing else. */
 export function guardInput(tool: string, input: unknown): Record<string, unknown> {
+  if (tool === "apply_patch") return patchInput(input);
   const out: Record<string, unknown> = {};
-  if (tool === "apply_patch") {
-    const changes = field(input, "changes");
-    if (!Array.isArray(changes)) {
-      put(out, "changes", changes);
-      return out;
-    }
-    out.changes = changes.map((c) => {
-      const change: Record<string, unknown> = {};
-      put(change, "path", field(c, "path"));
-      const kind = field(c, "kind");
-      const move = field(kind, "move_path");
-      if (move !== undefined) change.kind = { move_path: scalar(move) };
-      return change;
-    });
-    return out;
-  }
   for (const k of [...guardFields(tool), ...(tool === "Glob" ? ["pattern"] : [])]) put(out, k, field(input, k));
   return out;
 }
@@ -112,6 +110,8 @@ const unlisted = (): readonly string[] => {
 export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = job.platform): PathAnswer {
   try {
     const env = envOf(platform);
+    if (job.spell !== undefined) return { resolved: resolveRequest(job.workspace, job.spell, env) };
+    if (job.naming !== undefined) return { named: nameNow(job.naming, env) };
     let verdict: CliHomeVerdict | undefined;
     if (job.guard !== undefined) {
       const { writable, tool, input } = job.guard;
@@ -133,4 +133,36 @@ export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = j
   } catch {
     return DENIED;
   }
+}
+
+/** A card's target now (`NamingJob`): the workspace's real path first, then the target's kernel path. */
+function nameNow(job: NamingJob, env: PathEnv): Named {
+  let workspace: string | undefined;
+  if (job.workspace !== undefined) {
+    try {
+      workspace = env.realpath(job.workspace);
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return { ok: false };
+    }
+  }
+  return { ok: true, real: kernelPath(job.target, env), ...(workspace === undefined ? {} : { workspace }) };
+}
+
+/**
+ * The places a spelling or a naming job will reach first, as written (no file system call): the
+ * workspace and each path named, normalised lexically. `path-worker.ts` answers such a job late at
+ * once when one is at or under a place a thread is stuck on. Empty for any other job.
+ */
+export function touchedBy(job: PathJob): string[] {
+  const ws = typeof job.workspace === "string" ? job.workspace : job.workspace.real;
+  if (job.naming !== undefined) return [ws, job.naming.target, ...(job.naming.workspace === undefined ? [] : [job.naming.workspace])];
+  if (job.spell === undefined) return [];
+  const env = { platform: job.platform, path: pathForPlatform(job.platform) };
+  const out = [ws];
+  for (const v of rawOf(job.spell.tool, job.spell.input)?.raw ?? []) {
+    const p = typeof v === "string" ? cliResolve(v, ws, job.spell.requestHome ?? "", job.platform) : null;
+    if (p !== null && env.path.isAbsolute(p)) out.push(p);
+  }
+  return out;
 }

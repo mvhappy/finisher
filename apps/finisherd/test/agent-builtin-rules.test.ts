@@ -37,11 +37,6 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-holdProbeClock();
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };

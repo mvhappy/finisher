@@ -304,6 +304,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         text,
         ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
         ...(layered.roots === undefined ? {} : { roots: layered.roots }),
+        ...(d.paths === undefined ? {} : { worker: d.paths }),
       };
       // A file tool's cards and lifts name its targets' resolved paths (module docs), resolved once
       // and only when an ask needs them (`path-rules.ts` "Cost"): until then it is never lifted.

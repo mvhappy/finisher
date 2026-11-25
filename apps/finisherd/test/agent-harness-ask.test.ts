@@ -13,8 +13,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
-import { manualProbeClock } from "./support/probe-clock.ts";
 import type { Role } from "../src/agent/roles.ts";
 import { remember } from "../src/agent/remember.ts";
 import { scopesOf } from "../src/agent/remember-scopes.ts";
@@ -38,12 +36,7 @@ let roleRules: Rule[];
 let n = 0;
 const dirs = new Map<string, string>();
 
-// The request probes' clock stands still (`useProbeClock`): their 100 ms wait never passes under
-// load, so a card here always names the resolved path (a macOS run under load once saw the
-// fail-closed text card instead, the late probe's established fallback, pinned in agent-path-probe).
-let restoreClock: () => void;
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "harness-ask-"));
   serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -62,7 +55,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });

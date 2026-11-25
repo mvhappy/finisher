@@ -60,9 +60,10 @@ export function decidedOf(real: string, env: PathEnv): Decided {
 }
 
 /**
- * Why a decision failed closed for want of time (`Explained.late`): a path of the request whose
- * probe did not answer in time (`path`), a rule's folder that never answered (`ruleFolder`, with
- * the rule and folder), or the path worker past its deadline (`pathWorker`).
+ * Why a decision failed closed for want of time (`Explained.late`): the request's paths, whose
+ * path-worker job ran past a bound or reached a place a worker is stuck on (`path`, #530), a rule's
+ * folder that never answered (`ruleFolder`, with the rule and folder), or the guard's path-worker
+ * job past a bound (`pathWorker`).
  */
 export interface Late {
   readonly what: "path" | "ruleFolder" | "pathWorker";

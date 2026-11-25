@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
-import { PROBE_WAIT_MS, useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { portableNowOf, remember, rememberAnswer, removeRemembered } from "../src/agent/remember.ts";
@@ -31,7 +30,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { PROJECT_STATE } from "../src/project-state.ts";
 import { cardPath } from "./support/card-path.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { flush, manualProbeClock } from "./support/probe-clock.ts";
+import { flush } from "./support/flush.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const ALL = ["session", "projectLocal", "project"];
@@ -45,10 +44,7 @@ let store: AgentStore;
 let ruleStore: RuleStore;
 let n = 0;
 const dirs = new Map<string, string>();
-let restoreClock: () => void;
-
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "portable-remember-"));
   serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -69,7 +65,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -608,27 +603,8 @@ describe("P1 residuals (#717)", () => {
     // The same card with a folder that answers is remembered.
     expect((await rememberAt(approval)).rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
   });
-
-  test("a target whose probe does not answer within its wait refuses project too, writing nothing", async () => {
-    trustP1();
-    const probe = manualProbeClock();
-    const restore = useProbeClock(probe.clock);
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    try {
-      const a = join(dirs.get("P1")!, "docs", "a.md");
-      const { approval } = await card(read(a));
-      const base = hostEnv();
-      const env: PathEnv = { ...base, realpathAsync: (p: string) => (p === a ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
-      const refused = expect(rememberAnswer({ ...deps(), platform: env }, approval, "allow", "project", PEOPLE)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
-      await probe.advance(PROBE_WAIT_MS);
-      await refused;
-      expect(existsSync(remembered())).toBe(false);
-    } finally {
-      release();
-      restore();
-    }
-  });
+  // A target that does not answer at answer time is resolved in the path worker since #530: it
+  // names nothing, so `project` is refused (`agent-path-worker-spell.test.ts`).
 });
 
 describe("an interrupted answer (#717 review B1)", () => {

@@ -1,0 +1,257 @@
+// A request's own paths are resolved in the path worker (#530; `path-spell.ts`, `path-worker.ts`):
+// one walk, off the event loop, so a mount that does not answer costs a worker its deadline (the
+// decision denies, late), never a blocked loop, whichever component of the walk reaches it (the
+// three cases a probe of whole paths missed). One dead mount neither holds the jobs behind it nor
+// denies decisions on other mounts (a per-place stuck set). A dead mount is a FIFO here
+// (`support/path-worker-dead.ts`: any call under a dead place opens it and blocks).
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Rule, Session } from "@finisher/contracts";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { type Explained, providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
+import { PathWorker } from "../src/agent/path-worker.ts";
+import { portableNowAt } from "../src/agent/portable-names.ts";
+import type { RuleSource } from "../src/agent/rules.ts";
+import { cardPath } from "./support/card-path.ts";
+
+const HOST = process.platform;
+const DEAD_ENTRY = new URL("./support/path-worker-dead.ts", import.meta.url);
+const DEADLINE_MS = 400;
+const session = { id: "S1", projectId: "P1", mode: "auto", role: "editor", provider: "claudeCode" } as unknown as Session;
+const deny = (path: string): Rule => ({ id: "d", effect: "deny", command: `tool:Read(${path})`, layer: "user", source: "test", createdAt: 0 });
+/** Rules, the allows among `remembered` proven remembered in P1. */
+const source = (rules: Rule[], remembered: readonly string[] = []): RuleSource => {
+  const allows = remembered.map((command, i): Rule => ({ id: `rem${i}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0 }));
+  return { layers: () => ({ rules: [...rules, ...allows], projects: new Map(), lifts: { remembered: new Map(allows.map((a) => [a, { projectId: "P1" }])), projectIds: ["P1"] } }) };
+};
+
+let tmp: string;
+let proj: string;
+let ws: string;
+let outside: string;
+let fifo: string;
+let clients: PathWorker[];
+beforeEach(() => {
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "agent-path-spell-")));
+  proj = join(tmp, "P");
+  ws = join(proj, "workspace", "S1");
+  outside = join(tmp, "outside");
+  mkdirSync(ws, { recursive: true });
+  mkdirSync(join(outside, "sub"), { recursive: true });
+  mkdirSync(join(outside, "offline"));
+  mkdirSync(join(tmp, "live"));
+  writeFileSync(join(outside, "offline", "f.txt"), "x");
+  writeFileSync(join(tmp, "live", "a.txt"), "a");
+  writeFileSync(join(ws, "a.txt"), "a");
+  fifo = join(tmp, "mount.fifo");
+  if (HOST !== "win32") execFileSync("mkfifo", [fifo]);
+  clients = [];
+});
+afterEach(async () => {
+  // Every stuck thread is let go (the FIFO gets writers until none waits) and waited for.
+  const end = Date.now() + 10_000;
+  while (clients.some((c) => c.stuck > 0) && Date.now() < end) {
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  expect(clients.map((c) => c.stuck)).toEqual(clients.map(() => 0));
+  for (const c of clients) c.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+function release(): void {
+  try {
+    closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+  } catch {
+    // No reader waits.
+  }
+}
+/** A worker whose `dead` places never answer (none: the real entry). */
+function worker(dead?: readonly string[]): PathWorker {
+  const c = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo }, deadlineMs: DEADLINE_MS, startMs: 20_000 });
+  clients.push(c);
+  return c;
+}
+function decider(rules: Rule[], paths: PathWorker, workspace: "captured" | "configured" = "captured", remembered: readonly string[] = []) {
+  const perms = providerPermissions({ rules: source(rules, remembered), dirOf: () => proj, platform: HOST, home: tmp, paths });
+  return (req: Omit<ProviderRequest, "workspace">): Promise<Explained> => Effect.runPromise(perms.explain(session, workspace === "captured" ? { ...req, workspace: { real: ws, given: ws } } : req));
+}
+/** Runs `f` and counts the main thread's timer ticks meanwhile (the loop keeps turning). */
+async function ticking<T>(f: () => Promise<T>): Promise<{ readonly value: T; readonly ticks: number; readonly ms: number }> {
+  let ticks = 0;
+  const tick = setInterval(() => ticks++, 10);
+  const t0 = performance.now();
+  try {
+    const value = await f();
+    return { value, ticks, ms: performance.now() - t0 };
+  } finally {
+    clearInterval(tick);
+  }
+}
+const lateDeny = { decision: "deny", rule: "d", late: { what: "path" } };
+
+describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)", () => {
+  test("a request path on a dead mount denies late at the worker's deadline; the loop keeps turning", async () => {
+    const dead = join(tmp, "dead");
+    const paths = worker([dead]);
+    expect(await paths.prewarm()).toBe(true);
+    const decide = decider([deny(`${outside}/*`)], paths);
+    const r = await ticking(() => decide({ tool: "Read", input: { file_path: join(dead, "f.txt") } }));
+    expect(r.value).toMatchObject(lateDeny);
+    expect(r.ms).toBeGreaterThanOrEqual(DEADLINE_MS - 20);
+    expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+    expect(paths.stuck).toBe(1);
+    // The stuck thread names where it is stuck: the dead mount, as the walk reached it.
+    expect(paths.places).toEqual([dead]);
+  });
+
+  test("a request on a stuck place is denied at once; other mounts keep deciding (per-place stuck set)", async () => {
+    const dead = join(tmp, "dead");
+    const paths = worker([dead]);
+    expect(await paths.prewarm()).toBe(true);
+    const decide = decider([deny(`${outside}/*`)], paths);
+    expect(await decide({ tool: "Read", input: { file_path: join(dead, "f.txt") } })).toMatchObject(lateDeny);
+    expect(paths.stuck).toBe(1);
+    // The same mount again, by another file: no thread waits on it, denied well within the deadline.
+    const again = await ticking(() => decide({ tool: "Read", input: { file_path: join(dead, "g.txt") } }));
+    expect(again.value).toMatchObject(lateDeny);
+    expect(again.ms).toBeLessThan(DEADLINE_MS);
+    expect(paths.stuck).toBe(1);
+    // Another mount: decided by its rule as ever, while the stuck thread stays stuck.
+    expect(await decide({ tool: "Read", input: { file_path: join(outside, "offline", "f.txt") } })).toMatchObject({ decision: "deny", rule: "d" });
+    expect((await decide({ tool: "Read", input: { file_path: join(outside, "offline", "f.txt") } })).late).toBeUndefined();
+    expect(await decide({ tool: "Read", input: { file_path: join(tmp, "live", "a.txt") } })).toMatchObject({ decision: "allow" });
+    // Past `STUCK_MAX` would deny everything; one dead mount never gets there.
+    for (let i = 0; i < 5; i++) expect(await decide({ tool: "Read", input: { file_path: join(dead, `x${i}.txt`) } })).toMatchObject(lateDeny);
+    expect(paths.stuck).toBe(1);
+  });
+
+  test("a job stuck on a dead mount does not hold the jobs behind it (no head-of-line blocking)", async () => {
+    const dead = join(tmp, "dead");
+    const paths = worker([dead]);
+    expect(await paths.prewarm()).toBe(true);
+    const decide = decider([deny(`${outside}/*`)], paths);
+    const t0 = performance.now();
+    const stuck = decide({ tool: "Read", input: { file_path: join(dead, "f.txt") } });
+    // Only once the first job is inside the dead mount's call.
+    const end = Date.now() + 10_000;
+    while (!existsSync(`${fifo}.entered`) && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+    const live = await decide({ tool: "Read", input: { file_path: join(tmp, "live", "a.txt") } });
+    const liveMs = performance.now() - t0;
+    expect(live).toMatchObject({ decision: "allow" });
+    expect(liveMs).toBeLessThan(DEADLINE_MS);
+    expect(await stuck).toMatchObject(lateDeny);
+  });
+
+  describe("the walk a probe missed (#530's three cases): decided by the one walk the worker does", () => {
+    test("1. a relative link target with `..` (ws/alias -> link/../offline, link -> outside/sub)", async () => {
+      symlinkSync(join(outside, "sub"), join(ws, "link"));
+      symlinkSync("link/../offline", join(ws, "alias"));
+      const req = { tool: "Read", input: { file_path: join(ws, "alias", "f.txt") } };
+      const rules = [deny(`${outside}/offline/*`)];
+      // Live: as before, the rule meets the file the link reaches, for certain.
+      const live = await decider(rules, worker())(req);
+      expect(live).toMatchObject({ decision: "deny", rule: "d" });
+      expect(live.late).toBeUndefined();
+      // Dead where the kernel goes, and where the old walk went (`ws/offline`): late, the loop free.
+      for (const dead of [join(outside, "offline"), join(ws, "offline")]) {
+        const r = await ticking(() => decider(rules, worker([dead]))(req));
+        expect(r.value, dead).toMatchObject(lateDeny);
+        expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+      }
+    });
+
+    test("2. a mid-path `..` past a file (link/../file/../offline/f.txt, outside/file a file: the raw path is ENOTDIR)", async () => {
+      symlinkSync(join(outside, "sub"), join(ws, "link"));
+      writeFileSync(join(outside, "file"), "x");
+      const req = { tool: "Read", input: { file_path: "link/../file/../offline/f.txt" } };
+      const rules = [deny(`${outside}/offline/*`)];
+      const live = await decider(rules, worker())(req);
+      expect(live).toMatchObject({ decision: "deny", rule: "d" });
+      expect(live.late).toBeUndefined();
+      const r = await ticking(() => decider(rules, worker([join(outside, "offline")]))(req));
+      expect(r.value).toMatchObject(lateDeny);
+      expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+    });
+
+    test("3. the workspace's spelling vs its resolved cwd: a link to a folder whose name ends in a space", async () => {
+      // No sandbox: the workspace is `<project>/workspace/S1` as configured, a link to `actual ` (trailing
+      // space); the search with no path is rooted at the cwd, which `spell` trims to `actual`.
+      rmSync(ws, { recursive: true });
+      mkdirSync(join(tmp, "actual "));
+      mkdirSync(join(tmp, "actual"));
+      symlinkSync(join(tmp, "actual "), ws);
+      const req = { tool: "Grep", input: { pattern: "x" } };
+      const rules = [deny(`${join(tmp, "actual")}/*`)];
+      const live = await decider(rules, worker(), "configured")(req);
+      expect(live).toMatchObject({ decision: "deny", rule: "d" });
+      expect(live.late).toBeUndefined();
+      // Dead where the trimmed walk goes, and at the workspace itself (its resolution runs in the worker too).
+      for (const dead of [join(tmp, "actual"), ws]) {
+        const r = await ticking(() => decider(rules, worker([dead]), "configured")(req));
+        expect(r.value, dead).toMatchObject(lateDeny);
+        expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+      }
+    });
+  });
+  describe("#374 review: a captured workspace on a mount that stops answering", () => {
+    const folderless = [{ id: "f", effect: "deny", command: "tool:Read(password*)", layer: "user", source: "test", createdAt: 0 } satisfies Rule];
+
+    test("a search rooted at the dead workspace denies, late", async () => {
+      const paths = worker([ws]);
+      const decide = decider(folderless, paths);
+      for (const [tool, input] of [["Grep", { pattern: "x" }], ["Glob", { pattern: "**/*" }], ["LS", {}], ["Grep", { pattern: "x", path: "" }]] as const) {
+        expect(await decide({ tool, input }), `${tool} ${JSON.stringify(input)}`).toMatchObject({ decision: "deny", rule: "f", late: { what: "path" } });
+      }
+      expect(paths.places).toEqual([ws]);
+    });
+
+    test("a relative path past the dead workspace starts its walk there: denies, late", async () => {
+      mkdirSync(join(proj, "workspace", "other"));
+      for (const [tool, input] of [["Grep", { pattern: "x", path: "../other" }], ["Read", { file_path: "../other/b.txt" }]] as const) {
+        expect(await decider(folderless, worker([ws]))({ tool, input }), `${tool}`).toMatchObject({ decision: "deny", late: { what: "path" } });
+      }
+    });
+
+    test("a Glob with a blank `path` and a dead mount under the workspace: denies, late", async () => {
+      mkdirSync(join(ws, "remote"));
+      const paths = worker([join(ws, "remote")]);
+      for (const path of ["", "  "]) {
+        expect(await decider(folderless, paths)({ tool: "Glob", input: { path, pattern: "remote/*.txt" } }), JSON.stringify(path)).toMatchObject({ decision: "deny", late: { what: "path" } });
+      }
+      // The workspace itself still answers: a search elsewhere in it is decided as ever.
+      expect(await decider(folderless, paths)({ tool: "Glob", input: { pattern: "src/*.txt" } })).toMatchObject({ decision: "deny", rule: "f" });
+      expect((await decider(folderless, paths)({ tool: "Read", input: { file_path: "a.txt" } })).decision).toBe("allow");
+    });
+  });
+
+  test("a target on a dead mount is never lifted (N-3); asked again, it is not waited for again", async () => {
+    const dead = join(tmp, "dead");
+    const name = `tool:Read(${cardPath(join(dead, "x"))})`;
+    const paths = worker([dead]);
+    expect(await paths.prewarm()).toBe(true);
+    const decide = decider([], paths, "captured", [name]);
+    const req = { tool: "Read", input: { file_path: join(dead, "x") }, finalAsk: true };
+    expect(await decide(req)).toMatchObject({ decision: "ask", reason: "harness", remember: false });
+    const t1 = performance.now();
+    expect(await decide(req)).toMatchObject({ decision: "ask", reason: "harness", remember: false });
+    expect(performance.now() - t1).toBeLessThan(DEADLINE_MS / 2);
+    // Live, the same remembered allow lifts it.
+    expect(await decider([], worker(), "captured", [`tool:Read(${cardPath(join(tmp, "live", "a.txt"))})`])({ tool: "Read", input: { file_path: join(tmp, "live", "a.txt") }, finalAsk: true })).toMatchObject({ decision: "allow", reason: "remembered" });
+  });
+
+  test("answer time: a card's target on a dead mount names nothing (portableChanged), the loop free", async () => {
+    mkdirSync(join(proj, "docs"));
+    writeFileSync(join(proj, "docs", "a.md"), "x");
+    const command = `tool:Read(${cardPath(join(proj, "docs", "a.md"))})`;
+    expect(await portableNowAt(command, proj, HOST, ws, [], worker())).toEqual({ name: "tool:Read(${project}/docs/a.md)" });
+    const r = await ticking(() => portableNowAt(command, proj, HOST, ws, [], worker([join(proj, "docs")])));
+    expect(r.value).toBeUndefined();
+    expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+    // A dead workspace names nothing either.
+    expect(await portableNowAt(command, proj, HOST, ws, [], worker([ws]))).toBeUndefined();
+  });
+});
