@@ -12,9 +12,9 @@ import { Tag } from "./tagged-ids.ts";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
 /** Writes a 160×90 AV1 pattern clip of `frames` frames at 30 fps to `out` (built on first use). */
-export function makeAv1Fixture(out: string, frames = 12): void {
+export function makeAv1Fixture(out: string, frames = 12, size = "160x90"): void {
   mkdirSync(dirname(out), { recursive: true });
-  execFileSync("cargo", ["run", "-q", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", out, "--frames", String(frames), "--size", "160x90", "--rate", "30"], {
+  execFileSync("cargo", ["run", "-q", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", out, "--frames", String(frames), "--size", size, "--rate", "30"], {
     cwd: ROOT,
     stdio: ["ignore", "ignore", "inherit"],
     timeout: 600_000,
