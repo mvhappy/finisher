@@ -6,7 +6,7 @@
 //! as `PLUGIN_TX_INVALID`. A transaction's asset locations are checked against the project the
 //! plugin read first (#439, `fin_core::plugin_paths`).
 
-use fin_core::plugin_paths::check_plugin_ops;
+use fin_core::plugin_paths::{check_plugin_ops, check_plugin_ops_seen};
 use fin_core::upgrade::client_ops::{client_ops_readable, upcast_client_tx};
 use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::CommandOut;
@@ -55,7 +55,8 @@ fn upcast_plugin_tx(sent: &mut Value) -> Option<CoreError> {
 
 /// Decodes a `plugin.command` job's result (`CommandOut`) and, for a transaction, builds it on
 /// `tx_json`'s fields (`via` the host's) and applies it to the project the plugin saw
-/// (`project_json`, at `baseRev`): `{ok: true, kind: "data", value}`, `{ok: true, kind: "tx", tx,
+/// (`project_json`, at `baseRev`; `seen_json` its pinned redacted form, which the restore of
+/// text written back unchanged reads, #545): `{ok: true, kind: "data", value}`, `{ok: true, kind: "tx", tx,
 /// bindings, diff}`, `{ok: false, protocol: <error>}` when the result does not decode, or
 /// `{ok: false, invalid: <CoreError>}` when fin-core refuses it. `Err`: the host's own inputs do
 /// not decode (`INTERNAL`).
@@ -63,6 +64,7 @@ pub fn command_outcome(
     project_json: &str,
     out_json: &str,
     tx_json: &str,
+    seen_json: Option<&str>,
 ) -> Result<Value, CoreError> {
     let protocol = |e: serde_json::Error| json!({ "ok": false, "protocol": e.to_string() });
     let mut sent: Value = match serde_json::from_str(out_json) {
@@ -111,8 +113,21 @@ pub fn command_outcome(
         )
     })?;
     // No path outside the project from a plugin; a redacted name written back is the real path
-    // again (#439), before the ops apply, so the tx, diff and inverse hold it.
-    if let Err(e) = check_plugin_ops(&project, &mut ops) {
+    // again (#439), and a text written back as the plugin read it the real text (#545, against
+    // the pinned `seen` project), before the ops apply, so the tx, diff and inverse hold them.
+    let checked = match seen_json {
+        Some(seen) => {
+            let seen: Project = serde_json::from_str(seen).map_err(|e| {
+                CoreError::new(
+                    "INTERNAL",
+                    format!("the snapshot's redacted project does not decode: {e}"),
+                )
+            })?;
+            check_plugin_ops_seen(&project, &seen, &mut ops)
+        }
+        None => check_plugin_ops(&project, &mut ops),
+    };
+    if let Err(e) = checked {
         return Ok(json!({ "ok": false, "invalid": e }));
     }
     let tx = Tx {
