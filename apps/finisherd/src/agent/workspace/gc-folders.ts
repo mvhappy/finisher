@@ -5,7 +5,8 @@
 //
 // Only the folders above a file this deletion removed, and only these:
 // - below an ended session's own folder (`workspace/<session>/…/`), never the session's folder
-//   itself (a resume uses it again), and none once the session is not ended any more;
+//   itself (a resume uses it again), and none once the session is not ended any more; for a
+//   session whose row was removed and tombstoned (#731: never resumed), its own folder too;
 // - below `workspace/shared/look/` and `workspace/shared/qa/` (`SHARED_GC`), each only when its own
 //   modification time, read before any file went, passes the shared rule's age (7 days, or the
 //   request's `olderMs`).
@@ -15,19 +16,19 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { WORKSPACE_DIR } from "@finisher/contracts";
 import { workspaceRemoveFolders } from "@finisher/fin-node";
-import type { Session } from "@finisher/contracts";
 import type { TrustedRoot } from "../../project-root.ts";
 import type { GcEntry } from "./gc.ts";
+import type { FolderState } from "./list.ts";
 
 /** The `shared/` folders gc may clear. */
 export const SHARED_GC: ReadonlySet<string> = new Set(["look", "qa"]);
 
-/** The folders above `e`'s file that may go if emptied (module docs), nearest first. */
-function above(e: GcEntry): string[] {
+/** The folders above `e`'s file that may go if emptied (module docs), nearest first; `root`: a tombstoned session's own folder too. */
+function above(e: GcEntry, root = false): string[] {
   const parts = e.id.path.split("/");
   if (parts[0] !== WORKSPACE_DIR) return [];
-  // The folders that stay: `workspace/<session>`, or `workspace/shared/<look|qa>`.
-  const floor = e.kind === "session" && parts[1] !== "shared" ? 2 : e.kind === "shared" && SHARED_GC.has(parts[2] ?? "") ? 3 : undefined;
+  // The folders that stay: `workspace/<session>` (unless tombstoned), or `workspace/shared/<look|qa>`.
+  const floor = e.kind === "session" && parts[1] !== "shared" ? (root ? 1 : 2) : e.kind === "shared" && SHARED_GC.has(parts[2] ?? "") ? 3 : undefined;
   if (floor === undefined) return [];
   const out: string[] = [];
   for (let n = parts.length - 1; n > floor; n--) out.push(parts.slice(0, n).join("/"));
@@ -41,7 +42,7 @@ function above(e: GcEntry): string[] {
 export async function foldersBefore(root: TrustedRoot, go: readonly GcEntry[], old: (mtimeMs: number) => boolean): Promise<Set<string>> {
   const out = new Set<string>();
   const shared = new Set<string>();
-  for (const e of go) for (const f of above(e)) (e.kind === "shared" ? shared : out).add(f);
+  for (const e of go) for (const f of above(e, true)) (e.kind === "shared" ? shared : out).add(f);
   for (const f of shared) {
     const st = await lstat(join(root.real, f)).catch(() => undefined);
     if (st?.isDirectory() === true && old(st.mtimeMs)) out.add(f);
@@ -51,13 +52,15 @@ export async function foldersBefore(root: TrustedRoot, go: readonly GcEntry[], o
 
 /**
  * Removes the folders of `allowed` above the files of `removed` (those this deletion removed),
- * deepest first, skipping a session no longer ended (`sessionOf`); answers how many went.
+ * deepest first, skipping a session no longer ended or tombstoned (`stateOf`, read now); a
+ * tombstoned session's own folder goes too. Answers how many went.
  */
-export async function removeEmptied(root: TrustedRoot, removed: readonly GcEntry[], allowed: ReadonlySet<string>, sessionOf: (id: string) => Pick<Session, "status"> | undefined): Promise<number> {
+export async function removeEmptied(root: TrustedRoot, removed: readonly GcEntry[], allowed: ReadonlySet<string>, stateOf: (session: string) => FolderState): Promise<number> {
   const folders = new Set<string>();
   for (const e of removed) {
-    if (e.kind === "session" && sessionOf(e.session!)?.status !== "ended") continue;
-    for (const f of above(e)) if (allowed.has(f)) folders.add(f);
+    const state = e.kind === "session" ? stateOf(e.session!) : undefined;
+    if (state !== undefined && state !== "ended" && state !== "tombstoned") continue;
+    for (const f of above(e, state === "tombstoned")) if (allowed.has(f)) folders.add(f);
   }
   if (folders.size === 0) return 0;
   const depth = (f: string) => f.split("/").length;

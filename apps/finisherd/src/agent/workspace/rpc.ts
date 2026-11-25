@@ -42,6 +42,7 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps & WatchDeps {
   return {
     rootOf: (projectId) => Effect.runPromise(registry.rootOf(projectId)),
     session: (id) => store.get(id),
+    tombstones: store.tombstones,
     defaultBranchOf: (id) => {
       try {
         return store.state(id).defaultBranch;

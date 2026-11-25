@@ -1,6 +1,7 @@
 // `workspace.list|gc` on a server (plan 7G Task 11, Decision 13): an agent's gc asks a person
 // through the role's `default.workspace-gc` rule with the list on the card, and an approval
-// deletes exactly that list; a `plan` session's gc is `MODE_FORBIDS`; a deletion is audited
+// deletes exactly that list; `agent.session.delete {gcWorkspace}` (#731, a person's) collects the
+// deleted session's folder in the same call; a `plan` session's gc is `MODE_FORBIDS`; a deletion is audited
 // without paths; a file any commit named (an undo restores it) is never listed; the console's
 // `finisherd workspace gc` needs a terminal and a y.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -121,6 +122,38 @@ describe("workspace gc from an agent", () => {
       expect([code(e), details(e)?.mode, details(e)?.command]).toEqual(["MODE_FORBIDS", "plan", "workspace.gc"]);
     }
     ok(await a.call("workspace.list", { projectId }));
+  });
+});
+
+describe("agent.session.delete {gcWorkspace} (#731)", () => {
+  test("a person's delete collects the session's unregistered files and its folder in the same call, audited as a gc", async () => {
+    const { ended } = await sessions();
+    const owner = await server.console();
+    const done = ok<{ deleted: true; gc?: WorkspaceGcSuccess }>(await confirmed(owner, "agent.session.delete", { sessionId: ended.id, gcWorkspace: true }));
+    expect(done.gc).toMatchObject({ deleted: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2, folders: 1 });
+    expect(existsSync(join(dir, "workspace", ended.id))).toBe(false);
+    const audit = ok<{ entries: Array<{ details: Record<string, unknown>; principalKind: string }> }>(await owner.call("auth.audit.list", { kind: "workspace.gc" }));
+    expect(audit.entries).toHaveLength(1);
+    expect(audit.entries[0]).toMatchObject({ principalKind: "console", details: { projectId, count: 2, folders: 1 } });
+  });
+
+  test("without the flag the folder stays, tombstoned: a later gc collects it, root and all", async () => {
+    const { ended } = await sessions();
+    const done = ok<{ deleted: true; gc?: unknown }>(await confirmed(await server.console(), "agent.session.delete", { sessionId: ended.id }));
+    expect(done).toEqual({ deleted: true });
+    expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(true);
+    const listed = ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, dryRun: true }));
+    expect(listed.deleted).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
+    expect(ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, list: listed.list })).folders).toBe(1);
+    expect(existsSync(join(dir, "workspace", ended.id))).toBe(false);
+  });
+
+  test("an agent cannot reach it: agent.session.delete is a session driver's (a person's), flag or not", async () => {
+    const { ended, a } = await sessions();
+    const e = await a.call("agent.session.delete", { sessionId: ended.id, gcWorkspace: true, challenge: "x" });
+    expect(e.ok).toBe(false);
+    expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(true);
+    expect(server.core.store.get(ended.id)).toBeDefined();
   });
 });
 
