@@ -244,7 +244,7 @@ describe("what gc deletes", () => {
       expect(spawnError).toBeUndefined();
       expect(existsSync(ready)).toBe(true);
       const { done } = await listThenDelete();
-      expect(done.deleted).toEqual(["workspace/S1/free.png"]);
+      expect(done.deletedFiles).toEqual(["workspace/S1/free.png"]);
       expect(done.skipped).toEqual([{ path: "workspace/S1/held.png", reason: "busy" }]);
       expect(existsSync(held)).toBe(true);
     } finally {
@@ -252,7 +252,7 @@ describe("what gc deletes", () => {
       await exited;
     }
     const again = await listThenDelete();
-    expect(again.done.deleted).toEqual(["workspace/S1/held.png"]);
+    expect(again.done.deletedFiles).toEqual(["workspace/S1/held.png"]);
     expect(existsSync(held)).toBe(false);
   }, 60_000);
 
