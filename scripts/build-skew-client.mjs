@@ -21,6 +21,7 @@
 // leaves the worktree registered until the next run's drop() or `--clean` removes it. The CI pnpm store is seeded from the pin's lockfile
 // before the offline install (`pnpm fetch` in the old tree), which is CI's job, not this script's.
 import { spawnSync } from "node:child_process";
+import { pnpmSync } from "./run-pnpm.mjs";
 import { constants as osConstants } from "node:os";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
@@ -189,11 +190,12 @@ export class Interrupted extends Error {
   }
 }
 
-/** Runs one build step. Only `pnpm` goes through the shell on Windows, which finds `pnpm.cmd`;
- * its arguments are fixed words. A node step never does: the shell joins its command line
- * unquoted, which breaks a node under a path with spaces (`C:\Program Files\nodejs`, #738). */
+/** Runs one build step: `pnpm` through `pnpmSync` (Windows quoting), a node step directly: the
+ * Windows shell would join its command line unquoted, breaking a node under a path with spaces
+ * (`C:\\Program Files\\nodejs`, #738). */
 function step(cwd, env, cmd, args) {
-  const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" && cmd === "pnpm" });
+  const options = { cwd, env, stdio: ["ignore", "inherit", "inherit"] };
+  const r = cmd === "pnpm" ? pnpmSync(args, options) : spawnSync(cmd, args, options);
   if (r.signal) throw new Interrupted(r.signal);
   if (r.status !== 0) throw new Error(`SKEW_BUILD_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }
