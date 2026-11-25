@@ -114,7 +114,7 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 }
 
 /// The share of cases, in percent, that must reach the commutation check. The placement runs
-/// come nearest: 18.6-21.8% over 156 runs of 4096 cases (#702), about 95 of 512 at the least.
+/// come nearest: 18.3-21.8% over 155 runs of 4096 cases (#702), about 93 of 512 at the least.
 const CHECKED_MIN: usize = 15;
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
@@ -135,6 +135,9 @@ struct Tally {
     reindexed: usize,
     depends: usize,
     renamed: usize,
+    /// Cases whose alice's records would have hoisted but one fails the judge at `seen`
+    /// (`seen_oracle::take_gated`): judged on the unhoisted baseline (#702).
+    gated: usize,
 }
 
 impl Tally {
@@ -186,6 +189,7 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(g_any(), 1..4),
         (any::<usize>(), any::<usize>()),
     );
+    take_gated();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
@@ -200,7 +204,10 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(t.into_inner())
+    Ok(Tally {
+        gated: take_gated(),
+        ..t.into_inner()
+    })
 }
 
 /// Placing edits on few items of the clip tracks (`t1`, `t2`, `t4`): ripples, lifts, trims,
@@ -235,6 +242,7 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(g_place(), 1..3),
         (any::<usize>(), any::<usize>()),
     );
+    take_gated();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
@@ -248,14 +256,16 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(t.into_inner())
+    Ok(Tally {
+        gated: take_gated(),
+        ..t.into_inner()
+    })
 }
 
 /// Runs the commutation property over linked moves with `runner`: the first clips of `t1` and
-/// `t2` linked, bob's records (and his undos) edits on those tracks that shift nothing (lifts,
-/// roll, overwrite and strict trims, overwrite inserts and moves), and ours an overwrite move
-/// of one of their first items. None of alice's: her records below bob's are the hoisting
-/// residual (`seen_oracle::cases`, the two ignored cases). A member then often lands where bob changed what alice read,
+/// `t2` linked, bob's and alice's records (and their undos) edits on those tracks that shift
+/// nothing (lifts, roll, overwrite and strict trims, overwrite inserts and moves), and ours an
+/// overwrite move of one of their first items. A member then often lands where bob changed what alice read,
 /// with no shift of his on a track the move places on: the oracle reads it as any place
 /// ([`seen_oracle`]'s `shifted_linked`), which the general runners seldom reach (#702).
 fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
@@ -296,14 +306,16 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
     let strategy = (
         shape,
         prop::collection::vec(edit, 1..5),
+        prop::collection::vec(prop::bool::weighted(0.2), 1..5),
         prop::collection::vec(prop::bool::weighted(0.15), 1..5),
         ours,
         (any::<usize>(), any::<usize>()),
     );
+    take_gated();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &[false], &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
+            let log = mixed(&base4c(&s), &gs, &alice, &undo);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -313,7 +325,10 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(t.into_inner())
+    Ok(Tally {
+        gated: take_gated(),
+        ..t.into_inner()
+    })
 }
 
 /// Runs the targeted put-back case with `runner`: bob changes something, alice writes and
@@ -337,6 +352,7 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
     };
     let take = (tk(), any::<bool>()).prop_map(|((t, k), lift)| G::Delete { t, k, lift });
     let strategy = (shape(), edit(), take, prop::collection::vec(edit(), 1..3));
+    take_gated();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, x, a, ours)| {
@@ -352,7 +368,10 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(t.into_inner())
+    Ok(Tally {
+        gated: take_gated(),
+        ..t.into_inner()
+    })
 }
 
 /// A write the judgment passes commutes with the window it was judged over (the oracle of
@@ -379,9 +398,9 @@ fn a_passed_placement_commutes_with_the_window() {
 }
 
 /// A passed linked move commutes with the window, over [`run_linked`] histories. Most cases
-/// are skipped (ours does not realise) or refused: 8.5-11% reach the check (#702). 4096 cases:
+/// are skipped (ours does not realise) or refused: 7.5-11% reach the check (#702). 4096 cases:
 /// with the judge's linked members' legs dropped, 16 of 16 seeds fail on the oracle's own
-/// assertion (13 at 2048, 10 at 512).
+/// assertion (11 at 2048, 5 at 512).
 #[test]
 fn a_passed_linked_move_commutes_with_the_window() {
     let config = quiet(prop_config(4096));

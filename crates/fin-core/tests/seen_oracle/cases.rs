@@ -470,16 +470,14 @@ fn linked_pair(t1: Vec<i64>, t2: Vec<i64>) -> Shape {
     }
 }
 
-/// Hoisting residual (#702, open): bob overwrites c1's first 3 frames, then alice's own
-/// overwrite covers the rest of c1, removing it and dissolving its group with c2; bob lifts his
-/// item. Ours (seen 0) moves c2 to the end of `t2`, overwriting. The judge passes it; the
-/// oracle, hoisting alice's record below bob's, applies ours where c1 is still linked to c2,
-/// so ours carries c1, and the sides differ on `t1` and on c2's link. Which is right, the
-/// judge reading at `seen` (her own records followed by their shifts only) or the oracle's
-/// "seen plus her records", is the owner's call.
+/// Bob overwrites c1's first 3 frames, then alice's own overwrite covers the rest of c1,
+/// removing it and dissolving its group with c2; bob lifts his item. Ours (seen 0) moves c2 to
+/// the end of `t2`, overwriting. Hoisted below bob's, her record would leave c1 linked to c2
+/// under ours, which then carries it; but her record fails the judge at seen 0 (bob's
+/// overwrite changed c1), so that history is not hers from that cursor: unhoisted, the sides
+/// are compared on the baseline (#702, seed 1049 of `run_linked`).
 #[test]
-#[ignore = "#702 residual: judge reads at seen, oracle hoists her records"]
-fn hoisted_record_of_ours_dissolves_the_group_ours_moves() {
+fn a_record_of_ours_the_judge_refuses_at_seen_is_not_hoisted() {
     use G::*;
     let gs = [
         Insert {
@@ -518,17 +516,19 @@ fn hoisted_record_of_ours_dissolves_the_group_ours_moves() {
         &[false, true],
         &[false],
     );
+    take_gated();
     let got = commutes(&log, (0, 3), &ours);
     assert!(got.is_ok(), "{got:?}");
+    assert_eq!(take_gated(), 1, "unhoisted by the gate");
 }
 
-/// Hoisting residual (#702, open), no linked move: alice lifts c1, bob trims c4's end by 2
-/// frames (overwrite mode), alice moves c4 to the end of `t2`. Ours (seen 0) moves c2 to where
-/// c4 now ends, overwriting: at the base it abuts c4; hoisted, alice's move puts c4 there whole
-/// before bob's trim, so ours covers its last 2 frames and his trim then cuts 2 more.
+/// No linked move: alice lifts c1, bob trims c4's end by 2 frames (overwrite mode), alice
+/// moves c4 to the end of `t2`. Ours (seen 0) moves c2 to where c4 now ends, overwriting: at
+/// the base it abuts c4. Hoisted, alice's move would put c4 there whole before bob's trim; but
+/// her move fails the judge at seen 0 (bob trimmed c4), so the case is not hoisted (#702, seed
+/// 1117 of `run_linked`).
 #[test]
-#[ignore = "#702 residual: judge reads at seen, oracle hoists her records"]
-fn hoisted_move_of_ours_brings_bobs_trimmed_item_under_ours() {
+fn a_move_of_ours_the_judge_refuses_at_seen_is_not_hoisted() {
     use G::*;
     let gs = [
         Delete {
@@ -562,6 +562,8 @@ fn hoisted_move_of_ours_brings_bobs_trimmed_item_under_ours() {
     }];
     let shape = linked_pair(vec![12, 12], vec![12, 13, 12]);
     let log = mixed(&base4c(&shape), &gs, &[true, false], &[false]);
+    take_gated();
     let got = commutes(&log, (0, 3), &ours);
     assert!(got.is_ok(), "{got:?}");
+    assert_eq!(take_gated(), 1, "unhoisted by the gate");
 }

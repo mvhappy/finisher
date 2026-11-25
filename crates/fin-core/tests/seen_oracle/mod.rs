@@ -350,9 +350,36 @@ fn item_on(p: &Project, id: &str) -> Option<(String, fin_core::Item)> {
         .map(|(t, i)| (t.id.clone(), i.clone()))
 }
 
+thread_local! {
+    static GATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many cases on this thread, since the last call, [`hoisted`] left unhoisted for want of
+/// [`passes_at_seen`] alone.
+pub fn take_gated() -> usize {
+    GATED.with(|g| g.replace(0))
+}
+
+/// Whether alice's record `r` passes the judge at `seen`: judged as her write planned at its
+/// own base (rev `r`), over `(seen, r]` of the log cut at it. One that does not cannot follow
+/// bob's records from that cursor, so that history is not hers to hoist (#702).
+fn passes_at_seen(log: &Log, seen: usize, r: usize) -> bool {
+    let cut = Log {
+        states: log.states[..=r].to_vec(),
+        records: log.records[..r].to_vec(),
+        inverses: log.inverses[..r].to_vec(),
+        ids: MemIds::after(&log.states[r]),
+    };
+    let c = &log.records[r];
+    let w = cut.window(seen as u64, r as u64);
+    matches!(cut.judged(&c.tx, &c.diff, &w), Ok(None))
+}
+
 /// The state at `seen` with alice's records `mine` replayed on it, and the shifts of bob's
-/// records `theirs` replayed after them, when the two commute: hers then his give the base.
-/// `None` when she has no such record or they do not commute.
+/// records `theirs` replayed after them, when the two commute (hers then his give the base)
+/// and each of hers passes the judge at `seen` ([`passes_at_seen`]; else counted,
+/// [`take_gated`]). `None` when she has no such record, they do not commute, or one of hers
+/// does not pass.
 fn hoisted(
     log: &Log,
     (seen, base): (usize, usize),
@@ -376,7 +403,14 @@ fn hoisted(
         shifts.push(a.diff.shifts);
         p = a.project;
     }
-    (p == log.states[base]).then_some((start, shifts))
+    if p != log.states[base] {
+        return None;
+    }
+    if !mine.iter().all(|&r| passes_at_seen(log, seen, r)) {
+        GATED.with(|g| g.set(g.get() + 1));
+        return None;
+    }
+    Some((start, shifts))
 }
 
 /// One case: the history, a window `(seen, head]` with the write planned at `base` (alice's
@@ -494,9 +528,10 @@ fn check(
         }
         i += 1;
     }
-    // Her records moved first, below bob's, when they commute with his: then his records
-    // below hers are judged too (the judge reads ours' places back through her shifts,
-    // `seen_pos::back`), with ours applied right above hers (#635).
+    // Her records moved first, below bob's, when they commute with his and each passes the
+    // judge at `seen`: then his records below hers are judged too (the judge reads ours'
+    // places back through her shifts, `seen_pos::back`), with ours applied right above hers
+    // (#635, #702).
     let (start, shifts) = match hoisted(log, (seen, base), &mine, &all) {
         Some((start, shifts)) => {
             replayed = all;
