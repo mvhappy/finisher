@@ -200,11 +200,18 @@ export class PluginCommandNames {
   }
 }
 
-/** Each set's current name: its own name's row (`spelling` = `last`) when it holds one, else its first row's. */
+/**
+ * Each set's current name: the installed version's running name for it (`command`), else a
+ * name's own row (`spelling` = `last`), else its first row's. Rank, so a dropped old name never
+ * names a set that still runs.
+ */
 function namedSets(rows: ReadonlyArray<SetSpelling & { readonly setId: number }>): Map<number, string> {
-  const named = new Map<number, string>();
-  for (const r of rows) if (!named.has(r.setId) || r.spelling === r.last) named.set(r.setId, r.last);
-  return named;
+  const named = new Map<number, { name: string; rank: number }>();
+  for (const r of rows) {
+    const [name, rank] = r.command !== undefined ? [r.command, 2] : r.spelling === r.last ? [r.last, 1] : [r.last, 0];
+    if ((named.get(r.setId)?.rank ?? -1) < rank) named.set(r.setId, { name, rank });
+  }
+  return new Map([...named].map(([set, n]) => [set, n.name]));
 }
 
 function toSpelling(r: Row): SetSpelling {

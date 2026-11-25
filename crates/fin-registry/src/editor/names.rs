@@ -7,10 +7,13 @@
 //!   one, the highest published version lower than it, yanked or not.
 //! - **First publish**: with no earlier version there is nothing to compare; the manifest's own
 //!   validation is the whole check. A version lower than every published one (a backport) has
-//!   no version before it: only re-pointing is checked, against every set.
+//!   no version before it: re-pointing is checked against every set, and the window against the
+//!   next higher version.
 //! - **Refusals**: `PLUGIN_COMMAND_REPOINTED` (a spelling of one set offered for another
 //!   command), then `PLUGIN_COMMAND_RENAMED` (the window against the version before, `noAlias`
-//!   included). The host checks the same at install and update (`plan`, the host's record):
+//!   included; a spelling any earlier version retired is never revived), and a version lower
+//!   than a published one (a backport) must also let the next higher one follow it under the
+//!   window. The host checks the same at install and update (`plan`, the host's record):
 //!   a registry or a local file can skip this gate, the host cannot be skipped.
 //!
 //! The earlier manifests are read from the registry's own signed package files.
@@ -19,7 +22,7 @@ use std::io::Read;
 
 use fin_plugin_api::command_history::{
     NameRefusal, commands_of_manifest, prev_sets, renamed_refusal, repointed, repointed_refusal,
-    sets_of, window,
+    revived_since, sets_of, window,
 };
 use fin_plugin_api::{CommandContribution, MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
 use semver::Version;
@@ -88,6 +91,7 @@ impl RepoBuilder {
 
     /// The gate: `m`, about to be published, against every published version of its plugin.
     pub(super) fn check_command_names(&self, m: &Manifest) -> Result<(), EditorError> {
+        #[cfg(feature = "test-hooks")]
         if self.skip_name_gate {
             return Ok(());
         }
@@ -102,20 +106,42 @@ impl RepoBuilder {
         if !moved.is_empty() {
             return Err(refused(repointed_refusal(&id, &version, &moved)));
         }
-        let Some(prev) = history.iter().rev().find(|p| p.version < m.version) else {
-            return Ok(());
-        };
-        let changes = window(
-            &prev.version,
-            &prev_sets(&prev.commands),
-            &m.version,
-            next,
-            Some(&sets),
-        );
-        if changes.is_empty() {
-            return Ok(());
+        // The version before: the window, `noAlias` included, and "never revived" against every
+        // earlier version (a name removed with its command and brought back later included).
+        let earlier: Vec<&Published> = history.iter().filter(|p| p.version < m.version).collect();
+        if let Some(prev) = earlier.last() {
+            let mut changes = window(
+                &prev.version,
+                &prev_sets(&prev.commands),
+                &m.version,
+                next,
+                Some(&sets),
+            );
+            for r in revived_since(earlier.iter().map(|p| p.commands.as_slice()), next) {
+                if !changes.contains(&r) {
+                    changes.push(r);
+                }
+            }
+            if !changes.is_empty() {
+                let from = prev.version.to_string();
+                return Err(refused(renamed_refusal(&id, &version, &from, &changes)));
+            }
         }
-        let from = prev.version.to_string();
-        Err(refused(renamed_refusal(&id, &version, &from, &changes)))
+        // A backport: the next higher published version must still follow from it, or a host on
+        // the backport could never update to that version (its plan holds it to the window).
+        if let Some(after) = history.iter().find(|p| p.version > m.version) {
+            let changes = window(
+                &m.version,
+                &prev_sets(next),
+                &after.version,
+                &after.commands,
+                None,
+            );
+            if !changes.is_empty() {
+                let from = after.version.to_string();
+                return Err(refused(renamed_refusal(&id, &version, &from, &changes)));
+            }
+        }
+        Ok(())
     }
 }

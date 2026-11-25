@@ -182,6 +182,13 @@ describe("rules", () => {
     expect(decide([rule("deny", P("z"))], "c").effect).toBe("allow");
   });
 
+  test("residual (#727): on a host whose record never held the earlier sets, a remembered allow that travelled with the project lifts a re-pointed spelling", () => {
+    // Remembered on another host for `a` through its alias `z`; here only a version giving `z` to
+    // `c` was ever installed (from a registry that skipped the publish gate): nothing to refuse.
+    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+  });
+
   test("a call by a live alias is asked under the command's current name (its card adds the spelling, #727)", () => {
     install([{ name: "tidy", aliases: [live("clean")] }]);
     expect(decide([rule("ask", P("tidy"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });

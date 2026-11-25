@@ -239,6 +239,35 @@ pub fn window(
     out
 }
 
+/// Each spelling of `next` that runs (a name or a live alias) though one of `earlier` (any
+/// earlier versions, the publish gate's full history) listed it as retired: "never revived"
+/// across versions, not only against the version before (`revived`, the command naming it).
+pub fn revived_since<'a>(
+    earlier: impl IntoIterator<Item = &'a [CommandContribution]>,
+    next: &[CommandContribution],
+) -> Vec<NameChange> {
+    let retired: std::collections::BTreeSet<&str> = earlier
+        .into_iter()
+        .flat_map(|cs| cs.iter().flat_map(|c| c.aliases.iter()))
+        .filter(|a| a.state == CommandAliasState::Retired)
+        .map(|a| a.name.as_str())
+        .collect();
+    next.iter()
+        .flat_map(|c| {
+            prev_sets(std::slice::from_ref(c))
+                .into_iter()
+                .flat_map(|p| p.running)
+                .filter(|n| retired.contains(n.as_str()))
+                .map(|n| NameChange {
+                    reason: ChangeReason::Revived,
+                    name: n,
+                    command: c.name.clone(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// The version and commands of a manifest's bytes, read leniently (only those two fields: an
 /// earlier version was validated by the host or registry that took it), when they parse.
 pub fn commands_of_manifest(bytes: &[u8]) -> Option<(Version, Vec<CommandContribution>)> {
@@ -290,6 +319,13 @@ pub fn renamed_refusal(id: &str, version: &str, from: &str, changes: &[NameChang
             first.name, first.command
         ),
         details: json!({ "id": id, "version": version, "from": from, "changes": changes }),
-        fix: "keep every earlier name as an alias (live until a higher major version, then retired, never removed)",
+        fix: match first.reason {
+            ChangeReason::NoAlias => {
+                "keep the earlier name as an alias of the command that replaces it, or publish the removal in its own version"
+            }
+            _ => {
+                "keep every earlier name as an alias (live until a higher major version, then retired, never removed)"
+            }
+        },
     }
 }

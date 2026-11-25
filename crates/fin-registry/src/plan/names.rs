@@ -48,13 +48,17 @@ pub(super) fn check(
     let Some(installed) = req.installed.as_ref().filter(|_| windowed) else {
         return Ok(());
     };
-    // An installed manifest the store cannot read (a bundled plugin's lives elsewhere, and its
-    // update is refused before a plan) leaves only the re-pointing check.
+    // An installed manifest the store cannot read leaves only the re-pointing check, said in the
+    // server's log (plans run in `finisherd`, whose stderr is its log, as fin-node's warnings).
     let path = base.join(&installed.dir).join(MANIFEST_FILE);
-    let Some((from, prev)) = std::fs::read(path)
+    let Some((from, prev)) = std::fs::read(&path)
         .ok()
         .and_then(|b| commands_of_manifest(&b))
     else {
+        eprintln!(
+            "finisherd: plugin plan: {id} {version}: the installed {}'s manifest cannot be read, so its command names are not held to the alias window (re-pointing still is)",
+            installed.version
+        );
         return Ok(());
     };
     let changes = window(&from, &prev_sets(&prev), &m.version, next, None);
