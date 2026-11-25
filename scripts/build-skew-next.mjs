@@ -16,6 +16,7 @@
 // directory. `--clean` removes `<CARGO_TARGET_DIR>/skew-next/`. check-skew-features.mjs keeps
 // the features out of every other manifest, script and workflow.
 import { spawnSync } from "node:child_process";
+import { pnpmSync } from "./run-pnpm.mjs";
 import { constants as osConstants } from "node:os";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -91,8 +92,10 @@ export function steps(root, cls, out) {
   ];
 }
 
+/** Runs one build step: `pnpm` through `pnpmSync` (Windows quoting, #738), `cargo` directly. */
 function spawnStep(cwd, env, cmd, args) {
-  const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" });
+  const options = { cwd, env, stdio: ["ignore", "inherit", "inherit"] };
+  const r = cmd === "pnpm" ? pnpmSync(args, options) : spawnSync(cmd, args, options);
   if (r.signal) throw new Interrupted(r.signal);
   if (r.status !== 0) throw new Error(`SKEW_NEXT_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }
