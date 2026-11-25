@@ -92,7 +92,7 @@ async function project(local: NdjsonClient): Promise<{ id: string; dir: string }
 
 async function until(local: NdjsonClient, sessionId: string, status: Session["status"]): Promise<Session> {
   for (let i = 0; i < 200; i++) {
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.get", { sessionId }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.get", { sessionId }));
     if (session.status === status) return session;
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -108,7 +108,7 @@ describe("agent sessions from the console", () => {
     const started = await run(["agent", "start", "--project", p.dir, "--harness", "fake", "--prompt", "say hello", "--json"]);
     expect(started.code, started.err).toBe(0);
     expect(started.err).not.toContain("SANDBOX_DISABLED");
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
   });
 
@@ -121,7 +121,7 @@ describe("agent sessions from the console", () => {
     expect(started.code, started.err).toBe(0);
     // The persistent warning goes to stderr; the answer to stdout.
     expect(started.err).toContain("SANDBOX_DISABLED");
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     expect(session.projectId).toBe(p.id);
     await until(local, session.id, "idle");
     const ls = await run(["agent", "ls"]);
@@ -157,7 +157,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -185,7 +185,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
     const stopped = await until(local, session.id, "interrupted");
@@ -207,7 +207,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -251,7 +251,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -282,7 +282,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -322,7 +322,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -366,7 +366,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     server.core.store.startRun(session.id, { trigger: "prompt" });
     const subject = { command: "checkpoint", rpc: "history.checkpoint", args: {}, branches: [], rule: "r1", layer: "local", text: "checkpoint {}" };
@@ -386,7 +386,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     server.core.store.startRun(session.id, { trigger: "prompt" });
     const subject = { command: "tool:Read(/data/notes.md)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Read(/data/notes.md) {}" };
@@ -405,7 +405,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     server.core.store.startRun(session.id, { trigger: "prompt" });
     const subject = { command: "tool:Glob(src)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Glob(src) {}", remember: false };
@@ -422,7 +422,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     // `--to-run 0` with a space: the session id is the only word (before the fix, `0` was a second one: USAGE).
     const r = await run(["agent", "rollback", session.id, "--to-run", "0", "--json"]);

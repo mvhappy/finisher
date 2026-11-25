@@ -59,10 +59,10 @@ async function writers() {
   const asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const get = (s: string) => server.core.store.get(s)!;
   const clientOf = (s: string) => server.agent(credentialPath(server.core.store.root, s));
-  const { session: a } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+  const { sessionInfo: a } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
   await until(() => get(a.id).status === "running" || get(a.id).status === "idle", "A started");
   const ca = await clientOf(a.id);
-  const { session: b } = ok<{ session: Session }>(await ca.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true }));
+  const { sessionInfo: b } = ok<{ sessionInfo: Session }>(await ca.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true }));
   const cb = await clientOf(b.id);
   return { local, projectId, asset, root: a.rootBranch!, a: { session: a, client: ca }, b: { session: b, client: cb } };
 }

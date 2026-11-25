@@ -153,7 +153,7 @@ const clientOf = (sessionId: string) => srv().agent(credentialPath(srv().core.st
 
 /** A root session a person started without a prompt (no run yet), and its credential's client. */
 async function idleRoot(local: NdjsonClient, projectId: string) {
-  const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
   await until(() => get(session.id).status === "idle", "idle");
   return { session, client: await clientOf(session.id) };
 }
@@ -184,7 +184,7 @@ const snapshot = async (c: NdjsonClient, projectId: string, branch: string) => o
 const heads = async (c: NdjsonClient, projectId: string) =>
   new Map(ok<{ branches: Array<{ id: string; head: number }> }>(await c.call("branch.list", { projectId, all: true })).branches.map((b) => [b.id, b.head] as const));
 
-type Rolled = { session: Session; undone: string[]; branches: string[]; conversation: "rolledBack" | "kept" };
+type Rolled = { sessionInfo: Session; undone: string[]; branches: string[]; conversation: "rolledBack" | "kept" };
 
 /**
  * Three runs: run 1 commits A on the root; run 2 commits B on the root, makes a try branch and
@@ -235,7 +235,7 @@ describe("rollback through the runtime and the engine", () => {
       expect(srv().core.store.outcomes.of(x!)).toEqual([expect.objectContaining({ verdict: "undone", via: "undo", by: "user", details: { rollback: { toRun: 1, by: "local:local" } } })]);
     }
     expect(srv().core.store.outcomes.of(t.A!)).toEqual([]);
-    expect(r.session.status).toBe("idle");
+    expect(r.sessionInfo.status).toBe("idle");
     // A run to roll back to must be before the last, and not one rolled back already.
     expect(code(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 3 }))).toBe("INVALID_REQUEST");
     expect(code(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 9 }))).toBe("INVALID_REQUEST");
@@ -518,11 +518,11 @@ describe("after the undos land", () => {
 describe("who may roll back", () => {
   test("a rollback into a protected branch needs branch.protected (5E, Task 6 review S3)", async () => {
     const { local, projectId } = await boot([PARENT, CHILD]);
-    const { session: parent } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: parent } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     await until(() => get(parent.id).status === "running", "the parent runs");
     const p = await clientOf(parent.id);
     firstWork.push(async (sid) => void (await edit(await clientOf(sid), projectId, get(sid).rootBranch!, 0)));
-    const c1 = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const c1 = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo;
     const c1Client = await clientOf(c1.id);
     await settled(c1.id, 1);
     const atRun1 = await snapshot(local, projectId, c1.rootBranch!);
@@ -545,19 +545,19 @@ describe("who may roll back", () => {
   test("parent_rolls_back_own_child_only: its direct child; SCOPE_DENIED for itself, a sibling, a grandchild and another tree's; a running child SESSION_BUSY", async () => {
     // Opened in order: the parent, child 1, child 2 (running), the grandchild, another root.
     const { local, projectId } = await boot([PARENT, CHILD, WORKING, WORKING, WORKING]);
-    const { session: parent } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: parent } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     await until(() => get(parent.id).status === "running", "the parent runs");
     const p = await clientOf(parent.id);
     // Child 1's brief commits on its root (run 1) and stops at `maxTokens`: idle.
     firstWork.push(async (sid) => void (await edit(await clientOf(sid), projectId, get(sid).rootBranch!, 0)));
-    const c1 = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const c1 = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo;
     const c1Client = await clientOf(c1.id);
     await settled(c1.id, 1);
     expect(srv().core.store.txsOfSession(c1.id)).toHaveLength(1);
     const atRun1 = await snapshot(local, projectId, c1.rootBranch!);
     let b = "";
     await runWith(p, c1.id, async () => void (b = await edit(c1Client, projectId, c1.rootBranch!, 1)));
-    const c2 = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const c2 = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo;
     // The parent rolls its child back.
     const r = ok<Rolled>(await p.call("agent.session.rollback", { sessionId: c1.id, toRun: 1 }));
     expect(r.undone).toEqual([b]);
@@ -567,8 +567,8 @@ describe("who may roll back", () => {
     expect(code(await p.call("agent.session.rollback", { sessionId: c2.id, toRun: 0 }))).toBe("SESSION_BUSY");
     // Child 1's run 3 spawns a grandchild.
     let g = "";
-    await runWith(p, c1.id, async () => void (g = ok<{ session: Session }>(await c1Client.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session.id));
-    const other = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" })).session;
+    await runWith(p, c1.id, async () => void (g = ok<{ sessionInfo: Session }>(await c1Client.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo.id));
+    const other = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" })).sessionInfo;
     const c2Client = await clientOf(c2.id);
     for (const [who, target, what] of [
       [p, parent.id, "itself"],
@@ -632,11 +632,11 @@ describe("the rollback is recorded as the person acting (arch D44, #309)", () =>
 
   test("a parent's rollback carries the parent session's author", async () => {
     const { local, projectId } = await boot([PARENT, CHILD]);
-    const { session: parent } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: parent } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     await until(() => get(parent.id).status === "running", "the parent runs");
     const p = await clientOf(parent.id);
     firstWork.push(async (sid) => void (await edit(await clientOf(sid), projectId, get(sid).rootBranch!, 0)));
-    const c1 = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const c1 = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo;
     const c1Client = await clientOf(c1.id);
     await settled(c1.id, 1);
     let b = "";
@@ -662,7 +662,7 @@ describe("the rollback is recorded as the person acting (arch D44, #309)", () =>
 describe("a rollback's undo stays with the session in its review (#309)", () => {
   /** `c`'s review request of `source`, once the link has run. */
   async function request(c: NdjsonClient, projectId: string, source: string): Promise<ReviewItem> {
-    const { item } = ok<{ item: ReviewItem }>(await c.call("review.request", { projectId, source, title: "Ready" }));
+    const { review: item } = ok<{ review: ReviewItem }>(await c.call("review.request", { projectId, source, title: "Ready" }));
     await srv().core.reviewLink.settled();
     return item;
   }
@@ -676,12 +676,12 @@ describe("a rollback's undo stays with the session in its review (#309)", () => 
 
   /** A parent running, its child (`coWriter`: on the parent's root) with run 1 (A) and run 2 (B). */
   async function child(local: NdjsonClient, projectId: string, coWriter: boolean) {
-    const { session: parent } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: parent } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     await until(() => get(parent.id).status === "running", "the parent runs");
     const p = await clientOf(parent.id);
     let a = "";
     firstWork.push(async (sid) => void (a = await edit(await clientOf(sid), projectId, get(sid).rootBranch!, 0)));
-    const c = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", ...(coWriter ? { coWriter: true } : {}) })).session;
+    const c = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", ...(coWriter ? { coWriter: true } : {}) })).sessionInfo;
     const client = await clientOf(c.id);
     await settled(c.id, 1);
     let b = "";

@@ -368,7 +368,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     }
     const started = await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" });
     if (!started.ok) return { started, local, paths, children: [] as Child[], nodes: [] as Node[], session: undefined };
-    const { session, warnings } = started.value as { session: Session; warnings?: unknown[] };
+    const { sessionInfo: session, warnings } = started.value as { sessionInfo: Session; warnings?: unknown[] };
     const s = await settle(local, session.id);
     const nodes = server.core.store.nodes(s.id, 1, 1000) as Node[];
     const children = nodes.filter((n) => n.kind === "notice" && (n.payload as { child?: unknown }).child !== undefined).map((n) => (n.payload as { child: Child }).child);
@@ -386,7 +386,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     const local = await server.local();
     const projectId = await project(local, paths.dir, "P");
     const started = await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" });
-    const { session } = ok<{ session: Session }>(started);
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(started);
     const s = await settle(local, session.id);
     const nodes = server.core.store.nodes(s.id, 1, 1000) as Node[];
     const children = nodes.filter((n) => n.kind === "notice" && (n.payload as { child?: unknown }).child !== undefined).map((n) => (n.payload as { child: Child }).child);
@@ -401,7 +401,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
 
   async function settle(c: NdjsonClient, sessionId: string): Promise<Session> {
     for (let i = 0; i < 1500; i++) {
-      const { session } = ok<{ session: Session }>(await c.call("agent.session.get", { sessionId }));
+      const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await c.call("agent.session.get", { sessionId }));
       if (session.status === "idle" || session.status === "interrupted" || session.status === "ended") return session;
       await new Promise((r) => setTimeout(r, 20));
     }

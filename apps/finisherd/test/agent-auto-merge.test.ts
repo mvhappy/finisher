@@ -182,7 +182,7 @@ async function until<A>(f: () => A | undefined | false, what: string, ms = 8000)
 
 /** A session `by` started (a person: `local`; a parent: its own client); its credential's client. */
 async function start(by: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await by.call("agent.session.start", { projectId, harness: "fake", prompt: "go", ...more }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await by.call("agent.session.start", { projectId, harness: "fake", prompt: "go", ...more }));
   await until(() => get(session.id).status === "running", `${session.id} running`);
   return { session, client: await server.agent(credentialPath(server.core.store.root, session.id)) };
 }
@@ -199,15 +199,15 @@ async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Pro
 
 /** The session's review request, the trigger's outcomes for it once they have run. */
 async function request(c: NdjsonClient, projectId: string, source: string): Promise<ReviewItem> {
-  const { item } = ok<{ item: ReviewItem }>(await c.call("review.request", { projectId, source, title: "Ready" }));
+  const { review: item } = ok<{ review: ReviewItem }>(await c.call("review.request", { projectId, source, title: "Ready" }));
   await server.core.reviewLink.settled();
   return item;
 }
 
-const itemOf = async (local: NdjsonClient, itemId: string) => ok<{ item: ReviewItem }>(await local.call("review.get", { itemId })).item;
+const itemOf = async (local: NdjsonClient, itemId: string) => ok<{ review: ReviewItem }>(await local.call("review.get", { itemId })).review;
 /** A fresh plan of `source` into `main`: an author-less request's change list (a person's). */
 const reviewPlan = async (b: Booted, source: string) => {
-  const { item } = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source, title: "Plan" }));
+  const { review: item } = ok<{ review: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source, title: "Plan" }));
   return ok<{ plan: ReviewPlan }>(await b.local.call("review.refresh", { itemId: item.id })).plan;
 };
 
@@ -592,7 +592,7 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     const co = await start(author.client, b.projectId, { role: "colourist", mode: "auto", coWriter: true });
     await edit(co.client, b.projectId, root, 3);
     const theirs = await request(co.client, b.projectId, root);
-    const whole = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).item;
+    const whole = ok<{ review: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).review;
     expect(whole.author).toBeUndefined();
     b.source.list = passing(theirs.snapshot!, (await criticOf(b, root)).session.id);
     vi.mocked(tryAutoMerge).mockClear();
@@ -628,7 +628,7 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     const author = await start(b.local, b.projectId, { mode: "auto" });
     const root = author.session.rootBranch!;
     await edit(author.client, b.projectId, root);
-    const { item } = ok<{ item: ReviewItem }>(await author.client.call("review.request", { projectId: b.projectId, source: root, into: "release", title: "Ready" }));
+    const { review: item } = ok<{ review: ReviewItem }>(await author.client.call("review.request", { projectId: b.projectId, source: root, into: "release", title: "Ready" }));
     await server.core.reviewLink.settled();
     expect(item.target).toBe(release);
     expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "targetNotAllowed" });
@@ -922,7 +922,7 @@ describe("specialist co-writers run auto (arch D42, #357)", () => {
     expect((await itemOf(b.local, mine.id)).state).toBe("open");
     expect((await itemOf(b.local, theirs.id)).state).toBe("merged");
     // The co-writer's trigger on the parent's item or on a whole-branch item is not its own.
-    const whole = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).item;
+    const whole = ok<{ review: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).review;
     b.source.list = passing(mine.snapshot!, critic.session.id);
     vi.mocked(tryAutoMerge).mockClear();
     for (const forged of [event(co.session, mine), event(co.session, whole)]) {

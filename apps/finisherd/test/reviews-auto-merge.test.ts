@@ -742,7 +742,7 @@ describe("no_rpc_reaches_auto_merge", () => {
       const made = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" }));
       const headOf = async (id: string) => ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId, all: true })).branches.find((b) => b.id === id)!.head;
       for (const t of ["f1", "f2"]) ok(await commit(local, projectId, { ...tx(t, await headOf(made.branch.id), [asset(t)]), branch: made.branch.id, author: "ann" }));
-      const { item } = ok<{ item: ReviewItem }>(await local.call("review.request", { projectId, source: "feature", title: "Please look" }));
+      const { review: item } = ok<{ review: ReviewItem }>(await local.call("review.request", { projectId, source: "feature", title: "Please look" }));
       const callers: ReadonlyArray<[string, NdjsonClient]> = [["local", local]];
       // Closing the item would leave `review.merge` nothing to merge: it goes after the merge.
       const LAST = new Set(["review.close", "server.stop", "auth.revokeSelf"]);
@@ -761,7 +761,7 @@ describe("no_rpc_reaches_auto_merge", () => {
       };
       for (const [, c] of callers) for (const tag of tags) await sweep(c, tag);
       // The sweep reached the review handlers: `local` merged the item by hand.
-      expect(ok<{ item: ReviewItem }>(await local.call("review.get", { itemId: item.id })).item.state).toBe("merged");
+      expect(ok<{ review: ReviewItem }>(await local.call("review.get", { itemId: item.id })).review.state).toBe("merged");
       for (const [, c] of callers) for (const tag of LAST) await sweep(c, tag).catch(() => undefined);
       expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
     } finally {

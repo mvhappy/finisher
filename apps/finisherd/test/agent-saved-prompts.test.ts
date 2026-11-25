@@ -83,18 +83,18 @@ const errOf = (e: Exit) => (e.ok ? undefined : e.error);
 describe("saved prompts", () => {
   test("make_shorts_expands: count=5 starts a clip-finder session with the expanded first prompt", async () => {
     const { local, projectId } = await setUp();
-    const r = ok<{ session: Session; run?: { id: string } }>(await run(local, projectId, "make-shorts", { count: 5 }));
-    expect(r.session).toMatchObject({ role: "clip-finder", mode: "draft", trigger: "savedPrompt", title: "Make short clips" });
+    const r = ok<{ sessionInfo: Session; run?: { id: string } }>(await run(local, projectId, "make-shorts", { count: 5 }));
+    expect(r.sessionInfo).toMatchObject({ role: "clip-finder", mode: "draft", trigger: "savedPrompt", title: "Make short clips" });
     expect(r.run).toBeDefined();
-    expect(firstPrompt(r.session.id)).toContain("Find the 5 strongest short clips");
-    expect(firstPrompt(r.session.id)).not.toContain("{{");
+    expect(firstPrompt(r.sessionInfo.id)).toContain("Find the 5 strongest short clips");
+    expect(firstPrompt(r.sessionInfo.id)).not.toContain("{{");
     // The default applies when the parameter is left out; the trigger is the session's, for good.
-    const d = ok<{ session: Session }>(await run(local, projectId, "make-shorts"));
-    expect(firstPrompt(d.session.id)).toContain("Find the 5 strongest");
-    expect(ok<{ session: Session }>(await local.call("agent.session.get", { sessionId: d.session.id })).session.trigger).toBe("savedPrompt");
+    const d = ok<{ sessionInfo: Session }>(await run(local, projectId, "make-shorts"));
+    expect(firstPrompt(d.sessionInfo.id)).toContain("Find the 5 strongest");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.get", { sessionId: d.sessionInfo.id })).sessionInfo.trigger).toBe("savedPrompt");
     // A session started any other way has none.
-    const plain = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
-    expect(plain.session.trigger).toBeUndefined();
+    const plain = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
+    expect(plain.sessionInfo.trigger).toBeUndefined();
     expect((await list(local)).prompts.find((p) => p.name === "make-shorts")).toMatchObject({ source: "bundle", role: "clip-finder", params: [{ name: "count", type: "int", min: 1, max: 20, default: 5 }] });
   });
 
@@ -111,7 +111,7 @@ describe("saved prompts", () => {
       expect([e?.code, (e?.details as { field?: string })?.field, (e?.details as { reason?: string })?.reason], JSON.stringify(params)).toEqual(["AGENT_ARGS", field, reason]);
     }
     // Digits are an int (the console sends text).
-    expect(ok<{ session: Session }>(await run(local, projectId, "make-shorts", { count: "7" })).session.id).toBeTruthy();
+    expect(ok<{ sessionInfo: Session }>(await run(local, projectId, "make-shorts", { count: "7" })).sessionInfo.id).toBeTruthy();
     // Unit: required, enum and string.
     const p = loadPrompt(prompt("t", { params: [{ name: "scope", type: "enum", values: ["a", "b"] }, { name: "notes", type: "string" }], template: "{{scope}}/{{notes}}" }), "test", BUNDLED_ROLES);
     expect(() => expand(p, { notes: "x" })).toThrow(expect.objectContaining({ code: "AGENT_ARGS", details: expect.objectContaining({ field: "scope", reason: "required" }) }));
@@ -144,10 +144,10 @@ describe("saved prompts", () => {
     const l = await list(local, projectId);
     expect(l.prompts.map((p) => [p.name, p.source])).toEqual([["make-shorts", "settings"], ["tighten", "settings"]]);
     expect(l.invalid).toEqual([expect.objectContaining({ name: "broken", source: expect.stringContaining("savedPrompts[1]") })]);
-    const r = ok<{ session: Session }>(await run(local, projectId, "tighten", { scope: "outro", tone: "punchy", notes: "keep the logo" }));
-    expect(firstPrompt(r.session.id)).toBe("Tighten the outro pass, tone punchy, notes: keep the logo");
-    expect(r.session.role).toBe("editor");
-    expect(firstPrompt(ok<{ session: Session }>(await run(local, projectId, "make-shorts")).session.id)).toBe("My own shorts: intro");
+    const r = ok<{ sessionInfo: Session }>(await run(local, projectId, "tighten", { scope: "outro", tone: "punchy", notes: "keep the logo" }));
+    expect(firstPrompt(r.sessionInfo.id)).toBe("Tighten the outro pass, tone punchy, notes: keep the logo");
+    expect(r.sessionInfo.role).toBe("editor");
+    expect(firstPrompt(ok<{ sessionInfo: Session }>(await run(local, projectId, "make-shorts")).sessionInfo.id)).toBe("My own shorts: intro");
   });
 
   test("project_folder_prompts_load_only_when_trusted", async () => {
@@ -177,14 +177,14 @@ describe("saved prompts", () => {
     const after = await list(local, projectId);
     expect(after.projectPrompts).toBe("trusted");
     expect(after.prompts.find((p) => p.name === "outro")).toMatchObject({ source: "project" });
-    expect(ok<{ session: Session }>(await run(local, projectId, "outro", { scope: "outro" })).session.trigger).toBe("savedPrompt");
+    expect(ok<{ sessionInfo: Session }>(await run(local, projectId, "outro", { scope: "outro" })).sessionInfo.trigger).toBe("savedPrompt");
     // A project prompt may shadow the bundle's, but never an owner's.
     write("make-shorts", { ...prompt("make-shorts"), template: "Project shorts {{scope}}" });
     ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: rules, expectedPromptsHash: (await list(local, projectId)).promptsHash }));
     expect((await list(local, projectId)).prompts.find((p) => p.name === "make-shorts")?.source).toBe("project");
     settings({ savedPrompts: [{ ...prompt("make-shorts"), template: "Owner shorts {{scope}}" }] });
     expect((await list(local, projectId)).prompts.find((p) => p.name === "make-shorts")?.source).toBe("settings");
-    expect(firstPrompt(ok<{ session: Session }>(await run(local, projectId, "make-shorts")).session.id)).toBe("Owner shorts intro");
+    expect(firstPrompt(ok<{ sessionInfo: Session }>(await run(local, projectId, "make-shorts")).sessionInfo.id)).toBe("Owner shorts intro");
     // The file changes (an agent could edit it): every project prompt stops until trusted again.
     write("outro", { ...prompt("outro"), template: "Different {{scope}}" });
     const changed = await list(local, projectId);

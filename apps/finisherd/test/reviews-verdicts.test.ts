@@ -135,7 +135,7 @@ async function scenario(local: NdjsonClient): Promise<{ projectId: string; items
       const head = ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId })).branches.find((b) => b.id === branch.id)!.head;
       ok(await commit(local, projectId, { ...tx(`${name}${t}`, head, [edit(`${name}${t}`)]), branch: branch.id }));
     }
-    const { item } = ok<{ item: ReviewItem }>(await local.call("review.request", { projectId, source: branch.id, title: TITLE, summary: SUMMARY }));
+    const { review: item } = ok<{ review: ReviewItem }>(await local.call("review.request", { projectId, source: branch.id, title: TITLE, summary: SUMMARY }));
     ok(await local.call("review.comment", { itemId: item.id, body: COMMENT, txId: `${name}1` }));
     items.push(item);
   }

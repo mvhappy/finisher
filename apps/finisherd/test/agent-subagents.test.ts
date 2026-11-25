@@ -102,7 +102,7 @@ const status = (sessionId: string, want: Session["status"]) => until(() => get(s
 
 /** A root session started by a person, in its first run (or idle without a prompt); its credential's client. */
 async function root(local: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
   await until(() => get(session.id).status === "running" || get(session.id).status === "idle", `${session.id} started`);
   return { session, client: await server.agent(credentialPath(server.core.store.root, session.id)) };
 }
@@ -112,10 +112,10 @@ const spawnRaw = (parent: NdjsonClient, projectId: string, role: string, more: R
 
 /** A child of `parent`: its session, first run and credential's client (none once a brief ended it). */
 async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", more: Record<string, unknown> = {}) {
-  const r = ok<{ session: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
+  const r = ok<{ sessionInfo: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
   const ended = () => undefined as unknown as NdjsonClient;
-  const client = await server.agent(credentialPath(server.core.store.root, r.session.id)).catch(ended);
-  return { session: r.session, run: r.run, client };
+  const client = await server.agent(credentialPath(server.core.store.root, r.sessionInfo.id)).catch(ended);
+  return { session: r.sessionInfo, run: r.run, client };
 }
 
 const branches = async (c: NdjsonClient, projectId: string) =>
@@ -211,7 +211,7 @@ describe("a spawn needs a live run", () => {
     expect(details(e)).toMatchObject({ field: "prompt" });
     expect(code(await p.client.call("agent.session.start", { projectId, role: "fixer", prompt: "  " }))).toBe("INVALID_REQUEST");
     expect(server.core.store.tree.liveChildren(p.session.id)).toEqual([]);
-    expect(ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" })).sessionInfo.status).toBe("idle");
   });
 
   for (const stop of ["interrupt", "end"] as const) {
@@ -258,13 +258,13 @@ describe("a spawn needs a live run", () => {
 
   test("a waitingApproval session holds a live slot", async () => {
     const { local, projectId } = await boot([WORKING], { maxLiveBuiltin: 1 });
-    const a = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job a" })).session;
+    const a = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job a" })).sessionInfo;
     await until(() => fake().log.turns.length === 1, "a's turn");
     const sub = subjectOf({ command: "checkpoint", tag: "history.checkpoint", payload: { projectId, branch: a.rootBranch!, name: "c" }, rule: "r1", layer: "local" });
     await Effect.runPromise(server.agents.approvals.ask(get(a.id), "rule", sub, argsHash(server.agents.approvalKey, sub)));
     expect(get(a.id).status).toBe("waitingApproval");
-    const b = ok<{ session: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" }));
-    expect(nodes(b.session.id).find((x) => x.kind === "notice")?.payload).toEqual({ code: "SESSION_QUEUED", kind: "builtin", limit: 1, position: 1 });
+    const b = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" }));
+    expect(nodes(b.sessionInfo.id).find((x) => x.kind === "notice")?.payload).toEqual({ code: "SESSION_QUEUED", kind: "builtin", limit: 1, position: 1 });
     expect(fake().log.turns).toHaveLength(1);
     ok(await local.call("agent.session.end", { sessionId: a.id }));
     await until(() => fake().log.turns.length === 2, "b's turn");
@@ -286,12 +286,12 @@ describe("own children only", () => {
     expect(ok<{ run: Run }>(await p.client.call("agent.session.prompt", { sessionId: s1, text: "go on" })).run.status).toBe("running");
     await status(s1, "running");
     expect(ok<{ queued: boolean }>(await p.client.call("agent.session.steer", { sessionId: s1, text: "faster" }))).toEqual({ queued: false });
-    expect(ok<{ session: Session }>(await p.client.call("agent.session.interrupt", { sessionId: s1 })).session.status).toBe("interrupted");
+    expect(ok<{ sessionInfo: Session }>(await p.client.call("agent.session.interrupt", { sessionId: s1 })).sessionInfo.status).toBe("interrupted");
     // It resumes the child it interrupted itself (7B Decision 16 as amended 2026-11-13,
     // `agent-child-resume.test.ts`); a delete stays people's.
-    expect(ok<{ session: Session }>(await p.client.call("agent.session.resume", { sessionId: s1 })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await p.client.call("agent.session.resume", { sessionId: s1 })).sessionInfo.status).toBe("idle");
     expect(code(await p.client.call("agent.session.delete", { sessionId: s1, challenge: "x" }))).toBe("SCOPE_DENIED");
-    expect(ok<{ session: Session }>(await p.client.call("agent.session.end", { sessionId: s1 })).session.status).toBe("ended");
+    expect(ok<{ sessionInfo: Session }>(await p.client.call("agent.session.end", { sessionId: s1 })).sessionInfo.status).toBe("ended");
     // Nobody else's: a sibling's, the parent's, another tree's.
     for (const [c, target] of [
       [c2.client, s1],
@@ -311,7 +311,7 @@ describe("own children only", () => {
     expect(ok<{ sessions: Session[] }>(await c2.client.call("agent.session.list", {})).sessions).toEqual([]);
     expect(code(await p.client.call("agent.session.get", { sessionId: s1 }))).toBe("SCOPE_DENIED");
     // A person drives any session in reach.
-    expect(ok<{ session: Session }>(await local.call("agent.session.end", { sessionId: c2.session.id })).session.status).toBe("ended");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.end", { sessionId: c2.session.id })).sessionInfo.status).toBe("ended");
   });
 
   test("an agent credential that is no session's starts and drives nothing (SCOPE_DENIED noSession)", async () => {
@@ -444,26 +444,26 @@ describe("bounds", () => {
     const { local, projectId } = await boot([WORKING]);
     const started: Session[] = [];
     for (let i = 0; i < 8; i++) {
-      started.push(ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: `job ${i}` })).session);
+      started.push(ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: `job ${i}` })).sessionInfo);
     }
     await until(() => fake().log.turns.length === 8, "8 turns");
     // The 9th: the call succeeds, its run is recorded, its turn waits.
-    const ninth = ok<{ session: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 8" }));
+    const ninth = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 8" }));
     expect(ninth.run.status).toBe("running");
-    const queued = nodes(ninth.session.id).find((x) => x.kind === "notice");
+    const queued = nodes(ninth.sessionInfo.id).find((x) => x.kind === "notice");
     expect(queued?.payload).toEqual({ code: "SESSION_QUEUED", kind: "builtin", limit: 8, position: 1 });
     expect(fake().log.turns).toHaveLength(8);
-    expect(ok<{ queued: boolean }>(await local.call("agent.session.steer", { sessionId: ninth.session.id, text: "and hurry" }))).toEqual({ queued: true });
+    expect(ok<{ queued: boolean }>(await local.call("agent.session.steer", { sessionId: ninth.sessionInfo.id, text: "and hurry" }))).toEqual({ queued: true });
     // A slot frees: the oldest waiting run starts, with the held steer.
     ok(await local.call("agent.session.end", { sessionId: started[3]!.id }));
     await until(() => fake().log.turns.length === 9, "the 9th turn");
     expect(fake().log.turns.at(-1)).toMatchObject({ runId: ninth.run.id, text: "job 8" });
     await until(() => fake().log.steers.some((x) => x.text === "and hurry"), "the held steer");
     // A queued run that is interrupted leaves the queue: the next free slot goes to the one after it.
-    const tenth = ok<{ session: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 9" }));
-    const eleventh = ok<{ session: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 10" }));
-    expect(nodes(eleventh.session.id).find((x) => x.kind === "notice")?.payload).toMatchObject({ position: 2 });
-    ok(await local.call("agent.session.interrupt", { sessionId: tenth.session.id }));
+    const tenth = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 9" }));
+    const eleventh = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 10" }));
+    expect(nodes(eleventh.sessionInfo.id).find((x) => x.kind === "notice")?.payload).toMatchObject({ position: 2 });
+    ok(await local.call("agent.session.interrupt", { sessionId: tenth.sessionInfo.id }));
     ok(await local.call("agent.session.end", { sessionId: started[0]!.id }));
     await until(() => fake().log.turns.length === 10, "the 11th's turn");
     expect(fake().log.turns.at(-1)).toMatchObject({ runId: eleventh.run.id, text: "job 10" });
@@ -522,7 +522,7 @@ describe("ending and waiting", () => {
     ok(await local.call("agent.session.interrupt", { sessionId: r.session.id }));
     await status(c2.session.id, "interrupted");
     expect(get(c2.session.id).statusReason).toBe("parentInterrupted");
-    expect(ok<{ session: Session }>(await local.call("agent.session.resume", { sessionId: c2.session.id })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.resume", { sessionId: c2.session.id })).sessionInfo.status).toBe("idle");
     // The parent hears what it did not cause, never its own cascade.
     const heard = nodes(r.session.id).filter((x) => x.kind === "subagent").map((x) => (x.payload as ChildResult).child);
     expect(heard).toEqual([c1.session.id]);

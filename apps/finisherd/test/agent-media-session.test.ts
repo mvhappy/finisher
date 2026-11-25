@@ -312,7 +312,7 @@ describe("Claude Code's Bash(fin ...)", () => {
 
   claudeTest("claude_bash_perception_in_plan: fin look and fin listen answer in a plan session, fin render is MODE_FORBIDS; the frame is the server's", async () => {
     const r = await claudeServer(bashTurn(["look --at 1s", "listen", "render --from 0 --to 1"]), 3);
-    const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "plan", prompt: "go" })).session;
+    const s = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "plan", prompt: "go" })).sessionInfo;
     expect((await settle(s.id)).status).toBe("idle");
     const [look, listen, render] = finResults(s.id);
     expect(jobsOf(s.id, "media.look")).toHaveLength(1);
@@ -330,7 +330,7 @@ describe("Claude Code's Bash(fin ...)", () => {
   claudeTest("claude_bash_render_in_draft: a 2-minute render asks nothing and --out outside the project is PATH_NOT_ALLOWED", async () => {
     const outside = join(work, "claude-outside.mp4");
     const r = await claudeServer(bashTurn([`render --from 0 --to ${TONE_SECONDS} --no-wait`, `render --from 0 --to 1 --out '${outside}'`]), TONE_SECONDS);
-    const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).session;
+    const s = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).sessionInfo;
     expect((await settle(s.id)).status).toBe("idle");
     const [two, out] = finResults(s.id);
     expect(store().approvals(s.id)).toEqual([]);
@@ -344,7 +344,7 @@ describe("Claude Code's Bash(fin ...)", () => {
 
   claudeTest("claude_bash_long_render_asks: an 11-minute render in a draft session is a card naming default.render-long-draft, and nothing runs", async () => {
     const r = await claudeServer(bashTurn(["render --from 0 --to 660"]), 11 * 60);
-    const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).session;
+    const s = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).sessionInfo;
     // `fin` answers exit 8 at once and the turn goes on: the run may end (and the card with it) before this looks.
     expect((await settle(s.id)).status).toBe("idle");
     const [asked] = finResults(s.id);

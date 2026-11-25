@@ -97,7 +97,7 @@ async function until<A>(f: () => A | undefined | false, what: string, ms = 8000)
 
 /** A session a person started in its first run; its credential's client. */
 async function start(local: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go", ...more }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go", ...more }));
   await until(() => get(session.id).status === "running", `${session.id} running`);
   return { session, client: await server.agent(credentialPath(server.core.store.root, session.id)) };
 }
@@ -150,7 +150,7 @@ describe("a session's review request", () => {
     const { session: s, client: a } = await start(local, projectId, { mode: "draft" });
     const root = s.rootBranch!;
     await edit(a, projectId, root);
-    const { item, existing } = ok<{ item: ReviewItem; existing: boolean }>(await request(a, projectId, root));
+    const { review: item, existing } = ok<{ review: ReviewItem; existing: boolean }>(await request(a, projectId, root));
     expect(existing).toBe(false);
     expect(item).toMatchObject({ kind: "branchReview", state: "open", source: root, target: "main", requestedBy: { principal: `agent:${s.id}` } });
     await server.core.reviewLink.settled();
@@ -168,7 +168,7 @@ describe("a session's review request", () => {
     expect(code(await a.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [] }))).toBe("SCOPE_DENIED");
     // Asking again answers the open item, is recorded once, and is ready again.
     await edit(a, projectId, root, 1);
-    expect(ok<{ item: ReviewItem; existing: boolean }>(await request(a, projectId, root))).toMatchObject({ existing: true, item: { id: item.id } });
+    expect(ok<{ review: ReviewItem; existing: boolean }>(await request(a, projectId, root))).toMatchObject({ existing: true, item: { id: item.id } });
     await server.core.reviewLink.settled();
     expect(server.core.store.reviews.of(s.id)).toEqual([item.id]);
     expect(ready.map((r) => r.headSeq)).toEqual([head, (await branch(local, projectId, root)).head]);
@@ -188,7 +188,7 @@ describe("a session's review request", () => {
     // A person's branch is outside the session's reach (Task 11 review, S1).
     expect(code(await request(a, projectId, other))).toBe("BRANCH_NOT_ALLOWED");
     expect(code(await request(a, projectId, "feature"))).toBe("BRANCH_NOT_ALLOWED");
-    const { item } = ok<{ item: ReviewItem }>(await request(local, projectId, other));
+    const { review: item } = ok<{ review: ReviewItem }>(await request(local, projectId, other));
     expect(code(await a.call("review.refresh", { itemId: item.id }))).toBe("BRANCH_NOT_ALLOWED");
     ok(await a.call("review.comment", { itemId: item.id, body: "seen" }));
     expect(ok<ReviewView>(await a.call("review.get", { itemId: item.id })).item.id).toBe(item.id);
@@ -209,7 +209,7 @@ describe("a session's review request", () => {
     expect(code(await commit(a, projectId, { ...tx(id(), 1, [insert(4, 1, asset)]), branch: fix }))).toBe("BRANCH_NOT_ALLOWED");
     expect(code(await request(a, projectId, fix))).toBe("BRANCH_NOT_ALLOWED");
     // A parent and its live child's root.
-    const child = ok<{ session: Session }>(await a.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const child = ok<{ sessionInfo: Session }>(await a.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo;
     const childClient = await server.agent(credentialPath(server.core.store.root, child.id));
     await edit(childClient, projectId, child.rootBranch!, 5);
     expect(code(await request(a, projectId, child.rootBranch!))).toBe("BRANCH_NOT_ALLOWED");
@@ -408,7 +408,7 @@ describe("a review's merge in the outcome tracker", () => {
     const { session: s, client: a } = await start(local, projectId);
     const root = s.rootBranch!;
     const t1 = await edit(a, projectId, root);
-    const { item } = ok<{ item: ReviewItem }>(await request(a, projectId, root));
+    const { review: item } = ok<{ review: ReviewItem }>(await request(a, projectId, root));
     const decided = ok<ReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
     ok(await local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "m1" }));
     expect(outcomes(t1)).toEqual([{ verdict: "merged", via: "merge", by: "user", emitted: false }]);
@@ -524,7 +524,7 @@ describe("the runtime's archive of a branch (5E residual)", () => {
     ok(await commit(local, projectId, { ...tx(id(), (await branch(local, projectId, feature)).head, [del]), branch: feature }));
     ok(await commit(local, projectId, tx(id(), (await branch(local, projectId, "main")).head, [del])));
     expect(code(await local.call("history.merge", { projectId, txId: id(), author: "ann", from: feature, into: "main" }))).toBe("CONFLICT");
-    const items = async () => ok<{ items: ReviewItem[] }>(await local.call("review.list", { projectId, kind: "mergeConflict" })).items;
+    const items = async () => ok<{ reviews: ReviewItem[] }>(await local.call("review.list", { projectId, kind: "mergeConflict" })).reviews;
     expect((await items()).map((i) => i.state)).toEqual(["open"]);
     // The runtime's branch ops (a branch made for a session that failed to record), over RPC.
     const call = <A>(tag: string, payload: unknown) =>

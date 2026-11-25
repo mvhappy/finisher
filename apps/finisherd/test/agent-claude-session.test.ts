@@ -137,7 +137,7 @@ async function claudeServer(script: Record<string, unknown>, opts: { status?: ()
 }
 
 async function start(r: Running, prompt = "go"): Promise<Session> {
-  return ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt })).session;
+  return ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt })).sessionInfo;
 }
 
 async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 20_000): Promise<T> {
@@ -152,7 +152,7 @@ async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 20
 
 async function settle(r: Running, sessionId: string): Promise<Session> {
   return until(async () => {
-    const { session } = ok<{ session: Session }>(await r.local.call("agent.session.get", { sessionId }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.get", { sessionId }));
     return session.status === "idle" || session.status === "interrupted" || session.status === "ended" ? session : undefined;
   });
 }
@@ -239,13 +239,13 @@ describe("a turn through the runtime", () => {
       renameSync(join(signed, ".claude.json"), join(home, ".claude.json"));
       delete process.env.CLAUDE_CONFIG_DIR;
       process.env.HOME = home;
-      const answer = ok<{ session: Session; warnings: { code: string; details: Record<string, unknown> }[] }>(
+      const answer = ok<{ sessionInfo: Session; warnings: { code: string; details: Record<string, unknown> }[] }>(
         await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }),
       );
-      expect((await settle(r, answer.session.id)).status).toBe("idle");
+      expect((await settle(r, answer.sessionInfo.id)).status).toBe("idle");
       const o5 = expect.objectContaining({ reason: "cliHomeNotGranted", question: "O5" });
       expect(answer.warnings).toContainEqual(expect.objectContaining({ code: "SANDBOX_DISABLED", details: o5 }));
-      expect(notices(nodes(answer.session.id), "sandbox")).toContainEqual(o5);
+      expect(notices(nodes(answer.sessionInfo.id), "sandbox")).toContainEqual(o5);
     } finally {
       for (const [k, v] of Object.entries(prev)) {
         if (v === undefined) delete process.env[k];
@@ -262,10 +262,10 @@ describe("a turn through the runtime", () => {
     const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { residuals: [residual] });
     // No `enabled` in settings.json: on by default, whatever the list says.
     writeFileSync(join(r.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { path: r.binary } } }));
-    const answer = ok<{ session: Session; warnings?: { code: string; message: string; details: Record<string, unknown> }[] }>(
+    const answer = ok<{ sessionInfo: Session; warnings?: { code: string; message: string; details: Record<string, unknown> }[] }>(
       await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }),
     );
-    expect((await settle(r, answer.session.id)).status).toBe("idle");
+    expect((await settle(r, answer.sessionInfo.id)).status).toBe("idle");
     const warned = (answer.warnings ?? []).filter((w) => w.code === "claudeCodeResiduals");
     expect(warned).toHaveLength(1);
     expect(warned[0]!.message).toContain("codexo-17-A1 (class A): a probe still let through");
@@ -277,8 +277,8 @@ describe("a turn through the runtime", () => {
 
   withFake("residuals_empty_no_start_warning: an empty list leaves the start's answer as it was", async () => {
     const r = await claudeServer({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { residuals: [] });
-    const answer = ok<{ session: Session; warnings?: { code: string }[] }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }));
-    expect((await settle(r, answer.session.id)).status).toBe("idle");
+    const answer = ok<{ sessionInfo: Session; warnings?: { code: string }[] }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" }));
+    expect((await settle(r, answer.sessionInfo.id)).status).toBe("idle");
     expect((answer.warnings ?? []).map((w) => w.code)).not.toContain("claudeCodeResiduals");
   });
 
@@ -326,7 +326,7 @@ describe("a turn through the runtime", () => {
     expect((observed(r.serverData, s.id).at(-1)!.userLines as { content: { text?: string }[] }[]).flatMap((l) => l.content.map((b) => b.text))).not.toContain("also this");
     // The resend: one call (the resumed CLI is a new process, which plays this script).
     writeFileSync(join(dirname(r.binary), "script.json"), JSON.stringify({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }));
-    const resumed = ok<{ session: Session; run?: { id: string } }>(await r.local.call("agent.session.resume", { sessionId: s.id, prompt: "also this\n\nand this" }));
+    const resumed = ok<{ sessionInfo: Session; run?: { id: string } }>(await r.local.call("agent.session.resume", { sessionId: s.id, prompt: "also this\n\nand this" }));
     expect(resumed.run?.id).toBeDefined();
     expect((await settle(r, s.id)).status).toBe("idle");
     const last = (observed(r.serverData, s.id).at(-1)!.userLines as { content: { text?: string }[] }[]).at(-1)!;

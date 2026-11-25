@@ -190,8 +190,8 @@ describe("re-derivation", () => {
     const projectId = await project();
     const a = await branch(projectId, "agent-work", AGENT, ["a1", "a2"]);
     const item = (await call<{ item: ReviewItem }>("review.request", { projectId, source: a, title: "Look" })).item;
-    const decided = ok<{ item: ReviewItem }>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "a1", decision: "accept" }] }));
-    ok(await local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "pm-1" }));
+    const decided = ok<{ review: ReviewItem }>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "a1", decision: "accept" }] }));
+    ok(await local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "pm-1" }));
     expect((await items(projectId, "merged")).map((i) => i.id)).toEqual([item.id]);
     // a2 is still unmerged on an active branch: the next load reviews it, a1 is not listed.
     const after = await reload(projectId, "restart");

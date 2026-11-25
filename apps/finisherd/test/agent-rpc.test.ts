@@ -54,7 +54,7 @@ async function project(local: NdjsonClient, name = "P"): Promise<string> {
 /** Waits until the session reaches `status` (the runtime applies provider events off the call). */
 async function until(c: NdjsonClient, sessionId: string, status: Session["status"]): Promise<Session> {
   for (let i = 0; i < 200; i++) {
-    const { session } = ok<{ session: Session }>(await c.call("agent.session.get", { sessionId }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await c.call("agent.session.get", { sessionId }));
     if (session.status === status) return session;
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -81,9 +81,9 @@ describe("agent session RPCs", () => {
     await server.start();
     const local = await server.local();
     const projectId = await project(local);
-    const started = ok<{ session: Session; warnings?: { code: string }[] }>(await start(local, projectId, { prompt: "say hello" }));
+    const started = ok<{ sessionInfo: Session; warnings?: { code: string }[] }>(await start(local, projectId, { prompt: "say hello" }));
     expect(started.warnings ?? []).toEqual([]);
-    await until(local, started.session.id, "idle");
+    await until(local, started.sessionInfo.id, "idle");
   });
 
   test("start, prompt, steer, interrupt, resume, end, list, get, watch and delete", async () => {
@@ -92,12 +92,12 @@ describe("agent session RPCs", () => {
     await server.start();
     const local = await server.local();
     const projectId = await project(local);
-    const started = ok<{ session: Session; run?: Run; warnings?: { code: string }[] }>(await start(local, projectId, { prompt: "say hello", title: "first" }));
-    expect(started.session).toMatchObject({ projectId, harness: "fake", role: "editor", mode: "draft", title: "first" });
-    expect(started.session.rootBranch).toBeDefined();
+    const started = ok<{ sessionInfo: Session; run?: Run; warnings?: { code: string }[] }>(await start(local, projectId, { prompt: "say hello", title: "first" }));
+    expect(started.sessionInfo).toMatchObject({ projectId, harness: "fake", role: "editor", mode: "draft", title: "first" });
+    expect(started.sessionInfo.rootBranch).toBeDefined();
     expect(started.run?.trigger).toBe("prompt");
     expect(started.warnings?.map((w) => w.code)).toEqual(["SANDBOX_DISABLED"]);
-    const id = started.session.id;
+    const id = started.sessionInfo.id;
     await until(local, id, "idle");
     // Turn 2 stays open: a prompt is refused while it runs, a steer is taken.
     const { run } = ok<{ run: Run }>(await local.call("agent.session.prompt", { sessionId: id, text: "keep going" }));
@@ -105,19 +105,19 @@ describe("agent session RPCs", () => {
     await until(local, id, "running");
     expect(code(await local.call("agent.session.prompt", { sessionId: id, text: "again" }))).toBe("SESSION_BUSY");
     expect(ok<{ queued: boolean }>(await local.call("agent.session.steer", { sessionId: id, text: "faster" }))).toEqual({ queued: false });
-    expect(ok<{ session: Session }>(await local.call("agent.session.interrupt", { sessionId: id })).session.status).toBe("interrupted");
-    expect(ok<{ session: Session }>(await local.call("agent.session.resume", { sessionId: id })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.interrupt", { sessionId: id })).sessionInfo.status).toBe("interrupted");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.resume", { sessionId: id })).sessionInfo.status).toBe("idle");
     // Lists and reads.
     const listed = ok<{ sessions: Session[] }>(await local.call("agent.session.list", { projectId }));
     expect(listed.sessions.map((s) => s.id)).toEqual([id]);
     expect(ok<{ sessions: Session[] }>(await local.call("agent.session.list", { status: "ended" })).sessions).toEqual([]);
-    const got = ok<{ session: Session; runs: Run[]; approvals: Approval[] }>(await local.call("agent.session.get", { sessionId: id }));
+    const got = ok<{ sessionInfo: Session; runs: Run[]; approvals: Approval[] }>(await local.call("agent.session.get", { sessionId: id }));
     expect(got.runs.map((r) => r.status)).toEqual(["completed", "interrupted"]);
     expect(got.approvals).toEqual([]);
     expect(ok<{ approvals: Approval[] }>(await local.call("agent.approval.list", { sessionId: id })).approvals).toEqual([]);
     // End: the branch stays; driving it again is SESSION_ENDED.
-    const ended = ok<{ session: Session }>(await local.call("agent.session.end", { sessionId: id })).session;
-    expect(ended).toMatchObject({ status: "ended", rootBranch: started.session.rootBranch });
+    const ended = ok<{ sessionInfo: Session }>(await local.call("agent.session.end", { sessionId: id })).sessionInfo;
+    expect(ended).toMatchObject({ status: "ended", rootBranch: started.sessionInfo.rootBranch });
     expect(code(await local.call("agent.session.prompt", { sessionId: id, text: "more" }))).toBe("SESSION_ENDED");
     // The watch of an ended session: its nodes, then the status, then the end of the stream.
     const all = await watchAll(local, { sessionId: id });
@@ -142,7 +142,7 @@ describe("agent session RPCs", () => {
     const local = await server.local();
     const projectId = await project(local);
     const ctx = (id: string) => ({ selection: [{ kind: "item", id }] });
-    const id = ok<{ session: Session }>(await start(local, projectId, { prompt: "say hello", context: ctx("c1") })).session.id;
+    const id = ok<{ sessionInfo: Session }>(await start(local, projectId, { prompt: "say hello", context: ctx("c1") })).sessionInfo.id;
     await until(local, id, "idle");
     ok(await local.call("agent.session.prompt", { sessionId: id, text: "keep going", context: ctx("c2") }));
     await until(local, id, "running");
@@ -190,14 +190,14 @@ describe("agent session RPCs", () => {
     await server.start();
     const local = await server.local();
     const [a, b] = [await project(local, "A"), await project(local, "B")];
-    const theirs = ok<{ session: Session }>(await start(local, b)).session;
-    const ours = ok<{ session: Session }>(await start(local, a)).session;
+    const theirs = ok<{ sessionInfo: Session }>(await start(local, b)).sessionInfo;
+    const ours = ok<{ sessionInfo: Session }>(await start(local, a)).sessionInfo;
     // A credential the owner minted to read sessions of project A only.
     const owner = await server.console();
     const minted = ok<{ file: CredentialFile }>(await confirmed(owner, "auth.credential.mint", { kind: "agent", label: "reader", scopes: ["agent.read", "server.read"], projects: [a] }));
     const { client: reader, exit } = await server.proveAs(minted.file);
     ok(exit);
-    expect(ok<{ session: Session }>(await reader.call("agent.session.get", { sessionId: ours.id })).session.id).toBe(ours.id);
+    expect(ok<{ sessionInfo: Session }>(await reader.call("agent.session.get", { sessionId: ours.id })).sessionInfo.id).toBe(ours.id);
     // Out of reach answers exactly what a missing session does.
     const hidden = await reader.call("agent.session.get", { sessionId: theirs.id });
     const missing = await reader.call("agent.session.get", { sessionId: "01zzzzzzzzzzzzzzzzzzzzzzzz" });
@@ -216,7 +216,7 @@ describe("agent session RPCs", () => {
     await server.start();
     let local = await server.local();
     const projectId = await project(local);
-    const id = ok<{ session: Session }>(await start(local, projectId, { prompt: "one" })).session.id;
+    const id = ok<{ sessionInfo: Session }>(await start(local, projectId, { prompt: "one" })).sessionInfo.id;
     await until(local, id, "idle");
     ok(await local.call("agent.session.prompt", { sessionId: id, text: "two" }));
     await until(local, id, "running");
@@ -224,9 +224,9 @@ describe("agent session RPCs", () => {
     await server.start();
     local = await server.local();
     // The very first answer already sees the session interrupted by the restart.
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.get", { sessionId: id }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.get", { sessionId: id }));
     expect(session).toMatchObject({ status: "interrupted", statusReason: "serverRestart" });
-    expect(ok<{ session: Session }>(await local.call("agent.session.resume", { sessionId: id })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.resume", { sessionId: id })).sessionInfo.status).toBe("idle");
   });
 
   test("the fake harness exists only with FIN_TEST_HOOKS=1", async () => {
@@ -296,7 +296,7 @@ describe("providers, keys, the local endpoint and the counsel gate", () => {
       expect(JSON.stringify(keys)).not.toContain(KEY);
       expect(ok<{ keys: { id: string }[] }>(keys).keys.map((k) => k.id)).toEqual([set.key.id]);
       // The local preset starts once its model is listed; no key is looked up.
-      const s = ok<{ session: Session }>(await start(local, a, { harness: "builtin", provider: "local", model: "llama3.2" })).session;
+      const s = ok<{ sessionInfo: Session }>(await start(local, a, { harness: "builtin", provider: "local", model: "llama3.2" })).sessionInfo;
       expect(s).toMatchObject({ provider: "local", model: "llama3.2" });
       expect(code(await start(local, a, { harness: "builtin", provider: "local", model: "unlisted-model" }))).toBe("MODEL_UNKNOWN");
     } finally {
@@ -352,7 +352,7 @@ describe("providers, keys, the local endpoint and the counsel gate", () => {
     expect(code(await start(local, projectId, { harness: "builtin", model: "test/unlisted" }))).toBe("PRICING_UNKNOWN");
     const noTools = await start(local, projectId, { harness: "builtin", model: "test/no-tools" });
     expect(noTools.ok ? undefined : noTools.error).toMatchObject({ code: "MODEL_UNKNOWN", details: { reason: "noTools" } });
-    const priced = ok<{ session: Session }>(await start(local, projectId, { harness: "builtin", model: "test/priced" })).session;
+    const priced = ok<{ sessionInfo: Session }>(await start(local, projectId, { harness: "builtin", model: "test/priced" })).sessionInfo;
     expect(priced).toMatchObject({ harness: "builtin", provider: "openrouter", model: "test/priced", weights: "open" });
     expect(ok(await confirmed(owner, "agent.key.remove", { id: saved.key.id }))).toEqual({ removed: true });
     expect(ok(await confirmed(owner, "agent.key.remove", { id: saved.key.id }))).toEqual({ removed: false });

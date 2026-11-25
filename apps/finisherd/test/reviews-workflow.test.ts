@@ -261,10 +261,10 @@ describe("merge", () => {
     const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
     // f3 lands on the source after the snapshot: an accept-pending merge does not take it.
     await commitOn(projectId, feature, "f3", [edit("f3")]);
-    const merged = ok<{ item: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1", { acceptPending: true }));
+    const merged = ok<{ review: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1", { acceptPending: true }));
     expect([...merged.merge.merged].sort()).toEqual(["f1", "f2"]);
     expect(merged.merge.notIncluded).toEqual(["f3"]);
-    expect(merged.item).toMatchObject({ state: "merged", mergeId: "m1" });
+    expect(merged.review).toMatchObject({ state: "merged", mergeId: "m1" });
     expect((await plainMerge(projectId, "feature")).merged).toEqual(["f3"]);
   });
 
@@ -370,16 +370,16 @@ describe("merge", () => {
     await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
     const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
-    const first = ok<{ item: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
+    const first = ok<{ review: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
     const after = await head(projectId, "main");
     const console = await connect("console");
     const audited = async () => (await call<{ entries: unknown[] }>("auth.audit.list", { kind: "review.merge" }, console)).entries.length;
     expect(await audited()).toBe(1);
-    const again = ok<{ item: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
+    const again = ok<{ review: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
     expect(again.merge.merged).toEqual(first.merge.merged);
     expect(again.merge.committed.map((c) => c.rev)).toEqual(first.merge.committed.map((c) => c.rev));
     expect(again.targetMoved).toBe(first.targetMoved);
-    expect(again.item).toEqual(first.item);
+    expect(again.review).toEqual(first.review);
     expect(await head(projectId, "main")).toBe(after);
     expect(await audited()).toBe(1);
     // Another key on the merged item is REVIEW_CLOSED; the key on another item's merge is refused.
@@ -402,7 +402,7 @@ describe("review follow-ups (Task 7 review)", () => {
     await commitOn(projectId, feature, "f3", [edit("f3")]);
     const accepted = ok<ReviewView>(await decide(rejected.item, [["f1", "accept"], ["f2", "accept"]]));
     expect(accepted.stale).toBe(true);
-    const merged = ok<{ item: ReviewItem; merge: MergeReport }>(await merge(accepted.item, "m1"));
+    const merged = ok<{ review: ReviewItem; merge: MergeReport }>(await merge(accepted.item, "m1"));
     expect([...merged.merge.merged].sort()).toEqual(["f1", "f2"]);
     expect(merged.merge.notIncluded).toEqual(["f3"]);
   });
@@ -446,7 +446,7 @@ describe("review follow-ups (Task 7 review)", () => {
     expect((await get(item.id)).item.state).toBe("open");
     // Everything rejected: nothing is left open, so merging nothing is allowed.
     const all = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
-    expect(ok<{ item: ReviewItem; merge: MergeReport }>(await merge(all.item, "m1")).merge.merged).toEqual([]);
+    expect(ok<{ review: ReviewItem; merge: MergeReport }>(await merge(all.item, "m1")).merge.merged).toEqual([]);
   });
 });
 

@@ -424,12 +424,12 @@ describe("an account change", () => {
       const local = await server.local();
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-      const status = async (id: string) => ok<{ session: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).session.status;
+      const status = async (id: string) => ok<{ sessionInfo: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).sessionInfo.status;
       const idle = async (id: string) => {
         for (let i = 0; i < 1000 && (await status(id)) !== "idle"; i++) await new Promise((r) => setTimeout(r, 20));
         expect(await status(id)).toBe("idle");
       };
-      const running = ok<{ session: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "first" })).session;
+      const running = ok<{ sessionInfo: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "first" })).sessionInfo;
       await idle(running.id);
       // The person signs the CLI in to another account: new sessions are refused (exit 5) ...
       setAccount(cli.dir, LABEL_B);
@@ -461,7 +461,7 @@ describe("an account change", () => {
       const local = await server.local();
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-      const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
+      const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
       const settled = async (want: string) => {
         for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
           const s = server.core.store.get(session.id)!;
@@ -675,7 +675,7 @@ describe("the account record fails closed", () => {
       const local = await server.local();
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-      const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
+      const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
       const settled = async (want: string) => {
         for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
           const s = server.core.store.get(session.id)!;
@@ -964,7 +964,7 @@ describe("the CLI's own home", () => {
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
       spy.touched.length = 0;
-      const status = async (id: string) => ok<{ session: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).session.status;
+      const status = async (id: string) => ok<{ sessionInfo: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).sessionInfo.status;
       const owner = await server.console();
       // Manual mode (7D Task 20, AM-2): every Read the fake makes is a person's card; allowed here.
       const until = async (id: string, want: string) => {
@@ -976,7 +976,7 @@ describe("the CLI's own home", () => {
       };
       // The first turn's permission prompt (`can_use_tool`) is decided by the runtime, with the
       // `cliHome` rule resolving the tool's target (`lstat`/`realpath` only).
-      const id = ok<{ session: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "read the notes" })).session.id;
+      const id = ok<{ sessionInfo: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "read the notes" })).sessionInfo.id;
       await until(id, "idle");
       expect(server.core.store.nodes(id, 1, 100).some((n) => n.kind === "approval")).toBe(true);
       // A second turn interrupted mid-way, then resumed (`--resume=`), then the end.

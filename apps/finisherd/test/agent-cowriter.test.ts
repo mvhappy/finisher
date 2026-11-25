@@ -104,7 +104,7 @@ const clientOf = (sessionId: string) => server.agent(credentialPath(server.core.
 
 /** A root session started by a person, in its first run (or idle without a prompt); its credential's client. */
 async function root(local: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
   await until(() => get(session.id).status === "running" || get(session.id).status === "idle", `${session.id} started`);
   return { session, client: await clientOf(session.id) };
 }
@@ -114,8 +114,8 @@ const spawnRaw = (parent: NdjsonClient, projectId: string, role: string, more: R
 
 /** A child of `parent` (`coWriter` unless `more` says otherwise): its session and credential's client. */
 async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", more: Record<string, unknown> = { coWriter: true }) {
-  const r = ok<{ session: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
-  return { session: r.session, client: await clientOf(r.session.id) };
+  const r = ok<{ sessionInfo: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
+  return { session: r.sessionInfo, client: await clientOf(r.sessionInfo.id) };
 }
 
 type Branch = { id: string; name: string; parent?: string; head: number; state?: string };
@@ -368,7 +368,7 @@ describe("rollback per author", () => {
 
   test("each writer's rollback undoes only its own units; the parent's with a live co-writer is SESSION_BUSY {liveChildren}", async () => {
     const { local, projectId } = await boot([WORKER, CHILD]);
-    const { session: ps } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
+    const { sessionInfo: ps } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
     await status(ps.id, "idle");
     const p = await clientOf(ps.id);
     const r = ps.rootBranch!;
@@ -378,7 +378,7 @@ describe("rollback per author", () => {
     let cs = "";
     firstWork.push(async (sid) => void (t.c1 = await edit(await clientOf(sid), projectId, r, 10)));
     await runWith(local, ps.id, async () => {
-      cs = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true })).session.id;
+      cs = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true })).sessionInfo.id;
       t.a2 = await edit(p, projectId, r, 20);
     });
     await settled(cs, 1);

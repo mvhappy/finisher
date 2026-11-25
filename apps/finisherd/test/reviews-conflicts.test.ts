@@ -201,6 +201,6 @@ describe("items of other kinds", () => {
     // A person closes a suggestion.
     const suggestion = items.find((i) => i.kind === "pluginSuggestion")!;
     expect(suggestion).toMatchObject({ title: "@acme/pack", summary: "captions", subject: { pluginId: "@acme/pack" } });
-    expect(ok<{ item: ReviewItem }>(await local.call("review.close", { itemId: suggestion.id, state: "dismissed" })).item.state).toBe("dismissed");
+    expect(ok<{ review: ReviewItem }>(await local.call("review.close", { itemId: suggestion.id, state: "dismissed" })).review.state).toBe("dismissed");
   });
 });

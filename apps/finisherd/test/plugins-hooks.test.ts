@@ -163,7 +163,7 @@ const hookNotices = (sessionId: string) => nodes(sessionId).filter((x) => x.kind
 
 /** A session `local` started on the fake harness, in its first run; its credential's client. */
 async function started(b: Booted, mode?: "plan") {
-  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
   await until(() => status(session.id) === "running", `${session.id} running`);
   return { session, a: await srv().agent(credentialPath(srv().core.store.root, session.id)) };
 }
