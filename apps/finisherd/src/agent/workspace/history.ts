@@ -4,7 +4,8 @@
 // - `headPaths`: the files the assets of some branch heads reference (`ls`'s `registered`:
 //   the project's main branch and the caller's).
 // - `committedPaths`: every file an `asset.add` or `asset.update` of any commit on any branch,
-//   archived ones too, ever named. A placement any commit named is never collected (Decision
+//   archived ones too, ever named. Read incrementally (#668, `CommittedCache`): each listing, and
+//   the deletion's check under the workspace lock, reads only the records committed since. A placement any commit named is never collected (Decision
 //   13): undo, history, revert and an old revision's render need it, and the commit lands before
 //   the placement's `committedAt` is marked (`placingCommit`), so a crash between leaves only
 //   this record of it.
@@ -18,12 +19,108 @@ import { Effect } from "effect";
 import { inside, opFilePath, opFiles } from "../../chain/resolve.ts";
 import { locationPath, projectRoots } from "../../media/roots.ts";
 
+/** A branch's generation (`fin-store` `history`): its database's incarnation and rewind count. */
+export interface Generation {
+  readonly incarnation: string;
+  readonly n: number;
+}
+
+/** A branch as `history.branches` answers it (`BranchView`'s fields read here). */
+export interface HistoryBranch {
+  readonly id: string;
+  /** The head revision. */
+  readonly head: number;
+  readonly parent?: string | null;
+  readonly forkSeq?: number;
+}
+
+/** The records of a branch after a revision, with the generation read together. */
+export interface OpsPage {
+  readonly generation: Generation;
+  readonly ops: ReadonlyArray<{ readonly rev?: number; readonly tx?: { readonly ops?: unknown } }>;
+}
+
 export interface HistorySource {
   /** Every branch of the project, archived ones too. */
-  readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<{ readonly id: string }>, FinError>;
+  readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<HistoryBranch>, FinError>;
   readonly snapshot: (projectId: string, branch: string) => Effect.Effect<{ readonly project: unknown }, FinError>;
-  /** The records of `branch` after `rev` (`Engine.opsSince`). */
-  readonly opsSince: (projectId: string, branch: string, rev: number) => Effect.Effect<ReadonlyArray<{ readonly tx?: { readonly ops?: unknown } }>, FinError>;
+  /** The records of `branch` after `rev` and the branch's generation, read together (`Engine.opsSinceAt`). */
+  readonly opsSinceAt: (projectId: string, branch: string, rev: number) => Effect.Effect<OpsPage, FinError>;
+}
+
+/** What `committedPaths` read of one branch: through `rev`, at `generation`, under that fork. */
+interface BranchRead {
+  readonly generation: Generation;
+  readonly parent: string | null;
+  readonly forkSeq: number | undefined;
+  rev: number;
+  /** Every location its records' `asset.add|update` ops named, as written (absolute). */
+  readonly files: Set<string>;
+}
+
+/** The projects a `CommittedCache` keeps (the least recently read dropped past it). */
+const CACHED_PROJECTS = 64;
+
+/**
+ * What `committedPaths` has read of each project's branches (#668), so a listing (and the
+ * deletion's check under the workspace lock) reads only the records committed since. A branch's
+ * entry only grows; it is read again from rev 0, with every other branch of the project, when
+ * anything says its history is not the one read: another generation (an import took records out,
+ * or the database was rebuilt), a head below the rev read, or another parent or fork point (a
+ * branch made again under the id). A branch no longer listed is forgotten.
+ */
+export class CommittedCache {
+  private readonly projects = new Map<string, { readonly dir: string; readonly branches: Map<string, BranchRead> }>();
+
+  /** The branches read of `projectId` in the folder `dir` (a new folder starts again). */
+  branchesOf(projectId: string, dir: string): Map<string, BranchRead> {
+    let p = this.projects.get(projectId);
+    if (p === undefined || p.dir !== dir) p = { dir, branches: new Map() };
+    this.projects.delete(projectId);
+    this.projects.set(projectId, p);
+    while (this.projects.size > CACHED_PROJECTS) this.projects.delete(this.projects.keys().next().value!);
+    return p.branches;
+  }
+
+  /** Forgets all of `projectId` (a fiber still holding its old map writes into a detached one). */
+  forget(projectId: string): void {
+    this.projects.delete(projectId);
+  }
+}
+
+const sameGeneration = (a: Generation, b: Generation) => a.incarnation === b.incarnation && a.n === b.n;
+
+/**
+ * Brings `cache`'s branches of the project up to date and answers the locations they name;
+ * `false` when a branch's history is not the one read (the caller forgets the project and reads
+ * it all again).
+ */
+function refresh(src: HistorySource, cache: CommittedCache, projectId: string, dir: string, roots: ReturnType<typeof projectRoots>): Effect.Effect<Set<string> | false, FinError> {
+  return Effect.gen(function* () {
+    const read = cache.branchesOf(projectId, dir);
+    const listed = yield* src.branches(projectId);
+    const ids = new Set(listed.map((b) => b.id));
+    for (const id of [...read.keys()]) if (!ids.has(id)) read.delete(id);
+    for (const b of listed) {
+      const held = read.get(b.id);
+      const parent = b.parent ?? null;
+      if (held !== undefined && (held.parent !== parent || held.forkSeq !== b.forkSeq || b.head < held.rev)) return false;
+      const page = yield* src.opsSinceAt(projectId, b.id, held?.rev ?? 0);
+      if (held !== undefined && !sameGeneration(held.generation, page.generation)) return false;
+      const next = held ?? { generation: page.generation, parent, forkSeq: b.forkSeq, rev: 0, files: new Set<string>() };
+      for (const r of page.ops) {
+        for (const f of opFiles(r.tx?.ops)) {
+          const abs = opFilePath(f, roots);
+          if (abs !== undefined) next.files.add(abs);
+        }
+        if (typeof r.rev === "number" && r.rev > next.rev) next.rev = r.rev;
+      }
+      read.set(b.id, next);
+    }
+    const out = new Set<string>();
+    for (const b of read.values()) for (const f of b.files) out.add(f);
+    return out;
+  });
 }
 
 /** `abs` relative to the project folder `dir` (any spelling of it), `/`-separated; `undefined` outside it. */
@@ -64,25 +161,37 @@ export function headPaths(src: HistorySource, projectId: string, dir: string, br
 }
 
 /** Every project-folder file any commit on any branch named (see the header). Fails when the history cannot be read: gc then deletes no placement. */
-export function committedPaths(src: HistorySource, projectId: string, dir: string): Effect.Effect<Set<string>, FinError> {
+export function committedPaths(src: HistorySource, projectId: string, dir: string, cache: CommittedCache): Effect.Effect<Set<string>, FinError> {
   return Effect.gen(function* () {
     const forms = yield* Effect.promise(() => formsOf(dir));
     const roots = projectRoots(forms[0]!);
-    const out = new Set<string>();
-    for (const b of yield* src.branches(projectId)) {
-      for (const r of yield* src.opsSince(projectId, b.id, 0)) {
-        for (const f of opFiles(r.tx?.ops)) {
-          const abs = opFilePath(f, roots);
-          if (abs === undefined) continue;
-          // As written, and where it leads now (a link on the way: review 15, as `classify` reads it).
-          const real = yield* Effect.promise(() => realpath(abs).catch(() => undefined));
+    let files = yield* refresh(src, cache, projectId, dir, roots);
+    if (files === false) {
+      cache.forget(projectId);
+      // Nothing is held now, so this read cannot find a history other than the one it reads.
+      files = (yield* refresh(src, cache, projectId, dir, roots)) || new Set<string>();
+    }
+    const named = files;
+    // As written, and where each leads now (a link on the way: review 15, as `classify` reads it),
+    // resolved again at every listing: a link made since the record still counts.
+    return yield* Effect.promise(async () => {
+      const out = new Set<string>();
+      const all = [...named];
+      for (let i = 0; i < all.length; i += REALPATH_BATCH) {
+        const batch = all.slice(i, i + REALPATH_BATCH);
+        const reals = await Promise.all(batch.map((abs) => realpath(abs).catch(() => undefined)));
+        batch.forEach((abs, j) => {
+          const real = reals[j];
           for (const p of real === undefined || real === abs ? [abs] : [abs, real]) {
             const rel = relativeIn(forms, p);
             if (rel !== undefined) out.add(rel);
           }
-        }
+        });
       }
-    }
-    return out;
+      return out;
+    });
   });
 }
+
+/** Locations resolved at once (`realpath`). */
+const REALPATH_BATCH = 64;

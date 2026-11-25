@@ -12,7 +12,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import type { AgentStore } from "../store.ts";
 import { type WatchDeps, workspaceWatch } from "./watch.ts";
 import { type GcDeps, GcLists, type GcRequest, workspaceGc } from "./gc.ts";
-import { committedPaths, headPaths, type HistorySource } from "./history.ts";
+import { CommittedCache, committedPaths, headPaths, type HistorySource, type OpsPage } from "./history.ts";
 import { workspaceList } from "./list.ts";
 import type { HandlerCtx } from "../../handler-ctx.ts";
 
@@ -34,8 +34,9 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps & WatchDeps {
   const src: HistorySource = {
     branches: (projectId) => Effect.map(registry.branches(projectId, true), (r): ReadonlyArray<BranchView> => r.branches),
     snapshot: (projectId, branch) => registry.snapshot(projectId, branch) as Effect.Effect<{ readonly project: unknown }, FinError>,
-    opsSince: (projectId, branch, rev) => registry.on<ReadonlyArray<{ readonly tx?: { readonly ops?: unknown } }>>(projectId, (e) => e.opsSince(branch, rev)),
+    opsSinceAt: (projectId, branch, rev) => registry.on<OpsPage>(projectId, (e) => e.opsSinceAt(branch, rev)),
   };
+  const committed = new CommittedCache();
   const dirOf = (projectId: string) => registry.dirOf(projectId) ?? registry.indexedDirOf(projectId);
   const unknown = (projectId: string) => finError("PROJECT_NOT_FOUND", "the project's folder is not known here", { projectId }, "open the project, then run it again");
   return {
@@ -56,7 +57,7 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps & WatchDeps {
     },
     committedPaths: (projectId) => {
       const dir = dirOf(projectId);
-      return dir === undefined ? Effect.fail(unknown(projectId)) : committedPaths(src, projectId, dir);
+      return dir === undefined ? Effect.fail(unknown(projectId)) : committedPaths(src, projectId, dir, committed);
     },
     storageOf: (projectId) => Effect.map(registry.status(projectId), (s) => s.storage),
     // Main's commits from its head now; the subscription ends `ENGINE_CLOSED` with the project.
