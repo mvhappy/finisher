@@ -83,13 +83,13 @@ const code = (e: Exit) => (e.ok ? undefined : e.error.code);
 const update = (c: Caller, state: Record<string, unknown>, branch = "main", projectId = P) => call(c, "presence.update", { projectId, branch, state });
 const accepted = async (c: Caller, state: Record<string, unknown>, branch = "main", projectId = P) => ok<{ accepted: boolean }>(await update(c, state, branch, projectId));
 
-const item = Schema.decodeUnknownSync(KnownPresenceItem);
+const decodeItem = Schema.decodeUnknownSync(KnownPresenceItem);
 /** A live `presence.subscribe` of `c` collecting its items, and its end. */
 function watch(c: Caller, projectId = P) {
   const got: PresenceItem[] = [];
   // Items are decoded as a client decodes them (the wire names the state `presence`, #571); the
   // server writes known items only.
-  const { done } = c.stream("presence.subscribe", { projectId }, (v) => void got.push(item(v)));
+  const { done } = c.stream("presence.subscribe", { projectId }, (v) => void got.push(decodeItem(v)));
   return { got, done: done as Promise<unknown> };
 }
 
