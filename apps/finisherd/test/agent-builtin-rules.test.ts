@@ -23,7 +23,7 @@ import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
 import { hostEnv } from "../src/agent/cli-kernel.ts";
 import { decidedOf, identity } from "../src/agent/path-identity.ts";
-import { DIR_LINK } from "./support/link-or-skip.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { type Explained, providerPermissions } from "../src/agent/permissions.ts";
@@ -963,7 +963,7 @@ describe("a built-in tool opens the file the rules decided on (#589 gap 3)", () 
   test("the decided file replaced by a link to a denied file inside the workspace is refused, never read (review B1)", async () => {
     const { e } = await swapped("swapLink", [rule("keys", "deny", "tool:Read(keys/*)")], "workspace_read", { path: "docs/f.txt" }, (ws) => {
       unlinkSync(join(ws, "docs", "f.txt"));
-      symlinkSync(join(ws, "keys", "secret.key"), join(ws, "docs", "f.txt"));
+      symlinkOrSkip(join(ws, "keys", "secret.key"), join(ws, "docs", "f.txt"), false);
     });
     expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
     expect(JSON.stringify(e)).not.toContain(SECRET);

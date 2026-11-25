@@ -285,10 +285,12 @@ fn hardware_mft_round_trip_t5() {
     }
 }
 
-/// The adapter's hardware MFT is listed first and is the proxy's; an export, a QA render and a
-/// matte skip it for Microsoft's MFT (Task 3's filter over the real backends).
+/// The adapter's hardware MFT is listed first and is the proxy's; a matte skips it for Microsoft's
+/// MFT (Task 3's filter over the real backends). An export and a QA render may open it since the
+/// owner's amendment of 2026-11-17 (arch D13: a hardware encoder that passed the machine's quality
+/// check, which `fin-workers`' encoder quality step decides; this registry only applies the policy).
 #[test]
-fn hardware_mft_never_export() {
+fn hardware_mft_never_matte() {
     let _h = hooks();
     let p = platform();
     let names: Vec<_> = p.encoders().iter().map(|e| e.entry().name).collect();
@@ -299,13 +301,19 @@ fn hardware_mft_never_export() {
     );
     assert_eq!(MfEncoderBackend::microsoft().entry().class, VendorClass::Os);
     let size = Size::new(640, 360);
-    for purpose in [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-    ] {
+    let s = open_encoder(
+        &cfg(size, gop(15), RateControl::Crf(30), EncodePurpose::Matte),
+        &p,
+    )
+    .unwrap();
+    assert_eq!((s.entry().name, s.hw()), ("mf-ms", false), "Matte");
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         let s = open_encoder(&cfg(size, gop(15), RateControl::Crf(30), purpose), &p).unwrap();
-        assert_eq!((s.entry().name, s.hw()), ("mf-ms", false), "{purpose:?}");
+        assert!(
+            ["mf-hw", "mf-ms"].contains(&s.entry().name),
+            "{purpose:?}: {}",
+            s.entry().name
+        );
     }
     let Some(s) = open(&cfg(
         size,

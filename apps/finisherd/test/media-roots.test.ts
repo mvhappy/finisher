@@ -12,7 +12,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { isUlid } from "../src/control/ulid.ts";
 import { Registry } from "../src/library/registry.ts";
-import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
+import { folderKeyOf, LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
 import { assetFile, assetPath, chooseRoot, liveSources, locationOf, locationPath, locationPathFix, locationPathProblem, projectRoots, type RootDirs, type Roots, type RootSources, rootsOf } from "../src/media/roots.ts";
 import { holdLibraries, libraryIdsOf, type OpenProject, pushRoots, rootsFor } from "../src/open-project.ts";
 
@@ -73,7 +73,7 @@ describe("the root an added file is under (Task 7.1)", () => {
     // Before the commit, a second probe below the same folder reuses the pending id.
     expect(chooseRoot(file("home", "shoot", "b.mov"), sources({ pending: [first.pending] }), mint)).toEqual({ kind: "folder", id: first.id, path: "b.mov", pending: first.pending });
     folders.register(first.pending, by);
-    expect(folders.list()).toEqual([{ id: first.id, root: join(base, "home", "shoot"), rootKey: join(base, "home", "shoot"), createdAt: now, createdBy: "local:console" }]);
+    expect(folders.list()).toEqual([{ id: first.id, root: join(base, "home", "shoot"), rootKey: folderKeyOf(join(base, "home", "shoot")), createdAt: now, createdBy: "local:console" }]);
     expect(chooseRoot(file("home", "shoot", "b.mov"), sources(), mint)).toEqual({ kind: "folder", id: first.id, path: "b.mov" });
     expect(chooseRoot(file("home", "shoot", "sub", "c.mov"), sources(), mint)).toEqual({ kind: "folder", id: first.id, path: "sub/c.mov" });
     // A file above it gets a folder of its own; the deeper one keeps its files.
@@ -216,7 +216,7 @@ describe("linked folders (Task 7.3: media.folder.map)", () => {
     const shoot = join(base, "here", "shoot");
     mkdirSync(shoot, { recursive: true });
     // Another machine's id, given in either case, kept lower-case.
-    expect(await run(folders.map({ id, root: shoot }, by))).toEqual({ id: id.toLowerCase(), root: shoot, rootKey: shoot, createdAt: now, createdBy: "local:console" });
+    expect(await run(folders.map({ id, root: shoot }, by))).toEqual({ id: id.toLowerCase(), root: shoot, rootKey: folderKeyOf(shoot), createdAt: now, createdBy: "local:console" });
     const moved = join(base, "moved");
     mkdirSync(moved);
     now += 5;
