@@ -74,10 +74,11 @@ fn an_unreported_multichannel_order_is_refused_with_the_report() {
     use objc2_core_audio_types::kAudioChannelLayoutTag_AAC_7_1_C;
     use serde_json::Value;
     let report = |tag: u32| [tag, 0, 0].map(u32::to_ne_bytes).concat();
+    let refusal = |r: Option<&[u8]>, n: usize| layout_refusal(r, &output_layout(r, n));
     let five_one = report(kAudioChannelLayoutTag_MPEG_5_1_D);
-    assert!(layout_refusal(Some(&five_one), 6).is_none());
-    assert!(layout_refusal(None, 1).is_none());
-    assert!(layout_refusal(None, 2).is_none());
+    assert!(refusal(Some(&five_one), 6).is_none());
+    assert!(refusal(None, 1).is_none());
+    assert!(refusal(None, 2).is_none());
     for (r, channels, said) in [
         (None, 6, Value::Null),
         (None, 8, Value::Null),
@@ -93,7 +94,7 @@ fn an_unreported_multichannel_order_is_refused_with_the_report() {
             json!(kAudioChannelLayoutTag_MPEG_5_1_D),
         ),
     ] {
-        let e = layout_refusal(r.as_deref(), channels).expect("refused");
+        let e = refusal(r.as_deref(), channels).expect("refused");
         assert_eq!(e.code, "CODEC_UNAVAILABLE");
         let d = e.details;
         assert_eq!(d["reason"], "channels");

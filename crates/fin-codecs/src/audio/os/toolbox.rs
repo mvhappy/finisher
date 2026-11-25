@@ -126,28 +126,30 @@ fn output_layout(report: Option<&[u8]>, channels: usize) -> ChannelLayout {
 
 /// `CODEC_UNAVAILABLE {reason: channels, outputLayout}` when `output_layout` gives `channels`
 /// (3 or more) no order: the converter reported none (`outputLayout: null`), or a tag without a
-/// rule here for that count (0: channel descriptions). Multichannel AAC needs the converter's
+/// rule here for that count (the raw tag: 0 is channel descriptions, 65536 a bitmap). Multichannel AAC needs the converter's
 /// report; its order is never guessed (#468: a wrong guess swaps speakers silently).
-fn layout_refusal(report: Option<&[u8]>, channels: usize) -> Option<CoreError> {
-    if !output_layout(report, channels)
-        .0
-        .contains(&ChannelPos::Unknown)
-    {
+fn layout_refusal(report: Option<&[u8]>, layout: &ChannelLayout) -> Option<CoreError> {
+    if !layout.0.contains(&ChannelPos::Unknown) {
         return None;
     }
+    let channels = layout.channels();
     let tag = report
         .and_then(|b| b.first_chunk::<4>())
         .map(|t| u32::from_ne_bytes(*t));
     Some(
         CoreError::new(
             "CODEC_UNAVAILABLE",
-            format!("AudioToolbox did not report the order of this AAC track's {channels} channels"),
+            format!(
+                "AudioToolbox did not report the order of this AAC track's {channels} channels"
+            ),
         )
         .with_details(json!({
             "reason": "channels", "backend": BACKEND.0, "codec": "aac", "direction": "decode",
             "channels": channels, "outputLayout": tag,
         }))
-        .with_fix("convert the audio to mono or stereo, or decode it on a machine whose AudioToolbox reports the order"),
+        .with_fix(
+            "convert the audio to stereo, or to a multichannel codec other than AAC (FLAC or PCM)",
+        ),
     )
 }
 
@@ -219,7 +221,7 @@ impl ToolboxDecoder {
         // The whole property: a layout of channel descriptions is longer than its header.
         let report = conv.get_bytes(kAudioConverterOutputChannelLayout).ok();
         let layout = output_layout(report.as_deref(), channels as usize);
-        let refusal = layout_refusal(report.as_deref(), channels as usize);
+        let refusal = layout_refusal(report.as_deref(), &layout);
         Ok(ToolboxDecoder {
             conv,
             input: Input::new(0, channels),
