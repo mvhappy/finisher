@@ -23,7 +23,7 @@ Facing edge: the neighbour's end on the prev side, its start on the next side.
 
 ## Status
 - Rule implemented (seen_frame.rs), cases_753.rs (3 pinned + hand case B, 2 counter-cases), spec.
-- Rule 2 has no case that bites (its counter-case is refused by other reads too): kept as is.
+- Rule 2 bites (review): pinned by a_neighbour_she_moved_shifts_ours_by_its_length.
 
 ## Next step
 - Coordinator review and merge; then close #753 citing the merge.
