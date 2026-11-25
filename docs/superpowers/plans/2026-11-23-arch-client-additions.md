@@ -436,7 +436,9 @@ that just re-applies its ops draws something the server will not commit.
 (250 lines: `SessionHandle` gains the Task 3 methods as optional members, the loop calls
 `takeEvents` after each `apply`, a hook on handle replacement), `src/index.ts`,
 `test/support/fake-rpc.ts`, `packages/preview/harness/{client-path.ts, specs/client-path.spec.ts}`
-(a `pending` step).
+(a `pending` step). The queue's wire shapes (`Event`, `Row`, `SendForm`, `Proposed`) reach TS as
+generated types: `schemars` derives in `fin-wasm` (a new dependency, age-checked) exported
+through `packages/core-types`' generator, never hand-written (#599 item 3).
 
 - Decided (design review, 2026-11-23):
   1. `PendingQueue` owns sending: one `tx.commit` in flight per session; `propose(ops) →
