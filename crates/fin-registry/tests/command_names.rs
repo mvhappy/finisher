@@ -319,3 +319,56 @@ fn the_host_plan_refuses_re_pointing_and_holds_an_update_to_the_window() {
         .is_ok()
     );
 }
+
+#[test]
+fn a_backport_must_let_the_next_higher_version_follow_it() {
+    let mut g = Gate::new();
+    g.publish("1.0.0", &[("a", &[])]).unwrap();
+    g.publish("2.0.0", &[("a", &[])]).unwrap();
+    // 1.1.0 renames `a` to `b` (keeping `a` live); 2.0.0 names `a` again and drops `b`, so a
+    // host on 1.1.0 could never update to 2.0.0.
+    let e = g.publish("1.1.0", &[("b", &[("a", "live")])]).unwrap_err();
+    assert_eq!(e.code, "PLUGIN_COMMAND_RENAMED");
+    assert_eq!(e.details["from"], "2.0.0");
+    assert_eq!(
+        e.details["changes"],
+        json!([{ "reason": "dropped", "name": "b", "command": "a" }])
+    );
+    typed(&e.code, &e.details);
+    g.publish("1.1.0", &[("a", &[])]).unwrap();
+}
+
+#[test]
+fn a_retired_name_is_never_revived_across_versions() {
+    let mut g = Gate::new();
+    g.publish("1.0.0", &[("tidy", &[("x", "retired")]), ("sort", &[])])
+        .unwrap();
+    // `tidy` removed with its names (a removal alone is allowed), then brought back with `x` live.
+    g.publish("1.1.0", &[("sort", &[])]).unwrap();
+    let e = g
+        .publish("1.2.0", &[("sort", &[]), ("tidy", &[("x", "live")])])
+        .unwrap_err();
+    assert_eq!(e.code, "PLUGIN_COMMAND_RENAMED");
+    assert_eq!(
+        e.details["changes"],
+        json!([{ "reason": "revived", "name": "x", "command": "tidy" }])
+    );
+    g.publish("1.2.0", &[("sort", &[]), ("tidy", &[("x", "retired")])])
+        .unwrap();
+}
+
+#[test]
+fn a_rename_without_an_alias_offers_a_separate_removal() {
+    let mut g = Gate::new();
+    g.publish("1.0.0", &[("tidy", &[])]).unwrap();
+    let e = g.publish("1.1.0", &[("sweep", &[])]).unwrap_err();
+    assert_eq!(e.details["changes"][0]["reason"], "noAlias");
+    assert!(
+        e.fix
+            .as_deref()
+            .unwrap()
+            .contains("publish the removal in its own version"),
+        "{:?}",
+        e.fix
+    );
+}

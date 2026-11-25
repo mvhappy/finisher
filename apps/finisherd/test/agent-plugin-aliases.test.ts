@@ -182,6 +182,13 @@ describe("rules", () => {
     expect(decide([rule("deny", P("z"))], "c").effect).toBe("allow");
   });
 
+  test("residual (#727): on a host whose record never held the earlier sets, a remembered allow that travelled with the project lifts a re-pointed spelling", () => {
+    // Remembered on another host for `a` through its alias `z`; here only a version giving `z` to
+    // `c` was ever installed (from a registry that skipped the publish gate): nothing to refuse.
+    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+  });
+
   test("a plugin's names are its own: another plugin's spelling lifts and denies nothing", () => {
     install([{ name: "tidy", aliases: [live("clean")] }]);
     install([{ name: "tidy" }], "@acme/other");

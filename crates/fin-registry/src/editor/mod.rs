@@ -130,7 +130,9 @@ pub struct RepoBuilder {
     clock: Arc<dyn Clock>,
     pub expiry: Expiry,
     /// Publish without the command-name gate (#727, `names.rs`): what any other registry
-    /// software does, so tests of the host's own check can build such a registry. Off unless set.
+    /// software does, so tests of the host's own check can build such a registry. Off unless set;
+    /// test builds only.
+    #[cfg(feature = "test-hooks")]
     pub skip_name_gate: bool,
     st: State,
     /// Versions to use for the next signature of a role, instead of the next one (tests of
@@ -191,6 +193,7 @@ impl RepoBuilder {
             keys,
             clock: Arc::new(SystemClock),
             expiry: Expiry::default(),
+            #[cfg(feature = "test-hooks")]
             skip_name_gate: false,
             st,
             next: BTreeMap::new(),

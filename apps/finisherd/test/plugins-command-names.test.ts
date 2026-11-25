@@ -178,6 +178,14 @@ describe("the record through the lifecycle", () => {
     ]);
   });
 
+  test("a set is named for the command that runs it, never a dropped old name", () => {
+    const names = commandNamesOf(control);
+    control.tx(() => names.record(TOOL, [{ name: "tidy" }]));
+    control.tx(() => names.record(TOOL, [{ name: "sweep", aliases: [{ name: "tidy", state: "live" }] }]));
+    control.tx(() => names.record(TOOL, [{ name: "sweep" }]));
+    expect(names.sets(TOOL)).toEqual([{ command: "sweep", spellings: ["sweep", "tidy"] }]);
+  });
+
   test("two plugins keep their names apart", async () => {
     const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"]]]]), tool("1.0.0", [["tidy"]], "@acme/other")]);
     await s.install(TOOL);
