@@ -787,6 +787,7 @@ fn id_in_both_lists_invalid() {
 #[test]
 fn committed_tx_link_omitted_for_edits() {
     let mut c = CommittedTx {
+        min_schema_version: None,
         rev: 3,
         tx: sample().intent,
         diff: Diff::default(),
