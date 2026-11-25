@@ -62,6 +62,8 @@ pub mod read;
 pub mod registry;
 #[path = "review.rs"]
 pub mod review;
+#[path = "session.rs"]
+pub mod session;
 #[path = "style.rs"]
 pub mod style;
 #[path = "timeline.rs"]
@@ -114,6 +116,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (agent::ORDER, agent::COMMANDS),
     (batch::ORDER, batch::COMMANDS),
     (workspace::ORDER, workspace::COMMANDS),
+    (session::ORDER, session::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -154,4 +157,5 @@ pub const ROWS: &[&[Row]] = &[
     agent::ROWS,
     batch::ROWS,
     workspace::ROWS,
+    session::ROWS,
 ];

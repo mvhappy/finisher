@@ -79,19 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    // 7G Task 6: one server view; `budget` asks for its part only.
-    row!(
-        "context",
-        rpc_if!("agent.context", "only" => Match::Present(false)),
-        NONE
-    ),
-    row!(
-        "budget",
-        rpc_if!("agent.context", "only" => Match::Eq("budget")),
-        NONE
-    ),
-    // 7G Task 7: a session's own note.
-    row!("note", rpc!("agent.note"), NONE),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),
