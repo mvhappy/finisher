@@ -5,6 +5,10 @@
 //! its stdin closes.
 
 #[path = "../src/peer.rs"]
+#[cfg_attr(
+    not(unix),
+    expect(dead_code, reason = "the unix_peer_pid tests are unix-only")
+)]
 mod peer;
 
 use std::io::Read;

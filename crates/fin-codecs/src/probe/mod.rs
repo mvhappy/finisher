@@ -231,6 +231,8 @@ fn software_encoder(e: &Arc<dyn EncoderBackend>, codec: VideoCodec) -> EncoderCa
         intra_fps: None,
         session_limit: None,
         adapter: e.adapter().map(|a| a.id),
+        // Only a hardware encoder's check needs its environment (#285).
+        env_id: None,
         // Filled by `finisherd` from its server data (6E Task 30), never here.
         export_quality: None,
     }
@@ -290,6 +292,9 @@ fn test_encoder(
         intra_fps,
         session_limit: Some(session_limit),
         adapter: e.adapter().map(|a| a.id),
+        // The driver build and OS build its quality check speaks for (#285): read here, on the
+        // worker, and only as a digest.
+        env_id: crate::quality_env(e.adapter()),
         // Filled by `finisherd` from its server data (6E Task 30), never here.
         export_quality: None,
     };

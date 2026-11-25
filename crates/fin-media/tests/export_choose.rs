@@ -351,6 +351,7 @@ fn enc(backend: &str, class: VendorClass, codec: VideoCodec, hw: bool) -> Encode
         intra_fps: None,
         session_limit: None,
         adapter: None,
+        env_id: None,
         export_quality: None,
     }
 }
@@ -799,6 +800,7 @@ fn checked(mut caps: MediaCapabilities, backend: &str, pass: bool) -> MediaCapab
             device_id: 0x7550,
             driver_major: None,
         });
+        e.env_id = Some("0123456789abcdef".into());
         e.export_quality = Some(ExportQuality {
             pass,
             psnr: if pass { 50.4 } else { 31.0 },
@@ -895,6 +897,8 @@ fn qualified_hardware_first_then_software() {
         q.adapter.map(|a| (a.vendor_id, a.device_id)),
         Some((0x1002, 0x7550))
     );
+    // #285: the row's environment, which the worker recomputes before it opens the encoder.
+    assert_eq!(q.env_id.as_deref(), Some("0123456789abcdef"));
     assert_eq!(
         e.video.candidates[1].qualified, None,
         "software needs no check"

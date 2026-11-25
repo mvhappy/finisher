@@ -259,12 +259,43 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
                 "pinnedBefore": { "sha256": sha256(&old), "catalog": "2026.11.1" },
                 "pinnedAfter": { "sha256": sha256(&new), "catalog": "2026.11.2" } })
     );
+    assert_eq!(repin["kind"], "committed", "{repin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned", "--detail"]));
     assert_eq!(pinned["pins"][0]["sha256"], sha256(&new));
-    // Unused now: unpin removes it.
-    ok(fin(&sd, &dir, &["fonts", "unpin", "Test Sans|400|normal"]));
+    // Again to the catalog the pin holds (#712): nothing committed, the head where it was.
+    let key = "Test Sans|400|normal";
+    let again = ok(fin(&sd, &dir, &["fonts", "repin", key]));
+    assert_eq!(again["kind"], "unchanged", "{again}");
+    assert_eq!(again["unchanged"], true);
+    assert_eq!(again["rev"], repin["rev"], "{again}");
+    assert_eq!(again["resolved"]["unchanged"], true);
+    assert_eq!(again.get("txId"), None, "{again}");
+    // Its dry run answers the plan, as before.
+    let dry = ok(fin(&sd, &dir, &["fonts", "repin", key, "--dry-run"]));
+    assert_eq!(dry["kind"], "planned", "{dry}");
+    // A `batch` line of it commits with the others, in the steps' shape (here alone: empty).
+    let line = json!({ "cmd": "fonts.repin", "args": { "key": key } }).to_string();
+    let batch = ok(piped(&sd, &dir, &["batch"], &line));
+    assert_eq!(batch["kind"], "committed", "{batch}");
+    assert_eq!(batch["steps"][0]["resolved"]["unchanged"], true, "{batch}");
+    let rev = repin["rev"].as_u64().unwrap();
+    assert_eq!(batch["rev"], rev + 1, "{batch}");
+    // Unused now: unpin removes it, the next commit after the batch's.
+    let unpin = ok(fin(&sd, &dir, &["fonts", "unpin", key]));
+    assert_eq!(unpin["rev"], rev + 2, "{unpin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned"]));
     assert_eq!(pinned["pins"], json!([]));
+}
+
+/// `fin <args>` with `stdin` piped in.
+fn piped(sd: &std::path::Path, cwd: &std::path::Path, args: &[&str], stdin: &str) -> Run {
+    use std::io::Write as _;
+    let mut cmd = fin_cmd(sd, cwd, args);
+    let mut child = cmd.stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(stdin.as_bytes()).unwrap();
+    drop(input);
+    finish(args, child.wait_with_output().unwrap())
 }
 
 #[test]

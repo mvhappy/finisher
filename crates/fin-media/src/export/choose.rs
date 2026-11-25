@@ -423,6 +423,7 @@ fn qualified(caps: &CapsView, backend: &str, codec: VideoCodec) -> Option<Qualif
             vendor_id: a.vendor_id,
             device_id: a.device_id,
         }),
+        env_id: row.env_id.clone(),
         psnr: q.psnr,
         ssim: q.ssim,
     })
