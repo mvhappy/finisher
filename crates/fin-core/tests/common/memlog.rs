@@ -383,7 +383,8 @@ impl MemLog {
         }
     }
 
-    fn push(&mut self, b: &str, link: Link, intent: Tx, applied: Applied) -> LogRec {
+    /// A record of kind `link`, `intent` already applied at the head of `b` as `applied`.
+    pub fn push(&mut self, b: &str, link: Link, intent: Tx, applied: Applied) -> LogRec {
         let seq = self.head_seq(b) + 1;
         let resolved = resolve_ops(&intent.ops, &applied.bindings).unwrap();
         let mut record = Record::new_edit(

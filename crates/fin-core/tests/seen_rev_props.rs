@@ -184,7 +184,7 @@ const GATED_SHARE_MAX: usize = 40;
 /// of the other author that still applies is committed raw, not rebased over them (#745),
 /// far more often (`Undos::over`, seeds 1-20 of 4096: 9.1% of mixed cases, 2.7% of
 /// placements, 0.7% of linked moves, none of put-backs).
-const STALE_MAX: usize = 3;
+const REFUSED_MAX: usize = 3;
 
 /// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
 /// deviations at that many cases (the measured one, which falls as 1/√cases). Four, not three:
@@ -251,9 +251,9 @@ impl Tally {
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
         );
         assert!(
-            self.undos.stale * 100 <= cases * STALE_MAX,
-            "{} stale undos dropped in {cases} {what} cases: {self:?}",
-            self.undos.stale
+            self.undos.refused * 100 <= cases * REFUSED_MAX,
+            "{} undos the planner refused in {cases} {what} cases: {self:?}",
+            self.undos.refused
         );
     }
 
@@ -698,7 +698,7 @@ fn measure_shares() {
     let mut got = got.into_inner().unwrap();
     got.sort_by_key(|(i, seed, _)| (*i, *seed));
     type Count = fn(&Tally) -> usize;
-    let counts: [(&str, Count); 13] = [
+    let counts: [(&str, Count); 14] = [
         ("checked", |t| t.checked),
         ("refused", |t| t.refused),
         ("rippled", |t| t.rippled),
@@ -709,8 +709,9 @@ fn measure_shares() {
         ("undos", |t| t.undos.committed),
         ("client-refused undos", |t| t.undos.client_refused),
         ("undos of slides", |t| t.undos.slides),
-        ("stale undos", |t| t.undos.stale),
+        ("planner-refused undos", |t| t.undos.refused),
         ("undos over others' records", |t| t.undos.over),
+        ("rebased undos", |t| t.undos.rebased),
         ("excused", |t| {
             t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met + t.rippled
         }),
