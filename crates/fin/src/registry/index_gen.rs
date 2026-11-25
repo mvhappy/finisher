@@ -4,6 +4,8 @@
 use crate::registry::Command;
 use crate::registry_rpcs::Row;
 
+#[path = "branch.rs"]
+pub mod branch;
 #[path = "project.rs"]
 pub mod project;
 #[path = "read.rs"]
@@ -15,6 +17,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     // One feature per line.
     (project::ORDER, project::COMMANDS),
     (read::ORDER, read::COMMANDS),
+    (branch::ORDER, branch::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -22,4 +25,5 @@ pub const ROWS: &[&[Row]] = &[
     // One feature per line.
     project::ROWS,
     read::ROWS,
+    branch::ROWS,
 ];
