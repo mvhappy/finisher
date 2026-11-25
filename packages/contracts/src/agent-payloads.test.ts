@@ -4,6 +4,7 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { KnownNodeKind } from "./agent-events.ts";
+import { STORED_CLASHES, strictPayloads } from "./agent-payloads.ts";
 import { WatchItem } from "./agent.ts";
 
 const Item = WatchItem as unknown as Schema.Codec<unknown, unknown, never, never>;
@@ -86,8 +87,30 @@ describe("agent.watch's node, typed by its kind (#740)", () => {
     expect(d.node.payload).toEqual(n.payload);
   });
 
-  it("a known kind's payload that is not its kind's is refused", () => {
+  it("strict (tests, FIN_STRICT_ERRORS=1): a known kind's payload that is not its kind's is refused", () => {
+    expect(strictPayloads()).toBe(true);
     expect(() => Schema.decodeUnknownSync(Item)({ type: "nodeAdded", nodeInfo: wire("note", { text: 3 }) })).toThrow();
     expect(() => Schema.decodeUnknownSync(Item)({ type: "nodeAdded", nodeInfo: wire("toolResult", { output: 1 }) })).toThrow();
+    expect(() => Schema.encodeUnknownSync(Item)({ type: "nodeAdded", node: { ...wire("toolCall", { v: 2, kind: "shell", commands: [], raw: { tool: "Bash" }, more: true }), session: undefined, sessionId: "s1" } })).toThrow();
+  });
+
+  it("production: a stored payload that is not its kind's passes through as stored (#771)", () => {
+    const was = process.env.FIN_STRICT_ERRORS;
+    process.env.FIN_STRICT_ERRORS = "0";
+    try {
+      expect(strictPayloads()).toBe(false);
+      for (const n of [wire("note", { text: 3 }), wire("toolResult", { output: 1 }), wire("toolCall", { v: 2, kind: "shell", commands: [], raw: { tool: "Bash" }, more: true })]) {
+        const d = roundTrip({ type: "nodeAdded", nodeInfo: n });
+        expect(d.node.payload).toEqual(n.payload);
+      }
+    } finally {
+      if (was === undefined) delete process.env.FIN_STRICT_ERRORS;
+      else process.env.FIN_STRICT_ERRORS = was;
+    }
+  });
+
+  it("the stored keys are typed and marked stored in the payload's JSON Schema (#771)", () => {
+    const json = JSON.stringify(Schema.toJsonSchemaDocument(Item as unknown as Schema.Top));
+    for (const name of Object.keys(STORED_CLASHES)) expect(json).toContain(`{"x-stored":"${name}"}`);
   });
 });

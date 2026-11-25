@@ -23,8 +23,7 @@
 // The declared outputs keep the output conventions (#571; `output-conventions.mjs`: timestamps,
 // warnings, union tags, one type per key, `session`), less the exceptions in
 // scripts/output-conventions-allow.json, which only shrink like the untyped list
-// (OUTPUT_CONVENTION_EXCEPTION_ADDED against the merge base; an entry new here passes only with
-// an approval, `approved`, that `APPROVALS` lists, #740). Open objects, list elements and map
+// (OUTPUT_CONVENTION_EXCEPTION_ADDED against the merge base). Open objects, list elements and map
 // values are judged in fin's outputs too (#740), and a stored type's reference (`x-stored`)
 // resolves in the model contract, packages/core-types/schema/fin-core.schema.json.
 //

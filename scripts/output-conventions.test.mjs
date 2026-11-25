@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APPROVALS, conventions, exceptionsAdded, STORED_DEFS } from "./output-conventions.mjs";
+import { conventions, exceptionsAdded, STORED_DEFS, STORED_KEYS } from "./output-conventions.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MS = { type: "integer", format: "unix-ms" };
@@ -279,7 +279,7 @@ test("a stored type is typed by its reference; its members stay outside the rule
   // a whole answer may be stored
   assert.deepEqual(run({ a: { $defs: { Change }, ...ref("Change") } }), []);
   // a run of every output names a listed definition no output references
-  const stale = run(clean, { complete: true });
+  const stale = run(clean, { complete: true }).filter((x) => !x.includes("is a stored key"));
   assert.deepEqual(stale, [...STORED_DEFS.keys()].filter((n) => n !== "Change").map((n) => `OUTPUT_STORED_STALE: ${n} is a stored definition no output references; remove it from STORED_DEFS`));
 });
 
@@ -298,18 +298,31 @@ test("a list without items says nothing of its elements (#740)", () => {
   assert.deepEqual(run({ a: obj({ xs: { type: "array", prefixItems: [S0] } }) }), []);
 });
 
-test("an approved one-time growth of the allow-list is no addition (#740)", () => {
-  const before = JSON.stringify([{ rule: "OUTPUT_UNTYPED", key: "a", at: ["x a"] }]);
-  const entry = (more) => ({ rule: "OUTPUT_UNTYPED", key: "gpu", at: ["media.caps gpu"], reason: "a clash; #900 decides", ...more });
-  const after = (more) => JSON.stringify([{ rule: "OUTPUT_UNTYPED", key: "a", at: ["x a"] }, entry(more)]);
-  assert.ok(APPROVALS.has("#740"));
-  assert.deepEqual(exceptionsAdded(before, after({ approved: "#740" })), []);
-  assert.deepEqual(exceptionsAdded(before, after({})), ["OUTPUT_UNTYPED gpu at media.caps gpu"]);
-  // an approval nobody gave, or a reason naming no issue to decide the fix
-  assert.match(exceptionsAdded(before, after({ approved: "#1" }))[0], /^OUTPUT_UNTYPED gpu at media.caps gpu \(approved: #1 is no approval/);
-  assert.match(exceptionsAdded(before, after({ approved: "#740", reason: "a clash (#740)" }))[0], /no other issue/);
-  // the base's own entries stay what they were, `approved` or not
-  assert.deepEqual(exceptionsAdded(after({ approved: "#740" }), after({ approved: "#740" })), []);
+test("a skipped layer's details are its code's own (#771)", () => {
+  const S = { type: "string" };
+  const skip = (more) => obj({ skipped: { type: "array", items: obj({ code: S, item: S, drawn: { type: "boolean" }, details: { type: "object" }, ...more }) } });
+  assert.deepEqual(run({ a: skip({}) }), []);
+  assert.match(run({ a: obj({ skipped: { type: "array", items: obj({ code: S, item: S, details: { type: "object" } }) } }) })[0], /^OUTPUT_OPEN_OBJECT: a: skipped\[\]\.details: /);
+});
+
+test("a stored key keeps its stored name, typed and marked (#771)", () => {
+  const marked = (name, schema) => ({ ...schema, allOf: [{ "x-stored": name }] });
+  const outputs = {
+    a: obj({ more: { type: "boolean" }, child: S0 }),
+    b: obj({ payload: obj({ more: marked("NodeMore", { type: "integer" }), child: marked("NodeSubagentChild", S0) }) }),
+  };
+  const f = run(outputs);
+  // `a`'s own `child` is still a finding; the stored ones are neither a second type nor `child`
+  assert.deepEqual(f, ["OUTPUT_SESSION_KEY: a: child: a session id's key is `session` (another session's `<role>Session`)"]);
+  // the value says its type
+  assert.match(run({ b: obj({ more: marked("NodeMore", {}) }) })[0], /^OUTPUT_UNTYPED: b: more: the stored key NodeMore says nothing of its type/);
+  // a name neither list holds
+  assert.match(run({ b: obj({ more: marked("NodeLess", { type: "integer" }) }) })[0], /^OUTPUT_STORED_REF: /);
+  // every one is marked somewhere in a run of every output
+  const all = Object.fromEntries([...STORED_KEYS.keys()].map((k) => [k, marked(k, S0)]));
+  const stale = run({ b: obj(all) }, { complete: true }).filter((x) => x.startsWith("OUTPUT_STORED_STALE") && /stored key/.test(x));
+  assert.deepEqual(stale, []);
+  assert.equal(run({ b: obj({}) }, { complete: true }).filter((x) => /is a stored key no output marks/.test(x)).length, STORED_KEYS.size);
 });
 
 test("the committed fin outputs keep the conventions", () => {

@@ -134,14 +134,14 @@ async function h264Export(sd, project, jobs, tmp) {
   const want = h264ExportEncoders(process.platform);
   need(want, `no H.264 export encoders are known for ${process.platform}`);
   const v = report.video;
-  assertEqual([v.codec, v.encoder, v.class, v.level, report.audio.codec, report.audio.encoder], ["h264", want.video, "os", 40, "aac", want.audio], "the H.264 report");
+  assertEqual([v.codec, v.encoderName, v.class, v.level, report.audio.codec, report.audio.encoderName], ["h264", want.video, "os", 40, "aac", want.audio], "the H.264 report");
   assertEqual([report.frames, report.verify.frames, report.dimensions, report.fellBack], [FRAMES, FRAMES, { width: 1080, height: 1920 }, []], "the H.264 export");
   const o = oracle(aside, file, join(tmp, "left-h264.f32"));
   assertEqual([o.frames.length, o.rangeFrames, o.size], [FRAMES, FRAMES, [1080, 1920]], "decoded H.264 frames");
   const bad = t5Failures(o.frames);
   need(bad.length === 0, `H.264 T5 fails on ${bad.length} frames: ${JSON.stringify(bad.slice(0, 5))}`);
   const worst = t5Worst(o.frames);
-  log(`H.264 through ${v.encoder} (hw ${v.hw}) + ${report.audio.encoder}: ${report.bytes} bytes, T5 worst PSNR ${worst.psnr[0].toFixed(2)} dB (frame ${worst.psnr[1]}), SSIM ${worst.ssim[0].toFixed(4)} (frame ${worst.ssim[1]})`);
+  log(`H.264 through ${v.encoderName} (hw ${v.hw}) + ${report.audio.encoderName}: ${report.bytes} bytes, T5 worst PSNR ${worst.psnr[0].toFixed(2)} dB (frame ${worst.psnr[1]}), SSIM ${worst.ssim[0].toFixed(4)} (frame ${worst.ssim[1]})`);
   return report;
 }
 
@@ -255,9 +255,9 @@ export async function run() {
     });
     const file = join(project, report.file.path);
     need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
-    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
+    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoderName, report.audio.encoderName], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
-    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
+    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mixDigest.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
     // The report's plan hashes (its samples, `digests.plan`) cover device-tagged ids, random per
     // run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame` gives with tags as `<tag>`
     // instead, the samples grouped as the report's hashes, `digests.plan` over every exported frame.
@@ -266,7 +266,7 @@ export async function run() {
     const pinned = {
       ...report,
       planSamples: planGolden(evalPlan, report.planSamples.map((s) => s.at), report.planSamples.map((s) => s.blake3)),
-      digests: { ...report.digests, plan: digest(Array.from({ length: FRAMES }, (_, k) => untag(evalPlan(frameTime(k, 30))))) },
+      digests: { ...report.digests, planDigest: digest(Array.from({ length: FRAMES }, (_, k) => untag(evalPlan(frameTime(k, 30))))) },
     };
     checkRenderGolden(pinned, machineClass(), { note: log });
 

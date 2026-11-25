@@ -48,6 +48,7 @@ import { MEDIA_FAMILY } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import type { EncoderQuality } from "./encoder-quality.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import { capsWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 const WAIT_MS = BUDGETS.serverWaitMs.capabilities;
@@ -148,9 +149,9 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly checking: (codec: string) => ReadonlyArray<string>;
 };
 
-/** The report as `media.capabilities` answers it: its audio rows as `audioCodecs` (#571). */
+/** The report as `media.capabilities` answers it: its audio rows as `audioCodecs` (#571), and #771's renames (`capsWire`). */
 export function capsAnswer<T extends { readonly audio: unknown }>(report: T): Omit<T, "audio"> & { audioCodecs: T["audio"] } {
-  const { audio, ...rest } = report;
+  const { audio, ...rest } = capsWire(report) as T;
   return { ...rest, audioCodecs: audio };
 }
 

@@ -2,21 +2,21 @@
 //! and `view` (`status` is [`super::view::StatusOutput`]). The parts a worker or the server
 //! makes are their values as sent (`fin-media`'s `LookResult`, `ListenResult` and
 //! `ExportReport`, the server's job view), named in each field's documentation, typed by
-//! their mirrors (`media_wire_out`, #740; `fin` does not depend on `fin-media`). The parts whose
-//! keys clash with another output's stay `Value` until the owner decides on renames (#740's
-//! follow-up; `scripts/output-conventions-allow.json`).
+//! their mirrors (`media_wire_out`, `media_result_out`; #740; `fin` does not depend on
+//! `fin-media`), with the keys #771 renamed as the answers name them.
 
 use fin_core::Rational;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::commands::media_result_out as M;
 
 /// `fin look`: the stills drawn, or (`--no-wait`) the job drawing them; `timeline` and `times`
 /// (`--at`) as resolved; `kind` says which (#571). A `job` is the job's id in every answer.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LookOutput {
-    Drawn(LookDrawn),
+    Drawn(Box<LookDrawn>),
     Queued(LookQueued),
 }
 
@@ -27,12 +27,12 @@ pub struct LookDrawn {
     pub timeline: String,
     pub times: Vec<Rational>,
     /// In `times` order: each frame's file, size, plan digest and source.
-    pub stills: Vec<Value>,
+    pub stills: Vec<M::LookFrame>,
     /// The layers left out, and why.
-    pub skipped: Vec<Value>,
+    pub skipped: Vec<M::LookSkipped>,
     /// The GPU adapter that drew them.
-    pub adapter: Value,
-    pub stats: Value,
+    pub adapter: M::GpuAdapter,
+    pub stats: M::LookStats,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -50,7 +50,7 @@ pub struct LookQueued {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ListenOutput {
     Lines(ListenLines),
-    Result(ListenResult),
+    Result(Box<ListenResult>),
     Queued(ListenQueued),
 }
 
@@ -73,10 +73,10 @@ pub struct ListenResult {
     pub rev: u64,
     pub from: Rational,
     pub to: Rational,
-    pub mix: Value,
-    pub tracks: Vec<Value>,
-    pub notes: Vec<Value>,
-    pub stats: Value,
+    pub mix: M::ListenStats,
+    pub tracks: Vec<M::ListenTrack>,
+    pub notes: Vec<M::ListenNote>,
+    pub stats: M::ListenJobStats,
 }
 
 /// `from` and `to` when given.
@@ -145,7 +145,7 @@ pub struct TemplatePack {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderChecked {
-    pub preflight: Value,
+    pub preflight: crate::commands::media_wire_out::PreflightReport,
     pub lines: Vec<String>,
     #[serde(default)]
     pub picked: Option<Picked>,
@@ -212,14 +212,14 @@ pub struct RenderReport {
     pub dimensions: crate::commands::item::out::Size,
     pub range: crate::commands::media_wire_out::ReportRange,
     /// The template used (the report's `template`; #571: `template` is a name elsewhere).
-    pub template_ref: crate::registry_output::Object,
+    pub template_ref: crate::commands::media_wire_out::TemplateRef,
     pub purpose: String,
-    pub video: crate::registry_output::Object,
-    pub audio: crate::registry_output::Object,
+    pub video: crate::commands::media_wire_out::ReportVideo,
+    pub audio: crate::commands::media_wire_out::ReportAudio,
     pub av_offset_samples: f64,
     pub fell_back: Vec<crate::commands::media_wire_out::FellBack>,
     pub verify: crate::commands::media_wire_out::ReportVerify,
-    pub digests: Value,
+    pub digests: crate::commands::media_wire_out::ReportDigests,
     /// `fin_core`'s errors as warnings: the one warning shape (#571).
     pub warnings: Vec<crate::registry_output::Warning>,
     pub render_version: u32,

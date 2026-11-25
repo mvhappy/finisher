@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { FinError } from "@finisher/contracts";
+import type { FinError, WireKeys } from "@finisher/contracts";
 // v1 until the worker answers v2 (6B-1 Task 8).
 import type { LookResult, MediaCapabilities } from "@finisher/core-types";
 import type { Engine } from "@finisher/fin-node";
@@ -99,8 +99,8 @@ const noGpu = (e: FinError): boolean => {
   return false;
 };
 
-/** `media.look`'s answer: the job's `LookResult`, its `frames` as `stills` (#571). */
-type LookAnswer = Omit<LookResult, "frames"> & { stills: LookResult["frames"] };
+/** `media.look`'s answer: the job's `LookResult`, its `frames` as `stills` (#571), each frame's `file` and `plan` as `path` and `planDigest` (#771). */
+type LookAnswer = Omit<LookResult, "frames"> & { stills: ReadonlyArray<WireKeys<LookResult["frames"][number], { readonly file: "path"; readonly plan: "planDigest" }>> };
 
 /** The look's answer, or `undefined` where there is no GPU. */
 async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<LookAnswer | undefined> {
@@ -119,11 +119,11 @@ describe("media.look", () => {
     expect(r.stills.map((f) => f.at)).toEqual(["0", "1/10", "7/10"]);
     const dest = join(s.p.dir, "workspace", "shared", "look");
     for (const f of r.stills) {
-      expect(dirname(f.file)).toBe(dest);
+      expect(dirname(f.path)).toBe(dest);
       expect([f.width, f.height]).toEqual([80, 45]);
-      expect(f.plan).toMatch(/^[0-9a-f]{64}$/);
+      expect(f.planDigest).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(readdirSync(dest).sort()).toEqual(r.stills.map((f) => basename(f.file)).sort());
+    expect(readdirSync(dest).sort()).toEqual(r.stills.map((f) => basename(f.path)).sort());
     expect(r.adapter.backend).not.toBe("");
     // The second clip's file is missing (a2): its frame is drawn and what it left out is reported.
     expect(r.skipped.map((k) => k.code)).toContain("ORIGINALS_MISSING");
@@ -186,7 +186,8 @@ describe("media.look", () => {
     expect(done.state).toBe("succeeded");
     // The same look again, waiting, is the same files (equal looks share their names).
     const again = (await rendered(s, { at: ["0", "1/10"], size: { width: 40, height: 24 } }))!;
-    expect(again.stills.map((f) => f.file)).toEqual((done.result as LookResult).frames.map((f) => f.file));
+    // the stored result keeps the worker's names (#771)
+    expect(again.stills.map((f) => f.path)).toEqual((done.result as LookResult).frames.map((f) => f.file));
   });
 
   test("the job carries the head it read, as ids", async () => {

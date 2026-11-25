@@ -1,8 +1,9 @@
 // Frames as image tool results for the built-in loop (arch D52; agent spec §4.4, media spec §3.3).
 //
 // - **Which results:** an `ok` result of the `fin` tool whose stdout parsed as JSON (not cut)
-//   and names frames: `stills` (`fin look`), `result.frames` (`fin job show` of a look job) or
-//   `jobs[].result.frames` (`fin wait`), each `{file, width, height, at?}`. No command list: the
+//   and names frames: `stills` (`fin look`, each `{path, width, height, at?}`; #771), `result.frames`
+//   (`fin job show` of a look job) or `jobs[].result.frames` (`fin wait`), the stored result's,
+//   each `{file, width, height, at?}`. No command list: the
 //   reader's confinement is the boundary.
 // - **Reading** (`FrameReader`; the local one reads the project folder): a file under the
 //   session's `workspace/<sessionId>/` or `workspace/shared/`, never another session's, opened
@@ -145,12 +146,17 @@ export function framesIn(answer: { readonly ok: boolean; readonly output: unknow
   if (out === null || typeof out !== "object" || out.stdoutTruncated === true) return undefined;
   const stdout = out.stdout as { stills?: unknown; result?: { frames?: unknown }; jobs?: unknown } | null;
   if (stdout === null || typeof stdout !== "object" || Array.isArray(stdout)) return undefined;
-  const lists: unknown[] = [stdout.stills, stdout.result?.frames, ...(Array.isArray(stdout.jobs) ? stdout.jobs.map((j) => (j as { result?: { frames?: unknown } } | null)?.result?.frames) : [])];
+  // `fin look`'s stills name the file `path` (#771); a stored look result's frames `file`.
+  const lists: Array<[unknown, "path" | "file"]> = [
+    [stdout.stills, "path"],
+    [stdout.result?.frames, "file"],
+    ...(Array.isArray(stdout.jobs) ? stdout.jobs.map((j): [unknown, "file"] => [(j as { result?: { frames?: unknown } } | null)?.result?.frames, "file"]) : []),
+  ];
   const named: Named[] = [];
-  for (const l of lists) {
+  for (const [l, key] of lists) {
     if (!Array.isArray(l)) continue;
     for (const f of l) {
-      const file = (f as { file?: unknown } | null)?.file;
+      const file = (f as Record<string, unknown> | null)?.[key];
       if (typeof file !== "string" || !file.toLowerCase().endsWith(".png")) continue;
       const { at, width, height } = f as { at?: unknown; width?: unknown; height?: unknown };
       const [w, h] = [dim(width), dim(height)];

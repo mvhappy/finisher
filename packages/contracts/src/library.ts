@@ -294,11 +294,22 @@ export const LibraryFilePayload = Schema.Struct({
   fileId: Schema.optional(Schema.Number),
 });
 /**
- * `stages`: the file's stage rows as the catalogue keeps them (`{stage, version, state, code,
- * jobId, attempts, updatedAt}`), untyped: a stage's `version` is a number where every other
- * `version` is a string (#740's exception, #771).
+ * A file's stage row as the catalogue keeps it (`stages`, #771): the stage, its version (the
+ * catalogue's `TEXT` column: a string, as every other `version`), its state, the failed job's
+ * error `code`, the job, the attempts so far and when the row last changed (ms).
  */
-export const LibraryFileSuccess = Schema.Struct({ file: LibraryFileSchema, stages: Schema.Array(Schema.Unknown) });
+export const LibraryStageRowSchema = Schema.Struct({
+  stage: Schema.String,
+  version: Schema.String,
+  state: Schema.String,
+  code: Schema.NullOr(Schema.String),
+  jobId: Schema.NullOr(Schema.String),
+  attempts: Schema.Number,
+  updatedAt: Schema.Number,
+});
+export type LibraryStageRow = typeof LibraryStageRowSchema.Type;
+/** `stages`: the file's stage rows (`LibraryStageRowSchema`). */
+export const LibraryFileSuccess = Schema.Struct({ file: LibraryFileSchema, stages: Schema.Array(LibraryStageRowSchema) });
 
 const RangeSchema = Schema.Struct({ min: Schema.optional(Schema.Number), max: Schema.optional(Schema.Number) });
 

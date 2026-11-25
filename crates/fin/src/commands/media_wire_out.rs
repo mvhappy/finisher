@@ -1,8 +1,8 @@
 //! The media workers' result parts `fin` relays (#740): mirrors of `fin-media`'s wire types,
 //! which `fin` cannot depend on, as the model contract
 //! (`packages/core-types/schema/fin-core.schema.json`) defines them: `media caps`' excluded and
-//! dropped rows and its worker, and `render`'s report parts. The parts whose keys clash with
-//! another output's stay `Value` (#740's follow-up). Like every declared output they describe
+//! dropped rows and its worker, and `render`'s report parts, as the answers name them (#771's
+//! renames, [`super::media_wire`]; each field says its stored name). Like every declared output they describe
 //! and check only (arch D54): no output is built from them. Each refuses unknown keys, so a
 //! worker that adds one fails the output check in the tests until its mirror here follows.
 
@@ -173,4 +173,125 @@ pub struct FellBack {
 pub struct PlanSample {
     pub at: Rational,
     pub blake3: String,
+}
+
+/// The three digests of an export (`ReportDigests`), BLAKE3 lowercase hex.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReportDigests {
+    /// Over the plan samples (stored `plan`; #771: `plan` is a review's plan elsewhere).
+    pub plan_digest: String,
+    /// Over the NV12 planes handed to the encoder.
+    pub render: String,
+    /// Over the post-limiter samples handed to the audio encoder (stored `mix`; #771: `mix` is
+    /// a listen's statistics elsewhere).
+    pub mix_digest: String,
+}
+
+/// The export preflight (`PreflightReport`): no refusals means the export may be submitted.
+/// Its warnings are `fin_core`'s errors in the one warning shape (the server stamps no `class`
+/// on a `warnings` entry, #323 Task 3b).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreflightReport {
+    pub refusals: Vec<fin_core::CoreError>,
+    pub warnings: Vec<crate::registry_output::Warning>,
+}
+
+/// A loudness measurement (`LoudnessMeasured`); silence's levels are absent.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoudnessMeasured {
+    #[serde(default)]
+    pub integrated: Option<f64>,
+    /// Loudness range, LU (stored `range`; #771: `range` is a span elsewhere).
+    pub loudness_range: f64,
+    #[serde(default)]
+    pub sample_peak: Option<f64>,
+    #[serde(default)]
+    pub true_peak: Option<f64>,
+}
+
+/// The template's loudness target (`LoudnessTarget`): LUFS and the true-peak ceiling.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoudnessTarget {
+    #[serde(default)]
+    pub integrated: Option<f64>,
+    #[serde(default)]
+    pub true_peak: Option<f64>,
+}
+
+/// The two-pass loudness (`ReportLoudness`): pass 1's measurement, the gain and limiter, pass
+/// 2's (stored `before`, `after` and `target`; #771: those are strings elsewhere).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReportLoudness {
+    pub measured_before: LoudnessMeasured,
+    pub measured_after: LoudnessMeasured,
+    pub gain_db: f64,
+    pub limited: bool,
+    /// The limiter's ceiling, dBTP; absent with no limiter.
+    #[serde(default)]
+    pub ceiling: Option<f64>,
+    /// The template's target; absent when measured only.
+    #[serde(default)]
+    pub loudness_target: Option<LoudnessTarget>,
+}
+
+/// The audio track and its encoder (`ReportAudio`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReportAudio {
+    /// `aac`, `opus`, …
+    pub codec: String,
+    /// The encoder's backend (stored `encoder`; #771: `encoder` is an object elsewhere).
+    pub encoder_name: String,
+    /// Hz (stored `rate`; #771: `rate` is a frame rate, a string, elsewhere).
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub bitrate: u32,
+    /// The encoder's priming samples, cut by the edit list.
+    pub priming: u32,
+    pub loudness: ReportLoudness,
+}
+
+/// The worst frame's measures (`QualityWorst`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QualityWorst {
+    pub psnr: f64,
+    pub ssim: f64,
+}
+
+/// The video track and its encoder (`ReportVideo`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReportVideo {
+    pub codec: VideoCodec,
+    /// `fin-media`'s `Profile` (`high`, `main10`, …; stored `profile`; #771: `profile` is a
+    /// number elsewhere).
+    pub codec_profile: String,
+    /// The encoder's backend (stored `encoder`; #771).
+    pub encoder_name: String,
+    pub class: VendorClass,
+    pub hw: bool,
+    /// The target bitrate, bit/s.
+    pub bitrate: u32,
+    /// H.264 only: `level_idc`.
+    #[serde(default)]
+    pub level: Option<u8>,
+    #[serde(default)]
+    pub qualified: Option<QualityWorst>,
+}
+
+/// The template a render used (`TemplateRef`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateRef {
+    pub name: String,
+    /// Its version (stored `version`; #771: as `media.templates` names it).
+    pub template_version: u32,
+    #[serde(default)]
+    pub pack: Option<crate::commands::look::out::TemplatePack>,
 }

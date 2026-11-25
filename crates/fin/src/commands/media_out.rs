@@ -4,13 +4,12 @@
 //! entry `ready` or `making`, `cached` whether it was in the cache before the call and `job` the
 //! job making it (`null` for a hit or when the server's own background job does, #571 item 19). A job's result is the worker's
 //! (`fin-media`'s `ProxyResult`, `PcmResult`, `WaveResult`, `ProbeDeepResult`), whose top
-//! level is spelled out here; `fin` does not depend on `fin-media`, so a part of one that takes
-//! unknown keys there stays `Value`, named in its field's documentation.
+//! level is spelled out here; `fin` does not depend on `fin-media`, so its parts are mirrors
+//! (`media_wire_out`, `media_result_out`).
 
 use fin_core::events::payloads::JobEncoder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::commands::media_pcm::RecipeArg;
 use crate::commands::media_proxy::{CodecArg, TierArg};
@@ -20,15 +19,14 @@ use crate::commands::media_proxy::{CodecArg, TierArg};
 /// check's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,
 /// `AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its
 /// `GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a
-/// sandbox profile's state elsewhere). The excluded and dropped rows and `workerInfo` are typed
-/// by their mirrors (`media_wire_out`, #740); the codec and encoder rows and `gpu` stay `Value`:
-/// their keys clash with other outputs' (`profile`, `guidance`, `device`; #740's follow-up).
+/// sandbox profile's state elsewhere). Every part is typed by its mirror (`media_wire_out`,
+/// `media_result_out`; #740), with the keys #771 renamed as the answer names them.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapsOutput {
-    pub codecs: Vec<Value>,
-    pub audio_codecs: Vec<Value>,
-    pub encoders: Vec<Value>,
+    pub codecs: Vec<crate::commands::media_result_out::CodecCaps>,
+    pub audio_codecs: Vec<crate::commands::media_result_out::AudioCodecCaps>,
+    pub encoders: Vec<crate::commands::media_result_out::EncoderCaps>,
     /// Hardware encoders that failed their test clip (absent when none did).
     #[serde(default)]
     pub excluded: Option<Vec<crate::commands::media_wire_out::ExcludedEncoder>>,
@@ -41,7 +39,7 @@ pub struct CapsOutput {
     /// `null`: no adapter can be opened, so nothing renders.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]
-    pub gpu: Option<Value>,
+    pub gpu: Option<crate::commands::media_result_out::GpuAdapter>,
     pub worker_info: crate::commands::media_wire_out::WorkerInfo,
     /// `--requalify`: the job checking the hardware encoders' export quality again.
     #[serde(default)]
@@ -68,10 +66,9 @@ pub struct ProbeOutput {
     pub class: Option<String>,
     #[serde(default)]
     pub hw: Option<bool>,
-    /// The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes
-    /// unknown keys).
+    /// The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`).
     #[serde(default)]
-    pub hdr: Option<crate::registry_output::Object>,
+    pub hdr: Option<crate::commands::media_result_out::HdrInfo>,
     /// `container`, `sei` or `containerAndSei`.
     #[serde(default)]
     pub hdr_source: Option<String>,

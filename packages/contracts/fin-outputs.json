@@ -7464,6 +7464,28 @@
           ],
           "type": "object"
         },
+        "ContentLight": {
+          "description": "CTA-861.3 content light level, cd/m².",
+          "properties": {
+            "maxCll": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxFall": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxCll",
+            "maxFall"
+          ],
+          "type": "object"
+        },
         "DisplaySize": {
           "description": "A picture's display size in px (`VideoInfo.display`).",
           "properties": {
@@ -7481,6 +7503,47 @@
           "required": [
             "width",
             "height"
+          ],
+          "type": "object"
+        },
+        "DolbyVision": {
+          "description": "A Dolby Vision configuration record.",
+          "properties": {
+            "baseLayer": {
+              "type": "boolean"
+            },
+            "compatibility": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "enhancementLayer": {
+              "type": "boolean"
+            },
+            "level": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "profile": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rpu": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "profile",
+            "level",
+            "rpu",
+            "enhancementLayer",
+            "baseLayer",
+            "compatibility"
           ],
           "type": "object"
         },
@@ -7509,6 +7572,45 @@
           ],
           "type": "object"
         },
+        "HdrInfo": {
+          "description": "A source's HDR metadata (`HdrInfo`).",
+          "properties": {
+            "contentLight": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContentLight"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "dolbyVision": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DolbyVision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "mastering": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MasteringDisplay"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
         "JobEncoder": {
           "description": "`job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.",
           "properties": {
@@ -7526,6 +7628,56 @@
             "codec",
             "backend",
             "hw"
+          ],
+          "type": "object"
+        },
+        "MasteringDisplay": {
+          "description": "SMPTE ST 2086 mastering display colour volume, in the box's own units.",
+          "properties": {
+            "displayPrimaries": {
+              "description": "`[x, y]` for green, blue, red (stored `primaries`; #771: `primaries` is a colour's name\nelsewhere).",
+              "items": {
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxLuminance": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minLuminance": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "whitePoint": {
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "displayPrimaries",
+            "whitePoint",
+            "maxLuminance",
+            "minLuminance"
           ],
           "type": "object"
         },
@@ -7679,13 +7831,16 @@
               "default": null
             },
             "hdr": {
-              "additionalProperties": true,
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HdrInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "default": null,
-              "description": "The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes\nunknown keys).",
-              "type": [
-                "object",
-                "null"
-              ]
+              "description": "The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`)."
             },
             "hdrSource": {
               "default": null,
@@ -41502,6 +41657,347 @@
     },
     "listen": {
       "$defs": {
+        "JobEncoder": {
+          "description": "`job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.",
+          "properties": {
+            "backend": {
+              "$ref": "#/$defs/Name"
+            },
+            "codec": {
+              "$ref": "#/$defs/Name"
+            },
+            "hw": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "codec",
+            "backend",
+            "hw"
+          ],
+          "type": "object"
+        },
+        "ListenClipped": {
+          "description": "Samples above full scale (`ListenClipped`).",
+          "properties": {
+            "firstPosition": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The first frame holding one, on the timeline (stored `firstAt`; #771: a key ending in\n`At` is a wall-clock time)."
+            },
+            "samples": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "samples"
+          ],
+          "type": "object"
+        },
+        "ListenJobStats": {
+          "description": "Where the sources were read from (`ListenJobStats`).",
+          "properties": {
+            "media": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProbeMedia"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "sourcesDecoded": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourcesFromCache": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourcesFromCache",
+            "sourcesDecoded"
+          ],
+          "type": "object"
+        },
+        "ListenMoment": {
+          "description": "One of the loudest moments: the 3 s window from `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "shortTerm": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "at",
+            "shortTerm"
+          ],
+          "type": "object"
+        },
+        "ListenNote": {
+          "description": "Something the listen could not hear as planned (`ListenNote`), by its `code`.",
+          "oneOf": [
+            {
+              "description": "An asset with neither a `pcm48` entry nor a readable original: its items are silent.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "code": {
+                  "const": "missingSource",
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "asset",
+                "reason"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An item played at a speed WSOLA cannot do well (stored `speed`; #771: `speed` is a\nnumber elsewhere).",
+              "properties": {
+                "code": {
+                  "const": "STRETCH_EXTREME",
+                  "type": "string"
+                },
+                "item": {
+                  "type": "string"
+                },
+                "itemSpeed": {
+                  "$ref": "#/$defs/Rational"
+                }
+              },
+              "required": [
+                "code",
+                "item",
+                "itemSpeed"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An effect of a kind this engine does not know.",
+              "properties": {
+                "code": {
+                  "const": "skippedEffect",
+                  "type": "string"
+                },
+                "effect": {
+                  "type": "string"
+                },
+                "item": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "item",
+                "effect",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Samples that were not finite, silenced.",
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "code": {
+                  "const": "nonFinite",
+                  "type": "string"
+                },
+                "samples": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "asset",
+                "samples"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ListenSpan": {
+          "description": "A span of the timeline, `[from, to)`.",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "ListenStats": {
+          "description": "One mix's statistics (`ListenStats`).",
+          "properties": {
+            "clipped": {
+              "$ref": "#/$defs/ListenClipped"
+            },
+            "integrated": {
+              "default": null,
+              "description": "Integrated loudness, LUFS; absent below the gate.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "loudest": {
+              "items": {
+                "$ref": "#/$defs/ListenMoment"
+              },
+              "type": "array"
+            },
+            "loudnessRange": {
+              "description": "Loudness range, LU (stored `range`; #771: `range` is a span elsewhere).",
+              "format": "double",
+              "type": "number"
+            },
+            "samplePeak": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "silences": {
+              "items": {
+                "$ref": "#/$defs/ListenSpan"
+              },
+              "type": "array"
+            },
+            "truePeak": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "loudnessRange",
+            "clipped",
+            "silences",
+            "loudest"
+          ],
+          "type": "object"
+        },
+        "ListenTrack": {
+          "description": "One track's statistics (`ListenTrack`).",
+          "properties": {
+            "stats": {
+              "$ref": "#/$defs/ListenStats"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "stats"
+          ],
+          "type": "object"
+        },
+        "Name": {
+          "description": "A name from code or a static table (fin-core events::names); \"other\" for a value not in the table.",
+          "pattern": "^[a-z][A-Za-z0-9_./-]{0,63}$",
+          "type": "string",
+          "x-fin-class": "meta"
+        },
+        "ProbeMedia": {
+          "description": "The probe job's worker diagnostics: `fin_core`'s `JobMedia` (the `job.done` `media`\nobject) as the answer names it, its `resolution` bucket as `resolutionClass`.",
+          "properties": {
+            "backend": {
+              "type": "string"
+            },
+            "cacheHit": {
+              "type": "boolean"
+            },
+            "codec": {
+              "type": "string"
+            },
+            "copyPath": {
+              "description": "`copy` or `zeroCopy`.",
+              "type": "string"
+            },
+            "encoder": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/JobEncoder"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "frames": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hw": {
+              "type": "boolean"
+            },
+            "resolutionClass": {
+              "description": "The largest frame's class (`sd`, `hd720`, `hd1080`, `qhd`, `uhd4k`, `uhd8k`).",
+              "type": "string"
+            },
+            "rtFactorMilli": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "codec",
+            "backend",
+            "hw",
+            "resolutionClass",
+            "frames",
+            "rtFactorMilli",
+            "cacheHit",
+            "copyPath"
+          ],
+          "type": "object"
+        },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
@@ -41589,9 +42085,13 @@
               "const": "result",
               "type": "string"
             },
-            "mix": true,
+            "mix": {
+              "$ref": "#/$defs/ListenStats"
+            },
             "notes": {
-              "items": true,
+              "items": {
+                "$ref": "#/$defs/ListenNote"
+              },
               "type": "array"
             },
             "rev": {
@@ -41600,7 +42100,9 @@
               "minimum": 0,
               "type": "integer"
             },
-            "stats": true,
+            "stats": {
+              "$ref": "#/$defs/ListenJobStats"
+            },
             "timeline": {
               "type": "string"
             },
@@ -41608,7 +42110,9 @@
               "$ref": "#/$defs/Rational"
             },
             "tracks": {
-              "items": true,
+              "items": {
+                "$ref": "#/$defs/ListenTrack"
+              },
               "type": "array"
             }
           },
@@ -45987,6 +46491,341 @@
     },
     "look": {
       "$defs": {
+        "GpuAdapter": {
+          "description": "The GPU adapter frames were composited on (`GpuAdapter`; numeric ids only).",
+          "properties": {
+            "adaptersSeen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "backend": {
+              "type": "string"
+            },
+            "deviceId": {
+              "description": "The PCI device id (stored `device`; #771: `device` is a paired device's view elsewhere).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deviceType": {
+              "type": "string"
+            },
+            "driverId": {
+              "default": null,
+              "description": "16 hex digits of a digest of the driver's name and version text; none from before it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "driverMajor": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "pick": {
+              "description": "How it was chosen (`onlyOne`, `preferredType`, `tieBreak`, `software`, …).",
+              "type": "string"
+            },
+            "pinSource": {
+              "description": "Where a pin came from.",
+              "type": "string"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "software": {
+              "type": "boolean"
+            },
+            "vendor": {
+              "description": "The PCI vendor id.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "adaptersSeen",
+            "backend",
+            "deviceId",
+            "deviceType",
+            "name",
+            "pick",
+            "pinSource",
+            "pinned",
+            "software",
+            "vendor"
+          ],
+          "type": "object"
+        },
+        "JobEncoder": {
+          "description": "`job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.",
+          "properties": {
+            "backend": {
+              "$ref": "#/$defs/Name"
+            },
+            "codec": {
+              "$ref": "#/$defs/Name"
+            },
+            "hw": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "codec",
+            "backend",
+            "hw"
+          ],
+          "type": "object"
+        },
+        "LookFrame": {
+          "description": "One frame of a `media.look` (`LookFrame`).",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "notices": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/LookNotice"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "The frame's file (stored `file`; #771: `file` is a file's object elsewhere).",
+              "type": "string"
+            },
+            "planDigest": {
+              "description": "The plan's BLAKE3, lowercase hex (stored `plan`; #771: `plan` is a review's plan elsewhere).",
+              "type": "string"
+            },
+            "proxyFallbacks": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/LookProxyFallback"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "`proxy` or `original`.",
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "at",
+            "path",
+            "width",
+            "height",
+            "planDigest",
+            "source"
+          ],
+          "type": "object"
+        },
+        "LookNotice": {
+          "description": "A proxy that stood in for a gone original (`LookNotice`).",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "`originalOffline`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        },
+        "LookProxyFallback": {
+          "description": "An asset whose listed proxy could not be read (`LookProxyFallback`).",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "`missing`, `changed`, `invalid` or `decode`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "LookSkipped": {
+          "description": "A layer, effect or mask a frame left out (`LookSkipped`): `details` are its code's own facts,\nan object (an open key beside `code`, `item` and `drawn`, `OPEN_OBJECT_KEYS`).",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "drawn": {
+              "default": null,
+              "description": "The layer itself is in the frame (absent: it is not).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "The item's kind (`clip`, `caption`, …).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "item",
+            "kind",
+            "code",
+            "details"
+          ],
+          "type": "object"
+        },
+        "LookStats": {
+          "description": "What a warm worker reused (`LookStats`).",
+          "properties": {
+            "deviceReused": {
+              "type": "boolean"
+            },
+            "media": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProbeMedia"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The job's diagnostics, when on at the worker."
+            },
+            "sourcesOpened": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourcesReused": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "workerJobs": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "deviceReused",
+            "sourcesOpened",
+            "sourcesReused",
+            "workerJobs"
+          ],
+          "type": "object"
+        },
+        "Name": {
+          "description": "A name from code or a static table (fin-core events::names); \"other\" for a value not in the table.",
+          "pattern": "^[a-z][A-Za-z0-9_./-]{0,63}$",
+          "type": "string",
+          "x-fin-class": "meta"
+        },
+        "ProbeMedia": {
+          "description": "The probe job's worker diagnostics: `fin_core`'s `JobMedia` (the `job.done` `media`\nobject) as the answer names it, its `resolution` bucket as `resolutionClass`.",
+          "properties": {
+            "backend": {
+              "type": "string"
+            },
+            "cacheHit": {
+              "type": "boolean"
+            },
+            "codec": {
+              "type": "string"
+            },
+            "copyPath": {
+              "description": "`copy` or `zeroCopy`.",
+              "type": "string"
+            },
+            "encoder": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/JobEncoder"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "frames": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hw": {
+              "type": "boolean"
+            },
+            "resolutionClass": {
+              "description": "The largest frame's class (`sd`, `hd720`, `hd1080`, `qhd`, `uhd4k`, `uhd8k`).",
+              "type": "string"
+            },
+            "rtFactorMilli": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "codec",
+            "backend",
+            "hw",
+            "resolutionClass",
+            "frames",
+            "rtFactorMilli",
+            "cacheHit",
+            "copyPath"
+          ],
+          "type": "object"
+        },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
@@ -46000,6 +46839,7 @@
           "description": "`media.look`'s result (`fin-media`'s `LookResult`, its `frames` as `stills`).",
           "properties": {
             "adapter": {
+              "$ref": "#/$defs/GpuAdapter",
               "description": "The GPU adapter that drew them."
             },
             "deprecated": {
@@ -46026,13 +46866,19 @@
             },
             "skipped": {
               "description": "The layers left out, and why.",
-              "items": true,
+              "items": {
+                "$ref": "#/$defs/LookSkipped"
+              },
               "type": "array"
             },
-            "stats": true,
+            "stats": {
+              "$ref": "#/$defs/LookStats"
+            },
             "stills": {
               "description": "In `times` order: each frame's file, size, plan digest and source.",
-              "items": true,
+              "items": {
+                "$ref": "#/$defs/LookFrame"
+              },
               "type": "array"
             },
             "timeline": {
@@ -47609,6 +48455,161 @@
     },
     "media.caps": {
       "$defs": {
+        "AdapterId": {
+          "description": "A GPU by numeric ids only (`AdapterId`).",
+          "properties": {
+            "deviceId": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "driverMajor": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "vendorId": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "vendorId",
+            "deviceId"
+          ],
+          "type": "object"
+        },
+        "AudioCodecCaps": {
+          "description": "One audio codec on this machine (`AudioCodecCaps`).",
+          "properties": {
+            "backends": {
+              "items": {
+                "$ref": "#/$defs/CapBackend"
+              },
+              "type": "array"
+            },
+            "codec": {
+              "type": "string"
+            },
+            "codecProfile": {
+              "default": null,
+              "description": "`heAac` (stored `profile`; #771); absent: the codec as a whole.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "decode": {
+              "type": "string"
+            },
+            "encode": {
+              "type": "string"
+            },
+            "guidance": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Guidance"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "codec",
+            "decode",
+            "encode",
+            "backends"
+          ],
+          "type": "object"
+        },
+        "CapBackend": {
+          "description": "A backend that serves a codec row (`CapBackend`).",
+          "properties": {
+            "class": {
+              "$ref": "#/$defs/VendorClass"
+            },
+            "direction": {
+              "description": "`decode` or `encode`.",
+              "type": "string"
+            },
+            "hw": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "class",
+            "direction",
+            "hw"
+          ],
+          "type": "object"
+        },
+        "CodecCaps": {
+          "description": "One video codec on this machine (`CodecCaps`).",
+          "properties": {
+            "backends": {
+              "items": {
+                "$ref": "#/$defs/CapBackend"
+              },
+              "type": "array"
+            },
+            "bitDepth": {
+              "default": null,
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "codec": {
+              "$ref": "#/$defs/VideoCodec"
+            },
+            "codecProfile": {
+              "default": null,
+              "description": "The profile the row is about (stored `profile`; #771: `profile` is a number elsewhere).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "decode": {
+              "description": "`hw`, `sw` or `none`.",
+              "type": "string"
+            },
+            "encode": {
+              "type": "string"
+            },
+            "guidance": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Guidance"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "codec",
+            "decode",
+            "encode",
+            "backends"
+          ],
+          "type": "object"
+        },
         "DroppedDecoder": {
           "description": "A platform decoder the probe dropped from every row of a codec: its one-frame fixture did\nnot decode (`failed`: it did not open, erred or gave no frame) or passed the decode deadline\n(`hung`). Names only (owner decision 7).",
           "properties": {
@@ -47631,6 +48632,74 @@
             "class",
             "codec",
             "reason"
+          ],
+          "type": "object"
+        },
+        "EncoderCaps": {
+          "description": "An encoder that encoded the probe's test clip (`EncoderCaps`).",
+          "properties": {
+            "adapter": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AdapterId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "backend": {
+              "type": "string"
+            },
+            "class": {
+              "$ref": "#/$defs/VendorClass"
+            },
+            "codec": {
+              "$ref": "#/$defs/VideoCodec"
+            },
+            "exportQuality": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ExportQuality"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "hw": {
+              "type": "boolean"
+            },
+            "intraFps": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "intraOnly": {
+              "type": "boolean"
+            },
+            "sessionLimit": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "backend",
+            "class",
+            "codec",
+            "hw",
+            "intraOnly"
           ],
           "type": "object"
         },
@@ -47671,6 +48740,78 @@
             "hung"
           ],
           "type": "string"
+        },
+        "ExportQuality": {
+          "description": "A hardware encoder's export quality on this machine (`ExportQuality`, the server's).",
+          "properties": {
+            "at": {
+              "description": "When the check ran (RFC 3339).",
+              "type": "string"
+            },
+            "pass": {
+              "type": "boolean"
+            },
+            "psnr": {
+              "format": "double",
+              "type": "number"
+            },
+            "qualityGuidance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Guidance"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A failure's guidance (stored `guidance`; #771: `guidance` is a list elsewhere)."
+            },
+            "ssim": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "pass",
+            "psnr",
+            "ssim",
+            "at"
+          ],
+          "type": "object"
+        },
+        "Guidance": {
+          "description": "One line of guidance for a gap (`Guidance`).",
+          "properties": {
+            "batch": {
+              "default": null,
+              "description": "The batch closing a `laterBatch` gap.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code": {
+              "description": "`hevcExtensions`, `av1Extension`, `gpuDriver`, `codecPlugin`, `laterBatch`, …",
+              "type": "string"
+            },
+            "direction": {
+              "default": null,
+              "description": "`decode` or `encode` (absent: both).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fix": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "fix"
+          ],
+          "type": "object"
         },
         "VendorClass": {
           "description": "Who provides a backend (spec §6.1).",
@@ -47747,14 +48888,18 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin media caps`: the capability report (`fin-media`'s `MediaCapabilities`, with each\nhardware encoder's `exportQuality` added by the server), `requalifying` (`--requalify`: the\ncheck's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,\n`AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its\n`GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a\nsandbox profile's state elsewhere). The excluded and dropped rows and `workerInfo` are typed\nby their mirrors (`media_wire_out`, #740); the codec and encoder rows and `gpu` stay `Value`:\ntheir keys clash with other outputs' (`profile`, `guidance`, `device`; #740's follow-up).",
+      "description": "`fin media caps`: the capability report (`fin-media`'s `MediaCapabilities`, with each\nhardware encoder's `exportQuality` added by the server), `requalifying` (`--requalify`: the\ncheck's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,\n`AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its\n`GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a\nsandbox profile's state elsewhere). Every part is typed by its mirror (`media_wire_out`,\n`media_result_out`; #740), with the keys #771 renamed as the answer names them.",
       "properties": {
         "audioCodecs": {
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/AudioCodecCaps"
+          },
           "type": "array"
         },
         "codecs": {
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/CodecCaps"
+          },
           "type": "array"
         },
         "deprecated": {
@@ -47787,7 +48932,9 @@
           ]
         },
         "encoders": {
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/EncoderCaps"
+          },
           "type": "array"
         },
         "excluded": {
@@ -47802,7 +48949,82 @@
           ]
         },
         "gpu": {
-          "description": "`null`: no adapter can be opened, so nothing renders."
+          "description": "`null`: no adapter can be opened, so nothing renders.",
+          "properties": {
+            "adaptersSeen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "backend": {
+              "type": "string"
+            },
+            "deviceId": {
+              "description": "The PCI device id (stored `device`; #771: `device` is a paired device's view elsewhere).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deviceType": {
+              "type": "string"
+            },
+            "driverId": {
+              "default": null,
+              "description": "16 hex digits of a digest of the driver's name and version text; none from before it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "driverMajor": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "pick": {
+              "description": "How it was chosen (`onlyOne`, `preferredType`, `tieBreak`, `software`, …).",
+              "type": "string"
+            },
+            "pinSource": {
+              "description": "Where a pin came from.",
+              "type": "string"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "software": {
+              "type": "boolean"
+            },
+            "vendor": {
+              "description": "The PCI vendor id.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "adaptersSeen",
+            "backend",
+            "deviceId",
+            "deviceType",
+            "name",
+            "pick",
+            "pinSource",
+            "pinned",
+            "software",
+            "vendor"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "guidance": {
           "items": {
@@ -48000,6 +49222,69 @@
     },
     "media.probe": {
       "$defs": {
+        "ContentLight": {
+          "description": "CTA-861.3 content light level, cd/m².",
+          "properties": {
+            "maxCll": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxFall": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxCll",
+            "maxFall"
+          ],
+          "type": "object"
+        },
+        "DolbyVision": {
+          "description": "A Dolby Vision configuration record.",
+          "properties": {
+            "baseLayer": {
+              "type": "boolean"
+            },
+            "compatibility": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "enhancementLayer": {
+              "type": "boolean"
+            },
+            "level": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "profile": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rpu": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "profile",
+            "level",
+            "rpu",
+            "enhancementLayer",
+            "baseLayer",
+            "compatibility"
+          ],
+          "type": "object"
+        },
         "FirstFrame": {
           "description": "The first decoded picture (`fin-media`'s `FirstFrame`).",
           "properties": {
@@ -48025,6 +49310,45 @@
           ],
           "type": "object"
         },
+        "HdrInfo": {
+          "description": "A source's HDR metadata (`HdrInfo`).",
+          "properties": {
+            "contentLight": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ContentLight"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "dolbyVision": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DolbyVision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "mastering": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MasteringDisplay"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
         "JobEncoder": {
           "description": "`job.done.media.encoder`: the encoder's codec, backend and whether it ran on hardware.",
           "properties": {
@@ -48042,6 +49366,56 @@
             "codec",
             "backend",
             "hw"
+          ],
+          "type": "object"
+        },
+        "MasteringDisplay": {
+          "description": "SMPTE ST 2086 mastering display colour volume, in the box's own units.",
+          "properties": {
+            "displayPrimaries": {
+              "description": "`[x, y]` for green, blue, red (stored `primaries`; #771: `primaries` is a colour's name\nelsewhere).",
+              "items": {
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxLuminance": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minLuminance": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "whitePoint": {
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "displayPrimaries",
+            "whitePoint",
+            "maxLuminance",
+            "minLuminance"
           ],
           "type": "object"
         },
@@ -48214,13 +49588,16 @@
           "default": null
         },
         "hdr": {
-          "additionalProperties": true,
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HdrInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes\nunknown keys).",
-          "type": [
-            "object",
-            "null"
-          ]
+          "description": "The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`)."
         },
         "hdrSource": {
           "default": null,
@@ -56800,6 +58177,66 @@
           ],
           "type": "object"
         },
+        "LoudnessMeasured": {
+          "description": "A loudness measurement (`LoudnessMeasured`); silence's levels are absent.",
+          "properties": {
+            "integrated": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "loudnessRange": {
+              "description": "Loudness range, LU (stored `range`; #771: `range` is a span elsewhere).",
+              "format": "double",
+              "type": "number"
+            },
+            "samplePeak": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "truePeak": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "loudnessRange"
+          ],
+          "type": "object"
+        },
+        "LoudnessTarget": {
+          "description": "The template's loudness target (`LoudnessTarget`): LUFS and the true-peak ceiling.",
+          "properties": {
+            "integrated": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "truePeak": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "Picked": {
           "description": "The template a render picked, and why.",
           "properties": {
@@ -56853,10 +58290,168 @@
           ],
           "type": "object"
         },
+        "PreflightReport": {
+          "description": "The export preflight (`PreflightReport`): no refusals means the export may be submitted.\nIts warnings are `fin_core`'s errors in the one warning shape (the server stamps no `class`\non a `warnings` entry, #323 Task 3b).",
+          "properties": {
+            "refusals": {
+              "items": {
+                "$ref": "#/$defs/CoreError"
+              },
+              "type": "array"
+            },
+            "warnings": {
+              "items": {
+                "$ref": "#/$defs/Warning"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "refusals",
+            "warnings"
+          ],
+          "type": "object"
+        },
+        "QualityWorst": {
+          "description": "The worst frame's measures (`QualityWorst`).",
+          "properties": {
+            "psnr": {
+              "format": "double",
+              "type": "number"
+            },
+            "ssim": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "psnr",
+            "ssim"
+          ],
+          "type": "object"
+        },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
+        },
+        "ReportAudio": {
+          "description": "The audio track and its encoder (`ReportAudio`).",
+          "properties": {
+            "bitrate": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "channels": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "codec": {
+              "description": "`aac`, `opus`, …",
+              "type": "string"
+            },
+            "encoderName": {
+              "description": "The encoder's backend (stored `encoder`; #771: `encoder` is an object elsewhere).",
+              "type": "string"
+            },
+            "loudness": {
+              "$ref": "#/$defs/ReportLoudness"
+            },
+            "priming": {
+              "description": "The encoder's priming samples, cut by the edit list.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sampleRate": {
+              "description": "Hz (stored `rate`; #771: `rate` is a frame rate, a string, elsewhere).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "codec",
+            "encoderName",
+            "sampleRate",
+            "channels",
+            "bitrate",
+            "priming",
+            "loudness"
+          ],
+          "type": "object"
+        },
+        "ReportDigests": {
+          "description": "The three digests of an export (`ReportDigests`), BLAKE3 lowercase hex.",
+          "properties": {
+            "mixDigest": {
+              "description": "Over the post-limiter samples handed to the audio encoder (stored `mix`; #771: `mix` is\na listen's statistics elsewhere).",
+              "type": "string"
+            },
+            "planDigest": {
+              "description": "Over the plan samples (stored `plan`; #771: `plan` is a review's plan elsewhere).",
+              "type": "string"
+            },
+            "render": {
+              "description": "Over the NV12 planes handed to the encoder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "planDigest",
+            "render",
+            "mixDigest"
+          ],
+          "type": "object"
+        },
+        "ReportLoudness": {
+          "description": "The two-pass loudness (`ReportLoudness`): pass 1's measurement, the gain and limiter, pass\n2's (stored `before`, `after` and `target`; #771: those are strings elsewhere).",
+          "properties": {
+            "ceiling": {
+              "default": null,
+              "description": "The limiter's ceiling, dBTP; absent with no limiter.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "gainDb": {
+              "format": "double",
+              "type": "number"
+            },
+            "limited": {
+              "type": "boolean"
+            },
+            "loudnessTarget": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LoudnessTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The template's target; absent when measured only."
+            },
+            "measuredAfter": {
+              "$ref": "#/$defs/LoudnessMeasured"
+            },
+            "measuredBefore": {
+              "$ref": "#/$defs/LoudnessMeasured"
+            }
+          },
+          "required": [
+            "measuredBefore",
+            "measuredAfter",
+            "gainDb",
+            "limited"
+          ],
+          "type": "object"
         },
         "ReportRange": {
           "description": "The range rendered, `[from, to)`.",
@@ -56910,6 +58505,65 @@
             "frames",
             "last",
             "samples"
+          ],
+          "type": "object"
+        },
+        "ReportVideo": {
+          "description": "The video track and its encoder (`ReportVideo`).",
+          "properties": {
+            "bitrate": {
+              "description": "The target bitrate, bit/s.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "class": {
+              "$ref": "#/$defs/VendorClass"
+            },
+            "codec": {
+              "$ref": "#/$defs/VideoCodec"
+            },
+            "codecProfile": {
+              "description": "`fin-media`'s `Profile` (`high`, `main10`, …; stored `profile`; #771: `profile` is a\nnumber elsewhere).",
+              "type": "string"
+            },
+            "encoderName": {
+              "description": "The encoder's backend (stored `encoder`; #771).",
+              "type": "string"
+            },
+            "hw": {
+              "type": "boolean"
+            },
+            "level": {
+              "default": null,
+              "description": "H.264 only: `level_idc`.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "qualified": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/QualityWorst"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "codec",
+            "codecProfile",
+            "encoderName",
+            "class",
+            "hw",
+            "bitrate"
           ],
           "type": "object"
         },
@@ -57011,6 +58665,58 @@
             "version"
           ],
           "type": "object"
+        },
+        "TemplateRef": {
+          "description": "The template a render used (`TemplateRef`).",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "pack": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TemplatePack"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "templateVersion": {
+              "description": "Its version (stored `version`; #771: as `media.templates` names it).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "templateVersion"
+          ],
+          "type": "object"
+        },
+        "VendorClass": {
+          "description": "Who provides a backend (spec §6.1).",
+          "enum": [
+            "os",
+            "gpu",
+            "software",
+            "plugin"
+          ],
+          "type": "string"
+        },
+        "VideoCodec": {
+          "enum": [
+            "av1",
+            "h264",
+            "hevc",
+            "vp9",
+            "vp8",
+            "proRes",
+            "other"
+          ],
+          "type": "string"
         },
         "Warning": {
           "description": "A warning (the output conventions, #571): the error document's shape, always in a list\nnamed `warnings`. `details` is the code's own (any JSON).",
@@ -57131,7 +58837,9 @@
               ],
               "default": null
             },
-            "preflight": true
+            "preflight": {
+              "$ref": "#/$defs/PreflightReport"
+            }
           },
           "required": [
             "kind",
@@ -57297,8 +59005,7 @@
           "description": "The export report (`fin-media`'s `ExportReport`, spec §9.3), as the worker made it.",
           "properties": {
             "audio": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/$defs/ReportAudio"
             },
             "audioVersion": {
               "format": "uint32",
@@ -57338,7 +59045,9 @@
               ],
               "type": "object"
             },
-            "digests": true,
+            "digests": {
+              "$ref": "#/$defs/ReportDigests"
+            },
             "dimensions": {
               "$ref": "#/$defs/Size",
               "description": "The encoded frame (the report's `size`; #571: `size` counts bytes elsewhere)."
@@ -57390,9 +59099,8 @@
               "type": "integer"
             },
             "templateRef": {
-              "additionalProperties": true,
-              "description": "The template used (the report's `template`; #571: `template` is a name elsewhere).",
-              "type": "object"
+              "$ref": "#/$defs/TemplateRef",
+              "description": "The template used (the report's `template`; #571: `template` is a name elsewhere)."
             },
             "textEngine": {
               "default": null,
@@ -57405,8 +59113,7 @@
               "$ref": "#/$defs/ReportVerify"
             },
             "video": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/$defs/ReportVideo"
             },
             "warnings": {
               "description": "`fin_core`'s errors as warnings: the one warning shape (#571).",
