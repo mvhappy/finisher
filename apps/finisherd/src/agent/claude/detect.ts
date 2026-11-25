@@ -493,7 +493,7 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       Effect.flatMap((info) =>
         info.problem !== undefined
           ? Effect.succeed(info)
-          : Effect.promise(() => homeOverlapProblem("claudeCode", deps.sandbox.serverData, platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.()).catch(() => undefined)).pipe(
+          : Effect.promise(() => homeOverlapProblem("claudeCode", deps.sandbox.serverData, platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.(), undefined, (folders) => deps.sandbox.log?.(`claudeCode providers line: the CLI-home overlap check left out ${folders.length} folder(s) on a mount that does not answer: ${folders.join(", ")}`)).catch(() => undefined)).pipe(
               Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
             ),
       ),

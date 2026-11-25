@@ -165,10 +165,11 @@ export async function homeOverlapProblem(
   projectDirs: readonly string[] = [],
   sessionRoots?: readonly string[],
   worker?: PathWorker,
+  skipped?: (folders: readonly string[]) => void,
 ): Promise<ReturnType<typeof overlapError> | undefined> {
   const home = await resolveCliHome(harness, platform, parent);
   if (home === undefined) return undefined;
   const rule = cliHomeRule(home, home.home, platform);
   // A workspace that cannot be listed in full is a problem on the line too (review 7D codexo-15 S2).
-  return overlapRefusal(rule, serverWideGiven(serverData, home), projectDirs, sessionRoots, harness, platform, worker);
+  return overlapRefusal(rule, serverWideGiven(serverData, home), projectDirs, sessionRoots, harness, platform, worker, undefined, skipped);
 }
