@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use fin_jobhost::*;
 use fin_jobs::{FileGrant, FileMode, HostMsg, WorkerMsg};
 use fin_sandbox::SandboxSpawner;
-use fin_sandbox::windows::capability::{self, TOOLCHAIN, capability_sid};
+use fin_sandbox::windows::capability::{self, NO_NETWORK, TOOLCHAIN, capability_sid};
 use fin_sandbox::windows::grants::{AclGrant, Scope, Trustee};
 use fin_sandbox::windows::job::UI_LIMITS;
 use fin_sandbox::windows::sid::{Sid, current_user, string_of, wide};
@@ -429,15 +429,15 @@ fn a_real_worker_runs_in_its_family_container_with_its_jobs_grants() {
     let hello = h.hello(p);
     // The worker's own check of its token passed (it fails closed otherwise).
     assert_eq!(hello.self_sandbox.as_deref(), Some("worker"));
-    // Its token: the family's container and its job's capability alone (no network, no
-    // toolchain).
+    // Its token: the family's container, its job's capability and the no-network one the WFP
+    // filter blocks (#441); no toolchain.
     let tok = token_of(hello.pid);
     let own = capability_sid(&capability::job("j1").unwrap());
     assert_eq!(
         container_of(&tok),
         Some((
             appcontainer::sid(&family).unwrap().string(),
-            vec![own.clone()]
+            vec![own.clone(), capability_sid(NO_NETWORK)]
         ))
     );
     expect_prepared(&seen.lock().unwrap()[0], &own, 1);
@@ -508,7 +508,7 @@ fn a_real_plugin_runs_in_its_plugin_container_with_its_calls_grants() {
     let call = capability_sid(&capability::call("c1").unwrap());
     let (ac, mut caps) = container_of(&tok).expect("an AppContainer token");
     caps.sort();
-    let mut want = vec![capability_sid(TOOLCHAIN), call.clone()];
+    let mut want = vec![capability_sid(TOOLCHAIN), call.clone(), capability_sid(NO_NETWORK)];
     want.sort();
     assert_eq!(
         (ac, caps),
