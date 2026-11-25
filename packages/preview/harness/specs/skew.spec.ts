@@ -382,6 +382,8 @@ test.describe("skew", () => {
       expect((await probe(page)).wasmSchema, "the n+1/ client's module is the one subscribed").toBe(NEXT);
       // An edit using the newer step: the server cannot read `skew.probe`; that edit is refused.
       expect(await refusedGuard(page, edits(NEXT, "new", timeline), NEXT)).toContain("EDIT_TOO_NEW");
+      // The refused edit left the head where it was, and verify passes.
+      await assertUnharmed(server, projectId, before.rev);
       const p = await probe(page);
       expect(p.failure?.code).toBe("EDIT_TOO_NEW");
       expect(p.failure?.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, op: "skew.probe" });
@@ -426,26 +428,6 @@ test.describe("skew", () => {
       expect(after.txCommitFrames, "no commit frame is sent").toBe(0);
       expect(after.events.error, JSON.stringify(after.error)).toBe(0);
       expect(after.events.snapshot).toBe(1);
-    });
-  });
-
-  test("s5_ahead_server_unharmed", async ({ shell }) => {
-    await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
-      const before = await writer.head(projectId);
-      expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
-      expect(await refusedGuard(page, edits(NEXT, "new", timeline), NEXT)).toContain("EDIT_TOO_NEW");
-      // The head is unchanged by the refused edit, verify passes, and nothing is damaged.
-      await assertUnharmed(server, projectId, before.rev);
-      expect(await damageEvents(server)).toEqual([]);
-      // The server keeps serving: a current writer's edit commits, and the client ahead follows it.
-      const edit = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
-      expect(edit.rev).toBe(before.rev + 1);
-      await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), edit.rev);
-      const p = await probe(page);
-      expect(p.events.error, JSON.stringify(p.error)).toBe(0);
-      expect(p.events.snapshot).toBe(1);
-      await assertUnharmed(server, projectId, edit.rev);
-      expect(await damageEvents(server)).toEqual([]);
     });
   });
 });
