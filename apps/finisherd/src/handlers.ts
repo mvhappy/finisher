@@ -2,31 +2,26 @@
 import { FinRpcs, isDevice } from "@finisher/contracts";
 import { Effect } from "effect";
 import { envMoved } from "./env/descriptor.ts";
-import { chainOf, withChain } from "./chain/chain.ts";
+import { withChain } from "./chain/chain.ts";
 import { chainJobs } from "./jobs/rpc.ts";
-import { assembleHandlers, type HandlerCtx, handlersOf, makeHandlerCtx } from "./handler-ctx.ts";
+import { assembleHandlers, makeHandlerCtx } from "./handler-ctx.ts";
 import { HANDLER_MODULES } from "./generated/handlers-index.ts";
 
 /** The RPC tags this server implements, and those plus the features `server.hello` advertises (`server-rpc.ts`). */
 export { CAPABILITIES, RPC_TAGS } from "./server-rpc.ts";
 
-/** The handlers still written here, over one transport's context (#230 Task 6 moves them into feature modules). */
-export const inlineHandlers = (_ctx: HandlerCtx) => handlersOf({});
-
-/** Every handler module and, last, the handlers still written here; `assembleHandlers` refuses a tag two of them answer. */
-export const SERVED_MODULES = [...HANDLER_MODULES, ["handlers.ts", inlineHandlers]] as const;
-
 /**
  * The handlers of one transport, over its context (`makeHandlerCtx`, `handler-ctx.ts`): built once
  * per transport (`Layer.fresh`), with that transport's `Connections`. Every RPC passes the
  * middleware chain first (`withChain`, 5A Task 5): authentication, resolvers, scopes, reach and
- * policy; every write takes the chain's guard to the store (`withMeta`).
+ * policy; every write takes the chain's guard to the store (`withMeta`). Every handler is a
+ * module's (`rpcHandlers(ctx)`, listed in `generated/handlers-index.ts`); this file holds none.
  */
 export const HandlersLive = FinRpcs.toLayer(
   Effect.gen(function* () {
     const ctx = yield* makeHandlerCtx;
     const { connections, projects, jobEngine, reviews, audit, guard, credentials, hooks, policies, agentAsk, environment, agents, registry, pluginCommands } = ctx;
-    const served = withChain(FinRpcs.of(assembleHandlers(SERVED_MODULES, ctx)), {
+    const served = withChain(FinRpcs.of(assembleHandlers(HANDLER_MODULES, ctx)), {
       connections,
       projects,
       jobs: chainJobs(jobEngine),
