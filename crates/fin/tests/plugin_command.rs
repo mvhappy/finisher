@@ -365,6 +365,21 @@ fn person_plugin_run_with_a_stale_cursor_is_history_rewound() {
         refused.stdout
     );
     assert_eq!(refused.json["error"]["details"]["seenRev"], seen);
+    // The fix names the reads that move the cursor, then the run (as a CONFLICT's does).
+    let fix = refused.json["error"]["fix"].as_str().unwrap_or_default();
+    assert_eq!(
+        fix,
+        format!(
+            "your last read of the branch (rev {seen}) was before it was rebuilt or rewound: run \
+             fin view or fin status, then run the command again"
+        ),
+        "{}",
+        refused.stdout
+    );
+    // After a read the run commits.
+    ok(rig.fin_env(&["view"], &me));
+    let done = ok(rig.fin_env(&[ID, "edit", "--op", "command", "--out", out.as_str()], &me));
+    assert_eq!(done["outcome"], "accepted", "{done}");
 }
 
 #[test]

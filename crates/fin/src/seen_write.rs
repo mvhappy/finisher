@@ -150,7 +150,10 @@ pub fn for_plugin(
     let Some(now) = snap.generation.as_ref() else {
         return Ok((None, None));
     };
-    let cursor = file_cursor(backend, branch)?.and_then(|(.., c)| c);
+    let (sd, cursor) = match file_cursor(backend, branch)? {
+        Some((sd, _, c)) => (Some(sd), c),
+        None => (None, None),
+    };
     if !backend.has_feature(PLUGIN_FEATURE) {
         let rev = match cursor {
             Some(c) if &c.generation == now => c.rev,
@@ -162,14 +165,27 @@ pub fn for_plugin(
         Some(c) => (c.rev, c.generation),
         None => (snap.rev, now.clone()),
     };
-    let generation = serde_json::from_value(generation.clone()).map_err(|e| {
-        CoreError::new(
-            "INTERNAL",
-            format!("unreadable read cursor generation: {e}"),
+    // Read as fin-store reads a `tx.commit`'s (a key it does not know is left out); one that
+    // names no generation is refused, never sent blind: a read replaces it.
+    let generation =
+        serde_json::from_value(generation).map_err(|e| {
+            let file = sd.unwrap_or_default().join(config::FILE);
+            crate::output::internal(
+            format!("cannot use the read cursor of branch {branch} in {}: {e}", file.display()),
+            json!({ "path": file.display().to_string(), "branch": branch }),
         )
-        .with_details(json!({ "generation": generation }))
-    })?;
+        .with_fix(
+            "run fin view or fin status to read the branch again (it replaces the cursor), then \
+             run the command again",
+        )
+        })?;
     Ok((Some(rev), Some(generation)))
+}
+
+/// A refusal of a `fin @<id>` run judged from its `seenRev` (`fixes::seen_conflict_then`):
+/// read the branch, then run the command again. Any other error unchanged.
+pub fn plugin_refused(e: CoreError) -> CoreError {
+    fixes::seen_conflict_then(e, "run the command again")
 }
 
 /// The server answered the commit of `tx_id` with `answer`: its `seenThrough` moves the file

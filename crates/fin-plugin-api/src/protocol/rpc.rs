@@ -63,9 +63,10 @@ pub struct PluginCommandRunRequest {
 }
 
 /// A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
-/// incarnation and the branch's rewind count in it (fin-store's `Generation`).
+/// incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+/// key it does not know is left out).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct SeenGeneration {
     pub incarnation: String,
     pub n: u64,

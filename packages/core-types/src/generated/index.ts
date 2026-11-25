@@ -12031,7 +12031,8 @@ export interface PluginCommandRunRequest {
 }
 /**
  * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
- * incarnation and the branch's rewind count in it (fin-store's `Generation`).
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+ * key it does not know is left out).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SeenGeneration".

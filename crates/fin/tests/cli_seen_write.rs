@@ -480,6 +480,36 @@ fn person_plugin_run_sends_the_file_cursor_at_its_generation() {
 }
 
 #[test]
+fn person_plugin_run_reads_the_cursor_generation_as_the_store_does() {
+    let fake = Fake::start(&[FEATURE, PLUGIN_GENERATION], |_, p| committed(p));
+    let cursor = |generation: Value| {
+        let doc =
+            json!({ "seen": { PROJECT: { "main": { "rev": 3, "generation": generation } } } });
+        std::fs::create_dir_all(&fake.fake.sd).unwrap();
+        std::fs::write(fake.fake.sd.join("fin-config.json"), doc.to_string()).unwrap();
+    };
+    // A key fin-store's `Generation` does not know is left out, as the server's schema does.
+    cursor(json!({ "incarnation": "g0", "n": 0, "later": true }));
+    assert_eq!(plugin_seen(&fake), (json!(3), Some(generation("g0"))));
+    // One that names no generation is refused before anything is sent (never a blind run),
+    // with the reads that replace the cursor.
+    cursor(json!({ "n": 0 }));
+    fake.fake.clear();
+    let run = fake.run(&["@acme/tools", "edit", "--op", "x"]);
+    assert_ne!(run.code, 0, "{}", run.stdout);
+    assert!(fake.sent("plugin.command.run").is_empty());
+    let e = &run.json["error"];
+    assert_eq!(e["details"]["branch"], "main", "{e}");
+    let fix = e["fix"].as_str().unwrap_or_default();
+    assert_eq!(
+        fix,
+        "run fin view or fin status to read the branch again (it replaces the cursor), then run \
+         the command again",
+        "{e}"
+    );
+}
+
+#[test]
 fn person_plugin_run_without_plugin_seen_generation_keeps_the_old_rule() {
     // A server without `plugin.command.seenGeneration` gets no `seenGeneration` field.
     let fake = Fake::person();

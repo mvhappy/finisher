@@ -24193,8 +24193,7 @@
       ]
     },
     "SeenGeneration": {
-      "additionalProperties": false,
-      "description": "A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's\nincarnation and the branch's rewind count in it (fin-store's `Generation`).",
+      "description": "A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's\nincarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a\nkey it does not know is left out).",
       "properties": {
         "incarnation": {
           "type": "string"

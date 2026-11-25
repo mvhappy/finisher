@@ -352,7 +352,7 @@ fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Va
 fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
     let RunFailure { error: mut e, sent } = failure;
     if !sent || !writes || dry_run || !crate::client::IN_FLIGHT_CODES.contains(&e.code.as_str()) {
-        return e;
+        return crate::seen::write::plugin_refused(e);
     }
     if let Some(map) = e.details.as_object_mut() {
         map.insert("name".into(), json!(name));
@@ -388,10 +388,7 @@ fn answer(v: Value, name: &str) -> Result<Value, CoreError> {
         );
         let e = e.with_details(details);
         let fix = "run the command again: it starts from the branch's head";
-        return Err(super::fixes::seen_conflict_then(
-            e.with_fix(fix),
-            "run the command again",
-        ));
+        return Err(crate::seen::write::plugin_refused(e.with_fix(fix)));
     }
     Ok(serde_json::to_value(result).unwrap_or(v))
 }
