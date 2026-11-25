@@ -475,14 +475,176 @@ fn server_only_refusal_drops() {
     drain(&mut sess, &mut s);
 }
 
-/// D41 follow-up (#599 item 2): the client's judgment is unwritten; it waits for the server to
-/// judge `seenRev` (#634). Once the server refuses a position another author
-/// moved since the proposing rev (`MOVED_SINCE_SEEN`), the core runs the same judgment on every
-/// foreign record and drops such a tx before it is sent.
+/// What a judging session and its twin that does not judge (both stamped `test`) make of `ops`
+/// proposed as `p1` at the head once `foreign` was committed by `author`: the client's drop of
+/// `p1` (its error), and the store's answer to the twin's send of it (which drops it on a
+/// refusal). Both sessions have caught up.
+fn judged(
+    ops: impl Fn(&Server) -> Vec<Value>,
+    author: &str,
+    foreign: impl Fn(&Server) -> Vec<fin_core::Op>,
+) -> (
+    Server,
+    Session,
+    Option<Value>,
+    Result<fin_core::CommittedTx, CoreError>,
+) {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let mut twin = stamped(&s);
+    twin.set_seen_judgment(false);
+    let ops = ops(&s);
+    for x in [&mut sess, &mut twin] {
+        x.propose(&proposal("p1", &ops)).unwrap();
+    }
+    let f = foreign(&s);
+    s.try_foreign_as(author, "f1", f).unwrap();
+    catch_up(&mut sess, &s);
+    catch_up(&mut twin, &s);
+    let ev = events(&mut sess);
+    let dropped = ev
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "dropped" && e["txId"] == "p1")
+        .map(|e| e["error"].clone());
+    let sent = try_send(&mut twin, &mut s, "p1");
+    if let Err(e) = &sent {
+        twin.reject("p1", e.clone()).unwrap();
+    }
+    (s, sess, dropped, sent)
+}
+
+/// The reason of a seen-rev refusal's first conflict.
+fn reason(e: &Value) -> &Value {
+    &e["details"]["conflicts"][0]["reason"]
+}
+
+/// D41 (#599 item 2): under the stamp, another author's ripple moved where the queued insert and
+/// trim were written at their proposing rev. The client drops it before it is sent, with the
+/// refusal the store gives the same tx sent unjudged (`MOVED_SINCE_SEEN`), not the mapped edit of
+/// `foreign_ripple_moves_queued_trim`.
 #[test]
-#[ignore = "client judgment unwritten; waits for the server's seenRev (#634)"]
 fn foreign_ripple_drops_when_stamped() {
-    unimplemented!("drop a queued tx whose position a stamped foreign record moved");
+    let (s, sess, dropped, sent) = judged(
+        |s| vec![op(clip(&s.id("a1"), "$d", 14, 1)), op(trim("$d", 1))],
+        "other",
+        |s| vec![clip(&s.id("a1"), "$x", 0, 1)],
+    );
+    let dropped = dropped.expect("dropped by the client");
+    let refused = serde_json::to_value(sent.expect_err("refused by the store")).unwrap();
+    assert_eq!(dropped["code"], "CONFLICT", "{dropped}");
+    assert_eq!(reason(&dropped), "MOVED_SINCE_SEEN", "{dropped}");
+    assert_eq!(reason(&dropped), reason(&refused), "{refused}");
+    assert_eq!(states(&sess), json!([]));
+    assert_eq!(sess.speculative(), sess.project(), "nothing is drawn");
+    assert_eq!(sess.rev(), s.rev());
+}
+
+/// The same ripple by the user's own second device (the stamped author): never judged, the
+/// queued tx is mapped past it and the store commits it.
+#[test]
+fn own_device_ripple_keeps_queued_trim_when_stamped() {
+    let (s, sess, dropped, sent) = judged(
+        |s| vec![op(clip(&s.id("a1"), "$d", 14, 1)), op(trim("$d", 1))],
+        "test",
+        |s| vec![clip(&s.id("a1"), "$x", 0, 1)],
+    );
+    assert_eq!(dropped, None);
+    sent.expect("committed by the store");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    assert_eq!(pending_span(&sess, "p1", "$d"), span("15", "2"));
+    let mut sess = sess;
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+}
+
+/// Another author's trim of the item a queued effect is added to: the rebase maps it, the
+/// seen-rev judgment refuses it (`CHANGED_SINCE_SEEN`), client and store alike.
+#[test]
+fn foreign_change_drops_when_stamped() {
+    let add = |s: &Server| {
+        vec![json!({"op": "effect.add", "item": s.id("c2"), "id": "$f", "kind": "blur"})]
+    };
+    let (_, sess, dropped, sent) = judged(add, "other", |s| vec![trim(&s.id("c2"), -1)]);
+    let dropped = dropped.expect("dropped by the client");
+    let refused = serde_json::to_value(sent.expect_err("refused by the store")).unwrap();
+    assert_eq!(reason(&dropped), "CHANGED_SINCE_SEEN", "{dropped}");
+    assert_eq!(reason(&dropped), reason(&refused), "{refused}");
+    assert_eq!(states(&sess), json!([]));
+}
+
+/// A stamped session sends `seenRev`, the rev each tx was proposed at, for its whole life (also
+/// once an earlier own edit resolving advanced its `baseRev`), with the generation it was read
+/// at; an unstamped one sends neither.
+#[test]
+fn seen_rev_is_the_proposing_rev() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 0, 1))]))
+        .unwrap();
+    send(&mut sess, &mut s, "p1");
+    catch_up(&mut sess, &s);
+    let form = sess.mark_sent("p2").unwrap();
+    assert_eq!((form.tx.base_rev, form.tx.seen_rev), (3, Some(2)));
+    let g = s.store.generation_token(fin_store::MAIN);
+    let sg = form.seen_generation.clone().expect("seenGeneration");
+    assert_eq!((sg.incarnation, sg.n), (g.incarnation, g.n));
+    let wire = serde_json::to_value(&form).unwrap();
+    assert_eq!(wire["tx"]["seenRev"], 2, "{wire}");
+    assert_eq!(wire["seenGeneration"]["n"], g.n, "{wire}");
+    commit_form(&mut s, form).unwrap();
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+
+    let mut plain = session(&s);
+    plain
+        .propose(&proposal("p3", &[op(clip(&a1, "$e", 0, 1))]))
+        .unwrap();
+    let form = plain.mark_sent("p3").unwrap();
+    assert_eq!((form.tx.seen_rev, form.seen_generation), (None, None));
+}
+
+/// The stamp needs the snapshot's generation: `seenRev` is never sent without it.
+#[test]
+fn stamp_needs_a_generation() {
+    let s = server();
+    let (rev, project) = s.store.snapshot(fin_store::MAIN).unwrap();
+    let json = serde_json::to_string(&project).unwrap();
+    let mut sess = Session::from_snapshot(&json, rev, None).unwrap();
+    let e = sess.set_author(Some("test")).unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+    sess.set_author(None).unwrap();
+}
+
+/// Past the records the session holds (the window), a tx is not judged: it is sent as it is and
+/// the server decides.
+#[test]
+fn unheld_window_sends_as_is() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    sess.set_prediction_window(1);
+    let a1 = s.id("a1");
+    sess.propose(&proposal(
+        "p1",
+        &[op(clip(&a1, "$d", 14, 1)), op(trim("$d", 1))],
+    ))
+    .unwrap();
+    // The user's second device first (nothing to judge), then another author: the window of
+    // one record no longer holds the first.
+    s.try_foreign_as("test", "f1", vec![clip(&a1, "$x", 0, 1)])
+        .unwrap();
+    s.foreign("f2", vec![clip(&a1, "$y", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(of_type(&events(&mut sess), "dropped"), Vec::<String>::new());
+    let e = try_send(&mut sess, &mut s, "p1").unwrap_err();
+    let refused = serde_json::to_value(&e).unwrap();
+    assert_eq!(reason(&refused), "MOVED_SINCE_SEEN", "{refused}");
+    sess.reject("p1", e).unwrap();
+    assert_eq!(of_type(&events(&mut sess), "dropped"), ["p1"]);
 }
 
 /// A sent caption that fits, a queued clip, then another author's size change that makes the
