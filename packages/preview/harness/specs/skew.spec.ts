@@ -334,6 +334,14 @@ test.describe("skew", () => {
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
       expect((await probe(page)).wasmSchema, "the n+1/ client's module is the one subscribed").toBe(NEXT);
       const streamed = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
+      // The streamed record replays, or the probe names why (not a follow timeout).
+      await expect.poll(async () => {
+        const q = await probe(page);
+        return q.rev === streamed.rev || q.events.error > 0 || q.failure !== undefined;
+      }).toBe(true);
+      const early = await probe(page);
+      expect(early.failure?.code, JSON.stringify(early.failure)).not.toBe("REPLAY_FAILED");
+      expect(early.events.error, JSON.stringify(early.error)).toBe(0);
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
       await settle();
       const p = await probe(page);
