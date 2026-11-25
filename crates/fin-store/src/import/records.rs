@@ -43,7 +43,8 @@ pub(super) struct Version {
 /// `start + 1`: 1 on `main`, its fork seq + 1 on a branch) and whose records up to it all
 /// read as this branch's, below the first `branch` or `branchSet` record (those are folded
 /// into the index and a `branch` record's fork state is replayed, so they are never stored
-/// unreplayed; replay goes on from the seed) (module docs, step 3).
+/// unreplayed; replay goes on from the seed) (module docs, step 3). A seq whose snapshots
+/// disagree is passed over.
 pub(super) fn seed_for<'s>(
     ctx: &Ctx<'s>,
     branch: &str,
@@ -79,11 +80,19 @@ pub(super) fn seed_for<'s>(
                 .is_some_and(|(_, bytes, meta, slice)| read(branch, slice, bytes, meta).is_ok())
         })
     };
-    ctx.seeds
+    let mut found: Vec<&'s super::Seed> = ctx
+        .seeds
         .iter()
         .filter(|s| s.branch == branch && s.seq > start && s.seq < below)
         .filter(|s| on_chain.get(&s.seq).is_some_and(|(h, ..)| *h == s.tx_hash))
-        .max_by_key(|s| s.seq)
+        .collect();
+    found.sort_by_key(|s| std::cmp::Reverse(s.seq));
+    // The highest seq at which every snapshot holds the same (upcast) state: one at which
+    // two disagree seeds nothing, and the next lower is tried (#577, spec §3.8).
+    found
+        .chunk_by(|a, b| a.seq == b.seq)
+        .find(|at| at.iter().all(|s| s.project == at[0].project))
+        .map(|at| at[0])
         .filter(|s| readable(s.seq))
 }
 

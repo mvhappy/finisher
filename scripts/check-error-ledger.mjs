@@ -16,6 +16,11 @@
 // "typed" and `to` "untyped" for a code of the base ledger whose details type was dropped (a new
 // code never starts out untyped); `issue` is the issue that decided it (`#123`). A changed class
 // is a breaking step (D39). A malformed file is ERROR_LEDGER_BREAKS_INVALID.
+// One more kind admits, once, a code that was raised before the catalogue knew it (#323):
+// `from` "uncatalogued", `to` "untyped" lets a code the base ledger lacks start out in
+// `untyped.txt`, but only when the base tree's `crates`, `apps` or `packages` sources already hold
+// its literal `"CODE"` (one `git grep` at the merge base), so the entry cannot admit an invented
+// code. Once merged the code is in the base ledger and the entry no longer applies.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { range } from "./check-commit-messages.mjs";
@@ -46,9 +51,10 @@ export function parseBreaks(text) {
     }
     if (!CODE.test(e.code)) throw invalid(`${where}: "code" must match ${CODE.source}`);
     if (!/^#\d+$/.test(e.issue)) throw invalid(`${where}: "issue" must be an issue reference such as #323`);
-    const untyped = e.from === "typed" && e.to === "untyped";
-    if (!untyped && !CLASSES.includes(e.from)) throw invalid(`${where}: "from" must be a class, or "typed"`);
-    if (!untyped && !CLASSES.includes(e.to)) throw invalid(`${where}: "to" must be a class, or (from "typed") "untyped"; a removed code stays as a retired row`);
+    const toUntyped = e.from === "typed" || e.from === "uncatalogued";
+    if (!toUntyped && !CLASSES.includes(e.from)) throw invalid(`${where}: "from" must be a class, "typed" or "uncatalogued"`);
+    if (toUntyped && e.to !== "untyped") throw invalid(`${where}: "to" must be "untyped" (from "${e.from}")`);
+    if (!toUntyped && !CLASSES.includes(e.to)) throw invalid(`${where}: "to" must be a class, or (from "typed" or "uncatalogued") "untyped"; a removed code stays as a retired row`);
     const key = `${e.code}\t${e.from}\t${e.to}`;
     if (seen.has(key)) throw invalid(`${where}: a duplicate of an earlier entry for ${e.code} (${e.from} to ${e.to})`);
     seen.add(key);
@@ -67,7 +73,14 @@ const ledgerOf = (text) => {
 };
 const linesOf = (text) => new Set((text ?? "").split("\n").filter(Boolean));
 
-/** The findings for the base's `{classes, untyped}` texts (undefined: no file) against the head's. */
+/** The codes of `uncatalogued` break entries, the gate's only `git grep`s. */
+export const uncatalogued = (breaks) => breaks.filter((b) => b.from === "uncatalogued").map((b) => b.code);
+
+/**
+ * The findings for the base's `{classes, untyped, raised}` against the head's `{classes, untyped}`
+ * (a text undefined: no file). `raised` is the set of codes whose literal the base sources hold
+ * (asked only for `uncatalogued` entries).
+ */
 export function compare(before, after, breaks) {
   const allowed = (code, from, to) => breaks.some((b) => b.code === code && b.from === from && b.to === to);
   const out = [];
@@ -90,12 +103,27 @@ export function compare(before, after, breaks) {
   else if (before.untyped !== undefined) {
     const listed = linesOf(before.untyped);
     for (const code of linesOf(after.untyped)) {
-      if (!listed.has(code) && !(was.has(code) && allowed(code, "typed", "untyped"))) {
-        out.push(`ERROR_NEWLY_UNTYPED: ${code} is listed in ${UNTYPED}, but the base does not list it: a new code declares its details type, and a typed one stays typed`);
+      if (listed.has(code) || (was.has(code) && allowed(code, "typed", "untyped"))) continue;
+      if (allowed(code, "uncatalogued", "untyped")) {
+        if (was.has(code)) {
+          out.push(`ERROR_NEWLY_UNTYPED: ${code} is listed in ${UNTYPED} as "uncatalogued", but the base ledger already has it: it stays typed`);
+          continue;
+        }
+        if (before.raised?.has(code)) continue;
+        out.push(`ERROR_NEWLY_UNTYPED: ${code} is listed in ${UNTYPED} as "uncatalogued", but no base source under crates, apps or packages holds "${code}": a new code declares its details type`);
+        continue;
       }
+      out.push(`ERROR_NEWLY_UNTYPED: ${code} is listed in ${UNTYPED}, but the base does not list it: a new code declares its details type, and a typed one stays typed`);
     }
   }
   return out;
+}
+
+/** Whether the tree at `rev` holds the literal `"code"` in a non-test source under crates, apps or packages. */
+function raisedAt(root, rev, code) {
+  const r = spawnSync("git", ["grep", "-q", "-F", "-e", `"${code}"`, rev, "--", "crates", "apps", "packages", ":!**/test/**", ":!**/tests/**", ":!*.test.*", ":!*_tests.rs"], { cwd: root, encoding: "utf8" });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`ERROR_LEDGER_BASE_UNAVAILABLE: git grep at ${rev} failed: ${r.stderr.trim()}`);
+  return r.status === 0;
 }
 
 function show(root, rev, file) {
@@ -123,7 +151,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.stderr.write(`${e.message}\n`);
     process.exit(1);
   }
-  const findings = compare(at(base), at(r.head), breaks);
+  let before;
+  try {
+    before = { ...at(base), raised: new Set(uncatalogued(breaks).filter((code) => raisedAt(root, base, code))) };
+  } catch (e) {
+    fail(e.message.replace(/^ERROR_LEDGER_BASE_UNAVAILABLE: /, ""));
+  }
+  const findings = compare(before, at(r.head), breaks);
   for (const f of findings) process.stderr.write(`${f}\n`);
   if (findings.length > 0) process.exit(1);
   process.stdout.write(`error ledger: ${ledgerOf(at(r.head).classes).size} codes, none changed or removed since ${base.slice(0, 12)}\n`);

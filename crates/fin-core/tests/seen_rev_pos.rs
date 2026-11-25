@@ -562,3 +562,25 @@ fn linked_overwrite_move_reads_every_member() {
         (0, reasons::MOVED_SINCE_SEEN, Some("b1"))
     );
 }
+
+/// Alice ripple-moves c1 [0,10) off `t1` to `t3`: her removal closes `t1` up from where c1
+/// ended, the start of her own shift there, which is read in her frame. Bob, unseen, rippled
+/// `x` in at 10, between c1 and c2: what she closes up over is no longer c2's start. Her
+/// place on `t3` and c1 itself are as she read them (#635: the own-shift starts' read, which
+/// the commutation oracle cannot see, since ours ripples).
+#[test]
+fn ripple_move_reads_where_its_removal_closes_up() {
+    let mut log = Log::new(with_v2(with_clips(&[10, 10])));
+    log.commit("bob", "b1", vec![ins("$x", 10, 5)]);
+    let mv: Op = ItemMove {
+        item: "c1".into(),
+        track: "t3".into(),
+        at: secs(0),
+        mode: InsertMode::Ripple,
+    }
+    .into();
+    assert_eq!(
+        one(log.judge(0, 1, vec![mv])),
+        (0, reasons::MOVED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+}

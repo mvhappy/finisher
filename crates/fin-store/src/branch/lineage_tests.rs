@@ -12,7 +12,7 @@ fn secs(n: i64) -> Rational {
     Rational::from_int(n)
 }
 
-fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
+pub(super) fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
     Tx {
         tx_id: id.into(),
         author: "test".into(),
@@ -28,7 +28,7 @@ fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
     }
 }
 
-fn asset() -> Op {
+pub(super) fn asset() -> Op {
     fin_core::AssetAdd::media(
         "$a",
         fin_core::AssetLocation::project("media/a.mov"),
@@ -47,7 +47,7 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
+pub(super) fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -65,7 +65,7 @@ fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
 
 /// `id` as `s` mints it (`a1` → `a1_<tag>`, spec 4 §4.9.1): the tag is random per project and
 /// server. Genesis ids (`t1`, `t2`, `tl1`) stay bare, so pass only ids the store allocates.
-fn tg(s: &Store, id: &str) -> String {
+pub(super) fn tg(s: &Store, id: &str) -> String {
     let tag = s.namespace().map_or_else(
         || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
         |(_, t)| t,
@@ -73,7 +73,7 @@ fn tg(s: &Store, id: &str) -> String {
     format!("{id}_{tag}")
 }
 
-fn store() -> (tempfile::TempDir, Store) {
+pub(super) fn store() -> (tempfile::TempDir, Store) {
     let tmp = tempfile::tempdir().unwrap();
     let (data, dir) = (tmp.path().join("data"), tmp.path().join("p"));
     let s = Store::create(&data, &dir, "Demo", secs(30), None).unwrap();
@@ -81,7 +81,7 @@ fn store() -> (tempfile::TempDir, Store) {
 }
 
 /// Main with the asset (rev 1) and `n - 1` one-second inserts at the start (revs 2..=n).
-fn main_with(s: &mut Store, n: u64) {
+pub(super) fn main_with(s: &mut Store, n: u64) {
     s.commit(tx("m1", MAIN, 0, vec![asset()])).unwrap();
     let a1 = tg(s, "a1");
     for i in 2..=n {
@@ -93,7 +93,7 @@ fn main_with(s: &mut Store, n: u64) {
 
 /// An index row for `id` forking from `parent` at `fork_seq`, and the parent's state there as
 /// its snapshot (Decision 14). Returns the fork hash.
-fn fork(conn: &Connection, id: &str, parent: &str, fork_seq: u64) -> Option<String> {
+pub(super) fn fork(conn: &Connection, id: &str, parent: &str, fork_seq: u64) -> Option<String> {
     let fork_hash = hash_at(conn, parent, fork_seq).unwrap();
     conn.execute(
         "INSERT INTO branches VALUES (?1, ?1, ?2, ?3, ?4, NULL, 'test', 0, NULL, 0, 0, 0)",

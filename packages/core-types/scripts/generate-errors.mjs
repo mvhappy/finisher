@@ -5,7 +5,8 @@
 //   message catalogue checks its placeholders against;
 // - `src/generated/errors.ts`: `ErrorClass`, `ERROR_CLASS` (code -> class), `ErrorCode`, the
 //   `ErrorDetails` interface keyed by code (json-schema-to-typescript), and the Effect schema of
-//   each named details type (`src/codegen/effect.ts`, as `generate.mjs` writes `schemas.ts`).
+//   each named details type (`src/codegen/effect.ts`, as `generate.mjs` writes `schemas.ts`), and
+//   `ERROR_DETAILS_SCHEMA` (each typed code's schema, by code).
 // The Effect schemas live in `errors.ts` beside the types they are checked against, so they
 // name those types directly; their one import goes at the top of the file.
 // `--out <dir>` writes both under <dir> instead of the contracts package, for the drift gate
@@ -90,6 +91,21 @@ lines.push("/** Every code of the catalogue. */");
 lines.push("export type ErrorCode = keyof typeof ERROR_CLASS;", "");
 lines.push(types.trim());
 if (effect !== undefined) lines.push("", effect.trim());
+
+// Each typed code's Effect schema, by code (`detailsOf`, the strict writer check); a code whose
+// details are `Open` (an inline any-object schema, not a named type) has none.
+const byCode = doc.codes.flatMap((c) => {
+  const ref = typeof c.details?.$ref === "string" ? /^#\/\$defs\/(\w+)$/.exec(c.details.$ref) : null;
+  return ref === null ? [] : [[c.code, `${ref[1]}Schema`]];
+});
+lines.push("", "/** The Effect schema of each typed code's details, by code; an untyped code has none. */");
+if (byCode.length === 0) {
+  lines.push("export const ERROR_DETAILS_SCHEMA: { readonly [C in ErrorCode]?: never } = {};");
+} else {
+  lines.push("export const ERROR_DETAILS_SCHEMA = {");
+  for (const [code, schema] of byCode) lines.push(`  ${code}: ${schema},`);
+  lines.push("} as const;");
+}
 
 const generated = join(out, "src/generated");
 mkdirSync(generated, { recursive: true });

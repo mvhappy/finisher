@@ -127,8 +127,8 @@ fn check_interp(path: &str, interp: &Interp) -> Result<(), CoreError> {
 }
 
 /// The checked value and interpolation of a key of `path` on item `id` (at `ti`, `ci`): the
-/// path is the item's, the value fits it, and with policy the path is animatable, the bézier
-/// within limits and the track unlocked (shared with `keyframe.restore`).
+/// track unlocked (policy, judged first), the path the item's, the value fitting it, and with
+/// policy the path animatable and the bézier within limits (shared with `keyframe.restore`).
 pub(crate) fn checked(
     project: &Project,
     bindings: &Bindings,
@@ -146,13 +146,15 @@ pub(crate) fn checked(
         ItemBody::Graphic { asset: a, .. } => asset(project, a)?.lottie.as_ref(),
         _ => None,
     };
+    // The lock first, as `effect.add`: a locked track is the conflict a person resolves,
+    // which a kind's `notYet` (an update to wait for) must not mask (#607).
+    check_unlocked(track, Some(id), bindings)?;
     if kind_gate(it, path, bindings)? {
         // No spec until 8H (`ops::util::kind_params`): the shape only; any param animates. No
         // client gets here, so the client's Bézier ranges do not apply (an inverse restores
         // the curve a newer writer stored).
         kind_params::check_value(project, bindings, path, &mut value)?;
         kind_params::check_new_name(it, path)?;
-        check_unlocked(track, Some(id), bindings)?;
         return Ok((value, interp));
     }
     let scope = ScopeOf::Item { item: it, template };
@@ -168,7 +170,6 @@ pub(crate) fn checked(
             .with_fix("set it with param.set"));
         }
         check_interp(path, &interp)?;
-        check_unlocked(track, Some(id), bindings)?;
     }
     Ok((value, interp))
 }

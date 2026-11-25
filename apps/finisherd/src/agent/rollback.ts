@@ -44,7 +44,7 @@ import type { BranchView, WriteGuard } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { authorOf, stampedAuthor } from "../chain/policy.ts";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import type { HistoryOp, HistoryPayload } from "../history.ts";
 import type { Capabilities, ProviderAdapter, ProviderSession } from "./adapter.ts";
 import type { Ids } from "./clock.ts";
@@ -173,7 +173,7 @@ export class Rollbacks {
         return { branch: sh.branch, plan: planBranch(sh.branch, sh.recs) };
       } catch (e) {
         const err = e as FinError;
-        throw finError(err.code, err.message, { ...((err.details ?? {}) as object), sessionId: s.id, toRun }, err.fix);
+        throw finErrorRaw(err.code, err.message, { ...((err.details ?? {}) as object), sessionId: s.id, toRun }, err.fix);
       }
     });
     const steps = await this.#write(s, toRun, plans, by, meta);
@@ -297,7 +297,7 @@ export class Rollbacks {
     const partial = redoFailed.length === 0 ? {} : { partial: true, redoFailed, undone: undos.flatMap((x) => x.units) };
     const details = { ...((e.details ?? {}) as object), sessionId: s.id, toRun, branch, redone, ...partial };
     const tail = redoFailed.length === 0 ? "; every branch is as it was" : `; ${redoFailed.map((f) => f.branch).join(", ")} could not be restored (partial)`;
-    throw finError(e.code ?? "INTERNAL", `the rollback of session ${s.id} to run ${toRun} stopped on branch ${branch}: ${e.message}${tail}`, details, e.fix ?? "resolve the conflict on that branch (or undo the later edit), then roll back again");
+    throw finErrorRaw(e.code ?? "INTERNAL", `the rollback of session ${s.id} to run ${toRun} stopped on branch ${branch}: ${e.message}${tail}`, details, e.fix ?? "resolve the conflict on that branch (or undo the later edit), then roll back again");
   }
 
   async #conversation(

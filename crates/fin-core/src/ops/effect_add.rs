@@ -73,6 +73,17 @@ fn checked_params(
     a: &EffectAdd,
     bindings: &Bindings,
 ) -> Result<BTreeMap<String, ParamValue>, CoreError> {
+    // The reserved switch first: no update makes it a param, so a pack kind's `notYet` must
+    // not mask it (#607).
+    if a.params.contains_key("enabled") {
+        let path = format!("effects.{}.enabled", a.id);
+        return Err(CoreError::new(
+            "PARAM_UNKNOWN",
+            format!("{path}: enabled is not an effect param"),
+        )
+        .with_details(json!({ "path": path, "alternatives": [] }))
+        .with_fix("an added effect is enabled; turn it off with param.set"));
+    }
     let known = params::effect_kinds().contains(&a.kind.as_str());
     // An unknown (pack) kind has no spec until 8H: refused from a client only, so replay and
     // internal applies (undo, merge copies, a later schema's records) keep it.
@@ -83,14 +94,6 @@ fn checked_params(
     for (k, v) in &a.params {
         let path = format!("effects.{}.{k}", a.id);
         let mut v = v.clone();
-        if k == "enabled" {
-            return Err(CoreError::new(
-                "PARAM_UNKNOWN",
-                format!("{path}: enabled is not an effect param"),
-            )
-            .with_details(json!({ "path": path, "alternatives": [] }))
-            .with_fix("an added effect is enabled; turn it off with param.set"));
-        }
         if known {
             let spec = params::find(&ScopeOf::Effect { kind: &a.kind }, k)?;
             check_value(project, spec, &path, &mut v, bindings)?;

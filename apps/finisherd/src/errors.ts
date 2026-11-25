@@ -1,5 +1,5 @@
 // Maps fin-node rejections (JS `Error` with `code`/`details`/`fix`) to the wire `FinError`.
-import { FinError } from "@finisher/contracts";
+import { type DetailsArgs, type ErrorCode, FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 
 /**
@@ -38,7 +38,17 @@ export function attemptJson<A>(f: () => Promise<string>): Effect.Effect<A, FinEr
   return attempt(async () => JSON.parse(await f()) as A);
 }
 
-export function finError(code: string, message: string, details: unknown = {}, fix?: string): FinError {
+/**
+ * An error of a catalogue code (arch D51, #323): its details are the code's catalogue type,
+ * optional where that type admits `{}` (every untyped code). A code not known statically (one
+ * relayed from elsewhere, a plugin's) goes through `finErrorRaw`.
+ */
+export function finError<C extends ErrorCode>(code: C, message: string, ...[details, fix]: DetailsArgs<C>): FinError {
+  return finErrorRaw(code, message, details, fix);
+}
+
+/** An error whose code is only known at run time (relayed, re-raised, a plugin's): unchecked here. */
+export function finErrorRaw(code: string, message: string, details: unknown = {}, fix?: string): FinError {
   return new FinError({ code, message, details, ...(fix === undefined ? {} : { fix }) });
 }
 

@@ -18,6 +18,10 @@
 // - **Lifetime.** A state expires `PRESENCE_TTL_MS` after its last update and is removed when its
 //   connection closes (`closeConnection`, from `Connections.close`, which a revoked credential's
 //   ending reaches too).
+// - **Server-authored states** (an agent session's, plan Task 8): `author` holds one per session
+//   under a key no connection has (`agent\u0001<sessionId>`; a connection's is
+//   `<transport>:<clientId>`), without the connections' update bucket, with the same TTL (its
+//   author refreshes it); `retract` ends it (`left`). An empty state is held, not cleared.
 // - **Visibility.** A subscriber is never sent its own connection's states. It sees the states
 //   of the branches it may read (`sees`); a sender that moves to a branch it may not read is
 //   `left` to it.
@@ -144,6 +148,8 @@ class Subscriber implements PresenceSubscription {
 }
 
 const keyOf = (connKey: string, projectId: string) => `${connKey}\u0000${projectId}`;
+/** A session's authored key: `\u0001` is in no connection's (`<transport>:<clientId>`). */
+const authoredKey = (sessionId: string) => `agent\u0001${sessionId}`;
 
 /** Whether a state says nothing: it clears its sender. */
 const isEmpty = (s: PresenceState) => Object.values(s).every((v) => v === undefined);
@@ -166,28 +172,51 @@ export class PresenceHub {
 
   /** Takes `state` as the latest of `key` (`<transport>:<clientId>`) on `projectId`; `branch` is a branch id. */
   update(input: { readonly key: string; readonly projectId: string; readonly sender: PresenceSender; readonly branch: string; readonly state: PresenceState }): PresenceUpdateSuccess {
-    const { projectId, sender, branch, state } = input;
+    const { projectId, state } = input;
     const key = keyOf(input.key, projectId);
     const now = this.#timers.now();
-    const k = this.#keys.get(key) ?? { connection: randomUUID() };
     const b = this.#buckets.get(input.key) ?? { tokens: PRESENCE_UPDATES_PER_S, at: now };
     b.tokens = Math.min(PRESENCE_UPDATES_PER_S, b.tokens + ((now - b.at) * PRESENCE_UPDATES_PER_S) / 1000);
     b.at = now;
     this.#buckets.set(input.key, b);
     if (b.tokens < 1) return { accepted: false, reason: "rate" };
-    const entries = this.#entries.get(projectId) ?? new Map<string, Entry>();
-    const old = entries.get(key);
+    const old = this.#entries.get(projectId)?.get(key);
     if (isEmpty(state)) {
       b.tokens -= 1;
-      this.#remember(input.key, key, k);
+      this.#remember(input.key, key, this.#keys.get(key) ?? { connection: randomUUID() });
       if (old !== undefined) this.#remove(projectId, key, old);
       return { accepted: true };
     }
+    const held = this.#hold(input.key, input, now);
+    if (held.accepted) b.tokens -= 1;
+    return held;
+  }
+
+  /**
+   * A server-authored state: session `sessionId`'s (an agent's, plan Task 8), the latest on
+   * `projectId`, held under its own key (never a connection's) and never rate limited; an empty
+   * state is held too. Its author refreshes it before `PRESENCE_TTL_MS`.
+   */
+  author(input: { readonly sessionId: string; readonly projectId: string; readonly sender: PresenceSender; readonly branch: string; readonly state: PresenceState }): PresenceUpdateSuccess {
+    return this.#hold(authoredKey(input.sessionId), input, this.#timers.now());
+  }
+
+  /** Session `sessionId`'s authored states are gone: `left`, its keys forgotten. */
+  retract(sessionId: string): void {
+    this.closeConnection(authoredKey(sessionId));
+  }
+
+  /** Holds `state` as the latest of `owner` (a connection key or an authored one) on its project. */
+  #hold(owner: string, input: { readonly projectId: string; readonly sender: PresenceSender; readonly branch: string; readonly state: PresenceState }, now: number): PresenceUpdateSuccess {
+    const { projectId, sender, branch, state } = input;
+    const key = keyOf(owner, projectId);
+    const k = this.#keys.get(key) ?? { connection: randomUUID() };
+    const entries = this.#entries.get(projectId) ?? new Map<string, Entry>();
+    const old = entries.get(key);
     if (old === undefined && entries.size >= PRESENCE_SENDERS_MAX) return { accepted: false, reason: "full" };
-    b.tokens -= 1;
-    this.#remember(input.key, key, k);
+    this.#remember(owner, key, k);
     if (old !== undefined) this.#timers.clear(old.expiry);
-    const held: Held = { owner: input.key, sender, connection: k.connection, branch, state, acceptedAt: now };
+    const held: Held = { owner, sender, connection: k.connection, branch, state, acceptedAt: now };
     const entry: Entry = { held, expiry: undefined };
     entry.expiry = this.#timers.set(() => {
       if (this.#entries.get(projectId)?.get(key) === entry) this.#remove(projectId, key, entry);

@@ -36,12 +36,13 @@ const exported = {
   version: 1,
 };
 
-const consumer = `import { ERROR_CLASS, SampleDetailsSchema, type ErrorCode, type ErrorDetails, type SampleDetails } from "./out/src/generated/errors.ts";
+const consumer = `import { ERROR_CLASS, ERROR_DETAILS_SCHEMA, SampleDetailsSchema, type ErrorCode, type ErrorDetails, type SampleDetails } from "./out/src/generated/errors.ts";
 const code: ErrorCode = "SAMPLE_REFUSED";
 const details: ErrorDetails["SAMPLE_REFUSED"] = { reason: "tooShort", atFrame: 3 };
 const same: SampleDetails = details;
 const open: ErrorDetails["CONFLICT"] = { anything: [1, 2] };
-export const used = [ERROR_CLASS[code], SampleDetailsSchema, same, open];
+const bySchema: typeof SampleDetailsSchema = ERROR_DETAILS_SCHEMA.SAMPLE_REFUSED;
+export const used = [ERROR_CLASS[code], SampleDetailsSchema, same, open, bySchema];
 `;
 
 test("a typed details row generates valid TypeScript: imports first, no self-import, typechecked", (t) => {
@@ -60,6 +61,10 @@ test("a typed details row generates valid TypeScript: imports first, no self-imp
   assert.deepEqual(imports, imports.map((_, i) => i), `imports first:\n${ts}`);
   assert.match(ts, /export const SampleDetailsSchema = /);
   assert.match(ts, /export const sampleDetailsMatches: Same<typeof SampleDetailsSchema\.Type, SampleDetails> = true;/);
+  // Each typed code's schema by code (#323 Task 3: `detailsOf`, the strict writer check); an
+  // `Open` code has none.
+  assert.match(ts, /export const ERROR_DETAILS_SCHEMA = \{\n {2}SAMPLE_REFUSED: SampleDetailsSchema,\n\}/);
+  assert.doesNotMatch(ts, /CONFLICT: \w+Schema/);
 
   // Under the contracts package's options (an ES module package), resolving `effect` from its
   // node_modules.

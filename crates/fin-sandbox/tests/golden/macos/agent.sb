@@ -23,7 +23,7 @@
 (deny file-write* (subpath (param "P11")))
 (deny file-write* (subpath (param "P12")))
 (deny file-write* (subpath (param "P13")))
-(deny file-read* file-write* process-exec* (subpath (param "P14")))
+(deny file-write* (subpath (param "P14")))
 (deny file-read* file-write* process-exec* (subpath (param "P15")))
 (deny file-read* file-write* process-exec* (subpath (param "P16")))
 (deny file-read* file-write* process-exec* (subpath (param "P17")))
@@ -39,11 +39,11 @@
 (deny file-read* file-write* process-exec* (subpath (param "P27")))
 (deny file-read* file-write* process-exec* (subpath (param "P28")))
 (deny file-read* file-write* process-exec* (subpath (param "P29")))
-(allow file-read* file-write* (subpath (param "P30")))
-(allow process-exec* (subpath (param "P30")))
+(deny file-read* file-write* process-exec* (subpath (param "P30")))
 (allow file-read* file-write* (subpath (param "P31")))
 (allow process-exec* (subpath (param "P31")))
-(deny file-read* file-write* process-exec* (subpath (param "P32")))
+(allow file-read* file-write* (subpath (param "P32")))
+(allow process-exec* (subpath (param "P32")))
 (deny file-read* file-write* process-exec* (subpath (param "P33")))
 (deny file-read* file-write* process-exec* (subpath (param "P34")))
 (deny file-read* file-write* process-exec* (subpath (param "P35")))
@@ -53,19 +53,19 @@
 (deny file-read* file-write* process-exec* (subpath (param "P39")))
 (deny file-read* file-write* process-exec* (subpath (param "P40")))
 (deny file-read* file-write* process-exec* (subpath (param "P41")))
-(allow file-read* (subpath (param "P42")))
-(allow process-exec* (subpath (param "P42")))
+(deny file-read* file-write* process-exec* (subpath (param "P42")))
 (allow file-read* (subpath (param "P43")))
 (allow process-exec* (subpath (param "P43")))
 (allow file-read* (subpath (param "P44")))
 (allow process-exec* (subpath (param "P44")))
-(allow file-read* file-write* (subpath (param "P45")))
+(allow file-read* (subpath (param "P45")))
 (allow process-exec* (subpath (param "P45")))
 (allow file-read* file-write* (subpath (param "P46")))
 (allow process-exec* (subpath (param "P46")))
-(deny file-write* (subpath (param "P42")))
-(deny file-write* (subpath (param "P44")))
-(deny file-read* file-write* process-exec* (subpath (param "P47")))
+(allow file-read* file-write* (subpath (param "P47")))
+(allow process-exec* (subpath (param "P47")))
+(deny file-write* (subpath (param "P43")))
+(deny file-write* (subpath (param "P45")))
 (deny file-read* file-write* process-exec* (subpath (param "P48")))
 (deny file-read* file-write* process-exec* (subpath (param "P49")))
 (deny file-read* file-write* process-exec* (subpath (param "P50")))
@@ -73,53 +73,53 @@
 (deny file-read* file-write* process-exec* (subpath (param "P52")))
 (deny file-read* file-write* process-exec* (subpath (param "P53")))
 (deny file-read* file-write* process-exec* (subpath (param "P54")))
-(allow file-read* file-write-data file-ioctl (literal (param "P55")))
+(deny file-read* file-write* process-exec* (subpath (param "P55")))
 (allow file-read* file-write-data file-ioctl (literal (param "P56")))
-(allow file-read* (literal (param "P57")))
+(allow file-read* file-write-data file-ioctl (literal (param "P57")))
 (allow file-read* (literal (param "P58")))
-(allow file-read* file-write-data file-ioctl (literal (param "P59")))
+(allow file-read* (literal (param "P59")))
+(allow file-read* file-write-data file-ioctl (literal (param "P60")))
 (deny file-write-unlink file-write-create
-    (literal (param "P45"))
     (literal (param "P46"))
+    (literal (param "P47"))
     (literal (param "P8"))
     (literal (param "P9"))
-    (literal (param "P30"))
-    (literal (param "P31")))
+    (literal (param "P31"))
+    (literal (param "P32")))
 (deny file-read-data (literal (param "P6")))
 (allow file-read-metadata
-    (literal (param "P60"))
     (literal (param "P61"))
     (literal (param "P62"))
     (literal (param "P63"))
     (literal (param "P64"))
     (literal (param "P65"))
-    (literal (param "P7"))
     (literal (param "P66"))
+    (literal (param "P7"))
     (literal (param "P67"))
     (literal (param "P68"))
     (literal (param "P69"))
-    (literal (param "P6"))
     (literal (param "P70"))
-    (literal (param "P71")))
+    (literal (param "P6"))
+    (literal (param "P71"))
+    (literal (param "P72")))
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow network-outbound)
 (deny network-outbound
     (remote ip "localhost:*")
     (remote unix-socket))
-(allow network-outbound (remote unix-socket (path-literal (param "P72"))))
+(allow network-outbound (remote unix-socket (path-literal (param "P73"))))
 (allow mach-lookup
     (global-name "com.apple.cfprefsd.agent")
     (global-name "com.apple.cfprefsd.daemon")
     (global-name "com.apple.system.opendirectoryd.libinfo"))
 (allow sysctl-read)
-(allow network-outbound (remote unix-socket (path-literal (param "P73"))))
+(allow network-outbound (remote unix-socket (path-literal (param "P74"))))
 (allow system-socket)
 (allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata
     (ipc-posix-name-prefix "apple.cfprefs.")
     (ipc-posix-name "apple.shm.notification_center"))
 (deny process-exec*
-    (literal (param "P74"))
     (literal (param "P75"))
     (literal (param "P76"))
     (literal (param "P77"))
@@ -132,7 +132,8 @@
     (literal (param "P84"))
     (literal (param "P85"))
     (literal (param "P86"))
-    (literal (param "P87")))
+    (literal (param "P87"))
+    (literal (param "P88")))
 ;; parameters
 ;; P0 = /
 ;; P1 = /bin
@@ -147,78 +148,79 @@
 ;; P10 = /u/proj/.finisher
 ;; P11 = /u/proj/assets
 ;; P12 = /u/proj/finisher.project.json
-;; P13 = /u/proj/finisher.rules.json
-;; P14 = /u/home/.aws
-;; P15 = /u/home/.azure
-;; P16 = /u/home/.codex
-;; P17 = /u/home/.docker
-;; P18 = /u/home/.git-credentials
-;; P19 = /u/home/.gnupg
-;; P20 = /u/home/.kube
-;; P21 = /u/home/.netrc
-;; P22 = /u/home/.npmrc
-;; P23 = /u/home/.password-store
-;; P24 = /u/home/.pki
-;; P25 = /u/home/.pypirc
-;; P26 = /u/home/.ssh
-;; P27 = /u/proj/.claude
-;; P28 = /u/proj/CLAUDE.local.md
-;; P29 = /u/proj/CLAUDE.md
-;; P30 = /u/proj/workspace/s1
-;; P31 = /u/proj/workspace/shared
-;; P32 = /u/home/.cargo/credentials
-;; P33 = /u/home/.cargo/credentials.toml
-;; P34 = /u/home/.config/gcloud
-;; P35 = /u/home/.config/gh
-;; P36 = /u/home/.config/hub
-;; P37 = /u/home/Library/Containers
-;; P38 = /u/home/Library/Cookies
-;; P39 = /u/home/Library/Group Containers
-;; P40 = /u/home/Library/Keychains
-;; P41 = /u/home/Library/Safari
-;; P42 = /u/data/agents/s1/credential.json
-;; P43 = /u/data/agents/s1/git
-;; P44 = /u/data/agents/s1/settings
-;; P45 = /u/data/agents/s1/provider
-;; P46 = /u/data/agents/s1/tmp
-;; P47 = /u/home/.config/git/credentials
-;; P48 = /u/home/Library/Application Support/1Password
-;; P49 = /u/home/Library/Application Support/Bitwarden
-;; P50 = /u/home/Library/Application Support/BraveSoftware
-;; P51 = /u/home/Library/Application Support/Chromium
-;; P52 = /u/home/Library/Application Support/Firefox
-;; P53 = /u/home/Library/Application Support/Microsoft Edge
-;; P54 = /u/home/Library/Application Support/Google/Chrome
-;; P55 = /dev/full
-;; P56 = /dev/null
-;; P57 = /dev/random
-;; P58 = /dev/urandom
-;; P59 = /dev/zero
-;; P60 = /System
-;; P61 = /dev
-;; P62 = /etc
-;; P63 = /private
-;; P64 = /tmp
-;; P65 = /u
-;; P66 = /u/data/agents
-;; P67 = /u/data/agents/s1
-;; P68 = /u/data/run
-;; P69 = /u/home
-;; P70 = /u/proj/workspace
-;; P71 = /var
-;; P72 = /u/data/run/fin.sock
-;; P73 = /private/var/run/mDNSResponder
-;; P74 = /usr/bin/open
-;; P75 = /usr/bin/osascript
-;; P76 = /usr/bin/osacompile
-;; P77 = /bin/launchctl
-;; P78 = /usr/bin/security
-;; P79 = /usr/bin/sudo
-;; P80 = /usr/bin/su
-;; P81 = /usr/bin/login
-;; P82 = /usr/bin/newgrp
-;; P83 = /usr/bin/at
-;; P84 = /usr/bin/batch
-;; P85 = /usr/bin/crontab
-;; P86 = /usr/libexec/authopen
-;; P87 = /usr/libexec/security_authtrampoline
+;; P13 = /u/proj/finisher.remembered.json
+;; P14 = /u/proj/finisher.rules.json
+;; P15 = /u/home/.aws
+;; P16 = /u/home/.azure
+;; P17 = /u/home/.codex
+;; P18 = /u/home/.docker
+;; P19 = /u/home/.git-credentials
+;; P20 = /u/home/.gnupg
+;; P21 = /u/home/.kube
+;; P22 = /u/home/.netrc
+;; P23 = /u/home/.npmrc
+;; P24 = /u/home/.password-store
+;; P25 = /u/home/.pki
+;; P26 = /u/home/.pypirc
+;; P27 = /u/home/.ssh
+;; P28 = /u/proj/.claude
+;; P29 = /u/proj/CLAUDE.local.md
+;; P30 = /u/proj/CLAUDE.md
+;; P31 = /u/proj/workspace/s1
+;; P32 = /u/proj/workspace/shared
+;; P33 = /u/home/.cargo/credentials
+;; P34 = /u/home/.cargo/credentials.toml
+;; P35 = /u/home/.config/gcloud
+;; P36 = /u/home/.config/gh
+;; P37 = /u/home/.config/hub
+;; P38 = /u/home/Library/Containers
+;; P39 = /u/home/Library/Cookies
+;; P40 = /u/home/Library/Group Containers
+;; P41 = /u/home/Library/Keychains
+;; P42 = /u/home/Library/Safari
+;; P43 = /u/data/agents/s1/credential.json
+;; P44 = /u/data/agents/s1/git
+;; P45 = /u/data/agents/s1/settings
+;; P46 = /u/data/agents/s1/provider
+;; P47 = /u/data/agents/s1/tmp
+;; P48 = /u/home/.config/git/credentials
+;; P49 = /u/home/Library/Application Support/1Password
+;; P50 = /u/home/Library/Application Support/Bitwarden
+;; P51 = /u/home/Library/Application Support/BraveSoftware
+;; P52 = /u/home/Library/Application Support/Chromium
+;; P53 = /u/home/Library/Application Support/Firefox
+;; P54 = /u/home/Library/Application Support/Microsoft Edge
+;; P55 = /u/home/Library/Application Support/Google/Chrome
+;; P56 = /dev/full
+;; P57 = /dev/null
+;; P58 = /dev/random
+;; P59 = /dev/urandom
+;; P60 = /dev/zero
+;; P61 = /System
+;; P62 = /dev
+;; P63 = /etc
+;; P64 = /private
+;; P65 = /tmp
+;; P66 = /u
+;; P67 = /u/data/agents
+;; P68 = /u/data/agents/s1
+;; P69 = /u/data/run
+;; P70 = /u/home
+;; P71 = /u/proj/workspace
+;; P72 = /var
+;; P73 = /u/data/run/fin.sock
+;; P74 = /private/var/run/mDNSResponder
+;; P75 = /usr/bin/open
+;; P76 = /usr/bin/osascript
+;; P77 = /usr/bin/osacompile
+;; P78 = /bin/launchctl
+;; P79 = /usr/bin/security
+;; P80 = /usr/bin/sudo
+;; P81 = /usr/bin/su
+;; P82 = /usr/bin/login
+;; P83 = /usr/bin/newgrp
+;; P84 = /usr/bin/at
+;; P85 = /usr/bin/batch
+;; P86 = /usr/bin/crontab
+;; P87 = /usr/libexec/authopen
+;; P88 = /usr/libexec/security_authtrampoline
