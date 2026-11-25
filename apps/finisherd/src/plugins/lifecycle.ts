@@ -231,7 +231,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
       // An installed plugin is no longer a suggestion (5E Decision 11).
       yield* Effect.ignore(Effect.try({ try: () => deps.suggestions.installed(placed.id), catch: toFinError }));
       // The old version's processes drain and stop: new jobs name the new version, so its key (sp8b Task 5).
-      if (prev !== undefined && prev.kind === "code" && (prev.version !== placed.version || revokedNow)) yield* stopCode(prev.id, { version: prev.version, drain: !revokedNow });
+      // A refill (the installed version planned as an install: its store folder was gone, #192) stops processes started from the old folder too.
+      const refill = prev !== undefined && staged.action === "install";
+      if (prev !== undefined && prev.kind === "code" && (prev.version !== placed.version || revokedNow || refill)) yield* stopCode(prev.id, { version: prev.version, drain: !revokedNow && !refill });
       // The version it replaced stays until the switch is recorded; its data stays too.
       if (prev !== undefined && prev.dir !== placed.dir) yield* Effect.ignore(attempt(() => native.removePlugin(prev.id, prev.version, false)));
       const third = staged.warnings?.find((w) => w.code === "thirdPartyCode");
@@ -319,26 +321,29 @@ export function makeLifecycle(deps: LifecycleDeps) {
    * A widening is applied; the caller audits it with the plan's diff. Resolves to nothing when
    * the installed row already is this version and tree.
    */
-  const installBundled = (root: string, entry: { readonly id: string; readonly version: string; readonly treeHash: string }): Effect.Effect<Installed | undefined, FinError> =>
+  const installBundled = (root: string, entry: { readonly id: string; readonly version: string; readonly treeHash: string }, opts: { readonly refill?: boolean } = {}): Effect.Effect<Installed | undefined, FinError> =>
     locked(
       Effect.gen(function* () {
         let prev = tables.installedFull(entry.id);
         if (prev !== undefined && prev.source !== "bundled") {
           return yield* Effect.fail(finError("PLUGIN_ALREADY_INSTALLED", `${entry.id} is installed from elsewhere`, { id: entry.id }, "Remove it to use the one that comes with Finisher."));
         }
+        // `refill` (#192): the installed version and tree, whose store folder is gone, placed again;
+        // planned as an install with the row kept, so `place` keeps its switch (a guard stays on).
+        const refill = opts.refill === true && prev !== undefined && prev.version === entry.version && prev.treeHash === entry.treeHash;
         // Another start of the same app got here first: nothing to do.
-        if (prev !== undefined && prev.version === entry.version && prev.treeHash === entry.treeHash) return undefined;
+        if (!refill && prev !== undefined && prev.version === entry.version && prev.treeHash === entry.treeHash) return undefined;
         // The same version with other bytes (the app was rebuilt) is replaced, not updated: it
         // is planned as a fresh install and the old copy goes only once that plan exists, so a
         // plan that fails leaves the pack as it was (review M2). What the owner chose is kept.
-        const rebuilt = prev !== undefined && prev.version === entry.version ? prev : undefined;
+        const rebuilt = !refill && prev !== undefined && prev.version === entry.version ? prev : undefined;
         const body = {
           id: entry.id,
           source: { kind: "bundled", root },
-          update: prev !== undefined && rebuilt === undefined,
+          update: prev !== undefined && rebuilt === undefined && !refill,
           // An older app than the installed version (a rollback) installs its own version.
-          allowDowngrade: prev !== undefined && rebuilt === undefined,
-          ...(prev === undefined || rebuilt !== undefined ? {} : { installed: installedPlugin(prev, tables.grants(entry.id), names.running(entry.id)) }),
+          allowDowngrade: prev !== undefined && rebuilt === undefined && !refill,
+          ...(prev === undefined || rebuilt !== undefined || refill ? {} : { installed: installedPlugin(prev, tables.grants(entry.id), names.running(entry.id)) }),
           commandSets: names.sets(entry.id),
         };
         const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));

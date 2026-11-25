@@ -111,7 +111,7 @@ pub struct Record {
     /// `merge`, `cherryPick`: the txId of the copied record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    /// `cherryPick`: the txHash of the copied record (its origin root), when known.
+    /// `cherryPick`: the txHash of its origin root (not of the record picked), when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_hash: Option<String>,
     /// `revert`: the merge group it reverts.

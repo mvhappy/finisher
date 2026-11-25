@@ -300,15 +300,16 @@ const SANDBOX = {
 };
 
 /**
- * `hook.block` (7F plan Task 1): the event, the hook (its id, or `<layer>.unreadable` for a
- * layer that fails closed) and its layer, the session and project, and `after: true` for a
+ * `hook.block` (7F plan Task 1): the event, the hook (its id, `<layer>.unreadable` for a
+ * layer that fails closed, or `.manifest`: a plugin's stand-in while its manifest cannot be read
+ * or its store folder is gone, #192) and its layer, the session and project, and `after: true` for a
  * `PostCommand` block (the command had landed). Never the reason text (the session's notice
  * holds it), so COMMON's `reason` is not taken either.
  */
 const { reason: _reason, ...COMMON_BUT_REASON } = COMMON;
 const HOOK_FIELDS = {
   event: Schema.optional(HookEvent),
-  hookId: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}(?:\.unreadable)?$/))),
+  hookId: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:[a-z0-9][a-z0-9-]{0,63}(?:\.unreadable)?|\.manifest)$/))),
   layer: Schema.optional(HookLayer),
   /** A plugin handler's plugin (`layer: plugin`; `hookId` is its handler, 7F Task 10). */
   pluginId: Schema.optional(PluginIdWord),

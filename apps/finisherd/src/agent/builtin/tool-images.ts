@@ -61,8 +61,11 @@ export type FramesPolicy = { readonly send: true } | { readonly send: false; rea
 
 export const SEND_FRAMES: FramesPolicy = { send: true };
 
+/** Why frames are withheld and what to work from instead (the CLIs' note gives it too, `cli/frames.ts`, #365). */
+export const FRAMES_WITHHELD_WHY = "the owner's setting stops rendered frames reaching the model provider. Work from non-pixel evidence (fin view, fin probe, captions).";
+
 /** The note a withheld result's label starts with (one line per result). */
-export const FRAMES_WITHHELD = "No frame of this result is shown: the owner's setting stops rendered frames reaching the model provider. Work from non-pixel evidence (fin view, fin probe, captions).";
+export const FRAMES_WITHHELD = `No frame of this result is shown: ${FRAMES_WITHHELD_WHY}`;
 
 export interface FrameContext {
   readonly projectId: string;

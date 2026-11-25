@@ -194,7 +194,7 @@ export const serve = ({
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with

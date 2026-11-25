@@ -442,6 +442,40 @@ describe("storage", () => {
     await swapped(engine, incarnation);
   });
 
+  test("a seed rebuild whose reconnect fails is fatal: maintenance stops, the project opens again (#762)", async () => {
+    const { engine } = await differingSeed();
+    const events = listen(engine);
+    engine.failNextSeedRebuildReconnectForTest();
+    engine.setAutoIdleForTest(0);
+    const error = await until(() => events.find((e) => e.type === "error"), 20_000, "the error event");
+    expect(error.error).toMatchObject({ code: "DB_ERROR", details: { reason: "DISCONNECTED" } });
+    expect(error.fatal).toBe(true);
+    await until(() => (engine.maintenanceRunningForTest() ? undefined : true), 5_000, "maintenance to stop");
+    expect(events.filter((e) => e.type === "error")).toHaveLength(1);
+    await engine.close().catch(() => undefined);
+    const again = keep(await Engine.open(serverData, projectDir));
+    expect(await again.head("main")).toBe(1);
+  }, 40_000);
+
+  test("a backup that finishes while a long call has the store, reaped meanwhile, is reported once (#762)", async () => {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    engine.setAutoIdleForTest(0);
+    engine.pauseAutoBackupForTest(4_000);
+    // The order: a tick finds the store open and reaps (held, the backup running), `verify`
+    // takes the store, the backup finishes (it cannot tell the store), the reap keeps its
+    // outcome, `verify`'s stop of the backup takes it.
+    engine.holdNextBackupReapForTest();
+    await until(() => (engine.backupReapHoldForTest() === "holding" ? true : undefined), 5_000, "the reap to hold");
+    expect(JSON.parse(await engine.verify()).ok).toBe(true);
+    expect(engine.backupReapHoldForTest()).toBe("inOrder");
+    expect(dailies(engine)).toHaveLength(1);
+    // Reported once, so not due again: one that was not runs again at a later poll (every 2 s),
+    // finds today's backup present, and reports that.
+    await sleep(5_000);
+    expect(engine.autoBackupCountsForTest()).toEqual([1, 1]);
+    expect(dailies(engine)).toHaveLength(1);
+  }, 30_000);
+
   test("automatic work waits for a quiet engine", async () => {
     const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     // Due at the first tick, but the engine has not been quiet for 30 s.

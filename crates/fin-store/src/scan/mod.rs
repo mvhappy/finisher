@@ -42,9 +42,7 @@
 //! snapshot above [`SNAPSHOT_CAP`] is `Damaged("too large")`; a foreign file above
 //! [`SEGMENT_CAP`] is listed without decoding.
 
-mod file;
-
-pub(crate) use file::file_identity;
+pub(crate) mod file;
 
 use std::collections::HashMap;
 use std::fs;

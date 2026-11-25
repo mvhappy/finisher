@@ -40,8 +40,8 @@ test("item ops carry their payload and tag (plan 4C Task 7)", () => {
   }
 });
 
-test("CoreError.details is required", () => {
-  expect(block("CoreError")).toMatch(/\n  details: unknown;/);
+test("CoreError.details is required, an object (#571)", () => {
+  expect(block("CoreError")).toMatch(/\n  details: \{\n    \[k: string\]: unknown;\n  \};/);
 });
 
 test("the envelope types above fin-core are generated too", () => {

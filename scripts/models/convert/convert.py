@@ -75,6 +75,9 @@ MODELS = {
 # Upstream files copied into a set unchanged (whisper's tokenizer, wav2vec2's CTC vocabulary).
 COPIED = {m: [n for n, _, _ in MODELS[m]["files"] if n != "model.safetensors"] for m in ("wav2vec2-base-960h", "whisper-large-v3-turbo")}
 EXCLUDED_MODULES = ("soundfile", "soxr")  # licence (README.md); unused by the export
+# NeMo 3.0.0 caps lightning<=2.4.0; the lock overrides it to >=2.6.6 for its advisories (README.md,
+# "Security overrides"), where two of NeMo's load-time imports fail. Neither is used by the export.
+ONE_LOGGER_PTL = "nv_one_logger.training_telemetry.integration.pytorch_lightning"
 
 
 def log(msg):
@@ -158,6 +161,30 @@ def stand_in_excluded_modules():
     sys.modules["soundfile"].available_formats = lambda: {}
 
 
+def stand_in_for_nemo():
+    """What NeMo imports at load and lightning >= 2.6.6 lacks: OneLogger's Lightning telemetry
+    (2.3.1 fails at import there, so it is excluded; NeMo builds its `TimeEventCallback` at load)
+    and `NeptuneLogger` (dropped from lightning.pytorch.loggers; NeMo's exp_manager imports it).
+    The export never trains or logs: the callback does nothing, the logger refuses to be built."""
+    from lightning.pytorch import Callback, loggers
+
+    class TimeEventCallback(Callback):
+        def __init__(self, training_telemetry_provider, call_on_app_start=True):
+            self._provider = training_telemetry_provider
+
+    try:  # a working integration is used as is; the stand-in replaces only a missing or broken one
+        importlib.import_module(ONE_LOGGER_PTL)
+    except Exception:
+        mod = types.ModuleType(ONE_LOGGER_PTL)
+        mod.__spec__ = importlib.machinery.ModuleSpec(ONE_LOGGER_PTL, None)
+        mod.TimeEventCallback = TimeEventCallback
+        sys.modules[ONE_LOGGER_PTL] = mod
+    if not hasattr(loggers, "NeptuneLogger"):
+        def refused(*_a, **_k):
+            raise RuntimeError("NeptuneLogger: not in lightning >= 2.6; unused by the export")
+        loggers.NeptuneLogger = type("NeptuneLogger", (), {"__init__": refused})
+
+
 def deterministic_torch():
     import torch
     torch.manual_seed(SEED)
@@ -222,6 +249,7 @@ def session_io(session):
 
 def export_parakeet(src, out, work):
     stand_in_excluded_modules()
+    stand_in_for_nemo()
     torch = deterministic_torch()
     import tarfile
     import nemo.collections.asr as nemo_asr

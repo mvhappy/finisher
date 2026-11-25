@@ -28,6 +28,7 @@ use serde_json::json;
 
 use super::bound::Inputs;
 use super::fonts::Fonts;
+use super::lottie_sizes::SizeAsk;
 use super::sources::Sources;
 use super::{captions_src, images, lotties, luts, mattes, svgs};
 
@@ -72,6 +73,8 @@ pub(super) struct Ctx<'a> {
     /// The passing `media.templateCheck`s (`in/template-checks.json`): a template is loaded only
     /// with one of the same bytes.
     pub template_checks: &'a TemplateChecks,
+    /// The job's questions to the host about a template's size class (#238), when it has a host.
+    pub template_sizes: Option<&'a SizeAsk>,
     /// The output size (the job's effective size; inside a nested group, the group target's):
     /// with `frame`, the `out / timeline` factor of a picture's raster size (Decision 13's
     /// ladder, `fin_media::raster::ladder_size`).
@@ -89,6 +92,8 @@ pub(super) struct Ctx<'a> {
 pub(crate) struct Checks {
     pub svgs: SvgChecks,
     pub templates: TemplateChecks,
+    /// A template's size class with no verdict listed: asked of the host (#238).
+    pub sizes: SizeAsk,
 }
 
 /// One frame's pictures: the clip sources and the other kinds' modules.
@@ -145,6 +150,7 @@ macro_rules! ctx {
             reads: $p.sources.reads,
             svg_checks: &$p.checks.svgs,
             template_checks: &$p.checks.templates,
+            template_sizes: Some(&$p.checks.sizes),
             out: $p.out,
             frame: $p.frame,
         }

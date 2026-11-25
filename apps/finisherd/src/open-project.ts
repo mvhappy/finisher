@@ -23,6 +23,12 @@ export interface OpenProject {
   lastUsed: number;
   /** Set once the registry closed it (idle, `project.close`, moved; not an eviction): a call that raced it reopens. */
   retired: boolean;
+  /**
+   * The registry's own long call on it (`locked`: the matte sweep at open, #363) while it runs,
+   * and how many have started: another call waits it out instead of meeting its `ENGINE_BUSY`.
+   */
+  ownLong?: Promise<void> | undefined;
+  ownLongs?: number;
 }
 
 const MAIN = "main";

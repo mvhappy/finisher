@@ -1856,10 +1856,13 @@ export type LeaseState =
  *   resolved every branch with nothing waiting (after waiting out the directory-cache
  *   window when another server wrote before). Until then a commit or an export could extend
  *   a line the folder has already moved past (plan Task 11, ordering rule).
+ * - `Disconnected`: the database was not reopened after a rebuild's swap (#762,
+ *   `Store::reconnect`): nothing is read or written until the project is opened again.
  *
- * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
- * `ImportError` (the folder's content: a person or an update must act, whoever holds the
- * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
+ * Precedence, highest first: `Disconnected` (there is no database to read the rest from),
+ * `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's
+ * content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
+ * nor `OldLayout` ever takes the lease), then
  * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1873,7 +1876,8 @@ export type ReadOnlyReason =
   | "NEWER_FORMAT"
   | "OLD_LAYOUT"
   | "IMPORT_ERROR"
-  | "CATCHING_UP";
+  | "CATCHING_UP"
+  | "DISCONNECTED";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *
@@ -13565,7 +13569,7 @@ export interface RenderParams {
   /**
    * The hardware video encoders the export chooser took as qualified on this machine (6E
    * Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
-   * The worker opens no other hardware encoder (`render_encode::qualified_only`).
+   * The worker opens no other hardware encoder (`render_encode::qualified_only_in`).
    */
   qualified?: QualifiedEncoder[];
   /**
@@ -14141,7 +14145,7 @@ export interface TemplateCheckResult {
 }
 /**
  * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
- * fingerprint.
+ * fingerprint, and the size classes its bytes' kept verdicts cover (#238).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateChecked".
@@ -14149,12 +14153,34 @@ export interface TemplateCheckResult {
 export interface TemplateChecked {
   blake3: string;
   fingerprint: string;
+  /**
+   * The smallest class with a kept refusal, if any.
+   */
+  refused?: TemplateSizeRefusal;
+  /**
+   * The largest class with a kept pass ([`TEMPLATE_CHECK_SIDE`]: only the base check's; a file
+   * written before #238 lists none other).
+   */
+  side?: number;
+}
+/**
+ * A kept refusal of a sized check: its class and its `TEMPLATE_INVALID` reason.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeRefusal".
+ */
+export interface TemplateSizeRefusal {
+  reason: string;
+  side: number;
 }
 /**
  * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
  * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
  * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
- * loaded. A missing file lists nothing.
+ * loaded. A raster above the classes a listed check covers (#238) is drawn once the host's
+ * check of its class passes (asked and waited for within the look's budget); else it is skipped
+ * `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` (retryable), or past a kept refusal
+ * `TEMPLATE_INVALID {reason, side}`. A missing file lists nothing.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateChecks".
@@ -14162,6 +14188,32 @@ export interface TemplateChecked {
 export interface TemplateChecks {
   checks: TemplateChecked[];
   version: number;
+}
+/**
+ * `media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one
+ * of [`TEMPLATE_SIZE_CLASSES`]) at [`template_class_raster`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeCheckParams".
+ */
+export interface TemplateSizeCheckParams {
+  asset?: string;
+  blake3: string;
+  fingerprint: string;
+  side: number;
+}
+/**
+ * What a passing sized check answers ([`TemplateCheckResult`]'s fields and its class).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeCheckResult".
+ */
+export interface TemplateSizeCheckResult {
+  blake3: string;
+  frames: number;
+  millis: number;
+  peakRssBytes?: number;
+  side: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.

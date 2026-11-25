@@ -19,3 +19,30 @@ export declare function probeAsMatte(probe: string, path: string): string;
  * not `[A-Za-z0-9._-]`), `IO_ERROR {path}`.
  */
 export declare function placeContentOnce(from: string, dir: string, prefix: string, ext: string): Promise<{ name: string; created: boolean }>;
+
+/**
+ * What `Engine.sweepMattes` resolves to, as JSON (#363 phase 1). `outcome`: `none` (no `assets/`
+ * folder, or it is a link; no `matte-<blake3>.mp4` file; none old enough), `kept` (a doubt in
+ * `doubts` kept every file: a fin-store sweep doubt code, such as `storageNotLocal` on sync or
+ * network storage, or `unparsedRecord`), `swept` (the log
+ * was read; `removed` and `kept` say what happened to each unreferenced file). A `kept` reason:
+ * `linked` (more than one link), `changed` (not the file listed any more), `fence` (the lease
+ * check failed; the sweep stopped there), `io` (the journal or the unlink failed). Each removal
+ * is journaled first in `<server-data>/projects/<id>/matte-sweep.jsonl`.
+ */
+export interface MatteSweepReport {
+  outcome: "none" | "kept" | "swept";
+  doubts: string[];
+  /** Matte-named regular files, linked ones included. */
+  candidates: number;
+  /** Candidates younger than the minimum age, or whose age is unknown. */
+  young: number;
+  /** Old candidates some record names. */
+  referenced: number;
+  removed: { name: string; bytes: number; mtimeMs: number }[];
+  kept: { name: string; reason: "linked" | "changed" | "fence" | "io" }[];
+  /** Records (`txs` rows) read. */
+  records: number;
+  /** Quarantined records read. */
+  quarantined: number;
+}

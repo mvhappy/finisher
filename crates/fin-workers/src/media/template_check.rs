@@ -46,8 +46,9 @@ use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::jobs::{
-    TEMPLATE_CHECK_FRAMES, TEMPLATE_CHECK_INPUT, TEMPLATE_CHECK_SIDE, TemplateCheckParams,
-    TemplateCheckResult,
+    TEMPLATE_CHECK_FRAMES, TEMPLATE_CHECK_INPUT, TEMPLATE_CHECK_SIDE, TEMPLATE_SIZE_CHECK_FRAMES,
+    TemplateCheckParams, TemplateCheckResult, TemplateSizeCheckParams, TemplateSizeCheckResult,
+    template_class_raster, template_size_limits,
 };
 use serde_json::{Value, json};
 
@@ -83,15 +84,37 @@ fn check_size(prepared: &lottie::Prepared) -> Result<Size, CoreError> {
     Ok(Size::new(px(w), px(h)))
 }
 
-/// Draws the four frames of a check of the animation `json` (module docs).
-fn draw(json: &[u8]) -> Result<u32, CoreError> {
+/// The raster a sized check at `class` draws (#238): the composition's size as a look takes it
+/// (`lotties::picture`), at [`template_class_raster`].
+fn class_size(prepared: &lottie::Prepared, class: u32) -> Result<Size, CoreError> {
+    let [w, h] = prepared
+        .size
+        .ok_or_else(|| lottie::invalid_template("it has no size"))?;
+    let side = |v: f64| (v.round().clamp(1.0, f64::from(u32::MAX)) as u32).max(1);
+    Ok(template_class_raster(Size::new(side(w), side(h)), class))
+}
+
+/// What a check draws: the base check's raster and its first, middle and last frames, or a
+/// sized check's class (its raster and the middle frame); both draw the middle one again with
+/// every slot set.
+#[derive(Clone, Copy)]
+enum Draw {
+    Base,
+    Sized(u32),
+}
+
+/// Draws the frames of a check of the animation `json` within a budget of `limit` (module docs).
+fn draw(json: &[u8], what: Draw, limit: u64) -> Result<u32, CoreError> {
     let prepared = lottie::prepare(json)?;
     let original: &[u8] = if prepared.json.is_none() { json } else { &[] };
-    let size = check_size(&prepared)?;
+    let size = match what {
+        Draw::Base => check_size(&prepared)?,
+        Draw::Sized(class) => class_size(&prepared, class)?,
+    };
     let json_len = prepared.json.as_ref().map_or(json.len(), Vec::len);
     let texts = lottie::check_texts(&prepared);
     let text_sizes: Vec<Size> = texts.iter().map(|(_, t)| t.image.size).collect();
-    let mut b = Budget::new(lotties::PLAN_LIMIT);
+    let mut b = Budget::new(limit);
     b.reserve(budget::canvas_cost(size), "raster")?;
     b.reserve(json_len as u64, "template")?;
     b.reserve(budget::instantiated_cost(json_len, &text_sizes), "template")?;
@@ -103,7 +126,11 @@ fn draw(json: &[u8]) -> Result<u32, CoreError> {
     let count = template.info().count();
     let middle = count / 2;
     let mut frames = 0;
-    for frame in [0, middle, count - 1] {
+    let list = match what {
+        Draw::Base => vec![0, middle, count - 1],
+        Draw::Sized(_) => vec![middle],
+    };
+    for frame in list {
         drop(template.render(frame, size)?);
         frames += 1;
     }
@@ -151,36 +178,86 @@ fn each_alone(
     Ok(())
 }
 
-pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
-    let started = Instant::now();
+/// A cold worker's refusal of a check when warm.
+fn cold_only(kind: &str, warm: bool) -> Result<(), JobError> {
     if warm {
         return Err(JobError::new(
             "JOB_KIND_UNKNOWN",
-            "media.templateCheck runs only in a cold, single-use worker",
+            format!("{kind} runs only in a cold, single-use worker"),
         ));
     }
-    let p: TemplateCheckParams = serde_json::from_value(job.params.clone())
-        .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
-    limit_address_space(svg_check::ADDRESS_SPACE)?;
+    Ok(())
+}
+
+/// The animation JSON of the input whose BLAKE3 must be `blake3`, under `address_space`.
+fn animation(ctx: &mut JobCtx<'_>, blake3: &str, address_space: u64) -> Result<Vec<u8>, JobError> {
+    limit_address_space(address_space)?;
     let dir = inputs::job_dir(ctx)?;
     let bytes = inputs::read_bytes(ctx, &dir, TEMPLATE_CHECK_INPUT, READ_LIMIT)?;
-    svg_check::same_bytes(&bytes, &p.blake3, TEMPLATE_CHECK_INPUT)?;
+    svg_check::same_bytes(&bytes, blake3, TEMPLATE_CHECK_INPUT)?;
     let size = bytes.len() as u64;
-    let json = fin_probe::lottie::read_animation(
+    fin_probe::lottie::read_animation(
         &mut Cursor::new(bytes),
         size,
         Path::new(TEMPLATE_CHECK_INPUT),
     )
-    .map_err(verdict)?;
+    .map_err(verdict)
+}
+
+/// The frame budget's limit: [`lotties::PLAN_LIMIT`] (a `test-hooks` marker may lower it).
+fn plan_limit(_json: &[u8]) -> u64 {
     #[cfg(feature = "test-hooks")]
-    crate::test_family::template_hooks::run(&json)?;
+    if let Some(l) = crate::test_family::template_hooks::plan_limit(_json) {
+        return l;
+    }
+    lotties::PLAN_LIMIT
+}
+
+/// Acts on a `test-hooks` marker of a check at `side`, then on a cancel.
+fn before_draw(ctx: &mut JobCtx<'_>, _json: &[u8], _side: u32) -> Result<(), JobError> {
+    #[cfg(feature = "test-hooks")]
+    crate::test_family::template_hooks::run(_json, _side)?;
     if ctx.cancelled().is_some() {
         return Err(JobError::cancelled());
     }
-    let frames = draw(&json).map_err(verdict)?;
+    Ok(())
+}
+
+pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
+    let started = Instant::now();
+    cold_only("media.templateCheck", warm)?;
+    let p: TemplateCheckParams = serde_json::from_value(job.params.clone())
+        .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
+    let json = animation(ctx, &p.blake3, svg_check::ADDRESS_SPACE)?;
+    before_draw(ctx, &json, TEMPLATE_CHECK_SIDE)?;
+    let frames = draw(&json, Draw::Base, plan_limit(&json)).map_err(verdict)?;
     debug_assert_eq!(frames, TEMPLATE_CHECK_FRAMES);
     let result = TemplateCheckResult {
         blake3: p.blake3.clone(),
+        frames,
+        millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        peak_rss_bytes: svg_check::peak_rss_bytes(),
+    };
+    serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}
+
+/// `media.templateSizeCheck` v1 (#238): the check at the class `side`, under the class's
+/// address space (`template_size_limits`), drawing the middle frame and that frame with every
+/// slot set at [`template_class_raster`]. The rest is [`run`]'s.
+pub fn run_sized(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, JobError> {
+    let started = Instant::now();
+    cold_only("media.templateSizeCheck", warm)?;
+    let p: TemplateSizeCheckParams = serde_json::from_value(job.params.clone())
+        .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
+    let limits = template_size_limits(p.side)
+        .ok_or_else(|| JobError::new("JOB_PARAMS_INVALID", p.check().unwrap_err()))?;
+    let json = animation(ctx, &p.blake3, limits.address_space)?;
+    before_draw(ctx, &json, p.side)?;
+    let frames = draw(&json, Draw::Sized(p.side), plan_limit(&json)).map_err(verdict)?;
+    debug_assert_eq!(frames, TEMPLATE_SIZE_CHECK_FRAMES);
+    let result = TemplateSizeCheckResult {
+        blake3: p.blake3.clone(),
+        side: p.side,
         frames,
         millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         peak_rss_bytes: svg_check::peak_rss_bytes(),

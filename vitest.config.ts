@@ -20,8 +20,10 @@ export default defineConfig({
     // Every test starts a process, a database or a server somewhere (many spawn `finisherd`); at
     // load average 30 vitest's 5 s default fails tests that take 1 s alone. A timeout only guards
     // against a hang, so it is generous unless `FIN_STRICT_TIMING=1` (a quiet machine); a test
-    // that needs longer (or wants a shorter guard) says so itself.
-    testTimeout: strict ? 5_000 : 30_000,
+    // that needs longer (or wants a shorter guard) says so itself. A test may start `finisherd` in
+    // its body, and `startServer` waits at least 60 s for it, so the test's own guard is longer
+    // (owner, #22).
+    testTimeout: strict ? 5_000 : 90_000,
     hookTimeout: strict ? 10_000 : 60_000,
     include: ["packages/*/src/**/*.test.ts", "packages/*/test/**/*.test.ts", "apps/*/test/**/*.test.ts"],
     // cli-homes first: its cleanup is registered even when a build in the setups after it fails.
