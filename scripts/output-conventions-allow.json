@@ -21,6 +21,6 @@
     "at": [
       "rpc:plugin.content.get"
     ],
-    "reason": "fin-core's CaptionStyle (a stored model type): typed, its `text` (a text style object) breaks one type per key against `text` strings elsewhere, and the model's names cannot change; open design question of the #571 re-check"
+    "reason": "fin-core's CaptionStyle (a stored model type): typed, its `text` (a text style object) breaks one type per key against `text` strings elsewhere, and the model's names cannot change; the same object travels inside snapshot.get's open project, so a rename in this one answer would show it under two names; kept open by coordinator decision (#571 re-check, 2026-11-25)"
   }
 ]
