@@ -194,6 +194,8 @@ pub(super) struct Entity {
     pub chain: Vec<String>,
     pub value: Value,
     pub ancestors: Vec<Value>,
+    /// An item's: the ids of the transitions at its cuts, which its value holds.
+    pub cuts: Vec<String>,
 }
 
 /// What a position reads ([`at`]).
@@ -323,6 +325,7 @@ pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> 
         chain: Vec::new(),
         value: if value { v } else { Value::Null },
         ancestors: Vec::new(),
+        cuts: Vec::new(),
     };
     if id.contains('#') {
         return list(project, id).map(|m| leaf(json!(m)));
@@ -353,6 +356,7 @@ pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> 
                 Value::Null
             },
             ancestors: vec![item_own(it), track_own(t), timeline_own(tl)],
+            cuts: Vec::new(),
         });
     }
     for (n, tl) in project.timelines.iter().enumerate() {
@@ -368,6 +372,7 @@ pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> 
             chain,
             value: if value { v } else { Value::Null },
             ancestors,
+            cuts: Vec::new(),
         };
         if let Some(m) = tl.markers.iter().find(|m| m.id == id) {
             return Some(under(
@@ -398,7 +403,9 @@ pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> 
                     .iter()
                     .filter(|x| x.between.contains(&i.id))
                     .collect();
-                return Some(under(chain(), json!([i, cuts]), ancestors()));
+                let ids = cuts.iter().map(|x| x.id.clone()).collect();
+                let e = under(chain(), json!([i, cuts]), ancestors());
+                return Some(Entity { cuts: ids, ..e });
             }
             if let Some(x) = t.transitions.iter().find(|x| x.id == id) {
                 // Centred on its cut, which is absolute as an item's start.
