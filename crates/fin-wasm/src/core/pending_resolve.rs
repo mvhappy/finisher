@@ -19,6 +19,7 @@ use fin_core::{
     Applied, ApplyEnv, CommittedTx, CoreError, MemIds, Project, TextMeasurer, apply_committed,
     rebase_tx_env,
 };
+use serde_json::Value;
 
 use crate::core::pending::{Event, Pending, wrong_state};
 use crate::core::pending_names::{bindings_of, localize, ns, rename, replace};
@@ -46,6 +47,27 @@ fn same_modulo_ids(
         return false;
     };
     rename(p, &renames) == r
+}
+
+/// Whether a conflict `e` found past the answered head `head` follows from it (the drop's
+/// `because`): the head was refused (`real` `None`, the rest rebased as if it had never been),
+/// or `e` names the head (`againstTx`) or one of its entities (`real`, its record's ids). A
+/// conflict with another author's record, or with the state at the head, does not.
+fn follows_from(e: &CoreError, head: &str, real: Option<&BTreeMap<String, String>>) -> bool {
+    fn names(v: &Value, hit: &dyn Fn(&str) -> bool) -> bool {
+        match v {
+            Value::String(s) => hit(s),
+            Value::Array(a) => a.iter().any(|x| names(x, hit)),
+            Value::Object(m) => m.values().any(|x| names(x, hit)),
+            _ => false,
+        }
+    }
+    let Some(real) = real else {
+        return true;
+    };
+    names(&e.details, &|s| {
+        s == head || real.values().any(|id| id == s)
+    })
 }
 
 impl Pending {
@@ -171,7 +193,8 @@ impl Pending {
                 }
                 Err((t, off, e, concat_id)) => {
                     let tx_id = self.entries[t].tx_id.clone();
-                    let because = Some(self.entries[0].tx_id.clone());
+                    let head = &self.entries[0].tx_id;
+                    let because = follows_from(&e, head, real).then(|| head.clone());
                     self.remove(t, Some((localize(e, &concat_id, &tx_id, off), because)));
                 }
             }

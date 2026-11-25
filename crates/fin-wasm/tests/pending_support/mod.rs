@@ -49,6 +49,17 @@ impl Server {
         ops: Vec<Op>,
     ) -> Result<CommittedTx, CoreError> {
         let base_rev = self.store.head(MAIN);
+        self.try_at(author, tx_id, base_rev, ops)
+    }
+
+    /// Commits `ops` as `author`'s tx written at `base_rev` (the store rebases it to the head).
+    pub fn try_at(
+        &mut self,
+        author: &str,
+        tx_id: &str,
+        base_rev: u64,
+        ops: Vec<Op>,
+    ) -> Result<CommittedTx, CoreError> {
         self.store
             .commit(Tx {
                 tx_id: tx_id.into(),

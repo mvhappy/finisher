@@ -164,3 +164,123 @@ fn mode(o: Op, mode: &str) -> Op {
     v["mode"] = mode.into();
     serde_json::from_value(v).unwrap()
 }
+
+/// p1 (held) inserts a clip at the end; p2 trims `c2`'s end, which the record that holds p1
+/// trims too. At p1's record p2 is dropped `SAME_EDGE` against that record, as the server's
+/// serial commit refuses it; p1 committed and is not its `because` (#599).
+#[test]
+fn a_conflict_with_another_record_is_not_because_of_the_head() {
+    let mut s = server();
+    let mut sess = measuring(&mut s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let p1 = [bait(&s), op(clip(&a1, "$c", 12, 1))];
+    sess.propose(&proposal("p1", &p1)).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(trim(&c2, 1))])).unwrap();
+    overflow_and(&mut s, trim(&c2, 1));
+    catch_up(&mut sess, &s);
+    assert_eq!(
+        states(&sess),
+        json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
+    );
+    s.store.commit(form.tx).unwrap();
+    sess.take_events();
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let expect = vec![(json!("p2"), Value::Null, json!("f1"))];
+    assert_eq!(dropped(&ev), expect, "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert_converged(&sess, &s);
+}
+
+/// p1 ripple-inserts `$c` [4, 7); p2 overwrite-inserts a clip 1 s into it. The server refuses
+/// p1: p2, rebased as if p1 had never been, is `REMOVED` against p1, `because` it.
+#[test]
+fn a_drop_past_a_refused_head_is_because_of_it() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 3))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    let cut = clip_on(&a1, "$o", "t1", 5, 2, InsertMode::Overwrite);
+    sess.propose(&proposal("p2", &[op(cut)])).unwrap();
+    sess.take_events();
+    let refused = fin_core::CoreError::new("CONFLICT", "refused");
+    sess.reject("p1", refused).unwrap();
+    let ev = events(&mut sess);
+    let expect = vec![(json!("p2"), json!("p1"), json!("p1"))];
+    assert_eq!(dropped(&ev)[1..], expect, "{ev}");
+    assert_eq!(states(&sess), json!([]));
+}
+
+/// p1 (held) deletes c1; the record that holds it overwrite-extends c2 over c3's first second,
+/// and the next overwrites c3's second one. p2 splits c3 1 s in, a point those records cut off:
+/// at p1's record p2 is dropped `INVALID_RANGE` with no record to blame (a conflict with the
+/// state at the head), and the store refuses the same split written at p2's base too. p1
+/// committed and is not its `because` (#599; `own_commits_drop_nothing`'s seed 1 shrunk).
+#[test]
+fn a_conflict_with_the_head_state_is_not_because_of_the_head() {
+    let mut s = server();
+    let mut sess = measuring(&mut s);
+    let (a1, c1, c2, c3) = (s.id("a1"), s.id("c1"), s.id("c2"), s.id("c3"));
+    let base = s.rev();
+    sess.propose(&proposal("p1", &[bait(&s), op(delete(&c1))]))
+        .unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(split(&c3, 1, "$r"))]))
+        .unwrap();
+    overflow_and(&mut s, mode(trim(&c2, 1), "overwrite"));
+    let over = clip_on(&a1, "$n", "t1", 8, 2, InsertMode::Overwrite);
+    s.foreign("f2", vec![over]);
+    catch_up(&mut sess, &s);
+    assert_eq!(
+        states(&sess),
+        json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
+    );
+    s.store.commit(form.tx).unwrap();
+    sess.take_events();
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(
+        dropped(&ev),
+        vec![(json!("p2"), Value::Null, Value::Null)],
+        "{ev}"
+    );
+    let e = s
+        .try_at("test", "p2", base, vec![split(&c3, 1, "$r")])
+        .expect_err("the store refuses the split");
+    assert_eq!(
+        e.details["conflicts"][0]["reason"], "INVALID_RANGE",
+        "{e:?}"
+    );
+    assert_converged(&sess, &s);
+}
+
+/// Accepted degradation (#599, fin-core's `Mapping`): p0 ripple-deletes c1 [0, 4) and is sent;
+/// p1, written past it, moves c2 to 11 (3 s past c3's end there). Another author moves c1 to
+/// 12 (overwrite, past the end), so p0's record deletes c1 at [12, 16). Past that record p1's
+/// target (15 once p0's inverse re-inserts c1) lies in the range the move carried c1 over, and
+/// the record removes it: `REMOVED` against p0 (blamed on its exact prediction, once the move
+/// arrives), though the store commits p1 written at its base. A mirror recovers only a position
+/// its earlier step removed, not one its later step does.
+#[test]
+fn own_record_removing_a_moved_range_drops_what_lies_there() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let (c1, c2) = (s.id("c1"), s.id("c2"));
+    let base = s.rev();
+    sess.propose(&proposal("p0", &[op(delete(&c1))])).unwrap();
+    let form = sess.mark_sent("p0").unwrap();
+    let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
+    sess.propose(&proposal("p1", &[op(moved.clone())])).unwrap();
+    s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
+    commit_form(&mut s, form).unwrap();
+    sess.take_events();
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let expect = vec![(json!("p1"), Value::Null, json!("p0"))];
+    assert_eq!(dropped(&ev), expect, "{ev}");
+    s.try_at("test", "p1", base, vec![moved])
+        .expect("the store commits p1 written at its base");
+}
