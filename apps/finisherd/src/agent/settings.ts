@@ -36,8 +36,9 @@
 //   (`framesPolicy`). It **fails closed** (the owner's rule that a mistyped value never turns a
 //   privacy switch on): an unusable file, `agents`, `agents.frames` or `projects` withholds for
 //   every project, a non-boolean `send` withholds except for a project naming a boolean, a
-//   non-boolean entry withholds for that project; each is a reported problem. *Built-in loop
-//   only* until the CLI follow-up (#365): Claude Code and Codex read the PNG themselves;
+//   non-boolean entry withholds for that project; each is a reported problem. The built-in loop
+//   reads it per step; Claude Code and Codex at each process start (#365: `Read` of image files
+//   denied, `view_image` off, the model told why; their shell is not covered, `cli/frames.ts`);
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
 //   reads as the default: it never clears the gate by accident).
 //
@@ -308,7 +309,7 @@ export function framesPolicy(serverData: string, projectId: string): FramesPolic
   return f.projects.get(projectId.toLowerCase()) ?? f.send;
 }
 
-/** Whether any project may have its frames withheld (the start's warning about the CLIs). */
+/** Whether any project may have its frames withheld (the start's log of the CLIs' residuals, #365). */
 export function framesOffAnywhere(serverData: string): boolean {
   const f = framesNow(serverData);
   return !f.send.send || [...f.projects.values()].some((p) => !p.send);

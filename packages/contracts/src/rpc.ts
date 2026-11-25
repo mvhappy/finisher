@@ -23,11 +23,5 @@ export type {
 export * from "./rpc/project.schemas.ts";
 export * from "./media.ts";
 
-/**
- * Empty since #230 Task 4e: every RPC is in its feature module. Kept only while
- * `index.test.ts` imports it (#677).
- */
-export const INLINE_RPCS = [] as const;
-
 /** Every RPC: the contract's feature modules' (`rpc/<feature>.ts`, #230). */
 export const FinRpcs = RpcGroup.make(...FEATURE_RPCS);

@@ -86,7 +86,7 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
     if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, auto: true });
   };
 
-  const one = (v: Verified): Effect.Effect<BundledItem, FinError> =>
+  const one = (v: Verified, folders: ReadonlySet<string>): Effect.Effect<BundledItem, FinError> =>
     Effect.gen(function* () {
       const item: BundledItem = { id: v.id, version: v.version, ok: v.ok, ...(v.code === undefined ? {} : { code: v.code }) };
       const row = tables.installedFull(v.id);
@@ -95,6 +95,11 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
         return item;
       }
       if (row !== undefined && row.source === "bundled" && row.version === v.version && row.treeHash === v.treeHash) {
+        // Its store folder is gone (#192): placed again from the app, the row's switch kept.
+        if (!folders.has(row.dir)) {
+          yield* lifecycle.installBundled(root, v, { refill: true });
+          return item;
+        }
         if ((yield* lifecycle.restoreBundled(v.id)) === "enabled") record("plugin.enable", { pluginId: v.id });
         return item;
       }
@@ -107,9 +112,10 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   const sync = (): Effect.Effect<BundledStatus, FinError> =>
     Effect.gen(function* () {
       const verified = yield* attemptJson<Verified[]>(() => native.bundledVerify(root));
+      const folders = new Set((yield* attemptJson<Array<{ dir: string }>>(() => native.installedDirs())).map((d) => d.dir));
       const items: BundledItem[] = [];
       for (const v of verified) {
-        const item = yield* one(v).pipe(
+        const item = yield* one(v, folders).pipe(
           Effect.catch((e) => Effect.as(Effect.logWarning(`finisherd: bundled plugin ${v.id} could not be installed: ${e.code}`), { id: v.id, version: v.version, ok: false, code: e.code } as BundledItem)),
         );
         items.push(item);

@@ -5,6 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { CatalogFailure } from "../protocol.ts";
 import { decodeProbe } from "./probe-codec.ts";
+import { fpStored, fpText } from "./fp-store.ts";
 import { DirChains, base64 } from "./rel.ts";
 import { DisplayPaths } from "./search.ts";
 
@@ -54,12 +55,12 @@ export function pendingStage(db: DatabaseSync, a: Record<string, unknown>): { fi
     .map(() => " AND EXISTS (SELECT 1 FROM stages d WHERE d.fp = f.fp AND d.stage = ? AND d.version = ? AND d.state = 'done')")
     .join("");
   const sql =
-    "SELECT f.id, f.dirId, f.name, f.nameNfc, f.size, CAST(f.mtimeNs AS TEXT) AS mtimeNs, f.fileId, f.dev, f.fp, f.ext, f.kind, f.probe, f.state " +
+    `SELECT f.id, f.dirId, f.name, f.nameNfc, f.size, CAST(f.mtimeNs AS TEXT) AS mtimeNs, f.fileId, f.dev, ${fpText("f.fp")} AS fp, f.ext, f.kind, f.probe, f.state ` +
     "FROM files f LEFT JOIN stages s ON s.fp = f.fp AND s.stage = ? " +
     "WHERE f.state IN (SELECT value FROM json_each(?)) AND f.fp IS NOT NULL " +
     "AND (s.fp IS NULL OR s.version != ? OR s.state = 'stale' OR (s.state = 'failed' AND s.attempts < ? AND s.at <= ?))" +
     depSql +
-    (a.fps === undefined ? "" : " AND f.fp IN (SELECT value FROM json_each(?))") +
+    (a.fps === undefined ? "" : ` AND f.fp IN (SELECT ${fpStored("value")} FROM json_each(?))`) +
     " AND f.id = (SELECT min(g.id) FROM files g WHERE g.fp = f.fp AND g.state IN (SELECT value FROM json_each(?))) " +
     "ORDER BY f.lastChange, f.id LIMIT ?";
   const params: Array<string | number> = [a.stage as string, states, a.version, max, before];
@@ -140,7 +141,7 @@ function stageRows(db: DatabaseSync, args: unknown): { rows: StageRow[] } {
     const v = args[key];
     if (v === undefined) continue;
     if (!strList(v, max)) throw bad("stageRows", key);
-    where.push(`${col} IN (SELECT value FROM json_each(?))`);
+    where.push(`${col} IN (SELECT ${col === "fp" ? fpStored("value") : "value"} FROM json_each(?))`);
     params.push(JSON.stringify(v));
   }
   if (args.stage !== undefined) {
@@ -150,7 +151,7 @@ function stageRows(db: DatabaseSync, args: unknown): { rows: StageRow[] } {
   }
   const limit = args.limit ?? 5000;
   if (!isInt(limit) || limit < 1 || limit > 5000) throw bad("stageRows", "limit");
-  const sql = `SELECT fp, stage, version, state, code, jobId, attempts, at FROM stages${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`} ORDER BY stage, fp LIMIT ?`;
+  const sql = `SELECT ${fpText("fp")} AS fp, stage, version, state, code, jobId, attempts, at FROM stages${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`} ORDER BY stage, fp LIMIT ?`;
   return { rows: db.prepare(sql).all(...params, limit) as unknown as StageRow[] };
 }
 

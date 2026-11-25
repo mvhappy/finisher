@@ -316,6 +316,7 @@ export const ERROR_CLASS = {
   SERVER_SHUTTING_DOWN: "unavailable",
   SERVER_START_FAILED: "unavailable",
   SERVER_TIMEOUT: "unavailable",
+  SERVER_TOO_OLD: "validation",
   SERVER_UNAVAILABLE: "unavailable",
   SERVER_UNTRUSTED: "denied",
   SESSION_BUSY: "conflict",

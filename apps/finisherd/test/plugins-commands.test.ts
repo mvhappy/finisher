@@ -209,7 +209,8 @@ describe("plugin commands", () => {
       expect(e?.code).toBe("PLUGIN_TX_INVALID");
       const problem = (e?.details as { problems: Array<{ code: string; details: unknown; fix?: string }> }).problems[0];
       expect(problem).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
-      expect(problem?.fix).toMatch(/rebuild/);
+      // A plugin newer than this host: update Finisher, or use a build for its schema (#720, 5544388e3).
+      expect(problem?.fix).toMatch(/update Finisher to model schema/);
     }
     // Schema 1 predates plugins and its step up is not an identity.
     expect((errorOf(await r.runCommand("edit", { out: at(1, 8) }))?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBe("SCHEMA_VERSION");

@@ -18,7 +18,7 @@ import { safe } from "../console/safe.ts";
 import { notRememberable } from "./approvals.ts";
 import { rememberable, scopeRefused } from "./remember-scopes.ts";
 import { rawOf } from "./tool-call.ts";
-import { workspaceReach } from "./workspace-wording.ts";
+import { rootReach, workspaceReach } from "./workspace-wording.ts";
 
 export const SESSION_COMMANDS = new Set(["start", "ls", "list", "show", "prompt", "steer", "interrupt", "resume", "end", "rollback", "watch", "approve", "delete", "providers"]);
 
@@ -408,7 +408,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     // At project, a portable card's rule is its portable name (#687 P1), what the file gets.
     const named = found.subject as { command?: unknown; portable?: unknown } | null;
     const ruleText = remember === "project" && typeof named?.portable === "string" ? named.portable : (named?.command ?? found.kind);
-    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String(ruleText))} ${remember === "session" ? "for this session" : remember === "project" ? `in the project's shared finisher.remembered.json${workspaceReach(decision, String(ruleText))}` : "for this project, on this server only"}.`;
+    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String(ruleText))} ${remember === "session" ? "for this session" : remember === "project" ? `in the project's shared finisher.remembered.json${workspaceReach(decision, String(ruleText))}${rootReach(decision, String(ruleText), String(named?.command))}` : "for this project, on this server only"}.`;
     return confirmed<{ approval: Approval; rule?: { id: string; layer: string }; notice?: string }>(c, ctx.prompt, `${what}${remembered}`, proceed, "agent.approval.answer", {
       id,
       decision,

@@ -7988,6 +7988,13 @@ export interface EncoderCaps {
   backend: string;
   class: VendorClass;
   codec: VideoCodec;
+  /**
+   * A hardware encoder's quality environment (#285): the worker's `env_id` digest of its
+   * adapter's full driver version and the OS build, which `finisherd` keys its quality
+   * results by. Absent for software encoders, and when the worker could not read them (the
+   * encoder is then never qualified: exports use software).
+   */
+  envId?: string;
   exportQuality?: ExportQuality;
   /**
    * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
@@ -8041,6 +8048,11 @@ export interface EncoderCheck {
    */
   code?: string;
   codec: VideoCodec;
+  /**
+   * The environment the check ran under: the worker's [`env_id`] for the encoder's adapter
+   * (absent when it could not be read). `finisherd` keeps a verdict only when it is the row's.
+   */
+  envId?: string;
   failure?: QualifyFailure;
   /**
    * Frames encoded a second (encode only).
@@ -13165,9 +13177,9 @@ export interface QualifiedAdapter {
 }
 /**
  * A hardware encoder the export chooser took because it passed this machine's check (6E
- * Task 31): what the host planned with, which the worker holds against its own probe before it
- * opens the encoder (the check's version and the adapter; the driver and the OS build stay in
- * the host's data), and the measures the report names.
+ * Task 31): what the host planned with, which the worker holds against its own facts before it
+ * opens the encoder (the check's version, the adapter and the `envId` digest, recomputed live:
+ * a driver or OS update since the check is a mismatch), and the measures the report names.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "QualifiedEncoder".
@@ -13177,6 +13189,10 @@ export interface QualifiedEncoder {
   backend: string;
   checkVersion: number;
   codec: VideoCodec;
+  /**
+   * The row's [`env_id`] the check was kept under (absent from an older plan: never opened).
+   */
+  envId?: string;
   psnr: number;
   ssim: number;
 }
@@ -13552,7 +13568,7 @@ export interface RenderParams {
   /**
    * The hardware video encoders the export chooser took as qualified on this machine (6E
    * Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
-   * The worker opens no other hardware encoder (`render_encode::qualified_only`).
+   * The worker opens no other hardware encoder (`render_encode::qualified_only_in`).
    */
   qualified?: QualifiedEncoder[];
   /**

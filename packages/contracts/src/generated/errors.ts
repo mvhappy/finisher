@@ -933,6 +933,7 @@ export interface ErrorDetails {
   SERVER_TIMEOUT: {
     [k: string]: unknown;
   };
+  SERVER_TOO_OLD: ServerTooOld;
   SERVER_UNAVAILABLE: {
     [k: string]: unknown;
   };
@@ -1427,6 +1428,24 @@ export interface SandboxNetworkUnfiltered {
   os: string;
   reason: NetworkUnfilteredReason;
 }
+/**
+ * `SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server
+ * cannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the
+ * client's newer stamp). Final: the copy follows read-only; the fix is to update the server.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ServerTooOld".
+ */
+export interface ServerTooOld {
+  /**
+   * The model schema the client writes.
+   */
+  clientSchema: number;
+  /**
+   * The model schema the server runs.
+   */
+  serverSchema: number;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /**
@@ -1535,6 +1554,11 @@ export const SandboxNetworkUnfilteredSchema = Schema.Struct({
   reason: NetworkUnfilteredReasonSchema,
 });
 export const sandboxNetworkUnfilteredMatches: Same<typeof SandboxNetworkUnfilteredSchema.Type, SandboxNetworkUnfiltered> = true;
+export const ServerTooOldSchema = Schema.Struct({
+  clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const serverTooOldMatches: Same<typeof ServerTooOldSchema.Type, ServerTooOld> = true;
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
@@ -1552,4 +1576,5 @@ export const ERROR_DETAILS_SCHEMA = {
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
+  SERVER_TOO_OLD: ServerTooOldSchema,
 } as const;

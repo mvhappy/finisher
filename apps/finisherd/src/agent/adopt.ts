@@ -18,9 +18,16 @@
 // - **Declining**: `agent rules rm <id>` of an adopted allow without `--project` drops this
 //   server's record and declines the line (id and command) here, leaving the file for everyone
 //   else; a later trust skips it (`RuleStore.decline`). `--project` still takes the line out.
+// - **Root lines** (`${folder:<id>}`, `${library:<id>}`, #687 P5, owner question 1 as recommended):
+//   adoptable only while the root is mapped here (else `unmapped`, counted by the prompt); recorded
+//   with the root's binding; a record bound to another mapping counts as no record, and adopting
+//   the line replaces it. The trust is bound to the roots as listed (`rootsHash`,
+//   `expectedRootsHash`); without it (an older client) no root line is adopted.
+import { createHash } from "node:crypto";
 import type { ListedRule, Rule } from "@finisher/contracts";
 import { hostPathRule, hostPathsIn } from "./host-paths.ts";
 import { isPortable } from "./portable-names.ts";
+import { bindingFor, isRootCommand, type MappedRoot, rootOf } from "./portable-roots.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import { declinedKey, type RuleStore } from "./rule-store.ts";
 import { SHELL_TOOLS } from "./shell-tools.ts";
@@ -55,18 +62,41 @@ export interface Adoption {
   readonly adoptable: ReadonlySet<Rule>;
   /** Declined here (`agent rules rm` without `--project`). */
   readonly declined: ReadonlySet<Rule>;
+  /** Root lines whose root is not mapped here (#687 P5): not adoptable. */
+  readonly unmapped: ReadonlySet<Rule>;
 }
 
-/** Which of `rules` (the remembered file's, as read) are adoptable or declined on this server. */
-export function adoptionOf(store: RuleStore, projectId: string, rules: readonly Rule[]): Adoption {
+/** Which of `rules` (the remembered file's, as read) are adoptable, declined or unmapped on this server (`roots`: its mapped roots, P5). */
+export function adoptionOf(store: RuleStore, projectId: string, rules: readonly Rule[], roots: readonly MappedRoot[] = []): Adoption {
   const declined = store.declined(projectId);
-  const out = { adoptable: new Set<Rule>(), declined: new Set<Rule>() };
+  const out = { adoptable: new Set<Rule>(), declined: new Set<Rule>(), unmapped: new Set<Rule>() };
   for (const r of rules) {
-    if (!adoptable(r) || store.recordOf(projectId, r.id) !== undefined) continue;
+    if (!adoptable(r)) continue;
+    const binding = isRootCommand(r.command) ? bindingFor(roots, r.command) : undefined;
+    if (isRootCommand(r.command) && binding === undefined) {
+      out.unmapped.add(r);
+      continue;
+    }
+    const rec = store.recordOf(projectId, r.id);
+    // A record of this line bound to another mapping counts as none (P5).
+    const stale = rec !== undefined && binding !== undefined && rec.file === "remembered" && rec.command === r.command && rec.rootBinding !== binding;
+    if (rec !== undefined && !stale) continue;
     (declined.has(declinedKey(r.id, r.command)) ? out.declined : out.adoptable).add(r);
   }
   return out;
 }
+
+/**
+ * The roots' mappings the remembered file's root allows name (`agent.rules.list`'s `rootsHash`, P5):
+ * `sha256:` of each named root's `<kind>:<id>` and binding here (`-`: not mapped), sorted; `none` without one.
+ */
+export function rootsHashOf(rules: readonly Rule[], roots: readonly MappedRoot[]): string {
+  const named = [...new Set(rules.filter((r) => adoptable(r) && isRootCommand(r.command)).map((r) => `${r.command.slice(r.command.indexOf("${") + 2, r.command.indexOf("}"))}\0${bindingFor(roots, r.command) ?? "-"}`))].sort();
+  return named.length === 0 ? "none" : `sha256:${createHash("sha256").update(named.join("\n")).digest("hex")}`;
+}
+
+/** The folder a root line's root is mapped to here (P5), for the people's listing. */
+export const rootPathOf = (roots: readonly MappedRoot[], command: string): string | undefined => rootOf(roots, command)?.root;
 
 /**
  * Records `chosen` of `rules` for this server (inside the trust's transaction), and answers those
@@ -74,8 +104,8 @@ export function adoptionOf(store: RuleStore, projectId: string, rules: readonly 
  * records (review B1): what the listing showed is what is adopted; an id a pruned record hid is
  * adopted at the next trust, once a listing has shown it.
  */
-export function adoptAll(store: RuleStore, projectId: string, rules: readonly Rule[], chosen: ReadonlySet<Rule>, by: string, at: number): Rule[] {
-  return rules.filter((r) => chosen.has(r) && store.adopt(projectId, r, by, at));
+export function adoptAll(store: RuleStore, projectId: string, rules: readonly Rule[], chosen: ReadonlySet<Rule>, by: string, at: number, roots: readonly MappedRoot[] = []): Rule[] {
+  return rules.filter((r) => chosen.has(r) && store.adopt(projectId, r, by, at, isRootCommand(r.command) ? bindingFor(roots, r.command) : undefined));
 }
 
 /** A listed rule of the remembered file with what adoption says of it (`agent.rules.list`). */

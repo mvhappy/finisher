@@ -83,7 +83,7 @@ import { globMatch } from "../agent/glob.ts";
 import type { AuditInput } from "../control/audit.ts";
 import { finError } from "../errors.ts";
 import type { Invoker } from "../plugins/host/rights.ts";
-import { stripRoots } from "../plugins/scrub.ts";
+import { rebase, stripRoots } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
 import { failureBlockedError, type HookBlockFailure, PLUGIN_ALWAYS_CLOSED, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
@@ -111,7 +111,7 @@ export interface HookBlock {
   readonly reason: string;
   readonly layer: HookLayer;
   /** A plugin's handler that stands as a blocker because the plugin is not active (`reason` is its state). */
-  readonly plugin?: { readonly id: string; readonly state: PluginBlockState };
+  readonly plugin?: { readonly id: string; readonly state: PluginBlockState; readonly install?: { readonly version: string; readonly bundled: boolean } };
   /** A failure resolved to a block (`reason` is `timeout` or `failed`): what failed. */
   readonly failure?: HookBlockFailure;
 }
@@ -239,18 +239,8 @@ const failsClosed = (h: ConfiguredHook, event: HookEvent) =>
 /** A hook's timeout in seconds, as configured (a plugin handler's from its manifest). */
 const timeoutOf = (h: ConfiguredHook): number => h.spec?.timeoutS ?? h.timeoutS ?? HOOK_LIMITS.timeoutS.default;
 
-/** `t` with `dir` and the paths below it (either separator) relative to it: a lint hook's file names stay useful. */
-const relativeTo = (t: string, dir: string): string => {
-  let out = t;
-  for (const d of new Set([dir, dir.replaceAll("\\", "/")])) {
-    if (d.length < 2) continue;
-    const e = d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // A separator after it: `/`, and on Windows a `\` that does not escape a quote (`\"` in JSON text).
-    const sep = process.platform === "win32" ? `(?:/|\\\\(?!["']))` : "/";
-    out = out.replace(new RegExp(`${e}${sep}`, "g"), "").replace(new RegExp(`${e}(?![\\w.@~+-])`, "g"), ".");
-  }
-  return out;
-};
+/** `t` with `dir` and the paths below it relative to it: a lint hook's file names stay useful. */
+const relativeTo = (t: string, dir: string): string => rebase(t, dir, ".");
 
 /**
  * A plugin handler's request (fin-plugin-api's `From<HookRequest>`): the command hook's with
@@ -403,6 +393,8 @@ class Engine implements HookEngineImpl {
     const kept = this.#memo.get(slot);
     if (kept?.key === key) return kept.index;
     const resolved = this.#d.config.resolve(projectId);
+    // The plugin rows changed between the key's digest and the resolution (a store folder went): not kept under that key (#192 review).
+    if ((this.#d.plugins?.digest() ?? "") !== parts[2]) racy = true;
     this.#d.credentials?.retain(projectId, resolved.hooks);
     const index = new Map<HookEvent, ConfiguredHook[]>();
     for (const h of resolved.hooks) {
@@ -455,7 +447,7 @@ class Engine implements HookEngineImpl {
         if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined) {
           // A plugin that is not active: its blocking handler stands as a blocker (`plugin-closed.ts`).
           reason = r.closed;
-          plugin = { id: h.plugin, state: r.closed };
+          plugin = { id: h.plugin, state: r.closed, ...(r.closedInstall === undefined ? {} : { install: r.closedInstall }) };
         } else if ("kind" in r) {
           this.#failed(h, at, r, tag, dir);
           if (!failsClosed(h, event)) continue;

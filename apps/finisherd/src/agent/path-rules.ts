@@ -47,7 +47,8 @@
 //   named by that walk (the file at risk) and never lifted, and a path that does not normalise
 //   is never lifted. A target of the session's project also has its portable name
 //   (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`, #687 P1; one of the session's own
-//   workspace `tool:<Tool>(${workspace}/<relative>)`, P4), which a portable
+//   workspace `tool:<Tool>(${workspace}/<relative>)`, P4; one under a mapped linked folder or library
+//   `${folder:<id>}/…` or `${library:<id>}/…`, P5, `portable-roots.ts`), which a portable
 //   remembered allow lifts by exactly as the resolved name; the card carries it. **Portable
 //   denies** are matched on their project folder's real path (a `${workspace}` one on the session's workspace), resolved with the rule folders in
 //   one wait (`path-rule-folders.ts`): a folder that fails or does not answer holds the deny for its family, late. `RequestPaths.targets` gives the same names to
@@ -97,6 +98,7 @@ import { type Decided, decidedOf, type Late } from "./path-identity.ts";
 import { resolveFolders } from "./path-folders.ts";
 import { ruleFolders, UNMAPPED } from "./path-rule-folders.ts";
 import { portableNameIn } from "./portable-names.ts";
+import { type MappedRoot, namingCandidates } from "./portable-roots.ts";
 export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
@@ -148,6 +150,8 @@ export interface PathRuleContext {
   readonly bind?: boolean;
   /** The session's project folder: a target under its real path has a portable name (`portable-names.ts`, #687 P1). */
   readonly project?: string;
+  /** The server's mapped linked folders and libraries, as the layers took them (`Layered.roots`): a target under one has a `${folder:<id>}` or `${library:<id>}` name (#687 P5). */
+  readonly roots?: readonly MappedRoot[];
 }
 
 /** The path rule a request meets. */
@@ -201,7 +205,7 @@ interface Lexical {
   readonly alias?: string;
 }
 
-function lexicalOf(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined): Lexical {
+function lexicalOf(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined, aliasText?: string): Lexical {
   const t = raw.trim();
   const star = t.indexOf("*");
   const literal = star < 0 ? t : t.slice(0, star);
@@ -222,7 +226,8 @@ function lexicalOf(raw: string, cwd: string | undefined, home: string | undefine
   if ((relative && cwd === undefined) || ((dirText === "~" || dirText.startsWith("~/")) && home === undefined)) return own;
   const folder = cliResolve(dirText === "" ? "." : dirText, cwd ?? "/", home ?? "", env);
   if (folder === null) return own;
-  const alias = relative && given !== undefined && given !== cwd ? cliResolve(dirText === "" ? "." : dirText, given, home ?? "", env) : null;
+  // A `${workspace}` deny's folder under the given spelling too (`aliasText`, #763 O2), as a relative rule's.
+  const alias = relative && given !== undefined && given !== cwd ? cliResolve(dirText === "" ? "." : dirText, given, home ?? "", env) : aliasText === undefined ? null : (lexicalOf(aliasText, cwd, home, env, undefined).folder ?? null);
   return alias === null || alias === folder ? { ...own, folder, rest } : { ...own, folder, rest, alias };
 }
 
@@ -254,14 +259,14 @@ function patternOf(l: Lexical, real: string | null | undefined, env: PathEnv, fo
 const lexicals = new WeakMap<PathEnv, Map<string, Lexical>>();
 const patterns = new WeakMap<Lexical, { readonly real: string | null | undefined; readonly pattern: Pattern }>();
 
-function lexicalCached(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined): Lexical {
+function lexicalCached(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined, aliasText?: string): Lexical {
   let m = lexicals.get(env);
   if (m === undefined) lexicals.set(env, (m = new Map()));
-  const key = `${cwd ?? ""}\0${given ?? ""}\0${home ?? ""}\0${raw}`;
+  const key = `${cwd ?? ""}\0${given ?? ""}\0${home ?? ""}\0${aliasText ?? ""}\0${raw}`;
   let l = m.get(key);
   if (l === undefined) {
     if (m.size >= RESOLVE_MAX) m.delete(m.keys().next().value!);
-    m.set(key, (l = lexicalOf(raw, cwd, home, env, given)));
+    m.set(key, (l = lexicalOf(raw, cwd, home, env, given, aliasText)));
   }
   return l;
 }
@@ -455,7 +460,7 @@ export class RequestPaths {
   /**
    * The portable name of a target (its path as `targetOf` spells it; module docs, "Lifts";
    * `portable-names.ts` `portableNameIn`): under the requesting session's workspace
-   * (`${workspace}`, P4), else under the session's project. None without a project, a project or
+   * (`${workspace}`, P4), else under the session's project, else under a mapped root (P5). None without a project, a project or
    * sessions folder that does not resolve in time, or a workspace that does not resolve.
    */
   async portableOf(path: string): Promise<string | undefined> {
@@ -465,9 +470,12 @@ export class RequestPaths {
     const { cwd, resolved } = await this.spelling();
     const sessionsDir = env.path.join(dir, "workspace");
     this.#roots ??= resolveFolders(new Set([dir, sessionsDir]), env).then((m) => ({ project: m.get(dir) ?? undefined, sessions: m.get(sessionsDir) }));
-    const { project, sessions } = await this.#roots;
+    // The mapped roots that may hold it (#687 P5), resolved off the loop as the project folder is.
+    const candidates = namingCandidates(this.#ctx.roots ?? [], path, env.platform);
+    const [{ project, sessions }, found] = await Promise.all([this.#roots, candidates.length === 0 ? undefined : resolveFolders(new Set(candidates.map((c) => c.root)), env)]);
     if (cwd === undefined || !resolved || project === undefined || sessions === undefined) return undefined;
-    return portableNameIn(this.#tool, path, { project, workspace: cwd, ...(sessions === null ? {} : { sessions }) }, env.platform);
+    const mapped = candidates.map((c) => ({ kind: c.kind, id: c.id, root: c.root, real: found?.get(c.root) }));
+    return portableNameIn(this.#tool, path, { project, workspace: cwd, ...(sessions === null ? {} : { sessions }), mapped }, env.platform);
   }
 
   /** Whether the request is past the lift cap (module docs, "The cap"), decided without touching the file system. */
@@ -519,7 +527,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   // The workspace as given, normalised lexically (never resolved): a search spelled through it is inside it too.
   const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(givenOf(ctx.workspace), cwd, ctx.home ?? "", env) ?? undefined);
   // The project folders and the rule folders, in one wait (`path-rule-folders.ts`, #717).
-  const { texts, lexical, real } = await ruleFolders(applicable, env, spelled === null ? undefined : (t) => lexicalCached(t, cwd, ctx.home, env, given), { cwd, resolved });
+  const { texts, lexical, real } = await ruleFolders(applicable, env, spelled === null ? undefined : (t, alias) => lexicalCached(t, cwd, ctx.home, env, given, alias), { cwd, resolved, given });
   let ask: PathRuleHit | undefined;
   // A deny held only for want of an answer yields to one that matched (review I2): returned last.
   let unsureDeny: PathRuleHit | undefined;

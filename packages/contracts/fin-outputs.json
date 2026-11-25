@@ -2571,7 +2571,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (then nothing\nis committed, #712; a `batch` line commits with the others).",
               "properties": {
                 "key": {
                   "type": "string"
@@ -10819,7 +10819,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (then nothing\nis committed, #712; a `batch` line commits with the others).",
               "properties": {
                 "key": {
                   "type": "string"
@@ -30558,6 +30558,49 @@
           ],
           "type": "string"
         },
+        "FontsRepin": {
+          "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (then nothing\nis committed, #712; a `batch` line commits with the others).",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "pinnedAfter": {
+              "$ref": "#/$defs/RepinFile"
+            },
+            "pinnedBefore": {
+              "description": "A catalog pin's file and catalog version.",
+              "properties": {
+                "catalog": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sha256",
+                "catalog"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "unchanged": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "key",
+            "pinnedBefore",
+            "pinnedAfter"
+          ],
+          "type": "object"
+        },
         "Rational": {
           "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
@@ -30607,7 +30650,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
+      "description": "`fin fonts repin`: the commit, the head it left `unchanged` (the pin already holds the\ncatalog's file: no commit, no record, as `asset reprobe` answers, #712), or with\n`--dry-run` the plan; `kind` says which.",
       "oneOf": [
         {
           "description": "A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the\nid the commit minted.",
@@ -30644,7 +30687,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (then nothing\nis committed, #712; a `batch` line commits with the others).",
               "properties": {
                 "key": {
                   "type": "string"
@@ -30709,6 +30752,51 @@
           "type": "object"
         },
         {
+          "description": "A repin that changes nothing: `rev` the head as read, nothing committed.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "unchanged",
+              "type": "string"
+            },
+            "resolved": {
+              "$ref": "#/$defs/FontsRepin"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unchanged": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "unchanged",
+            "rev",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A planned write (`--dry-run`, or offline): the ids a commit would mint.",
           "properties": {
             "bindings": {
@@ -30746,7 +30834,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (then nothing\nis committed, #712; a `batch` line commits with the others).",
               "properties": {
                 "key": {
                   "type": "string"
