@@ -6,17 +6,18 @@ shapes (items 1, 3, 4, 5, 7, 18–31) with the output conventions as a check ove
 output, RPC result and stream element as one key-type map (coordinator, 2026-11-25).
 
 ## Status
-- Re-check fixes (2026-11-25): stored shapes kept (proxy/wave results, state.json consent),
-  non-object job values wrapped on the wire, keychain warning details, review subject/plan/
-  actors typed, OUTPUT_OPEN_OBJECT over RPC outputs, `{not}` untyped. Not merged.
+- Re-check fixes verified (2026-11-25); sp4c-edit-breadth merged in at 3b15e6c7d. Not merged.
+- Storage audit done: every stored type keeps its names and values; renames only on the wire.
+  Old stored rows tested: events/state.json consent, job results, review and comment rows.
 
 ## Next step
-- Coordinator: decide the two scoped allow-list entries (below); then review and merge.
+- Coordinator: decide the captionStyle allow-list entry (below); then review and merge.
 
 ## Blockers/questions
-- OUTPUT_OPEN_OBJECT allow-list (scripts/output-conventions-allow.json): `rpc:snapshot.get`
-  `project` (whole model) and `rpc:plugin.content.get` `formatTemplate` (RcRule untagged).
+- scripts/output-conventions-allow.json `captionStyle` (rpc:plugin.content.get): not covered
+  by the coordinator's two kept exceptions (snapshot.get project, formatTemplate).
 - #740: type fin's registry_output::Object values and untyped list elements.
 
 ## Last verification
-- See the re-check report; base failures as before: #560, #713, #700, #701, #644, #737.
+- 2026-11-25: gates 56/56; cargo tests of changed crates and fin (FIN_REQUIRE_SERVER=1) pass
+  except base #743; targeted finisherd vitest and tsc pass; regen clean.
