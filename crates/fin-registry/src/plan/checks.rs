@@ -189,6 +189,30 @@ pub(super) fn action(
     Ok((PlanAction::Downgrade, from, old))
 }
 
+/// `commandsRemoved {names}` (#550): the installed version's running spellings (`installed`)
+/// that the planned manifest `m` has neither as a command name nor as an alias, live or retired,
+/// sorted. A rename that keeps the old name as an alias, or retires it, warns nothing; the host
+/// keeps every spelling it saw, so a rule on a removed one still holds, but anything that runs it
+/// stops working.
+pub(super) fn commands_removed(m: &Manifest, installed: &[String]) -> Option<PlanWarning> {
+    let planned: std::collections::BTreeSet<&str> = m
+        .contributes
+        .commands
+        .iter()
+        .flat_map(|c| {
+            std::iter::once(c.name.as_str()).chain(c.aliases.iter().map(|a| a.name.as_str()))
+        })
+        .collect();
+    let mut gone: Vec<&str> = installed
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !planned.contains(n))
+        .collect();
+    gone.sort_unstable();
+    gone.dedup();
+    (!gone.is_empty()).then(|| PlanWarning::new("commandsRemoved", json!({ "names": gone })))
+}
+
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
     let code = match l.class {
         LicenceClass::Copyleft | LicenceClass::WeakCopyleft => "copyleft",
