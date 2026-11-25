@@ -213,7 +213,11 @@ describe("the group", () => {
     const success = FinRpcs.requests.get("agent.watch")!.successSchema;
     const item = RpcSchema.isStreamSchema(success) ? success.success : success;
     const encode = (v: unknown) => Effect.runPromise(Schema.encodeUnknownEffect(item as Schema.Codec<unknown, unknown, never, never>)(v));
-    for (const w of watchSamples) expect(await encode(w)).toEqual(JSON.parse(JSON.stringify(w)));
+    // The wire's names (#571): a node is `nodeInfo` with its session as `session`, the session's
+    // usage `sessionUsage`; the rest is as stored.
+    for (const w of watchSamples) expect(await encode(w)).toEqual(JSON.parse(JSON.stringify(Schema.encodeSync(WatchItem as Schema.Codec<unknown, unknown, never, never>)(w))));
+    const added = (await encode(watchSamples[0])) as { nodeInfo: { session: string } };
+    expect(added.nodeInfo.session).toBe("s1");
   });
 });
 
