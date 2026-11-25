@@ -20,6 +20,9 @@
 //!   [`crate::core::tolerant`]): what this build does not know is skipped, and from the first
 //!   value that left anything out the copy is *partial*, following but read-only
 //!   ([`Session::writable`]). A floor above this build is `NEWER_FORMAT` `class: "breaking"`.
+//! - **One model step ahead** (#720). An item older than this build (its server is older) is
+//!   upcast as storage reads its own records ([`fin_core::upgrade::upcast_committed`]) before
+//!   it replays, so the copy follows an older server's records.
 //! - **Plans are `fin look`'s plans:** [`fin_core::eval::eval_frame`] and
 //!   [`fin_core::eval::eval_audio`], hashed by [`plan_hash`] exactly as the look and render
 //!   pipelines and the 4C corpus hash them. Without a measurer captions are unmeasured
@@ -28,7 +31,7 @@
 use std::collections::BTreeMap;
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
-use fin_core::upgrade::read_snapshot;
+use fin_core::upgrade::{read_snapshot, upcast_committed};
 use fin_core::{Applied, CommittedTx, CoreError, Project, Rational, SCHEMA_VERSION, TextMeasurer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -152,7 +155,9 @@ impl Session {
     /// (re-snapshot); `REPLAY_FAILED` from [`fin_core::apply_committed`], with its code and
     /// details and the client's fix (re-snapshot); `NEWER_FORMAT` for an item one step newer
     /// whose floor is above this build (an item whose floor it meets is read tolerantly and may
-    /// make the copy partial, module docs). A record of a pending tx resolves it; every record
+    /// make the copy partial, module docs); `SCHEMA_VERSION` for an older item with no step up (an
+    /// older item is upcast first, [`fin_core::upgrade::upcast_committed`], module docs). A
+    /// record of a pending tx resolves it; every record
     /// recomputes the pending ones ([`Session::take_events`] says what happened).
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<u64, CoreError> {
         let value: Value =
@@ -160,8 +165,11 @@ impl Session {
         if let Some(version) = tolerant::newer(&value)? {
             return self.apply_newer(value, version);
         }
-        let c: CommittedTx =
-            serde_json::from_value(value).map_err(|e| invalid("committed tx", e))?;
+        let c: CommittedTx = if tolerant::older(&value) {
+            upcast_committed(value)?
+        } else {
+            serde_json::from_value(value).map_err(|e| invalid("committed tx", e))?
+        };
         self.next_rev(c.rev)?;
         let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
             .map_err(|e| e.with_fix(REPLAY_FIX))?;

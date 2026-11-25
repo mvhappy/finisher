@@ -253,3 +253,43 @@ fn additive_record_with_an_unknown_null_member_stays_writable() {
     assert_eq!(sess.project(), &s.head());
     sess.writable().unwrap();
 }
+
+/// A client one model step ahead of its server (#720): the older server serves its records at
+/// its own version, below this build's. The session upcasts them (the tx through the record
+/// steps, the diff by shape) as storage reads its own, and follows: no `REPLAY_FAILED`, the
+/// copy stays writable, and a later record at this build's version applies after it.
+#[test]
+fn older_record_replays() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let mut v = serde_json::to_value(s.foreign("o1", vec![op])).unwrap();
+    v["tx"]["schemaVersion"] = json!(SCHEMA_VERSION - 1);
+    assert_eq!(sess.apply(&v.to_string()).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+    let op = marker(&s, "$n", 2);
+    let later = s.foreign("o2", vec![op]);
+    assert_eq!(
+        sess.apply(&serde_json::to_string(&later).unwrap()).unwrap(),
+        s.rev()
+    );
+    assert_eq!(sess.project(), &s.head());
+}
+
+/// An older record with no path up (below every step) is refused as it is (`SCHEMA_VERSION`
+/// naming both), never replayed as damage, and changes nothing.
+#[test]
+fn record_older_than_every_step_is_refused_unchanged() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let before = sess.project().clone();
+    let op = marker(&s, "$m", 1);
+    let mut v = serde_json::to_value(s.foreign("o1", vec![op])).unwrap();
+    v["tx"]["schemaVersion"] = json!(0);
+    let e = sess.apply(&v.to_string()).unwrap_err();
+    assert_eq!(e.code, "SCHEMA_VERSION", "{e:?}");
+    assert_eq!(e.details["supported"], SCHEMA_VERSION, "{e:?}");
+    assert_eq!(sess.project(), &before);
+    assert_eq!(sess.rev(), s.rev() - 1);
+}
