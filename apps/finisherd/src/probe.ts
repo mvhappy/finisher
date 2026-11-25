@@ -99,7 +99,8 @@ function probeFile(
     if (worker === undefined) return here;
     // MEDIAIO-2 part 2: tables over the in-process limit are read by a cold worker, granted this file alone.
     const via = route.via === "library" ? ({ via: "library", row: route.row } as const) : ({ via: "path" } as const);
-    return Effect.catchIf(here, inProcessLimit, (e) => worker.probes.probe(via, path, e, worker.deadline));
+    const opts = { ...(worker.deadline === undefined ? {} : { deadline: worker.deadline }), ...(projectId === undefined ? {} : { projectId }) };
+    return Effect.catchIf(here, inProcessLimit, (e) => worker.probes.probe(via, path, e, opts));
   });
 }
 

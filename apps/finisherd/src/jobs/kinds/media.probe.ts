@@ -10,6 +10,8 @@
 //   opened (a `legacy` location, `host.path`: never in the params), whose content the materialiser
 //   checks against `params.fingerprint` before it grants it. The worker probes the one handle its
 //   binding opens and refuses another fingerprint (`FILE_CHANGED`).
+// - **One job per file** (`dedupe`: the fingerprint and `source`, the host's digest of the bound
+//   file), at most [`PROBE_POOL`] at once (the `probe` pool), in the caller's project.
 // - **Limits** (as `media.svgCheck`'s): the worker's own address-space limit on Linux (`RLIMIT_AS`,
 //   4 GiB, set before it opens the file: `media_probe.rs`), the worker's sample limit (16 Mi a
 //   track; past it `MEDIA_LIMIT`), and the host's memory rule below. One attempt.
@@ -59,6 +61,12 @@ export function probeRequest(p: MediaProbeParams, host: unknown): MaterialiseReq
   };
 }
 
+/** At most this many `media.probe` jobs run at once (the `probe` pool; `fin_probe::PROBE_PERMITS`). */
+export const PROBE_POOL = 2;
+
+/** `[kind, fingerprint, source, hash]`: concurrent probes of one file and content share a job. */
+export const mediaProbeDedupe = (p: MediaProbeParams): string => JSON.stringify([MEDIA_PROBE, p.fingerprint, p.source, p.hash === true]);
+
 /** `media.probe` v1. */
 export function mediaProbeKind(over: { readonly timeoutS?: number; readonly memory?: MemoryRule } = {}): KindSpec<MediaProbeParams, Probe> {
   return {
@@ -66,7 +74,8 @@ export function mediaProbeKind(over: { readonly timeoutS?: number; readonly memo
     version: 1,
     family: "media",
     scopes: ["project.read"],
-    resources: ["cpu"],
+    // One cpu slot and one of the two `probe` slots (`PROBE_POOL`, review S1).
+    resources: ["cpu", "probe"],
     warm: false,
     defaultPriority: "normal",
     qos: "normal",
@@ -74,6 +83,8 @@ export function mediaProbeKind(over: { readonly timeoutS?: number; readonly memo
     maxAttempts: 1,
     files: [...INPUT_FILES],
     memory: over.memory ?? MEDIA_PROBE_MEMORY,
+    // One job per file and content (review S1): `source` is the host's digest of the bound file.
+    dedupe: mediaProbeDedupe,
     // The library file's root, `expect` and `hydrate` are the host's (#327, #654).
     workerParams: (p) => (p.file == null ? p : { ...p, file: workerLibraryFile(p.file) }),
     journal: mediaJournal,

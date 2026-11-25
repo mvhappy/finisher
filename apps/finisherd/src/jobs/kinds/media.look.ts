@@ -37,6 +37,7 @@ import { mediaListenKind } from "./media.listen.ts";
 import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { mediaProbeKind } from "./media.probe.ts";
+import type { MediaProbeWorker } from "../../media/probe-worker.ts";
 import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaPreviewFramesKind } from "./media.previewFrames.ts";
@@ -92,6 +93,8 @@ export interface MediaKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.probe` for a file over the in-process sample limit (the matte's probe; MEDIAIO-2 part 2). */
+  readonly mediaProbes?: MediaProbeWorker;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** Tests shorten `media.templateCheck`'s limits. */

@@ -49,6 +49,7 @@ import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
 import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
+import { type MediaProbeWorker, workerBackedProbe } from "../../media/probe-worker.ts";
 import { Effect } from "effect";
 import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
@@ -178,6 +179,8 @@ export interface MatteKindDeps {
   readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
   readonly jobsRoot?: string;
+  /** The matte file's probe over the in-process sample limit (MEDIAIO-2 part 2); absent: in process only. */
+  readonly mediaProbes?: MediaProbeWorker;
 }
 
 /** What a matte job answers once committed. */
@@ -258,6 +261,8 @@ export function matteFromLog(found: unknown, txId: string, author: string | unde
 /** `media.matteEncode` v1. */
 export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeParams, unknown> {
   const root = deps.jobsRoot ?? join(deps.serverData, "jobs");
+  // A matte as long as its source may hold more frames than the in-process probe reads.
+  const probeMatte = deps.mediaProbes === undefined ? (path: string) => probe(path) : workerBackedProbe(deps.mediaProbes);
   return {
     kind: MEDIA_MATTE_ENCODE,
     version: 1,
@@ -330,7 +335,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           return yield* Effect.gen(function* () {
             yield* liveCaller(deps, meta);
             const final = join(dir, path);
-            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probe(final), final));
+            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probeMatte(final, p.projectId), final));
             const snap = yield* deps.projects.snapshot(p.projectId, branch);
             const schemaVersion = (snap.project as { schemaVersion?: unknown } | null)?.schemaVersion;
             if (typeof schemaVersion !== "number") return yield* Effect.fail(finError("INTERNAL", "the branch head has no schemaVersion", { projectId: p.projectId, branch }));

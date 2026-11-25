@@ -16,8 +16,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_PROBE, MEDIA_PROBE_MEMORY, mediaProbeKind, probeRequest } from "../src/jobs/kinds/media.probe.ts";
-import { inProcessLimit, mediaProbeWorker } from "../src/media/probe-worker.ts";
+import { MEDIA_PROBE, MEDIA_PROBE_MEMORY, mediaProbeDedupe, mediaProbeKind, PROBE_POOL, probeRequest } from "../src/jobs/kinds/media.probe.ts";
+import { defaultPools } from "../src/jobs/pools.ts";
+import { inProcessLimit, mediaProbeWorker, probeSource, workerBackedProbe } from "../src/media/probe-worker.ts";
+import { makePcmService } from "../src/media/pcm.ts";
+import { makeProxyService } from "../src/media/proxy.ts";
 import { probeFor } from "../src/probe.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { fastFingerprint } from "./support/media.ts";
@@ -41,7 +44,7 @@ afterEach(async () => {
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 /** A test engine whose media family runs `media.probe`, and `asset.probe` over it. */
-async function setup() {
+async function setup(opts: { mediaProbeWaitMs?: number } = {}) {
   const serverData = mkdtempSync(join(work, "sd-"));
   const t: TestEngine = await testEngine({
     serverData,
@@ -52,27 +55,37 @@ async function setup() {
     registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) },
     projects,
     mediaProbes: mediaProbeWorker({ engine: () => t.engine }),
+    ...(opts.mediaProbeWaitMs === undefined ? {} : { mediaProbeWaitMs: opts.mediaProbeWaitMs }),
   };
+  const jobs = () => t.events.filter((e) => e.type === "state" && e.job.kind === MEDIA_PROBE).map((e) => (e as { job: { project?: string } }).job);
   const probe = (path: string, as?: "matte") => Effect.runPromise(assetProbe(deps, LOCAL, "p1", path, as));
   const fail = (path: string) => Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", path))) as Promise<FinError>;
-  return { t, deps, probe, fail, submitted };
+  return { t, deps, probe, fail, submitted, jobs };
 }
 
 describe("the kind", () => {
   test("cold, cpu, one attempt, 60 s, 3 GiB resident; its params are fin-media's", () => {
     const k = mediaProbeKind();
-    expect(k).toMatchObject({ kind: MEDIA_PROBE, version: 1, family: "media", resources: ["cpu"], warm: false, timeoutS: 60, maxAttempts: 1, memory: MEDIA_PROBE_MEMORY });
+    expect(k).toMatchObject({ kind: MEDIA_PROBE, version: 1, family: "media", resources: ["cpu", "probe"], warm: false, timeoutS: 60, maxAttempts: 1, memory: MEDIA_PROBE_MEMORY });
     expect(MEDIA_PROBE_MEMORY).toEqual({ fixedMiB: 3072, sampledMiB: 4096, commitMiB: 4096 });
     expect(k.files).toEqual([{ name: "in/inputs.json", mode: "read" }, { name: "in/inputs.local.json", mode: "read" }]);
-    const ok: MediaProbeParams = { fingerprint: "fp2:ab", hash: true };
+    const ok: MediaProbeParams = { fingerprint: "fp2:ab", source: "a".repeat(64), hash: true };
     expect(validateJobParams(MEDIA_PROBE, 1, ok)).toMatchObject({ ok: true });
     // A path is never a param: the host binds the file (`host.path`).
     expect(validateJobParams(MEDIA_PROBE, 1, { ...ok, path: "/etc/passwd" })).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_PROBE, 1, { fingerprint: "" })).toMatchObject({ ok: false });
+    expect(validateJobParams(MEDIA_PROBE, 1, { ...ok, source: "/m/a.mp4" })).toMatchObject({ ok: false });
+    // One job per file and content, at most two at once (review S1).
+    expect(k.resources).toEqual(["cpu", "probe"]);
+    expect(defaultPools(8).size("probe")).toBe(PROBE_POOL);
+    expect(mediaProbeDedupe(ok)).toBe(JSON.stringify([MEDIA_PROBE, "fp2:ab", "a".repeat(64), true]));
+    expect(mediaProbeDedupe({ ...ok, source: "b".repeat(64) })).not.toBe(mediaProbeDedupe(ok));
+    expect(probeSource({ via: "path" }, "/m/a.mp4")).toMatch(/^[0-9a-f]{64}$/);
+    expect(probeSource({ via: "path" }, "/m/a.mp4")).not.toBe(probeSource({ via: "path" }, "/m/b.mp4"));
   });
 
   test("a path is bound as a legacy asset checked by the in-process fingerprint; a library file by its row, granted alone", () => {
-    const p: MediaProbeParams = { fingerprint: "fp2:ab" };
+    const p: MediaProbeParams = { fingerprint: "fp2:ab", source: "a".repeat(64) };
     expect(probeRequest(p, { path: "/m/a.mp4" })).toEqual({
       inputs: { version: 1, inputs: [{ name: "asset:probe", kind: "file", source: { type: "asset", asset: "probe", legacy: true }, identity: { fingerprint: "fp2:ab" } }] },
       roots: JSON.stringify({ project: "/m", libraries: {}, folders: {} }),
@@ -112,6 +125,8 @@ describe("through a real media worker", () => {
     expect(answer.media?.video?.frames).toBe(IN_PROCESS + 1);
     expect(answer.contentHash).toMatch(/^blake3:[0-9a-f]{64}$/);
     expect(s.submitted()).toBe(1);
+    // The job is the project's (review S3).
+    expect(s.jobs().every((j) => j.project === "p1")).toBe(true);
     // As a matte too: the worker's probe, then `Probe::matte`.
     const matte = await s.probe(over, "matte");
     expect(matte.kind).toBe("matte");
@@ -136,4 +151,58 @@ describe("through a real media worker", () => {
     expect(e.code).toBe("FILE_CHANGED");
     expect(s.submitted()).toBe(1);
   }, 120_000);
+
+  test("concurrent probes of one file share one job (review S1)", async () => {
+    const s = await setup();
+    const [a, b] = await Promise.all([s.probe(over), s.probe(over)]);
+    expect(a.fingerprint).toBe(b.fingerprint);
+    expect(s.submitted()).toBe(1);
+  }, 120_000);
+
+  test("a deadline the in-process phase spent submits nothing (review S2)", async () => {
+    const s = await setup({ mediaProbeWaitMs: 0 });
+    const e = await s.fail(over);
+    expect(e.code).toBe("WAIT_TIMEOUT");
+    expect(s.submitted()).toBe(0);
+  }, 120_000);
 });
+
+/** A project whose asset `a1` is the file `name` in `work`, as the proxy and PCM services read it. */
+function registryOver(name: string, fingerprint: string) {
+  const a1 = { kind: "media", fingerprint, location: { root: { kind: "project" }, path: name }, video: { width: 320, height: 180 }, audio: { sampleRate: 48_000, channels: 2 }, duration: String(IN_PROCESS + 1) + "/1000" };
+  return {
+    ensure: () => Effect.void,
+    resolveBranch: (_: string, b: string) => Effect.succeed(b),
+    snapshot: () => Effect.succeed({ rev: 1, project: { assets: { a1 } }, generation: { incarnation: "i", n: 0 } }),
+    dirOf: () => work,
+  };
+}
+
+describe("planning an asset over the in-process limit (review B1)", () => {
+  test("the proxy and PCM services read its probe through the worker", async () => {
+    const s = await setup();
+    const registry = registryOver("over.mp4", fastFingerprint(over));
+    const proxies = makeProxyService({ registry: registry as never, engine: s.t.engine, capabilities: () => Effect.succeed({}), cache: () => undefined });
+    const source = await Effect.runPromise(proxies.source("p1", "a1", "main"));
+    expect(source).toMatchObject({ fingerprint: fastFingerprint(over) });
+    const pcm = makePcmService({ registry: registry as never, engine: s.t.engine, cache: () => undefined });
+    const exit = await Effect.runPromiseExit(pcm.planFeed("p1", "main", "a1"));
+    // Planned, or refused for its codec: never the in-process limit.
+    const refused = exit._tag === "Failure" ? JSON.stringify(exit.cause) : "";
+    expect(refused).not.toContain("inProcessLimit");
+    expect(s.submitted()).toBeGreaterThanOrEqual(1);
+    expect(s.jobs().every((j) => j.project === "p1")).toBe(true);
+  }, 120_000);
+
+  test("the fallback takes only the in-process limit's refusal", async () => {
+    const calls: string[] = [];
+    const worker = { probe: () => Effect.sync(() => (calls.push("worker"), { kind: "media", fingerprint: "fp2:x", size: 1 } as Probe)) };
+    const refused = { code: "MEDIA_LIMIT", message: "over", details: { limit: "maxSamples", inProcessLimit: true, fingerprint: "fp2:x" } };
+    const over = workerBackedProbe(worker, async () => Promise.reject(Object.assign(new Error("over"), refused, { finNode: true })));
+    expect(JSON.parse(await over("/m/a.mp4", "p1"))).toMatchObject({ fingerprint: "fp2:x" });
+    const corrupt = workerBackedProbe(worker, async () => Promise.reject(Object.assign(new Error("bad"), { code: "MEDIA_CORRUPT", details: {}, finNode: true })));
+    await expect(corrupt("/m/a.mp4")).rejects.toMatchObject({ code: "MEDIA_CORRUPT" });
+    expect(calls).toEqual(["worker"]);
+  });
+});
+

@@ -9,7 +9,7 @@ import { mediaHashKind, type MediaWiring } from "./media/wiring.ts";
 export interface ServerKindDeps {
   readonly plugins: { register(r: KindRegistry): void };
   readonly pluginCommand: KindSpec;
-  readonly media: Pick<MediaWiring, "kindDeps" | "svgChecks" | "templateChecks" | "renderHooks" | "exportsSwept" | "shaderCache" | "hashKindDeps">;
+  readonly media: Pick<MediaWiring, "kindDeps" | "svgChecks" | "templateChecks" | "renderHooks" | "exportsSwept" | "shaderCache" | "hashKindDeps" | "mediaProbes">;
   /** The `media` family's server-side reads (the rest is the media wiring's). */
   readonly mediaKinds: Pick<MediaKindDeps, "serverData" | "projects" | "credentials" | "libraryRoots" | "looked">;
   /** A test build's own kinds (`jobs.register`). */
@@ -30,6 +30,7 @@ export function serverKinds(d: ServerKindDeps): (r: KindRegistry) => void {
       templateChecks: media.templateChecks,
       renderHooks: media.renderHooks,
       exportsSwept: media.exportsSwept,
+      mediaProbes: media.mediaProbes,
       ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }),
     });
     d.extra?.(r);
