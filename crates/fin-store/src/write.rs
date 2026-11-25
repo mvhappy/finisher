@@ -92,6 +92,8 @@ pub(crate) struct WriteCtx<'a> {
     /// A commit with `seenRev`: its `seenThrough` (`branch::seen_window`), noted on the store
     /// only when the write is committed ([`crate::Store::take_seen_through`]).
     pub seen_through: Option<u64>,
+    /// The project's id, for the errors a write's checks return.
+    project_id: String,
 }
 
 impl WriteCtx<'_> {
@@ -110,7 +112,29 @@ impl WriteCtx<'_> {
     /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
     pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
         crate::guard::check(&self.guard, info)?;
+        self.refuse_catching_up(&info.id)?;
         self.refuse_partial(&info.id)
+    }
+
+    /// `PROJECT_READ_ONLY` (`CATCHING_UP`) when branch `id`, written to or read as a merge,
+    /// pick, drop or fork source, rests on a differing seed (#578, spec §3.8). A dry run is
+    /// not refused: like every read-only reason, it only plans.
+    pub(crate) fn refuse_catching_up(&self, id: &str) -> Result<(), StoreError> {
+        if self.dry_run {
+            return Ok(());
+        }
+        match crate::diffs::catching_up(self.txn, id)? {
+            Some(seed) => {
+                let failed = db::meta(self.txn, crate::diffs::SEED_REBUILD_FAILED)?;
+                Err(crate::import::catching_up_error(
+                    &self.project_id,
+                    id,
+                    &seed,
+                    failed.as_deref(),
+                ))
+            }
+            None => Ok(()),
+        }
     }
 
     /// `NEWER_FORMAT` `{class: "additive"}` when branch `id` is partial (`crate::partial`):
@@ -195,6 +219,13 @@ impl WriteCtx<'_> {
         if let Some(mark) = &head.partial {
             return Err(mark.refusal(&d.branch));
         }
+        // A stored `seenRev` asserts the store judged the record (#746): only an edit carries it;
+        // a planner that re-runs or rebases a record drops it.
+        debug_assert!(
+            d.intent.seen_rev.is_none() || matches!(d.link, Link::Edit),
+            "record {} carries seenRev but is no edit",
+            d.intent.tx_id
+        );
         debug_assert_eq!(
             d.intent.base_rev, head.rev,
             "a draft's intent is applied at the head"
@@ -364,6 +395,7 @@ impl Store {
             changes_at_start: txn.total_changes(),
             touched: crate::derived::Touched::default(),
             seen_through: None,
+            project_id: self.project_id.clone(),
         };
         let out = f(&mut ctx)?;
         ctx.settle()?;

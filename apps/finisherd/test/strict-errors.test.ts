@@ -1,9 +1,11 @@
 // Writers are strict in tests (arch D51, #323 Task 3): with `FIN_STRICT_ERRORS=1` the protocol's
 // one encode point checks every error a frame carries against the error catalogue and turns a
 // frame holding a refused one into its request's `INTERNAL` failure naming the code, the path and
-// the reason. Each way an error reaches the wire is its own case. Off (production), an error is
-// sent as raised.
+// the reason. Each way an error reaches the wire is its own case. The HTTP front's answers are
+// checked the same way (#705). Off (production), an error is sent as raised.
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, request, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
@@ -14,8 +16,10 @@ import { SocketServer } from "effect/socket/SocketServer";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Connections } from "../src/connections.ts";
 import { finError, finErrorRaw } from "../src/errors.ts";
+import { makeFront, type Route } from "../src/http/front.ts";
+import { loopbackPolicy } from "../src/http/policy.ts";
 import { makeFinProtocol, strictFrame } from "../src/protocol.ts";
-import { refusedErrors } from "../src/strict-errors.ts";
+import { refusedErrors, strictAnswer } from "../src/strict-errors.ts";
 import { type Exit, NdjsonClient } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
@@ -178,5 +182,86 @@ describe("strictFrame and refusedErrors", () => {
     // Not an error: no message, or a code outside the grammar.
     expect(refusedErrors({ code: "REV_GAP", details: {} })).toEqual([]);
     expect(refusedErrors({ code: "rev_gap", message: "m", details: [] })).toEqual([]);
+  });
+});
+
+// #705: the HTTP front's error bodies, thrown by a route or answered by one (as `/pair/*`'s 429).
+describe("strict errors on the HTTP front", () => {
+  const servers: Server[] = [];
+  afterAll(async () => {
+    for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
+  });
+
+  const routes: Record<string, Route> = {
+    "POST /undeclared": async () => {
+      throw finErrorRaw("LIBRARY_ID_TAKEN", "taken", UNDECLARED);
+    },
+    "POST /typed": async () => {
+      throw finError("LIBRARY_ID_TAKEN", "taken", { id: "lib" }, "pick another id");
+    },
+    "POST /open": async () => {
+      throw finError("DPOP_NONCE", "a fresh nonce is needed", { any: ["field"] });
+    },
+    // An `Open` row's details must still be an object.
+    "POST /answered": async () => ({ status: 429, headers: { "Retry-After": "3" }, body: { error: { code: "PAIRING_RATE_LIMITED", message: "slow down", details: "not an object" } } }),
+  };
+
+  async function front(strictErrors: boolean) {
+    let port = 0;
+    const server = createServer(makeFront(routes, loopbackPolicy(() => port, () => []), undefined, { strictErrors }));
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    port = (server.address() as AddressInfo).port;
+    return (path: string) =>
+      new Promise<{ status: number; retryAfter: unknown; body: { error: { code: string; message: string; details: unknown; fix?: string } } }>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, method: "POST", path, headers: { host: `127.0.0.1:${port}`, "content-type": "application/json" } }, (res) => {
+          let text = "";
+          res.setEncoding("utf8");
+          res.on("data", (d: string) => (text += d));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, retryAfter: res.headers["retry-after"], body: JSON.parse(text) }));
+        });
+        req.on("error", reject);
+        req.end("{}");
+      });
+  }
+
+  test("an error with undeclared details is refused as INTERNAL with the code, path and reason", async () => {
+    const call = await front(true);
+    const got = await call("/undeclared");
+    expect(got.status).toBe(500);
+    expect(got.body.error.code).toBe("INTERNAL");
+    expect(got.body.error.message).toMatch(/FIN_STRICT_ERRORS/);
+    const [r] = (got.body.error.details as { strict: Array<{ code: string; path: string; reason: string }> }).strict;
+    expect(r).toMatchObject({ code: "LIBRARY_ID_TAKEN", path: "$.error.details" });
+    expect(r!.reason).toMatch(/extra/);
+    // A route's own answer is checked too.
+    const answered = await call("/answered");
+    expect([answered.status, answered.body.error.code, answered.retryAfter]).toEqual([500, "INTERNAL", undefined]);
+    expect((answered.body.error.details as { strict: unknown[] }).strict).toMatchObject([{ code: "PAIRING_RATE_LIMITED", path: "$.error.details" }]);
+  });
+
+  test("a typed error with declared details and an Open row's error go out unchanged", async () => {
+    const call = await front(true);
+    expect(await call("/typed")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", details: { id: "lib" }, fix: "pick another id" } } });
+    expect(await call("/open")).toMatchObject({ status: 401, body: { error: { code: "DPOP_NONCE", details: { any: ["field"] } } } });
+  });
+
+  test("off (production), the body goes out as raised", async () => {
+    const call = await front(false);
+    expect(await call("/undeclared")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", message: "taken", details: UNDECLARED } } });
+    expect(await call("/answered")).toMatchObject({ status: 429, retryAfter: "3", body: { error: { code: "PAIRING_RATE_LIMITED", details: "not an object" } } });
+  });
+
+  test("strictAnswer logs each refusal and leaves a clean answer as it is", () => {
+    const lines: string[] = [];
+    const bad = { status: 429, headers: { "Retry-After": "3" }, body: { error: asData("REV_GAP", {}) } };
+    const out = strictAnswer(bad, (l) => void lines.push(l));
+    expect(out).toMatchObject({ status: 500, body: { error: { code: "INTERNAL", details: { strict: [{ code: "REV_GAP", path: "$.error.details" }] } } } });
+    expect(out.headers).toBeUndefined();
+    expect(lines).toEqual([expect.stringMatching(/^finisherd: FIN_STRICT_ERRORS: REV_GAP at \$\.error\.details: /)]);
+    const fine = { status: 409, body: { error: asData("CONFLICT", {}) } };
+    expect(strictAnswer(fine, () => expect.fail("nothing to log"))).toBe(fine);
+    const empty = { status: 404 };
+    expect(strictAnswer(empty, () => expect.fail("nothing to log"))).toBe(empty);
   });
 });

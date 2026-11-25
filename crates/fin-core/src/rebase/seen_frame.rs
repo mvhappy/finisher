@@ -15,10 +15,12 @@
 //!   only slid, moved within its place, put back, or moved away and back is still read where
 //!   another author changed it (#714), and one she removed or moved past ours' item is not.
 //!
-//! The histories these reads guard (her own record changing what she saw after another
-//! author's record she had not seen) are reachable only through records the judge never
-//! checks: her own such write from the same seen rev would itself be refused at commit, so
-//! they come from history and server-planned records (#703).
+//! These reads run below the records of hers the judge takes as moving her frame only: those
+//! that were judged, and those, no copy, with no compared record below them in the window
+//! (`seen::own_frames`, #746). Any other record of hers (a copy, or an undo or redo, never
+//! judged) is compared as another author's, so it cannot carry his unseen change into what
+//! ours reads (#703 P1-P3). Her judged write from the same seen rev that changes what she saw
+//! after his record is itself refused at commit.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,8 +101,10 @@ fn beside(
 ///
 /// It also notes each her-frame neighbour that one of `ops` moves by name (`item.move`), or
 /// moves with its link group by naming another member (in `before`): her move set its start,
-/// or moved it by the named member's delta, which another author's change to the group sets
-/// ([`lengths`]). A put-back or a slide only shifts it.
+/// or moved it by the named member's delta. Only the neighbour's own length is then compared
+/// ([`lengths`]); another author's change to the named member's start alone, which sets that
+/// delta, is not met by this read (#703). A record of hers that could carry such a change is
+/// never judged, and is compared as his instead (#746). A put-back or a slide only shifts it.
 fn pass(plan: &mut Plan, (changes, ops): (&[Change], &[Op]), before: &Project) {
     plan.moved.resize(plan.neighbours.len(), (false, false));
     let group = |x: &str| -> Option<String> {

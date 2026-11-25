@@ -13,7 +13,9 @@ import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostPathOf, hostPathRule, hostPathsIn, inSessionWorkspace } from "../src/agent/host-paths.ts";
 import { remember } from "../src/agent/remember.ts";
-import { withScopes } from "../src/agent/remember-scopes.ts";
+import { limitOf, REMEMBER_SCOPES, withScopes } from "../src/agent/remember-scopes.ts";
+import { exactlyRememberable } from "../src/agent/remembered-file.ts";
+import { rulePath } from "../src/agent/rule-path.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -79,12 +81,11 @@ describe("scopesOf", () => {
   test("a shell text card offers session and projectLocal, whatever its text", () => {
     for (const c of ["tool:Bash(ls)", "tool:Bash(cat /p/workspace/S1/a.txt)", "tool:shell(ls -la)"]) expect(offered(c), c).toEqual(LOCAL);
   });
-  test("a relative, glob or fin-command card offers every scope; a workspace card session; remember: false none", () => {
-    for (const c of ["tool:Read(a.txt)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
-    // A slash anywhere in a tool's text may be a host path (#672 re-check B1): only narrows.
-    expect(offered("tool:Read(sub/*.md)")).toEqual(["session", "projectLocal"]);
-    // A host-absolute glob is a host path too (no such card is rememberable: it holds a `*`).
-    expect(offered("tool:Read(/data/*.md)")).toEqual(LOCAL);
+  test("a relative or fin-command card offers every scope; a glob or bare tool name none; a workspace card session; remember: false none", () => {
+    for (const c of ["tool:Read(a.txt)", "checkpoint"]) expect(offered(c), c).toEqual(ALL);
+    // A command no rule can hold exactly offers nothing (#756: what a card offers, remember accepts):
+    // a bare tool name (every call of the tool), a glob, relative or host-absolute.
+    for (const c of ["tool:WebFetch", "tool:Read(sub/*.md)", "tool:Read(/data/*.md)"]) expect(offered(c), c).toEqual([]);
     expect(offered("tool:workspace_read(./a.txt)", { workspace: "real" })).toEqual(SESSION);
     expect(offered("tool:Read(/data/a.txt)", { remember: false })).toEqual([]);
     expect(offered("tool:Bash(ls)", { remember: false })).toEqual([]);
@@ -95,7 +96,24 @@ describe("scopesOf", () => {
     // One token outside the workspace is enough.
     expect(offered("tool:Task(diff /p/workspace/S1/a.md /home/u/b.md)")).toEqual(LOCAL);
     for (const c of ["tool:WebSearch(rust atomics)", "tool:WebFetch(https://x.y/a/b)"]) expect(offered(c), c).toEqual(ALL);
-    for (const c of ["tool:Task(summarise a/b.md)", "tool:mcp__x__run(path:/etc/x)", "tool:mcp__x__run(a;/etc/x)", "tool:WebFetch(FILE:///etc)"]) expect(offered(c), c).toEqual(["session", "projectLocal"]);
+    for (const c of ["tool:Task(summarise a/b.md)", "tool:mcp__x__run(path:/etc/x)", "tool:WebFetch(FILE:///etc)"]) expect(offered(c), c).toEqual(["session", "projectLocal"]);
+    // A `;` is outside the rule charset: no rule can hold the command (#756).
+    expect(offered("tool:mcp__x__run(a;/etc/x)")).toEqual([]);
+  });
+  test("a ${workspace} name (#687 P4): a CLI or built-in workspace card offers session and project, or project alone (portableOnly); never projectLocal", () => {
+    const W = "tool:Read(${workspace}/a.txt)";
+    expect(offered("tool:Read(/p/workspace/S1/a.txt)", { portable: W })).toEqual(["session", "project"]);
+    // Linked elsewhere: still the session's workspace by its name.
+    expect(offered("tool:Read(/elsewhere/S1/a.txt)", { portable: W })).toEqual(["session", "project"]);
+    // A host path no rule can hold.
+    expect(offered("tool:Read(/p~x/workspace/S1/a.txt)", { portable: W })).toEqual(["project"]);
+    // A built-in card relative to the real workspace; the given spelling stays session-only.
+    const B = "tool:workspace_read(${workspace}/a.txt)";
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "real", portable: B })).toEqual(["session", "project"]);
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "given", portable: B })).toEqual(SESSION);
+    expect(offered("tool:workspace_read(./b.txt)", { workspace: "real", portable: B })).toEqual(SESSION);
+    // Without its name, as before.
+    expect(offered("tool:Read(/p/workspace/S1/a.txt)")).toEqual(SESSION);
   });
   test("a card written with its session lists what it offers (`subjectOf`)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/workspace/S1/a.txt" }, rule: "harness.ask", layer: "local" as const };
@@ -167,13 +185,30 @@ describe("answers and remember over a real control.db", () => {
     }
   });
   test("a CLI card in the session's workspace offers session alone: projectLocal and project are refused hostPath", async () => {
-    const a = await card((s) => `tool:Read(${proj}/workspace/${s.id}/a.txt)`);
+    // Spelled as production spells a target (`rule-path.ts`: `/` on Windows, #756).
+    const a = await card((s) => `tool:Read(${rulePath(join(proj, "workspace", s.id, "a.txt"), process.platform)})`);
     expect(a.subject).toMatchObject({ rememberScopes: SESSION });
     for (const scope of ["projectLocal", "project"] as const) {
       expect(await refusedAnswer(a, scope), scope).toMatchObject({ details: { field: "remember", reason: "hostPath", scope } });
       expect(() => remember(deps(), a, "allow", scope, PEOPLE), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "hostPath" }) }));
     }
     expect(remember(deps(), a, "allow", "session", PEOPLE).rule).toMatchObject({ sessionId: a.sessionId });
+  });
+  test("remember accepts what a card offers and refuses the rest before writing anything (#756)", async () => {
+    for (const command of ["tool:Read(/data/*.md)", "tool:WebFetch", "tool:Bash(type C:\\x\\a.txt)", "tool:mcp__x__run(a;/etc/x)", "tool:Read(/data/notes.md)"]) {
+      const a = await card(() => command);
+      const offered = (a.subject as { rememberScopes: RememberScope[] }).rememberScopes;
+      for (const scope of ["session", "projectLocal", "project"] as const) {
+        const before = ruleStore.all().length;
+        if (offered.includes(scope)) {
+          expect(remember(deps(), a, "allow", scope, PEOPLE).rule, `${command} ${scope}`).toMatchObject({ command });
+          continue;
+        }
+        expect(() => remember(deps(), a, "allow", scope, PEOPLE), `${command} ${scope}`).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+        expect(ruleStore.all().length, `${command} ${scope}`).toBe(before);
+        expect(existsSync(join(proj, "finisher.remembered.json")), `${command} ${scope}`).toBe(false);
+      }
+    }
   });
   test("a text card naming a host path refuses project (hostPath); projectLocal is written", async () => {
     const a = await card(() => "tool:mcp__x__run(cat /home/u/notes.md)");
@@ -219,5 +254,40 @@ describe("answers and remember over a real control.db", () => {
     }
     expect(existsSync(join(proj, "finisher.remembered.json"))).toBe(false);
     expect(ruleStore.all()).toEqual([]);
+  });
+});
+
+describe("what a card offers, `remember` accepts (#756)", () => {
+  const P = "${project}";
+  const commands = ["tool:Read(C:\\p\\a.txt)", "tool:Read(C:/p/a.txt)", "tool:Read(/p/a.txt)", "tool:Read(/data/é.txt)", "tool:Bash(type C:\\x)", "tool:mcp__x__run(a|b)", "tool:Read(/p/*.txt)"];
+  const subjects = (command: string) => [{ command }, { command, portable: `tool:Read(${P}/a.txt)` }];
+  test("invariant: every scope offered holds an exact rule, or `project` a portable name; a command no rule can hold offers nothing else", () => {
+    for (const command of commands) {
+      for (const subject of subjects(command)) {
+        for (const sessionId of [undefined, "01SESSION000000000000000000"]) {
+          const { scopes, reason } = limitOf({ subject, ...(sessionId === undefined ? {} : { sessionId }) });
+          const what = JSON.stringify({ command, subject, sessionId });
+          if (exactlyRememberable(command)) continue;
+          // `project` only with a portable name of a host path; never `session` or `projectLocal`.
+          expect(scopes.filter((s) => s !== "project"), what).toEqual([]);
+          expect(reason, what).toBe(scopes.length === 0 ? "notExact" : "portableOnly");
+        }
+      }
+    }
+    expect(limitOf({ subject: { command: "tool:Read(C:/p/a.txt)" } }).scopes.length).toBeGreaterThan(0);
+  });
+  test("a shell command holding a backslash offers nothing, its text unchanged", () => {
+    const subject = { command: "tool:Bash(type C:\\x\\a.txt)" };
+    expect(limitOf({ subject })).toEqual({ scopes: [], reason: "notExact" });
+    expect(subject.command).toBe("tool:Bash(type C:\\x\\a.txt)");
+  });
+  test("a stored card with a backslash command and every scope listed is served with none", () => {
+    const served = withScopes("provider", { command: "tool:Read(C:\\p\\a.txt)", rememberScopes: [...REMEMBER_SCOPES] }, "01SESSION000000000000000000") as { rememberScopes: unknown };
+    expect(served.rememberScopes).toEqual([]);
+  });
+  test("rulePath: `/` on Windows only; a POSIX name holding a backslash is never rewritten", () => {
+    expect(rulePath("C:\\data\\x", "win32")).toBe("C:/data/x");
+    expect(rulePath("/data/a\\b", "linux")).toBe("/data/a\\b");
+    expect(rulePath("/data/a\\b", "darwin")).toBe("/data/a\\b");
   });
 });

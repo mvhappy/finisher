@@ -114,24 +114,7 @@ impl Store {
             Connection::open_in_memory()?,
         ));
         let rebuilt = rebuild(&plan, Why::Manual, Some(lock));
-        // Whatever happened, a database must be in place before reconnecting: a swap that
-        // failed moves the old one back; should it not have, the newest kept copy returns.
-        if !db_path.exists()
-            && let Some(newest) = files::copies(&dir, files::REPLACED).pop()
-        {
-            for ext in ["", "-wal", "-shm"] {
-                let _ = crate::fsio::rename_noreplace(
-                    Path::new(&format!("{}{ext}", newest.display())),
-                    Path::new(&format!("{}{ext}", db_path.display())),
-                );
-            }
-        }
-        self.db_lock = Some(dblock::shared(&dir)?);
-        self.conn = db::connect(&db_path, false)?;
-        // Another connection: its change counters say nothing about the last summary.
-        *self.quarantine_seen.get_mut() = None;
-        // A new database: the next write lists `devices/` and claims again (spec 4 §4.9.1).
-        self.namespace = None;
+        self.reconnect(&dir, &db_path)?;
         let report = match rebuilt {
             Ok(Some(r)) => r,
             Ok(None) => {
@@ -148,13 +131,40 @@ impl Store {
         Ok(report)
     }
 
+    /// After a swap (or a failed one), with the exclusive lock released: a database must be
+    /// in place before reconnecting (a swap that failed moves the old one back; should it not
+    /// have, the newest kept copy returns), then the shared lock and a new connection.
+    pub(super) fn reconnect(&mut self, dir: &Path, db_path: &Path) -> Result<(), StoreError> {
+        if !db_path.exists()
+            && let Some(newest) = files::copies(dir, files::REPLACED).pop()
+        {
+            for ext in ["", "-wal", "-shm"] {
+                let _ = crate::fsio::rename_noreplace(
+                    Path::new(&format!("{}{ext}", newest.display())),
+                    Path::new(&format!("{}{ext}", db_path.display())),
+                );
+            }
+        }
+        self.db_lock = Some(dblock::shared(dir)?);
+        self.conn = db::connect(db_path, false)?;
+        super::watch_commits(&mut self.conn, &self.phase.commits);
+        // Another connection: its change counters say nothing about the last summary.
+        *self.quarantine_seen.get_mut() = None;
+        // A new database: the next write lists `devices/` and claims again (spec 4 §4.9.1).
+        self.namespace = None;
+        Ok(())
+    }
+
     /// The rebuild that this store's open (or [`Store::rebuild`]) ran, if any.
     pub fn last_rebuild(&self) -> Option<&RebuildReport> {
         self.rebuilt.as_ref()
     }
 
     /// After the database file was replaced: forget what was cached about the old one.
-    fn adopt_rebuilt(&mut self, report: Option<RebuildReport>) -> Result<(), StoreError> {
+    pub(super) fn adopt_rebuilt(
+        &mut self,
+        report: Option<RebuildReport>,
+    ) -> Result<(), StoreError> {
         self.phase.io_gen += 1;
         // A replay step of the old database that failed says nothing about this one.
         self.phase.replay_failed = None;

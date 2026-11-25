@@ -118,7 +118,10 @@ pub use project_file::{Genesis, ProjectFile, read_project_file};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use rebuild::fail_next_rebuild_swap_for_test;
-pub use rebuild::{RebuildReport, rebuild_project};
+pub use rebuild::{
+    Built as SeedRebuildBuilt, RebuildCancel, RebuildReport, SeedRebuild, SeedRebuildOutcome,
+    rebuild_project,
+};
 pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]

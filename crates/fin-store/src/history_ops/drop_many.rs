@@ -294,6 +294,8 @@ fn plan(
     }
     let into = ctx.target(&r.into)?.id;
     let from = index::resolve(txn, &r.from)?.id;
+    // A source resting on a differing seed is refused (#578).
+    ctx.refuse_catching_up(&from)?;
     // One transaction: one check pins every record (#355).
     if let Some(g) = &r.source_generation {
         history::check(txn, &from, g, u64::MAX)?;

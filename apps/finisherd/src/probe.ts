@@ -88,19 +88,35 @@ function probeFile(principal: Principal | undefined, deps: ChainProjects, projec
  * max, kind}` (2 GiB a media file or image, 16 MiB an SVG or Lottie template) or
  * `ASSET_TYPE_UNSUPPORTED {path, detected?}` (a type outside fin-probe's allow-list). A catalogued
  * library file is opened only by its catalogue's opener (5D Decision 20), which may hydrate it, so
- * its catalogue row's size is checked against the largest limit first (#668: `ASSET_TOO_LARGE
- * {path, size, max, reason: "catalogued"}`, nothing opened); its kind's own limit is checked from
- * the probe's answer (`probeLimit`, before any check worker runs).
+ * its catalogue row's size is checked first (#668: `ASSET_TOO_LARGE {path, size, max, reason:
+ * "catalogued"}`, nothing opened) against the largest limit, or, for an `.svg`, `.svgz`, `.lottie` or
+ * `.json` name, the 16 MiB limit of that kind (#732, `kind` added); any other kind's own limit is
+ * checked from the probe's answer (`probeLimit`, before any check worker runs).
  */
 export function assetLimits(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<void, FinError> {
   return Effect.flatMap(routeOf(principal, deps, projectId, path), (route) => {
     if (route.via === "library") {
       const size = route.row.expect.size;
-      return size > LARGEST ? Effect.fail(finError("ASSET_TOO_LARGE", `the file is ${size} bytes; an asset is at most ${LARGEST} bytes`, { path, size, max: LARGEST, reason: "catalogued" }, `use a smaller file: an asset is at most ${Math.floor(LARGEST / 2 ** 20)} MiB`)) : Effect.void;
+      const byName = catalogueKind(path);
+      const max = byName === undefined ? LARGEST : (LIMITS.assetMaxBytes as Record<string, number>)[byName] ?? LARGEST;
+      if (size <= max) return Effect.void;
+      const details = byName === undefined ? { path, size, max, reason: "catalogued" } : { path, size, max, kind: byName, reason: "catalogued" };
+      return Effect.fail(finError("ASSET_TOO_LARGE", `the file is ${size} bytes; an asset is at most ${max} bytes`, details, `use a smaller file: an asset is at most ${Math.floor(max / 2 ** 20)} MiB`));
     }
     const root = route.via === "beneath" ? route.root : undefined;
     return Effect.asVoid(Effect.mapError(attempt(() => assetCheck(root, path)), beneathRefused(path)));
   });
+}
+
+/**
+ * The kind a catalogued file's name suggests, for a size pre-check before it is opened (#732): the
+ * catalogue row records no sniffed kind, so only the kinds with a small limit are named
+ * (`.svg`/`.svgz`: svg; `.lottie`/`.json`: a Lottie template). The sniff after the probe stays the authority.
+ */
+function catalogueKind(path: string): "svg" | "lottieTemplate" | undefined {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  if (ext === "svg" || ext === "svgz") return "svg";
+  return ext === "lottie" || ext === "json" ? "lottieTemplate" : undefined;
 }
 
 /** The largest of the asset limits: a catalogued file over it is no asset of any kind. */

@@ -45,8 +45,27 @@ pub(crate) struct Phase {
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
     pub(crate) replay_failed: Option<(String, String)>,
+    /// The in-session seed rebuild waits until then (`crate::rebuild::live`; on the lease
+    /// clock).
+    pub(crate) seed_rebuild_wait: Option<Instant>,
+    /// In-session seed rebuilds discarded because the database changed while they built,
+    /// since the last swap (status `SEED_DIFFERS` `details.discarded`).
+    pub(crate) seed_rebuild_discarded: u32,
+    /// Rows this store's connection changed in committed transactions
+    /// (`crate::rebuild::watch_commits`).
+    pub(crate) commits: Arc<crate::rebuild::Commits>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) hooks: super::hooks::TickHooks,
+}
+
+impl Phase {
+    /// A fresh state whose connection's commits are counted into `commits`.
+    pub(crate) fn counting(commits: Arc<crate::rebuild::Commits>) -> Phase {
+        Phase {
+            commits,
+            ..Phase::default()
+        }
+    }
 }
 
 /// Held while a tick runs; dropping it lets the next one start, also when the store is gone.

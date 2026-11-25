@@ -26,6 +26,7 @@ import { projectArg } from "./console.ts";
 import { projectScopeWritable } from "./adopt.ts";
 import { promptLine } from "./console-prompts.ts";
 import { CONFLICTED_FIX, REMEMBERED_FILE } from "./remembered-file.ts";
+import { isWorkspaceRule, WORKSPACE_TRUST_LINE, workspaceNote } from "./workspace-wording.ts";
 
 const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => valueOf<A>(await c.call(tag, payload));
 
@@ -41,7 +42,7 @@ const adoptionNote = (r: ListedRule) =>
 export function ruleLine(r: ListedRule): string {
   const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
   const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
-  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
+  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${workspaceNote(r.command)}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
 }
 
 /**
@@ -62,7 +63,7 @@ export function adoptionBlock(rules: readonly ListedRule[]): { readonly text?: s
     const { adoptable: _, ...shown } = r;
     return `  ${ruleLine(shown)}`;
   });
-  const head = [`Adopted with this trust: ${adopting.length} allows other people remembered (${REMEMBERED_FILE}).`, "Agents of this project then run exactly these without asking:"];
+  const head = [`Adopted with this trust: ${adopting.length} allows other people remembered (${REMEMBERED_FILE}).`, "Agents of this project then run exactly these without asking:", ...(adopting.some((r) => isWorkspaceRule(r.command)) ? [WORKSPACE_TRUST_LINE] : [])];
   return { text: [...head, ...lines, ...(declined + foreign === 0 ? [] : [not])].join("\n"), adopting: adopting.length, ids };
 }
 
@@ -113,8 +114,8 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
 /** An entry of `rememberedSkipped` as the server answers it (contracts `AgentRulesListSuccess`). */
 type Skipped = { id?: string; reason: string; effect?: string; command?: string };
 
-/** A refused portable command with its root replaced by `<absolute path to the project>` (the deny hint, #751 review). */
-const hostForm = (command: string): string => command.replace("${project}", "<absolute path to the project>");
+/** A refused portable command with its root replaced by `<absolute path to the project>` (the deny hint, #751 review); `${workspace}` by every session's folder there (#687 P4). */
+const hostForm = (command: string): string => command.replace("${project}", "<absolute path to the project>").replace("${workspace}", "<absolute path to the project>/workspace/*");
 
 const REFUSED_WHY = "a path segment holds ':' or is a Windows device name";
 
@@ -130,7 +131,7 @@ export function skippedLines(skipped: readonly Skipped[] | undefined): string[] 
       const rm = `\`finisherd agent rules rm ${safe(k.id)} --project <p>\``;
       return k.effect === "deny"
         ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path on each server (\`finisherd agent rules add deny '${safe(hostForm(k.command))}' --project <p>\`).`
-        : `${head} (refusedSegment): allow ${safe(k.command)} lifts nothing: ${REFUSED_WHY}. Remove the line with ${rm}; answer the card again and remember it for this machine (projectLocal).`;
+        : `${head} (refusedSegment): allow ${safe(k.command)} lifts nothing: ${REFUSED_WHY}. Remove the line with ${rm}; answer the card again and remember it for ${isWorkspaceRule(k.command) ? "this session (session)" : "this machine (projectLocal)"}.`;
     }
     return `${head} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`;
   });
