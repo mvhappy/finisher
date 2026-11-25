@@ -1,88 +1,11 @@
 //! The core command rows: `project`, `read`, `branch`, `history`, `review` and `try`, listed
 //! first in [`crate::registry::commands`].
 
-use crate::commands::{
-    branch, drop, history, listen, log, look, project, render, review, try_cmd, view,
-};
+use crate::commands::{branch, drop, history, log, project, review, try_cmd};
 use crate::registry::{Command, Mark, schema_of};
-use crate::registry_output::{output_of, read_output_of};
+use crate::registry_output::output_of;
 
 pub const CORE_COMMANDS: &[Command] = &[
-    Command {
-        ord: 110,
-        name: "status",
-        group: "read",
-        args: "",
-        summary: "summary: branch, head, lease, read-only, exports, branches, timelines, fonts, warnings (lists cut at 20, *Next names the ls)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<view::StatusArgs>("status"),
-        id: None,
-        aliases: &[],
-        marks: &[Mark::Sees],
-        output: read_output_of::<view::StatusOutput>(),
-    },
-    Command {
-        ord: 120,
-        name: "look",
-        group: "read",
-        args: "--at <t>[,<t>…] [--out <dir>] [--size WxH] [--no-wait]",
-        summary: "PNG frames of a timeline at times (server only; layers left out are in skipped)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<look::LookArgs>("look"),
-        id: None,
-        aliases: &[],
-        marks: &[Mark::Path("out")],
-        output: output_of::<look::out::LookOutput>(),
-    },
-    Command {
-        ord: 130,
-        name: "listen",
-        group: "read",
-        args: "[--from <t>] [--to <t>] [--json] [--no-wait]",
-        summary: "loudness, peaks, clipping, silences and loudest moments of a range, per track and for the mix (server only)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<listen::ListenArgs>("listen"),
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: output_of::<look::out::ListenOutput>(),
-    },
-    Command {
-        ord: 140,
-        name: "render",
-        group: "read",
-        args: "[--template <name>] [--from <t>] [--to <t>] [--out <file>] [--overwrite] [--qa] [--check] [--json] [--no-wait] | --list-templates",
-        summary: "export a range to an MP4 through a format template, following the job (server only; Ctrl-C cancels)",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<render::RenderArgs>("render"),
-        id: None,
-        aliases: &[],
-        marks: &[Mark::ProjectPath("out"), Mark::PlansDryRun],
-        output: output_of::<look::out::RenderOutput>(),
-    },
-    Command {
-        ord: 150,
-        name: "view",
-        group: "read",
-        args: "[--track <t>] [--range <a..b>] [--budget <tokens> | --full] [--offset <n>] [--detail]",
-        summary: "screenplay lines of every timeline (or --timeline's); default a 4000-token page (elided tail next), --budget fits",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<view::ViewArgs>("view"),
-        id: None,
-        aliases: &[],
-        marks: &[Mark::Sees],
-        output: read_output_of::<look::out::ViewOutput>(),
-    },
     Command {
         ord: 160,
         name: "branch.new",

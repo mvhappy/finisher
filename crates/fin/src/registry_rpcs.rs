@@ -78,32 +78,6 @@ pub(crate) const NONE: &[&str] = &[];
 
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
-    row!("status", rpc!("project.status"), P),
-    row!(
-        "look",
-        rpc!("media.look"),
-        &["projectId", "branch", "timeline", "at"]
-    ),
-    row!(
-        "listen",
-        rpc!("media.listen"),
-        &["projectId", "branch", "timeline", "from", "to"]
-    ),
-    // 6E Task 15: an export (`media.render`) and `--list-templates` (`media.templates`).
-    row!(
-        "render",
-        rpc!("media.render", "media.templates"),
-        &[
-            "projectId",
-            "branch",
-            "timeline",
-            "from",
-            "to",
-            "template",
-            "out"
-        ]
-    ),
-    row!("view", rpc!(), PB),
     row!(
         "branch.new",
         rpc!("branch.create"),

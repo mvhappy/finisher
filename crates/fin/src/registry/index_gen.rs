@@ -6,16 +6,20 @@ use crate::registry_rpcs::Row;
 
 #[path = "project.rs"]
 pub mod project;
+#[path = "read.rs"]
+pub mod read;
 
 /// Every feature's `ORDER` and command rows, by `(ORDER, feature)`. Registry order is each
 /// row's `ord` (`registry::commands`), so this order decides nothing.
 pub const COMMANDS: &[(u32, &[Command])] = &[
     // One feature per line.
     (project::ORDER, project::COMMANDS),
+    (read::ORDER, read::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
 pub const ROWS: &[&[Row]] = &[
     // One feature per line.
     project::ROWS,
+    read::ROWS,
 ];
