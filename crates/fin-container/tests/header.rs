@@ -97,3 +97,17 @@ fn not_a_container_is_refused() {
     let e = header_facts(Cursor::new(b"hello, world".to_vec()), &Limits::default()).unwrap_err();
     assert_eq!(e.code, "UNSUPPORTED_CONTAINER");
 }
+
+/// `open_video` reads the video track as `open` does and never the audio (a matte's table).
+#[test]
+fn open_video_reads_no_audio() {
+    for bytes in [with_audio(30, 312), webm()] {
+        let all = Demuxer::open(Cursor::new(bytes.clone()), &Limits::default()).unwrap();
+        let video = Demuxer::open_video(Cursor::new(bytes.clone()), &Limits::default()).unwrap();
+        assert_eq!(video.video(), all.video());
+        assert!(video.audio().is_none() && video.info().audio.is_none());
+        assert_eq!(video.info().ignored.len(), all.info().ignored.len() + 1);
+        // Its audio's samples are not counted against the limit: 30 video frames pass at 30.
+        Demuxer::open_video(Cursor::new(bytes), &tight(30)).unwrap();
+    }
+}

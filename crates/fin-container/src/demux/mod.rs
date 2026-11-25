@@ -176,8 +176,19 @@ fn child<'a>(boxes: &'a [BoxHeader], kind: &[u8; 4]) -> Option<&'a BoxHeader> {
 impl<R: Read + Seek> Demuxer<R> {
     /// Parses the container: every malformed input is `MEDIA_CORRUPT`, `MEDIA_LIMIT`,
     /// `UNSUPPORTED_CONTAINER` or `UNSUPPORTED_TRANSFORM`, never a panic.
-    pub fn open(mut r: R, limits: &Limits) -> Result<Self, CoreError> {
-        let (info, video, audio) = parse(&mut r, *limits)?;
+    pub fn open(r: R, limits: &Limits) -> Result<Self, CoreError> {
+        Self::open_tracks(r, limits, false)
+    }
+
+    /// [`Demuxer::open`] of the first video track alone: no audio track is read or expanded
+    /// (it is listed in `MediaInfo.ignored`), for a caller that needs only the video's table (a
+    /// matte's, MEDIAIO-2 part 2).
+    pub fn open_video(r: R, limits: &Limits) -> Result<Self, CoreError> {
+        Self::open_tracks(r, limits, true)
+    }
+
+    fn open_tracks(mut r: R, limits: &Limits, video_only: bool) -> Result<Self, CoreError> {
+        let (info, video, audio) = parse(&mut r, *limits, video_only)?;
         Ok(Demuxer {
             r,
             limits: *limits,
@@ -409,9 +420,9 @@ fn movie<R: Read + Seek>(rd: &mut Reader<R>) -> Result<Movie, CoreError> {
     })
 }
 
-fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
+fn parse<R: Read + Seek>(r: &mut R, limits: Limits, video_only: bool) -> Result<Parsed, CoreError> {
     if webm::sniff(r)? {
-        return webm::parse(r, limits);
+        return webm::parse(r, limits, video_only);
     }
     let mut rd = Reader::new(r, limits)?;
     let Movie {
@@ -424,6 +435,7 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
         vi,
         ai,
     } = movie(&mut rd)?;
+    let ai = ai.filter(|_| !video_only);
     let ignored = traks
         .iter()
         .enumerate()

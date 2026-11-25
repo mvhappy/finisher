@@ -71,3 +71,49 @@ fn past_the_worker_limit_both_are_media_limit() {
     assert!(!in_process_limit(&here), "{here:?}");
     assert_eq!(here.details["max"], WORKER_MAX_SAMPLES);
 }
+
+/// A table or a fragment run that declares more samples than the file has bytes is refused in
+/// process: nothing is handed to a worker (review S1).
+#[test]
+fn a_file_shorter_than_its_count_is_not_handed_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = dir.path().join("table.mp4");
+    write_sample_table_mp4(&table, 2 * IN_PROCESS_MAX_SAMPLES);
+    let frag = dir.path().join("frag.mp4");
+    write_fragmented_mp4(&frag, IN_PROCESS_MAX_SAMPLES + 1);
+    for path in [&table, &frag] {
+        // The header stays; the samples' bytes are cut away.
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_len(64 * 1024).unwrap();
+        let e = probe(path).unwrap_err();
+        assert!(!in_process_limit(&e), "{path:?}: {e:?}");
+        assert!(
+            matches!(e.code.as_str(), "MEDIA_CORRUPT" | "MEDIA_LIMIT"),
+            "{e:?}"
+        );
+    }
+    assert_eq!(probe(&table).unwrap_err().code, "MEDIA_CORRUPT");
+}
+
+/// A matte's table reads the video track alone, at the container's default limit (review O3).
+#[test]
+fn video_table_reads_the_video_at_the_default_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("over.mp4");
+    write_sample_table_mp4(&path, IN_PROCESS_MAX_SAMPLES + 1);
+    let fp = fingerprint(&path).unwrap();
+    let (got, same, table) = fin_probe::video_table(&path, &fp).unwrap();
+    assert_eq!((got, same), (fp, true));
+    assert_eq!(table.len() as u64, u64::from(IN_PROCESS_MAX_SAMPLES) + 1);
+    let huge = dir.path().join("huge.mp4");
+    write_sample_table_mp4(&huge, fin_probe::CONTAINER_MAX_SAMPLES + 1);
+    let fp = fingerprint(&huge).unwrap();
+    let e = fin_probe::video_table(&huge, &fp).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["max"]),
+        (
+            "MEDIA_LIMIT",
+            &serde_json::json!(fin_probe::CONTAINER_MAX_SAMPLES)
+        )
+    );
+}

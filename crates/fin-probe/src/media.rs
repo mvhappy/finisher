@@ -31,19 +31,38 @@ pub fn in_process_limit(e: &CoreError) -> bool {
     e.code == "MEDIA_LIMIT" && e.details.get("inProcessLimit") == Some(&json!(true))
 }
 
-/// `e` of a parse under [`IN_PROCESS_MAX_SAMPLES`]: its `maxSamples` refusal marked for a worker
-/// probe (`inProcessLimit`, the file's `fingerprint` and `size`), or, when the count it met is
-/// over [`WORKER_MAX_SAMPLES`] too, refused at that limit; any other error as it is.
+/// `e` of a parse under [`IN_PROCESS_MAX_SAMPLES`], refused by that limit, marked for a worker
+/// probe (`inProcessLimit`, the file's `fingerprint` and `size`). The limits it covers are the
+/// ones the container derives from `max_samples`: `maxSamples` (a track's samples),
+/// `maxPresentedFrames` (an edit list's frames, the same bound) and `maxEditWork` (twice it).
+/// Not handed off, so no worker is started for them: a limit the file's own length set (the
+/// container caps a run's samples at the file's bytes too), a table that declares more samples
+/// than the file has bytes (`MEDIA_CORRUPT`: each sample is at least a byte), and a count already
+/// past the worker's limit (`MEDIA_LIMIT` at that limit). Any other error as it is.
 pub(crate) fn handed_off(mut e: CoreError, fingerprint: &str, size: u64) -> CoreError {
-    if e.code != "MEDIA_LIMIT" || e.details.get("limit") != Some(&json!("maxSamples")) {
+    let scale = match e.details.get("limit").and_then(|l| l.as_str()) {
+        _ if e.code != "MEDIA_LIMIT" => return e,
+        Some("maxSamples" | "maxPresentedFrames") => 1,
+        Some("maxEditWork") => 2,
+        _ => return e,
+    };
+    let at = |n: u32| scale * u64::from(n);
+    if e.details.get("max").and_then(|m| m.as_u64()) != Some(at(IN_PROCESS_MAX_SAMPLES)) {
         return e;
     }
     let value = e.details.get("value").and_then(|v| v.as_u64()).unwrap_or(0);
-    if value > u64::from(WORKER_MAX_SAMPLES) {
-        e.details["max"] = json!(WORKER_MAX_SAMPLES);
-        e.message = format!(
-            "the file exceeds the container limit maxSamples ({value} > {WORKER_MAX_SAMPLES})"
-        );
+    if e.details["limit"] == "maxSamples" && value > size {
+        return CoreError::new(
+            "MEDIA_CORRUPT",
+            format!("the file declares {value} samples in {size} bytes"),
+        )
+        .with_details(json!({ "path": e.details["path"], "value": value, "size": size }));
+    }
+    if value > at(WORKER_MAX_SAMPLES) {
+        let max = at(WORKER_MAX_SAMPLES);
+        let limit = e.details["limit"].as_str().unwrap_or_default().to_owned();
+        e.details["max"] = json!(max);
+        e.message = format!("the file exceeds the container limit {limit} ({value} > {max})");
         return e;
     }
     e.details["inProcessLimit"] = json!(true);
@@ -172,5 +191,60 @@ pub fn header_probe_reader<R: Read + Seek + Send + Sync>(
     HeaderProbe {
         fingerprint: fp.ok(),
         codecs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limit(name: &str, value: u64, max: u64) -> CoreError {
+        CoreError::new("MEDIA_LIMIT", "over")
+            .with_details(json!({ "limit": name, "value": value, "max": max, "path": "/f" }))
+    }
+
+    const IN: u64 = IN_PROCESS_MAX_SAMPLES as u64;
+    const WORKER: u64 = WORKER_MAX_SAMPLES as u64;
+
+    #[test]
+    fn the_limits_derived_from_max_samples_are_handed_off() {
+        let size = 1 << 30;
+        for (name, max) in [
+            ("maxSamples", IN),
+            ("maxPresentedFrames", IN),
+            ("maxEditWork", 2 * IN),
+        ] {
+            let e = handed_off(limit(name, max + 1, max), "fp2:x", size);
+            assert!(in_process_limit(&e), "{name}: {e:?}");
+            assert_eq!(e.details["fingerprint"], "fp2:x");
+        }
+        // Another limit, or one the file's length set, is no hand-off.
+        for e in [
+            limit("maxBoxes", IN + 1, IN),
+            limit("maxSamples", 1000, 999),
+            limit("maxEditWork", IN + 1, IN),
+        ] {
+            assert!(!in_process_limit(&handed_off(e, "fp2:x", size)));
+        }
+    }
+
+    #[test]
+    fn a_count_past_the_file_or_the_worker_starts_no_worker() {
+        let e = handed_off(limit("maxSamples", 2 * IN, IN), "fp2:x", 1024);
+        assert_eq!(e.code, "MEDIA_CORRUPT");
+        assert_eq!(e.details["path"], "/f");
+        let e = handed_off(limit("maxSamples", WORKER + 1, IN), "fp2:x", 1 << 40);
+        assert_eq!(
+            (e.code.as_str(), &e.details["max"]),
+            ("MEDIA_LIMIT", &json!(WORKER))
+        );
+        assert!(!in_process_limit(&e));
+        let e = handed_off(
+            limit("maxEditWork", 2 * WORKER + 1, 2 * IN),
+            "fp2:x",
+            1 << 40,
+        );
+        assert_eq!(e.details["max"], 2 * WORKER);
+        assert!(!in_process_limit(&e));
     }
 }

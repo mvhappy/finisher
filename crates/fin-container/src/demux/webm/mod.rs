@@ -97,12 +97,16 @@ pub(super) fn header_facts<R: Read + Seek>(
     })
 }
 
-pub(super) fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
+pub(super) fn parse<R: Read + Seek>(
+    r: &mut R,
+    limits: Limits,
+    video_only: bool,
+) -> Result<Parsed, CoreError> {
     let mut eb = Ebml::new(r, limits)?;
     let l = segment::layout(&mut eb)?;
     let format = segment::format_of(l.container);
     let vt = l.tracks.iter().find(|t| t.kind == 1);
-    let at = l.tracks.iter().find(|t| t.kind == 2);
+    let at = l.tracks.iter().find(|t| t.kind == 2 && !video_only);
     for t in [vt, at].into_iter().flatten() {
         if t.encoded {
             return Err(content_encoding(format));
