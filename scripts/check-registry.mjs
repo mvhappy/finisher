@@ -1,7 +1,9 @@
-// Drift gate: regenerates the exported command registry with `fin schema --registry` and the
-// declared outputs with `fin schema --outputs` (built by `cargo run --locked`) and fails if the
-// committed packages/contracts/registry.json or packages/contracts/fin-outputs.json differs
-// (REGISTRY_DRIFT). Before the first public release a rename is a plain rename (arch D54, owner
+// Drift gate: regenerates the exported command registry with `fin schema --registry`, the
+// declared outputs with `fin schema --outputs` and the command line's long flags with
+// `fin schema --flags` (built by `cargo run --locked`) and fails if the committed
+// packages/contracts/registry.json, fin-outputs.json or fin-flags.json differs (REGISTRY_DRIFT).
+// None of the three reads fin-core's CLI_COMMANDS/CLI_FLAGS, which `pnpm regen` mirrors from
+// registry.json and fin-flags.json (scripts/registries/fin-commands.mjs, arch D54 Task 6). Before the first public release a rename is a plain rename (arch D54, owner
 // Q12), so a row of the fresh export with `aliases` fails (ALIAS_BEFORE_FIRST_RELEASE; the
 // export is built without `test-hooks`, so the fixture never appears); #541 replaces this check
 // with the release-tag rename gate.
@@ -23,8 +25,8 @@
 // scripts/output-conventions-allow.json, which only shrink like the untyped list
 // (OUTPUT_CONVENTION_EXCEPTION_ADDED against the merge base).
 //
-// `--write` rewrites both files instead. `--generator <script.mjs>` runs that script (with
-// `registry` or `outputs` as its argument) instead of cargo, and `--no-history` skips the
+// `--write` rewrites the three files instead. `--generator <script.mjs>` runs that script (with
+// `registry`, `outputs` or `flags` as its argument) instead of cargo, and `--no-history` skips the
 // merge-base check (the gate's own tests). `--locked` refuses a Cargo.lock that needs updating
 // (a fresh machine may still fetch the locked crates).
 import { spawnSync } from "node:child_process";
@@ -35,7 +37,7 @@ import { range } from "./check-commit-messages.mjs";
 import { conventions, exceptionsAdded } from "./output-conventions.mjs";
 import { report, rootArg } from "./walk.mjs";
 
-const FILES = { registry: "packages/contracts/registry.json", outputs: "packages/contracts/fin-outputs.json" };
+const FILES = { registry: "packages/contracts/registry.json", outputs: "packages/contracts/fin-outputs.json", flags: "packages/contracts/fin-flags.json" };
 export const UNTYPED = "crates/fin/tests/data/untyped-outputs.txt";
 export const CONVENTION_EXCEPTIONS = "scripts/output-conventions-allow.json";
 

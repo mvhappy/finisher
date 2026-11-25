@@ -37,13 +37,28 @@ fn stdin_of(sample: &str) -> &'static str {
     }
 }
 
+/// Every registry row's sample command line, in registry order (its row's `sample`, through
+/// the `FIN_TEST_SAMPLES` hook).
+fn samples() -> Vec<String> {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fin"))
+        .env("FIN_TEST_SAMPLES", "1")
+        .output()
+        .expect("run fin");
+    let doc: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+    doc["samples"]
+        .as_array()
+        .expect("samples")
+        .iter()
+        .map(|s| s.as_str().expect("a sample").to_string())
+        .collect()
+}
+
 #[test]
 fn every_command_sends_the_key_or_refuses_it() {
     let fake = Scripted::start(script);
-    let samples: Vec<&str> = include_str!("fixtures/registry-samples.txt")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
+    let samples = samples();
+    assert!(!samples.is_empty());
     let (mut honoured, mut refused, mut unheard) = (Vec::new(), Vec::new(), Vec::new());
     for sample in &samples {
         fake.clear();
@@ -75,9 +90,9 @@ fn every_command_sends_the_key_or_refuses_it() {
                 "{sample}: refused the key after sending {:?}",
                 fake.tags()
             );
-            refused.push(*sample);
+            refused.push(sample.as_str());
         } else if sent.iter().any(|r| r["payload"].to_string().contains(KEY)) {
-            honoured.push(*sample);
+            honoured.push(sample.as_str());
         } else {
             unheard.push(format!("{sample}: sent {:?}, answered {doc}", fake.tags()));
         }

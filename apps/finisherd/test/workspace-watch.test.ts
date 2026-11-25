@@ -14,6 +14,7 @@ import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { GcLists } from "../src/agent/workspace/gc.ts";
 import { diffDrafts, WATCH_POLL_MS, type WatchDeps, type WatchTimers, workspaceWatch } from "../src/agent/workspace/watch.ts";
+import { nodeWatch, type WatchFn } from "../src/agent/workspace/watch-triggers.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { LOCAL } from "../src/principal.ts";
 import { trustRoot } from "../src/project-root.ts";
@@ -102,13 +103,38 @@ const waitFor = async (f: () => boolean, ms = 5000) => {
   }
 };
 const settle = () => new Promise((r) => setTimeout(r, 150));
+/** Every name the real watcher reported (`heardWatch`), before the triggers filter it. */
+let heard: (string | null)[] = [];
+const heardWatch: WatchFn = (d, hint) =>
+  nodeWatch(d, (name) => {
+    heard.push(name);
+    hint(name);
+  });
+let barriers = 0;
+/** A link made in `workspace/`, once the watcher reported it (macOS: every earlier event has come). */
+const barrier = async () => {
+  const name = `.barrier-${barriers++}`;
+  symlinkSync("nowhere", join(dir, "workspace", name));
+  await waitFor(() => heard.includes(name));
+};
 /**
- * Windows reports the folder a test wrote just before the watcher armed once more, right after
- * it arms (one hint, measured on Windows 11, #710): that burst is waited for (up to a second)
- * and let through, then the test's own checks start. Nothing on Linux (#699 reports macOS
- * failures in these cases, not measured here).
+ * A watcher also reports writes made just before it armed, on macOS and Windows: that burst is
+ * let through, then the test's own checks start. Nothing on Linux.
+ * - **macOS** (#699): FSEvents reports the folder, `S1` and the file the test wrote before the
+ *   watcher armed, some 10 to 100 ms after it arms (measured 20 of 20 times on macOS 27).
+ *   Delivery is in order, so a link made after arming is a barrier: once the watcher reported
+ *   it, every earlier event has come. The link arms nothing itself (a hint through a link is
+ *   dropped, and the scan lists no link). Needs `heardWatch`.
+ * - **Windows** reports the folder once more, right after it arms (one hint, measured on
+ *   Windows 11, #710): waited for up to a second.
  */
 const passArmingHint = async () => {
+  if (process.platform === "darwin") {
+    await barrier();
+    if (timers.ms().includes(2000)) timers.fireMs(2000);
+    await settle();
+    return;
+  }
   if (process.platform !== "win32") return;
   await waitFor(() => timers.ms().includes(2000), 1000).catch(() => undefined);
   if (timers.ms().includes(2000)) timers.fireMs(2000);
@@ -148,6 +174,7 @@ beforeEach(() => {
   heads = new Set();
   storage = "local";
   seen = [];
+  heard = [];
   timers = new Fake();
   scans.calls = 0;
   scans.hashed = 0;
@@ -403,7 +430,7 @@ describe("the buffer", () => {
 describe("the triggers", () => {
   test("root_removed_rearms: workspace/ removed falls back to the poll, and its return arms the watcher again", async () => {
     write("workspace/S1/a.png", "a");
-    deps = { ...deps, watchTiming: { quietMs: 2000, timers } };
+    deps = { ...deps, watchTiming: { quietMs: 2000, timers, watch: heardWatch } };
     start();
     await waitFor(() => seen.length === 1);
     await passArmingHint();
@@ -426,7 +453,7 @@ describe("the triggers", () => {
   });
 
   test("no_workspace_at_start: the poll arms the watcher once workspace/ appears", async () => {
-    deps = { ...deps, watchTiming: { quietMs: 2000, timers } };
+    deps = { ...deps, watchTiming: { quietMs: 2000, timers, watch: heardWatch } };
     start();
     await waitFor(() => seen.length === 1);
     expect(seen[0]).toMatchObject({ files: [] });
@@ -445,16 +472,18 @@ describe("the triggers", () => {
     const outside = mkdtempSync(join(work, "out-"));
     write("workspace/S1/a.png", "a");
     symlinkSync(outside, join(dir, "workspace/S1/link"), DIR_LINK);
-    deps = { ...deps, watchTiming: { quietMs: 2000, timers } };
+    deps = { ...deps, watchTiming: { quietMs: 2000, timers, watch: heardWatch } };
     start();
     await waitFor(() => seen.length === 1);
     await settle();
     await passArmingHint();
     const armed = timers.armed.length;
     for (let i = 0; i < 5; i++) writeFileSync(join(outside, `x${i}`), "x");
+    if (process.platform === "darwin") await barrier();
     await settle();
     await settle();
-    if (process.platform !== "win32") expect(timers.armed).toEqual([ROOT_CHECK_MS]);
+    // Linux reports nothing written before the watcher armed (macOS and Windows do: passed above).
+    if (process.platform === "linux") expect(timers.armed).toEqual([ROOT_CHECK_MS]);
     expect(timers.armed.slice(armed)).toEqual([]);
     expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     // A write in the tree still does.

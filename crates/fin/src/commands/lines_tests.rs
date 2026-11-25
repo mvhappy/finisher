@@ -315,17 +315,12 @@ fn non_composable_refused() {
 }
 
 /// The registry's `composable` rows are exactly the commands a `Write` holds: each command's
-/// sample line (`tests/fixtures/registry-samples.txt`) parses, and `Write::from_cmd` takes it
-/// exactly when the row says composable.
+/// sample line ([`registry::Command::sample`]) parses, and `Write::from_cmd` takes it exactly
+/// when the row says composable.
 #[test]
 fn composable_equals_write_enum() {
-    let samples: Vec<&str> = include_str!("../../tests/fixtures/registry-samples.txt")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    let commands: Vec<_> = registry::commands().collect();
-    assert_eq!(samples.len(), commands.len());
-    for (sample, c) in samples.iter().zip(commands) {
+    for c in registry::commands() {
+        let sample = c.sample;
         let words: Vec<&str> = sample.split_whitespace().collect();
         let Ok(cli) = crate::parse(shell(&words)) else {
             assert!(
@@ -375,9 +370,6 @@ fn values_keep_their_grammar() {
 
 #[path = "lines_round_trip_tests.rs"]
 mod round_trip;
-
-#[path = "lines_examples_tests.rs"]
-mod examples;
 
 /// An array outside an argument's value count, or a value that would read as a flag, is
 /// refused: no element of a line can become a flag (review: `--between a b --no-linked`).

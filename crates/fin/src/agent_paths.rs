@@ -6,9 +6,12 @@
 //! `workspace/<sessionId>/` or the project folder; anything else is `PATH_NOT_ALLOWED` (exit 7)
 //! **before the file is opened**. Without an agent credential nothing changes.
 //!
-//! [`PATH_ARGS`] is the registry's `argKinds: path`: every argument of a command that names a
-//! client-side file. A drift test checks it against the command line's value names, and the
-//! built-in agent's `fin` tool reads it (`fin schema commands`) for the same check before it
+//! A row's path marks ([`Mark::Path`]; [`Mark::ProjectPath`], sent as given and resolved by the
+//! server against the project folder, so a relative value is checked from there (the runtime's
+//! `FIN_PROJECT_DIR`), not from `fin`'s working directory; [`Mark::StdinPath`], where `-` is
+//! stdin) are the registry's `argKinds: path`: every argument of a command that names a
+//! client-side file. A drift test checks them against the command line's value names, and the
+//! built-in agent's `fin` tool reads them (`fin schema commands`) for the same check before it
 //! spawns `fin`.
 
 use std::path::{Component, Path, PathBuf};
@@ -17,49 +20,17 @@ use clap::ArgMatches;
 use fin_core::CoreError;
 use serde_json::json;
 
-/// `(command, argument)`: the arguments that name a client-side file (`argKinds: path`). The
-/// argument is the clap id (the field name).
-pub const PATH_ARGS: &[(&str, &str)] = &[
-    // 7G Task 4: the spec (`-`: stdin, no file).
-    ("apply", "spec"),
-    ("asset.add", "path"),
-    ("asset.update", "path"),
-    ("caption.import", "words"),
-    ("caption.import", "srt"),
-    // 6A-2: the folder the media worker writes the PNGs to (sent to the server as a path).
-    ("look", "out"),
-    ("project.create", "dir"),
-    ("project.open", "dir"),
-    ("project.recover", "import"),
-    ("registry.add", "dir"),
-    ("registry.add", "root"),
-    // 6E Task 15: the export's destination (sent as given; the server joins a relative one to
-    // the project folder and confines it again): see [`PROJECT_BASED`].
-    ("render", "out"),
-];
+use crate::registry::Mark;
 
-/// The [`PATH_ARGS`] that are sent as given and that the server resolves against the project
-/// folder, not `fin`'s working directory: a relative value is checked from the project folder
-/// (the runtime's `FIN_PROJECT_DIR`), the base the server uses. Every other path argument is
-/// resolved here against the working directory (`look --out` is sent absolute), so it is
-/// checked from there.
-pub const PROJECT_BASED: &[(&str, &str)] = &[("render", "out")];
-
-/// The [`PATH_ARGS`] for which `-` is stdin, not a file.
-pub const STDIN_ARGS: &[(&str, &str)] = &[("apply", "spec")];
-
-fn project_based(command: &str, arg: &str) -> bool {
-    PROJECT_BASED
-        .iter()
-        .any(|(c, a)| *c == command && *a == arg)
+fn has(command: &str, mark: Mark) -> bool {
+    crate::registry::find(command).is_some_and(|c| c.has(mark))
 }
 
-/// The path arguments of `command`.
+/// The path arguments of `command` (`Mark::Path`, `ProjectPath`, `StdinPath` in its row).
 pub fn path_args(command: &str) -> impl Iterator<Item = &'static str> + '_ {
-    PATH_ARGS
-        .iter()
-        .filter(move |(c, _)| *c == command)
-        .map(|(_, a)| *a)
+    crate::registry::find(command)
+        .into_iter()
+        .flat_map(|c| c.path_args())
 }
 
 /// Whether paths compare case-insensitively here (Windows; macOS volumes are by default).
@@ -245,7 +216,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Every [`PATH_ARGS`] value of the parsed command, confined (an agent credential only).
+/// Every path argument's value of the parsed command, confined (an agent credential only).
 pub fn check_matches(
     matches: &ArgMatches,
     command: Option<&str>,
@@ -270,11 +241,11 @@ pub fn check_matches(
             continue;
         };
         for v in values {
-            if v == "-" && STDIN_ARGS.contains(&(command, name)) {
+            if v == "-" && has(command, Mark::StdinPath(name)) {
                 continue;
             }
             let p = crate::paths::expand_home(Path::new(v));
-            let p = if p.is_relative() && project_based(command, name) {
+            let p = if p.is_relative() && has(command, Mark::ProjectPath(name)) {
                 dir.join(p)
             } else {
                 p

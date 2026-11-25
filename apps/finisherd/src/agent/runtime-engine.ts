@@ -18,16 +18,15 @@
 //   with `BUDGET_EXCEEDED` and opens a `budget` approval, in one transaction.
 // - **The hooks' tap** (7F Decision 18): every published item and 80 % notice, watched or not.
 import type { Approval, BudgetState, FinError, Harness, ProviderEvent, Run, Session, WatchItem } from "@finisher/contracts";
-import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../errors.ts";
-import type { BoundEvent, CallGate, Capabilities, ProviderAdapter } from "./adapter.ts";
+import type { BoundEvent, ProviderAdapter } from "./adapter.ts";
 import { Budget, type Crossings, DEFAULT_BUDGET, type Reading } from "./budget.ts";
 import { joinSaid, type Said } from "./client-context.ts";
 import type { Clock, Ids } from "./clock.ts";
 import type { AgentCore } from "./core.ts";
 import { credentialPath } from "./credentials.ts";
 import { budgetError, errorShape, harnessUnknown, limitsOf, NO_JOURNAL, parseRef, type Pricing, REPORTED_PRICING, type RuntimeDeps, type RuntimeJournal, runFacts, type ToolExecutor, toolsOf } from "./runtime-deps.ts";
-import { call, closeLive, closeScope, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
+import { call, CapsCache, closeLive, closeScope, instanceGate, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
 import { harnessDecisionNode, requestContext } from "./engine-harness.ts";
@@ -61,7 +60,7 @@ export abstract class RuntimeEngine {
   protected readonly hub = new WatchHub();
   protected readonly lives = new Map<string, Live>();
   readonly #adapters = new Map<Harness, ProviderAdapter>();
-  readonly #caps = new Map<Harness, Promise<Capabilities>>();
+  readonly #caps = new CapsCache();
   readonly #budgets = new Map<string, Budget>();
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #outbox: OutboxDrainer;
@@ -185,7 +184,10 @@ export abstract class RuntimeEngine {
   /** A chain call a remembered allow let through (#747): its decision record, an `approval` node in the active run. */
   async approvalLifted(sessionId: string, payload: Record<string, unknown>): Promise<void> {
     const runId = this.store.activeRun(sessionId);
-    if (runId !== null) await this.append(approvalNode(sessionId, runId, payload));
+    if (runId === null) return;
+    await this.store.appendNode(approvalNode(sessionId, runId, payload));
+    // Recorded: a publish that fails is the watchers' (the next flush catches up), not the record's (#758).
+    try { this.flush(sessionId); } catch (e) { this.log("agent runtime: a lifted call's decision was recorded but not published", { sessionId, error: String(e) }); }
   }
 
   protected async append(n: NewNode): Promise<Appended> {
@@ -260,16 +262,6 @@ export abstract class RuntimeEngine {
 
   // Live instances --------------------------------------------------------------------------
 
-  #capsOf(adapter: ProviderAdapter): Promise<Capabilities> {
-    let c = this.#caps.get(adapter.harness);
-    if (c === undefined) {
-      c = Effect.runPromise(adapter.detect()).then((d) => d.capabilities);
-      this.#caps.set(adapter.harness, c);
-      c.catch(() => this.#caps.delete(adapter.harness));
-    }
-    return c;
-  }
-
   /** The session's open instance, opened (with its resume reference) when there is none. */
   protected async ensureLive(s: Session): Promise<Live> {
     const open = this.lives.get(s.id);
@@ -278,7 +270,7 @@ export abstract class RuntimeEngine {
     const env = await this.deps.environment.prepare(s);
     // The session's own credential, never the starter's (Decision 14b).
     const liveEnv = { ...env, env: { ...env.env, FIN_CREDENTIAL: credentialPath(this.store.root, s.id) } };
-    const caps = await this.#capsOf(adapter);
+    const caps = await this.#caps.of(adapter);
     const holder: { live?: Live } = {};
     const live = await openLive(
       adapter,
@@ -294,7 +286,13 @@ export abstract class RuntimeEngine {
         env: liveEnv.env,
         providerRef: parseRef(this.store.providerRef(s.id)),
         ...toolsOf(this.store.tools(s.id)),
-        gate: this.#gate(s.id, holder),
+        gate: instanceGate({
+          sessionId: s.id,
+          current: () => (holder.live !== undefined && this.lives.get(s.id) === holder.live ? holder.live : undefined),
+          session: () => this.store.get(s.id),
+          budget: (x) => this.budget(x),
+          stop: (l, r) => this.background(s.id, "a budget stop", () => this.requestStop(l, r)),
+        }),
       },
       liveEnv,
       caps,
@@ -339,33 +337,6 @@ export abstract class RuntimeEngine {
       if (this.lives.get(live.sessionId) === live) await this.#exited(live, { code: null, signal: null });
       if (!live.closed) await closeScope(live);
     });
-  }
-
-  /** The gate of one instance: a replaced instance's late calls are refused, never charged. */
-  #gate(sessionId: string, holder: { live?: Live }): CallGate {
-    const current = () => (holder.live !== undefined && this.lives.get(sessionId) === holder.live ? holder.live : undefined);
-    return {
-      beforeCall: (projected) => {
-        const live = current();
-        const s = this.store.get(sessionId);
-        if (live === undefined || s === undefined) {
-          return { ok: false, error: finError("SESSION_INTERRUPTED", "this provider instance is no longer the session's", { sessionId }) };
-        }
-        const a = this.budget(s).canCall(projected);
-        if (a.ok) {
-          live.reservations.push(a.reservation);
-          return { ok: true };
-        }
-        // A per-run cap ends the run only; anything else stops the session.
-        if (a.kind !== "modelCalls") this.background(sessionId, "a budget stop", () => this.requestStop(live, a));
-        return { ok: false, error: budgetError(a) };
-      },
-      release: () => {
-        const live = current();
-        const s = this.store.get(sessionId);
-        if (live && s) this.budget(s).release(live.reservations.shift());
-      },
-    };
   }
 
   // Events ----------------------------------------------------------------------------------

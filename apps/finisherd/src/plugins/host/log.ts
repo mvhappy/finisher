@@ -27,16 +27,20 @@ export type ServerLog = (level: ServerLogLevel, message: string) => void;
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
 
 /**
- * Folders resolved before, by folder: a folder is resolved again only when its source signals a
- * change (a hung mount blocks a change, never a scrub); one that did not resolve is not kept.
+ * Folders resolved before, by folder: a folder is resolved once while it stays a root, so a hung
+ * mount blocks at most its first use, never every scrub after a source's change (#761 review);
+ * one that did not resolve is not kept and is resolved again at its next use. A folder that
+ * leaves the list of a source still registered loses its entry (resolved anew if it comes back;
+ * a removed source's folders age out of the bounded cache). Residual: a folder
+ * replaced by a link while it stays a root keeps its old resolved form.
  */
 const resolved = new Map<string, readonly string[]>();
 const MAX_RESOLVED = 4096;
 
 /**
  * A folder as given and as resolved (a link such as macOS's `/var` → `/private/var`), resolved
- * at its first use and again after its source's change (`resolved`); one that does not resolve
- * (not mounted yet) is used as given and resolved again at its next use.
+ * at its first use and kept while it is a root (`resolved`); one that does not resolve (not
+ * mounted yet) is used as given and resolved again at its next use.
  */
 export const bothForms = (dir: string): readonly string[] => {
   const kept = resolved.get(dir);
@@ -62,6 +66,8 @@ interface Source {
   stale: boolean;
 }
 const sources = new Set<Source>();
+/** The source being read by `refresh`: a signal its own read fires is no change to read again. */
+let reading: Source | undefined;
 /** Whether a source changed (or one came or went) since the last `refresh`. */
 let dirty = false;
 /** What the sources named at their last read (`\0`-joined). */
@@ -82,20 +88,26 @@ const refresh = (): void => {
   if (!dirty) return;
   dirty = false;
   let changed = false;
+  const before = new Set([...sources].flatMap((s) => s.last));
   for (const s of sources) {
     if (!s.stale) continue;
     s.stale = false;
     changed = true;
-    // A change resolves its folders again: one that became a link, or was remounted.
-    for (const d of s.last) resolved.delete(d);
+    reading = s;
     try {
       s.last = s.read();
     } catch {
       // Fails closed: a source that cannot be read (a store closed with the server) keeps the
       // folders it named last; they go when its host takes it out.
+    } finally {
+      reading = undefined;
     }
   }
   const dirs = [...sources].flatMap((s) => s.last);
+  // Only the folders no source names any more lose their resolved forms; the others stay
+  // resolved, and a new one is resolved below, once (`resolved`).
+  const now = new Set(dirs);
+  for (const d of before) if (!now.has(d)) resolved.delete(d);
   const key = dirs.join("\0");
   if (key === sourceKey && !changed) return;
   sourceKey = key;
@@ -125,6 +137,9 @@ export function addLogRootSource(read: () => ReadonlyArray<string>, subscribe: (
   sources.add(mine);
   dirty = true;
   const unsubscribe = subscribe(() => {
+    // Fired by its own read in `refresh` (the probe ledger's expiry, seen as it is read): that
+    // read is the change's, so it is not read again for it.
+    if (reading === mine) return;
     mine.stale = true;
     dirty = true;
   });

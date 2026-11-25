@@ -1,6 +1,7 @@
-//! `every_composable_command_round_trips` (plan 7G Task 2): each composable command's example,
-//! planned through a line and through the shell words, sends the same ops and `argsHash`; and
-//! each placeholder kind a line allocates is one `echo_owner` knows its command makes.
+//! `every_composable_command_round_trips` (plan 7G Task 2): each composable command's examples
+//! (its row's [`registry::Example`]s), planned through a line and through the shell words, send
+//! the same ops and `argsHash`; and each placeholder kind a line allocates is one `echo_owner`
+//! knows its command makes.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -8,12 +9,36 @@ use std::path::Path;
 use fin_core::{CommittedTx, CoreError, Rational, Tx};
 use serde_json::{Value, json};
 
-use super::examples::examples;
 use super::{line_of, shell_call, shell_write};
 use crate::backend::{Backend, Probed, Snapshot, TxLookup};
 use crate::commands::lines::{Line, plan, properties};
 use crate::commands::{Builder, Globals};
 use crate::registry;
+
+/// Every composable row's examples, `{words}` and `{srt}` (in an argument's value or a shell
+/// word) standing for the test's files: `(command, line args, shell words)`.
+fn examples(words: &str, srt: &str) -> Vec<(&'static str, Value, Vec<String>)> {
+    let fill = |s: &str| s.replace("{words}", words).replace("{srt}", srt);
+    let mut out = Vec::new();
+    for c in registry::commands() {
+        for e in c.examples {
+            let mut args: Value = serde_json::from_str(e.args)
+                .unwrap_or_else(|err| panic!("{}: example args {}: {err}", c.name, e.args));
+            for v in args
+                .as_object_mut()
+                .into_iter()
+                .flat_map(|o| o.values_mut())
+            {
+                if let Some(s) = v.as_str() {
+                    *v = Value::String(fill(s));
+                }
+            }
+            out.push((c.name, args, e.shell.split('|').map(fill).collect()));
+        }
+    }
+    out
+}
+
 /// Plans every write against one snapshot and records the transaction it sends.
 pub(super) struct Recording {
     snapshot: Snapshot,

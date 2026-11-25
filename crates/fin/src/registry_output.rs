@@ -318,7 +318,7 @@ pub struct SeenNotice {
     pub ids_total: u64,
 }
 
-/// A read's declared output (`seen::SEES`): `T` and an optional `since`.
+/// A read's declared output (a `Mark::Sees` row): `T` and an optional `since`.
 pub const fn read_output_of<T: DeserializeOwned + JsonSchema>() -> Output {
     read_shape::<T, false>()
 }
