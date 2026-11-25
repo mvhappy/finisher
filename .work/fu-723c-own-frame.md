@@ -9,13 +9,15 @@ B and A are merged into `sp4c-edit-breadth`; this branch has it merged in.
 - Span ends read back with `Assoc::Before` (`seen_pos::back_as`, `seen_frame::span_end`).
 - Neighbour read: the design judge's three conditions (`seen_frame::pass`, `Plan::beside`),
   replacing "off its place, not put back" (own slide, its undo, move away and back).
-- sp4 §4.3 note carries the three conditions. Seeds 1-200 at 4096: 0 failures, floors held.
+- Span end inside an earlier insert of ours reads the range's edge (`Mapping::map_edge`);
+  skip is per side. sp4 §4.3 note carries the three conditions and both. Seeds 1-200 at 4096: 0 failures, floors held.
 
 ## Next step
 Review; merge into `sp4c-edit-breadth`. Then close #723 citing the merges.
 
 ## Blockers/questions
-- None.
+- Case 14 (`an_item_taken_on_one_side_is_still_read_on_the_other`) is ignored: per-side
+  skip cannot refuse it; it needs her-frame neighbours read wherever they lie (wider gap).
 
 ## Last verification
 - 2026-11-25: `cargo test -p fin-core`, `cargo test -p fin-store --test seen_rev`, clippy
