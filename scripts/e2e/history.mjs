@@ -125,14 +125,14 @@ export async function run() {
     failure(raw(["undo", "--to", "no-such-checkpoint"]), "NOT_FOUND", 3, "undo --to unknown");
 
     step(11, "rename, archive and restore");
-    f(["branch", "rename", "feature", "feat"]);
+    const renamed = f(["branch", "rename", "feature", "feat"]);
     assertEqual(f(["branch", "ls"]).branches.map((b) => b.display), ["main", "feat"], "renamed");
-    f(["branch", "archive", "feat"]);
+    const archived = f(["branch", "archive", "feat"]);
     assertEqual(f(["branch", "ls"]).branches.map((b) => b.display), ["main"], "archived branch is hidden");
     assertEqual(f(["branch", "ls", "--all"]).branches.find((b) => b.id === featureId).state, "archived", "ls --all shows it archived");
     const refused = raw(["--branch", featureId, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]);
     failure(refused, "BRANCH_ARCHIVED", 3, "write to an archived branch");
-    f(["branch", "archive", featureId, "--restore"]);
+    const restored = f(["branch", "archive", featureId, "--restore"]);
     assertEqual(f(["branch", "ls"]).branches.map((b) => b.display), ["main", "feat"], "restored");
 
     step(12, "try drop archives; try keep merges into the parent");
@@ -190,7 +190,15 @@ export async function run() {
     assertEqual(revs, [...revs].sort((a, b) => a - b), "main revs arrive in order");
     assertEqual(new Set(revs).size, revs.length, "no rev twice");
     assertEqual(mainWatch.branches(), ["main"], "only main records on the main subscriber");
-    assertEqual(featureWatch.seen.length, 2, "the feature subscriber saw only the feature edits");
+    // U2 stage 2 (spec 4 §4.9.2): a branch's `branchSet` records (rename, archive, restore) are
+    // on its own log, so its subscriber sees them after its two edits; nothing else of main's.
+    await featureWatch.waitFor("the feature branchSet records", (s) => s.length >= 5);
+    assertEqual(
+      featureWatch.txIds(),
+      [t2.txId, featureTrim.txId, renamed.txId, archived.txId, restored.txId],
+      "the feature subscriber saw only the feature edits and its own branchSet records",
+    );
+    assertEqual(featureWatch.branches(), [featureId], "all on the feature branch");
     const stale = ws.subscribe({ projectId, branch: "main", fromRev: 0, generation: { incarnation: "an-older-database", n: 0 } }, () => {});
     const staleExit = await stale.done;
     assertEqual(JSON.stringify(staleExit).includes("HISTORY_REWOUND"), true, "stale generation ends the stream");
