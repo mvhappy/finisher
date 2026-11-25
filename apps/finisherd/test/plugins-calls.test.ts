@@ -260,7 +260,7 @@ describe("host calls", () => {
   test("snapshot_redacts_server_roots: the project's and a library's folders, spaces and all, leave a file name (#697)", async () => {
     const project = "/Volumes/My Projects/Trip 2024";
     const library = "/Volumes/Stock Disk/Footage 2023";
-    const r = await rig({ roots: { dirOf: () => project, serverDirs: () => [library] } });
+    const r = await rig({ roots: { dirOf: () => project, serverDirs: () => [library], onChange: () => () => {} } });
     const base = r.world.project as { timelines: Array<Record<string, unknown>> };
     const [tl, ...rest] = base.timelines;
     r.world.project = { ...base, timelines: [{ ...tl, name: `From ${project}/a.mov and ${library}/b.mov` }, ...rest] };

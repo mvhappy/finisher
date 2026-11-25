@@ -3,8 +3,8 @@
 // extends to its closer.
 import { homedir, tmpdir } from "node:os";
 import { describe, expect, test } from "vitest";
-import { addLogRootSource, addLogRoots, hostRoots, scrubLogText } from "../src/plugins/host/log.ts";
-import { makeProjectRoots, serverRootDirs } from "../src/plugins/host/roots.ts";
+import { addLogRootSource, addLogRoots, bothForms, hostRoots, scrubLogText } from "../src/plugins/host/log.ts";
+import { makeProjectRoots, rootsSignal, serverRootDirs } from "../src/plugins/host/roots.ts";
 import { stripDelimitedPaths } from "../src/plugins/scrub.ts";
 
 describe("plugin log scrub (#531)", () => {
@@ -72,13 +72,17 @@ describe("plugin log scrub (#531)", () => {
     const folder = "/Volumes/Link Disk/Shared Clips";
     const open = [project];
     const libraries: Record<string, string> = {};
-    const remove = addLogRootSource(serverRootDirs(() => open, () => ({ libraries, folders: { f1: folder } })));
+    const changed = rootsSignal();
+    const remove = addLogRootSource(serverRootDirs(() => open, () => ({ libraries, folders: { f1: folder } })), changed.subscribe);
     try {
       expect(scrubLogText(`open ${project}/a.mov and ${folder}/c.mov`)).toBe("open <path> and <path>");
       expect(scrubLogText(`${library}/b.mov`)).toBe("<path> Disk/Footage 2023/b.mov");
       const before = hostRoots();
       expect(hostRoots()).toBe(before);
       libraries["l1"] = library;
+      // Not told yet: the source is not read again.
+      expect(scrubLogText(`${library}/b.mov`)).toBe("<path> Disk/Footage 2023/b.mov");
+      changed.bump();
       expect(scrubLogText(`${library}/b.mov`)).toBe("<path>");
       expect(hostRoots()).not.toBe(before);
       expect(hostRoots()).toContain(library);
@@ -89,11 +93,49 @@ describe("plugin log scrub (#531)", () => {
     expect(scrubLogText(`${folder}/c.mov`)).toBe("<path> Disk/Shared Clips/c.mov");
   });
 
+  test("a scrub reads a source only after a change it is told of, and keeps its folders when it fails (#697)", () => {
+    const changed = rootsSignal();
+    let reads = 0;
+    let fail = false;
+    let dirs = ["/Volumes/Count Disk/A"];
+    const remove = addLogRootSource(() => {
+      reads++;
+      if (fail) throw new Error("closed");
+      return dirs;
+    }, changed.subscribe);
+    try {
+      for (let i = 0; i < 1000; i++) scrubLogText(`at /Volumes/Count Disk/A/x.mov and ${i}`);
+      hostRoots();
+      expect(reads).toBe(1);
+      expect(scrubLogText("at /Volumes/Count Disk/A/x.mov")).toBe("at <path>");
+      dirs = ["/Volumes/Count Disk/B"];
+      changed.bump();
+      changed.bump();
+      for (let i = 0; i < 100; i++) scrubLogText("x");
+      expect(reads).toBe(2);
+      expect(scrubLogText("at /Volumes/Count Disk/B/x.mov")).toBe("at <path>");
+      // A source that throws fails closed: its last folders stay roots.
+      fail = true;
+      changed.bump();
+      expect(scrubLogText("at /Volumes/Count Disk/B/x.mov")).toBe("at <path>");
+      expect(reads).toBe(3);
+    } finally {
+      remove();
+    }
+    // Taken out: its folders go, and a bump reaches it no more.
+    expect(scrubLogText("at /Volumes/Count Disk/B/x.mov")).toBe("at <path> Disk/B/x.mov");
+    changed.bump();
+    scrubLogText("x");
+    expect(reads).toBe(3);
+  });
+
   test("a project's roots: the host's and its folder, the same array until either changes (#697)", () => {
     const dirs = new Map([["p1", "/Volumes/My Projects/Trip 2024"]]);
     const rootsOf = makeProjectRoots((id) => dirs.get(id));
     expect(rootsOf(undefined)).toBe(hostRoots());
     expect(rootsOf("p2")).toBe(hostRoots());
+    // A folder is resolved once: its forms are kept (a hung mount blocks one call, not each refresh).
+    expect(bothForms("/Volumes/My Projects/Trip 2024")).toBe(bothForms("/Volumes/My Projects/Trip 2024"));
     const p1 = rootsOf("p1");
     expect(p1).toContain("/Volumes/My Projects/Trip 2024");
     expect(rootsOf("p1")).toBe(p1);

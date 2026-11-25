@@ -1,10 +1,12 @@
 // The folders a plugin's text redaction and the server log scrub take out whole (#545, #697).
 //
 // - **Server-wide** (`serverDirs`, given to `addLogRootSource`): the folders of the projects open
-//   here, the libraries and the linked folders (pending ones too: `media.rootDirs`). Read again
-//   at each scrub and each `hostRoots()`, so a library mapped, a folder linked or a project
-//   opened later is a root from its next use on, with no event to miss; the scrub recompiles
-//   only when what they name changed.
+//   here and of those closed here this run (`openDirs`), the libraries and the linked folders
+//   (pending ones too: `media.rootDirs`). Read again only after `onChange` tells of a change (the
+//   project registry's `onRootsChanged`: a project opened or closed, a library mapped or removed,
+//   a folder linked: `rootsSignal`), at the next scrub or `hostRoots()`; a scrub of many strings
+//   reads nothing, and the scrub recompiles only when what they name changed. A pending folder
+//   alone tells of no change: it is a root from the next re-read on.
 // - **Per project** (`rootsOf`): `hostRoots()` and the event's or job's project folder
 //   (`dirOf`), so a hook payload's text and a pinned snapshot lose that folder even when no
 //   open project names it. Cached per project and kept while `hostRoots()` is the same array
@@ -18,6 +20,23 @@ export interface PluginRootSource {
   readonly dirOf: (projectId: string) => string | undefined;
   /** The folders every plugin text and log line loses now (`serverRootDirs`). */
   readonly serverDirs: () => ReadonlyArray<string>;
+  /** Calls its listener when `serverDirs` may name other folders; answers the unsubscribe (`rootsSignal`). */
+  readonly onChange: (changed: () => void) => () => void;
+}
+
+/** A change signal: `bump` calls every listener `subscribe` added (the registry's `onRootsChanged` to the plugin host). */
+export function rootsSignal(): { readonly bump: () => void; readonly subscribe: (changed: () => void) => () => void } {
+  const listeners = new Set<() => void>();
+  return {
+    bump: () => {
+      for (const f of listeners) f();
+    },
+    subscribe: (f) => {
+      const mine = () => f();
+      listeners.add(mine);
+      return () => void listeners.delete(mine);
+    },
+  };
 }
 
 /** The server's roots now: the open projects' folders, the libraries and the linked folders. */

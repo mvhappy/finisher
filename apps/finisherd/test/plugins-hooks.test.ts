@@ -30,7 +30,7 @@ import type { HookAt } from "../src/hooks/engine.ts";
 import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
 import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
-import type { PluginRootSource } from "../src/plugins/host/roots.ts";
+import { type PluginRootSource, rootsSignal } from "../src/plugins/host/roots.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
@@ -589,7 +589,8 @@ describe("reach of an event (the source alone)", () => {
     const library = "/Volumes/Stock Disk/Footage 2023";
     const folder = "/Volumes/Link Disk/Shared Clips";
     const libraries: string[] = [];
-    const roots: PluginRootSource = { dirOf: (id) => (id === "p1" ? project : undefined), serverDirs: () => [...libraries, folder] };
+    const changed = rootsSignal();
+    const roots: PluginRootSource = { dirOf: (id) => (id === "p1" ? project : undefined), serverDirs: () => [...libraries, folder], onChange: changed.subscribe };
     const s = await source({ prompt: true, roots });
     try {
       const at: HookAt = { projectId: "p1", principal: systemInvoker("library") };
@@ -600,8 +601,9 @@ describe("reach of an event (the source alone)", () => {
       expect(await run()).toEqual({ reply: "allow" });
       // The library is not mapped yet: the shape scan alone keeps the tail after its space.
       expect(sent(0)).toBe("import a.mov, Stock Disk/Footage 2023/b.mov and c.mov");
-      // Mapped while the server runs: the same payload is redacted again under the new roots.
+      // Mapped while the server runs (the registry tells of it): the same payload is redacted again under the new roots.
       libraries.push(library);
+      changed.bump();
       await run();
       expect(sent(1)).toBe("import a.mov, b.mov and c.mov");
       for (const part of ["My Projects", "Trip 2024", "Footage 2023", "Shared Clips"]) expect(JSON.stringify(s.submitted[1])).not.toContain(part);

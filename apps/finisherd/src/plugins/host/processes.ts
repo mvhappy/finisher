@@ -183,7 +183,7 @@ export function makePluginHost(d: PluginHostDeps) {
     now: clock,
   });
   const removeLogRoots = addLogRoots([d.serverData]);
-  const removeRootSource = d.roots === undefined ? () => {} : addLogRootSource(d.roots.serverDirs);
+  const removeRootSource = d.roots === undefined ? () => {} : addLogRootSource(d.roots.serverDirs, d.roots.onChange);
   /** The known roots of a plugin text about a project (#697). */
   const rootsOf = makeProjectRoots(d.roots?.dirOf);
   const pluginLog = makePluginLog({
