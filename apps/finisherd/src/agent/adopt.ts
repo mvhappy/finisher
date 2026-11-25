@@ -44,6 +44,8 @@ export function projectScopeWritable(command: string): boolean {
 /** Whether `r`, as a rule read, is adoptable by its own terms (module docs; the record and decline checks are the store's). */
 export function adoptable(r: Rule): boolean {
   if (r.layer !== "project" || r.source !== REMEMBERED_FILE || r.effect !== "allow" || r.where !== undefined) return false;
+  // A portable shell text is no file the harness lifts, and listing it as "run without asking" would mislead (review).
+  if (SHELL_TEXT.test(r.command) && !shellTextAdoptable(r.command)) return false;
   return isPortable(r.command) ? !r.command.includes("*") : exactlyRememberable(r.command) && projectScopeWritable(r.command);
 }
 
@@ -67,11 +69,12 @@ export function adoptionOf(store: RuleStore, projectId: string, rules: readonly 
 }
 
 /**
- * Records every adoptable rule of `rules` for this server (inside the trust's transaction), and
- * answers those recorded, in the file's order.
+ * Records `chosen` of `rules` for this server (inside the trust's transaction), and answers those
+ * recorded, in the file's order. `chosen` is `adoptionOf` judged BEFORE the trust prunes stale
+ * records (review B1): what the listing showed is what is adopted; an id a pruned record hid is
+ * adopted at the next trust, once a listing has shown it.
  */
-export function adoptAll(store: RuleStore, projectId: string, rules: readonly Rule[], by: string, at: number): Rule[] {
-  const { adoptable: chosen } = adoptionOf(store, projectId, rules);
+export function adoptAll(store: RuleStore, projectId: string, rules: readonly Rule[], chosen: ReadonlySet<Rule>, by: string, at: number): Rule[] {
   return rules.filter((r) => chosen.has(r) && store.adopt(projectId, r, by, at));
 }
 

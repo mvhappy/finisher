@@ -9,7 +9,10 @@
 //   again. A row goes once the file no longer holds the line (pruned with the records).
 // Additive with defaults, so `minReaderVersion` stays 15 on purpose: an older server reading this
 // database proves an adopted record as its own remember (it is one, in effect: this server's record
-// of an allow a person trusted in), and ignores the declined table (it never adopts).
+// of an allow a person trusted in), and ignores the declined table (it never adopts). Downgraded,
+// such a server's `agent rules rm <id>` of an adopted record takes the line out of the file for
+// everyone (it reads the record as its own remember), and 0017's residual for format 15/16 servers
+// covers adopted records too.
 import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "../../migrations.ts";
 

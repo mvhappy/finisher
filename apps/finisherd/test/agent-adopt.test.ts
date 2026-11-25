@@ -102,6 +102,8 @@ describe("what is adoptable", () => {
       [{ command: "tool:Read(C:/Users/me/a.txt)" }, false],
       [{ command: "tool:Bash(ls)" }, false],
       [{ command: "tool:shell(make test)" }, false],
+      [{ command: "tool:Bash(${project}/usr/bin/curl x)" }, false],
+      [{ command: "tool:shell(${project}/a)" }, false],
       [{ command: "tool:mcp__fs__read(docs/a.md)" }, false],
       [{ command: "tool:mcp__notes__list(all)" }, true],
       [{ command: "checkpoint", effect: "deny" }, false],
@@ -203,6 +205,24 @@ describe("adoption at trust", () => {
     ]);
     // The remembered file's `c` lifts nothing: the record is the rules file's.
     expect(decide("export")).toBe("ask");
+  });
+
+  test("a trust adopts only what the listing showed adoptable: an id whose stale rules-file record the trust prunes is not adopted until the next trust (review B1)", () => {
+    ask("export");
+    // This server's own legacy remember of `x` in the rules file, trusted.
+    writeFileSync(join(proj, RULES_FILE), JSON.stringify({ rules: [{ id: "x", effect: "allow", command: "render" }] }));
+    ruleStore.remembered({ ruleId: "x", layer: "project", projectId: P, effect: "allow", command: "render", approvalId: "01LEGACY", createdAt: 1, file: "rules" });
+    trust();
+    // Someone takes `x` out of the rules file and writes `x` (another command) into the remembered file.
+    writeFileSync(join(proj, RULES_FILE), JSON.stringify({ rules: [] }));
+    write([allow("x", "export")]);
+    expect(list().rules.find((r) => r.id === "x" && r.source === REMEMBERED_FILE)?.adoptable).toBeUndefined();
+    expect(trust().adopted).toBe(0);
+    expect(decide("export")).toBe("ask");
+    // The stale record is gone now, so the next listing shows it, and the next trust adopts what it showed.
+    expect(list().rules.find((r) => r.id === "x" && r.source === REMEMBERED_FILE)?.adoptable).toBe(true);
+    expect(trust().adopted).toBe(1);
+    expect(decide("export")).toBe("allow");
   });
 
   test("a line added after the trust lists as adoptable and lifts nothing until the next trust adopts it", () => {

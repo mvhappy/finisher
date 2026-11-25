@@ -67,7 +67,7 @@ import { PortableCommand, type Rule, RuleCommand, RuleEffect, type RuleLayer, Ru
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
-import { adoptAll } from "./adopt.ts";
+import { adoptAll, adoptionOf } from "./adopt.ts";
 import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readBytesOnce, readCached, readCachedBytes } from "./file-cache.ts";
 import { exactlyRememberable, hasConflictMarkers, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
@@ -358,10 +358,12 @@ export function trustProject(
     );
   }
   return store.atomically(() => {
+    // What adoption takes is judged before the prune below, as the listing judged it (`adoptAll`).
+    const chosen = expected === undefined || skippedWhole(sibling) ? undefined : adoptionOf(store, projectId, sibling.rules).adoptable;
     // A remembered rule neither file holds as written any more loses its record (`RuleStore`).
     keepRemembered(store, projectId, sibling, main);
     const trust = store.trust(projectId, hash, by, at);
-    const adopted = expected === undefined || skippedWhole(sibling) ? [] : adoptAll(store, projectId, sibling.rules, by, trust.trustedAt);
+    const adopted = chosen === undefined ? [] : adoptAll(store, projectId, sibling.rules, chosen, by, trust.trustedAt);
     o.also?.();
     return { trust, rules: main.length, adopted, ...(sibling.hash === undefined ? {} : { rememberedHash: sibling.hash }) };
   });
