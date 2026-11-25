@@ -5,18 +5,18 @@
 (1024/2048/4096/8192, `media.templateSizeCheck` v1); the first look checks it and waits.
 
 ## Status
-- Review of 50b9620cf addressed (B1–B3, O1–O5); merged with sp4c-edit-breadth at 8794f0c16.
+- Reviews of 50b9620cf and a78377c52 addressed; merged with sp4c-edit-breadth at 5088c04ce.
 
 ## Next step
 - Linux run of `address_space_is_by_class` (coordinator), then land; close #238 citing the merge.
 
 ## Blockers/questions
-- `pnpm e2e layers` on the base fails at step 2: `fin project create` gets ENGINE_BUSY from
-  #363's `sweepMattes` at open (passes with the sweep held off locally).
+- #363's `sweepMattes` at open makes `fin project create` ENGINE_BUSY (e2e layers step 2,
+  `template-gate-server` vitest): coordinator's; both pass with the sweep held off locally.
 
 ## Last verification
 - cargo (fin-workers test-hooks): media_template_size_check 6, media_lottie 13, media_look 32,
   media_template_check 13, media_svgs 6, bin 195; fin-media template_check 6; fin-node
   media_cache 31; clippy -D warnings clean.
-- vitest: 17 files (template/size/wait/look/preview/svg/backstop/calls/verdict-store) 252 pass.
-- tsc finisherd clean; pnpm gates pass; e2e layers PASS with the matte sweep held off.
+- vitest 17 files 257 pass (template-gate-server fails only on #363's ENGINE_BUSY).
+- tsc clean; pnpm gates pass; e2e layers PASS with the matte sweep held off locally.
