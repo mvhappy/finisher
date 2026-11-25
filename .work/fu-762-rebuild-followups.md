@@ -14,12 +14,12 @@ Status:
 Stay open on #762 (owner question / ruled): transient disk-full/I/O failures becoming
 permanent seedRebuildFailed; over-refusal of a branch forked below the seed's seq.
 
-Review (approved, ab1f8d156 fixed the fatal check and the spec). New issue at landing:
-- tests: fin-node DISCONNECTED -> fatal -> maintenance stops; finisherd evict + reopen;
-  backup reap-while-Busy (pause_ms + long_call_delay)
-- open-time rebuild runs fileWork twice (onOpened + onRebuilt): extra reads only
-- status while disconnected shows an empty writable project; hashNow on a catching-up
-  branch should refuse up front (PROJECT_READ_ONLY CATCHING_UP)
+Review findings (approved; fixed in branch, each test failed first):
+- [x] tests: fin-node DISCONNECTED -> fatal -> maintenance stops; finisherd evict + reopen;
+  backup reap-while-Busy reported once (new test hooks: reconnect fault, reap hold, counts)
+- [x] open-time rebuild ran fileWork twice: one run per project (wiring.ts)
+- [x] status while disconnected: readOnly DISCONNECTED
+- [x] hashNow on a CATCHING_UP branch refused up front; spec 4 §3.8 updated
 
 Next step: push to home once the Gitea token works, then land.
 Blockers/questions: git push to home refused the gt token ("Failed to authenticate user").
