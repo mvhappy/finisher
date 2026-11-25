@@ -185,7 +185,9 @@ export async function run() {
     const gpu = Boolean(caps.gpu);
     const cardsOf = (id = sessionId) => cardsFor(server, id);
     const drawn = [{ argv: ["look", "--at", "1s", "--size", "160x90"] }, { argv: ["render", "--from", "20", "--to", "140", ...(gpu ? [] : ["--no-wait"])] }];
-    const longRender = { argv: ["render", "--from", "20", "--to", "740", "--no-wait"] };
+    // Its own file: with a GPU the waited 2-minute render has written the default one already
+    // (`EXPORT_DESTINATION {reason: exists}`).
+    const longRender = { argv: ["render", "--from", "20", "--to", "740", "--out", "workspace/shared/exports/long.mp4", "--no-wait"] };
     // One turn: the long render asks, the turn waits for the person's answer, then repeats it.
     await runner.begin(sessionId, [...drawn, longRender, { wait: gate("render") }, longRender]);
     await waitSession(server, sessionId, ["waitingApproval"], 150_000); // a waited render comes first (under the scenario deadline)
