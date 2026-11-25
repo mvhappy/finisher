@@ -2,19 +2,24 @@
 // this host's file system, except that a mount does not answer: any call on a path at or under
 // one of `workerData.dead` first leaves `<workerData.fifo>.entered` and then opens that FIFO for
 // reading, a real syscall that blocks until a writer opens it (as an offline NFS server's `stat`).
+// `workerData.deadOpen`: a mount that still answers `lstat` (cached attributes) but blocks in the
+// caller's own calls (`PathEnv.around`: an open, a read, a write), as a hard NFS mount can.
 import { closeSync, openSync, writeFileSync } from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
 import { hostEnv, type PathEnv } from "../../src/agent/cli-kernel.ts";
 import { serve, under } from "../../src/agent/path-worker-serve.ts";
 
-const { dead, fifo } = workerData as { readonly dead: readonly string[]; readonly fifo: string };
+const { dead, deadOpen = [], fifo } = workerData as { readonly dead: readonly string[]; readonly deadOpen?: readonly string[]; readonly fifo: string };
 
 function hung(base: PathEnv): PathEnv {
-  const wait = <T>(f: (p: string) => T) => (p: string): T => {
-    if (dead.some((d) => under(p, d, base))) {
+  const block = (p: string, places: readonly string[]) => {
+    if (places.some((d) => under(p, d, base))) {
       writeFileSync(`${fifo}.entered`, p);
       closeSync(openSync(fifo, "r"));
     }
+  };
+  const wait = <T>(f: (p: string) => T) => (p: string): T => {
+    block(p, dead);
     return f(p);
   };
   return {
@@ -26,6 +31,10 @@ function hung(base: PathEnv): PathEnv {
     readlink: wait((p) => base.readlink(p)),
     fileId: wait((p) => base.fileId(p)),
     readdir: wait((p) => base.readdir(p)),
+    around: <T>(p: string, f: () => T): T => {
+      block(p, [...dead, ...deadOpen]);
+      return f();
+    },
   };
 }
 

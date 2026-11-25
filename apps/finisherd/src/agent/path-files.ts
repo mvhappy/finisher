@@ -4,10 +4,11 @@
 // loop. The read is `file-cache.ts`'s, split: the worker opens, `fstat`s and reads; the main thread
 // parses and keeps (no `effect` here, `cli-overlap-core.ts`'s rule). The bytes cross only when the
 // file's key (`path, ino, size, mtime, ctime`) differs from the one the main thread holds. Each
-// path is `lstat`ed through the job's file system first (`path-worker-serve.ts`: traced and
-// avoiding stuck places), where a dead mount blocks.
+// call on a path runs through the job's file system (`PathEnv.around`, `path-worker-serve.ts`:
+// traced and avoiding stuck places), so a dead mount that answers `lstat` from cached attributes
+// but blocks in `open` or a read still names its place.
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { PathEnv } from "./cli-kernel.ts";
 
 /** One file to read: its path, the key the main thread holds (none: read it), whether it must be a regular file itself (no link), its cap. */
@@ -27,33 +28,37 @@ const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
 
+/** `f` on `p` through `env` (`PathEnv.around`): traced, and refused at once under a stuck place (#530 re-check). */
+const at = <T>(env: PathEnv, p: string, f: () => T): T => (env.around === undefined ? f() : env.around(p, f));
+
 /** Reads `ask` (module docs); `racyMs`: `file-cache.ts` `RACY_MS`. */
 export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot {
+  const { path } = ask;
   try {
-    // Through the job's file system: a dead mount blocks here, traced (module docs).
-    if (env.lstat(ask.path).isSymbolicLink() && ask.regular === true) return { notRegular: true };
-    if (ask.regular === true && !lstatSync(ask.path).isFile()) return { notRegular: true };
+    // Every call on the path through the job's file system: a dead mount blocks in any of them, traced.
+    if (ask.regular === true && !at(env, path, () => lstatSync(path)).isFile()) return { notRegular: true };
   } catch (e) {
     const code = codeOf(e);
     return code === "ENOENT" || code === "ENOTDIR" ? { absent: true } : { error: String(code ?? "error") };
   }
   let fd: number;
   try {
-    fd = openSync(ask.path, constants.O_RDONLY | NONBLOCK | (ask.regular === true ? NOFOLLOW : 0));
+    fd = at(env, path, () => openSync(path, constants.O_RDONLY | NONBLOCK | (ask.regular === true ? NOFOLLOW : 0)));
   } catch (e) {
     const code = codeOf(e);
+    if (code === "ELOOP" && ask.regular === true) return { notRegular: true };
     return code === "ENOENT" || code === "ENOTDIR" ? { absent: true } : { error: String(code ?? "error") };
   }
   try {
-    const st = fstatSync(fd);
+    const st = at(env, path, () => fstatSync(fd));
     if (!st.isFile()) return ask.regular === true ? { notRegular: true } : { error: "not a regular file" };
     if (st.size > ask.max) return { error: `larger than ${ask.max} bytes` };
-    const key = `${ask.path}\0${st.ino}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}`;
+    const key = `${path}\0${st.ino}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}`;
     const readAt = Date.now();
     const racy = Math.max(st.mtimeMs, st.ctimeMs) >= readAt - racyMs;
     const mode = Number(st.mode) & 0o7777;
     if (key === ask.known && !racy) return { key, racy, mode };
-    const bytes = readFileSync(fd);
+    const bytes = at(env, path, () => readFileSync(fd));
     if (bytes.length > ask.max) return { error: `larger than ${ask.max} bytes` };
     return { key, racy, mode, bytes };
   } catch (e) {
@@ -81,12 +86,12 @@ export type Wrote = { readonly ok: true } | { readonly changed: true } | { reado
 
 /** Writes `w` (`WriteAsk`). */
 export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
+  const { path } = w;
   let now: string | null;
   try {
-    // Through the job's file system first: a dead mount blocks here, traced.
-    env.lstat(w.path);
-    if (!lstatSync(w.path).isFile()) return { error: "not a regular file" };
-    now = `sha256:${createHash("sha256").update(readFileSync(w.path)).digest("hex")}`;
+    // Every call on the path through the job's file system (`at`): traced, a dead mount blocks there.
+    if (!at(env, path, () => lstatSync(path)).isFile()) return { error: "not a regular file" };
+    now = `sha256:${createHash("sha256").update(at(env, path, () => readFileSync(path))).digest("hex")}`;
   } catch (e) {
     const code = codeOf(e);
     if (code !== "ENOENT" && code !== "ENOTDIR") return { error: String(code ?? "error") };
@@ -94,16 +99,20 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   }
   if (now !== w.before) return { changed: true };
   try {
+    sweepTemps(path, env);
     if (w.bytes === null) {
-      rmSync(w.path, { force: true });
+      at(env, path, () => rmSync(path, { force: true }));
       return { ok: true };
     }
-    const tmp = `${w.path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+    const bytes = w.bytes;
+    const tmp = `${path}.${process.pid}.${randomBytes(8).toString("hex")}${TMP_SUFFIX}`;
     try {
-      writeFileSync(tmp, w.bytes, { flag: "wx", mode: w.mode });
-      // The mode as it was, whatever the umask.
-      chmodSync(tmp, w.mode);
-      renameSync(tmp, w.path);
+      at(env, path, () => {
+        writeFileSync(tmp, bytes, { flag: "wx", mode: w.mode });
+        // The mode as it was, whatever the umask.
+        chmodSync(tmp, w.mode);
+        renameSync(tmp, path);
+      });
     } catch (e) {
       rmSync(tmp, { force: true });
       throw e;
@@ -111,5 +120,27 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
     return { ok: true };
   } catch (e) {
     return { error: String(codeOf(e) ?? "error") };
+  }
+}
+
+const TMP_SUFFIX = ".tmp";
+/** How old a temporary file of a write must be to be swept as left by a write that never finished (ms). */
+const TMP_STALE_MS = 60_000;
+
+/** Removes the temporaries of earlier writes to `path` left in its folder by a write that never finished (a terminated thread). */
+function sweepTemps(path: string, env: PathEnv): void {
+  const dir = env.path.dirname(path);
+  const prefix = `${env.path.basename(path)}.`;
+  const stale = Date.now() - TMP_STALE_MS;
+  try {
+    at(env, dir, () => {
+      for (const name of readdirSync(dir)) {
+        if (!name.startsWith(prefix) || !name.endsWith(TMP_SUFFIX) || !/^\d+\.[0-9a-f]{16}$/.test(name.slice(prefix.length, -TMP_SUFFIX.length))) continue;
+        const p = env.path.join(dir, name);
+        if (lstatSync(p).mtimeMs < stale) rmSync(p, { force: true });
+      }
+    });
+  } catch {
+    // Best effort: a write is never refused for a temporary it could not sweep.
   }
 }

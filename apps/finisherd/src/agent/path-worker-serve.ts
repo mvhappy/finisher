@@ -144,6 +144,7 @@ function traced(base: PathEnv) {
     get mounts() {
       return base.mounts;
     },
+    around: <T>(p: string, f: () => T): T => call((x: string) => (base.around === undefined ? f() : base.around(x, f)))(p),
     realpath: call((p) => base.realpath(p)),
     lstat: call((p) => base.lstat(p)),
     readlink: call((p) => base.readlink(p)),
