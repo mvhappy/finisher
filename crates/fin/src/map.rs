@@ -99,7 +99,7 @@ mod tests {
             (7, "APPROVAL_DENIED"),
             (8, "APPROVAL_PENDING"),
         ] {
-            assert_eq!(exit_code(name), code, "{name}");
+            assert_eq!(exit_code(name, None), code, "{name}");
             assert!(
                 line.contains(&format!("{code} ")),
                 "exit {code} is not in the map: {line}"

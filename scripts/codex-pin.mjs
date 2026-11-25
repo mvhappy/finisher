@@ -29,7 +29,7 @@ import {
 import { basename, dirname, join, relative, sep } from "node:path";
 import { createGunzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { shellArg } from "./run-pnpm.mjs";
+import { cmdLine } from "./run-pnpm.mjs";
 
 export const TARGETS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
 export const EXPERIMENTAL_FILES = ["codex_app_server_protocol.schemas.json", "codex_app_server_protocol.v2.schemas.json"];
@@ -264,8 +264,7 @@ export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun }) {
  */
 export function npmPack(version, target, cacheDir, platform = process.platform) {
   const args = ["pack", `@openai/codex@${version}-${target}`, "--pack-destination", cacheDir, "--silent"];
-  if (platform !== "win32") return ["npm", args, {}];
-  return [["npm", ...args.map(shellArg)].join(" "), [], { shell: true }];
+  return cmdLine("npm", args, {}, platform);
 }
 
 /** The platform package's tarball in `cacheDir`, fetched with `npm pack` unless already there with the right integrity. */

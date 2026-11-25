@@ -12,6 +12,7 @@ import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CredentialFile, FinError, Principal } from "@finisher/contracts";
+import { ERROR_CLASS } from "@finisher/contracts/errors";
 import { generateIdentityKey, MediaCache, selfSignedCert } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -510,6 +511,10 @@ describe("serving", () => {
       const bad = await r.get(t, "thumb.png", { origin });
       expect(bad.status, origin).toBe(403);
       expect(bad.body.toString(), origin).not.toContain("png bytes");
+      // The refusal carries its catalogue class (#323 Task 3b).
+      const { error } = JSON.parse(bad.body.toString()) as { error: { code: string; class?: string } };
+      expect(error.class, origin).toBe(ERROR_CLASS[error.code as keyof typeof ERROR_CLASS]);
+      expect(error.class, origin).toBeDefined();
     }
     // An allowed origin (the page's own, or a configured one) is served, and given no CORS leave.
     for (const origin of [`http://127.0.0.1:${r.port}`, "https://app.example.test"]) {

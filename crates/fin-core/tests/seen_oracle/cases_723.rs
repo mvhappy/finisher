@@ -322,7 +322,7 @@ fn ripple_delete(item: &str) -> Op {
     .into()
 }
 
-fn lift(item: &str) -> Op {
+pub(super) fn lift(item: &str) -> Op {
     ItemDelete {
         item: item.into(),
         mode: DeleteMode::Lift,
@@ -339,7 +339,7 @@ fn slide(item: &str, d: i64) -> Op {
     .into()
 }
 
-fn trim(item: &str, edge: Edge, d: i64) -> Op {
+pub(super) fn trim(item: &str, edge: Edge, d: i64) -> Op {
     ItemTrim {
         item: item.into(),
         edge,
@@ -351,7 +351,7 @@ fn trim(item: &str, edge: Edge, d: i64) -> Op {
 }
 
 /// One track of `n` 12-frame items: `t2` (`which` 1) or `t4` (2).
-fn row(which: usize, n: usize) -> Project {
+pub(super) fn row(which: usize, n: usize) -> Project {
     let mut lens = vec![vec![], vec![], vec![]];
     lens[which] = vec![12; n];
     base4c(&shape(lens, false, false))

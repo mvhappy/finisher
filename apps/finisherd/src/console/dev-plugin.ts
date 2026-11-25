@@ -109,9 +109,9 @@ export function devRefusedAtStart(e: unknown, write?: (text: string) => void): n
 /** Writes why the start was refused (`finisherd: CODE: message`, its fix) and answers the exit code; a `DevRefusal` (activation's) alike. */
 export function devRefused(e: unknown, write: (text: string) => void = (t) => void process.stderr.write(t)): number {
   if (e instanceof DevRefusal) return devRefused(e.refusal, write);
-  const f = e instanceof ConsoleError ? e.error : (e as { code?: unknown; message?: unknown; fix?: unknown });
+  const f = e instanceof ConsoleError ? e.error : (e as { code?: unknown; message?: unknown; fix?: unknown; class?: unknown });
   const code = typeof f.code === "string" ? f.code : "INTERNAL";
   write(`finisherd: ${safe(code)}: ${safe(typeof f.message === "string" ? f.message : String(e))}\n`);
   if (typeof f.fix === "string") write(`finisherd: fix: ${safe(f.fix)}\n`);
-  return exitCodeOf(code);
+  return exitCodeOf(code, f.class);
 }

@@ -8,6 +8,7 @@ import { JobViewSchema, JobWatchEventSchema, JobsListOfViews, JobsListSuccess, J
 import { Effect, Schema, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { LOCAL } from "../src/principal.ts";
+import { wireJson } from "../src/strict-errors.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { A, rpc } from "./support/jobs-rpc.ts";
 
@@ -105,5 +106,25 @@ describe("a stored non-object value is wrapped as {value: x}, an error's missing
     expect((await answers(t, id)).error).toEqual({ code: "JOB_FAILED", message: "m", details: {} });
     const row = t.control.db.prepare("SELECT error FROM jobs WHERE id = ?").get(id) as { error: string };
     expect(row.error).toBe(text);
+  });
+});
+
+// #323 Task 3b: the class is stamped on the wire only; a row, and the view read from it, never carry it.
+describe("a stored job error has no class; its wire answer does", () => {
+  test("the row and the view are as stored, the text the wire carries is stamped", async () => {
+    const t = await testEngine();
+    const text = JSON.stringify({ code: "WORKER_CRASHED", message: "m", details: {} });
+    const id = await stored(t, { error: text });
+    t.control.db.prepare("INSERT INTO job_items (jobId, item, error) VALUES (?, ?, ?)").run(id, "i1", JSON.stringify({ code: "CONFLICT", message: "m", details: {} }));
+    const view = await answers(t, id);
+    expect(view.error).not.toHaveProperty("class");
+    expect(view.itemErrors).toEqual([{ item: "i1", error: { code: "CONFLICT", message: "m", details: {} } }]);
+    const frame = { _tag: "Exit", requestId: "1", exit: { _tag: "Success", value: view } };
+    const wire = JSON.parse(wireJson(frame)) as { exit: { value: { error: unknown; itemErrors: unknown } } };
+    expect(wire.exit.value.error).toEqual({ code: "WORKER_CRASHED", message: "m", details: {}, class: "conflict" });
+    expect(wire.exit.value.itemErrors).toEqual([{ item: "i1", error: { code: "CONFLICT", message: "m", details: {}, class: "conflict" } }]);
+    // Writing it did not touch the row or the view.
+    expect(view.error).not.toHaveProperty("class");
+    expect((t.control.db.prepare("SELECT error FROM jobs WHERE id = ?").get(id) as { error: string }).error).toBe(text);
   });
 });

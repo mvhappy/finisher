@@ -174,6 +174,11 @@ macro_rules! steps {
         pub enum ApplyEdit {
             $($variant(Edit<$marker, $ty>),)*
         }
+
+        /// The commands a step is typed for: exactly the composable rows
+        /// (`registry_rows_tests.rs`).
+        #[cfg(test)]
+        pub const STEP_CMDS: &[&str] = &[$($cmd,)*];
     };
 }
 

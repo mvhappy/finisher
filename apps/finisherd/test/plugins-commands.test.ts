@@ -18,6 +18,7 @@ import { commandsOf } from "../src/agent/command-of.ts";
 import { commandRunOf } from "../src/plugins/host/command-journal.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
 import { LOCAL } from "../src/principal.ts";
+import { wireJson } from "../src/strict-errors.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
 import { type CommandRig, commandRig, errorOf, value } from "./support/plugin-command-rig.ts";
 
@@ -208,7 +209,8 @@ describe("plugin commands", () => {
       expect(e?.code).toBe("PLUGIN_TX_INVALID");
       const problem = (e?.details as { problems: Array<{ code: string; details: unknown; fix?: string }> }).problems[0];
       expect(problem).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
-      expect(problem?.fix).toMatch(/rebuild/);
+      // A plugin newer than this host: update Finisher, or use a build for its schema (#720, 5544388e3).
+      expect(problem?.fix).toMatch(/update Finisher to model schema/);
     }
     // Schema 1 predates plugins and its step up is not an identity.
     expect((errorOf(await r.runCommand("edit", { out: at(1, 8) }))?.details as { problems: Array<{ code: string }> }).problems[0]?.code).toBe("SCHEMA_VERSION");
@@ -290,6 +292,8 @@ describe("plugin commands", () => {
       const e = errorOf(await fail({ code, message: `acme says ${code}`, details: { fix: "call acme", origin: "acme" } }));
       expect([code, e?.code, e?.details, e?.fix]).toEqual([code, "PLUGIN_COMMAND_FAILED", { cause: "plugin" }, undefined]);
       expect(JSON.stringify(e)).not.toContain("acme");
+      // On the wire it carries its carrier's class (#323 Task 3b), whatever the plugin's own code was.
+      expect((JSON.parse(wireJson({ error: { code: e?.code, message: e?.message, details: e?.details } })) as { error: { class?: string } }).error.class, code).toBe("conflict");
     }
   });
 

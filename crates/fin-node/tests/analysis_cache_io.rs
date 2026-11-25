@@ -20,7 +20,10 @@ mod store;
 use std::fs;
 
 use analysis_support::*;
-use fin_core::analysis::{ArtifactKind, BuiltinArtifactKind};
+#[cfg(unix)]
+use fin_core::analysis::ArtifactKind;
+use fin_core::analysis::BuiltinArtifactKind;
+#[cfg(unix)]
 use store::Cache;
 
 /// Puts back a folder's mode when the test ends, failed or not.

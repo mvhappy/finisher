@@ -154,7 +154,7 @@ fn apply_validates_all_before_sending() {
             assert_eq!(e.details["index"], at, "{e:?}");
             assert_eq!(e.details["error"]["code"], "NOT_FOUND", "{e:?}");
             assert!(e.details["error"]["details"].get("line").is_none(), "{e:?}");
-            assert_eq!(crate::output::exit_code(&e.code), 3);
+            assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 3);
             assert!(backend.sent.borrow().is_empty(), "sent: at {at}");
         }
     }
@@ -279,7 +279,7 @@ fn dry_run_predicts_head_moved() {
     assert_eq!(e.details["reason"], "headMoved");
     assert_eq!(e.details["expected"], 8);
     assert_eq!(e.details["head"], 9);
-    assert_eq!(crate::output::exit_code(&e.code), 4);
+    assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 4);
     let doc = apply(&backend, &dry, &spec(five(), Some(9))).unwrap();
     assert_eq!(doc["dryRun"], true, "{doc}");
     assert!(backend.sent.borrow().is_empty());
@@ -302,7 +302,7 @@ fn snapshot_behind_expect_that_breaks_an_edit_is_head_moved() {
         assert_eq!(e.details["reason"], "headMoved", "{e:?}");
         assert_eq!(e.details["expected"], 8);
         assert_eq!(e.details["head"], 7);
-        assert_eq!(crate::output::exit_code(&e.code), 4);
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 4);
         assert!(backend.sent.borrow().is_empty());
     }
 }
@@ -346,7 +346,10 @@ fn key_committed_before_expect_head_answers_the_commit() {
 fn server_rejection_after_expect_rev_is_apply_invalid() {
     let invalid = CoreError::new("INVALID_RANGE", "the server rejects op 2")
         .with_details(json!({ "opIndex": 2 }));
-    assert_eq!(crate::output::exit_code(&invalid.code), VALIDATION);
+    assert_eq!(
+        crate::output::exit_code(&invalid.code, invalid.class.as_deref()),
+        VALIDATION
+    );
     // The key's build holds the local failure of edit 1 (beyond its asset's end) and sends it.
     let held = vec![
         edit("marker.add", json!({ "at": "1s", "label": "m" })),

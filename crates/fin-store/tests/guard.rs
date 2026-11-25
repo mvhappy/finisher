@@ -550,6 +550,8 @@ fn end_credential_waits_for_writes_in_flight() {
     let before = count(&db);
     let (parked_tx, parked) = mpsc::channel();
     let (go, go_rx) = mpsc::channel::<()>();
+    // The writer's next write waits for `end_credential` to return: "later" is after it.
+    let (returned, returned_rx) = mpsc::channel::<()>();
     s.before_next_commit_for_test(move || {
         parked_tx.send(()).unwrap();
         go_rx.recv().unwrap();
@@ -558,6 +560,7 @@ fn end_credential_waits_for_writes_in_flight() {
         let mut s = s;
         let tx = tx_on(&s, "w0", MAIN, vec![insert(20, &tg(&s, "a1"))]);
         s.with_guard(as_credential(cred), |s| s.commit(tx)).unwrap();
+        returned_rx.recv().unwrap();
         // Past the end: refused.
         let tx = tx_on(&s, "w1", MAIN, vec![insert(21, &tg(&s, "a1"))]);
         let e = s
@@ -590,6 +593,7 @@ fn end_credential_waits_for_writes_in_flight() {
     ender.join().unwrap();
     // The write in flight landed before `end_credential` returned, and nothing after.
     assert_eq!(count(&db), before + 1);
+    returned.send(()).unwrap();
     writer.join().unwrap();
     assert_eq!(
         count(&db),

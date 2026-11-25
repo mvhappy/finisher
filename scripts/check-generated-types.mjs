@@ -1,8 +1,8 @@
 // Drift gate: regenerates @finisher/core-types into a temp dir and fails if the committed
 // schema, the generated TypeScript or the contracts' generated Effect schemas differ, and
 // regenerates the eval harness's `eval-types.ts` (`packages/eval`, sp7h Task 1) and the error
-// catalogue's `errors.json` and `generated/errors.ts` (`packages/contracts`, arch D51, #323) the
-// same way (GENERATED_TYPES_DRIFT). Needs no network.
+// catalogue's `errors.json`, `generated/errors.ts` and `generated/error-class.ts`
+// (`packages/contracts`, arch D51, #323) the same way (GENERATED_TYPES_DRIFT). Needs no network.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +24,7 @@ const GENERATORS = [
   {
     script: "packages/core-types/scripts/generate-errors.mjs",
     out: "packages/contracts",
-    files: ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts"],
+    files: ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts", "packages/contracts/src/generated/error-class.ts", "packages/preview/src/generated/error-class.ts"],
     hint: "pnpm --filter @finisher/core-types generate:errors",
   },
 ];

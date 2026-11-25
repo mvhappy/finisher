@@ -16,6 +16,7 @@ import { authorize } from "../chain/authorize.ts";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { type ChainProjects, resolve } from "../chain/resolve.ts";
 import { said, type Said } from "./client-context.ts";
+import type { BranchRegistry } from "./credentials.ts";
 
 /** `branch` (a reference) as its id, when the caller and the session may both read it; else undefined. */
 export type ReadAt = (s: Session, branch: string) => Promise<string | undefined>;
@@ -53,4 +54,10 @@ export async function stampHead(what: Said, s: Session, readAt: ReadAt | undefin
   const id = await readAt(s, ctx.branch ?? s.rootBranch ?? s.base.branch).catch(() => undefined);
   const h = id === undefined ? undefined : await head(s.projectId, id);
   return h === undefined ? what : said(what.text, ctx, h);
+}
+
+/** A branch's head seq (by id) in the project registry; undefined when it cannot be read (moved out of `runtime.ts`). */
+export async function branchHead(registry: Pick<BranchRegistry, "branches">, projectId: string, branch: string): Promise<number | undefined> {
+  const exit = await Effect.runPromiseExit(registry.branches(projectId, false));
+  return Exit.isSuccess(exit) ? exit.value.branches.find((b) => b.id === branch)?.head : undefined;
 }

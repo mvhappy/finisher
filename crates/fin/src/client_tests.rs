@@ -306,7 +306,7 @@ fn an_oversized_request_is_refused_before_it_is_written() {
     assert_eq!(err.details["max"], MAX_LINE);
     assert!(err.details["size"].as_u64().unwrap() > MAX_LINE as u64);
     assert!(err.fix.as_deref().unwrap_or("").contains("smaller"));
-    assert_eq!(crate::output::exit_code(&err.code), 2);
+    assert_eq!(crate::output::exit_code(&err.code, err.class.as_deref()), 2);
     drop(client);
     assert_eq!(got.join().unwrap(), 0, "nothing reached the server");
     // A request at the limit is sent.
@@ -370,4 +370,25 @@ fn a_held_answer_outlives_the_ordinary_read_timeout() {
         let e = c.call(tag, payload).unwrap_err();
         assert_eq!(e.code, "SERVER_TIMEOUT", "{tag}: {e:?}");
     }
+}
+
+/// Task 3b (#323): the server's `class` survives the decode, so `output::error` can exit by it
+/// for a code this `fin` does not know; a frame without one decodes to `None`.
+#[test]
+fn a_failure_keeps_its_wire_class() {
+    let line = r#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"FinError","code":"NEWER_CODE","message":"m","details":{},"class":"unavailable"}}]}}"#;
+    let Frame::Exit { result, .. } = parse_frame(line).unwrap() else {
+        panic!("not an exit")
+    };
+    let e = result.unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.class.as_deref()),
+        ("NEWER_CODE", Some("unavailable"))
+    );
+    assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
+    let bare = line.replace(r#","class":"unavailable""#, "");
+    let Frame::Exit { result, .. } = parse_frame(&bare).unwrap() else {
+        panic!("not an exit")
+    };
+    assert_eq!(result.unwrap_err().class, None);
 }

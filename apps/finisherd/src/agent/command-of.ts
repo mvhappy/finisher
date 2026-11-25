@@ -33,7 +33,7 @@ import { globMatch } from "./glob.ts";
  * RPCs no `fin` command names: helpers the commands call for themselves (a snapshot, a probe, a
  * plan), the handshake and credentials, streams, the library and training stores, and the agent
  * runtime's own. Rules still name them as `rpc:<method>`. `every_rpc_is_named_or_rpc_only`
- * fails when a new RPC is in neither this set nor a command's row (`registry_rpcs*.rs`).
+ * fails when a new RPC is in neither this set nor a command's RPC row (`crates/fin/src/registry/<feature>.rs` `ROWS`).
  */
 export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // The handshake, credentials, the console and the server's own state.

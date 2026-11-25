@@ -129,11 +129,13 @@ fn every_path_argument_is_marked() {
             }
         }
     }
-    let marked: BTreeSet<(String, String)> = PATH_ARGS
-        .iter()
-        .map(|(c, a)| ((*c).to_string(), (*a).to_string()))
+    let marked: BTreeSet<(String, String)> = crate::registry::commands()
+        .flat_map(|c| c.path_args().map(|a| (c.name.to_string(), a.to_string())))
         .collect();
-    assert_eq!(found, marked, "PATH_ARGS drifted from the command line");
+    assert_eq!(
+        found, marked,
+        "the rows' path marks drifted from the command line"
+    );
 }
 
 /// Review B1: a folder with no readable `finisher.project.json` is not the session's project.
@@ -191,12 +193,13 @@ fn the_index_gives_flag_arity_and_the_globals() {
     );
 }
 
-/// A project-based argument is a path argument (review of f47a2485, 3).
+/// A project-based argument is a path argument (review of f47a2485, 3), and only `render --out`
+/// is one.
 #[test]
 fn project_based_args_are_path_args() {
-    for entry in PROJECT_BASED {
-        assert!(PATH_ARGS.contains(entry), "{entry:?} is not in PATH_ARGS");
-    }
-    assert!(project_based("render", "out"));
-    assert!(!project_based("look", "out"));
+    assert!(path_args("render").any(|a| a == "out"));
+    assert!(has("render", Mark::ProjectPath("out")));
+    assert!(!has("look", Mark::ProjectPath("out")));
+    assert!(has("look", Mark::Path("out")));
+    assert!(has("apply", Mark::StdinPath("spec")));
 }

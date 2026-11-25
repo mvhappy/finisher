@@ -2,7 +2,8 @@
 // one encode point checks every error a frame carries against the error catalogue and turns a
 // frame holding a refused one into its request's `INTERNAL` failure naming the code, the path and
 // the reason. Each way an error reaches the wire is its own case. The HTTP front's answers are
-// checked the same way (#705). Off (production), an error is sent as raised.
+// checked the same way (#705). Off (production), an error is sent as raised. Either way each
+// error sent carries its catalogue class (`wireJson`, #323 Task 3b), stamped after the check.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -19,7 +20,7 @@ import { finError, finErrorRaw } from "../src/errors.ts";
 import { makeFront, type Route } from "../src/http/front.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
 import { makeFinProtocol, strictFrame } from "../src/protocol.ts";
-import { refusedErrors, strictAnswer } from "../src/strict-errors.ts";
+import { refusedErrors, strictAnswer, wireJson } from "../src/strict-errors.ts";
 import { type Exit, NdjsonClient } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
@@ -158,6 +159,18 @@ describe("strict errors at the encode point", () => {
     expect(errorOf(await call("strict", "test.unknown", {}))).toMatchObject({ code: "A_PLUGINS_OWN_CODE", details: UNDECLARED });
   });
 
+  // #323 Task 3b: every error a frame carries is stamped with its row's class, after the check.
+  test("every error sent carries its class: a failure, a stream's, a nested one, a substituted INTERNAL", async () => {
+    expect(errorOf(await call("lax", "test.reject", { ok: true }))).toMatchObject({ code: "LIBRARY_ID_TAKEN", class: "validation" });
+    const data = await call("lax", "test.data", {});
+    expect(data.ok && (data.value as { job: { error: unknown } }).job.error).toMatchObject({ code: "LIBRARY_ID_TAKEN", class: "validation" });
+    expect(errorOf((await stream("lax", { node: false })).exit)).toMatchObject({ code: "WATCH_LAGGING", class: "unavailable" });
+    expect((await stream("lax", { node: true })).values).toMatchObject([{ type: "turnFailed", error: { code: "REV_GAP", class: "conflict" } }]);
+    expect(errorOf(await call("strict", "test.reject", { ok: false }))).toMatchObject({ code: "INTERNAL", class: "internal" });
+    // A code the catalogue does not list gets none (a reader takes it as internal).
+    expect(errorOf(await call("lax", "test.unknown", {}))).not.toHaveProperty("class");
+  });
+
   test("off (production), an error is sent as raised", async () => {
     expect(errorOf(await call("lax", "test.reject", { ok: false }))).toMatchObject({ code: "LIBRARY_ID_TAKEN", details: UNDECLARED });
     expect((await call("lax", "test.data", {})).ok).toBe(true);
@@ -182,6 +195,51 @@ describe("strictFrame and refusedErrors", () => {
     // Not an error: no message, or a code outside the grammar.
     expect(refusedErrors({ code: "REV_GAP", details: {} })).toEqual([]);
     expect(refusedErrors({ code: "rev_gap", message: "m", details: [] })).toEqual([]);
+  });
+});
+
+// #323 Task 3b: the stamp as text, the one function every frame and HTTP body goes through.
+describe("wireJson", () => {
+  test("stamps each error with its row's class, in a copy: the value itself is unchanged", () => {
+    const row = { id: "j1", state: "failed", error: asData("REV_GAP", {}), itemErrors: [{ item: "a", error: asData("CONFLICT", {}) }] };
+    const frame = { _tag: "Chunk", values: [{ job: row }, { type: "turnFailed", error: asData("WATCH_LAGGING", {}) }] };
+    const before = JSON.stringify(frame);
+    expect(JSON.parse(wireJson(frame))).toEqual({
+      _tag: "Chunk",
+      values: [
+        { job: { ...row, error: { ...row.error, class: "conflict" }, itemErrors: [{ item: "a", error: { ...asData("CONFLICT", {}), class: "conflict" } }] } },
+        { type: "turnFailed", error: { ...asData("WATCH_LAGGING", {}), class: "unavailable" } },
+      ],
+    });
+    expect(JSON.stringify(frame)).toBe(before);
+    expect(row.error).not.toHaveProperty("class");
+  });
+
+  test("a warnings list's entries, a code the catalogue does not list and a non-error are not stamped", () => {
+    const value = { warnings: [asData("CONFLICT", {})], refusals: [asData("CONFLICT", {})], plugin: asData("A_PLUGINS_OWN_CODE", {}), other: { code: "CONFLICT" } };
+    expect(JSON.parse(wireJson(value))).toEqual({ ...value, refusals: [{ ...asData("CONFLICT", {}), class: "conflict" }] });
+  });
+
+  test("this reader's own row wins over a class already on the error", () => {
+    expect(JSON.parse(wireJson({ error: { ...asData("CONFLICT", {}), class: "unavailable" } }))).toEqual({ error: { ...asData("CONFLICT", {}), class: "conflict" } });
+  });
+
+  test("a code the catalogue does not list gets no class, even one it arrives with (arch §19)", () => {
+    const value = { error: { code: "NEWER", message: "m", class: "unavailable" } };
+    expect(JSON.parse(wireJson(value))).toEqual({ error: { code: "NEWER", message: "m" } });
+    expect(value.error.class).toBe("unavailable");
+  });
+
+  test("a frame with no code of the grammar is plain JSON.stringify output", () => {
+    for (const v of [
+      { error: { code: "lowercase", message: "m", class: "usage" } },
+      { error: { message: "m", class: "usage" } },
+      { text: 'a "code":"REV_GAP" and a "message":"m" in a string' },
+    ]) expect(wireJson(v)).toBe(JSON.stringify(v));
+  });
+
+  test("text with no error in it is JSON.stringify's", () => {
+    for (const v of [{ a: 1, message: "m" }, [1, "x"], "s", null, { code: "lower", message: "m" }]) expect(wireJson(v)).toBe(JSON.stringify(v));
   });
 });
 
@@ -240,16 +298,18 @@ describe("strict errors on the HTTP front", () => {
     expect((answered.body.error.details as { strict: unknown[] }).strict).toMatchObject([{ code: "PAIRING_RATE_LIMITED", path: "$.error.details" }]);
   });
 
-  test("a typed error with declared details and an Open row's error go out unchanged", async () => {
+  test("a typed error with declared details and an Open row's error go out unchanged, with their class", async () => {
     const call = await front(true);
-    expect(await call("/typed")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", details: { id: "lib" }, fix: "pick another id" } } });
+    expect(await call("/typed")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", details: { id: "lib" }, fix: "pick another id", class: "validation" } } });
+    expect((await call("/undeclared")).body.error).toMatchObject({ code: "INTERNAL", class: "internal" });
+    expect((await call("/answered")).body.error).toMatchObject({ code: "INTERNAL", class: "internal" });
     expect(await call("/open")).toMatchObject({ status: 401, body: { error: { code: "DPOP_NONCE", details: { any: ["field"] } } } });
   });
 
   test("off (production), the body goes out as raised", async () => {
     const call = await front(false);
     expect(await call("/undeclared")).toMatchObject({ status: 500, body: { error: { code: "LIBRARY_ID_TAKEN", message: "taken", details: UNDECLARED } } });
-    expect(await call("/answered")).toMatchObject({ status: 429, retryAfter: "3", body: { error: { code: "PAIRING_RATE_LIMITED", details: "not an object" } } });
+    expect(await call("/answered")).toMatchObject({ status: 429, retryAfter: "3", body: { error: { code: "PAIRING_RATE_LIMITED", details: "not an object", class: "unavailable" } } });
   });
 
   test("strictAnswer logs each refusal and leaves a clean answer as it is", () => {

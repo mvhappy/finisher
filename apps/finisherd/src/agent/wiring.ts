@@ -34,6 +34,7 @@ import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
 import { portableNowOf, remember } from "./remember.ts";
+import type { RootRegistry } from "./portable-roots.ts";
 import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
 import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
@@ -191,6 +192,8 @@ export interface AgentWiringDeps {
   readonly agentListener?: () => Promise<string>;
   /** The libraries' roots (every library in v1: library reach is server-wide), read by sandboxed sessions (plan 7C Decision 6). */
   readonly libraryRoots?: () => ReadonlyArray<string>;
+  /** The linked folders and libraries portable rules name (#687 P5, `portable-roots.ts`); none: no root line applies. */
+  readonly roots?: RootRegistry;
   readonly log: (message: string) => void;
   readonly options?: AgentServeOptions;
   /** The box `secrets.json` seals with: the vault's (5B Decision 7); the identity box when absent. */
@@ -273,9 +276,11 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
-    // `agents.frames` (#359) covers the built-in loop only until the CLI follow-up.
+    // `agents.frames` (#359, #365): what withholding frames cannot stop in a CLI session (spec §4.4).
     if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
-      log("agents.frames withholds frames from the built-in agent only: Claude Code and Codex sessions still read frames themselves");
+      log(
+        "agents.frames withholds frames for some projects: their Claude Code sessions are denied Read of image files under the project's workspace/, Codex runs without view_image, and both are told why; best effort: the CLI's shell can still print an image file's bytes (base64, cat), an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered",
+      );
     }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);
     let catalogue: Catalogue;
@@ -351,7 +356,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // session's `tool:*` deny/ask rules at its start; they reach the runtime's events too.
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf });
+    const roots = d.roots === undefined ? {} : { roots: d.roots };
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
     const toolRules = (sessionId: string) => {
       try {
@@ -452,6 +458,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
         builtin: builtinExecutor({
           finPath,
           projectDirOf: d.registry.dirOf,
+          serverData,
           ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }),
           permissions,
           approvals: () => approvals,
@@ -484,12 +491,13 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       clock: core.clock,
       opened: (s, a, node) => runtime.approvalOpened(s, a, node),
       approve: (id, decision, by) => runtime.approve(id, decision, {}, by),
-      remember: (a, decision, scope, by, now) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, decision, scope, by, now),
-      portableNow: (a, scope) => portableNowOf({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, scope),
+      remember: (a, decision, scope, by, now) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock, ...roots }, a, decision, scope, by, now),
+      portableNow: (a, scope) => portableNowOf({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock, ...roots }, a, scope),
     });
     approvals = made;
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
-    const lifts = liftPort(runtime);
+    // A decision record that cannot be written is logged, never the call's failure (#758).
+    const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
     return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming };
   });
 

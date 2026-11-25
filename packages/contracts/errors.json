@@ -590,6 +590,29 @@
       ],
       "type": "object"
     },
+    "ServerTooOld": {
+      "additionalProperties": false,
+      "description": "`SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server\ncannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the\nclient's newer stamp). Final: the copy follows read-only; the fix is to update the server.",
+      "properties": {
+        "clientSchema": {
+          "description": "The model schema the client writes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "serverSchema": {
+          "description": "The model schema the server runs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "serverSchema",
+        "clientSchema"
+      ],
+      "type": "object"
+    },
     "WordRangeInvalid": {
       "additionalProperties": false,
       "description": "`WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller\naddressed (a range or a quote); `reason`: `syntax`, `reversed`, `outOfRange`\n(`transcriptWords`), `outsideClip` (`clip`), `quoteNotFound` / `quoteAmbiguous`\n(`candidates`, a few, and `count`), `remapEmpty` / `remapAmbiguous` (`sourceMs`, `current`,\n`remapped`).",
@@ -3456,6 +3479,14 @@
         "type": "object"
       },
       "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "SERVER_TOO_OLD",
+      "details": {
+        "$ref": "#/$defs/ServerTooOld"
+      },
+      "feature": "store"
     },
     {
       "class": "unavailable",

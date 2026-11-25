@@ -1,26 +1,30 @@
 // The per-machine quality check of hardware export encoders (6E Task 30, OD4): its results,
 // kept in server data only, and the `exportQuality` they put on the capability answer.
 //
-// - **Where.** `<serverData>/media/encoder-quality.json` (`ENCODER_QUALITY_FILE`), written by
-//   this server alone (a temp file renamed over it). Never in a project, a journal or a report:
-//   the key holds the driver's identity and the OS build, which the answer itself never carries
-//   (owner decision 7), so `exportQuality` is `{pass, psnr, ssim, at, guidance?}` only.
-// - **Key.** One entry per `{backend, codec, adapter {vendorId, deviceId}, driver, osBuild,
-//   checkVersion}`: the driver is the answer's `gpu.driverId` (a digest of the driver's name and
-//   version) when the encoder is on that GPU, else its adapter's `driverMajor`; the OS build is
-//   this machine's (`os.release()` and `os.version()`); the check version is the worker's
-//   (`worker.qualityCheck`). A changed driver, OS build or check version makes the entry stale:
-//   the encoder has no `exportQuality` and the check runs again. An answer without
-//   `worker.qualityCheck` (an older worker) gets no quality and no check.
+// - **Where.** `<serverData>/media/encoder-quality.json` (`ENCODER_QUALITY_FILE`, format 2),
+//   written by this server alone (a temp file renamed over it). Never in a project, a journal or
+//   a report; `exportQuality` is `{pass, psnr, ssim, at, guidance?}` only. A file of another
+//   format (1 keyed by the driver id and Node's OS build) is ignored: each encoder is checked
+//   again once.
+// - **Key.** One entry per `{backend, codec, adapter {vendorId, deviceId}, env, checkVersion}`
+//   (#285): `env` is the row's `envId`, the worker's digest of the encoder adapter's full driver
+//   version and the OS build with its update revision (`fin_codecs::quality_env`; a digest only,
+//   as `gpu.driverId`: owner decision 7); the check version is the worker's
+//   (`worker.qualityCheck`). A driver or OS update (another `envId`) or another check version
+//   makes the entry stale: the encoder has no `exportQuality` and the check runs again. A row
+//   without `envId` (the worker could not read them) and an answer without
+//   `worker.qualityCheck` (an older worker) get no quality and no check. A check's verdict is
+//   kept only when it ran under the row's `envId` (`EncoderCheck.envId`); the export worker
+//   recomputes it before it opens the encoder (`PLAN_MISMATCH {stale: environment}`).
 // - **When.** Each answer the capability cache keeps is passed to `answered`: the hardware
 //   encoders without a current entry (`unchecked`) are checked by one `media.encoderQuality` job
 //   (the server's own, one at a time; a failed job is not retried this run). `requalify` (`fin
-//   media caps --requalify`) drops the current entries and checks again.
+//   media caps --requalify`) drops the current entries and checks again (the capability cache
+//   asks for a fresh answer first, so an update since its probe reaches the key).
 // - **Which.** A hardware encoder is one of class `gpu`, or one with `hw: true`; software
 //   encoders never get `exportQuality` (the export chooser needs none for them), nor does
 //   `mf-hw` until 6E Task 33 (#146; `qualifiable`).
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { release, version } from "node:os";
 import { dirname, join } from "node:path";
 import { FinError, type JobOwner } from "@finisher/contracts";
 import type { AdapterId, EncoderCaps, EncoderCheck, EncoderQualityResult, ExportQuality, MediaCapabilities, VideoCodec } from "@finisher/core-types";
@@ -31,8 +35,8 @@ import type { MediaRpcDeps } from "./look.ts";
 export const ENCODER_QUALITY_FILE = join("media", "encoder-quality.json");
 export const MEDIA_ENCODER_QUALITY = "media.encoderQuality";
 const OWNER: JobOwner = { kind: "system", id: "media" };
-/** The file's own version. */
-const FORMAT = 1;
+/** The file's own version: 2 keys by the row's `envId` (#285). */
+const FORMAT = 2;
 /** A check of a few encoders at 1080p takes seconds; a hung one is abandoned by its deadline. */
 const WAIT_MS = 10 * 60_000;
 
@@ -41,8 +45,8 @@ export interface QualityKey {
   readonly backend: string;
   readonly codec: VideoCodec;
   readonly adapter: { readonly vendorId: number; readonly deviceId: number } | null;
-  readonly driver: string | null;
-  readonly osBuild: string;
+  /** The row's `envId` (the worker's digest of the driver build and the OS build). */
+  readonly env: string;
   readonly checkVersion: number;
 }
 
@@ -53,11 +57,6 @@ export interface QualityEntry {
   readonly worst: { readonly psnr: number; readonly ssim: number } | null;
   readonly fps: number;
   readonly at: string;
-}
-
-/** This machine's OS build (`release` and `version`, which differ by OS: a kernel and its build, a Windows build). */
-export function osBuild(): string {
-  return `${release()} ${version()}`;
 }
 
 /** A hardware encoder: a GPU vendor's, or one that runs on hardware. */
@@ -78,20 +77,16 @@ export function qualifiable(e: Pick<EncoderCaps, "backend" | "class" | "hw">): b
   return hardware(e) && !NOT_QUALIFIABLE.has(e.backend);
 }
 
-/** The key of `row` in `answer` on a machine of `build`; `undefined` when the worker has no check (an older one). */
-export function keyOf(row: EncoderCaps, answer: MediaCapabilities, build: string): QualityKey | undefined {
+/** The key of `row` in `answer`; `undefined` when the worker has no check (an older one) or the row no `envId` (unread environment). */
+export function keyOf(row: EncoderCaps, answer: MediaCapabilities): QualityKey | undefined {
   const checkVersion = answer.worker.qualityCheck;
-  if (typeof checkVersion !== "number") return undefined;
+  if (typeof checkVersion !== "number" || typeof row.envId !== "string" || row.envId === "") return undefined;
   const a = row.adapter;
-  const gpu = answer.gpu;
-  const onGpu = a !== undefined && gpu != null && gpu.vendor === a.vendorId && gpu.device === a.deviceId;
-  const driver = onGpu && typeof gpu.driverId === "string" ? gpu.driverId : a?.driverMajor !== undefined ? `major:${a.driverMajor}` : null;
   return {
     backend: row.backend,
     codec: row.codec,
     adapter: a === undefined ? null : { vendorId: a.vendorId, deviceId: a.deviceId },
-    driver,
-    osBuild: build,
+    env: row.envId,
     checkVersion,
   };
 }
@@ -103,8 +98,7 @@ export function sameKey(a: QualityKey, b: QualityKey): boolean {
     a.adapter?.vendorId === b.adapter?.vendorId &&
     a.adapter?.deviceId === b.adapter?.deviceId &&
     (a.adapter === null) === (b.adapter === null) &&
-    a.driver === b.driver &&
-    a.osBuild === b.osBuild &&
+    a.env === b.env &&
     a.checkVersion === b.checkVersion
   );
 }
@@ -156,9 +150,8 @@ function validEntry(x: unknown): x is QualityEntry {
     (e.worst === null || (typeof e.worst?.psnr === "number" && typeof e.worst.ssim === "number")) &&
     typeof k?.backend === "string" &&
     typeof k.codec === "string" &&
-    typeof k.osBuild === "string" &&
+    typeof k.env === "string" &&
     typeof k.checkVersion === "number" &&
-    (k.driver === null || typeof k.driver === "string") &&
     (k.adapter === null || (typeof k.adapter?.vendorId === "number" && typeof k.adapter.deviceId === "number"))
   );
 }
@@ -205,12 +198,10 @@ export function explainChecking<E extends { readonly code: string; readonly deta
 export function encoderQuality(deps: {
   readonly serverData: string;
   readonly engine?: MediaRpcDeps["engine"];
-  readonly osBuild?: string;
   readonly now?: () => Date;
   readonly log?: (message: string) => void;
 }): EncoderQuality {
   const file = join(deps.serverData, ENCODER_QUALITY_FILE);
-  const build = deps.osBuild ?? osBuild();
   const now = deps.now ?? (() => new Date());
   let entries: QualityEntry[] = [];
   try {
@@ -233,14 +224,14 @@ export function encoderQuality(deps: {
   const current = (key: QualityKey): QualityEntry | undefined => entries.find((e) => sameKey(e.key, key));
   const rows = (answer: MediaCapabilities): Array<{ row: EncoderCaps; key: QualityKey }> =>
     answer.encoders.flatMap((row) => {
-      const key = qualifiable(row) ? keyOf(row, answer, build) : undefined;
+      const key = qualifiable(row) ? keyOf(row, answer) : undefined;
       return key === undefined ? [] : [{ row, key }];
     });
   const annotate = (answer: MediaCapabilities): MediaCapabilities => ({
     ...answer,
     encoders: answer.encoders.map((row) => {
       const { exportQuality: _, ...plain } = row;
-      const key = qualifiable(row) ? keyOf(row, answer, build) : undefined;
+      const key = qualifiable(row) ? keyOf(row, answer) : undefined;
       const e = key === undefined ? undefined : current(key);
       return e === undefined ? plain : { ...plain, exportQuality: quality(e) };
     }),
@@ -255,8 +246,10 @@ export function encoderQuality(deps: {
       // may have bound another): a check on another GPU vouches for no row.
       const k = of.find(({ row }) => sameAdapter(row.adapter, c.adapter))?.key;
       if (k === undefined && of.length > 0) deps.log?.(`finisherd: the quality check of ${c.backend} ran on another GPU than the capability answer's; not kept`);
-      if (k === undefined || k.checkVersion !== result.checkVersion || !isVerdict(c)) continue;
-      // One entry per encoder: an older key of the same encoder (another driver) is replaced.
+      // A verdict speaks for the environment it ran under only: the row's (#285).
+      if (k !== undefined && c.envId !== k.env) deps.log?.(`finisherd: the quality check of ${c.backend} ran under another driver or OS build than the capability answer's; not kept (fin media caps --requalify)`);
+      if (k === undefined || k.checkVersion !== result.checkVersion || c.envId !== k.env || !isVerdict(c)) continue;
+      // One entry per encoder: an older key of the same encoder (another environment) is replaced.
       entries = entries.filter((e) => !(e.key.backend === k.backend && e.key.codec === k.codec && e.key.adapter?.vendorId === k.adapter?.vendorId && e.key.adapter?.deviceId === k.adapter?.deviceId));
       entries.push({ key: k, pass: c.pass, worst: c.worst ?? null, fps: c.fps, at });
     }

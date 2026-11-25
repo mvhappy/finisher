@@ -113,12 +113,13 @@ scripts/models/convert/convert_test.py`.
 `requirements.lock` pins every package, transitive ones included, with SHA-256 hashes;
 `uv pip sync --require-hashes` installs exactly it. It is compiled from `requirements.in`
 with packages released at least 7 days earlier, PyTorch from the CPU-only wheel index (so no
-`nvidia-*` or `triton` wheel can enter), and `excludes.txt` removing two packages for their
-licence:
+`nvidia-*` or `triton` wheel can enter), `excludes.txt` removing three packages (two for their
+licence, one that cannot load with the overrides) and `overrides.txt` lifting two of NeMo's caps
+for security fixes ("Security overrides" below):
 
 ```sh
 cd scripts/models/convert
-uv --no-config pip compile requirements.in --excludes excludes.txt --python-version 3.12 \
+uv --no-config pip compile requirements.in --excludes excludes.txt --overrides overrides.txt --python-version 3.12 \
   --python-platform x86_64-unknown-linux-gnu --torch-backend cpu --generate-hashes \
   --exclude-newer 2026-11-08T00:00:00Z -o requirements.lock
 ```
@@ -137,6 +138,42 @@ upload and fails if that release is yanked. A missing lock fails; option lines (
 but its wheels bundle libsndfile, LGPL-2.1-or-later). They decode and resample audio, which
 the export never does. lhotse and NeMo import `soundfile` when they load, so `convert.py`
 gives each an inert stand-in module that raises on any call (`stand_in_excluded_modules`).
+`nv-one-logger-pytorch-lightning-integration` (NeMo's training telemetry for Lightning) is
+excluded too, as the next section says.
+
+## Security overrides
+
+nemo-toolkit 3.0.0 is the newest release and pins `hydra-core<=1.3.2` and `lightning<=2.4.0`,
+and lightning 2.4.0 pins `fsspec<2026`; all three had HIGH advisories (#458). `overrides.txt`
+replaces NeMo's ranges, and `requirements.in` sets a floor for fsspec, which the lifted
+lightning allows:
+
+| Package | Was | Now | Advisories fixed |
+|---|---|---|---|
+| `fsspec` | 2025.12.0 | 2026.7.0 (floor 2026.6.0; `datasets` caps it at 2026.7.0) | GHSA-27vj-qcqg-25rc / PYSEC-2026-4217 |
+| `hydra-core` | 1.3.2 | 1.3.8 (override `>=1.3.6,<1.4`) | GHSA-2cp2-2r3c-7p7r, GHSA-c3wx-c55w-pxjq |
+| `lightning` | 2.4.0 | 2.6.6 (override `>=2.6.6,<2.7`) | GHSA-qqmf-gpg7-g8gw / PYSEC-2026-3624 |
+| `packaging` | 24.2 | 26.3 | none: lightning 2.4.0's `packaging<25` cap went with it |
+
+Why this is safe for the export: the conversion loads Parakeet's `.nemo` with
+`ASRModel.restore_from` and exports it with NeMo's own `export`; it never trains, logs, builds a
+Lightning `Trainer` or reads a Hydra config from the command line. Lightning 2.6 breaks two of
+NeMo's **load-time** imports, both outside that path, and `convert.py` stands in for them
+(`stand_in_for_nemo`): OneLogger's Lightning integration 2.3.1 (the newest) fails at import
+(its `Trainer.save_checkpoint` override no longer matches lightning's signature), so it is
+excluded and NeMo gets a `TimeEventCallback` that does nothing; and lightning 2.6 dropped
+`NeptuneLogger`, which NeMo's `exp_manager` imports, so a placeholder that refuses to be built
+takes its place. `convert_test.py` loads NeMo with both. Checked on 2026-11-25 by exporting
+Parakeet and wav2vec2 under the previous lock and this one: the same set digests (`159b8f84…`,
+`290e8b26…`) and the same self-check differences (#458).
+
+PYSEC-2026-3972 (lightning `load_from_checkpoint`, insecure deserialization; OSV lists it as
+affecting up to 2.6.0) does not reach the export either way: nothing calls Lightning's checkpoint
+loading. The only checkpoint read is the `.nemo`, fetched from its commit-pinned URL and refused
+unless its size and SHA-256 equal the pins; NeMo reads its weights with `torch.load` at torch's
+default `weights_only=True`.
+
+Drop the overrides, the floor and the stand-ins when a NeMo release accepts these versions.
 
 ## Licences
 
@@ -144,7 +181,8 @@ Policy (plan 8C Task 1, for unshipped tooling; AGENTS.md's ban covers shipped co
 package's licence is read and listed; a copyleft-only or proprietary package is refused; a
 dual-licensed one is taken under its permissive option and recorded. Read 2026-11-16 from each
 installed package's metadata (`License-Expression`, `License`, classifiers) and, where those
-were empty or vague, its licence file.
+were empty or vague, its licence file; the four packages the security overrides changed were
+read again from their new versions' metadata on 2026-11-25.
 
 Points to note:
 - **MPL-2.0** (`certifi`; `tqdm`, MPL-2.0 AND MIT): weak, file-level copyleft. It is on the
@@ -202,7 +240,7 @@ Points to note:
 | `filelock` | 4.2.9 | MIT |  |
 | `flatbuffers` | 25.12.19 | Apache-2.0 |  |
 | `frozenlist` | 1.8.0 | Apache-2.0 |  |
-| `fsspec` | 2025.12.0 | BSD-3-Clause |  |
+| `fsspec` | 2026.7.0 | BSD-3-Clause |  |
 | `googleapis-common-protos` | 1.76.0 | Apache-2.0 |  |
 | `grpcio` | 1.85.1 | Apache-2.0 |  |
 | `h11` | 0.16.0 | MIT |  |
@@ -213,7 +251,7 @@ Points to note:
 | `httpx2` | 2.16.0 | BSD-3-Clause |  |
 | `huggingface_hub` | 2.4.0 | Apache-2.0 |  |
 | `humanize` | 4.16.0 | MIT |  |
-| `hydra-core` | 1.3.2 | MIT |  |
+| `hydra-core` | 1.3.8 | MIT |  |
 | `idna` | 3.20 | BSD-3-Clause |  |
 | `indic_numtowords` | 1.1.0 | MIT |  |
 | `intervaltree` | 3.2.1 | Apache-2.0 |  |
@@ -223,7 +261,7 @@ Points to note:
 | `lazy-loader` | 0.6 | BSD-3-Clause |  |
 | `lhotse` | 1.33.0 | Apache-2.0 |  |
 | `librosa` | 1.0.0 | ISC |  |
-| `lightning` | 2.4.0 | Apache-2.0 |  |
+| `lightning` | 2.6.6 | Apache-2.0 |  |
 | `lightning-utilities` | 0.15.3 | Apache-2.0 |  |
 | `llvmlite` | 0.50.0 | BSD-2-Clause AND Apache-2.0 WITH LLVM-exception |  |
 | `lxml` | 6.1.3 | BSD-3-Clause |  |
@@ -244,7 +282,6 @@ Points to note:
 | `numba` | 0.68.1 | BSD-2-Clause |  |
 | `numpy` | 2.5.4 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | wheel bundles OpenBLAS (BSD-3-Clause), libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1) and libquadmath (LGPL-2.1-or-later) |
 | `nv-one-logger-core` | 2.3.1 | Apache-2.0 |  |
-| `nv-one-logger-pytorch-lightning-integration` | 2.3.1 | Apache-2.0 |  |
 | `nv-one-logger-training-telemetry` | 2.3.1 | Apache-2.0 |  |
 | `omegaconf` | 2.3.0 | BSD-3-Clause |  |
 | `onnx` | 1.23.2 | Apache-2.0 |  |
@@ -258,7 +295,7 @@ Points to note:
 | `opentelemetry-sdk` | 1.45.2 | Apache-2.0 |  |
 | `opentelemetry-semantic-conventions` | 0.66b2 | Apache-2.0 |  |
 | `overrides` | 7.7.0 | Apache-2.0 |  |
-| `packaging` | 24.2 | Apache-2.0 OR BSD-2-Clause |  |
+| `packaging` | 26.3 | Apache-2.0 OR BSD-2-Clause |  |
 | `pandas` | 3.1.1 | BSD-3-Clause |  |
 | `pillow` | 13.0.0 | MIT-CMU | wheel bundles libjpeg-turbo, libpng, libtiff, libwebp, libavif, freetype, harfbuzz, lcms2, openjpeg, xz, zstd, brotli, libxcb (all permissive) |
 | `platformdirs` | 4.14.5 | MIT |  |

@@ -252,7 +252,7 @@ describe("media.capabilities", () => {
       expect(vt?.sessionLimit).toBeGreaterThanOrEqual(1);
     }
     // The host's worker profile decides it (a Landlock host applies it since #424; #737).
-    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: workerSandbox(s), shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 2 });
+    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: workerSandbox(s), shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 3 });
     expect(c.gpu === null || typeof c.gpu?.vendor === "number").toBe(true);
     const jobs = s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length;
     expect(await Effect.runPromise(caps(OWNER))).toEqual(first);

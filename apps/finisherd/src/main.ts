@@ -90,6 +90,7 @@ import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
 import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
+import { serverRoots } from "./agent/portable-roots.ts";
 import type { AgentListener } from "./agent/listener.ts";
 import { serveAgentListener } from "./agent/listener-serve.ts";
 import { start } from "./run-serve.ts";
@@ -194,6 +195,7 @@ export const serve = ({
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
         layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
@@ -416,6 +418,8 @@ export const serve = ({
         secretBox: secrets.box,
         // Built below, after the transports; a session sandbox asks for it only once a run starts.
         libraryRoots: () => libraryRoots(),
+        // The linked folders and libraries a portable rule's `${folder:<id>}` and `${library:<id>}` name (#687 P5).
+        roots: serverRoots(() => mediaProxy.folders?.list() ?? [], () => library.registry.list()),
         agentListener: () => (agentListenerRef === undefined ? Promise.reject(new Error("the agent listener is not built yet")) : agentListenerRef.ensure()),
         log: (message) => logSink("warning", `finisherd: agent runtime: ${message}`),
         ...(agentOptions === undefined ? {} : { options: agentOptions }),

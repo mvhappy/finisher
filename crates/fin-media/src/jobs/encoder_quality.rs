@@ -8,9 +8,11 @@
 //! where asked and the stream is within the export cap ([`size_cap`]).
 //!
 //! `finisherd` keeps the results in its server data only (`media/encoder-quality.json`), keyed by
-//! the encoder, the adapter, the driver, the OS build and [`QUALITY_CHECK_VERSION`]; the capability
-//! answer it serves carries each encoder's [`ExportQuality`]. The export chooser (Task 31) takes a
-//! hardware encoder only with a passing one.
+//! the encoder, the adapter, the row's `envId` ([`env_id`]: the encoder adapter's full driver
+//! version and the OS build, digested by the worker, #285) and [`QUALITY_CHECK_VERSION`]; the
+//! capability answer it serves carries each encoder's [`ExportQuality`]. The export chooser
+//! (Task 31) takes a hardware encoder only with a passing one, and the worker opens it only
+//! while its own `envId` is still the plan's.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,8 +24,9 @@ use crate::format::VideoCodec;
 /// The check's version: a result made by another is stale (it runs again). Bump it with any
 /// change to what is encoded, how it is measured or the floors. 2 (6E Batch J review): a
 /// verdict needs the session's own hardware report and the adapter the check ran on, so v1
-/// verdicts, made without either, are stale.
-pub const QUALITY_CHECK_VERSION: u32 = 2;
+/// verdicts, made without either, are stale. 3 (#285): a verdict is kept under the row's `envId`
+/// (the driver build and the OS update revision), which v2 checks did not record.
+pub const QUALITY_CHECK_VERSION: u32 = 3;
 /// Frames encoded (2 s at 30 fps).
 pub const CHECK_FRAMES: u32 = 60;
 /// The check's picture and rate.
@@ -39,6 +42,36 @@ pub const PSNR_FLOOR: f64 = 38.0;
 pub const SSIM_FLOOR: f64 = 0.97;
 /// A PSNR above this is reported as this (an identical frame's is infinite, which JSON lacks).
 pub const PSNR_CAP: f64 = 100.0;
+
+/// The environment a hardware encoder's check speaks for (#285): 16 hex digits of the BLAKE3
+/// digest of a domain tag, the encoder adapter's full user-mode driver version (`None` where the
+/// OS build covers the driver: VideoToolbox) and the OS build (Windows' build and update
+/// revision), each part length-prefixed. A digest only, never the strings (owner decision 7):
+/// `fin_codecs::quality_env` reads them on the worker.
+pub fn env_id(driver: Option<&str>, os_build: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"fin encoder quality env v1\0");
+    let mut part = |bytes: &[u8]| {
+        h.update(&(bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
+    match driver {
+        None => part(b"-"),
+        Some(d) => {
+            part(b"+");
+            part(d.as_bytes());
+        }
+    }
+    part(os_build.as_bytes());
+    h.finalize().to_hex()[..16].to_string()
+}
+
+/// A 64-bit user-mode driver version (DXGI's `CheckInterfaceSupport`) as Windows writes it: four
+/// 16-bit parts, high first (`32.0.32015.7029`).
+pub fn umd_version(v: u64) -> String {
+    let p = |shift: u32| (v >> shift) & 0xffff;
+    format!("{}.{}.{}.{}", p(48), p(32), p(16), p(0))
+}
 
 /// The stream's largest size: twice the target bitrate over the clip's duration, the export's
 /// own cap on a VBR overshoot (a 2 s clip at 8 Mb/s: 4 MB).
@@ -109,6 +142,11 @@ pub struct EncoderCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "AdapterId")]
     pub adapter: Option<AdapterId>,
+    /// The environment the check ran under: the worker's [`env_id`] for the encoder's adapter
+    /// (absent when it could not be read). `finisherd` keeps a verdict only when it is the row's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub env_id: Option<String>,
     pub pass: bool,
     /// Absent when no frame came back to measure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,9 +208,9 @@ pub struct QualifiedAdapter {
 }
 
 /// A hardware encoder the export chooser took because it passed this machine's check (6E
-/// Task 31): what the host planned with, which the worker holds against its own probe before it
-/// opens the encoder (the check's version and the adapter; the driver and the OS build stay in
-/// the host's data), and the measures the report names.
+/// Task 31): what the host planned with, which the worker holds against its own facts before it
+/// opens the encoder (the check's version, the adapter and the `envId` digest, recomputed live:
+/// a driver or OS update since the check is a mismatch), and the measures the report names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QualifiedEncoder {
@@ -182,6 +220,10 @@ pub struct QualifiedEncoder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "QualifiedAdapter")]
     pub adapter: Option<QualifiedAdapter>,
+    /// The row's [`env_id`] the check was kept under (absent from an older plan: never opened).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub env_id: Option<String>,
     pub psnr: f64,
     pub ssim: f64,
 }

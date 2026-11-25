@@ -504,7 +504,7 @@ mod tests {
             ("SESSION_NOT_FOUND", 3),
             ("SCOPE_DENIED", 7),
         ] {
-            assert_eq!(crate::output::exit_code(code), exit, "{code}");
+            assert_eq!(crate::output::exit_code(code, None), exit, "{code}");
         }
     }
 }

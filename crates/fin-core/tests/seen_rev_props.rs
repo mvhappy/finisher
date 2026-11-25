@@ -116,8 +116,10 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 /// The share of a run's cases a count reaches, per mille, measured over seeds 1-200 of 4096
 /// cases ([`measure_shares`]; #721, re-measured with undos committed as internal applies,
 /// #729, with a rippling write of ours checked exactly, #726, and with an unjudged record of
-/// alice's above bob's compared, #746, at 4096 cases only): its mean and standard
-/// deviation. In the comments by each, the least of those runs
+/// alice's above bob's compared, #746, at 4096 cases only, and with undos planned as the store
+/// plans them, #745, which moved linked moves' checked by 0.1‰ and no other; then over seeds
+/// 1-300 with alice's own copies in the histories, #760, which moved no share past a
+/// deviation): its mean and standard deviation. In the comments by each, the least of those runs
 /// (2.4-3.1 deviations below the mean), and the deviation measured over seeds 1-400 of 512
 /// cases, which the 4096 one predicts (times √8) within 10%, but for placements' checked
 /// (17%), whose larger one is kept.
@@ -131,30 +133,31 @@ const fn share(mean: f64, sd: f64) -> Share {
     Share { mean, sd }
 }
 
-/// Mixed histories ([`run_mixed`]) reaching the check: least 247.8‰; 18.6‰ at 512.
-const MIXED_CHECKED: Share = share(268.4, 6.5);
-/// Mixed histories hoisting alice's records: least 47.6‰; 9.9‰ at 512.
-const MIXED_HOISTED: Share = share(57.5, 3.6);
-/// Placements ([`run_places`]) reaching the check: least 186.5‰; 18.8‰ at 512, kept (√8 x
-/// 6.6), not the 5.8‰ measured at 4096.
-const PLACED_CHECKED: Share = share(202.6, 6.6);
-/// Placements hoisting alice's records: least 28.3‰; 8.4‰ at 512.
-const PLACED_HOISTED: Share = share(36.2, 2.8);
+/// Mixed histories ([`run_mixed`]) reaching the check: least 247.3‰; 18.6‰ at 512.
+const MIXED_CHECKED: Share = share(268.7, 7.1);
+/// Mixed histories hoisting alice's records: least 46.1‰; 9.9‰ at 512.
+const MIXED_HOISTED: Share = share(57.9, 3.4);
+/// Placements ([`run_places`]) reaching the check: least 181.6‰; 18.8‰ at 512, kept (√8 x
+/// 6.6), not the 6.4‰ measured at 4096.
+const PLACED_CHECKED: Share = share(201.2, 6.6);
+/// Placements hoisting alice's records: least 26.9‰; 8.4‰ at 512.
+const PLACED_HOISTED: Share = share(34.9, 3.0);
 /// Placements checking a write of ours that ripples against a record of bob's its ripples
-/// moved (`seen_oracle::take_carried`, #726): least 3.2‰. Its floor is 0 at 512 cases; it
+/// moved (`seen_oracle::take_carried`, #726): least 4.2‰. Its floor is 0 at 512 cases; it
 /// binds at 4096 ([`measure_shares`]).
-const PLACED_CARRIED: Share = share(6.9, 1.3);
-/// Linked moves ([`run_linked`]) reaching the check: least 72.3‰; 13.1‰ at 512.
-const LINKED_CHECKED: Share = share(86.3, 4.4);
+const PLACED_CARRIED: Share = share(7.0, 1.2);
+/// Linked moves ([`run_linked`]) reaching the check: least 74.2‰; 13.1‰ at 512.
+const LINKED_CHECKED: Share = share(85.2, 4.3);
 /// Linked-move histories hoisting alice's records: least 6.1‰; 4.6‰ at 512.
-const LINKED_HOISTED: Share = share(10.8, 1.6);
-/// Linked moves the judge passes, compared with a record of bob's: least 7.3‰; 4.9‰ at 512.
-const LINKED_PASSED: Share = share(11.1, 1.6);
-/// Put-backs ([`run_put_back`]) reaching the check: least 135.0‰. The deviation is the
-/// binomial one (5.5‰ at 146.3‰), not the 5.1‰ these 200 runs gave. #746 moved it from
-/// 228.4‰: alice's undo there lies above bob's record, so it is compared as his, and ours
-/// meeting what it put back is refused (refused 192.7‰).
-const PUT_BACK_CHECKED: Share = share(146.3, 5.5);
+const LINKED_HOISTED: Share = share(10.2, 1.5);
+/// Linked moves the judge passes, compared with a record of bob's: least 6.8‰; 4.9‰ at 512.
+const LINKED_PASSED: Share = share(11.0, 1.7);
+/// Put-backs ([`run_put_back`]) reaching the check: least 132.3‰. The deviation is the
+/// binomial one (5.5‰ at 145.9‰), as these 300 runs gave. #746 moved it from 228.4‰:
+/// alice's undo there lies above bob's record, so it is compared as his, and ours meeting what
+/// it put back is refused (refused 192.7‰; 193.2‰ with #760, whose own copy there lies above
+/// bob's record too, and is compared).
+const PUT_BACK_CHECKED: Share = share(145.9, 5.5);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met, rippled): more means the oracle checks less than it claims.
@@ -174,17 +177,19 @@ const RIPPLED_MAX: usize = 5;
 /// (`run_linked`; placement 13.7%, mixed 8.1%; #746).
 const GATED_SHARE_MAX: usize = 40;
 
-/// The most stale undos a run's histories drop, in percent of its cases (`seen_oracle::Undos`):
-/// undos a record of the other author since meets, which the history would rebase and `mixed`
-/// writes another record in place of. More means the runners reach fewer undos than they
-/// claim. Measured at most 0.93% over seeds 1-200 of 4096 cases (placement; mixed 0.49%,
-/// linked 0.63%), 1.56% over seeds 1-400 of 512 (#729). Before #729, every undo refused in a
-/// client's apply (unless an op was internal) was dropped so: 11.8% of mixed cases, 4.0% of
-/// placements, 2.1% of linked moves. Not the only undo unlike the history's: one over records
-/// of the other author that still applies is committed raw, not rebased over them (#745),
-/// far more often (`Undos::over`, seeds 1-20 of 4096: 9.1% of mixed cases, 2.7% of
-/// placements, 0.7% of linked moves, none of put-backs).
-const STALE_MAX: usize = 3;
+/// The most undos the planner refuses in a run's histories, per mille of its cases
+/// (`seen_oracle::Undos::refused`): `mixed` plans each undo as the store does
+/// (`history::plan_undo`, #745), and one it cannot carry over the other author's records since
+/// (`CONFLICT`: he removed what it puts back, set what it sets, …) is not committed; the author
+/// writes another record instead. More means the runners reach fewer undos than they claim.
+/// Measured at most 1.03% over seeds 1-200 of 4096 cases (placement, mean 0.53%; mixed at most
+/// 0.61%, linked 0.66%, put-backs none). Before #745 `mixed` committed the raw inverse unrebased
+/// and dropped it only when it did not apply (at most 0.93%, placement); the planner commits
+/// ops other than the raw inverse in 0.03-0.1% of cases (`Undos::rebased`) and plans undos over
+/// the other author's records in 9.2% of mixed cases, 2.7% of placements, 0.7% of linked moves.
+/// The cap is per mille, give or take three cases, at about 1.5× the most measured, so a
+/// planner regression shows.
+const REFUSED_MAX: usize = 15;
 
 /// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
 /// deviations at that many cases (the measured one, which falls as 1/√cases). Four, not three:
@@ -227,7 +232,7 @@ struct Tally {
 
 impl Tally {
     /// Checks a run of `cases`: at least `min` cases reached the check, few were excused
-    /// without it, few dropped a stale undo.
+    /// without it, the planner refused few undos.
     fn check(&self, what: &str, cases: usize, min: usize) {
         assert!(
             self.checked >= min,
@@ -251,9 +256,9 @@ impl Tally {
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
         );
         assert!(
-            self.undos.stale * 100 <= cases * STALE_MAX,
-            "{} stale undos dropped in {cases} {what} cases: {self:?}",
-            self.undos.stale
+            self.undos.refused * 1000 <= cases * REFUSED_MAX + 3000,
+            "{} undos the planner refused in {cases} {what} cases: {self:?}",
+            self.undos.refused
         );
     }
 
@@ -333,12 +338,13 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(prop::bool::weighted(0.2), 1..8),
         prop::collection::vec(g_any(), 1..4),
         (any::<usize>(), any::<usize>()),
+        copies(),
     );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b), copy)| {
+            let log = mixed_with(&base4c(&s), &gs, &alice, &undo, &copy);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -351,6 +357,11 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
         })
         .map_err(|e| e.to_string())?;
     Ok(take_counts().into_tally(t.into_inner()))
+}
+
+/// Which of alice's records [`mixed_with`] commits as her own copies (#760).
+fn copies() -> impl Strategy<Value = Vec<bool>> {
+    prop::collection::vec(prop::bool::weighted(0.25), 1..8)
 }
 
 /// Placing edits on few items of the clip tracks (`t1`, `t2`, `t4`): ripples, lifts, trims,
@@ -384,12 +395,13 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(prop::bool::weighted(0.15), 1..6),
         prop::collection::vec(g_place(), 1..3),
         (any::<usize>(), any::<usize>()),
+        copies(),
     );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b), copy)| {
+            let log = mixed_with(&base4c(&s), &gs, &alice, &undo, &copy);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -451,12 +463,13 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(prop::bool::weighted(0.15), 1..5),
         ours,
         (any::<usize>(), any::<usize>()),
+        copies(),
     );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b), copy)| {
+            let log = mixed_with(&base4c(&s), &gs, &alice, &undo, &copy);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -490,16 +503,23 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
         ]
     };
     let take = (tk(), any::<bool>()).prop_map(|((t, k), lift)| G::Delete { t, k, lift });
-    let strategy = (shape(), edit(), take, prop::collection::vec(edit(), 1..3));
+    let strategy = (
+        shape(),
+        edit(),
+        take,
+        prop::collection::vec(edit(), 1..3),
+        prop::bool::weighted(0.25),
+    );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, x, a, ours)| {
-            let log = mixed(
+        .run(&strategy, |(s, x, a, ours, copy)| {
+            let log = mixed_with(
                 &base4c(&s),
                 &[x, a.clone(), a],
                 &[false, true, true],
                 &[false, false, true],
+                &[false, copy, false],
             );
             if log.records.len() == 3 && log.records[2].tx.author == "alice" {
                 tally(&t, &log, commutes(&log, (0, 3), &ours)?);
@@ -698,7 +718,7 @@ fn measure_shares() {
     let mut got = got.into_inner().unwrap();
     got.sort_by_key(|(i, seed, _)| (*i, *seed));
     type Count = fn(&Tally) -> usize;
-    let counts: [(&str, Count); 13] = [
+    let counts: [(&str, Count); 15] = [
         ("checked", |t| t.checked),
         ("refused", |t| t.refused),
         ("rippled", |t| t.rippled),
@@ -709,8 +729,10 @@ fn measure_shares() {
         ("undos", |t| t.undos.committed),
         ("client-refused undos", |t| t.undos.client_refused),
         ("undos of slides", |t| t.undos.slides),
-        ("stale undos", |t| t.undos.stale),
+        ("planner-refused undos", |t| t.undos.refused),
         ("undos over others' records", |t| t.undos.over),
+        ("rebased undos", |t| t.undos.rebased),
+        ("own copies", |t| t.undos.copies),
         ("excused", |t| {
             t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met + t.rippled
         }),
