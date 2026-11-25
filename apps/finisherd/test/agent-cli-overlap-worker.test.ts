@@ -53,7 +53,7 @@ afterEach(async () => {
 });
 
 function worker(dead?: readonly string[]): PathWorker {
-  const w = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo }, startMs: 20_000 });
+  const w = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo }, startMs: 20_000, mounts: () => dead });
   workers.push(w);
   return w;
 }
@@ -94,5 +94,23 @@ describe.skipIf(HOST === "win32")("the overlap check in the path worker (#530)",
     }
     expect(performance.now() - t0).toBeGreaterThanOrEqual(RUN_MS - 20);
     expect(ticks).toBeGreaterThan(RUN_MS / 10 / 4);
+  });
+  test("another project on a stuck mount is left out of a start's check, named, never refusing every start (#530 review)", async () => {
+    const r = await rule();
+    const other = join(tmp, "P2");
+    mkdirSync(join(other, "workspace"), { recursive: true });
+    const w = worker([other]);
+    // The first check meets the dead project's listing: late, and its thread is stuck there.
+    expect(await overlapRefusal(r, [ws], [proj, other], undefined, "claudeCode", HOST, w, RUN_MS)).toMatchObject({ details: { reason: "inventoryUnchecked" } });
+    expect(w.places).toEqual([other]);
+    // The next start leaves it out, says so, and is checked on the rest.
+    const left: string[] = [];
+    expect(await overlapRefusal(r, [ws], [proj, other], undefined, "claudeCode", HOST, w, RUN_MS, (f) => left.push(...f))).toBeUndefined();
+    expect(left).toEqual([other]);
+    // The session's own roots are never left out: a home reaching its workspace is still refused.
+    mkdirSync(join(ws, "store"));
+    linkOrSkip(join(ws, "store"), join(home, ".claude", "unknown-folder"), true);
+    expect(await overlapRefusal(r, [ws], [proj, other], undefined, "claudeCode", HOST, w, RUN_MS)).toMatchObject({ details: { reason: "inventoryWritable" } });
+    expect(w.stuck).toBe(1);
   });
 });

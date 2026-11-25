@@ -384,7 +384,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       // The start's check off the event loop, bounded (#530): the inventories and the session folders' listing run in the path worker.
       if (built !== undefined && home !== undefined && !b.host) {
         const given = [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideGiven(deps.serverData, home)];
-        const refused = await overlapRefusal(built, given, deps.projectDirs?.() ?? [], deps.sessionRoots?.(), b.harness, platform);
+        const skipped = (folders: readonly string[]) => deps.log?.(`sandbox: ${b.id}: the CLI-home overlap check left out ${folders.length} folder(s) on a mount that does not answer: ${folders.join(", ")}`);
+        const refused = await overlapRefusal(built, given, deps.projectDirs?.() ?? [], deps.sessionRoots?.(), b.harness, platform, undefined, undefined, skipped);
         if (refused !== undefined) throw refused;
       }
       const rule = built === undefined || b.host ? built : { ...built, writableNow };

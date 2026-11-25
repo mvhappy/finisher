@@ -4,7 +4,7 @@
 // listings, a missing folder's prospective place, a fixed credential file's target — could plant a
 // per-process link there and lock every reader of the shared home out, or toggle another session's
 // start. So the rule holds for **every potential source, by every place its walk passes**:
-// - at a session's start (`refuseWritableInventory`), an early, clear refusal naming the folder;
+// - at a session's start (`overlapRefusal`, in the path worker: #530), an early, clear refusal naming the folder;
 // - at every check (`overlapOf`, `cli-overlap-core.ts`, from `cli-paths.ts`), before any `incomplete`: `inventoryWritable`;
 // - server-wide (`serverWideOverlap`, on `agent.providers`): a source in **any** Finisher session's
 //   workspace (every project the server knows, `workspaceRoots`, read at each check: review 7D
@@ -24,6 +24,7 @@ import { hostEnv, type PathEnv } from "./cli-paths.ts";
 import { listWorkspaceRoots, type Overlap, ruleOverlap as overlapNow } from "./cli-overlap-core.ts";
 import { LATE } from "./path-job.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
+import { under } from "./path-worker-serve.ts";
 
 export { bothSpellings, type Overlap, overlapOf, WORKSPACE_LISTING_BOUND } from "./cli-overlap-core.ts";
 
@@ -116,6 +117,13 @@ export function overlapUnchecked(harness: Harness) {
  * The overlap check (module docs) off the event loop (#530): `rule`'s inventories against `given`
  * and every session root (`workspaceRoots`: listed in the path worker when `sessionRoots` is not
  * given), as one path job bounded by `OVERLAP_DEADLINE_MS`. The refusal, or undefined.
+ *
+ * Another project or session whose folder lies on a mount a path worker thread is stuck on
+ * (`PathWorker.places`) is left out of the check and named to `skipped`, rather than refusing
+ * every start while that mount is dead (#530 review): a CLI-home source that reaches it is still
+ * refused (its walk meets the stuck place, so the check is late), but one that reaches it only
+ * through a link elsewhere is not seen until the mount answers. `given` (this session's own
+ * roots, the server's session folders, the home's `projects/`) is never left out.
  */
 export async function overlapRefusal(
   rule: CliHomeRule,
@@ -126,9 +134,17 @@ export async function overlapRefusal(
   platform: NodeJS.Platform | PathEnv,
   worker: PathWorker = pathWorker(),
   runMs = OVERLAP_DEADLINE_MS,
+  skipped?: (folders: readonly string[]) => void,
 ): Promise<ReturnType<typeof overlapError> | undefined> {
   const { writableNow: _w, ...data } = rule;
-  const job = { workspace: rule.home, platform: typeof platform === "string" ? platform : platform.platform, overlap: { rule: data, given, projectDirs, ...(sessionRoots === undefined ? {} : { sessionRoots }) } };
+  const on = typeof platform === "string" ? platform : platform.platform;
+  const places = worker.places;
+  const env = { platform: on, path: pathForPlatform(on) };
+  const stuck = (p: string) => places.some((place) => under(p, place, env));
+  const left = [...projectDirs.filter(stuck), ...(sessionRoots ?? []).filter(stuck)];
+  if (left.length > 0) skipped?.(left);
+  const roots = sessionRoots?.filter((p) => !stuck(p));
+  const job = { workspace: rule.home, platform: on, overlap: { rule: data, given, projectDirs: projectDirs.filter((p) => !stuck(p)), ...(roots === undefined ? {} : { sessionRoots: roots }) } };
   const answer = await worker.run(job, platform, undefined, runMs);
   const checked = answer === LATE ? undefined : answer.checked;
   if (checked === undefined) return overlapUnchecked(harness);
