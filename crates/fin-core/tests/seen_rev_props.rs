@@ -113,14 +113,28 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
     }
 }
 
-/// The share of cases, in percent, that must reach the commutation check. The placement runs
-/// come nearest: 18.3-21.8% over 155 runs of 4096 cases (#702), about 93 of 512 at the least.
+/// The share of cases, in percent, expected at least to reach the commutation check, less
+/// three standard deviations ([`floor`]). The placement runs come nearest: 18.3-21.8% over 155
+/// runs of 4096 cases, 72 of 512 at the least, which the plain share (77) failed (#702).
 const CHECKED_MIN: usize = 15;
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met): more means the oracle checks less than it claims. Measured
 /// under 0.3% (#608: ten runs of 4096 cases); the ceiling leaves room for a 512-case run.
 const EXCUSED_MAX: usize = 2;
+
+/// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
+/// the baseline (`seen_oracle::passes_at_seen`), give or take three cases: more means the gate,
+/// not the judge, decides the cases. Measured at most 22.4% (`run_linked`; placement 11.8%,
+/// mixed 5.9%: seeds 1-20 x 4096, #702).
+const GATED_SHARE_MAX: usize = 40;
+
+/// A floor on a count expected at `permille` of `cases`: that mean less three standard
+/// deviations, so that it holds at 512 cases as at 4096.
+fn floor(cases: usize, permille: usize) -> usize {
+    let n = (cases * permille) as f64 / 1000.0;
+    (n - 3.0 * n.sqrt()).max(0.0) as usize
+}
 
 /// How the cases of a run came out.
 #[derive(Debug, Default)]
@@ -138,19 +152,23 @@ struct Tally {
     /// Cases whose alice's records would have hoisted but one fails the judge at `seen`
     /// (`seen_oracle::take_gated`): judged on the unhoisted baseline (#702).
     gated: usize,
+    /// Cases whose alice's records were hoisted below bob's (`seen_oracle::take_hoisted`).
+    hoisted: usize,
+    /// Cases sending a linked move the judge passed (`seen_oracle::take_linked`).
+    linked: usize,
 }
 
 impl Tally {
     /// Checks a run of `cases`: enough reached the check, few were excused without it.
     fn check(&self, what: &str, cases: usize) {
-        self.check_min(what, cases, CHECKED_MIN);
+        self.check_min(what, cases, floor(cases, CHECKED_MIN * 10));
     }
 
-    /// [`Tally::check`] with `min` percent to reach the check.
+    /// [`Tally::check`] with at least `min` cases to reach the check.
     fn check_min(&self, what: &str, cases: usize, min: usize) {
         assert!(
-            self.checked * 100 >= cases * min,
-            "only {} of {cases} {what} cases reached the check",
+            self.checked >= min,
+            "only {} of {cases} {what} cases reached the check (floor {min})",
             self.checked
         );
         let excused =
@@ -159,13 +177,40 @@ impl Tally {
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
         );
-        // Cases the hoisting gate sends to the baseline: at most 0.7% in any run of 4096
-        // (#702, 335 runs); more means the gate, not the judge, is deciding the cases.
+    }
+
+    /// Checks the hoisting of a run: at least `min` cases hoisted alice's records, and the gate
+    /// sent at most [`GATED_SHARE_MAX`] of those that would hoist to the baseline.
+    fn check_hoist(&self, what: &str, min: usize) {
         assert!(
-            self.gated * 100 <= cases * EXCUSED_MAX,
-            "{} of {cases} {what} cases unhoisted by the gate: {self:?}",
-            self.gated
+            self.hoisted >= min,
+            "only {} {what} cases hoisted (floor {min}): {self:?}",
+            self.hoisted
         );
+        assert!(
+            self.gated * 100 <= (self.gated + self.hoisted) * GATED_SHARE_MAX + 300,
+            "{} of {} {what} cases that would hoist unhoisted by the gate: {self:?}",
+            self.gated,
+            self.gated + self.hoisted
+        );
+    }
+}
+
+/// The oracle's per-thread counts since the last call.
+struct Counts(usize, usize, usize);
+
+fn take_counts() -> Counts {
+    Counts(take_gated(), take_hoisted(), take_linked())
+}
+
+impl Counts {
+    fn into_tally(self, t: Tally) -> Tally {
+        Tally {
+            gated: self.0,
+            hoisted: self.1,
+            linked: self.2,
+            ..t
+        }
     }
 }
 
@@ -196,7 +241,7 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(g_any(), 1..4),
         (any::<usize>(), any::<usize>()),
     );
-    take_gated();
+    take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
@@ -211,10 +256,7 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(Tally {
-        gated: take_gated(),
-        ..t.into_inner()
-    })
+    Ok(take_counts().into_tally(t.into_inner()))
 }
 
 /// Placing edits on few items of the clip tracks (`t1`, `t2`, `t4`): ripples, lifts, trims,
@@ -249,7 +291,7 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(g_place(), 1..3),
         (any::<usize>(), any::<usize>()),
     );
-    take_gated();
+    take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
@@ -263,10 +305,7 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(Tally {
-        gated: take_gated(),
-        ..t.into_inner()
-    })
+    Ok(take_counts().into_tally(t.into_inner()))
 }
 
 /// Runs the commutation property over linked moves with `runner`: the first clips of `t1` and
@@ -318,7 +357,7 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
         ours,
         (any::<usize>(), any::<usize>()),
     );
-    take_gated();
+    take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
@@ -332,10 +371,7 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(Tally {
-        gated: take_gated(),
-        ..t.into_inner()
-    })
+    Ok(take_counts().into_tally(t.into_inner()))
 }
 
 /// Runs the targeted put-back case with `runner`: bob changes something, alice writes and
@@ -359,7 +395,7 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
     };
     let take = (tk(), any::<bool>()).prop_map(|((t, k), lift)| G::Delete { t, k, lift });
     let strategy = (shape(), edit(), take, prop::collection::vec(edit(), 1..3));
-    take_gated();
+    take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
         .run(&strategy, |(s, x, a, ours)| {
@@ -375,10 +411,7 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    Ok(Tally {
-        gated: take_gated(),
-        ..t.into_inner()
-    })
+    Ok(take_counts().into_tally(t.into_inner()))
 }
 
 /// A write the judgment passes commutes with the window it was judged over (the oracle of
@@ -391,6 +424,7 @@ fn a_passed_write_commutes_with_the_window() {
     let t = run_mixed(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} cases: {t:?}");
     t.check("mixed", cases);
+    t.check_hoist("mixed", floor(cases, 30));
 }
 
 /// A passed write that places (inserts, moves, puts back) commutes with the window, over
@@ -402,10 +436,12 @@ fn a_passed_placement_commutes_with_the_window() {
     let t = run_places(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} placement cases: {t:?}");
     t.check("placement", cases);
+    t.check_hoist("placement", floor(cases, 25));
 }
 
 /// A passed linked move commutes with the window, over [`run_linked`] histories. Most cases
-/// are skipped (ours does not realise) or refused: 7.5-11% reach the check (#702). 4096 cases:
+/// are skipped (ours does not realise) or refused: 7.5-11% reach the check, 2.7-3.7% send a
+/// linked move the judge passes (#702; floors hold at 512 cases, [`floor`]). 4096 cases:
 /// with the judge's linked members' legs dropped, 16 of 16 seeds fail on the oracle's own
 /// assertion (11 at 2048, 5 at 512).
 #[test]
@@ -414,7 +450,13 @@ fn a_passed_linked_move_commutes_with_the_window() {
     let cases = config.cases as usize;
     let t = run_linked(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} linked cases: {t:?}");
-    t.check_min("linked", cases, 6);
+    t.check_min("linked", cases, floor(cases, 70));
+    t.check_hoist("linked", floor(cases, 6));
+    assert!(
+        t.linked >= floor(cases, 25),
+        "only {} linked moves passed of {cases} cases: {t:?}",
+        t.linked
+    );
 }
 
 /// Bob's record below alice's own put-back is judged: a write from before bob's record that
