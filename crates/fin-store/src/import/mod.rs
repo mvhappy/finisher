@@ -28,9 +28,9 @@
 //!      aside, apply, quarantine;
 //!    - an applied line that lost (`AppliedLineLost`) is first rewound when [`rewind`]'s
 //!      conditions hold, and the branch resolved once more against the rewound DB (at most
-//!      once per branch per pass); a child whose `branch` record was among the lost rows (of
-//!      a rewind or a diverged tail) is rewound whole with it, recursively, and the derived
-//!      tables are recomputed ([`cascade`], plan 4B Decisions 6–7). Whether it may depends
+//!      once per branch per pass); a child whose fork point was among the lost rows (of a
+//!      rewind or a diverged tail) is orphaned, recursively, and the derived tables are
+//!      recomputed ([`orphaned`], U2 stage 2, spec 4 §4.9.2). Whether it may depends
 //!      on the lease files too: their highest epoch is read before `BEGIN` (never under the
 //!      database lock) whenever the folder's segments or our lease changed or the last pass
 //!      left such a fork, and it is part of the skip key.
@@ -76,11 +76,11 @@
 mod apply;
 mod aside;
 mod branches;
-mod cascade;
 mod ctx;
 mod first;
 mod hydrate;
 mod known;
+mod orphaned;
 mod pass;
 pub(crate) mod quarantine;
 mod read;
@@ -102,6 +102,7 @@ use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError, db, refresh};
 pub(crate) use first::candidates as first_records;
 pub(crate) use known::{fork_point, known_now};
+pub(crate) use orphaned::refusal as orphan_refusal;
 use pass::PassOut;
 pub(crate) use read::{ImportPlan, ImportRead};
 
@@ -358,13 +359,16 @@ impl Store {
             Counters::raise_to_log(&txn, &projects)?;
         }
         let mut current: BTreeSet<String> = foreign.hashes;
+        let mut pending_segs = BTreeSet::new();
         for (_, v) in cache.values() {
             current.extend(v.quarantined.iter().cloned());
+            pending_segs.extend(v.pending.iter().cloned());
         }
-        // Folder branch directories no known branch took (Decision 8).
-        let (taken, unknown) = aside::leftovers(&mut ctx, &dirs, &current)?;
-        current.extend(taken);
-        report.unknown_branches = unknown;
+        // Folder branch directories no known branch took (Decision 8), orphans among them.
+        let left = aside::leftovers(&mut ctx, &dirs, &current, &pending_segs)?;
+        current.extend(left.taken);
+        report.unknown_branches = left.unknown;
+        let pending_children = left.pending;
         if ctx.changed || import.flagged.as_ref() != Some(&current) {
             quarantine::flag_current(&txn, &current)?;
         }
@@ -412,6 +416,7 @@ impl Store {
                 .is_some_and(|f| f.reason == crate::chain::ForkReason::AppliedLineLost)
         });
         import.cache = cache;
+        pending.extend(pending_children);
         report.waiting = waiting.into_iter().collect();
         report.pending = pending.into_iter().collect();
         report.foreign = foreign.files;

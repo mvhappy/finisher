@@ -18,7 +18,7 @@ use rusqlite::Transaction;
 
 use super::ctx::Ctx;
 use super::first::{self, Candidate};
-use super::{Key, Verdict, apply, cascade, known, rewind};
+use super::{Key, Verdict, apply, known, orphaned, rewind};
 use crate::branch::index;
 use crate::chain::{SegRef, resolve};
 use crate::storage_kind::StorageKind;
@@ -94,7 +94,7 @@ pub(super) fn resolve_branches(
         }
         if db::latest_rev(txn, &branch)?.is_none() {
             // An index row without any state is damage; its directory waits (leftover). A
-            // branch a cascade took out has none either; it is not marked seen, so a `branch`
+            // branch the orphan rule took out has none either; it is not marked seen, so a `branch`
             // record later in the pass that makes the same id again is followed.
             continue;
         }
@@ -138,8 +138,8 @@ pub(super) fn resolve_branches(
         let mut rewound = vec![];
         if let Some(lost) = rewind::eligible(ctx, &branch, &res, held, lease_top, kind)? {
             rewound.push(rewind::run(ctx, &branch, &lost, &segs)?);
-            let cause = cascade::Cause::applied_line(lost.winner_epoch());
-            rewound.extend(cascade::cascade(ctx, by_branch, lost.children(), &cause)?);
+            let cause = orphaned::Cause::applied_line(lost.winner_epoch());
+            rewound.extend(orphaned::orphan(ctx, by_branch, lost.children(), &cause)?);
             #[cfg(any(test, feature = "test-hooks"))]
             if std::mem::take(&mut *fail_rewind) {
                 // Dropping `txn` rolls the rewind back, as a crash before the commit.
@@ -163,7 +163,7 @@ pub(super) fn resolve_branches(
         rewound.append(&mut out.rewound);
         // Branches an imported `branch` record took the id from (`branches::fold`).
         rewound.append(&mut ctx.rewound);
-        // A cascaded branch leaves the head cache (a later record may make its id again).
+        // An orphaned branch leaves the head cache (a later record may make its id again).
         for w in rewound.iter().filter(|w| w.branch != branch) {
             new_heads.push((w.branch.clone(), None));
         }

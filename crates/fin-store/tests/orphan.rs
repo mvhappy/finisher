@@ -1,9 +1,10 @@
-//! Rewinds and diverged tails cascade to descendant branches (plan 4B Task 10, Decisions 6–7):
-//! a child whose fork point is among the lost rows of its parent (`forkSeq >= S`, the first lost
-//! seq; its `branch` record is the first record of its own log, spec 4 §4.9.2) is rewound whole,
-//! recursively, on the holder and on every follower, in any arrival order; a child whose fork
-//! point survives is untouched. The derived tables follow the log (`record_links`, the branch
-//! index).
+//! The orphan rule (U2 stage 2, spec 4 §4.9.2; it replaces plan 4B's cascade): a child whose
+//! fork point (its parent's record at `forkSeq`) is set aside is orphaned. Every exported record
+//! of it is quarantined `ORPHANED` (detail `fork <hash12> at seq N set aside`), its unexported
+//! ones `DIVERGED_TAIL`, its descendants follow, parents first; on the holder and on every
+//! follower, in any arrival order, including one that never applied the child. Its generation
+//! moves once, from `forkSeq + 1`. A child whose fork point survives is untouched. The derived
+//! tables follow the log (`record_links`, the branch index).
 //!
 //! Setup as `tests/integration_rewind.rs`: A (epoch 1) writes, pauses, B takes over (epoch 2);
 //! A's late files reach the follower F before B's.
@@ -260,6 +261,53 @@ fn rows_of(s: &Store, branch: &str) -> (i64, i64, i64) {
     (n("txs"), n("snapshots"), n("segments"))
 }
 
+/// The current quarantine rows of every branch but `main`, as [`quarantine`] gives them.
+fn off_main(s: &Store) -> Vec<(String, String, String, String)> {
+    quarantine(s).into_iter().filter(|q| q.1 != MAIN).collect()
+}
+
+/// The `detail` of the quarantine row of `tx_id`.
+fn detail(s: &Store, tx_id: &str) -> String {
+    let c = db(s);
+    let mut stmt = c
+        .prepare("SELECT record_bytes, detail FROM quarantine")
+        .unwrap();
+    let rows: Vec<(Vec<u8>, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    rows.into_iter()
+        .find(|(b, _)| {
+            let v: serde_json::Value = serde_json::from_slice(b).unwrap();
+            v["txId"] == tx_id
+        })
+        .map(|r| r.1)
+        .unwrap_or_else(|| panic!("no quarantine row for {tx_id}"))
+}
+
+/// The `txHash` of `tx_id`, in `txs` or in quarantine.
+fn hash_of(s: &Store, tx_id: &str) -> String {
+    let c = db(s);
+    if let Ok(h) = c.query_row("SELECT tx_hash FROM txs WHERE tx_id = ?1", [tx_id], |r| {
+        r.get::<_, String>(0)
+    }) {
+        return h;
+    }
+    let mut stmt = c
+        .prepare("SELECT record_bytes, tx_hash FROM quarantine")
+        .unwrap();
+    let rows: Vec<(Vec<u8>, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    rows.into_iter()
+        .find(|(b, _)| serde_json::from_slice::<serde_json::Value>(b).unwrap()["txId"] == tx_id)
+        .map(|r| r.1)
+        .unwrap_or_else(|| panic!("no record {tx_id}"))
+}
+
 /// The project's first asset (A's `a1_<tag>`), as `s` sees it.
 fn a1(s: &Store) -> String {
     let (_, p) = s.snapshot(MAIN).unwrap();
@@ -282,7 +330,7 @@ fn winner(b: &mut Store) {
 }
 
 #[test]
-fn rewind_cascades_to_child() {
+fn rewind_orphans_child() {
     let e = env();
     let Split { a, b, mut f } = split(&e, |_| {}, late_child, winner);
     let br1 = tg(&a, "br1");
@@ -296,7 +344,7 @@ fn rewind_cascades_to_child() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            (br1.clone(), 0, 2, false, 1)
+            (br1.clone(), 3, 2, false, 1)
         ],
         "{:?}",
         r.events
@@ -311,19 +359,31 @@ fn rewind_cascades_to_child() {
         "rows, snapshots and segments rows gone"
     );
     assert_eq!(f.generation(&br1), 1);
-    let q = |id: &str, b: &str| (id.into(), b.into(), "SUPERSEDED".into(), "folder".into());
+    let q = |id: &str, b: &str, why: &str| (id.into(), b.into(), why.into(), "folder".into());
     assert_eq!(
         quarantine(&f),
-        [q("x0", MAIN), q("x1", &br1), q("xb", &br1)]
+        [
+            q("x0", MAIN, "SUPERSEDED"),
+            q("x1", &br1, "ORPHANED"),
+            q("xb", &br1, "ORPHANED")
+        ]
     );
+    let fork = format!("fork {} at seq 2 set aside", &hash_of(&f, "x0")[7..19]);
+    assert_eq!(detail(&f, "xb"), fork);
+    assert_eq!(detail(&f, "x1"), fork);
     assert!(f.status().unknown_branches.is_empty());
 
-    // G saw every file at once: the same state, quarantine set and index.
+    // G saw every file at once and never applied the child: the same state, quarantine set,
+    // index, and the child's records with the same reason and detail (`main`'s `x0` is
+    // `STALE_EPOCH` there: G never applied it either).
     let g = e.open("g");
     assert_eq!(g.snapshot(MAIN).unwrap(), f.snapshot(MAIN).unwrap());
     assert_eq!(aside(&g), aside(&f));
     assert_eq!(names(&g), names(&f));
     assert_eq!(links(&g), links(&f));
+    assert_eq!(off_main(&g), off_main(&f));
+    assert_eq!(detail(&g, "xb"), fork);
+    assert_eq!(g.generation(&br1), 0, "G never applied it: nothing to move");
 
     // Stable: the next poll rewinds and changes nothing.
     let r = e.poll(&mut f);
@@ -363,7 +423,7 @@ fn rewind_keeps_child_whose_fork_point_survives() {
 
 /// A's unexported tail on main holds the child's fork point (main seq 2).
 #[test]
-fn diverged_tail_with_fork_point_cascades_to_child() {
+fn diverged_tail_with_fork_point_orphans_child() {
     let e = env();
     let Split { mut a, b, .. } = split(&e, |_| {}, |_| {}, winner);
     let (br1, br2) = (tg(&a, "br1"), tg(&a, "br2"));
@@ -374,7 +434,7 @@ fn diverged_tail_with_fork_point_cascades_to_child() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, true, 1),
-            (br1.clone(), 0, 2, true, 1)
+            (br1.clone(), 3, 2, true, 1)
         ]
     );
     assert_eq!(applied(&r.events), ["u1"]);
@@ -396,20 +456,19 @@ fn diverged_tail_with_fork_point_cascades_to_child() {
     assert_eq!(branch(&mut a, "zb", "again", MAIN), br2);
 }
 
+/// `late_child`, then `deeper` (`br2`) forked on `br1` at its head (seq 4, `x1`): its
+/// `branch` record `xg` at seq 5, `x2` at seq 6.
+fn late_grandchild(a: &mut Store) {
+    late_child(a);
+    let (br1, br2, a1) = (tg(a, "br1"), tg(a, "br2"), a1(a));
+    assert_eq!(branch(a, "xg", "deeper", &br1), br2);
+    on(a, "x2", &br2, vec![insert(2, &a1)]);
+}
+
 #[test]
-fn cascade_recurses_to_grandchildren() {
+fn orphan_rule_recurses_to_grandchildren() {
     let e = env();
-    let Split { a, b, mut f } = split(
-        &e,
-        |_| {},
-        |a| {
-            late_child(a);
-            let (br1, br2, a1) = (tg(a, "br1"), tg(a, "br2"), a1(a));
-            assert_eq!(branch(a, "xg", "deeper", &br1), br2);
-            on(a, "x2", &br2, vec![insert(2, &a1)]);
-        },
-        winner,
-    );
+    let Split { a, b, mut f } = split(&e, |_| {}, late_grandchild, winner);
     let (br1, br2) = (tg(&a, "br1"), tg(&a, "br2"));
     assert_eq!(names(&f).len(), 3, "F applied the late line");
     let r = e.poll(&mut f);
@@ -417,18 +476,31 @@ fn cascade_recurses_to_grandchildren() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            (br1.clone(), 0, 2, false, 1),
-            (br2.clone(), 0, 2, false, 1),
+            (br1.clone(), 3, 2, false, 1),
+            (br2.clone(), 5, 2, false, 1),
         ]
     );
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     assert_eq!(names(&f).len(), 1);
     assert_eq!(rows_of(&f, &br2), (0, 0, 0));
-    let ids: Vec<String> = quarantine(&f).into_iter().map(|q| q.0).collect();
-    assert_eq!(ids, ["x0", "x1", "x2", "xb", "xg"]);
+    let ids: Vec<(String, String)> = quarantine(&f).into_iter().map(|q| (q.0, q.2)).collect();
+    let o = |id: &str| (id.to_string(), "ORPHANED".to_string());
+    assert_eq!(
+        ids,
+        [
+            ("x0".to_string(), "SUPERSEDED".to_string()),
+            o("x1"),
+            o("x2"),
+            o("xb"),
+            o("xg")
+        ]
+    );
+    let deeper = format!("fork {} at seq 4 set aside", &hash_of(&f, "x1")[7..19]);
+    assert_eq!(detail(&f, "xg"), deeper);
     let g = e.open("g");
     assert_eq!(aside(&g), aside(&f));
     assert_eq!(names(&g), names(&f));
+    assert_eq!(off_main(&g), off_main(&f));
 }
 
 /// Every branch's state at its head.
@@ -460,7 +532,7 @@ fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
         .to_path_buf();
     let rest: Vec<&PathBuf> = files.iter().filter(|p| **p != first).collect();
     let g = e.open("g");
-    let want = |s: &Store| (states(s), aside(s), names(s), links(s));
+    let want = |s: &Store| (states(s), aside(s), names(s), links(s), off_main(s));
     let target = want(&g);
     assert_eq!(target.1.len(), n_aside);
 
@@ -507,10 +579,56 @@ fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
 
 /// The late loser, its child and the winner, in every order.
 #[test]
-fn cascade_converges_in_every_arrival_order() {
+fn orphan_converges_in_every_arrival_order() {
     let e = env();
     split(&e, |_| {}, late_child, winner);
     all_orders_converge(&e, 4, 3);
+}
+
+/// §3.12's arrival test extended to a parent rewind under a child and a grandchild: the late
+/// `main` line, `br1`, `br2` and the winner reach a follower in every order (one that never
+/// applies the child included: the winner first), and every follower ends with the same
+/// quarantine set and reasons.
+#[test]
+fn orphan_with_grandchild_converges_in_every_arrival_order() {
+    let e = env();
+    split(&e, |_| {}, late_grandchild, winner);
+    all_orders_converge(&e, 5, 5);
+}
+
+/// Sessions on an orphan (spec 4 §4.9.2 "Live sessions"): the child's subscribers learn of it
+/// from its own `Rewound` event (finisherd ends them `HISTORY_REWOUND`), and a write on it is
+/// `BRANCH_NOT_FOUND` with `details.reason: orphaned` and the `fin project recover` fix.
+#[test]
+fn write_on_an_orphan_is_branch_not_found_orphaned() {
+    let e = env();
+    let Split { a, mut f, .. } = split(&e, |_| {}, late_child, winner);
+    let br1 = tg(&a, "br1");
+    let r = e.poll(&mut f);
+    assert!(rewound(&r.events).contains(&(br1.clone(), 3, 2, false, 1)));
+    f.set_test_lease(9, true);
+    let a1 = a1(&f);
+    let err: CoreError = f
+        .commit(tx("s1", &br1, 4, vec![insert(1, &a1)]))
+        .unwrap_err()
+        .into();
+    assert_eq!(err.code, "BRANCH_NOT_FOUND", "{err:?}");
+    assert_eq!(err.details["reason"], "orphaned");
+    assert_eq!(err.details["branch"], br1.as_str());
+    assert!(
+        err.fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("fin project recover"),
+        "{err:?}"
+    );
+    // An id nothing orphaned stays a plain `BRANCH_NOT_FOUND`.
+    let err: CoreError = f
+        .commit(tx("s2", "br99", 0, vec![insert(1, &a1)]))
+        .unwrap_err()
+        .into();
+    assert_eq!(err.code, "BRANCH_NOT_FOUND");
+    assert!(err.details.get("reason").is_none(), "{err:?}");
 }
 
 #[test]
@@ -550,13 +668,14 @@ fn record_links_follow_rewound_rows() {
     assert_eq!(links(&g), links(&f));
 }
 
-/// The cascaded child's subscribers learn of it from the child's own `Rewound` event, and a
-/// caller holding the child's old generation is refused even when the winner made a branch
-/// under the same id at the same fork point (main seq 2, where A's lost `x0` and B's `u1` sit).
+/// The orphaned child's subscribers learn of it from the child's own `Rewound` event (from
+/// `forkSeq + 1`, spec 4 §4.9.2 "Generations"), and a caller holding the child's old
+/// generation is refused from there even when the winner made a branch under the same id at
+/// the same fork point (main seq 2, where A's lost `x0` and B's `u1` sit).
 /// Since spec 4 §4.9.1 only a clone mints the same id (B is A's twin here); two devices'
 /// branches never share one.
 #[test]
-fn subscriber_on_cascaded_branch_gets_history_rewound() {
+fn subscriber_on_orphaned_branch_gets_history_rewound() {
     let e = env();
     let Split { a, b, mut f } = split_with(
         &e,
@@ -584,7 +703,7 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            (br1.clone(), 0, 2, false, 1)
+            (br1.clone(), 3, 2, false, 1)
         ]
     );
     assert_eq!(applied(&r.events), ["u1", "yb", "y1"]);
@@ -595,21 +714,21 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
         ids,
         [
             ("x0".to_string(), "SUPERSEDED".to_string()),
-            ("x1".to_string(), "SUPERSEDED".to_string()),
-            ("xb".to_string(), "SUPERSEDED".to_string())
+            ("x1".to_string(), "ORPHANED".to_string()),
+            ("xb".to_string(), "ORPHANED".to_string())
         ]
     );
     let (now, _) = f.ops_since_at(&br1, 0).unwrap();
     assert_eq!(now.n, 1);
 
-    // A commit made against the old child is refused, whatever its base.
+    // A commit made against the old child (any base from its first record on) is refused.
     f.set_test_lease(9, true);
     let err: CoreError = f
-        .commit_at_generation(tx("s1", &br1, 1, vec![insert(1, &a1)]), Some(&old))
+        .commit_at_generation(tx("s1", &br1, 3, vec![insert(1, &a1)]), Some(&old))
         .unwrap_err()
         .into();
     assert_eq!(err.code, "HISTORY_REWOUND", "{err:?}");
-    assert_eq!(err.details["rev"], 0);
+    assert_eq!(err.details["rev"], 3);
     let base = f.head(&br1);
     let ok = f
         .commit_at_generation(tx("s2", &br1, base, vec![insert(1, &a1)]), Some(&now))
@@ -617,8 +736,8 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
     assert_eq!(ok.rev, base + 1);
 }
 
-/// A holder at epoch E whose own edits at E sit on a child that a rewind would cascade to has
-/// lost itself (rule (b), the cascaded rows included): no rewind, `CHAIN_FORK`, nothing lost.
+/// A holder at epoch E whose own edits at E sit on a child that a rewind would orphan has
+/// lost itself (rule (b), the orphaned rows included): no rewind, `CHAIN_FORK`, nothing lost.
 #[test]
 fn holder_with_own_edits_on_a_lost_child_does_not_rewind() {
     let e = env();
@@ -648,4 +767,43 @@ fn holder_with_own_edits_on_a_lost_child_does_not_rewind() {
     assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.head(&br1), 5, "nothing taken out");
     assert_eq!(f.generation(&br1), 0);
+}
+
+/// A child whose fork point lies beyond an unsettled `CHAIN_FORK` on its parent is `pending`,
+/// not orphaned (spec 4 §4.9.2): on a sync folder `main`'s two lines (A's late `x0`, B's `u1`)
+/// fork, so `x0` is neither applied nor set aside, and `br1`'s segment is listed as pending.
+#[test]
+fn child_beyond_an_unsettled_fork_is_pending() {
+    let e = env();
+    let Split { a, .. } = split(&e, |_| {}, late_child, winner);
+    let br1 = tg(&a, "br1");
+    let mut g = e.open("g");
+    assert_eq!(off_main(&g).len(), 2, "orphaned on local storage");
+    g.set_test_storage_kind(fin_store::storage_kind::StorageKind::Sync(
+        fin_store::conflict_names::Provider::Dropbox,
+    ));
+    e.poll(&mut g);
+    assert_eq!(g.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert!(off_main(&g).is_empty(), "{:?}", quarantine(&g));
+    let child: Vec<String> = all_segments(&e.dir)
+        .into_iter()
+        .filter(|p| p.parent().unwrap().ends_with(&br1))
+        .map(|p| {
+            let name = p.file_name().unwrap().to_str().unwrap();
+            fin_store::names::SegmentName::parse(name)
+                .unwrap()
+                .hash12()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(child.len(), 1);
+    let st = g.status();
+    assert!(st.unknown_branches.is_empty(), "{st:?}");
+    for c in &child {
+        assert!(
+            st.pending.iter().any(|p| p[7..].starts_with(c.as_str())),
+            "{c} not pending: {:?}",
+            st.pending
+        );
+    }
 }

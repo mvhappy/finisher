@@ -274,7 +274,18 @@ impl WriteCtx<'_> {
 /// would grow history the log cannot explain), or `BRANCH_ARCHIVED` (`details {branch, name}`, `fix` to restore it) for an archived one
 /// (Decision 13). Resolved under the write lock, before the write reads a head.
 pub(crate) fn writable(conn: &Connection, r: &str) -> Result<BranchInfo, StoreError> {
-    let info = crate::branch::index::resolve(conn, r)?;
+    let info = match crate::branch::index::resolve(conn, r) {
+        Ok(info) => info,
+        Err(e) => {
+            // An orphan (U2 stage 2, spec 4 §4.9.2): `details.reason: orphaned`.
+            if e.code() == "BRANCH_NOT_FOUND"
+                && let Some(orphan) = crate::import::orphan_refusal(conn, r)?
+            {
+                return Err(orphan);
+            }
+            return Err(e);
+        }
+    };
     if info.parent.is_none() && info.id != crate::MAIN {
         // Rows without an index row: readable as a root, never written to (`DB_ERROR`, the
         // fix is a rebuild).

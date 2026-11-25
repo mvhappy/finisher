@@ -383,7 +383,7 @@ fn rewind_warnings(
     let now = crate::commit::now_ms();
     let mut out = vec![];
     let listed: std::collections::HashSet<String> = db::branches(conn)?.into_iter().collect();
-    // Every recorded rewind, also of a branch taken out whole since (a cascade): it was
+    // Every recorded rewind, also of a branch taken out whole since (an orphan): it was
     // that branch's, whatever holds the id now.
     for branch in crate::history::rewound_ids(conn)? {
         for r in crate::history::rewinds(conn, &branch)? {
@@ -400,15 +400,27 @@ fn rewind_warnings(
             } else {
                 format!("branch {branch:?}")
             };
-            let mut m = format!(
-                "{which} was rewound from rev {} (generation {}): {} record(s) written by {} at epoch {} lost to a line at epoch {} and are set aside (SUPERSEDED)",
-                r.from_rev,
-                r.generation,
-                r.count,
-                list(r.writers.clone()),
-                list(r.epochs.iter().map(u64::to_string).collect()),
-                r.winner_epoch,
-            );
+            let mut m = if r.orphaned {
+                format!(
+                    "{which} was orphaned from rev {} (generation {}): the line it forked from lost to a line at epoch {}, so its {} record(s) written by {} at epoch {} are set aside (ORPHANED)",
+                    r.from_rev,
+                    r.generation,
+                    r.winner_epoch,
+                    r.count,
+                    list(r.writers.clone()),
+                    list(r.epochs.iter().map(u64::to_string).collect()),
+                )
+            } else {
+                format!(
+                    "{which} was rewound from rev {} (generation {}): {} record(s) written by {} at epoch {} lost to a line at epoch {} and are set aside (SUPERSEDED)",
+                    r.from_rev,
+                    r.generation,
+                    r.count,
+                    list(r.writers.clone()),
+                    list(r.epochs.iter().map(u64::to_string).collect()),
+                    r.winner_epoch,
+                )
+            };
             if r.own > 0 {
                 m.push_str(&format!(
                     "; {} of them are this server's own edits ({server_id}), which other servers never applied",

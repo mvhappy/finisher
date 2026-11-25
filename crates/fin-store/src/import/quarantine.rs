@@ -4,14 +4,15 @@
 //!   tail can overlap a stale slice, and a conflict copy can repeat either; each is one row.
 //! - `reason`: [`STALE_EPOCH`], [`MALFORMED`] (folder records, from chain resolution),
 //!   [`DIVERGED_TAIL`] (this server's unexported records that lost), [`SUPERSEDED`] (applied
-//!   records whose line lost to a newer epoch and were rewound, `super::rewind`, with the
-//!   rows of the descendant branches that cascaded with them, `super::cascade`),
+//!   records whose line lost to a newer epoch and were rewound, `super::rewind`),
 //!   [`CONFLICT_COPY`] (records of a foreign file that the DB does not hold),
 //!   [`ID_COLLISION`] (the records of a branch whose `branch` record lost its id to another
 //!   server's, `super::branches` and `super::aside`; kept as reason once set, and current
 //!   while the folder's verdicts set the record aside, like `SUPERSEDED`: the record that
 //!   holds the id can itself be set aside later, and the loser's branch comes back; an
 //!   unexported row of such a branch, which exists nowhere else, is a `DIVERGED_TAIL`),
+//!   [`ORPHANED`] (the exported records of a child whose fork point was set aside, and of its
+//!   descendants, `super::orphaned` and `super::aside`; kept and current like `SUPERSEDED`),
 //!   [`IMPORTED`] (origin `foreign`: records of segment files moved out of the folder and read
 //!   back by `fin project recover --import`, `crate::recover`; they exist nowhere else, so
 //!   they stay current like `DIVERGED_TAIL`, and keep their reason). Rebuild
@@ -56,6 +57,11 @@ pub(super) const CONFLICT_COPY: &str = "CONFLICT_COPY";
 /// Decision 33). Like `SUPERSEDED`: kept once set, current while this pass's verdicts set
 /// the record aside.
 pub(super) const ID_COLLISION: &str = "ID_COLLISION";
+/// The records of a child whose parent's line at its fork point was set aside (the orphan
+/// rule, U2 stage 2, spec 4 §4.9.2, `super::orphaned`). Like `SUPERSEDED`: kept once set,
+/// current while this pass's verdicts set the record aside, so the child comes back with its
+/// parent's line.
+pub(crate) const ORPHANED: &str = "ORPHANED";
 /// Records of segment files moved out of the folder and read back (`fin project recover
 /// --import`, plan 4B Decision 29): kept once set and always current, like `DIVERGED_TAIL`.
 pub(crate) const IMPORTED: &str = "IMPORTED";
@@ -71,7 +77,7 @@ pub(super) struct Quarantined<'a> {
 }
 
 /// Inserts `q`, or marks its row current again. A `DIVERGED_TAIL`, `SUPERSEDED`, `SALVAGED`,
-/// `ID_COLLISION` or `IMPORTED` row keeps its reason, origin and detail (module docs); otherwise the latest reason wins. Writes nothing when the row
+/// `ID_COLLISION`, `IMPORTED` or `ORPHANED` row keeps its reason, origin and detail (module docs); otherwise the latest reason wins. Writes nothing when the row
 /// is already current with the same reason and origin.
 pub(super) fn upsert(conn: &Connection, q: &Quarantined) -> Result<(), StoreError> {
     conn.execute(
@@ -81,14 +87,14 @@ pub(super) fn upsert(conn: &Connection, q: &Quarantined) -> Result<(), StoreErro
          ON CONFLICT(tx_hash) DO UPDATE SET
              current = 1,
              seen_at = excluded.seen_at,
-             origin = CASE WHEN quarantine.reason IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED')
+             origin = CASE WHEN quarantine.reason IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED', 'ORPHANED')
                            THEN quarantine.origin ELSE excluded.origin END,
-             detail = CASE WHEN quarantine.reason IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED')
+             detail = CASE WHEN quarantine.reason IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED', 'ORPHANED')
                            THEN quarantine.detail ELSE excluded.detail END,
-             reason = CASE WHEN quarantine.reason IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED')
+             reason = CASE WHEN quarantine.reason IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED', 'ORPHANED')
                            THEN quarantine.reason ELSE excluded.reason END
          WHERE quarantine.current = 0
-            OR (quarantine.reason NOT IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED')
+            OR (quarantine.reason NOT IN ('DIVERGED_TAIL', 'SUPERSEDED', 'SALVAGED', 'ID_COLLISION', 'IMPORTED', 'ORPHANED')
                 AND (quarantine.reason != excluded.reason OR quarantine.origin != excluded.origin))",
         params![q.tx_hash, q.branch, q.origin, q.reason, q.detail, q.bytes, q.now],
     )?;

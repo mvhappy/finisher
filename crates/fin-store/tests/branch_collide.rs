@@ -677,6 +677,18 @@ fn restored_branch_brings_back_its_child() {
         3,
         "B's br2 holds the id, A's br3 went with A's br2"
     );
+    // The id-collision trigger of the orphan rule (spec 4 §4.9.2): A's br2 lost its id, so its
+    // child br3, forked on it, is an orphan.
+    let r = |id: &str, why: &str| (id.to_string(), why.to_string());
+    assert_eq!(
+        reasons(&f),
+        [
+            r("g3", "ORPHANED"),
+            r("x2", "ID_COLLISION"),
+            r("xb", "ID_COLLISION"),
+            r("xg", "ORPHANED")
+        ]
+    );
     for p in &late_b {
         fin_store::scan::hide_for_test(p);
     }
@@ -1154,10 +1166,21 @@ fn three_way_collision_sets_aside_both_losers() {
     assert_eq!(branch(&mut z, "zb", "zed", &br2), br3);
     on(&mut z, "z4", &br3, vec![insert(1, &a1)]);
     export(&mut z);
+    let z_files = new_files(&t.dir, &had);
     f.import().unwrap();
     assert_eq!(branch(&mut x, "xb", "ex", MAIN), br3);
     on(&mut x, "x4", &br3, vec![insert(2, &a1)]);
-    export(&mut x);
+    // X exports before it sees Z's `br3`, deliberately (as Y below): a tick that polls first
+    // would let Z's record (epoch 3) take X's unexported br3 out as `DIVERGED_TAIL`. Without
+    // the hiding this rested on the tick cadence (`tick/phased.rs` `poll_due`: X's second
+    // export fell inside the poll interval, so it never imported first).
+    for p in &z_files {
+        fin_store::scan::hide_for_test(p);
+    }
+    assert_eq!(export(&mut x), 1);
+    for p in &z_files {
+        fin_store::scan::unhide_for_test(p);
+    }
     f.import().unwrap();
     assert_eq!(branch(&mut y, "yb", "why", &br1), br3);
     on(&mut y, "y4", &br3, vec![insert(3, &a1)]);

@@ -20,12 +20,13 @@ const LIST: usize = 20;
 type Lists = (Vec<Value>, Vec<Value>, Vec<Value>);
 
 /// The reasons that set a `branch` record aside with its directories (`import::aside`).
-const ASIDE: [&str; 5] = [
+const ASIDE: [&str; 6] = [
     "STALE_EPOCH",
     "SUPERSEDED",
     "DIVERGED_TAIL",
     "MALFORMED",
     "ID_COLLISION",
+    "ORPHANED",
 ];
 
 /// Pushes `v` while fewer than [`LIST`] are listed; counts every one.

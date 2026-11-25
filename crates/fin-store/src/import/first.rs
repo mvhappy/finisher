@@ -15,8 +15,8 @@
 //!   record, applied, makes the branch ([`super::branches::fold`]). A row staged in a pass
 //!   whose record is not applied by the pass's end goes again ([`unstage`]).
 //! - A winner that beats the branch applied under its id takes the id, as an old-layout
-//!   record did: that branch and its descendants are rewound whole as `ID_COLLISION`
-//!   ([`super::cascade`]). Losers' segments are set aside by [`super::aside::leftovers`].
+//!   record did: that branch is rewound whole as `ID_COLLISION`, its descendants are
+//!   orphaned ([`super::orphaned`]). Losers' segments are set aside by [`super::aside::leftovers`].
 //!
 //! Older folders' branches (a `branch` record without `parent`, on the parent's log) have no
 //! candidates: their parent's record makes them, as before.
@@ -27,9 +27,8 @@ use fin_core::Link;
 use fin_core::branch::{BranchIndex, BranchInfo};
 use rusqlite::params;
 
-use super::cascade::{self, Cause};
 use super::ctx::Ctx;
-use super::quarantine::ID_COLLISION;
+use super::orphaned::{self, Cause};
 use crate::StoreError;
 use crate::branch::{index, lineage};
 use crate::chain::SegRef;
@@ -192,10 +191,10 @@ pub(super) fn run(ctx: &mut Ctx, dir: &str, plan: Plan) -> Result<bool, StoreErr
         Plan::Stage(c) => c,
         Plan::Replace(c) => {
             // The branch that held the id goes, with its descendants (Decision 33).
-            let lost = cascade::subtree(ctx.txn, dir)?;
+            let lost = orphaned::subtree(ctx.txn, dir)?;
             let dirs = std::mem::take(&mut ctx.dirs);
-            let cause = Cause::voided("idCollision", c.epoch, ID_COLLISION);
-            let rewound = cascade::cascade(ctx, &dirs, &lost, &cause);
+            let cause = Cause::voided(dir, c.epoch);
+            let rewound = orphaned::orphan(ctx, &dirs, &lost, &cause);
             ctx.dirs = dirs;
             ctx.rewound.extend(rewound?);
             c
@@ -210,12 +209,14 @@ pub(super) fn run(ctx: &mut Ctx, dir: &str, plan: Plan) -> Result<bool, StoreErr
             &c.parent,
             c.fork_seq,
             c.fork_hash.clone(),
-            Some(c.record),
+            Some(c.record.clone()),
             c.epoch,
         ),
     )?;
     let state = lineage::state_at(txn, &c.parent, c.fork_seq)?;
-    super::branches::start(ctx, dir, &c.parent, c.fork_seq, &state)?;
+    // An orphan coming back is the same branch: its rewinds stay its own.
+    let returning = orphaned::returning(txn, dir, &c.record)?;
+    super::branches::start(ctx, dir, &c.parent, c.fork_seq, &state, !returning)?;
     if !ctx.staged.iter().any(|s| s == dir) {
         ctx.staged.push(dir.to_string());
     }

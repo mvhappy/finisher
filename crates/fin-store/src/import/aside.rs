@@ -8,9 +8,18 @@
 //! - the record is in `txs` but inert: it lost an id collision (`ID_COLLISION`) or the index
 //!   refused it (`MALFORMED`); a record of another branch id is `MALFORMED` too;
 //! - the record is a current quarantine row (`STALE_EPOCH`, `SUPERSEDED`, `DIVERGED_TAIL`,
-//!   `MALFORMED`, `ID_COLLISION`): every record of the segment goes to quarantine with that
-//!   row's reason (origin `folder`, detail `branch record <hash12> set aside`), and so,
-//!   recursively, do the grandchildren those records make;
+//!   `MALFORMED`, `ID_COLLISION`, `ORPHANED`): every record of the segment goes to quarantine
+//!   with that row's reason (origin `folder`, detail `branch record <hash12> set aside`), and
+//!   so, recursively, do the grandchildren those records make;
+//! - a format-4 branch whose fork point is set aside (a current quarantine row with one of
+//!   those reasons), or whose parent's applied chain holds another record at `forkSeq`, is an
+//!   orphan (U2 stage 2, spec 4 §4.9.2, `super::orphaned`): every record of its segments goes
+//!   as `ORPHANED` (origin `local` when a segment of ours holds it, else `folder`; detail
+//!   `fork <hash12> at seq N set aside`), as on a follower that applied it, and its
+//!   descendants follow;
+//! - a format-4 branch whose fork point lies beyond an unsettled `CHAIN_FORK` on its parent
+//!   (in a segment some branch's verdict holds as pending) is pending, not orphaned: its
+//!   segments are listed in `ImportReport::pending`;
 //! - otherwise the record is unknown here: the directory waits
 //!   (`ImportReport::unknown_branches`, never read-only).
 //!
@@ -32,20 +41,25 @@ use crate::db::hash_bytes;
 use crate::names::hash12;
 
 /// The reasons that take a branch's segments along.
-const REASONS: [&str; 5] = [
+const REASONS: [&str; 6] = [
     quarantine::STALE_EPOCH,
     quarantine::SUPERSEDED,
     quarantine::DIVERGED_TAIL,
     quarantine::MALFORMED,
     quarantine::ID_COLLISION,
+    quarantine::ORPHANED,
 ];
 
 /// What became of the `branch` record a segment names.
 enum Named {
     /// Not here yet: wait.
     Unknown,
+    /// Its fork point is beyond an unsettled fork on its parent: pending.
+    Pending,
     /// Set aside, for this reason.
     Aside(String),
+    /// An orphan: its fork point was set aside (this detail).
+    Orphaned(String),
 }
 
 /// The reason a quarantine row `hash` takes a branch's segments along, if it does.
@@ -73,16 +87,30 @@ fn named_first(
     dir: &str,
     c: &Candidate,
     current: &dyn Fn(&str) -> bool,
+    pending: &BTreeSet<String>,
 ) -> Result<Named, StoreError> {
-    if let Some(fork) = &c.fork_hash
-        && let Some(reason) = aside_reason(ctx, fork, current)?
-    {
-        return Ok(Named::Aside(reason));
+    let orphan = || super::orphaned::detail(c.fork_hash.as_deref(), &c.record, c.fork_seq);
+    if let Some(fork) = &c.fork_hash {
+        if pending.contains(fork) {
+            return Ok(Named::Pending);
+        }
+        if aside_reason(ctx, fork, current)?.is_some() {
+            return Ok(Named::Orphaned(orphan()));
+        }
     }
     if let Some(reason) = aside_reason(ctx, &c.record, current)? {
         return Ok(Named::Aside(reason));
     }
     let ix = crate::branch::index::load(ctx.txn)?;
+    if let Some(parent) = ix.get(&c.parent)
+        && !super::first::staged(parent)
+        && c.fork_seq > 0
+        && let Some(at) = crate::branch::index::hash_on(ctx.txn, &ix, &c.parent, c.fork_seq)?
+        && Some(&at) != c.fork_hash.as_ref()
+    {
+        // The parent's applied chain holds another record at the fork point.
+        return Ok(Named::Orphaned(orphan()));
+    }
     if let Some(h) = ix.get(dir)
         && !super::first::staged(h)
         && h.record.as_deref() != Some(c.record.as_str())
@@ -101,11 +129,12 @@ fn named(
     record: &str,
     first: Option<&Candidate>,
     current: &dyn Fn(&str) -> bool,
+    pending: &BTreeSet<String>,
 ) -> Result<Named, StoreError> {
     if let Some(c) = first
         && !ctx.has_hash(record)?
     {
-        return named_first(ctx, dir, c, current);
+        return named_first(ctx, dir, c, current, pending);
     }
     if ctx.has_hash(record)? {
         // In the log, but not the record the index holds for `dir`: inert.
@@ -140,21 +169,25 @@ fn named(
     })
 }
 
-/// Quarantines every record of `segs` the DB does not hold as `reason`, for the set-aside
-/// branch record `record`; returns their `txHash`es.
+/// Quarantines every record of `segs` the DB does not hold as `reason` with `detail`;
+/// returns their `txHash`es. Origin `folder`, or `local` for an orphan's record that a
+/// segment written by one of `ours` holds (§3.6.2 step 6a's rule 1; a pack never counts).
 fn take(
     ctx: &mut Ctx,
     branch: &str,
     segs: &[SegRef],
-    record: &str,
     reason: &str,
+    detail: &str,
+    ours: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, StoreError> {
-    let detail = format!(
-        "branch record {} set aside",
-        hash12(record).unwrap_or(record)
-    );
     let mut out = BTreeSet::new();
     for s in segs {
+        let h = s.header();
+        let origin = if reason == quarantine::ORPHANED && !h.pack && ours.contains(&h.writer_id) {
+            "local"
+        } else {
+            "folder"
+        };
         for bytes in s.records() {
             let tx_hash = hash_bytes(bytes);
             if ctx.has_hash(&tx_hash)? || !out.insert(tx_hash.clone()) {
@@ -165,9 +198,9 @@ fn take(
                 &Quarantined {
                     tx_hash: &tx_hash,
                     branch,
-                    origin: "folder",
+                    origin,
                     reason,
-                    detail: &detail,
+                    detail,
                     bytes,
                     now: ctx.now,
                 },
@@ -177,14 +210,34 @@ fn take(
     Ok(out)
 }
 
-/// Classifies the segments no live branch takes (module docs): returns the records set
-/// aside and the directories that wait. `dirs` are every folder segment by directory;
-/// `current` holds this pass's verdicts (every branch's and the foreign files').
+/// What [`leftovers`] found.
+pub(super) struct Leftovers {
+    /// The records set aside.
+    pub(super) taken: BTreeSet<String>,
+    /// The directories that wait.
+    pub(super) unknown: Vec<String>,
+    /// The segments (hashes) pending beyond a fork on their parent.
+    pub(super) pending: Vec<String>,
+}
+
+/// Classifies the segments no live branch takes (module docs). `dirs` are every folder
+/// segment by directory; `current` holds this pass's verdicts (every branch's and the foreign
+/// files'); `pending_segs` the segments the branches' verdicts hold as pending.
 pub(super) fn leftovers(
     ctx: &mut Ctx,
     dirs: &HashMap<String, Vec<SegRef>>,
     current: &BTreeSet<String>,
-) -> Result<(BTreeSet<String>, Vec<String>), StoreError> {
+    pending_segs: &BTreeSet<String>,
+) -> Result<Leftovers, StoreError> {
+    // The records in pending segments: a fork point among them is beyond a fork.
+    let mut pending: BTreeSet<String> = BTreeSet::new();
+    for s in dirs.values().flatten() {
+        if pending_segs.contains(s.hash()) {
+            pending.extend(s.records().map(hash_bytes));
+        }
+    }
+    let mut ours: BTreeSet<String> = crate::history::server_ids(ctx.txn)?.into_iter().collect();
+    ours.insert(ctx.server_id().to_string());
     // (directory, named record) → segments.
     let mut groups: BTreeMap<(String, String), Vec<SegRef>> = BTreeMap::new();
     for (dir, segs) in dirs {
@@ -213,18 +266,41 @@ pub(super) fn leftovers(
             let state = {
                 let is_current = |h: &str| current.contains(h) || taken.contains(h);
                 let first = firsts.get(&key.0).and_then(|c| c.get(&key.1));
-                named(ctx, &key.0, &key.1, first, &is_current)?
+                named(ctx, &key.0, &key.1, first, &is_current, &pending)?
             };
-            if let Named::Aside(reason) = state {
-                let segs = groups.remove(&key).unwrap_or_default();
-                taken.extend(take(ctx, &key.0, &segs, &key.1, &reason)?);
-                progress = true;
-            }
+            let (reason, detail) = match state {
+                Named::Unknown | Named::Pending => continue,
+                Named::Aside(reason) => {
+                    let h = hash12(&key.1).unwrap_or(&key.1);
+                    (reason, format!("branch record {h} set aside"))
+                }
+                Named::Orphaned(detail) => (quarantine::ORPHANED.to_string(), detail),
+            };
+            let segs = groups.remove(&key).unwrap_or_default();
+            taken.extend(take(ctx, &key.0, &segs, &reason, &detail, &ours)?);
+            progress = true;
         }
         if !progress {
             break;
         }
     }
-    let unknown: BTreeSet<String> = groups.into_keys().map(|(d, _)| d).collect();
-    Ok((taken, unknown.into_iter().collect()))
+    let mut unknown = BTreeSet::new();
+    let mut out_pending = BTreeSet::new();
+    for ((dir, record), segs) in groups {
+        let is_current = |h: &str| current.contains(h) || taken.contains(h);
+        let first = firsts.get(&dir).and_then(|c| c.get(&record));
+        if matches!(
+            named(ctx, &dir, &record, first, &is_current, &pending)?,
+            Named::Pending
+        ) {
+            out_pending.extend(segs.iter().map(|s| s.hash().to_string()));
+        } else {
+            unknown.insert(dir);
+        }
+    }
+    Ok(Leftovers {
+        taken,
+        unknown: unknown.into_iter().collect(),
+        pending: out_pending.into_iter().collect(),
+    })
 }

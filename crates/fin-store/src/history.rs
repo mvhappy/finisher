@@ -88,7 +88,8 @@ pub(crate) struct RewindInfo {
     pub(crate) generation: u64,
     /// The first rev that no longer holds what it held.
     pub(crate) from_rev: u64,
-    /// `appliedLine` or `divergedTail`.
+    /// `appliedLine`, `divergedTail`, `idCollision` (a voided `branch` record), or `returned`
+    /// (an orphan came back).
     pub(crate) kind: String,
     /// Records taken out (set aside in quarantine).
     pub(crate) count: u32,
@@ -113,6 +114,10 @@ pub(crate) struct RewindInfo {
     /// ([`retire_rewinds`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) retired: bool,
+    /// The branch was orphaned (U2 stage 2, spec 4 §4.9.2): the line it forked from was set
+    /// aside (`kind` names how), and its own records went as `ORPHANED`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) orphaned: bool,
 }
 
 impl RewindInfo {
@@ -278,6 +283,7 @@ impl crate::Store {
             at: 0,
             acknowledged: true,
             retired: false,
+            orphaned: false,
         };
         record(&self.conn, branch, info)
     }
@@ -406,6 +412,7 @@ mod tests {
             at: 0,
             acknowledged: false,
             retired: false,
+            orphaned: false,
         }
     }
 

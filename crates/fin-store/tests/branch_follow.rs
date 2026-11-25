@@ -571,9 +571,9 @@ fn child_segments_before_branch_record_wait() {
 }
 
 /// A stale line on `main` (epoch 1) holds the fork point of a branch, and that branch the
-/// fork point of another: every record of both children's directories (each `branch` record
-/// is its own directory's first) goes to quarantine with the fork-point record's reason, the
-/// detail naming the child's own `branch` record; nothing waits, nothing is applied.
+/// fork point of another: both children are orphans (U2 stage 2, spec 4 §4.9.2, the
+/// stale-epoch trigger): every record of both children's directories goes to quarantine as
+/// `ORPHANED`, the detail naming the set-aside fork point; nothing waits, nothing is applied.
 #[test]
 fn set_aside_branch_record_quarantines_child_segments() {
     let t = tenv();
@@ -583,12 +583,14 @@ fn set_aside_branch_record_quarantines_child_segments() {
     let (a1, br1, br2) = (is::tg(&c, "a1"), is::tg(&c, "br1"), is::tg(&c, "br2"));
     c.set_test_lease(1, true);
     commit_on(&mut c, "x1", MAIN, vec![asset("/m/x.mov")]);
+    let fork1 = c.head(MAIN);
     new_branch(&mut c, "xb", "side", MAIN);
     commit_on(&mut c, "x2", "side", vec![insert(&a1, 0)]);
+    let fork2 = c.head(&br1);
     new_branch(&mut c, "xg", "deeper", "side");
     commit_on(&mut c, "x3", "deeper", vec![insert(&a1, 1)]);
     assert_eq!(export(&mut c), 3);
-    let (xb, xg) = (row_bytes(&c, "xb"), row_bytes(&c, "xg"));
+    let (x1, x2) = (row_bytes(&c, "x1"), row_bytes(&c, "x2"));
 
     a.set_test_lease(2, true);
     commit_on(&mut a, "y1", MAIN, vec![asset("/m/y.mov")]);
@@ -606,8 +608,8 @@ fn set_aside_branch_record_quarantines_child_segments() {
     assert_eq!(f.read_only(), None);
     let mut q = quarantine(&f);
     q.sort();
-    let side = format!("branch record {} set aside", short(&xb));
-    let deeper = format!("branch record {} set aside", short(&xg));
+    let side = format!("fork {} at seq {fork1} set aside", short(&x1));
+    let deeper = format!("fork {} at seq {fork2} set aside", short(&x2));
     let rows: Vec<(&str, &str, &str, &str, bool)> = q
         .iter()
         .map(|r| (r.0.as_str(), r.1.as_str(), r.2.as_str(), r.3.as_str(), r.5))
@@ -616,10 +618,10 @@ fn set_aside_branch_record_quarantines_child_segments() {
         rows,
         [
             ("x1", "main", "STALE_EPOCH", "folder", true),
-            ("x2", br1.as_str(), "STALE_EPOCH", "folder", true),
-            ("x3", br2.as_str(), "STALE_EPOCH", "folder", true),
-            ("xb", br1.as_str(), "STALE_EPOCH", "folder", true),
-            ("xg", br2.as_str(), "STALE_EPOCH", "folder", true),
+            ("x2", br1.as_str(), "ORPHANED", "folder", true),
+            ("x3", br2.as_str(), "ORPHANED", "folder", true),
+            ("xb", br1.as_str(), "ORPHANED", "folder", true),
+            ("xg", br2.as_str(), "ORPHANED", "folder", true),
         ]
     );
     assert_eq!(q[1].4, side);
@@ -629,7 +631,8 @@ fn set_aside_branch_record_quarantines_child_segments() {
     assert_eq!(f.branches(true).unwrap().len(), 1, "main only");
     let st = f.status();
     assert!(st.unknown_branches.is_empty());
-    assert_eq!(st.quarantine.reasons["STALE_EPOCH"], 5);
+    assert_eq!(st.quarantine.reasons["STALE_EPOCH"], 1);
+    assert_eq!(st.quarantine.reasons["ORPHANED"], 4);
 
     // Stable across polls.
     let r = f.import().unwrap();

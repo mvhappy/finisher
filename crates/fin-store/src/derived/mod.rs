@@ -1,5 +1,5 @@
 //! The derived history tables, recomputed from the log (plan 4B Decision 6): after any row
-//! deletion (a rewind, a diverged tail, a cascade) the incremental updates no longer
+//! deletion (a rewind, a diverged tail, an orphaning) the incremental updates no longer
 //! hold, so [`recompute`] runs in the same transaction.
 //!
 //! The index's `merged` flags (Decision 21, `fin_core::history::merged`) are part of
@@ -41,8 +41,8 @@ pub(super) fn with_merged(ix: &BranchIndex, merged: &BTreeSet<String>) -> Branch
 
 /// Drops the `record_links` and `drops` rows whose record is gone, and writes what [`compute`] derives
 /// from the log: the branch index and the inert marks (`record_links.ignored`). Runs inside
-/// the caller's transaction (`import::cascade` after every rewind, diverged tail or
-/// cascade).
+/// the caller's transaction (`import::orphaned` after every rewind, diverged tail or
+/// orphaning).
 pub(crate) fn recompute(txn: &Connection) -> Result<(), StoreError> {
     txn.execute(
         "DELETE FROM record_links WHERE tx_id NOT IN (SELECT tx_id FROM txs)",
@@ -55,8 +55,8 @@ pub(crate) fn recompute(txn: &Connection) -> Result<(), StoreError> {
 }
 
 /// Writes the inert marks [`compute`] derives (`record_links.ignored`), leaving the index
-/// as it is: import after a pass that folded `branch` or `branchSet` records without a
-/// cascade, so a record's mark never depends on what had arrived when it was folded (a
+/// as it is: import after a pass that folded `branch` or `branchSet` records without an
+/// orphaning, so a record's mark never depends on what had arrived when it was folded (a
 /// record that lost to an earlier holder names the final one; a `branchSet` applied to a
 /// holder that lost its id later is inert). The index such a pass keeps incrementally is
 /// the one `compute` derives (debug builds check it).

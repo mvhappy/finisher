@@ -41,7 +41,7 @@ enum Outcome {
 /// Each branch's `merged` flag follows from the `merge` records ([`merged_branches`]). Reads
 /// only, and a function of the log alone, so every follower and a rebuild derive
 /// the same: [`recompute`] writes the result (import after every pass that folded a `branch`
-/// or `branchSet` record, and after every cascade), verify compares it.
+/// or `branchSet` record, and after every orphaning), verify compares it.
 pub(crate) fn compute(conn: &Connection) -> Result<Derived, StoreError> {
     let kinds = [
         db::kind_text(RecordKind::Branch)?,
