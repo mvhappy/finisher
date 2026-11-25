@@ -58,6 +58,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
+import { auditRule } from "./audit-rule.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { PathEnv } from "./cli-kernel.ts";
@@ -156,7 +157,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
       createdBy: who,
       createdAt: now,
     }, decision === "allow" ? a.id : undefined);
-    audit("agent.rule.add", { ruleId: rule.id, layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
+    audit("agent.rule.add", { ...auditRule(rule.id), layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
     const listed: ListedRule = { ...rule, applies: true };
     return { rule: listed, undo: () => void d.ruleStore.remove(rule.id) };
   }
@@ -192,7 +193,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   }
   // It applies with any trust row of the project on this server (`trust.ts`, #678).
   const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
-  audit("agent.rule.add", { ruleId: id, layer: "project", value: decision, projectId: s.projectId, from: a.id });
+  audit("agent.rule.add", { ...auditRule(id), layer: "project", value: decision, projectId: s.projectId, from: a.id });
   const listed: ListedRule = { id, effect: decision, command: stored, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
   return {
     rule: listed,

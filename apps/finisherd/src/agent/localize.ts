@@ -55,6 +55,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
+import { auditFrom, auditRule } from "./audit-rule.ts";
 import { hostPathOf, hostPathRule } from "./host-paths.ts";
 import { exactlyRememberable, PORTABLE_KEY, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
@@ -211,12 +212,12 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
   const audit = (kind: "agent.rule.add" | "agent.rule.remove" | "agent.project.trust", details: Record<string, string>) =>
     d.audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { rpc: RPC, ...details } });
   for (const a of added) {
-    audit("agent.rule.remove", { ruleId: a.from.id, layer: "project", value: "allow", projectId });
-    audit("agent.rule.add", { ruleId: a.local.id, layer: "local", value: "allow", projectId, from: a.approvalId });
+    audit("agent.rule.remove", { ...auditRule(a.from.id), layer: "project", value: "allow", projectId });
+    audit("agent.rule.add", { ...auditRule(a.local.id), layer: "local", value: "allow", projectId, from: auditFrom(a.approvalId) });
   }
   for (const x of relocate) {
-    audit("agent.rule.remove", { ruleId: x.rule.id, layer: "project", value: "allow", projectId });
-    audit("agent.rule.add", { ruleId: x.rule.id, layer: "project", value: "allow", projectId, from: x.approvalId });
+    audit("agent.rule.remove", { ...auditRule(x.rule.id), layer: "project", value: "allow", projectId });
+    audit("agent.rule.add", { ...auditRule(x.rule.id), layer: "project", value: "allow", projectId, from: auditFrom(x.approvalId) });
   }
   audit("agent.project.trust", { projectId, rulesHash: wrote });
   return answer(wrote, siblingNext === undefined ? rememberedHash : hashOf(siblingNext));
