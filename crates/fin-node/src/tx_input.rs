@@ -1,5 +1,10 @@
 //! A client's transaction as `tx.commit` and `planCommit` take it (`tasks.rs`): decoded
 //! strictly, with the members only the server sets and an `asset.add`'s media facts refused.
+//! One from a client one additive model step ahead (#720, owner ruling option 1: stamped above
+//! this server with a floor it meets, `minSchemaVersion`) is restamped to this server's version
+//! first (`fin_core::upgrade::accept_ahead`) and read by the same strict read: an op or key it
+//! leaves unread refuses that edit `EDIT_TOO_NEW` (`fin_core::upgrade::edit_too_new`). This is the
+//! one entry of every client's edit: the WASM client, `fin` and agents (through finisherd).
 
 use fin_core::{CoreError, Tx};
 use napi::bindgen_prelude::*;
@@ -11,22 +16,35 @@ use crate::reject;
 /// leniently), so times not in canonical form are refused here (`INVALID_TIME` naming the
 /// canonical form), and so are keys nothing decodes (`INVALID_OP` naming the path).
 pub(crate) fn parse_tx(json: &str) -> Result<Tx> {
-    let bad = |e: serde_json::Error| {
-        reject(
-            CoreError::new("INVALID_OP", format!("transaction does not decode: {e}"))
-                .with_details(json!({ "reason": e.to_string() }))
-                .with_fix("send a transaction matching the fin-core Tx schema"),
-        )
-    };
-    let input: serde_json::Value = serde_json::from_str(json).map_err(bad)?;
+    let bad = |e: serde_json::Error| reject(decode_error(&e));
+    let mut input: serde_json::Value = serde_json::from_str(json).map_err(bad)?;
+    let ahead = fin_core::upgrade::accept_ahead(&mut input).map_err(reject)?;
     refuse_server_fields(&input).map_err(reject)?;
     refuse_media(&input).map_err(reject)?;
-    let tx: Tx = serde_json::from_value(input.clone()).map_err(bad)?;
+    // What this server cannot read of a newer client's edit is that edit's refusal (#720).
+    let too_new = |e: CoreError| match ahead {
+        Some(client) if e.code == "INVALID_OP" => {
+            fin_core::upgrade::edit_too_new(&input, client, &e)
+        }
+        _ => e,
+    };
+    let tx: Tx = serde_json::from_value(input.clone())
+        .map_err(|e| too_new(decode_error(&e)))
+        .map_err(reject)?;
     let decoded = serde_json::to_value(&tx).map_err(bad)?;
     fin_core::check_canonical_times(&input, &decoded).map_err(reject)?;
     // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
-    fin_core::check_tx_fields(&input, &decoded).map_err(reject)?;
+    fin_core::check_tx_fields(&input, &decoded)
+        .map_err(too_new)
+        .map_err(reject)?;
     Ok(tx)
+}
+
+/// `INVALID_OP` for a transaction that does not decode.
+fn decode_error(e: &serde_json::Error) -> CoreError {
+    CoreError::new("INVALID_OP", format!("transaction does not decode: {e}"))
+        .with_details(json!({ "reason": e.to_string() }))
+        .with_fix("send a transaction matching the fin-core Tx schema")
 }
 
 /// The members only server code sets (arch D44, D53): `stack`, the undo stack a rollback's

@@ -62,6 +62,7 @@ pub const CODES: &[Entry] = &[
     // in full (`details.importError`); the next open tries again (SYNC-7).
     Entry::open(F, "REBUILD_DEFERRED", Unavailable),
     Entry::typed::<ServerTooOld>(F, Validation),
+    Entry::typed::<EditTooNew>(F, Validation),
 ];
 
 /// `SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server
@@ -78,4 +79,27 @@ pub struct ServerTooOld {
 
 impl Details for ServerTooOld {
     const CODE: &'static str = "SERVER_TOO_OLD";
+}
+
+/// `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
+/// ahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not
+/// final: the client stays writable, and its edits that use nothing new are committed at the
+/// server's version. The fix is to update the server.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditTooNew {
+    /// The model schema the server runs.
+    pub server_schema: u32,
+    /// The model schema the client wrote the edit at.
+    pub client_schema: u32,
+    /// The op the server cannot read, or the op holding the key it cannot read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    /// The key the server's strict read did not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl Details for EditTooNew {
+    const CODE: &'static str = "EDIT_TOO_NEW";
 }
