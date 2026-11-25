@@ -32,7 +32,7 @@ use crate::model::{AssetLocation, AssetRoot, ItemBody, Project};
 use crate::ops::Op;
 
 mod text;
-pub use text::{Roots, redact_text};
+pub use text::{FOLDER, Roots, redact_text};
 
 /// Whether a plugin may not see or name `path` (owner decisions 2026-11-23, #439): it is
 /// [`host_absolute`], or a relative path that [`escapes`] the project through `..`. The one rule
@@ -162,10 +162,13 @@ pub fn redact_value(v: &mut serde_json::Value) {
 }
 
 /// [`redact_value`], then each string's paths inside longer text ([`redact_text`] under `roots`,
-/// #545): best effort, known roots exact, the shape scan conservative.
+/// #545): best effort, known roots exact, the shape scan conservative. A string that is exactly
+/// one of `roots` (a trailing separator allowed, [`Roots::is_root`]) reads [`FOLDER`], never its
+/// last folder's name (owner decision 2026-11-24, #545 Q2).
 pub fn redact_value_in(v: &mut serde_json::Value, roots: &Roots) {
     use serde_json::Value;
     match v {
+        Value::String(s) if roots.is_root(s) => FOLDER.clone_into(s),
         Value::String(s) => {
             redact(s);
             if let Cow::Owned(t) = redact_text(s, roots) {

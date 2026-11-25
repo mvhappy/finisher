@@ -2,7 +2,7 @@
 //! value outside the project (absolute, a URL, or escaping through `..`) replaced by its file
 //! name, at any depth, whatever its key; keys, numbers, booleans and null are unchanged.
 
-use fin_core::plugin_paths::redact_value;
+use fin_core::plugin_paths::{FOLDER, Roots, redact_value, redact_value_in, redacted_path};
 use serde_json::json;
 
 #[test]
@@ -49,4 +49,45 @@ fn host_identifiers_are_not_paths() {
     let before = plain.clone();
     redact_value(&mut plain);
     assert_eq!(plain, before);
+}
+
+/// #545 Q2 (owner decision 2026-11-24): a string that is exactly a known root, in any spelling
+/// and with a trailing separator, reads `<folder>`, never the root's last folder (a user name).
+#[test]
+fn a_bare_known_root_reads_folder() {
+    let roots = Roots::with_case_folding(["/Users/some one", "C:\\Users\\x"], true);
+    let bare = [
+        "/Users/some one",
+        "/Users/some one/",
+        "/users/SOME ONE",
+        "file:///Users/some%20one",
+        "file:///Users/some one/",
+        "C:\\Users\\x",
+        "C:\\Users\\x\\",
+        "c:/users/x/",
+        "\\\\?\\C:\\Users\\x",
+    ];
+    for b in bare {
+        let mut v = json!({ "dir": b });
+        redact_value_in(&mut v, &roots);
+        assert_eq!(v, json!({ "dir": FOLDER }), "{b:?}");
+    }
+    // Below a root, or a longer name: the file name rule, as before.
+    let mut v = json!(["/Users/some one/a.mov", "/Users/some oneself", "/Users"]);
+    redact_value_in(&mut v, &roots);
+    assert_eq!(v, json!(["a.mov", "some oneself", "Users"]));
+    // Case-sensitive roots compare exactly.
+    let exact = Roots::with_case_folding(["/home/al"], false);
+    let mut v = json!(["/home/al/", "/HOME/al"]);
+    redact_value_in(&mut v, &exact);
+    assert_eq!(v, json!([FOLDER, "al"]));
+    // Without roots nothing is a known root: `redacted_path` is unchanged.
+    assert_eq!(redacted_path("/Users/some one"), "some one");
+    let mut v = json!("/Users/some one/");
+    redact_value(&mut v);
+    assert_eq!(v, json!("some one"));
+    // `<folder>` is a fixed point.
+    let mut v = json!(FOLDER);
+    redact_value_in(&mut v, &roots);
+    assert_eq!(v, json!(FOLDER));
 }

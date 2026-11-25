@@ -30,6 +30,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use super::file_name;
 
@@ -97,6 +98,17 @@ impl Roots {
             by_pair,
             pairs,
         }
+    }
+
+    /// Whether `s` is exactly one of the roots, in any spelling [`redact_text`] knows (a
+    /// trailing separator allowed), compared case-insensitively when folding (#545 Q2).
+    pub fn is_root(&self, s: &str) -> bool {
+        let t = s.trim_end_matches(['/', '\\']);
+        !t.is_empty()
+            && self
+                .forms
+                .iter()
+                .any(|f| prefix_len(t, f, self.fold) == Some(t.len()))
     }
 
     /// The spellings that may start at the head of `rest`, longest first.
@@ -337,11 +349,28 @@ pub const FOLDER: &str = "<folder>";
 
 /// Pass 1: each known root's spelling, with its tail, as its file name.
 fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
-    if roots.forms.is_empty() {
+    let spans = root_spans(text, roots);
+    if spans.is_empty() {
         return Cow::Borrowed(text);
     }
     let mut out = String::new();
     let mut copied = 0;
+    for (at, name) in spans {
+        out.push_str(&text[copied..at.start]);
+        out.push_str(name);
+        copied = at.end;
+    }
+    out.push_str(&text[copied..]);
+    Cow::Owned(out)
+}
+
+/// Pass 1's runs of `text`: each known root's spelling with its tail, in order and apart, with
+/// what a plugin reads for it (its file name, or [`FOLDER`]).
+pub(super) fn root_spans<'a>(text: &'a str, roots: &Roots) -> Vec<(Range<usize>, &'a str)> {
+    let mut out = Vec::new();
+    if roots.forms.is_empty() {
+        return out;
+    }
     let mut i = 0;
     while i < text.len() {
         let rest = &text[i..];
@@ -356,10 +385,8 @@ fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
             })
         };
         if let Some((n, len)) = found {
-            out.push_str(&text[copied..i]);
-            out.push_str(run_name(&rest[..len], n));
+            out.push((i..i + len, run_name(&rest[..len], n)));
             i += len;
-            copied = i;
             continue;
         }
         i += 1;
@@ -367,9 +394,5 @@ fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
             i += 1;
         }
     }
-    if copied == 0 {
-        return Cow::Borrowed(text);
-    }
-    out.push_str(&text[copied..]);
-    Cow::Owned(out)
+    out
 }
