@@ -32,7 +32,10 @@ use std::collections::BTreeMap;
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
 use fin_core::upgrade::{read_snapshot, upcast_committed};
-use fin_core::{Applied, CommittedTx, CoreError, Project, Rational, SCHEMA_VERSION, TextMeasurer};
+use fin_core::{
+    Applied, CommittedTx, CoreError, MIN_READER_SCHEMA, Project, Rational, SCHEMA_VERSION,
+    TextMeasurer,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -56,6 +59,9 @@ pub struct Session {
     measurer: Option<Box<dyn TextMeasurer>>,
     pending: Pending,
     partial: Option<PartialMark>,
+    /// The served snapshot's `schemaVersion`: the server's own (it serves its head at its
+    /// version, `served_project`), kept for [`Session::writable`] (#720).
+    server_schema: Option<u32>,
 }
 
 /// Where the copy became partial: the rev of the first value that left anything out, and that
@@ -75,6 +81,7 @@ impl std::fmt::Debug for Session {
             .field("measured", &self.measurer.is_some())
             .field("pending", &self.pending.rows().len())
             .field("partial", &self.partial)
+            .field("server_schema", &self.server_schema)
             .finish()
     }
 }
@@ -145,6 +152,7 @@ impl Session {
             measurer: None,
             pending: Pending::default(),
             partial,
+            server_schema: version,
         })
     }
 
@@ -226,7 +234,15 @@ impl Session {
     /// [`Session::mark_sent`] ask it before anything is sent: a tx queued while the copy was
     /// writable stays queued, unsent, until a reconnect onto a branch the copy reads in full (or
     /// the user, withdrawing it) decides.
+    ///
+    /// A server below this build's reader floor ([`fin_core::MIN_READER_SCHEMA`]: a breaking
+    /// step ahead, #720) cannot read what this build writes: `SERVER_TOO_OLD {serverSchema,
+    /// clientSchema}`, final (the copy follows, read-only, until the server is updated). A
+    /// server at or above the floor judges this build's edits itself.
     pub fn writable(&self) -> Result<(), CoreError> {
+        if let Some(server) = self.server_schema.filter(|&v| v < MIN_READER_SCHEMA) {
+            return Err(server_too_old(server));
+        }
         let Some(m) = self.partial else {
             return Ok(());
         };
@@ -411,6 +427,22 @@ impl Session {
     pub fn generation(&self) -> Option<&Generation> {
         self.generation.as_ref()
     }
+}
+
+/// `SERVER_TOO_OLD {serverSchema, clientSchema}` (#720): the server at `server` cannot read what
+/// this build writes. Final: the fix is the server's update, never a retry or a re-snapshot.
+pub fn server_too_old(server: u32) -> CoreError {
+    CoreError::new(
+        "SERVER_TOO_OLD",
+        format!(
+            "the server runs Finisher model {server}, which cannot read edits of model \
+             {SCHEMA_VERSION}: this copy can follow but not edit"
+        ),
+    )
+    .with_details(json!({ "serverSchema": server, "clientSchema": SCHEMA_VERSION }))
+    .with_fix(format!(
+        "update the server to model schema {SCHEMA_VERSION}"
+    ))
 }
 
 /// `REV_GAP {have, got}`: the item is not the next revision.

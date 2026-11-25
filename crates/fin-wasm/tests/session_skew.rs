@@ -293,3 +293,53 @@ fn record_older_than_every_step_is_refused_unchanged() {
     assert_eq!(sess.project(), &before);
     assert_eq!(sess.rev(), s.rev() - 1);
 }
+
+/// The head's snapshot as an older server at `version` serves it (#720): its own version, no
+/// floor beside it (an older server's floor is its version, or omitted).
+fn older_snapshot(s: &Server, version: u32) -> Value {
+    let mut p = serde_json::to_value(s.head()).unwrap();
+    p["schemaVersion"] = json!(version);
+    p
+}
+
+/// A server below this build's reader floor (a breaking step ahead, #720) cannot read what this
+/// build writes: the copy reads and follows but `writable()` refuses with the final
+/// `SERVER_TOO_OLD {serverSchema, clientSchema}`, whose fix names the version to update to;
+/// proposing is refused the same way and queues nothing.
+#[test]
+fn server_below_the_floor_is_server_too_old() {
+    let older = fin_core::MIN_READER_SCHEMA - 1;
+    let s = server();
+    let mut sess = open(&s, &older_snapshot(&s, older)).unwrap();
+    assert_eq!(sess.rev(), s.rev());
+    let e = sess.writable().unwrap_err();
+    assert_eq!(e.code, "SERVER_TOO_OLD", "{e:?}");
+    assert_eq!(
+        e.details,
+        json!({ "serverSchema": older, "clientSchema": SCHEMA_VERSION })
+    );
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(
+        fix.contains(&format!(
+            "update the server to model schema {SCHEMA_VERSION}"
+        )),
+        "{fix}"
+    );
+    let q = serde_json::to_value(marker(&s, "$q", 2)).unwrap();
+    assert_eq!(
+        sess.propose(&proposal("p1", &[q])).unwrap_err().code,
+        "SERVER_TOO_OLD"
+    );
+    assert!(sess.pending().is_empty());
+}
+
+/// A server at or above the floor (an additive step ahead, or the same version) leaves the copy
+/// writable: whether the server takes this build's edits is the server's to say.
+#[test]
+fn server_at_the_floor_stays_writable() {
+    let s = server();
+    for version in fin_core::MIN_READER_SCHEMA..=SCHEMA_VERSION {
+        let sess = open(&s, &older_snapshot(&s, version)).unwrap();
+        sess.writable().unwrap();
+    }
+}
