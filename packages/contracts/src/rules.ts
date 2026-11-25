@@ -146,11 +146,11 @@ export const AgentRulesListSuccess = Schema.Struct({
    * What of the project's `finisher.remembered.json` is skipped (#678): an entry (`id`, or `#<index>`
    * when it has none) that is not an exact `allow` or `deny` (`notExact`: a glob, a bare tool name,
    * a `where`, an `ask`) or does not decode (`invalid`, a repeated id too), or the whole file (no
-   * `id`: `unreadable`, a link included, `notRules`, or `unknownVersion`, a newer server's). Never a
-   * deny of everything.
+   * `id`: `unreadable`, a link included, `notRules`, `unknownVersion`, a newer server's, or
+   * `conflicted`, holding git conflict markers, #687 Q9). Never a deny of everything.
    */
   rememberedSkipped: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String), reason: Schema.Literals(["unreadable", "notRules", "unknownVersion", "invalid", "notExact"]) })),
+    Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String), reason: Schema.Literals(["unreadable", "notRules", "unknownVersion", "conflicted", "invalid", "notExact"]) })),
   ),
 });
 
