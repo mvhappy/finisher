@@ -14,19 +14,33 @@ use super::*;
 
 /// The model contract's definitions.
 fn model() -> Value {
-    let doc: Value = serde_json::from_str(include_str!("../../../../packages/core-types/schema/fin-core.schema.json")).expect("the model contract parses");
+    let doc: Value = serde_json::from_str(include_str!(
+        "../../../../packages/core-types/schema/fin-core.schema.json"
+    ))
+    .expect("the model contract parses");
     doc["$defs"].clone()
 }
 
 fn keys(schema: &Value) -> BTreeSet<String> {
-    schema["properties"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default()
+    schema["properties"]
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 /// The mirror `T`'s keys, and the definition's after `renames` (stored, wire).
-fn pair<T: JsonSchema>(defs: &Value, name: &str, renames: &[(&str, &str)]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mirror = serde_json::to_value(schemars::schema_for!(T)).expect("a mirror's schema serializes");
+fn pair<T: JsonSchema>(
+    defs: &Value,
+    name: &str,
+    renames: &[(&str, &str)],
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mirror =
+        serde_json::to_value(schemars::schema_for!(T)).expect("a mirror's schema serializes");
     let def = &defs[name];
-    assert!(def.is_object(), "{name} is no definition of the model contract");
+    assert!(
+        def.is_object(),
+        "{name} is no definition of the model contract"
+    );
     let mut want = keys(def);
     for (stored, wire) in renames {
         assert!(want.remove(*stored), "{name} has no stored key {stored}");
