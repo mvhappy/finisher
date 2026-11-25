@@ -82,6 +82,9 @@ pub struct Listed {
     pub key: Option<FolderKey>,
     /// The name (lossy where it is not UTF-8).
     pub name: String,
+    /// The name as the OS spells it (what `name` is the lossy form of): the scan joins it to
+    /// the directory's path for an entry without a key, so the path names the file itself.
+    pub os_name: std::ffi::OsString,
     /// `Err(NotFound)` when the entry went between the listing and its metadata (the scan
     /// leaves it out); another `Err` when its metadata could not be read (the scan fails,
     /// callers that only need names use the name).
