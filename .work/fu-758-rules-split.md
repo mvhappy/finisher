@@ -8,7 +8,9 @@ failures logged.
 ## Status
 - Built: `command-rules.ts` holds the stage-5 policy (`commandRules`, `ruleDenied`, `where`
   resolution); `rules.ts` keeps `RuleSet`/`LayeredRules` (434 lines). Record fixes and tests in
-  `agent-plugin-aliases.test.ts`. Ready for review.
+  `agent-plugin-aliases.test.ts`. Review fixes: a host commit lifted on its plugin command and
+  another name records the other (`runOf`, decided again without the run's group); a publish
+  failure after the append is logged apart (`runtime-engine.ts` `approvalLifted`). Ready for re-review.
 
 ## Next step
 - Review, then merge into `sp4c-edit-breadth`.
@@ -18,4 +20,4 @@ failures logged.
 
 ## Last verification
 - vitest agent-rules, -rules-args, -rules-gc, -rules-localize, -approvals, -plugin-aliases,
-  -remember-lift, -grants, -lift-cost: 174 passed; tsc clean; `pnpm gates`: all 57 passed.
+  -remember-lift, -grants, -lift-cost, agent-runtime, template-gate-server, template-check: 247 passed; tsc clean; `pnpm gates`: all passed.

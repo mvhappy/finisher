@@ -244,6 +244,22 @@ describe("rules", () => {
       expect(nodes).toEqual([expect.objectContaining({ command: "rpc:tx.commit", rule: "ask.rpc:tx.commit" })]);
     });
 
+    test("a host commit lifted on its plugin command and on another name records the other, once", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const [plugin, tx] = [rule("allow", P("tidy")), rule("allow", "rpc:tx.commit")];
+      const nodes: Record<string, unknown>[] = [];
+      const source = { layers: () => ({ rules: [rule("ask", P("tidy")), rule("ask", "rpc:tx.commit"), plugin, tx], lifts: { remembered: new Map([[plugin, { projectId: "01P" }], [tx, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+      const policy = commandRules(source, { get: () => SESSION }, { naming, lifts: liftPort({ approvalLifted: async (_, payload) => void nodes.push(payload) }) });
+      const call = (tag: "plugin.command.run" | "tx.commit", payload: Record<string, unknown>, host?: PolicyInput["host"]) =>
+        Effect.runPromise(policy({ tag, rule: ruleOf(tag), principal: AGENT, payload: { projectId: "01P", ...payload }, projects, projectIds: ["01P"], ...(host === undefined ? {} : { host }) } as PolicyInput));
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      expect(await call(...commit("clean"))).toBeUndefined();
+      expect(nodes).toEqual([
+        expect.objectContaining({ command: P("tidy"), spelling: P("clean"), rule: `ask.${P("tidy")}` }),
+        { kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: "ask.rpc:tx.commit", layer: "local", command: "rpc:tx.commit" },
+      ]);
+    });
+
     test("a lifted dry run writes no node, as its ask opens no card", async () => {
       install([{ name: "tidy", aliases: [live("clean")] }]);
       const { nodes, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")));

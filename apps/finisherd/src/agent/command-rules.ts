@@ -8,8 +8,10 @@
 // (it keeps nothing, and its ask opens no card either). Not for the commit the plugin host makes
 // for a command run (`input.host`) when the lift is of that plugin command: the run itself was
 // lifted by the same remembered allow and recorded with its spelling, so a second node would
-// only repeat it without one. A host commit lifted on another of its names (an op's command, a
-// name the run is never decided on) is a decision of its own and is recorded.
+// only repeat it without one. A host commit lifted on another of its names (an op's command,
+// `rpc:tx.commit`: names the run is never decided on) is a decision of its own and is recorded,
+// also when the plugin command was lifted too (`decide` names only the first lifted name, the
+// plugin's, so the commit is decided again without it, for the record alone).
 import { stat } from "node:fs/promises";
 import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -184,20 +186,22 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       }
       // The decision record of a lift (module docs): once per call the agent made, never for a dry run.
       if (outcome.effect === "allow" && outcome.lifted !== undefined && options.lifts !== undefined && !dryRun) {
-        const command = outcome.liftedFor ?? names[0]!;
-        if (!liftedRun(input, candidates, command)) yield* options.lifts(input, { command, rule: outcome.lifted.id, layer: outcome.lifted.layer });
+        const run = runOf(input, candidates);
+        // The run's own plugin command lifted: the first other lifted name of the commit, if any.
+        const lift = run === undefined || outcome.liftedFor !== run ? outcome : set.decide(candidates.filter((c) => (c.command ?? c.spelling) !== run), session, resolved);
+        if (lift.effect === "allow" && lift.lifted !== undefined) yield* options.lifts(input, { command: lift.liftedFor ?? names[0]!, rule: lift.lifted.id, layer: lift.lifted.layer });
       }
       return undefined;
     });
 }
 
 /**
- * Whether `command`, lifted on a commit the plugin host made for a command run, is that plugin
- * command: the run was decided on it and recorded already (module docs). A host commit's plugin
- * spellings come first among its candidates (`command-of.ts`), and only from the host's `via`.
+ * The plugin command a commit the plugin host made for a command run is named by (its group's
+ * command, as `decide` names it), else undefined: the run was decided on it and recorded already
+ * (module docs). A host commit's plugin spellings come first among its candidates
+ * (`command-of.ts`), and only from the host's `via`.
  */
-function liftedRun(input: PolicyInput, candidates: readonly CommandCandidate[], command: string): boolean {
-  if (input.host === undefined) return false;
-  const plugin = candidates[0];
-  return plugin !== undefined && plugin.spelling.startsWith("plugin:") && (plugin.command ?? plugin.spelling) === command;
+function runOf(input: PolicyInput, candidates: readonly CommandCandidate[]): string | undefined {
+  const plugin = input.host === undefined ? undefined : candidates[0];
+  return plugin !== undefined && plugin.spelling.startsWith("plugin:") ? (plugin.command ?? plugin.spelling) : undefined;
 }
