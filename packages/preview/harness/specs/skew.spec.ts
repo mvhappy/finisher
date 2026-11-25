@@ -77,6 +77,10 @@ async function withRow(shell: Shell, o: { cls?: StepClass; previous?: string; ah
 const wsUrl = (s: Started): string => `${s.origin.replace(/^http/, "ws")}/rpc`;
 const probe = (page: Page): Promise<ProbeReport> => page.evaluate(() => window.__harness.clientPath.probe());
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, SETTLE_MS));
+const need = <T>(v: T | undefined): T => {
+  expect(v).toBeDefined();
+  return v as T;
+};
 
 /** The page's subscribe: the error text it was refused with, or `"subscribed"`. */
 const subscribe = (page: Page, projectId: string, modules?: string): Promise<string> =>
@@ -91,17 +95,30 @@ const refusedGuard = (page: Page, ops: unknown[], version: number): Promise<stri
     (e: unknown) => String(e),
   );
 
-/** Journal kinds that say the server met damage or failed (`error.internal`, `error.panic`), and a project made read-only. */
-async function damageEvents(server: Started): Promise<unknown[]> {
-  // `diagnostics.status` flushes the journal.
+interface JournalEvent {
+  readonly kind: string;
+  readonly ctx?: { readonly txId?: string };
+  readonly payload?: { readonly state?: string; readonly outcome?: string };
+}
+
+/**
+ * The server met no damage: its journal (flushed by `diagnostics.status`) holds no kind that says
+ * it failed (`error.internal`, `error.panic`) and no project made read-only. The same read must
+ * hold the accepted `log.commit` of `txId`, an edit the row committed: an empty journal
+ * (DO_NOT_TRACK, diagnostics off) cannot pass as "no damage".
+ */
+async function assertNoDamageEvents(server: Started, txId: string): Promise<void> {
   await server.call("diagnostics.status", {});
   const dir = join(server.serverData, "events");
   const all = existsSync(dir)
     ? readdirSync(dir)
         .filter((n) => n.startsWith("j-") && n.endsWith(".jsonl"))
-        .flatMap((n) => readFileSync(join(dir, n), "utf8").split("\n").filter((l) => l.length > 0).map((l) => JSON.parse(l) as { kind: string; payload?: { state?: string } }))
+        .flatMap((n) => readFileSync(join(dir, n), "utf8").split("\n").filter((l) => l.length > 0).map((l) => JSON.parse(l) as JournalEvent))
     : [];
-  return all.filter((e) => e.kind === "error.internal" || e.kind === "error.panic" || (e.kind === "storage.state" && e.payload?.state === "readOnly"));
+  const commit = all.find((e) => e.kind === "log.commit" && e.ctx?.txId === txId);
+  expect(commit?.payload?.outcome, `the journal logged the commit of ${txId} (${all.length} events read)`).toBe("accepted");
+  const damage = all.filter((e) => e.kind === "error.internal" || e.kind === "error.panic" || (e.kind === "storage.state" && e.payload?.state === "readOnly"));
+  expect(damage).toEqual([]);
 }
 
 /** The server is unharmed: its head is `rev`, verify passes, and status names no damage. */
@@ -403,7 +420,7 @@ test.describe("skew", () => {
       const state = await page.evaluate(() => window.__harness.clientPath.state());
       expect(state.hash, "replay equals a fresh snapshot").toBe(state.freshHash);
       await assertUnharmed(server, projectId, plain.rev);
-      expect(await damageEvents(server)).toEqual([]);
+      await assertNoDamageEvents(server, need(plain.txId));
     });
   });
 
