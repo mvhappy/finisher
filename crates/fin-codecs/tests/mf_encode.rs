@@ -3,8 +3,8 @@
 //! MFT; a hardware MFT is never opened for a matte and is chosen for a proxy (an export's is the
 //! worker's quality gate, #544); GOPs closed and bounded (read back from `stss`, each decoding
 //! alone); intra-only on request; the record known before the first frame; no Media Foundation
-//! (an N edition) leaves no H.264 encoder; a hardware MFT that stalls falls back to Microsoft's. Measurements are
-//! printed (`--nocapture`). A machine without an encoder skips with a notice;
+//! (an N edition) leaves no H.264 encoder; a hardware MFT that stalls falls back to Microsoft's.
+//! Measurements are printed (`--nocapture`). A machine without an encoder skips with a notice;
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
 
 #![cfg(windows)]
