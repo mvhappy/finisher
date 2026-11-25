@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
@@ -154,7 +154,8 @@ test("builds_into_target_subdir_only", () => {
   const e = env();
   const r = run(root, e);
   assert.equal(r.code, 0, r.out);
-  const out = join(e.target, "skew-client", old);
+  // The script works under the target dir's real path (macOS `/tmp` and `/var` are links).
+  const out = join(realpathSync.native(e.target), "skew-client", old);
   const dist = join(out, "src/packages/preview/dist");
   assert.match(r.out, new RegExp(dist.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.ok(existsSync(join(dist, "wasm/fin_wasm.js")));
