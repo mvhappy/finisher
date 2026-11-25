@@ -6,7 +6,7 @@ worker (per-file grant, RLIMIT_AS, cap 16 Mi then MEDIA_LIMIT, fingerprint equal
 Render facts read codecs from headers. Spec note in sp6 §6.1 MEDIAIO-2.
 
 ## Status
-Implemented; Opus review B1, S1-S3, O1-O4 addressed. Awaiting coordinator re-review. #224 open.
+Implemented; review B1, S1-S3, O1-O4 addressed; uniform audio tables kept as runs (PCM MOV in process). Awaiting coordinator re-review. #224 open.
 
 ## Next step
 Coordinator: owner answer on cap (16 Mi vs 10 M) and the worker's memory size; then land.
@@ -16,9 +16,6 @@ Coordinator: owner answer on cap (16 Mi vs 10 M) and the worker's memory size; t
 - Owner: worker memory size. Heap peaks at 16 Mi/track: MP4 table 2 tracks 2,624 MiB,
   fragmented 1 track 1,984 MiB, WebM 1 video track 3,008 MiB. Two-track fragmented or WebM at
   the cap passes 4 GiB AS / 3 GiB resident and ends as a worker crash.
-- Root fix (uniform stsz unexpanded) not done: needs a compact per-track sample list in
-  fin-container (table.rs, audio.rs, edit_list audio_timing, fragment append, read_sample),
-  ~300-400 lines with tests; PCM MOVs past ~22 s still go to the worker, past ~350 s refused.
 
 ## Last verification
 See report: cargo tests (fin-container, fin-probe, fin-media, fin-library, fin-workers
