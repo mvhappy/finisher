@@ -29,8 +29,9 @@ const ROWS_PER_READ: u64 = 256;
 /// per read and ack.
 pub const SEEN_SCAN_MAX: u64 = fin_core::rebase::SEEN_WINDOW_MAX as u64;
 
-/// One listed record (another author's, or a copy of the reader's own): its rev, author and txId, and the first entity ids its diff
-/// changed (in diff order, each once; `fin log <txId>` shows the rest).
+/// One listed record (another author's, or a copy of the reader's own): its rev, author and
+/// txId, and the first entity ids its diff changed (in diff order, each once; `fin log <txId>`
+/// shows the rest).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeenNotice {
