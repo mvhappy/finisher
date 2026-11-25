@@ -321,7 +321,7 @@ export interface ApprovalsDeps {
   /** Records a person's answer (`Runtime.approve`, which also settles a provider request). */
   readonly approve?: (id: string, decision: ApprovalDecision, by: Principal) => Effect.Effect<{ approval: Approval }, FinError>;
   /** Writes the rule a `remember` asks for (`remember.ts`). */
-  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal) => Remembered;
+  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal) => Remembered | Promise<Remembered>;
 }
 
 /** Thrown inside the ask's transaction to roll it back: no run is left to wait on the card. */
@@ -439,7 +439,7 @@ export class AgentApprovals implements Approvals {
       if (d.approve === undefined) return yield* Effect.die(new Error("approvals have no runtime to answer through"));
       // An answer that cannot be recorded (answered, past its deadline) writes no rule.
       const written = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined
-        ? yield* Effect.try({ try: () => d.remember!(a, decision, remember, by), catch: toFinError })
+        ? yield* Effect.tryPromise({ try: async () => d.remember!(a, decision, remember, by), catch: toFinError })
         : undefined;
       const r = yield* Effect.tapError(d.approve(id, decision, by), () => Effect.sync(() => written?.undo()));
       self.notify(id);

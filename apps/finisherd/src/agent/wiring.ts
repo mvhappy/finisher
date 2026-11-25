@@ -32,7 +32,7 @@ import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approv
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
-import { remember } from "./remember.ts";
+import { rememberAnswer } from "./remember.ts";
 import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
 import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
@@ -481,7 +481,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       clock: core.clock,
       opened: (s, a, node) => runtime.approvalOpened(s, a, node),
       approve: (id, decision, by) => runtime.approve(id, decision, {}, by),
-      remember: (a, decision, scope, by) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, decision, scope, by),
+      remember: (a, decision, scope, by) => rememberAnswer({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, decision, scope, by),
     });
     approvals = made;
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
