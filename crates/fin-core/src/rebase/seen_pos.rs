@@ -29,6 +29,17 @@ pub(super) fn exempt(
 /// Position `p` on `track` read back through record `c`'s shifts there, latest first
 /// ([`read_back`]).
 pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(), CoreError> {
+    back_as(c, track, p, Assoc::After)
+}
+
+/// [`back`] with `assoc`: `Assoc::Before` for the end of a span, which stays before a range
+/// re-inserted at it.
+pub(super) fn back_as(
+    c: &CommittedTx,
+    track: &str,
+    p: &mut Rational,
+    assoc: Assoc,
+) -> Result<(), CoreError> {
     for s in read_back(&c.diff.shifts, track) {
         let inverse = Shift {
             track: s.track.clone(),
@@ -37,7 +48,7 @@ pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(),
             op: s.op,
         };
         *p = StepMap::from_shifts(vec![inverse])
-            .map(track, *p, Assoc::After)?
+            .map(track, *p, assoc)?
             .pos;
     }
     Ok(())
