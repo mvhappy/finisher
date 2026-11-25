@@ -318,7 +318,8 @@ pub struct CommitOpts {
     /// refuses the commit rather than rebasing it.
     pub expect_rev: Option<u64>,
     /// The generation the write's `seenRev` was read at (arch D41, #303): checked under the
-    /// write lock as a base's generation is, against `seenRev`. Required with `seenRev`.
+    /// write lock as a base's generation is, against `seenRev`. Required with `seenRev`;
+    /// ignored without one (`branch::seen_window::check_cursor` says why).
     pub seen_generation: Option<Generation>,
 }
 

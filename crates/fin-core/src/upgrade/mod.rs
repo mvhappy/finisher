@@ -56,7 +56,7 @@ mod tolerant;
 
 use serde_json::{Value, json};
 
-pub use floor::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format};
+pub use floor::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format, served_floor};
 pub(crate) use steps::{CLIENT_TX_IDENTITY_FROM, RECORD_STEPS, SNAPSHOT_STEPS, Step};
 pub use steps::{MIN_READER_SCHEMA, StepClass, step_class};
 pub use tolerant::{Partial, decoded_diff, read_diff, read_record, read_snapshot, stored_diff_of};

@@ -6,8 +6,8 @@
 //! the CLI process alone, the CLI's own home (`cli_home`, spec §8.6.3, plan 7D Task 19).
 //! Writes: the session's workspace, `workspace/shared/` (not in `plan`), `tmp/`, `provider/` and
 //! the CLI's home (the CLI process only, in every mode). Protected: the project's state
-//! (`.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json`) and the session's
-//! credential and settings. Denied as a second layer: server data (the session directory's
+//! (`.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json`,
+//! `finisher.remembered.json`) and the session's credential and settings. Denied as a second layer: server data (the session directory's
 //! listed files are holes in it), the sensitive home paths (`~/.claude`, `~/.claude.json` and
 //! `~/.codex` among them; a CLI process's own home roots are lifted for it alone) and, for
 //! Claude Code, the project's `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`.
@@ -27,6 +27,8 @@ pub const PROJECT_STATE: &[&str] = &[
     "assets",
     "finisher.project.json",
     "finisher.rules.json",
+    // A project's remembered rules (#678): its denies apply with any trust of the project.
+    "finisher.remembered.json",
 ];
 /// What Claude Code would load from the project folder by itself (spec §4.5).
 /// TODO(owner O1): denied to the CLI (the default), not loaded as the plain CLI would.
