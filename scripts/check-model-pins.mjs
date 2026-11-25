@@ -33,7 +33,7 @@
 //   none). `check-model-age.mjs` (online) fails on every pending row until it is published.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, normalize } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ORT_BINARY_FEATURES } from "./check-crate-deps.mjs";
 import { report, rootArg } from "./walk.mjs";
@@ -179,7 +179,8 @@ export function checkLock(lock, { hasCard, manifest }) {
     if (l.commit !== u.commit) out.push(`MODEL_PIN_LICENCE_READ: ${id}: the licence was read at ${l.commit ?? "no commit"}, not the upstream commit ${u.commit}; re-read it at the pinned commit`);
     if (l.licence !== r.license) out.push(`MODEL_PIN_LICENCE_READ: ${id}: licenceReadAt.licence ${l.licence} is not the row's licence ${r.license}`);
     if (!/^\d{4}-\d{2}-\d{2}/.test(l.date ?? "")) out.push(`MODEL_PIN_LICENCE_READ: ${id}: licenceReadAt.date is missing`);
-    const card = normalize(r.card ?? "");
+    // The card is named with `/` on every OS: node:path's own normalize would turn it into `\` on Windows.
+    const card = posix.normalize(r.card ?? "");
     if (!/^cards\/[a-z0-9._-]+\.md$/.test(card) || card !== r.card) out.push(`MODEL_PIN_CARD: ${id}: card must be cards/<name>.md`);
     else if (!hasCard(card)) out.push(`MODEL_PIN_CARD: ${id}: ${card} does not exist`);
     if (!validNeededFor(r.neededFor)) out.push(`MODEL_PIN_NEEDED_FOR: ${id}: neededFor is "all", a language list or {except: [...]}`);

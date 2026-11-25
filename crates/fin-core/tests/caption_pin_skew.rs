@@ -17,8 +17,8 @@ use common::memlog::MemLog;
 use common::*;
 use fin_core::history::LogRec;
 use fin_core::upgrade::{
-    MIN_READER_SCHEMA, Partial, RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, StepClass, read_record,
-    read_snapshot, step_class,
+    Partial, RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, StepClass, read_record, read_snapshot,
+    step_class,
 };
 use fin_core::{
     CaptionBlock, InsertMode, ItemBody, ItemInsert, Op, ParamValue, Project, SCHEMA_VERSION,
@@ -156,18 +156,22 @@ fn caption(id: &str, at: i64) -> Op {
 }
 
 /// The step is additive and keeps the floor: a record of this version is stamped with floor
-/// 9, which a schema-9 reader meets.
+/// 9, which a schema-9 reader meets. (The test-only skew step past it, #317, stamps its own
+/// version; its breaking class raises the floor to that version.)
 #[test]
 fn the_step_is_additive_and_the_floor_stays_9() {
-    assert_eq!(S, 10);
+    assert_eq!(fin_core::REAL_SCHEMA_VERSION, 10);
     assert_eq!(step_class(9), Some(StepClass::Additive));
-    assert_eq!(MIN_READER_SCHEMA, 9);
-    let (_, rec) = pinned();
-    let v: Value = serde_json::from_slice(&encode_record(&rec.record)).unwrap();
-    assert_eq!(
-        (&v["schemaVersion"], &v[RECORD_FLOOR_KEY]),
-        (&json!(10), &json!(9))
-    );
+    #[cfg(not(feature = "test-skew-breaking"))]
+    {
+        assert_eq!(fin_core::MIN_READER_SCHEMA, 9);
+        let (_, rec) = pinned();
+        let v: Value = serde_json::from_slice(&encode_record(&rec.record)).unwrap();
+        assert_eq!(
+            (&v["schemaVersion"], &v[RECORD_FLOOR_KEY]),
+            (&json!(S), &json!(9))
+        );
+    }
 }
 
 #[test]

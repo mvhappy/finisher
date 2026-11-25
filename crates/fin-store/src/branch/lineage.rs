@@ -18,7 +18,7 @@
 use std::collections::HashSet;
 
 use fin_core::{
-    ApplyMode, CommittedTx, CoreError, MemIds, Project, SCHEMA_VERSION, Tx, apply_tx_mode,
+    ApplyMode, CommittedTx, CoreError, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx_mode,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -459,14 +459,49 @@ pub(crate) fn records_since_served(
     after: u64,
     serve: bool,
 ) -> Result<Vec<ServedTx>, StoreError> {
+    filled_since(
+        conn,
+        branch,
+        after,
+        |b, lo, hi| db::txs_in(conn, b, lo, hi, serve),
+        |c| c.rev,
+    )
+}
+
+/// [`records_since`], each record with its inverse, both from one read of its bytes (the
+/// seen-rev window, `crate::branch::seen_window`).
+pub(crate) fn records_with_inverses_since(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+) -> Result<Vec<(CommittedTx, Vec<Op>)>, StoreError> {
+    filled_since(
+        conn,
+        branch,
+        after,
+        |b, lo, hi| db::txs_with_inverses_in(conn, b, lo, hi),
+        |(c, _)| c.rev,
+    )
+}
+
+/// What `read` gives for each lineage branch's own rows with `seq > after` (`(branch, lo,
+/// through)`), in rev order (`rev`: each one's), pending diffs filled first on each branch the
+/// read reaches and the revs checked contiguous.
+fn filled_since<T>(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    read: impl Fn(&str, u64, Option<u64>) -> Result<Vec<T>, StoreError>,
+    rev: impl Fn(&T) -> u64,
+) -> Result<Vec<T>, StoreError> {
     let segs = lineage(conn, branch)?;
     let mut out = vec![];
     for (seg, lo) in ranges(&segs, after) {
         if crate::diffs::pending(conn, &seg.branch)?.is_some_and(|through| through > lo) {
             crate::diffs::fill(conn, &seg.branch)?;
         }
-        let txs = db::txs_in(conn, &seg.branch, lo, seg.through, serve)?;
-        check_contiguous(&seg.branch, lo, seg.through, txs.iter().map(|c| c.rev))?;
+        let txs = read(&seg.branch, lo, seg.through)?;
+        check_contiguous(&seg.branch, lo, seg.through, txs.iter().map(&rev))?;
         out.extend(txs);
     }
     Ok(out)
@@ -514,3 +549,7 @@ pub(crate) fn tip_hash(conn: &Connection, branch: &str) -> Result<Option<String>
 #[cfg(test)]
 #[path = "lineage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod replay_tests;

@@ -25,7 +25,7 @@ pub const ARGS_JSON: &str = "args-json";
 
 /// fin's own flags on a plugin command's line (`plugin_cmd::split`) and `--args-json` itself.
 pub const RESERVED: &[&str] = &[
-    "project", "branch", "dry-run", "idem-key", "timeline", "help", ARGS_JSON,
+    "project", "branch", "dry-run", "idem-key", "timeline", "seen-rev", "help", ARGS_JSON,
 ];
 
 /// `sleepMs` → `sleep-ms`.

@@ -2,7 +2,7 @@
 // Node error's message names the files it touched (`fin`'s path, the workspace's, server data),
 // so an error that is not a `FinError` reaches a session by its code only.
 import { FinError } from "@finisher/contracts";
-import { finError } from "../../errors.ts";
+import { finError, finErrorRaw } from "../../errors.ts";
 
 /**
  * What an error says without its message: its `code` as `cause` (a child's numeric exit code as
@@ -22,5 +22,5 @@ export function causeOf(e: unknown): { cause: string; syscall?: string; name?: s
 export function pathFree(what: string, e: unknown, code = "INTERNAL"): FinError {
   if (e instanceof FinError) return e;
   const c = causeOf(e);
-  return finError(code, `${what} failed: ${c.cause}${c.syscall === undefined ? "" : ` (${c.syscall})`}`, c);
+  return finErrorRaw(code, `${what} failed: ${c.cause}${c.syscall === undefined ? "" : ` (${c.syscall})`}`, c);
 }

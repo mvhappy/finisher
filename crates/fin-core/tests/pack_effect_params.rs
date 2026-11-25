@@ -359,7 +359,8 @@ fn records_of_existing_shapes_replay_and_undo() {
 }
 
 /// An effect's `enabled` is its switch, not a kind param: a client switches a pack effect off
-/// and on through the registry's bool rule, and no mode keys or sets a non-bool on it.
+/// and on through the registry's bool rule, no mode keys or sets a non-bool on it
+/// (`PARAM_TYPE`), and a client keys no switch (`PARAM_NOT_ANIMATABLE`).
 #[test]
 fn a_pack_effects_enabled_is_its_switch_in_every_mode() {
     let (p, fx) = with_pack_effect();
@@ -373,27 +374,32 @@ fn a_pack_effects_enabled_is_its_switch_in_every_mode() {
     let a = apply(&p, vec![off]);
     assert!(!a.project.timelines[0].tracks[0].items[0].common.effects[0].enabled);
     assert_eq!(undo(&a), p);
-    let key: Op = KeyframeSet {
-        item: "c1".into(),
-        path: path.clone(),
-        key: Some("$k".into()),
-        at: Some(secs(1)),
-        value: ParamValue::Number(1.0),
-        interp: Interp::Hold,
-    }
-    .into();
+    let key = |value: ParamValue| -> Op {
+        KeyframeSet {
+            item: "c1".into(),
+            path: path.clone(),
+            key: Some("$k".into()),
+            at: Some(secs(1)),
+            value,
+            interp: Interp::Hold,
+        }
+        .into()
+    };
     let text: Op = ParamSet {
         item: "c1".into(),
         path: path.clone(),
         value: Some(ParamValue::Text("off".into())),
     }
     .into();
-    for mode in [ApplyMode::Client, ApplyMode::Internal] {
-        for op in [key.clone(), text.clone()] {
+    for mode in [ApplyMode::Client, ApplyMode::Internal, ApplyMode::Replay] {
+        for op in [text.clone(), key(ParamValue::Number(1.0))] {
             let e = run(&p, vec![op], mode).expect_err("a non-bool enabled");
-            assert_ne!(e.code, "PARAM_UNKNOWN", "{mode:?}: {e:?}");
+            assert_eq!(e.code, "PARAM_TYPE", "{mode:?}: {e:?}");
         }
     }
+    // A client keys no switch: its spec is not animatable.
+    let e = try_apply(&p, vec![key(ParamValue::Bool(false))]).expect_err("a keyed enabled");
+    assert_eq!(e.code, "PARAM_NOT_ANIMATABLE", "{e:?}");
 }
 
 /// The client refusals of a pack effect say why: there is no spec yet (`reason: notYet`), which
@@ -415,4 +421,17 @@ fn pack_effect_refusals_are_not_yet() {
         ("PARAM_UNKNOWN", &json!("notYet")),
         "{e:?}"
     );
+}
+
+/// A reserved `enabled` among an added effect's params is refused for itself in every mode,
+/// before a client's `notYet` for the pack kind: no update makes it a param (#607).
+#[test]
+fn an_added_enabled_is_refused_before_not_yet() {
+    let op = add_with(vec![("enabled".into(), ParamValue::Bool(false))]);
+    for mode in [ApplyMode::Client, ApplyMode::Internal, ApplyMode::Replay] {
+        let e = run(&with_clips(&[4]), vec![op.clone()], mode).expect_err("a reserved enabled");
+        assert_eq!(e.code, "PARAM_UNKNOWN", "{mode:?}: {e:?}");
+        assert_eq!(e.details["alternatives"], json!([]), "{mode:?}: {e:?}");
+        assert!(e.details.get("reason").is_none(), "{mode:?}: {e:?}");
+    }
 }

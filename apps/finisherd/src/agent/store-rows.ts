@@ -274,7 +274,7 @@ export function toApproval(r: ApprovalRow): Approval {
     kind: r.kind as Approval["kind"],
     status: r.status as Approval["status"],
     // Filled in where a stored card has none (`remember-scopes.ts`, review O3).
-    subject: withScopes(r.kind, JSON.parse(r.subject)),
+    subject: withScopes(r.kind, JSON.parse(r.subject), r.sessionId),
     argsHash: r.argsHash,
     requestedAt: r.requestedAt,
     expiresAt: r.expiresAt,

@@ -11,8 +11,8 @@ use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::features::{host_features, legacy_features};
 use fin_plugin_api::protocol::{
     CallLimits, CommandOut, CommandOutcome, CommandRun, HandleInfo, HookEvent, HookOnTimeout,
-    HostMethod, JobRights, PluginCommandRunResult, PluginContext, PluginError, PluginRefFull,
-    PluginScope, Reach, calls,
+    HostMethod, JobRights, PluginCommandRunRequest, PluginCommandRunResult, PluginContext,
+    PluginError, PluginRefFull, PluginScope, Reach, SeenGeneration, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
@@ -135,6 +135,29 @@ fn command_run_result_conflict_carries_details() {
         "agent:b"
     );
     refuses_extra::<PluginCommandRunResult>(v);
+}
+
+#[test]
+fn command_run_request_carries_the_seen_generation() {
+    // #690: the generation a person's `seenRev` was read at, as `tx.commit`'s `seenGeneration`.
+    let v = json!({
+        "projectId": "p", "name": "plugin:@a/b/c", "args": {}, "seenRev": 3,
+        "seenGeneration": { "incarnation": "i", "n": 2 }
+    });
+    let r: PluginCommandRunRequest = round(v.clone());
+    let g = SeenGeneration {
+        incarnation: "i".into(),
+        n: 2,
+    };
+    assert_eq!(r.seen_generation, Some(g));
+    refuses_extra::<PluginCommandRunRequest>(v.clone());
+    // Optional: an older client's run has none.
+    let mut older = v;
+    older.as_object_mut().unwrap().remove("seenGeneration");
+    assert_eq!(
+        round::<PluginCommandRunRequest>(older).seen_generation,
+        None
+    );
 }
 
 #[test]

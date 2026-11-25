@@ -3,10 +3,17 @@ import type { EngineMediaJobs } from "./media-jobs.js";
 
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
- * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
- * delete.
+ * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write,
+ * snapshot write (phase 1 and the seed supersede) or delete.
  */
-export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
+export type TickPoint =
+  | "import"
+  | "export"
+  | "compactList"
+  | "compactRead"
+  | "compactWrite"
+  | "compactSnapshotWrite"
+  | "compactDelete";
 
 /** The JSON `Engine.patchesPageAt` resolves to. */
 export interface PatchesPage {
@@ -239,6 +246,8 @@ export declare class Engine {
   autoBackupRunningForTest(): boolean;
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch: string, fromRev: number): void;
+  /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */
+  recordRewindForTest(branch: string, fromRev: number): number;
   /** @internal Test builds only: whether the maintenance thread runs. */
   maintenanceRunningForTest(): boolean;
   /**

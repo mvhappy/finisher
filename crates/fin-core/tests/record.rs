@@ -1,4 +1,10 @@
 //! Commit records: byte-stable encoding, placeholder resolution, upcasting.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -588,6 +594,7 @@ fn link_fields_must_match_kind() {
 /// A `drop` record (plan 5E Decisions 1 and 4): its fields after `recovers` in the order
 /// `…, recovers, drops, undrops`, each list sorted and deduplicated by the constructor, no ops,
 /// written at record format 3 with min reader 3.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn drop_record_golden() {
     let link = Link::new_drop(
@@ -645,6 +652,7 @@ fn drop_record_golden() {
 /// Every other kind encodes exactly as 4B wrote it: the checked-in lines were captured from
 /// the 4B build before `drop` existed. Only the op schema version differs (model v3, the
 /// stable-keyframe-ids bump), so the lines are compared at the current one.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn other_kinds_byte_identical() {
     // Schema 9 names the asset's file by location (arch D40): the lines' `asset.add` is
@@ -787,6 +795,7 @@ fn id_in_both_lists_invalid() {
 #[test]
 fn committed_tx_link_omitted_for_edits() {
     let mut c = CommittedTx {
+        min_schema_version: None,
         rev: 3,
         tx: sample().intent,
         diff: Diff::default(),

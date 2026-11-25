@@ -80,5 +80,6 @@ pub(super) enum Point {
     CompactList,
     CompactRead,
     CompactWrite,
+    CompactSnapshotWrite,
     CompactDelete,
 }

@@ -59,4 +59,7 @@ pub const CODES: &[Entry] = &[
     // own details, so Task 4 gives it one shared details type for every stream.
     Entry::open(F, "WATCH_LAGGING", Unavailable),
     Entry::open(F, "CLOCK_SUSPECT", Unavailable),
+    // A client and server whose protocol versions do not meet (the handshake, the console).
+    // Raised before the catalogue knew it; admitted untyped (#323).
+    Entry::open(F, "PROTOCOL_MISMATCH", Internal),
 ];

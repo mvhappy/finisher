@@ -257,6 +257,32 @@ pub(crate) fn record(
     Ok(generation)
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+impl crate::Store {
+    /// Test hook: records a rewind of the branch id `branch` from `from_rev`, as an import of an
+    /// applied line records one (the generation moves on; no record is taken out and no event
+    /// is sent). Answers the new generation's `n`.
+    #[doc(hidden)]
+    pub fn record_rewind_for_test(&self, branch: &str, from_rev: u64) -> Result<u64, StoreError> {
+        let info = RewindInfo {
+            generation: 0,
+            from_rev,
+            kind: "appliedLine".into(),
+            count: 0,
+            own: 0,
+            writers: vec![],
+            epochs: vec![],
+            winner_epoch: 0,
+            segments: 1,
+            span_ms: 0,
+            at: 0,
+            acknowledged: true,
+            retired: false,
+        };
+        record(&self.conn, branch, info)
+    }
+}
+
 /// The first rev rewound since generation `expected` (the least `from_rev` of the rewinds after
 /// it), or `None` when `expected` is the current generation. For a generation [`check`] passed:
 /// every rev below it still holds what it held when `expected` was read (#634: what caps a

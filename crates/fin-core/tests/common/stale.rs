@@ -13,6 +13,7 @@ pub fn committed(p: &Project, ops: Vec<Op>, tx_id: &str) -> (Project, CommittedT
     let t = fin_core::canonicalize(p, &t).unwrap();
     let a = fin_core::apply_tx(p, &t, &mut MemIds::after(p)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,

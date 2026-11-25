@@ -282,6 +282,106 @@ fn fin_runs_plugin_command() {
     assert_ne!(nowhere.code, 0, "{}", nowhere.stdout);
 }
 
+/// A person's run carries the `seenRev` of their last read (arch D41, #303 Task 8): another
+/// author's change since then refuses the run's commit, naming that author, until they read.
+#[test]
+fn person_plugin_run_sends_seen_rev() {
+    let Some(rig) = Rig::start("person_plugin_run_sends_seen_rev") else {
+        return;
+    };
+    let me = [("FIN_AUTHOR", "person")];
+    // The person's own write moves their cursor past it (`seenThrough`).
+    let added = ok(rig.fin_env(&["marker", "add", "--at", "2s", "--label", "a"], &me));
+    let marker = added["bindings"]["$marker"].as_str().unwrap().to_string();
+    // Another author recolours the marker after that, from another machine: its own write
+    // would move this machine's cursor (`fin-config.json` is per server data, not per author).
+    let config = rig.server.sd.join("fin-config.json");
+    let mine = std::fs::read(&config).unwrap();
+    let theirs = ok(rig.fin_env(
+        &["marker", "set", &marker, "color", "#ff0000"],
+        &[("FIN_AUTHOR", "other")],
+    ));
+    std::fs::write(&config, mine).unwrap();
+    // The person's run relabels it, from the head: without their read it is refused.
+    let relabel = json!({ "kind": "tx", "ops": [
+        { "op": "marker.set", "marker": marker, "path": "label", "value": "b" }
+    ] })
+    .to_string();
+    let run = [ID, "edit", "--op", "command", "--out", relabel.as_str()];
+    let refused = rig.fin_env(&run, &me);
+    assert_eq!(
+        (refused.code, error_code(&refused)),
+        (4, "CONFLICT"),
+        "{}",
+        refused.stdout
+    );
+    let e = &refused.json["error"];
+    let conflict = &e["details"]["conflicts"][0];
+    assert_eq!(conflict["reason"], "CHANGED_SINCE_SEEN", "{e}");
+    assert_eq!(conflict["details"]["since"]["author"], "other", "{e}");
+    assert_eq!(conflict["details"]["since"]["rev"], theirs["rev"], "{e}");
+    let fix = e["fix"].as_str().unwrap_or_default();
+    assert!(
+        fix.starts_with("other changed it") && fix.contains("run the command again"),
+        "{fix}"
+    );
+    // After a read the same run commits.
+    ok(rig.fin_env(&["view"], &me));
+    let done = ok(rig.fin_env(&run, &me));
+    assert_eq!(done["outcome"], "accepted", "{done}");
+}
+
+/// A person's cursor of another history goes with its own generation (`seenGeneration`, #690):
+/// the server refuses it `HISTORY_REWOUND {seenRev}` instead of running blind from the head.
+#[test]
+fn person_plugin_run_with_a_stale_cursor_is_history_rewound() {
+    let Some(rig) = Rig::start("person_plugin_run_with_a_stale_cursor_is_history_rewound") else {
+        return;
+    };
+    let me = [("FIN_AUTHOR", "person")];
+    let added = ok(rig.fin_env(&["marker", "add", "--at", "2s", "--label", "a"], &me));
+    let marker = added["bindings"]["$marker"].as_str().unwrap().to_string();
+    // The cursor as a database rebuilt since would leave it: another incarnation.
+    let config = rig.server.sd.join("fin-config.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    let cursor = doc["seen"]
+        .as_object_mut()
+        .and_then(|p| p.values_mut().next())
+        .and_then(|b| b.as_object_mut())
+        .and_then(|b| b.values_mut().next())
+        .expect("the write seeded a cursor");
+    cursor["generation"]["incarnation"] = json!("rebuilt-since");
+    let seen = cursor["rev"].clone();
+    std::fs::write(&config, doc.to_string()).unwrap();
+    let out = json!({ "kind": "tx", "ops": [
+        { "op": "marker.set", "marker": marker, "path": "label", "value": "b" }
+    ] })
+    .to_string();
+    let refused = rig.fin_env(&[ID, "edit", "--op", "command", "--out", out.as_str()], &me);
+    assert_eq!(
+        error_code(&refused),
+        "HISTORY_REWOUND",
+        "{}",
+        refused.stdout
+    );
+    assert_eq!(refused.json["error"]["details"]["seenRev"], seen);
+    // The fix names the reads that move the cursor, then the run (as a CONFLICT's does).
+    let fix = refused.json["error"]["fix"].as_str().unwrap_or_default();
+    assert_eq!(
+        fix,
+        format!(
+            "your last read of the branch (rev {seen}) was before it was rebuilt or rewound: run \
+             fin view or fin status, then run the command again"
+        ),
+        "{}",
+        refused.stdout
+    );
+    // After a read the run commits.
+    ok(rig.fin_env(&["view"], &me));
+    let done = ok(rig.fin_env(&[ID, "edit", "--op", "command", "--out", out.as_str()], &me));
+    assert_eq!(done["outcome"], "accepted", "{done}");
+}
+
 #[test]
 fn help_lists_commands_from_cache() {
     let Some(mut rig) = Rig::start("help_lists_commands_from_cache") else {

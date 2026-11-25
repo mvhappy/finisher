@@ -294,6 +294,7 @@ fn patch_record_json() {
         ],
     );
     let mut c = CommittedTx {
+        min_schema_version: None,
         rev: 7,
         tx: tx(vec![]),
         diff: a.diff.clone(),

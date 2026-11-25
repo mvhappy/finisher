@@ -7,7 +7,7 @@
 // unit cases inject the process table, the re-check and the kill; the last ones run real processes.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { processEnvironment } from "@finisher/fin-node";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { describe, expect, onTestFinished, test } from "vitest";
 import { assertSessionEnv } from "../src/agent/sandbox-env.ts";
 import { type Marked, procIsOurs, SCAN_SHARE, SCOPE_ENV, type Scan, scanMarked, selfAndAncestors, startOf, sweepMarked } from "../src/sandbox/marked-sweep.ts";
 import { processStart } from "../src/sandbox/process-start.ts";
+import { symlinkOrSkip } from "./support/link-or-skip.ts";
 
 const LINUX = process.platform === "linux";
 // A host whose /proc passes the guard (review r4 O3: an older kernel or an inherited /proc skips, correctly).
@@ -185,7 +186,7 @@ describe("the marked sweep", () => {
     const root = mkdtempSync(join(tmpdir(), "marked-proc-"));
     onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     // Its `self` names another pid than finisherd's.
-    symlinkSync(String(process.pid + 1), join(root, "self"));
+    symlinkOrSkip(String(process.pid + 1), join(root, "self"), false);
     mkdirSync(join(root, String(process.pid)));
     expect(procIsOurs(root)).toBe(false);
     // Unreadable: not ours either.
@@ -204,8 +205,8 @@ describe("the marked sweep", () => {
       onTestFinished(() => rmSync(root, { recursive: true, force: true }));
       const own = join(root, String(process.pid));
       mkdirSync(join(own, "ns"), { recursive: true });
-      symlinkSync(String(process.pid), join(root, "self"));
-      symlinkSync("pid:[4026531836]", join(own, "ns", "pid"));
+      symlinkOrSkip(String(process.pid), join(root, "self"), false);
+      symlinkOrSkip("pid:[4026531836]", join(own, "ns", "pid"), false);
       writeFileSync(join(own, "status"), `Name:\tnode\nTgid:\t${process.pid}\n${nstgid}`);
       return root;
     };

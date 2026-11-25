@@ -29,6 +29,7 @@ import { AgentServer } from "./support/agent-server.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { commit, generationOf, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 
 const u32 = (n: number) => {
   const b = Buffer.alloc(4);
@@ -169,8 +170,8 @@ describe("placing a workspace file", () => {
     const outside = mkdtempSync(join(work, "outside-"));
     writeFileSync(join(outside, "secret.png"), png(4, 4));
     // The file a link, and a folder on its path a link.
-    symlinkSync(join(outside, "secret.png"), ws("s1", "x.png"));
-    symlinkSync(outside, ws("s1", "d"));
+    symlinkOrSkip(join(outside, "secret.png"), ws("s1", "x.png"), false);
+    symlinkSync(outside, ws("s1", "d"), DIR_LINK);
     for (const p of [ws("s1", "x.png"), ws("s1", "d", "secret.png")]) {
       const e = await fail(p);
       expect([e.code, (e.details as { reason?: string }).reason], p).toEqual(["PATH_NOT_ALLOWED", "symlink"]);
@@ -451,7 +452,7 @@ describe("the commit handler", () => {
   test("a placement probed through an alias of the project folder is marked", async () => {
     // Arch D40: the location names the copy below the project folder, however the probe spelled it.
     const alias = join(tmp, "alias");
-    symlinkSync(dir, alias);
+    symlinkSync(dir, alias, DIR_LINK);
     writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
     const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(alias, "workspace", "s1", "logo.png"), place: true }));
     const at = probed.placed!.path;

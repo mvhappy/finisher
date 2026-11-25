@@ -1,6 +1,7 @@
 // Where a look's frames and an export's file may go (6A plan Task 12 review M1; 6E plan
 // Decisions 16 and 17). One set of rules for both, moved here from `jobs/kinds/media.look.ts`:
-// nothing is written inside the project's `.finisher/` or `assets/`, or the server's data,
+// nothing is written inside the project's `.finisher/` or `assets/` (or at a state file's name,
+// `project-state.ts`), or the server's data,
 // however the destination is spelled (names compared case-folded, and every ancestor of the
 // resolved destination compared by `(dev, ino)` against the protected folders).
 //
@@ -24,6 +25,7 @@ import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/co
 import { testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
+import { PROJECT_STATE } from "../project-state.ts";
 
 /** Where a look's frames go when the request names no directory (6A Decision 7). */
 export const LOOK_DIR = ["workspace", "shared", "look"] as const;
@@ -32,8 +34,12 @@ export const EXPORT_DIR = ["workspace", "shared", "exports"] as const;
 /** Where a QA render goes when the request names no file (6E Decision 1). */
 export const QA_DIR = ["workspace", "shared", "qa"] as const;
 
-/** Directories of a project folder that no look or export may write into (spec §17). */
-const PROTECTED_DIRS = [".finisher", "assets"] as const;
+/**
+ * What of a project folder no look or export may write into or at (spec §17): its state
+ * (`project-state.ts`), the folders and the state files alike (#678 review: no folder is made at a
+ * state file's name, which would stand where the server reads it).
+ */
+const PROTECTED_DIRS = PROJECT_STATE;
 
 /**
  * Whether names are compared case-folded (macOS, Windows). Protection errs towards refusing; it

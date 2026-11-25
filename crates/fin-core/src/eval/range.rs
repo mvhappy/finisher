@@ -70,7 +70,8 @@ pub struct RangeRefs {
     pub items: Vec<RangeItem>,
     /// The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
     /// 8H) whose window meets the range on a drawn or a sounding track, through nested
-    /// timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.
+    /// timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a
+    /// range without one keeps its bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<RangeTransition>,
 }

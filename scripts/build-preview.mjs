@@ -4,7 +4,7 @@
 // (dist/wasm/); Task 20 adds the harness page (index.html, harness.js, smoke/) at the root of dist/, which
 // `finisherd --preview-harness` serves at /harness/; Tasks 17 and 21 add the vendored dotlottie-web.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -58,7 +58,9 @@ export function buildHarness({ root, pkg, dist }) {
   cpSync(join(pkg, "harness/smoke"), join(dist, "smoke"), { recursive: true });
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node runs the main module by its real path, so a script reached through a link (macOS `/tmp`,
+// `/var` → `/private/…`) compares its real path, or it would exit 0 having done nothing.
+if (process.argv[1] !== undefined && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     console.log(`build-preview: ${buildPreview()}`);
   } catch (e) {

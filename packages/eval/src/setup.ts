@@ -17,9 +17,14 @@
 // - **`replays.json`** (Decision 16; the `matchesReplay` predicate) is `{without: {<label>:
 //   snapshot}}`: per label a `matchesReplay` check names, the setup lines replayed without the
 //   line that carried it, on a scratch project of the same name beside the key's (a fresh
-//   `<project>-replay-XXXXXX` folder this call makes, so its removal deletes nothing else), then closed. The lines run with the key's project as their working
-//   directory, so `asset add media/x.mp4` imports the very file (same absolute path, same
-//   fingerprint) and fixtures and generated media are not made twice. Ids are allocated from
+//   `<project>-replay-XXXXXX` folder this call makes, so its removal deletes nothing else), then closed. The key's
+//   fixtures and generated media are copied into it first (a clone where the file system has
+//   them: same bytes, same fingerprint, nothing made twice) and the lines run there, so
+//   `asset add media/x.mp4` records the same `{root: project, path}` location as in the key's
+//   project (run from the key's folder, the file lies outside the replay's project and is
+//   recorded under a linked folder: #715). Only those files are copied: a setup line that
+//   reads a file an earlier `fin` line wrote into the folder fails in the replay, and a fixture
+//   or generated path must not carry `<tag>` (the replay's tag differs). Ids are allocated from
 //   per-project counters, so the replay's agree with the key's project up to the left-out
 //   line, and after it too when that line allocates none (a delete, a trim, a parameter): the
 //   task's to keep so. The runner checks what it can: every id of the key's project after setup
@@ -45,7 +50,7 @@
 //   left-out one, having passed in the full setup) is a `ReplayTaskError`, a task error
 //   that stops the run: a retry would fail the same way.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { constants, copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { type ResolvedFixture, FixtureError, cacheDirFrom, resolveFixtures } from "./fixtures.ts";
@@ -111,11 +116,11 @@ const EXIT_INTERNAL = 6;
 /** The variables a `fin` the runner runs must not inherit: it is the `local` principal of the eval server, nobody else. */
 const NOT_INHERITED = ["FIN_SERVER", "FIN_CREDENTIAL", "FIN_PROJECT_DIR", "FIN_CALL", "FIN_AUTHOR"];
 
-/** Runs `fin <argv> --project <dir>` (in `cwd`, default the project) against the eval server (its `finisherd.json`), whatever the exit code. */
-export function runFin(fin: string, server: ServerRef, projectDir: string, argv: readonly string[], cwd: string = projectDir): FinResult {
+/** Runs `fin <argv> --project <dir>` (in the project folder) against the eval server (its `finisherd.json`), whatever the exit code. */
+export function runFin(fin: string, server: ServerRef, projectDir: string, argv: readonly string[]): FinResult {
   const env: Record<string, string | undefined> = { ...process.env, FIN_SERVER_DATA: server.serverData, FIN_TRAINING: "off" };
   for (const k of NOT_INHERITED) delete env[k];
-  const r = spawnSync(fin, [...argv, "--project", projectDir], { cwd, encoding: "utf8", env, timeout: 120_000 });
+  const r = spawnSync(fin, [...argv, "--project", projectDir], { cwd: projectDir, encoding: "utf8", env, timeout: 120_000 });
   if (r.error) return { status: null, json: undefined, stderr: r.error.message };
   let json: unknown;
   try {
@@ -265,6 +270,20 @@ export function replayIdProblem(label: string, key: unknown, replay: unknown): s
   return `replay without ${label}: the key's project holds ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? ", …" : ""}, which the replay lacks: the left-out line must allocate no ids (a later line's ids would shift)`;
 }
 
+/** Copies the key's fixtures and generated media (`from`, the key's project folder) to the same relative paths in the replay's `to`. */
+function copyProjectMedia(task: EvalTask, from: string, to: string): void {
+  const rels = [...task.fixtures.map((f) => f.as), ...task.setup.filter((line) => line[0] === GENERATE).map((line) => line[2] ?? "")];
+  for (const rel of new Set(rels)) {
+    checkAs(rel);
+    mkdirSync(dirname(join(to, rel)), { recursive: true });
+    try {
+      copyFileSync(join(from, rel), join(to, rel), constants.COPYFILE_FICLONE);
+    } catch (e) {
+      throw new SetupError(`replay: copying ${rel} from the key's project: ${(e as Error).message}`);
+    }
+  }
+}
+
 /**
  * `replays.json`'s content for the key whose setup ran in `projectDir`, or `undefined` when no
  * check needs one: per label, the setup lines without that line on a scratch project, its main
@@ -286,11 +305,12 @@ export async function buildReplays(o: { fin: string; server: ServerRef; task: Ev
       const made = await makeProject(o.server, dir, projectName(o.task), [], o.tag !== undefined);
       projectId = made.projectId;
       const replayTag = made.tag;
+      copyProjectMedia(o.task, o.projectDir, dir);
       for (const [i, line] of o.task.setup.entries()) {
         if (line[0] === GENERATE) continue;
         const parsed = parseSetupLine(line);
         if (parsed.label === label) continue;
-        const r = runFin(o.fin, o.server, dir, replayTag === undefined ? parsed.argv : withTag(parsed.argv, replayTag), o.projectDir);
+        const r = runFin(o.fin, o.server, dir, replayTag === undefined ? parsed.argv : withTag(parsed.argv, replayTag));
         // No answer, a timeout, the server unavailable or an internal error: infra, retried.
         if (r.status === null || r.json === undefined || r.status === EXIT_UNAVAILABLE || r.status === EXIT_INTERNAL) {
           throw new SetupError(`replay without ${label}: setup line ${i + 1} (${parsed.argv.slice(0, 2).join(" ")}) exited ${r.status}: ${r.stderr.split("\n")[0] ?? ""}`);

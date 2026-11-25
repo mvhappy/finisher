@@ -236,6 +236,14 @@ export class BranchReach {
     return Effect.flatMap(this.#projects.resolveBranch(session.projectId, branch), (id) => (id === session.base.branch ? Effect.succeed(id) : Effect.fail(branchNotAllowed(tag, id))));
   }
 
+  /**
+   * Whether `session` may read `branchId` (an id): a branch of its project. Reads are not limited
+   * by branch (above); a `ClientContext`'s head is read only inside this (`read-at.ts`, #319).
+   */
+  reads(session: Session, branchId: string): Effect.Effect<boolean, FinError> {
+    return Effect.map(this.#projects.branches(session.projectId), (bs) => bs.some((b) => b.id === branchId));
+  }
+
   /** The policy rule (stage 5): sessions' writes stay in their subtree, in the guard too. */
   readonly policy: PolicyRule = ({ tag, principal, payload }) =>
     Effect.map(this.allowed(principal, projectOf(payload), tag, payload), (allow): Outcome | undefined =>

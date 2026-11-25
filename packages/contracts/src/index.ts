@@ -1,5 +1,6 @@
 export const PROTOCOL_VERSION = 2 as const;
 export { FinError } from "./errors.ts";
+export { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails } from "./error-catalogue.ts";
 export * from "./rpc.ts";
 export * from "./tx-commit.ts";
 export * from "./project-rpcs.ts";

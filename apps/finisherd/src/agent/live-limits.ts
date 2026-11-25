@@ -44,8 +44,8 @@ export interface QueuedRun {
   readonly harness: string;
   /** The first turn's text. */
   readonly text: string;
-  /** The steers held for it (typed text and context), with their `userMessage` nodes. */
-  readonly steers: Array<UserInput & { readonly context?: ClientContext }>;
+  /** The steers held for it (typed text, context and the head read when each was taken), with their `userMessage` nodes. */
+  readonly steers: Array<UserInput & { readonly context?: ClientContext; readonly head?: number }>;
 }
 
 export interface LiveLimitDeps {
@@ -139,8 +139,8 @@ export class LiveLimits {
       await this.#fail(sessionId, runId, err);
       throw err;
     }
-    for (const { context, ...t } of q.steers) {
-      const said: Said = context === undefined ? { text: t.text } : { text: t.text, context };
+    for (const { context, head, ...t } of q.steers) {
+      const said: Said = context === undefined ? { text: t.text } : { text: t.text, context, ...(head === undefined ? {} : { head }) };
       if (!live.caps.steer) live.held.push(said);
       else if (await call(live.provider.steer({ ...t, text: providerText(said) }))) live.held.push(said);
     }
@@ -172,8 +172,8 @@ export class LiveLimits {
     const q = this.#queue.find((x) => x.sessionId === sessionId);
     if (q === undefined || !this.#d.current(sessionId, q.runId)) return undefined;
     const node = await this.#d.turns.append({ sessionId, runId: q.runId, kind: "userMessage", payload });
-    const { clientContext } = saidPayload(said);
-    q.steers.push({ text: said.text, ...(clientContext === undefined ? {} : { context: clientContext }), ...(node === undefined ? {} : { nodeId: node.id, at: node.createdAt }) });
+    const { clientContext, clientContextHead: head } = saidPayload(said);
+    q.steers.push({ text: said.text, ...(clientContext === undefined ? {} : { context: clientContext }), ...(head === undefined ? {} : { head }), ...(node === undefined ? {} : { nodeId: node.id, at: node.createdAt }) });
     return { runId: q.runId, ...(node === undefined ? {} : { nodeId: node.id }) };
   }
 

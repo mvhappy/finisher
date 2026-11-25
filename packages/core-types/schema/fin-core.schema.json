@@ -4039,6 +4039,12 @@
           ],
           "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
         },
+        "minSchemaVersion": {
+          "description": "The oldest model schema that reads this value (arch D39, #637), as storage writes it:\nabsent when it equals `tx.schemaVersion`. A newer record is served as stored, with its\nstored floor; any other is served at this version, with this version's floor. So a\nclient tells an additive step from a breaking one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "rev": {
           "format": "uint64",
           "minimum": 0,
@@ -4109,6 +4115,12 @@
             }
           ],
           "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
+        },
+        "minSchemaVersion": {
+          "description": "The oldest model schema that reads this value (arch D39, #637), as storage writes it:\nabsent when it equals `tx.schemaVersion`. A newer record is served as stored, with its\nstored floor; any other is served at this version, with this version's floor. So a\nclient tells an additive step from a breaking one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "rev": {
           "format": "uint64",
@@ -6135,7 +6147,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 2,
+              "const": 3,
               "type": "integer"
             },
             "payload": {
@@ -10324,6 +10336,20 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Hashed"
+            }
+          ],
+          "description": "The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author\nis. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes\nas that author does; the owner's stack hashes as its name, `owner`."
         },
         "txId": {
           "$ref": "#/$defs/IdRef"
@@ -18880,6 +18906,14 @@
         "projectId": {
           "type": "string"
         },
+        "seenGeneration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeenGeneration"
+            }
+          ],
+          "description": "The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`\nsends its file cursor's own; without one the server takes the pinned snapshot's. Ignored\nwith an `agent` or `mcp` invoker's `seenRev`."
+        },
         "seenRev": {
           "description": "The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;\nfor an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.",
           "format": "uint64",
@@ -21676,7 +21710,7 @@
           "type": "array"
         },
         "transitions": {
-          "description": "The transitions of a kind this build does not draw or mix (a pack's, arch D47, until\n8H) whose window meets the range on a drawn or a sounding track, through nested\ntimelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.",
+          "description": "The transitions of a kind this build does not draw or mix (a pack's, arch D47, until\n8H) whose window meets the range on a drawn or a sounding track, through nested\ntimelines, once each, in the order met; built-ins are left out. Omitted when empty, so a\nrange without one keeps its bytes.",
           "items": {
             "$ref": "#/$defs/RangeTransition"
           },
@@ -24157,6 +24191,24 @@
           "type": "string"
         }
       ]
+    },
+    "SeenGeneration": {
+      "description": "A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's\nincarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a\nkey it does not know is left out).",
+      "properties": {
+        "incarnation": {
+          "type": "string"
+        },
+        "n": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "incarnation",
+        "n"
+      ],
+      "type": "object"
     },
     "SelfSandbox": {
       "description": "A requested self-sandbox: a profile name and its arguments.",

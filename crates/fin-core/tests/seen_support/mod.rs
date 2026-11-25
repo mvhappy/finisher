@@ -52,6 +52,7 @@ impl Log {
         let a = apply_tx_mode(p, &t, &mut self.ids, mode_of(&t))
             .unwrap_or_else(|e| panic!("{tx_id}: {e}"));
         self.records.push(CommittedTx {
+            min_schema_version: None,
             rev,
             tx: t,
             diff: a.diff,

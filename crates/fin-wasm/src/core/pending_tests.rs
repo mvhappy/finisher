@@ -187,7 +187,7 @@ impl Server {
         let a = fin_core::apply_committed(&self.p, &c.tx, &c.bindings).unwrap();
         let before = std::mem::replace(&mut self.p, a.project);
         self.rev = c.rev;
-        q.committed(c, &before, &self.p, self.rev, None);
+        q.committed(c, &a.inverse, &before, &self.p, self.rev, None);
         before
     }
 }

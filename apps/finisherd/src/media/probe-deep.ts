@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { ProbeDeepParams } from "@finisher/core-types";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_PROBE_DEEP } from "../jobs/kinds/media.probeDeep.ts";
 import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import type { MediaRpcDeps } from "./look.ts";
@@ -59,7 +59,7 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
   const e = job.error;
   return Effect.fail(
-    e === undefined ? finError("JOB_FAILED", `the probe ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix),
+    e === undefined ? finError("JOB_FAILED", `the probe ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix),
   );
 }
 

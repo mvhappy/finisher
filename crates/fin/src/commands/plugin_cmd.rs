@@ -36,8 +36,8 @@ pub const CACHE_ENV: &str = "FIN_CACHE_DIR";
 /// fin's global flags `--project`, `--branch` and `--dry-run` are fin's wherever they stand, as
 /// for every fin command (clap's `global` flags); a plugin property spelled like one of them
 /// (or `--help`) is passed in `--args-json` (`plugin_args::RESERVED`, shown so by its usage
-/// line). `--idem-key` and `--timeline` are refused: a run is never retried and acts on no
-/// timeline of fin's choosing. `--help`/`-h` after the id is `fin help @<id>`. Any other flag
+/// line). `--idem-key`, `--timeline` and `--seen-rev` are refused: a run is never retried, acts
+/// on no timeline of fin's choosing and is judged from the person's last read (arch D41). `--help`/`-h` after the id is `fin help @<id>`. Any other flag
 /// between the id and the command word is refused: a command's flags follow it.
 #[derive(Debug, PartialEq)]
 pub struct Invocation {
@@ -97,7 +97,7 @@ pub fn split(args: &[OsString]) -> Option<Result<Invocation, CoreError>> {
                 Some(v) => inv.branch = Some(v),
                 None => return seen_id.then(|| Err(needs(flag))),
             },
-            "--idem-key" | "--timeline" => {
+            "--idem-key" | "--timeline" | "--seen-rev" => {
                 value();
                 refused.get_or_insert_with(|| flag.to_string());
             }
@@ -126,7 +126,8 @@ pub fn split(args: &[OsString]) -> Option<Result<Invocation, CoreError>> {
         return Some(Err(usage(
             format!("plugin commands take no {flag}"),
             json!({ "flag": flag }),
-            "leave it out: a plugin command run is never retried and names no timeline",
+            "leave it out: a plugin command run is never retried, names no timeline and is judged \
+             from your last read (fin view)",
         )));
     }
     if let Some(flag) = misplaced.filter(|_| !inv.help) {
@@ -351,7 +352,7 @@ fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Va
 fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
     let RunFailure { error: mut e, sent } = failure;
     if !sent || !writes || dry_run || !crate::client::IN_FLIGHT_CODES.contains(&e.code.as_str()) {
-        return e;
+        return crate::seen::write::plugin_refused(e);
     }
     if let Some(map) = e.details.as_object_mut() {
         map.insert("name".into(), json!(name));
@@ -373,14 +374,21 @@ fn answer(v: Value, name: &str) -> Result<Value, CoreError> {
         return Ok(v);
     };
     if result.outcome == CommandOutcome::Conflict {
-        return Err(CoreError::new(
+        // The store's `CONFLICT` details (a refusal by `seenRev` names who changed what, D41).
+        let mut details = result
+            .details
+            .clone()
+            .filter(Value::is_object)
+            .unwrap_or(json!({}));
+        details["name"] = json!(name);
+        (details["rev"], details["ops"]) = (json!(result.rev), json!(result.ops));
+        let e = CoreError::new(
             "CONFLICT",
-            format!(
-                "{name}'s change conflicts with a commit made while it ran: nothing was committed"
-            ),
-        )
-        .with_details(json!({ "name": name, "rev": result.rev, "ops": result.ops }))
-        .with_fix("run the command again: it starts from the branch's head"));
+            format!("{name}'s change conflicts with a commit made since: nothing was committed"),
+        );
+        let e = e.with_details(details);
+        let fix = "run the command again: it starts from the branch's head";
+        return Err(crate::seen::write::plugin_refused(e.with_fix(fix)));
     }
     Ok(serde_json::to_value(result).unwrap_or(v))
 }
@@ -416,9 +424,15 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
         timeline: None,
     };
     let branch = target_branch(backend, &globals)?;
+    // A writing command's `seenRev` and generation, asked once (a read-only one commits none).
+    let mut seen = None;
     loop {
         let info = list.commands.iter().find(|c| c.name == name);
         let writes = info.is_none_or(|c| c.writes);
+        if writes && seen.is_none() {
+            seen = Some(crate::seen::write::for_plugin(backend, &branch)?);
+        }
+        let (seen_rev, seen_generation) = seen.clone().filter(|_| writes).unwrap_or_default();
         let timeout_s = info.map_or(60, |c| u64::from(c.timeout_s));
         let req = PluginCommandRunRequest {
             project_id: project_id.clone(),
@@ -426,7 +440,8 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
             name: name.clone(),
             args: args.clone(),
             dry_run: inv.dry_run.then_some(true),
-            seen_rev: None,
+            seen_rev,
+            seen_generation,
         };
         let payload = serde_json::to_value(&req)
             .map_err(|e| internal(format!("cannot encode the run: {e}"), json!({})))?;

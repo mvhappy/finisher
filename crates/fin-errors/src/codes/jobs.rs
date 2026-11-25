@@ -35,4 +35,7 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "WORKER_PROTOCOL_MISMATCH", Unavailable),
     Entry::open(F, "RESOURCE_STUCK", Unavailable),
     Entry::open(F, "WORKER_OOM", Unavailable),
+    // A job's staged input is missing, not a regular file, too large or badly named. Raised
+    // before the catalogue knew it; admitted untyped (#323).
+    Entry::open(F, "JOB_INPUT_INVALID", Internal),
 ];
