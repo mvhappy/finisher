@@ -115,7 +115,8 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 
 /// The share of a run's cases a count reaches, per mille, measured over seeds 1-200 of 4096
 /// cases ([`measure_shares`]; #721, re-measured with undos committed as internal applies,
-/// #729, and with a rippling write of ours checked exactly, #726): its mean and standard
+/// #729, with a rippling write of ours checked exactly, #726, and with an unjudged record of
+/// alice's above bob's compared, #746, at 4096 cases only): its mean and standard
 /// deviation. In the comments by each, the least of those runs
 /// (2.4-3.1 deviations below the mean), and the deviation measured over seeds 1-400 of 512
 /// cases, which the 4096 one predicts (times √8) within 10%, but for placements' checked
@@ -130,29 +131,30 @@ const fn share(mean: f64, sd: f64) -> Share {
     Share { mean, sd }
 }
 
-/// Mixed histories ([`run_mixed`]) reaching the check: least 250.7‰; 18.6‰ at 512.
-const MIXED_CHECKED: Share = share(270.4, 6.6);
-/// Mixed histories hoisting alice's records: least 48.6‰; 9.9‰ at 512.
-const MIXED_HOISTED: Share = share(59.0, 3.7);
-/// Placements ([`run_places`]) reaching the check: least 182.9‰; 18.8‰ at 512, kept (√8 x
-/// 6.6), not the 5.7‰ measured at 4096.
-const PLACED_CHECKED: Share = share(199.3, 6.6);
-/// Placements hoisting alice's records: least 30.0‰; 8.4‰ at 512.
-const PLACED_HOISTED: Share = share(37.7, 2.9);
+/// Mixed histories ([`run_mixed`]) reaching the check: least 247.8‰; 18.6‰ at 512.
+const MIXED_CHECKED: Share = share(268.4, 6.5);
+/// Mixed histories hoisting alice's records: least 47.6‰; 9.9‰ at 512.
+const MIXED_HOISTED: Share = share(57.5, 3.6);
+/// Placements ([`run_places`]) reaching the check: least 186.5‰; 18.8‰ at 512, kept (√8 x
+/// 6.6), not the 5.8‰ measured at 4096.
+const PLACED_CHECKED: Share = share(202.6, 6.6);
+/// Placements hoisting alice's records: least 28.3‰; 8.4‰ at 512.
+const PLACED_HOISTED: Share = share(36.2, 2.8);
 /// Placements checking a write of ours that ripples against a record of bob's its ripples
 /// moved (`seen_oracle::take_carried`, #726): least 3.2‰. Its floor is 0 at 512 cases; it
 /// binds at 4096 ([`measure_shares`]).
-const PLACED_CARRIED: Share = share(7.0, 1.3);
-/// Linked moves ([`run_linked`]) reaching the check: least 72.8‰; 13.1‰ at 512.
-const LINKED_CHECKED: Share = share(86.6, 4.4);
+const PLACED_CARRIED: Share = share(6.9, 1.3);
+/// Linked moves ([`run_linked`]) reaching the check: least 72.3‰; 13.1‰ at 512.
+const LINKED_CHECKED: Share = share(86.3, 4.4);
 /// Linked-move histories hoisting alice's records: least 6.1‰; 4.6‰ at 512.
-const LINKED_HOISTED: Share = share(11.0, 1.6);
+const LINKED_HOISTED: Share = share(10.8, 1.6);
 /// Linked moves the judge passes, compared with a record of bob's: least 7.3‰; 4.9‰ at 512.
-const LINKED_PASSED: Share = share(11.2, 1.6);
-/// Put-backs ([`run_put_back`]) reaching the check: least 214.1‰; 16.5‰ at 512. The
-/// deviation is the binomial one (6.56‰ at 228.4‰), not the 5.6‰ these 200 runs gave: #729
-/// does not change this runner, and #721 measured 7.1‰.
-const PUT_BACK_CHECKED: Share = share(228.4, 6.6);
+const LINKED_PASSED: Share = share(11.1, 1.6);
+/// Put-backs ([`run_put_back`]) reaching the check: least 135.0‰. The deviation is the
+/// binomial one (5.5‰ at 146.3‰), not the 5.1‰ these 200 runs gave. #746 moved it from
+/// 228.4‰: alice's undo there lies above bob's record, so it is compared as his, and ours
+/// meeting what it put back is refused (refused 192.7‰).
+const PUT_BACK_CHECKED: Share = share(146.3, 5.5);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met, rippled): more means the oracle checks less than it claims.
@@ -168,8 +170,8 @@ const RIPPLED_MAX: usize = 5;
 
 /// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
 /// the baseline (`seen_oracle::passes_at_seen`), give or take three cases: more means the gate,
-/// not the judge, decides the cases. Measured at most 23.2% over seeds 1-200 of 4096 cases
-/// (`run_linked`; placement 13.3%, mixed 8.4%; #729).
+/// not the judge, decides the cases. Measured at most 24.1% over seeds 1-200 of 4096 cases
+/// (`run_linked`; placement 13.7%, mixed 8.1%; #746).
 const GATED_SHARE_MAX: usize = 40;
 
 /// The most stale undos a run's histories drop, in percent of its cases (`seen_oracle::Undos`):
@@ -696,8 +698,9 @@ fn measure_shares() {
     let mut got = got.into_inner().unwrap();
     got.sort_by_key(|(i, seed, _)| (*i, *seed));
     type Count = fn(&Tally) -> usize;
-    let counts: [(&str, Count); 12] = [
+    let counts: [(&str, Count); 13] = [
         ("checked", |t| t.checked),
+        ("refused", |t| t.refused),
         ("rippled", |t| t.rippled),
         ("carried", |t| t.carried),
         ("hoisted", |t| t.hoisted),

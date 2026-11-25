@@ -1,7 +1,9 @@
 //! The seen-rev judgment (arch D41, #303; sub-project 4 §4.3). A write whose author last read
 //! the branch at `seenRev` is judged over the window `(w, head]`, `w = min(seenRev, baseRev)`,
 //! against the records of other authors there ([`super::Judge`], `seen_judge`). A record of
-//! the write's own author is never judged: it only moves the frame.
+//! the write's own author that was judged, or that has no record of another author below it
+//! in the window, only moves the frame; any other record of hers is compared as another
+//! author's ([`own_frames`], #746).
 //!
 //! The judgment compares states, not diffs: each op's reads (`seen_reads`: the entities it
 //! writes or uses, its positions and list slot) before and after each record
@@ -82,6 +84,25 @@ pub(super) struct Hit {
     pub rec: usize,
     pub changes: Vec<Change>,
     pub shifts: Vec<Shift>,
+}
+
+/// Per record of `records` (the window, in rev order), whether it only moves the frame of
+/// `author`, ours' author, and is never compared (#746): a record of hers that was judged (it
+/// carries `seenRev`: the store judges every write that does, and the history's records and
+/// copies carry none, `history::copied_intent`), or one with no record of another author below
+/// it in the window, which met nothing she had not seen. Any other record of hers (an undo,
+/// redo or copy above his record) may have carried his unseen change into what ours reads,
+/// so it is compared as his.
+pub(super) fn own_frames(author: &str, records: &[&CommittedTx]) -> Vec<bool> {
+    let mut theirs = false;
+    records
+        .iter()
+        .map(|c| {
+            let hers = c.tx.author == author;
+            theirs |= !hers;
+            hers && (c.tx.seen_rev.is_some() || !theirs)
+        })
+        .collect()
 }
 
 /// The mode a tx is replayed in when the caller names none: internal when an op is.
