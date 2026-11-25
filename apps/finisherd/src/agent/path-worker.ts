@@ -112,6 +112,8 @@ interface Asked {
   readonly asked: number;
   /** On `now`: past it the job is denied (queued: its queue bound, or the start bound while it waits for a load; sent: its run bound; module docs). */
   deadline: number;
+  /** Its run bound (ms): the worker's `deadlineMs`, or the caller's own (`run`). */
+  readonly runMs: number;
   /** Waiting for a thread to load. */
   loading: boolean;
   timer?: ReturnType<typeof setTimeout>;
@@ -211,14 +213,15 @@ export class PathWorker {
   /**
    * Answers `job`: in a thread, or in-process on a test's `PathEnv` (module docs). Never rejects.
    * Denied at once when the queue is full; a `signal` aborted while it waits takes it out (denied).
+   * `runMs` replaces the run bound for this job (a check that walks more than a decision's).
    */
-  run(job: PathJob, platform?: NodeJS.Platform | PathEnv, signal?: AbortSignal): Promise<PathAnswer> {
+  run(job: PathJob, platform?: NodeJS.Platform | PathEnv, signal?: AbortSignal, runMs?: number): Promise<PathAnswer> {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
     if (this.#closed || signal?.aborted === true) return Promise.resolve(DENIED);
     if (this.#queue.length >= this.#queueMax || this.#onStuck(job)) return Promise.resolve(LATE);
     return new Promise((resolve) => {
       const asked = this.#now();
-      const a: Asked = { job, resolve, asked, deadline: asked + this.#queueMs, loading: false, done: false };
+      const a: Asked = { job, resolve, asked, deadline: asked + this.#queueMs, runMs: runMs ?? this.#deadlineMs, loading: false, done: false };
       this.#arm(a);
       this.#queue.push(a);
       signal?.addEventListener("abort", () => this.#withdraw(a), { once: true });
@@ -431,7 +434,7 @@ export class PathWorker {
   #send(t: Thread, a: Asked, now: number): void {
     clearTimeout(t.idleTimer);
     // Sent: its run bound counts from now (module docs).
-    a.deadline = now + this.#deadlineMs;
+    a.deadline = now + a.runMs;
     this.#arm(a);
     a.id = this.#next++;
     const m: JobMessage = { id: a.id, job: a.job, avoid: this.places, trace: t.trace };

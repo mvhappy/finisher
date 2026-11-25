@@ -21,7 +21,7 @@
 import type { CliHomeRule } from "./cli-home-rule.ts";
 import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { inventory } from "./cli-inventory.ts";
-import { bothSpellings, overlapOf } from "./cli-overlap-core.ts";
+import { bothSpellings, listWorkspaceRoots, type Overlap, overlapOf, ruleOverlap, type Unlisted } from "./cli-overlap-core.ts";
 import { cliResolve, type CliHomeVerdict, cliHomeVerdict, guardFields, insideAsOpened, kernelPath } from "./cli-paths.ts";
 import { pathForPlatform } from "./platform-path.ts";
 import { field, patchInput, put, rawOf, type Resolved, resolveRequest, type SpellJob } from "./path-spell.ts";
@@ -52,6 +52,14 @@ export interface NamingJob {
 /** A naming's answer: `ok: false` when the workspace fails otherwise than gone; else the target's kernel path (null: it does not resolve) and the workspace's real path (absent: not asked, or gone). */
 export type Named = { readonly ok: false } | { readonly ok: true; readonly real: string | null; readonly workspace?: string };
 
+/** The overlap check at a session's start or on the providers line (`cli-overlap.ts` `overlapRefusal`): the rule, the writable roots as given, the projects whose session roots count. */
+export interface OverlapJob {
+  readonly rule: Omit<CliHomeRule, "writableNow">;
+  readonly given: readonly string[];
+  readonly projectDirs: readonly string[];
+  readonly sessionRoots?: readonly string[];
+}
+
 export interface PathJob {
   readonly workspace: WorkspaceOf;
   readonly platform: NodeJS.Platform;
@@ -61,6 +69,8 @@ export interface PathJob {
   readonly spell?: SpellJob;
   /** A card's target at answer time: with it, the job does nothing else. */
   readonly naming?: NamingJob;
+  /** The overlap check: with it, the job does nothing else. */
+  readonly overlap?: OverlapJob;
 }
 
 /** The guard's verdict (with `guard`), its folder (`inventoryWritable`), and whether every write is inside (with `write`, when the guard allowed); a spelling's or a naming's answer. */
@@ -70,6 +80,7 @@ export interface PathAnswer {
   readonly inside?: boolean;
   readonly resolved?: Resolved;
   readonly named?: Named;
+  readonly checked?: { readonly overlap?: Overlap; readonly unlisted?: Unlisted };
 }
 
 /** The answer when a job cannot be answered (a deadline, a dead worker, an error): the guard denies, the write is outside. */
@@ -112,6 +123,13 @@ export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = j
     const env = envOf(platform);
     if (job.spell !== undefined) return { resolved: resolveRequest(job.workspace, job.spell, env) };
     if (job.naming !== undefined) return { named: nameNow(job.naming, env) };
+    if (job.overlap !== undefined) {
+      const o = job.overlap;
+      const listed = listWorkspaceRoots(o.projectDirs, env, o.sessionRoots);
+      if ("unlisted" in listed) return { checked: { unlisted: listed.unlisted } };
+      const overlap = ruleOverlap(o.rule, [...o.given, ...listed.roots], env, true);
+      return { checked: overlap === undefined ? {} : { overlap } };
+    }
     let verdict: CliHomeVerdict | undefined;
     if (job.guard !== undefined) {
       const { writable, tool, input } = job.guard;
