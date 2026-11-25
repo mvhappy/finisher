@@ -82,11 +82,10 @@ describe("scopesOf", () => {
     for (const c of ["tool:Bash(ls)", "tool:Bash(cat /p/workspace/S1/a.txt)", "tool:shell(ls -la)"]) expect(offered(c), c).toEqual(LOCAL);
   });
   test("a relative, glob or fin-command card offers every scope; a workspace card session; remember: false none", () => {
-    for (const c of ["tool:Read(a.txt)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
-    // A slash anywhere in a tool's text may be a host path (#672 re-check B1): only narrows.
-    expect(offered("tool:Read(sub/*.md)")).toEqual(["session", "projectLocal"]);
-    // A host-absolute glob is a host path too (no such card is rememberable: it holds a `*`).
-    expect(offered("tool:Read(/data/*.md)")).toEqual(LOCAL);
+    for (const c of ["tool:Read(a.txt)", "checkpoint"]) expect(offered(c), c).toEqual(ALL);
+    // A command no rule can hold exactly offers nothing (#756: what a card offers, remember accepts):
+    // a bare tool name (every call of the tool), a glob, relative or host-absolute.
+    for (const c of ["tool:WebFetch", "tool:Read(sub/*.md)", "tool:Read(/data/*.md)"]) expect(offered(c), c).toEqual([]);
     expect(offered("tool:workspace_read(./a.txt)", { workspace: "real" })).toEqual(SESSION);
     expect(offered("tool:Read(/data/a.txt)", { remember: false })).toEqual([]);
     expect(offered("tool:Bash(ls)", { remember: false })).toEqual([]);
@@ -97,7 +96,9 @@ describe("scopesOf", () => {
     // One token outside the workspace is enough.
     expect(offered("tool:Task(diff /p/workspace/S1/a.md /home/u/b.md)")).toEqual(LOCAL);
     for (const c of ["tool:WebSearch(rust atomics)", "tool:WebFetch(https://x.y/a/b)"]) expect(offered(c), c).toEqual(ALL);
-    for (const c of ["tool:Task(summarise a/b.md)", "tool:mcp__x__run(path:/etc/x)", "tool:mcp__x__run(a;/etc/x)", "tool:WebFetch(FILE:///etc)"]) expect(offered(c), c).toEqual(["session", "projectLocal"]);
+    for (const c of ["tool:Task(summarise a/b.md)", "tool:mcp__x__run(path:/etc/x)", "tool:WebFetch(FILE:///etc)"]) expect(offered(c), c).toEqual(["session", "projectLocal"]);
+    // A `;` is outside the rule charset: no rule can hold the command (#756).
+    expect(offered("tool:mcp__x__run(a;/etc/x)")).toEqual([]);
   });
   test("a card written with its session lists what it offers (`subjectOf`)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/workspace/S1/a.txt" }, rule: "harness.ask", layer: "local" as const };

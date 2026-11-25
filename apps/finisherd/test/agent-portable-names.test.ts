@@ -150,8 +150,8 @@ describe("cards", () => {
     const command = "tool:Read(/Users/me/Library/Mobile Documents/com~apple~CloudDocs/p/a.md)";
     expect(subjectOf({ ...base, command, portable: "tool:Read(${project}/a.md)" }).rememberScopes).toEqual(["project"]);
     expect(subjectOf({ ...base, command: `tool:Read(/p/${"x".repeat(200)}/a.md)`, portable: "tool:Read(${project}/a.md)" }).rememberScopes).toEqual(["project"]);
-    // Without a portable name it offers what it did (the card itself says remember: false).
-    expect(subjectOf({ ...base, command }).rememberScopes).toEqual(LOCAL);
+    // Without a portable name no rule can hold it, so it offers nothing (#756).
+    expect(subjectOf({ ...base, command }).rememberScopes).toEqual([]);
   });
   test("a session's workspace stays session-only and a shell card local, whatever a subject claims", () => {
     expect(scopesOf({ subject: { command: "tool:Read(/p/workspace/S1/a.txt)", portable: "tool:Read(${project}/workspace/S1/a.txt)" }, sessionId: "S1" })).toEqual(["session"]);
