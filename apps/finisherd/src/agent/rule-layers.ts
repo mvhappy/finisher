@@ -1,8 +1,14 @@
 // The rule layers as the server holds them (sub-project 7B; spec §7.2; `rules.ts` module docs): every
 // applicable rule of a call from the managed, local, project, user and role layers, with what the
 // proven remembered allows among them may lift (moved from `rules.ts`, #687 P5).
+//
+// `${folder:<id>}` and `${library:<id>}` lines (#687 P5, `portable-roots.ts`): a deny is bound to
+// its root's registered folder, or (its root not mapped here) applies to nothing and is kept apart
+// (`Layered.inert`, listed `unmapped`); an allow counts as remembered only when its record is
+// proven and bound to the root's mapping now (`rootBinding`).
 import type { Rule, Session } from "@finisher/contracts";
 import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
+import { bindingFor, isRootCommand, type MappedRoot, type RootRegistry, rootOf } from "./portable-roots.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import type { Lifts, RememberedScope } from "./rules.ts";
@@ -21,6 +27,10 @@ export interface Layered {
   /** What the proven remembered allows of `rules` may lift (`RuleSet`). */
   readonly lifts?: Lifts;
   readonly projects: ReadonlyMap<string, ProjectRules>;
+  /** Project rules that apply to nothing here: a root deny whose root is not mapped on this server (#687 P5). */
+  readonly inert?: readonly Rule[];
+  /** The mapped roots the layers were taken with (#687 P5): the file tools' names and lifts use the same. */
+  readonly roots?: readonly MappedRoot[];
 }
 
 export interface RuleSource {
@@ -33,6 +43,8 @@ export interface LayeredRulesDeps {
   readonly roles: ReadonlyMap<string, Role>;
   /** The folder of a project (open, else indexed), for its `finisher.rules.json`. */
   readonly dirOf: (projectId: string) => string | undefined;
+  /** The server's linked folders and libraries (#687 P5); none: no root line applies or lifts. */
+  readonly roots?: RootRegistry;
 }
 
 /** The five layers as the server holds them (module docs; `trust.ts` for the files). */
@@ -45,6 +57,11 @@ export class LayeredRules implements RuleSource {
 
   get serverData(): string {
     return this.#d.serverData;
+  }
+
+  /** The server's mapped roots now (#687 P5). */
+  roots(): readonly MappedRoot[] {
+    return this.#d.roots?.roots() ?? [];
   }
 
   project(projectId: string | undefined): ProjectRules {
@@ -70,12 +87,15 @@ export class LayeredRules implements RuleSource {
       if (bound !== undefined) projectOf.set(r, bound);
       if (r.projectId !== undefined && this.#d.store.proves(r, undefined)) remembered.set(r, { projectId: r.projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) });
     }
-    // A project's rules as they apply here: its remembered portable denies bound to its folder (#687 P1).
-    const applied = new Map([...projects].map(([id, p]) => [id, projectRulesHere(projectLayer(p), this.#d.dirOf(id))]));
+    // A project's rules as they apply here: its remembered portable denies bound to its folder (#687 P1), or to their root's (P5).
+    const roots = this.roots();
+    const inert: Rule[] = [];
+    const applied = new Map([...projects].map(([id, p]) => [id, projectRulesHere(projectLayer(p), this.#d.dirOf(id), roots, inert)]));
     for (const [id, rules] of applied) {
       for (const r of rules) {
         projectOf.set(r, id);
-        if (this.#d.store.proves(r, id)) remembered.set(r, { projectId: id });
+        // A root allow lifts only while its record's binding is the root's mapping now (P5).
+        if (this.#d.store.proves(r, id) && (!isRootCommand(r.command) || boundNow(this.#d.store.bindingOf(id, r.id), bindingFor(roots, r.command)))) remembered.set(r, { projectId: id });
       }
     }
     return {
@@ -88,10 +108,25 @@ export class LayeredRules implements RuleSource {
         ...role,
       ],
       projects,
+      inert,
+      roots,
     };
   }
 }
 
-/** A project's rules, its `${project}` portable denies bound to its folder (`path-rules.ts` resolves it; with none here dropped); a `${workspace}` one unbound (#687 P4, `path-rule-folders.ts`). */
-const projectRulesHere = (rules: readonly Rule[], dir: string | undefined): readonly Rule[] =>
-  rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) || isWorkspaceDeny(r) ? [r] : dir === undefined ? [] : [bindPortable(r, dir)]));
+/** Whether a root allow's recorded binding is its root's mapping now (none mapped: never). */
+const boundNow = (recorded: string | null | undefined, now: string | undefined): boolean => now !== undefined && recorded === now;
+
+/**
+ * A project's rules, its `${project}` portable denies bound to its folder (`path-rules.ts` resolves it; with none here dropped); a `${workspace}` one unbound (#687 P4, `path-rule-folders.ts`);
+ * a `${folder:<id>}` or `${library:<id>}` one bound to its root's registered folder, or (not mapped here) put in `inert` (P5).
+ */
+function projectRulesHere(rules: readonly Rule[], dir: string | undefined, roots: readonly MappedRoot[], inert: Rule[]): readonly Rule[] {
+  return rules.flatMap((r) => {
+    if (r.effect !== "deny" || !isPortable(r.command) || isWorkspaceDeny(r)) return [r];
+    if (!isRootCommand(r.command)) return dir === undefined ? [] : [bindPortable(r, dir)];
+    const root = rootOf(roots, r.command);
+    if (root === undefined) inert.push(r);
+    return root === undefined ? [] : [bindPortable(r, root.root)];
+  });
+}
