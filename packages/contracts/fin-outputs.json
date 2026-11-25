@@ -43143,14 +43143,10 @@
           ]
         },
         "foldersTotal": {
-          "default": null,
-          "description": "The folders the deletion emptied and removed (#668; a dry run: 0).",
+          "description": "The folders the deletion emptied and removed (#668; a dry run: 0). Always sent.",
           "format": "uint64",
           "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer"
         },
         "list": {
           "$ref": "#/$defs/GcList"
@@ -43173,7 +43169,8 @@
         "list",
         "deletedFiles",
         "skipped",
-        "bytes"
+        "bytes",
+        "foldersTotal"
       ],
       "title": "workspace.gc",
       "type": "object"

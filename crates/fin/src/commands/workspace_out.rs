@@ -33,9 +33,8 @@ resolved! {
         pub deleted_files: Vec<String>,
         pub skipped: Vec<Skipped>,
         pub bytes: u64,
-        /// The folders the deletion emptied and removed (#668; a dry run: 0).
-        #[serde(default)]
-        pub folders_total: Option<u64>,
+        /// The folders the deletion emptied and removed (#668; a dry run: 0). Always sent.
+        pub folders_total: u64,
         #[serde(default)]
         pub dry_run: Option<bool>,
         #[serde(default)]
