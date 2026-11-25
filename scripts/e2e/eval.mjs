@@ -252,15 +252,13 @@ export async function run() {
     const cleaned = evalCmd(deep, ["clean", "gone"]);
     assertEqual(cleaned.status, 0, `clean: ${cleaned.out}`);
     if (WIN) {
-      // Nothing of the run is outside archive/: clean removes nothing and stops nothing.
+      // Nothing of the run is outside archive/, so clean removes no data; it stops the server as
+      // on every OS (#475: the server first, wherever its data is; #689).
       if (!cleaned.out.includes("keeps no server data outside archive/")) throw new Error(`clean on Windows: ${cleaned.out}`);
+      if (!cleaned.out.includes(`stopped run gone's server (pid ${gonePid})`)) throw new Error(`clean did not stop the server (Windows): ${cleaned.out}`);
       if (lstatOf(join(goneDir, "server"))?.isDirectory() !== true) throw new Error("clean removed the run folder's own server data (Windows)");
-      if (!alive(gonePid)) throw new Error("the second eval server is gone before the scenario stopped it (Windows)");
-      process.kill(gonePid, "SIGKILL");
-      const deadline = Date.now() + 10_000;
-      while (alive(gonePid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
     }
-    if (alive(gonePid)) throw new Error(WIN ? "the second eval server outlived its SIGKILL" : "clean left the server running");
+    if (alive(gonePid)) throw new Error("clean left the server running");
     servers.delete(gonePid);
     assertEqual(shortFolders(), [], "server data after clean");
     if (!WIN) assertEqual(lstatOf(join(goneDir, "server")), undefined, "the run folder's link after clean");

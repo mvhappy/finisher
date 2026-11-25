@@ -243,7 +243,11 @@ describe("localize over a real control.db", () => {
     expect(r.foreign.map((f) => f.id)).toEqual(["w1", "e1"]);
   });
 
-  test("a failed file write changes nothing: the local rules, the records and the trust roll back", () => {
+  // A read-only folder stands in for a failed write: POSIX only (Windows has no folder mode bits;
+  // `chmod` there only sets a file's read-only flag, #689).
+  const failedWrite = test.skipIf(process.platform === "win32" || process.getuid?.() === 0);
+
+  failedWrite("a failed file write changes nothing: the local rules, the records and the trust roll back", () => {
     write([own, plain]);
     recorded(own);
     trustNow();
@@ -371,7 +375,7 @@ describe("localize over a real control.db", () => {
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [relative, plain] });
   });
 
-  test("a failed write relocates nothing: the remembered file is left as it was", () => {
+  failedWrite("a failed write relocates nothing: the remembered file is left as it was", () => {
     write([relative, own]);
     recorded(relative);
     recorded(own);
