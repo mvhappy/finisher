@@ -272,6 +272,19 @@ export function imageTokensOf(messages: readonly ModelMessage[], l: ImageLimits 
  */
 export async function materialise(ctx: FrameContext, messages: readonly ModelMessage[], reader: FrameReader, l: ImageLimits = IMAGE_LIMITS, opts: { readonly withheld?: boolean } = {}): Promise<ModelMessage[]> {
   const shown = shownRefs(messages, l);
+  // Every shown frame read (and its rules decided, #570) at once, not one after another (#570 review).
+  const reads = new Map<string, ReturnType<FrameReader["read"]>>();
+  if (opts.withheld !== true) {
+    for (const [i, m] of messages.entries()) {
+      if (m.role === "tool" && m.images !== undefined) m.images.refs.forEach((r, j) => {
+          if (!shown.has(`${i}:${j}`)) return;
+          const read = reader.read(ctx, r.file, l.bytes);
+          // Awaited below in order; a rejection is seen there, never as unhandled meanwhile.
+          read.catch(() => undefined);
+          reads.set(`${i}:${j}`, read);
+        });
+    }
+  }
   const out: ModelMessage[] = [];
   for (const [i, m] of messages.entries()) {
     if (m.role !== "tool" || m.images === undefined) {
@@ -290,7 +303,7 @@ export async function materialise(ctx: FrameContext, messages: readonly ModelMes
         notes.push(`Frame ${r.n}: not shown in this request (older frames are left out)`);
         continue;
       }
-      const got = await reader.read(ctx, r.file, l.bytes);
+      const got = await reads.get(`${i}:${j}`)!;
       // Withheld by a rule since it was attached (#570): said so, never as a frame gone.
       if ("refused" in got && got.refused === "ruled") {
         notes.push(`Frame ${r.n}: not shown (${got.note ?? REFUSED.ruled})`);

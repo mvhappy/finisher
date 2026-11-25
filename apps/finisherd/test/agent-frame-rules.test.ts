@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import type { Rule, Session } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { frameRules } from "../src/agent/builtin/frame-rules.ts";
-import { attachImages, IMAGE_LIMITS, localFrameReader, materialise } from "../src/agent/builtin/tool-images.ts";
+import { ruledFrameReader } from "../src/agent/builtin/frame-rules.ts";
+import { attachImages, IMAGE_LIMITS, materialise } from "../src/agent/builtin/tool-images.ts";
 import type { ModelMessage } from "../src/agent/builtin/request.ts";
 import { ruledWorkspaceTools } from "../src/agent/builtin/workspace-rules.ts";
 import { type ProviderPermissions, providerPermissions } from "../src/agent/permissions.ts";
@@ -66,7 +66,8 @@ const look = (...files: string[]) => ({ ok: true, output: { exit: 0, stdout: { s
 /** The reader as `wiring.ts` builds it: the session's rules decide each frame first. */
 function reader(sessions: Session[] = [S1, S9], rulesOf: RuleSource = source(() => rules)) {
   const permissions = providerPermissions({ rules: rulesOf, dirOf });
-  return localFrameReader(dirOf, frameRules({ permissions, session: (id) => sessions.find((s) => s.id === id) }));
+  // The constructor the server wires (`wiring.ts`), so the rules cannot be left out there unseen.
+  return ruledFrameReader(dirOf, { permissions, session: (id) => sessions.find((s) => s.id === id) });
 }
 const ctx = (s: Session) => ({ projectId: s.projectId, sessionId: s.id });
 

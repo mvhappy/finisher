@@ -19,7 +19,7 @@
 import type { Session } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import type { ProviderPermissions } from "../permissions.ts";
-import type { FrameGate, FrameRuled } from "./tool-images.ts";
+import { type FrameGate, type FrameReader, type FrameRuled, localFrameReader } from "./tool-images.ts";
 import { lateWhat } from "./workspace-rules.ts";
 
 /** The read-family tool a frame is decided as (`path-rules.ts` `READS`): its rules and every read rule meet it. */
@@ -43,6 +43,12 @@ export function frameRules(d: FrameRulesDeps): FrameGate {
     if (x.decision === "allow") return undefined;
     const rule = `Finisher's rule ${x.rule ?? "?"} (${x.layer ?? "?"} layer)`;
     if (x.decision === "deny") return ruled(x.late === undefined ? `withheld by ${rule}` : `withheld: ${lateWhat(x.late)}, so the rules hold this frame`);
-    return ruled(`${rule} asks a person before this file is read, and a frame raises no card`);
+    return ruled(`${rule} asks a person before this file is read, and a frame raises no card; read it with workspace_read to ask, and a remembered allow of that read shows it here too`);
   };
 }
+
+/**
+ * The built-in loop's frame reader as the server wires it (`wiring.ts`): the local reader with the
+ * read path rules in front (module docs). One constructor, so no wiring can leave the rules out.
+ */
+export const ruledFrameReader = (dirOf: (projectId: string) => string | undefined, d: FrameRulesDeps): FrameReader => localFrameReader(dirOf, frameRules(d));

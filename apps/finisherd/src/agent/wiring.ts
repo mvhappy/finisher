@@ -24,8 +24,7 @@ import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
 import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
-import { frameRules } from "./builtin/frame-rules.ts";
-import { localFrameReader } from "./builtin/tool-images.ts";
+import { ruledFrameReader } from "./builtin/frame-rules.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
@@ -375,7 +374,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       BuiltinAdapter({
         gateway,
         // In the read path-rule family (#570, `builtin/frame-rules.ts`).
-        frames: localFrameReader((projectId) => d.registry.dirOf(projectId), frameRules({ permissions, session: (id) => core.store.get(id) })),
+        frames: ruledFrameReader((projectId) => d.registry.dirOf(projectId), { permissions, session: (id) => core.store.get(id) }),
         sendFrames: (projectId) => framesPolicy(serverData, projectId),
         catalogue,
         finPath,
