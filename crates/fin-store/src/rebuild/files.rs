@@ -55,7 +55,9 @@ pub(super) fn copies(dir: &Path, prefix: &str) -> Vec<PathBuf> {
 }
 
 /// Unfinished builds (`project.fdb.rebuild-*`, without `-wal`/`-shm`) in `dir`. Under the
-/// exclusive lock none is in progress.
+/// exclusive lock none is in progress: an in-session seed rebuild (`super::live`) builds only
+/// while its store holds the shared lock (a long call, `close` or the swap cancels or ends it
+/// first), and it never lists other builds itself (`super::build::prepare`).
 pub(super) fn stale_builds(dir: &Path, except: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir)
         .into_iter()

@@ -160,6 +160,9 @@ pub(crate) struct ImportState {
     pub(crate) seeds: Vec<Seed>,
     /// The highest seq a pass seeded a branch at.
     pub(crate) seeded: Option<u64>,
+    /// Set on an in-session seed rebuild's build (`crate::rebuild::live`): once raised, the
+    /// pass stops between segments it reads and records it applies.
+    pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Test hook: the next rewind fails after taking the rows out.
     #[cfg(any(test, feature = "test-hooks"))]
     fail_rewind: bool,
@@ -175,6 +178,12 @@ impl ImportState {
 
     pub(crate) fn read_only(&self) -> Option<ReadOnlyReason> {
         self.read_only
+    }
+
+    /// Keeps a verdict of the last pass on a fresh state, until the next pass decides (an
+    /// in-session seed rebuild's swap does no folder work, `crate::rebuild::live`).
+    pub(crate) fn keep_read_only(&mut self, read_only: Option<ReadOnlyReason>) {
+        self.read_only = read_only;
     }
 
     /// Whether the last pass found a file or record that needs a newer Finisher (whatever
@@ -336,6 +345,7 @@ impl Store {
         let txn = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = crate::commit::now_ms();
         let mut ctx = ctx::Ctx::new(&txn, server_id, now, &import.seeds);
+        ctx.cancel = import.cancel.as_deref();
         let PassOut {
             cache,
             new_heads,
