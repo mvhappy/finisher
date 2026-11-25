@@ -10,6 +10,7 @@ mod cases_746;
 mod cases_753;
 mod cases_760;
 mod cases_767;
+mod cases_seed96;
 mod history;
 mod reads;
 mod ripple;
@@ -217,13 +218,13 @@ fn shift_under(s: &fin_core::Shift, track: &str, p: Rational) -> bool {
     s.track == track && s.from.checked_add(s.by).map_or(s.from, |e| e.min(s.from)) <= p
 }
 
-/// Whether `op` moves a linked item of `frame` and a shift of bob's (one of `shifted`, his
-/// replayed records') is under one of its places ([`placements`], [`shift_under`]): its
+/// Whether an op whose `places` are these ([`placements`], in the base frame:
+/// `ripple::based`) moves a linked item and a shift of bob's (one of `shifted`, his replayed
+/// records') is under one of them ([`shift_under`]): its
 /// members move by the named item's delta, so one op cannot put each back below his ripples.
 /// Only such a move is not read back and keeps the oracle's excuses for it; one no shift of
 /// his meets is read as any other op (#702).
-pub fn shifted_linked(frame: &Project, op: &Op, shifted: &[fin_core::Shift]) -> bool {
-    let places = placements(frame, op);
+pub fn shifted_linked(places: &[(String, Rational, bool)], shifted: &[fin_core::Shift]) -> bool {
     places.first().is_some_and(|x| x.2)
         && places
             .iter()
@@ -710,8 +711,9 @@ fn check(
     let steps = ripple::steps(&t, &own.diff);
     let ours = (&sent, steps.as_slice());
     // Ours' places in the base frame (`ripple::based`): an op's own is after ours' earlier
-    // ops. Whether a linked move of ours meets a shift of bob's is read there.
-    let based = ripple::based(&sent, &steps);
+    // ops, each read back on its own track. Whether a linked move of ours meets a shift of
+    // bob's is read there.
+    let based = ripple::based(frame, &sent, &steps, (mode, &union));
     let below = apply_tx_mode(
         &start,
         &ripple::below(&start, frame, ours, &shifts, (mode, &union)),
@@ -728,10 +730,7 @@ fn check(
     let splits = below
         .as_ref()
         .is_err_and(|e| e.code == "OVERWRITE_SPLITS_ITEM")
-        && !based
-            .ops
-            .iter()
-            .any(|op| shifted_linked(frame, op, &shifted));
+        && !based.iter().any(|ps| shifted_linked(ps, &shifted));
     prop_assert!(
         !splits,
         "{ORACLE}: ours splits an item below bob's records: {:?}\nT {:?}",
@@ -782,11 +781,7 @@ fn check(
     // cannot be placed below his records (`ripple::below`); nor where a carry is undefined. Only
     // those keep the excuse (`Rippled`).
     let ripples = !own.diff.shifts.is_empty();
-    let mut uncarried = ripples
-        && based
-            .ops
-            .iter()
-            .any(|op| shifted_linked(frame, op, &shifted));
+    let mut uncarried = ripples && based.iter().any(|ps| shifted_linked(ps, &shifted));
     let mut without = start.clone();
     // A record of bob's whose places ours' ripples moved.
     let mut moved = false;
@@ -926,13 +921,12 @@ fn check(
     // only (not read back: `ripple::below`), at or after a shift of his there: the sides may
     // differ on those tracks, on nothing else.
     let under: Vec<String> = based
-        .ops
         .iter()
-        .flat_map(|op| {
-            let linked = shifted_linked(frame, op, &shifted);
-            placements(frame, op)
-                .into_iter()
-                .map(move |(track, p, _)| (track, p, linked))
+        .flat_map(|places| {
+            let linked = shifted_linked(places, &shifted);
+            places
+                .iter()
+                .map(move |(track, p, _)| (track.clone(), *p, linked))
         })
         .filter(|(track, p, linked)| {
             // The shifts as replayed (`shifted`), as `shifted_linked` and `ripple::below` read

@@ -12,7 +12,7 @@ use fin_core::{
     ApplyMode, CommittedTx, Diff, MemIds, Op, Project, Rational, Shift, Tx, apply_tx_mode,
 };
 
-use super::{item_on, placed, read_back, shifted_linked};
+use super::{item_on, placed, placements, read_back, shifted_linked};
 
 /// Ours' shifts at the base (`own`, its diff there), per op.
 pub fn steps(t: &Tx, own: &Diff) -> Vec<Vec<Shift>> {
@@ -29,20 +29,42 @@ fn set_place(op: &mut Op, at: Rational) {
     }
 }
 
-/// `sent` with each op's place in the base frame: read back through the shifts of ours'
-/// earlier ops there (`steps`), latest first, as the judge reads it (`Assoc::After`).
-pub fn based(sent: &Tx, steps: &[Vec<Shift>]) -> Tx {
-    let mut out = sent.clone();
-    for (k, op) in out.ops.iter_mut().enumerate() {
-        let Some((track, mut at)) = placed(op) else {
-            continue;
-        };
-        let earlier: Vec<Shift> = steps[..k].iter().flatten().cloned().collect();
-        let back = StepMap::from_shifts(earlier).invert().unwrap();
-        at = back.map(&track, at, Assoc::After).unwrap().pos;
-        set_place(op, at);
-    }
-    out
+/// Ours' places in the base frame, per op of `sent` (planned on `frame`; `steps`: its shifts
+/// there per op), as [`placements`] gives them (an insert's or move's own, and a linked move's
+/// other members'): each where the op puts it after ours' earlier ops (`sent`'s prefix
+/// applied on `frame`), read back on its own track through their shifts there, latest first,
+/// as the judge reads it (`Assoc::After`). A member is read back on its track, not moved by the
+/// named item's delta read back on the named item's: ours' earlier shifts on that track alone
+/// move the delta, not where the member goes (placement seed 96).
+pub fn based(
+    frame: &Project,
+    sent: &Tx,
+    steps: &[Vec<Shift>],
+    (mode, union): (ApplyMode, &Project),
+) -> Vec<Vec<(String, Rational, bool)>> {
+    (0..sent.ops.len())
+        .map(|k| {
+            let op = &sent.ops[k];
+            let earlier: Vec<Shift> = steps[..k].iter().flatten().cloned().collect();
+            if placed(op).is_none() || earlier.is_empty() {
+                return placements(frame, op);
+            }
+            let prefix = Tx {
+                ops: sent.ops[..k].to_vec(),
+                ..sent.clone()
+            };
+            let after = apply_tx_mode(frame, &prefix, &mut MemIds::after(union), mode)
+                .expect("ours' earlier ops apply where ours does");
+            let back = StepMap::from_shifts(earlier).invert().unwrap();
+            placements(&after.project, op)
+                .into_iter()
+                .map(|(track, p, linked)| {
+                    let p = back.map(&track, p, Assoc::After).unwrap().pos;
+                    (track, p, linked)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// Ours (`sent`, planned on `frame`, the base; `steps`: its shifts there per op) placed on
@@ -64,13 +86,13 @@ pub fn below(
     (mode, union): (ApplyMode, &Project),
 ) -> Tx {
     let flat: Vec<Shift> = shifts.iter().flatten().cloned().collect();
-    let base = based(sent, steps);
+    let base = based(frame, sent, steps, (mode, union));
     let mut out = sent.clone();
     for k in 0..out.ops.len() {
         let Some((track, at)) = placed(&out.ops[k]) else {
             continue;
         };
-        if shifted_linked(frame, &base.ops[k], &flat) {
+        if shifted_linked(&base[k], &flat) {
             continue;
         }
         // Ours' earlier ops as placed on `start`, re-run there.
