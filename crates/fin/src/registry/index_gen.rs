@@ -72,6 +72,8 @@ pub mod track;
 pub mod transition;
 #[path = "try_cmd.rs"]
 pub mod try_cmd;
+#[path = "workspace.rs"]
+pub mod workspace;
 
 /// Every feature's `ORDER` and command rows, by `(ORDER, feature)`. Registry order is each
 /// row's `ord` (`registry::commands`), so this order decides nothing.
@@ -111,6 +113,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (approval::ORDER, approval::COMMANDS),
     (agent::ORDER, agent::COMMANDS),
     (batch::ORDER, batch::COMMANDS),
+    (workspace::ORDER, workspace::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -150,4 +153,5 @@ pub const ROWS: &[&[Row]] = &[
     approval::ROWS,
     agent::ROWS,
     batch::ROWS,
+    workspace::ROWS,
 ];

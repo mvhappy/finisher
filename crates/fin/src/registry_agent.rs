@@ -4,44 +4,12 @@
 //! to `registry_agent_tests.rs`, which pins `write`, `mutates` and the global flags per row and
 //! fails a row it does not list).
 
-use crate::commands::{context, note, workspace};
-use crate::registry::{Command, Mark, schema_of};
+use crate::commands::{context, note};
+use crate::registry::{Command, schema_of};
 use crate::registry_output::output_of;
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    // Task 11: the workspace's files (a read), and its gc (changes no project: not keyed, but
-    // its own dry run lists what it would delete).
-    Command {
-        ord: 1600,
-        name: "workspace.ls",
-        group: "workspace",
-        args: "[--session <id>|--all] [--registered|--unregistered]",
-        summary: "workspace files: yours and shared/ by default; registered = placed and used by the edit",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<workspace::LsArgs>("workspace.ls"),
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: output_of::<workspace::out::LsOutput>(),
-    },
-    Command {
-        ord: 1610,
-        name: "workspace.gc",
-        group: "workspace",
-        args: "[--session <id>] [--older <n>d|h|m] [--list <hash>]",
-        summary: "delete what no edit needs (ended sessions' drafts, old looks, unused copies); a person sees and approves the list",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<workspace::GcArgs>("workspace.gc"),
-        id: None,
-        aliases: &[],
-        marks: &[Mark::PlansDryRun],
-        output: output_of::<workspace::out::GcOutput>(),
-    },
     // Task 6: reads of the server's `agent.context` view.
     Command {
         ord: 1620,

@@ -92,9 +92,6 @@ pub const ROWS: &[Row] = &[
     ),
     // 7G Task 7: a session's own note.
     row!("note", rpc!("agent.note"), NONE),
-    // 7G Task 11: the workspace; a gc's card names its list.
-    row!("workspace.ls", rpc!("workspace.list"), P),
-    row!("workspace.gc", rpc!("workspace.gc"), &["projectId", "list"]),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),
