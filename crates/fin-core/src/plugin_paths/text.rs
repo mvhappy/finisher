@@ -319,6 +319,22 @@ fn root_run(rest: &str, n: usize) -> Option<usize> {
     matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some(run.len())
 }
 
+/// What a plugin reads for a known root's `run` whose spelling is `n` bytes long: its file name,
+/// or [`FOLDER`] when nothing names a file below the root (owner decision 2026-11-24, #545 Q2),
+/// so a root's own folder name (a user or machine name) never reaches a plugin.
+fn run_name(run: &str, n: usize) -> &str {
+    // A `file:` URL's query or fragment is no name.
+    let tail = run[n..].split(['?', '#']).next().unwrap_or("");
+    if file_name(tail).is_empty() {
+        FOLDER
+    } else {
+        file_name(run)
+    }
+}
+
+/// The word a bare known root reads as (owner decision 2026-11-24, #545 Q2).
+pub const FOLDER: &str = "<folder>";
+
 /// Pass 1: each known root's spelling, with its tail, as its file name.
 fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
     if roots.forms.is_empty() {
@@ -336,12 +352,12 @@ fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
         } else {
             forms.find_map(|form| {
                 let n = prefix_len(rest, form, roots.fold)?;
-                root_run(rest, n)
+                Some((n, root_run(rest, n)?))
             })
         };
-        if let Some(len) = found {
+        if let Some((n, len)) = found {
             out.push_str(&text[copied..i]);
-            out.push_str(file_name(&rest[..len]));
+            out.push_str(run_name(&rest[..len], n));
             i += len;
             copied = i;
             continue;
