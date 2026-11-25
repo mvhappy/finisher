@@ -13,4 +13,4 @@
 - None.
 
 ## Last verification
-- See the latest commit message.
+- 2026-11-25: cargo test -p fin-registry -p fin-plugin-api -p fin-errors ok; vitest agent-plugin-aliases, plugins-command-names, plugins-lifecycle/registries/bundled, agent-command-of ok; tsc ok; pnpm gates 56/56.
