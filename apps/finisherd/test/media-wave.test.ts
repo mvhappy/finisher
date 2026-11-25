@@ -224,7 +224,8 @@ describe("the job and the RPC", () => {
     expect(b.id).toBe(a.id);
     const done: JobView = await t.wait(a.id, 120_000);
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    expect((done.result as { items: Record<string, WaveResult> }).items[fakeFp2("a1")]).toMatchObject({ key: p.key, levelsTotal: 5 });
+    // The engine's view keeps the stored keys; the job RPCs and the answer name it `levelsTotal`.
+    expect((done.result as { items: Record<string, WaveResult> }).items[fakeFp2("a1")]).toMatchObject({ key: p.key, levels: 5 });
   }, 180_000);
 
   test("a fingerprint that moved since the ask fails the job ASSET_CHANGED", async () => {
@@ -308,7 +309,7 @@ describe("a request while the background waveform is being made", () => {
     const states = new Map<string, string>();
     const submitted: Array<{ owner: unknown; params: WaveParams; priority?: string }> = [];
     const failedQueued: string[] = [];
-    const view = (id: string) => ({ id, state: states.get(id), result: { items: { [fakeFp2("j")]: { key: w.key, levelsTotal: 5 } } } }) as unknown as JobView;
+    const view = (id: string) => ({ id, state: states.get(id), result: { items: { [fakeFp2("j")]: { key: w.key, levels: 5 } } } }) as unknown as JobView;
     const engine = {
       submit: (owner: unknown, req: { params: WaveParams; priority?: string }) =>
         Effect.sync(() => {

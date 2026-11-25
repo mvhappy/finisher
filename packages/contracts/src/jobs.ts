@@ -169,10 +169,56 @@ export const JobItemErrorSchema = Schema.Struct({ item: Schema.String, error: Fi
 export type JobItemError = typeof JobItemErrorSchema.Type;
 
 /**
- * A job as the engine and (5C-2) the RPCs show it. On the wire its project and library are
- * `projectId` and `libraryId` (#571: `project` and `library` are their views).
+ * Keys of a kind's stored item results as the wire names them (#571 item 18), `{stored: wire}`.
+ * A job row keeps the shape its worker stored (stored shapes never change): `media.proxy`'s
+ * `ProxyResult` and `media.waveform`'s `WaveResult` (fin-media) are renamed only as a job view
+ * or a media answer leaves the server.
  */
-export const JobViewSchema = Schema.Struct({
+const ITEM_RESULT_WIRE_KEYS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "media.proxy": { decoder: "decoderName", size: "dimensions" },
+  "media.waveform": { levels: "levelsTotal" },
+};
+
+/** `r` with `renames` (`{from: to}`) applied where `to` is absent (a key already renamed stays). */
+function renamedKeys(r: Readonly<Record<string, unknown>>, renames: Readonly<Record<string, string>>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  for (const [from, to] of Object.entries(renames)) {
+    if (from in out && !(to in out)) {
+      out[to] = out[from];
+      delete out[from];
+    }
+  }
+  return out;
+}
+
+const invert = (m: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k]));
+
+/** `T` with its keys renamed by `M` (`{stored: wire}`): a stored item result's wire type. */
+export type WireKeys<T, M extends Readonly<Record<string, string>>> = { readonly [K in keyof T as K extends keyof M ? M[K] : K]: T[K] };
+
+/** One stored item result of a `kind` job with its keys as the wire names them (a media answer's `result`). */
+export function itemResultToWire(kind: string, item: unknown): unknown {
+  const renames = ITEM_RESULT_WIRE_KEYS[kind];
+  return renames === undefined || !isObj(item) ? item : renamedKeys(item, renames);
+}
+
+/** A `kind` job's stored `result` (`{items: {<item>: <result>}}` for a batch kind) as the wire shows it, or back (`toWire: false`). */
+function jobResultAs(kind: string, result: unknown, toWire: boolean): unknown {
+  const renames = ITEM_RESULT_WIRE_KEYS[kind];
+  if (renames === undefined || !isObj(result) || !isObj(result.items)) return result;
+  const map = toWire ? renames : invert(renames);
+  const items = Object.fromEntries(Object.entries(result.items).map(([k, v]) => [k, isObj(v) ? renamedKeys(v, map) : v]));
+  return { ...result, items };
+}
+
+const viewResultAs = (toWire: boolean) => (v: JobView): JobView => (v.result === undefined ? v : { ...v, result: jobResultAs(v.kind, v.result, toWire) });
+
+/**
+ * A job as the engine and (5C-2) the RPCs show it. On the wire its project and library are
+ * `projectId` and `libraryId` (#571: `project` and `library` are their views), and its `result`
+ * has its kind's wire keys (`ITEM_RESULT_WIRE_KEYS`).
+ */
+const JobViewStruct = Schema.Struct({
   id: Schema.String,
   kind: Schema.String,
   kindVersion: Schema.Number,
@@ -201,7 +247,10 @@ export const JobViewSchema = Schema.Struct({
   finishedAt: Schema.optionalKey(Schema.Number),
   nextRunAt: Schema.optionalKey(Schema.Number),
 }).pipe(Schema.encodeKeys({ project: "projectId", library: "libraryId" }));
-export type JobView = typeof JobViewSchema.Type;
+export type JobView = typeof JobViewStruct.Type;
+export const JobViewSchema = JobViewStruct.pipe(
+  Schema.decodeTo(Schema.toType(JobViewStruct), SchemaTransformation.transform({ decode: viewResultAs(false), encode: viewResultAs(true) })),
+);
 
 /**
  * The job engine's error codes and their `fin` exit class (5C-1 plan, Decision 41; the classes

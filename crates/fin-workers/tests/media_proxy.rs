@@ -250,7 +250,7 @@ fn tier_sizes_and_no_upscale() {
         (ProxyTier::Preview, Size::new(1280, 720)),
     ] {
         let (_c, job, r) = made(&s, tier);
-        assert_eq!(r.dimensions, want, "{tier:?}");
+        assert_eq!(r.size, want, "{tier:?}");
         let proxy = demux(&entry(&job, &r.key).join(PROXY_FILE));
         let v = proxy.info().video.clone().unwrap();
         assert_eq!(v.coded, want, "{tier:?}");
@@ -338,7 +338,7 @@ fn rotation_not_baked() {
     };
     let (_c, job, r) = made(&s, ProxyTier::Scrub);
     // The coded orientation and size ratio: 320 × 180, not 180 × 320.
-    assert_eq!(r.dimensions, Size::new(320, 180));
+    assert_eq!(r.size, Size::new(320, 180));
     let v = demux(&entry(&job, &r.key).join(PROXY_FILE))
         .info()
         .video
@@ -407,7 +407,7 @@ fn the_planned_decoder_class_is_the_one_opened() {
     .to_string();
     let r = outcome(&run(&job, &p), "fp").expect("a proxy decoded by dav1d");
     assert_eq!(
-        (r.key.as_str(), r.decoder_name.as_str()),
+        (r.key.as_str(), r.decoder.as_str()),
         (p.key.as_str(), "dav1d")
     );
     assert_eq!(meta(&job, &p.key).decoder_class, VendorClass::Software);

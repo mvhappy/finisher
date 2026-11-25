@@ -23,7 +23,7 @@
 //   before the service started), the assets a commit adds otherwise. An asset counts as asked
 //   for once its proxy was submitted or found, or it failed for good; a transient failure is
 //   tried again at the next open or commit.
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
@@ -33,11 +33,14 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { CapabilitiesCache } from "./caps.ts";
-import { isMaking, joinedView, renamed, systemJobs } from "./join.ts";
+import { isMaking, joinedView, systemJobs } from "./join.ts";
 import type { PcmService } from "./pcm.ts";
 import type { ThumbsService } from "./thumbs.ts";
 import type { WaveService } from "./wave.ts";
 import { assetFile } from "./roots.ts";
+
+/** The stored `ProxyResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
+type ProxyResultWire = WireKeys<ProxyResult, { readonly decoder: "decoderName"; readonly size: "dimensions" }>;
 
 /** How long `media.proxy` waits for its job. */
 export const PROXY_WAIT_MS = 10 * 60_000;
@@ -70,7 +73,7 @@ export interface ProxyAnswer {
   readonly cached: boolean;
   /** The job making it, `null` when none (a cache hit) or the server's own job does. */
   readonly job: string | null;
-  readonly result?: ProxyResult;
+  readonly result?: ProxyResultWire;
 }
 
 export interface ProxyServiceDeps {
@@ -171,10 +174,10 @@ function errorOf(job: JobView): FinError {
 }
 
 /** The item's `ProxyResult` of a succeeded job. */
-function resultOf(job: JobView, fingerprint: string): ProxyResult | undefined {
+function resultOf(job: JobView, fingerprint: string): ProxyResultWire | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (renamed(r, { decoder: "decoderName", size: "dimensions" }) as unknown as ProxyResult) : undefined;
+  return isObj(r) ? (itemResultToWire(MEDIA_PROXY, r) as ProxyResultWire) : undefined;
 }
 
 const MAKING = new Set(["queued", "running", "paused"]);

@@ -118,14 +118,15 @@ pub enum WaveFrom {
     Decode,
 }
 
-/// What `media.waveform` v1 answers for its item (the fingerprint).
+/// What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The
+/// stored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a
+/// media answer leaves the server (the answer's `levels` lists them).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaveResult {
     pub key: String,
-    /// How many levels `peaks.bin` holds (5): `levelsTotal`, as the answer's `levels` lists
-    /// them (#571 item 18).
-    pub levels_total: u32,
+    /// Levels in `peaks.bin` (5).
+    pub levels: u32,
     /// Frames of the 48 kHz signal the peaks cover.
     pub frames: u64,
     /// `peaks.bin`'s size.

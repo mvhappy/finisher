@@ -469,7 +469,9 @@ impl ProxyAudio {
     pub const MONO_BITRATE: u32 = 64_000;
 }
 
-/// What `media.proxy` v1 answers for its item (the fingerprint).
+/// What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The
+/// stored shape never changes (#571): the wire names `decoder` `decoderName` and `size`
+/// `dimensions` as a job view or a media answer leaves the server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxyResult {
@@ -480,13 +482,13 @@ pub struct ProxyResult {
     pub backend: String,
     pub class: VendorClass,
     /// The decoder's backend.
-    pub decoder_name: String,
+    pub decoder: String,
     /// Proxy frames: the original's presented frames.
     pub frames: u64,
     /// The entry's bytes (its files, `meta.json` not included).
     pub bytes: u64,
     /// The proxy's coded size.
-    pub dimensions: Size,
+    pub size: Size,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ToneMapped")]
     pub tone_mapped: Option<ToneMapped>,

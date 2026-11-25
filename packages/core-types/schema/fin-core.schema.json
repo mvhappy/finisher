@@ -21229,7 +21229,7 @@
     },
     "ProxyResult": {
       "additionalProperties": false,
-      "description": "What `media.proxy` v1 answers for its item (the fingerprint).",
+      "description": "What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The\nstored shape never changes (#571): the wire names `decoder` `decoderName` and `size`\n`dimensions` as a job view or a media answer leaves the server.",
       "properties": {
         "audio": {
           "allOf": [
@@ -21263,17 +21263,9 @@
         "codec": {
           "$ref": "#/$defs/ProxyCodec"
         },
-        "decoderName": {
+        "decoder": {
           "description": "The decoder's backend.",
           "type": "string"
-        },
-        "dimensions": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Size"
-            }
-          ],
-          "description": "The proxy's coded size."
         },
         "fellBack": {
           "items": {
@@ -21290,6 +21282,14 @@
         "key": {
           "type": "string"
         },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The proxy's coded size."
+        },
         "tier": {
           "$ref": "#/$defs/ProxyTier"
         },
@@ -21303,10 +21303,10 @@
         "codec",
         "backend",
         "class",
-        "decoderName",
+        "decoder",
         "frames",
         "bytes",
-        "dimensions"
+        "size"
       ],
       "type": "object"
     },
@@ -28342,7 +28342,7 @@
     },
     "WaveResult": {
       "additionalProperties": false,
-      "description": "What `media.waveform` v1 answers for its item (the fingerprint).",
+      "description": "What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The\nstored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a\nmedia answer leaves the server (the answer's `levels` lists them).",
       "properties": {
         "bytes": {
           "description": "`peaks.bin`'s size.",
@@ -28362,8 +28362,8 @@
         "key": {
           "type": "string"
         },
-        "levelsTotal": {
-          "description": "How many levels `peaks.bin` holds (5): `levelsTotal`, as the answer's `levels` lists\nthem (#571 item 18).",
+        "levels": {
+          "description": "Levels in `peaks.bin` (5).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -28371,7 +28371,7 @@
       },
       "required": [
         "key",
-        "levelsTotal",
+        "levels",
         "frames",
         "bytes",
         "from"

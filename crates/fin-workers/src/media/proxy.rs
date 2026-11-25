@@ -332,10 +332,10 @@ fn make(
         codec: p.codec,
         backend: encoded.entry.name.to_string(),
         class: encoded.entry.class,
-        decoder_name: decoder.to_string(),
+        decoder: decoder.to_string(),
         frames: encoded.frames,
         bytes,
-        dimensions: size,
+        size,
         tone_mapped,
         fell_back: encoded.fell_back,
         audio: audio.map(|a| {

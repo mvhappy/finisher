@@ -8,7 +8,7 @@
 //   background waveform is making joins that job (`join.ts`).
 // - **After the commit** of a first-use `pcm48` (`PcmServiceDeps.afterPcm48`), the waveform is
 //   submitted in the background, from that entry, once the entry is in the cache.
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { WaveParams, WaveResult } from "@finisher/core-types";
 import { type MediaCache, mediaWavePlan } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -16,9 +16,12 @@ import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_WAVEFORM } from "../jobs/kinds/media.waveform.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import { isMaking, joinedView, renamed, systemJobs } from "./join.ts";
+import { isMaking, joinedView, systemJobs } from "./join.ts";
 import { PCM_WAIT_MS, type PcmService, endedWithout, errorOf } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER } from "./proxy.ts";
+
+/** The stored `WaveResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
+type WaveResultWire = WireKeys<WaveResult, { readonly levels: "levelsTotal" }>;
 
 /** How long `media.waveform` waits for its job. */
 export const WAVE_WAIT_MS = PCM_WAIT_MS;
@@ -42,7 +45,7 @@ export interface WaveAnswer {
   readonly cached: boolean;
   /** The job making it, `null` when none (a cache hit) or the server's own job does. */
   readonly job: string | null;
-  readonly result?: WaveResult;
+  readonly result?: WaveResultWire;
 }
 
 export interface WaveServiceDeps {
@@ -63,10 +66,10 @@ export interface WaveService {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function resultOf(job: JobView, fingerprint: string): WaveResult | undefined {
+function resultOf(job: JobView, fingerprint: string): WaveResultWire | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (renamed(r, { levels: "levelsTotal" }) as unknown as WaveResult) : undefined;
+  return isObj(r) ? (itemResultToWire(MEDIA_WAVEFORM, r) as WaveResultWire) : undefined;
 }
 
 export function makeWaveService(deps: WaveServiceDeps): WaveService {

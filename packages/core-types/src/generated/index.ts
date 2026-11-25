@@ -13002,7 +13002,9 @@ export interface ProxyParams {
   tier: ProxyTier;
 }
 /**
- * What `media.proxy` v1 answers for its item (the fingerprint).
+ * What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The
+ * stored shape never changes (#571): the wire names `decoder` `decoderName` and `size`
+ * `dimensions` as a job view or a media answer leaves the server.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyResult".
@@ -13030,17 +13032,17 @@ export interface ProxyResult {
   /**
    * The decoder's backend.
    */
-  decoderName: string;
-  /**
-   * The proxy's coded size.
-   */
-  dimensions: Size;
+  decoder: string;
   fellBack?: ProxyFallback[];
   /**
    * Proxy frames: the original's presented frames.
    */
   frames: number;
   key: string;
+  /**
+   * The proxy's coded size.
+   */
+  size: Size;
   tier: ProxyTier;
   toneMapped?: ToneMapped;
 }
@@ -14719,7 +14721,9 @@ export interface WaveParams {
   projectId?: string;
 }
 /**
- * What `media.waveform` v1 answers for its item (the fingerprint).
+ * What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The
+ * stored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a
+ * media answer leaves the server (the answer's `levels` lists them).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WaveResult".
@@ -14736,10 +14740,9 @@ export interface WaveResult {
   from: WaveFrom;
   key: string;
   /**
-   * How many levels `peaks.bin` holds (5): `levelsTotal`, as the answer's `levels` lists
-   * them (#571 item 18).
+   * Levels in `peaks.bin` (5).
    */
-  levelsTotal: number;
+  levels: number;
 }
 /**
  * What a resolved word range echoes: its indices, its display text (the words joined by one
