@@ -4,4 +4,4 @@ Goal: #697: the project, library and linked folders are known roots for plugin h
 Status: built; targeted tests, tsc and gates run (see Last verification). Not merged.
 Next step: review, then merge into sp4c-edit-breadth; close #697 citing the merge commit.
 Blockers/questions: none.
-Last verification: vitest plugins-hooks, plugins-calls, plugins-log-scrub, plugin command files; finisherd tsc; pnpm gates.
+Last verification: 2026-11-25 vitest plugins-hooks+calls+log-scrub 60/60, plugin command files 39 pass 2 skip; finisherd tsc ok; pnpm gates 57/57.
