@@ -1,8 +1,11 @@
 // #511: `pluginRedactPaths`, the hook payload a plugin reads: every string outside the project is
 // its file name; keys come back sorted; numbers keep their value; a text that is not JSON is
 // INVALID_REQUEST.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
-import { pluginCommandOutcome, pluginRedactPaths, pluginRedactProject } from "../index.js";
+import { Engine, pluginCommandOutcome, pluginRedactPaths, pluginRedactProject } from "../index.js";
 
 test("plugin_redact_paths_round_trip", () => {
   const out = pluginRedactPaths(JSON.stringify({ z: "/Users/x/a.mov", a: [0.1, 1e21, 9007199254740991, "../up/b.mov", "in/c.mov"], m: { k: "https://h/p/q.png" } }));
@@ -36,4 +39,20 @@ test("plugin_redact_project_text (#545): text positions lose the host's folders,
   expect(restored.ok && restored.kind === "tx" && restored.tx.ops[0]).toMatchObject({ value: "From /Users/My Name/plan.txt" });
   const kept = pluginCommandOutcome(json, out, fields);
   expect(kept.ok && kept.kind === "tx" && kept.tx.ops[0]).toMatchObject({ value: "From plan.txt" });
+});
+
+test("plugin_redact_project_floor (#725): a plugin reads the project with the reader floor snapshot.get serves", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "fin-node-floor-"));
+  try {
+    const e = await Engine.create(tmp, join(tmp, "p"), "Floor", "30");
+    const served = JSON.parse(await e.snapshot("main")).project as Record<string, unknown>;
+    await e.close();
+    const seen = JSON.parse(pluginRedactProject(JSON.stringify(served))) as Record<string, unknown>;
+    // Both through fin-store's `served_project`: the key and its value (omitted when the floor
+    // is the version) cannot differ, and nothing else does for a project with no host path.
+    expect(seen.minModelSchemaVersion).toBe(served.minModelSchemaVersion);
+    expect(seen).toEqual(served);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });

@@ -9,7 +9,8 @@
 //!   (`entity_conflict_in`, `overwrite_conflict`) name one (they label, never pass), else
 //!   `CHANGED_SINCE_SEEN`;
 //! - a position → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on the position's
-//!   track; `since.changes`: its item changes there); the neighbours of an item
+//!   track; `since.changes`: its item changes there, and its transition changes there when
+//!   the transition at the position's cut differs); the neighbours of an item
 //!   a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot → `SAME_PARAM`, as the
 //!   engine's slot rule.
 //!
@@ -294,8 +295,8 @@ impl<'a> Judge<'a> {
             .zip(b.positions.iter().zip(&a.positions))
             .zip(exempt)
             .find(|((_, (x, y)), old)| old.is_none() && x != y);
-        if let Some((((t, _), _), _)) = moved {
-            let (changes, shifts) = geometry(c, t);
+        if let Some((((t, _), (x, y)), _)) = moved {
+            let (changes, shifts) = geometry(c, t, x.cut != y.cut);
             out.push(hit(reasons::MOVED_SINCE_SEEN, changes, shifts));
         }
         let (mut removed, mut changed, mut whole) = (Vec::new(), Vec::new(), false);
@@ -361,7 +362,7 @@ impl<'a> Judge<'a> {
                 .find_map(|(e, (id, _))| {
                     (id == item).then(|| e.as_ref()?.chain.first().cloned())?
                 });
-            let (changes, shifts) = track.map(|t| geometry(c, &t)).unwrap_or_default();
+            let (changes, shifts) = track.map(|t| geometry(c, &t, false)).unwrap_or_default();
             out.push(hit(reasons::CHANGED_SINCE_SEEN, changes, shifts));
         }
         if let (Some(list), true) = (&plan.slot, b.slot != a.slot) {
