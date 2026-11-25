@@ -356,6 +356,9 @@ impl Runner<'_, '_, '_> {
                 name: rec.name.clone(),
                 archived: rec.archived,
                 recovers: Some(self.forest.rows[i].hash.clone()),
+                appender: None,
+                from: None,
+                at: None,
             };
             self.no_op_record(&parent, link)?;
         }

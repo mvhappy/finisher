@@ -217,6 +217,8 @@ fn branch_link() -> Link {
         fork_hash: None,
         epoch: 1,
         recovers: None,
+        parent: None,
+        appender: None,
     }
 }
 

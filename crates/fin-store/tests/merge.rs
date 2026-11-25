@@ -364,6 +364,7 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
                 merge_id: "m".into(),
                 from: br1.clone(),
                 origin: origin.into(),
+                source_at: None,
             })
         );
         assert_eq!(

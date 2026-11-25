@@ -13505,7 +13505,7 @@
           "type": "object"
         },
         {
-          "description": "A copy of `origin` from branch `from`, in merge group `merge_id`.",
+          "description": "A copy of `origin` from branch `from`, in merge group `merge_id`. `source_at` (format\n4, required there): the source head the merge merged (spec 4 §4.9.2).",
           "properties": {
             "from": {
               "type": "string"
@@ -13519,6 +13519,9 @@
             },
             "origin": {
               "type": "string"
+            },
+            "sourceAt": {
+              "$ref": "#/$defs/LogPos"
             }
           },
           "required": [
@@ -13594,8 +13597,11 @@
           "type": "object"
         },
         {
-          "description": "Creates branch `branch_id` forking from this record's branch at `fork_seq` (whose\ntxHash is `fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the\nquarantined `branch` record a recovered branch stands for.",
+          "description": "Creates branch `branch_id` forking from its parent at `fork_seq` (whose txHash is\n`fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the\nquarantined `branch` record a recovered branch stands for.\n\nFormat 4 (U2 stage 2, spec 4 §4.9.2): the record is the first of the new branch's own\nlog and names its `parent` and `appender` (the creating device's hash), both or\nneither. Without them it is an older folder's record, on its parent's log.",
           "properties": {
+            "appender": {
+              "type": "string"
+            },
             "branchId": {
               "type": "string"
             },
@@ -13619,6 +13625,9 @@
             "name": {
               "type": "string"
             },
+            "parent": {
+              "type": "string"
+            },
             "recovers": {
               "type": "string"
             }
@@ -13633,12 +13642,21 @@
           "type": "object"
         },
         {
-          "description": "Renames, archives or restores branch `branch_id`. `recovers`: the quarantined\n`branchSet` record a recovered one stands for.",
+          "description": "Renames, archives or restores branch `branch_id`. `recovers`: the quarantined\n`branchSet` record a recovered one stands for.\n\nSpec 4 §4.9.4 \"Branch authority\": a **transfer** names the new `appender`, the\neffective appender it takes over `from` (`\"home\"` for an untransferred `main`) and\nthe position `at` it is written on; a **foreign archive** is `archived: true` with\n`at` (the archived branch's head) and no `appender`.",
           "properties": {
+            "appender": {
+              "type": "string"
+            },
             "archived": {
               "type": "boolean"
             },
+            "at": {
+              "$ref": "#/$defs/LogPos"
+            },
             "branchId": {
+              "type": "string"
+            },
+            "from": {
               "type": "string"
             },
             "kind": {
@@ -14199,6 +14217,25 @@
         "error"
       ],
       "type": "string"
+    },
+    "LogPos": {
+      "additionalProperties": false,
+      "description": "A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a\n`merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4).",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "type": "object"
     },
     "LookFrame": {
       "description": "One rendered frame of a `media.look`.",

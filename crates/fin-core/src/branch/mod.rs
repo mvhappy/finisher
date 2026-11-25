@@ -17,6 +17,8 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::record::{Link, Record};
 
+mod fold;
+
 /// The root branch: the only one without a parent, never renamed or archived.
 pub const MAIN: &str = "main";
 
@@ -200,7 +202,7 @@ pub fn validate_checkpoint_name(name: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn malformed(rec: &Record, why: String) -> CoreError {
+pub(crate) fn malformed(rec: &Record, why: String) -> CoreError {
     CoreError::new(
         "INVALID_FORMAT",
         format!("record {} does not fit the branch index: {why}", rec.tx_id),
@@ -211,7 +213,7 @@ fn malformed(rec: &Record, why: String) -> CoreError {
 /// The branches of a project, by id, folded from the log (module docs).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BranchIndex {
-    by_id: BTreeMap<String, BranchInfo>,
+    pub(crate) by_id: BTreeMap<String, BranchInfo>,
 }
 
 impl BranchIndex {
@@ -235,18 +237,24 @@ impl BranchIndex {
     }
 
     /// Folds the record at `seq` of `branch`, whose bytes hash to `tx_hash`, into the index:
-    /// a `branch` record adds its branch (a child of `branch`), a `branchSet` renames,
-    /// archives or restores a child of `branch`; other kinds change nothing. A `branch`
-    /// record for an id the index holds is an id collision (two servers across a takeover,
-    /// Decision 33): the higher `epoch`, then the lower `txHash`, holds the id
-    /// ([`Absorbed::Replaced`] or [`Absorbed::Lost`]); the same record again is refused.
+    /// a `branch` record adds its branch, a `branchSet` renames, archives or restores one;
+    /// other kinds change nothing, except that an archived branch takes no record but its own
+    /// `branchSet` (spec 4 §4.9.2). A `branch` record for an id the index holds is an id
+    /// collision (two servers across a takeover, Decision 33): the higher `epoch`, then the
+    /// lower `txHash`, holds the id ([`Absorbed::Replaced`] or [`Absorbed::Lost`]); the same
+    /// record again is refused.
+    ///
+    /// Where a record belongs is told by its shape (`branch::fold`): a format-4
+    /// `branch` record (with `parent`) is the first record of its own branch, an older one is
+    /// on its parent's log; a `branchSet` is on the branch it names, an older one may be on
+    /// its parent's.
     ///
     /// A record the log of a project never holds is `INVALID_FORMAT`, and the index is left
-    /// as it was: a `branch` record on an unknown branch or forking at or above its own seq,
-    /// a `forkHash` present when `forkSeq` is 0 or absent when it is not (Decision 3), a
-    /// name the name rules refuse ([`validate_branch_name`]: it would not resolve or list
-    /// back), a non-`br<n>` id, a `branchSet` of an unknown branch or of a branch that is not
-    /// a child of `branch`.
+    /// as it was: a `branch` record off its place or off an unknown parent, a `forkHash`
+    /// present when `forkSeq` is 0 or absent when it is not (Decision 3), a name the name
+    /// rules refuse ([`validate_branch_name`]: it would not resolve or list back), a
+    /// non-`br<n>` id, a `branchSet` of an unknown branch or off its place, a record other
+    /// than its own `branchSet` on an archived branch.
     pub fn absorb(
         &mut self,
         branch: &str,
@@ -254,110 +262,50 @@ impl BranchIndex {
         rec: &Record,
         tx_hash: &str,
     ) -> Result<Absorbed, CoreError> {
-        match rec.link()? {
-            Link::Branch {
-                branch_id,
-                name,
-                fork_seq,
-                fork_hash,
-                epoch,
-                ..
-            } => {
-                if !self.by_id.contains_key(branch) {
-                    return Err(malformed(
-                        rec,
-                        format!("it is on unknown branch {branch:?}"),
-                    ));
-                }
-                if id_number(&branch_id).is_none() {
-                    return Err(malformed(rec, format!("{branch_id:?} is not a branch id")));
-                }
-                if fork_seq >= seq {
-                    return Err(malformed(
-                        rec,
-                        format!("it forks at seq {fork_seq}, not below its own seq {seq}"),
-                    ));
-                }
-                if fork_hash.is_some() != (fork_seq > 0) {
-                    return Err(malformed(
-                        rec,
-                        format!("forkHash must be present exactly when forkSeq ({fork_seq}) > 0"),
-                    ));
-                }
-                validate_branch_name(&name).map_err(|e| malformed(rec, e.message))?;
-                let info = BranchInfo {
-                    id: branch_id.clone(),
-                    name,
-                    parent: Some(branch.to_string()),
-                    fork_seq,
-                    fork_hash,
-                    created_seq: Some(seq),
-                    created_by: rec.author.clone(),
-                    created_at: rec.committed_at,
-                    record: Some(tx_hash.to_string()),
-                    epoch,
-                    archived: false,
-                    merged: false,
-                };
-                match self.by_id.get(&branch_id) {
-                    None => {
-                        self.by_id.insert(branch_id.clone(), info);
-                        Ok(Absorbed::Made(branch_id))
-                    }
-                    Some(old) if old.record.as_deref() == Some(tx_hash) => {
-                        Err(malformed(rec, format!("branch {branch_id} already exists")))
-                    }
-                    Some(old) if old.parent.is_none() => {
-                        Err(malformed(rec, format!("branch {branch_id} already exists")))
-                    }
-                    Some(old) if old.loses_to(epoch, tx_hash) => {
-                        let old = Box::new(old.clone());
-                        // The old branch's descendants go with it.
-                        let gone: Vec<String> = self
-                            .by_id
-                            .keys()
-                            .filter(|k| self.is_descendant(k, &branch_id))
-                            .cloned()
-                            .collect();
-                        for k in gone {
-                            self.by_id.remove(&k);
-                        }
-                        self.by_id.insert(branch_id.clone(), info);
-                        Ok(Absorbed::Replaced { id: branch_id, old })
-                    }
-                    Some(old) => Ok(Absorbed::Lost {
-                        id: branch_id,
-                        winner: old.record.clone().unwrap_or_default(),
-                    }),
-                }
+        let link = rec.link()?;
+        match link {
+            Link::Branch { .. } => {
+                let info = fold::branch_info(self, branch, seq, rec, &link, tx_hash)?;
+                Ok(self.insert_made(info))
             }
-            Link::BranchSet {
-                branch_id,
-                name,
-                archived,
-                ..
-            } => {
-                if let Some(name) = &name {
-                    validate_branch_name(name).map_err(|e| malformed(rec, e.message))?;
+            Link::BranchSet { .. } => fold::branch_set(self, branch, rec, &link),
+            _ => {
+                if self.by_id.get(branch).is_some_and(|i| i.archived) {
+                    return Err(malformed(rec, format!("branch {branch} is archived")));
                 }
-                let Some(info) = self.by_id.get_mut(&branch_id) else {
-                    return Err(malformed(rec, format!("branch {branch_id} is unknown")));
-                };
-                if info.parent.as_deref() != Some(branch) {
-                    return Err(malformed(
-                        rec,
-                        format!("branch {branch_id} is not a child of {branch}"),
-                    ));
-                }
-                if let Some(name) = name {
-                    info.name = name;
-                }
-                if let Some(archived) = archived {
-                    info.archived = archived;
-                }
-                Ok(Absorbed::Set(branch_id))
+                Ok(Absorbed::Nothing)
             }
-            _ => Ok(Absorbed::Nothing),
+        }
+    }
+
+    /// Adds the branch a `branch` record made, or settles the id collision it meets.
+    fn insert_made(&mut self, info: BranchInfo) -> Absorbed {
+        let branch_id = info.id.clone();
+        let (epoch, tx_hash) = (info.epoch, info.record.clone().unwrap_or_default());
+        match self.by_id.get(&branch_id) {
+            None => {
+                self.by_id.insert(branch_id.clone(), info);
+                Absorbed::Made(branch_id)
+            }
+            Some(old) if old.loses_to(epoch, &tx_hash) => {
+                let old = Box::new(old.clone());
+                // The old branch's descendants go with it.
+                let gone: Vec<String> = self
+                    .by_id
+                    .keys()
+                    .filter(|k| self.is_descendant(k, &branch_id))
+                    .cloned()
+                    .collect();
+                for k in gone {
+                    self.by_id.remove(&k);
+                }
+                self.by_id.insert(branch_id.clone(), info);
+                Absorbed::Replaced { id: branch_id, old }
+            }
+            Some(old) => Absorbed::Lost {
+                id: branch_id,
+                winner: old.record.clone().unwrap_or_default(),
+            },
         }
     }
 

@@ -355,6 +355,8 @@ pub(crate) fn plan_create_with(
         // with another server's record (Decision 33).
         epoch: ctx.epoch.unwrap_or(0),
         recovers,
+        parent: None,
+        appender: None,
     };
     let mut draft = metadata_draft(ctx, &parent, &r.tx_id, &r.author, link)?;
     draft.intent.args_hash = r.args_hash.clone();
@@ -428,6 +430,9 @@ fn plan_set(ctx: &mut WriteCtx<'_>, r: &BranchSet) -> Result<CommittedTx, StoreE
         name: r.name.clone(),
         archived: r.archived,
         recovers: None,
+        appender: None,
+        from: None,
+        at: None,
     };
     let mut draft = metadata_draft(ctx, &parent, &r.tx_id, &r.author, link)?;
     draft.intent.args_hash = r.args_hash.clone();

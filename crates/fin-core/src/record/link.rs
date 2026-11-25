@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Record, RecordKind, invalid_format};
+use super::{LogPos, Record, RecordKind, invalid_format};
 use crate::error::CoreError;
 
 /// The most origin ids one `drop` record names, `drops` and `undrops` together (plan 5E
@@ -33,11 +33,14 @@ pub enum Link {
     Redo {
         redoes: String,
     },
-    /// A copy of `origin` from branch `from`, in merge group `merge_id`.
+    /// A copy of `origin` from branch `from`, in merge group `merge_id`. `source_at` (format
+    /// 4, required there): the source head the merge merged (spec 4 §4.9.2).
     Merge {
         merge_id: String,
         from: String,
         origin: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_at: Option<LogPos>,
     },
     /// A copy of `origin` (its origin root) from branch `from`; `origin_hash` names the
     /// exact record when known; `recovers`: the quarantined record a recovered copy stands for
@@ -60,9 +63,13 @@ pub enum Link {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovers: Option<String>,
     },
-    /// Creates branch `branch_id` forking from this record's branch at `fork_seq` (whose
-    /// txHash is `fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the
+    /// Creates branch `branch_id` forking from its parent at `fork_seq` (whose txHash is
+    /// `fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the
     /// quarantined `branch` record a recovered branch stands for.
+    ///
+    /// Format 4 (U2 stage 2, spec 4 §4.9.2): the record is the first of the new branch's own
+    /// log and names its `parent` and `appender` (the creating device's hash), both or
+    /// neither. Without them it is an older folder's record, on its parent's log.
     Branch {
         branch_id: String,
         name: String,
@@ -72,9 +79,18 @@ pub enum Link {
         epoch: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovers: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        appender: Option<String>,
     },
     /// Renames, archives or restores branch `branch_id`. `recovers`: the quarantined
     /// `branchSet` record a recovered one stands for.
+    ///
+    /// Spec 4 §4.9.4 "Branch authority": a **transfer** names the new `appender`, the
+    /// effective appender it takes over `from` (`"home"` for an untransferred `main`) and
+    /// the position `at` it is written on; a **foreign archive** is `archived: true` with
+    /// `at` (the archived branch's head) and no `appender`.
     BranchSet {
         branch_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +99,12 @@ pub enum Link {
         archived: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovers: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        appender: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<LogPos>,
     },
     /// Drops (and undrops) origin roots of branch `from` for this record's branch: a merge
     /// into it leaves a dropped origin out (plan 5E Decisions 1–3). Each list sorted and
@@ -179,6 +201,10 @@ struct Fields {
     recovers: Option<String>,
     drops: Option<Vec<String>>,
     undrops: Option<Vec<String>>,
+    parent: Option<String>,
+    appender: Option<String>,
+    at: Option<LogPos>,
+    source_at: Option<LogPos>,
 }
 
 impl Fields {
@@ -192,10 +218,12 @@ impl Fields {
                 merge_id,
                 from,
                 origin,
+                source_at,
             } => {
                 f.merge_id = Some(merge_id);
                 f.from = Some(from);
                 f.origin = Some(origin);
+                f.source_at = source_at;
             }
             Link::CherryPick {
                 origin,
@@ -220,6 +248,8 @@ impl Fields {
                 fork_hash,
                 epoch,
                 recovers,
+                parent,
+                appender,
             } => {
                 f.branch_id = Some(branch_id);
                 f.name = Some(name);
@@ -227,17 +257,25 @@ impl Fields {
                 f.fork_hash = fork_hash;
                 f.epoch = Some(epoch);
                 f.recovers = recovers;
+                f.parent = parent;
+                f.appender = appender;
             }
             Link::BranchSet {
                 branch_id,
                 name,
                 archived,
                 recovers,
+                appender,
+                from,
+                at,
             } => {
                 f.branch_id = Some(branch_id);
                 f.name = name;
                 f.archived = archived;
                 f.recovers = recovers;
+                f.appender = appender;
+                f.from = from;
+                f.at = at;
             }
             Link::Drop {
                 from,
@@ -273,6 +311,10 @@ impl Fields {
             ("recovers", self.recovers.is_some()),
             ("drops", self.drops.is_some()),
             ("undrops", self.undrops.is_some()),
+            ("parent", self.parent.is_some()),
+            ("appender", self.appender.is_some()),
+            ("at", self.at.is_some()),
+            ("sourceAt", self.source_at.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, set)| set.then_some(name))
@@ -299,6 +341,10 @@ impl Record {
             recovers: self.recovers.clone(),
             drops: self.drops.clone(),
             undrops: self.undrops.clone(),
+            parent: self.parent.clone(),
+            appender: self.appender.clone(),
+            at: self.at.clone(),
+            source_at: self.source_at.clone(),
         }
     }
 
@@ -326,6 +372,7 @@ impl Record {
                 merge_id: f.merge_id.clone().ok_or_else(|| need("mergeId"))?,
                 from: f.from.clone().ok_or_else(|| need("from"))?,
                 origin: f.origin.clone().ok_or_else(|| need("origin"))?,
+                source_at: f.source_at.clone(),
             },
             RecordKind::CherryPick => Link::CherryPick {
                 origin: f.origin.clone().ok_or_else(|| need("origin"))?,
@@ -347,12 +394,17 @@ impl Record {
                 fork_hash: f.fork_hash.clone(),
                 epoch: f.epoch.ok_or_else(|| need("epoch"))?,
                 recovers: f.recovers.clone(),
+                parent: f.parent.clone(),
+                appender: f.appender.clone(),
             },
             RecordKind::BranchSet => Link::BranchSet {
                 branch_id: f.branch_id.clone().ok_or_else(|| need("branchId"))?,
                 name: f.name.clone(),
                 archived: f.archived,
                 recovers: f.recovers.clone(),
+                appender: f.appender.clone(),
+                from: f.from.clone(),
+                at: f.at.clone(),
             },
             RecordKind::Drop => {
                 check_drop_lists(f.drops.as_deref(), f.undrops.as_deref())?;
@@ -397,6 +449,7 @@ impl Record {
             }
             _ => {}
         }
+        super::format::check_link_shape(&link)?;
         if !self.kind.has_ops()
             && !(self.intent.ops.is_empty() && self.resolved.is_empty() && self.inverse.is_empty())
         {
@@ -428,6 +481,10 @@ impl Record {
         self.recovers = f.recovers;
         self.drops = f.drops;
         self.undrops = f.undrops;
+        self.parent = f.parent;
+        self.appender = f.appender;
+        self.at = f.at;
+        self.source_at = f.source_at;
     }
 }
 

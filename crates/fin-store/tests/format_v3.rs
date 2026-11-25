@@ -98,7 +98,8 @@ fn segment_with_drop_is_v3() {
         ),
         (2, 2, 3, 3)
     );
-    assert_eq!(fin_core::record_format(fin_core::RecordKind::Drop), (3, 3));
+    // The record format is 4 for every kind since U2 stage 2 (fin-core
+    // `one_record_format_for_every_kind`); the segment versions above still follow content.
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t0", vec![asset("/m/a.mov")]);

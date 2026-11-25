@@ -135,6 +135,7 @@ fn merge_group_is_one_unit() {
                 merge_id: mid.into(),
                 from: "br1".into(),
                 origin: format!("x-{mid}-{k}"),
+                source_at: None,
             };
             log.append_link("main", &format!("{mid}-{k}"), "alice", link, vec![op]);
         }
@@ -185,6 +186,7 @@ fn merged_away_drops_stack_only_for_merge_into_non_descendant() {
         merge_id: "mc".into(),
         from: "br1".into(),
         origin: "e3".into(),
+        source_at: None,
     };
     copy(&mut log, "br2", "mc-1", into_child);
     let pick = Link::CherryPick {
@@ -201,6 +203,7 @@ fn merged_away_drops_stack_only_for_merge_into_non_descendant() {
         merge_id: "mm".into(),
         from: "br1".into(),
         origin: "e2".into(),
+        source_at: None,
     };
     copy(&mut log, "main", "mm-1", into_main);
     assert_eq!(ids(&log.stacks("br1", "alice").undo), ["e3"]);

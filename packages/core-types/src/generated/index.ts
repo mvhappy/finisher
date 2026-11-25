@@ -1417,6 +1417,7 @@ export type Link =
       kind: "merge";
       mergeId: string;
       origin: string;
+      sourceAt?: LogPos;
     }
   | {
       from: string;
@@ -1435,17 +1436,22 @@ export type Link =
       recovers?: string;
     }
   | {
+      appender?: string;
       branchId: string;
       epoch: number;
       forkHash?: string;
       forkSeq: number;
       kind: "branch";
       name: string;
+      parent?: string;
       recovers?: string;
     }
   | {
+      appender?: string;
       archived?: boolean;
+      at?: LogPos;
       branchId: string;
+      from?: string;
       kind: "branchSet";
       name?: string;
       recovers?: string;
@@ -6738,6 +6744,17 @@ export interface CommittedTx {
   minSchemaVersion?: number;
   rev: number;
   tx: Tx;
+}
+/**
+ * A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a
+ * `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LogPos".
+ */
+export interface LogPos {
+  hash: string;
+  seq: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

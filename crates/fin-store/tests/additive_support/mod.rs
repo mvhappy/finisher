@@ -309,6 +309,8 @@ pub fn branch_record(seq: u64, parent: &str, id: &str, fork_seq: u64, fork_hash:
         fork_hash: Some(fork_hash.into()),
         epoch: 0,
         recovers: None,
+        parent: None,
+        appender: None,
     });
     encode_record(&r)
 }

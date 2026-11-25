@@ -187,6 +187,8 @@ fn create_branch_appends_branch_record_on_parent() {
             fork_hash: Some(fork_hash.clone()),
             epoch: 1,
             recovers: None,
+            parent: None,
+            appender: None,
         })
     );
     assert_eq!(s.head(MAIN), 3);
@@ -333,6 +335,8 @@ fn from_older_seq_forks_there() {
             fork_hash: Some(hash_at(&s, MAIN, 1)),
             epoch: 1,
             recovers: None,
+            parent: None,
+            appender: None,
         })
     );
     assert_eq!(c.branch.head, 1);
@@ -380,6 +384,8 @@ fn fork_at_zero_has_null_fork_hash() {
             fork_hash: None,
             epoch: 1,
             recovers: None,
+            parent: None,
+            appender: None,
         })
     );
     let (rev, p) = s.snapshot(br1.as_str()).unwrap();
@@ -516,6 +522,9 @@ fn restore_onto_taken_name_needs_as() {
             name: Some("feature-old".into()),
             archived: Some(false),
             recovers: None,
+            appender: None,
+            from: None,
+            at: None,
         })
     );
     assert_eq!(s.resolve_branch("feature-old").unwrap(), br1.as_str());
@@ -543,6 +552,9 @@ fn rename_and_archive_are_branch_set_on_parent() {
             name: Some("deeper".into()),
             archived: None,
             recovers: None,
+            appender: None,
+            from: None,
+            at: None,
         })
     );
     let a = s
