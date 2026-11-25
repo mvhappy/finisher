@@ -457,6 +457,8 @@ export class AgentApprovals implements Approvals {
       // The answer-time lookup writes nothing, so it may be interrupted (a client gone, a timeout)...
       const now = writes && d.portableNow !== undefined ? yield* Effect.tryPromise({ try: () => d.portableNow!(a, remember!), catch: toFinError }) : undefined;
       // ...but the write and the recorded answer are one step: never a rule without its answer (#717 review B1).
+      // An interrupted answer here waits for `approve` (the session's queue to drain, bounded by its hooks'
+      // timeouts): never put a step that can wait without bound in this block.
       return yield* Effect.uninterruptible(Effect.gen(function* () {
         const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
         const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));

@@ -636,9 +636,20 @@ describe("an interrupted answer (#717 review B1)", () => {
     const base = hostEnv();
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const reached = new Promise<void>((r) => (started = r));
+    let looked: Promise<string> | undefined;
     const isDir = (p: string) => p.replace(/[\\/]+$/, "") === p1;
-    const env: PathEnv = { ...base, realpathAsync: (p: string) => (isDir(p) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
-    const d = { ...deps(), platform: env };
+    const env: PathEnv = {
+      ...base,
+      realpathAsync: (p: string) => {
+        if (!isDir(p)) return Promise.resolve(base.realpath(p));
+        started();
+        return (looked ??= held.then(() => base.realpath(p)));
+      },
+    };
+    const audited: unknown[] = [];
+    const d = { ...deps(), audit: { append: (e: unknown) => void audited.push(e) } as never, platform: env };
     let approved = 0;
     const approvals = new AgentApprovals({
       control,
@@ -649,12 +660,16 @@ describe("an interrupted answer (#717 review B1)", () => {
       remember: (a, decision, scope, by, now) => remember(d, a, decision, scope, by, now),
     });
     const fiber = Effect.runFork(approvals.answer(approval.id, "allow", PEOPLE, "project"));
-    await new Promise((r) => setTimeout(r, 20));
+    // Interrupted once the lookup is under way, then the lookup lets go and settles.
+    await reached;
     await Effect.runPromise(Fiber.interrupt(fiber));
     release();
-    await new Promise((r) => setTimeout(r, 20));
+    await looked;
+    await new Promise((r) => setImmediate(r));
     expect(existsSync(remembered())).toBe(false);
     expect(approved).toBe(0);
+    expect(audited).toEqual([]);
+    expect(list().rules.filter((r) => r.source === REMEMBERED_FILE)).toEqual([]);
     // Not interrupted, the same answer writes the rule and records the answer.
     const r = await Effect.runPromise(approvals.answer(approval.id, "allow", PEOPLE, "project"));
     expect(r.rule).toMatchObject({ command: PORTABLE_A, layer: "project" });

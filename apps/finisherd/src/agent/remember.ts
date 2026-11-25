@@ -19,7 +19,7 @@
 // portable name (`subject.portable`, `tool:<Tool>(${project}/<relative>)`) and offers `project`
 // again; there the portable name is written, to the file's `portable` list, never the host path.
 // The name is recomputed from the card's host path at answer time, off the event loop
-// (`rememberAnswer`, `portable-names.ts` `portableAt`; #717); a file moved or linked since
+// (`portableNowOf`, `portable-names.ts` `portableAt`; #717); a file moved or linked since
 // (another name, or none), or one whose path or project folder does not answer in time, is
 // refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
 // portable card whose host path no rule can hold offers `project` alone (`portableOnly`).
@@ -112,14 +112,14 @@ export async function portableNowOf(d: RememberDeps, a: Approval, scope: Remembe
   return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform);
 }
 
-/** `portableNowOf`, then `remember` (tests and callers with no answer to record). */
+/** `portableNowOf`, then `remember`: a test helper (the answer path splits the two, `approvals.ts`). */
 export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
   return remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
 }
 
 /**
  * The rule a `remember` asks for, written where its scope says (module docs). `portableNow`: the
- * card's portable name at answer time (`rememberAnswer`); without it a portable card is refused
+ * card's portable name at answer time (`portableNowOf`); without it a portable card is refused
  * `project`, never looked up here on the event loop.
  */
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: string): Remembered {
