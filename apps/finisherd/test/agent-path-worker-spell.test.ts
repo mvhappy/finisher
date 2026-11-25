@@ -15,6 +15,8 @@ import { type Explained, providerPermissions, type ProviderRequest } from "../sr
 import { PathWorker } from "../src/agent/path-worker.ts";
 import { portableNowAt } from "../src/agent/portable-names.ts";
 import { placeAgent } from "../src/agent/codex/agent-places.ts";
+import { LayeredRules } from "../src/agent/rule-layers.ts";
+import type { RuleStore } from "../src/agent/rule-store.ts";
 import { checkAgentRoots, isPlaces } from "../src/agent/codex/probe-check.ts";
 import { portableNowOf, remember, type RememberDeps } from "../src/agent/remember.ts";
 import type { Approval } from "@finisher/contracts";
@@ -321,5 +323,17 @@ describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)",
     // A path the places do not hold was never resolved: the check counts it in the agent's folders.
     const skills = { data: [{ cwd: ws, errors: [], skills: [{ name: "s", description: "", enabled: true, scope: "user" as const, path: join(dead, "s", "SKILL.md") }] }] };
     expect(checkAgentRoots(skills as never, { data: [] }, placed)).toMatchObject({ details: { item: "agentLayer", kind: "skill" } });
+  });
+  test("a project's rule files on a dead mount: the decision denies `project.unreadable`, late, the loop free (#530 re-check)", async () => {
+    // A rule store with nothing in it: the project's files are what is read.
+    const store = { trustOf: () => undefined, applicable: () => [], proves: () => false, bindingOf: () => undefined, keepRemembered: () => {}, keepDeclined: () => {} } as unknown as RuleStore;
+    const layered = (dir: string, paths: PathWorker) => new LayeredRules({ serverData: join(tmp, "data"), store, roles: new Map(), dirOf: () => dir, worker: paths });
+    const decide = (rules: LayeredRules) => Effect.runPromise(providerPermissions({ rules, dirOf: () => proj, platform: HOST, home: tmp, paths: worker() }).explain(session, { tool: "Read", input: { file_path: join(tmp, "live", "a.txt") }, workspace: { real: ws, given: ws } }));
+    expect(await decide(layered(proj, worker()))).toMatchObject({ decision: "allow" });
+    const nas = join(tmp, "nas");
+    mkdirSync(join(nas, "P2"), { recursive: true });
+    const r = await ticking(() => decide(layered(join(nas, "P2"), worker([nas]))));
+    expect(r.value).toMatchObject({ decision: "deny", rule: "project.unreadable", late: { what: "rulesFile" } });
+    expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
   });
 });

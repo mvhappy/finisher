@@ -544,7 +544,8 @@ describe("P1 residuals (#717)", () => {
     const env: PathEnv = { ...base, realpathAsync: (p: string) => (asked.push(p), isDir(p, p1) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
     const decision = explain(read(join(p1, "docs", "a.md")), S1, env);
     // The portable deny's folder (under the project folder as given) is asked while the project folder has not answered.
-    for (let i = 0; i < 200 && !asksFor(asked, "docs", "secret.md"); i++) await flush();
+    // (After the project's rule files are read in the path worker, #530: a thread's round trip, not a few turns.)
+    for (let end = Date.now() + 10_000; !asksFor(asked, "docs", "secret.md") && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
     expect(asked.some((p) => isDir(p, p1))).toBe(true);
     expect(asksFor(asked, "docs", "secret.md")).toBe(true);
     expect(asksFor(asked, "outside")).toBe(true);

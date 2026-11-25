@@ -7,18 +7,23 @@
 // (`Layered.inert`, listed `unmapped`); an allow counts as remembered only when its record is
 // proven and bound to the root's mapping now (`rootBinding`).
 import type { Rule, Session } from "@finisher/contracts";
+import { type FileSnapshot, prefetchFiles, withSnapshot } from "./file-cache.ts";
+import type { Late } from "./path-identity.ts";
+import type { PathWorker } from "./path-worker.ts";
 import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
 import { bindingFor, isRootCommand, type MappedRoot, type RootRegistry, rootOf } from "./portable-roots.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import type { Lifts, RememberedScope } from "./rules.ts";
-import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, pruneRemembered, userRules } from "./trust.ts";
+import { managedRules, NO_PROJECT_RULES, projectFiles, projectLayer, type ProjectRules, projectRules, pruneRemembered, RULES_FILE, unreadable, userRules } from "./trust.ts";
 
 /** Where a call stands for the rule layers. */
 export interface RuleContext {
   readonly session?: Session;
   /** The call's projects: the session's and every one the call names. */
   readonly projectIds?: readonly string[];
+  /** Their files as read off the event loop (`RuleSource.prefetch`); none: read now (a person's listing, a test). */
+  readonly files?: FileSnapshot;
 }
 
 /** Every applicable rule of a call, and whether each project's file applies. */
@@ -31,11 +36,18 @@ export interface Layered {
   readonly inert?: readonly Rule[];
   /** The mapped roots the layers were taken with (#687 P5): the file tools' names and lifts use the same. */
   readonly roots?: readonly MappedRoot[];
+  /** The project files did not answer in time (`RuleContext.files`): every call is denied by `project.unreadable`, late. */
+  readonly late?: Late;
 }
 
 export interface RuleSource {
   layers(ctx: RuleContext): Layered;
+  /** Reads the project files `ctx`'s layers need off the event loop, bounded (#530 re-check): pass them as `RuleContext.files`. */
+  prefetch?(ctx: RuleContext): Promise<FileSnapshot>;
 }
+
+/** The project ids of a call (`RuleContext`): the session's first. */
+const idsOf = (ctx: RuleContext): string[] => [...new Set([...(ctx.session === undefined ? [] : [ctx.session.projectId]), ...(ctx.projectIds ?? [])])];
 
 export interface LayeredRulesDeps {
   readonly serverData: string;
@@ -45,6 +57,8 @@ export interface LayeredRulesDeps {
   readonly dirOf: (projectId: string) => string | undefined;
   /** The server's linked folders and libraries (#687 P5); none: no root line applies or lifts. */
   readonly roots?: RootRegistry;
+  /** Reads the project files off the event loop (`prefetch`); default this finisherd's path worker. */
+  readonly worker?: PathWorker;
 }
 
 /** The five layers as the server holds them (module docs; `trust.ts` for the files). */
@@ -72,8 +86,26 @@ export class LayeredRules implements RuleSource {
     return p;
   }
 
+  /** The files of `ctx`'s projects, read in the path worker (`file-cache.ts` `prefetchFiles`). */
+  prefetch(ctx: RuleContext): Promise<FileSnapshot> {
+    const dirs = idsOf(ctx).flatMap((id) => {
+      const dir = this.#d.dirOf(id);
+      return dir === undefined ? [] : [dir];
+    });
+    return prefetchFiles(dirs.flatMap((d) => projectFiles(d)), this.#d.worker);
+  }
+
   layers(ctx: RuleContext): Layered {
-    const ids = [...new Set([...(ctx.session === undefined ? [] : [ctx.session.projectId]), ...(ctx.projectIds ?? [])])];
+    if (ctx.files === undefined) return this.#layers(ctx);
+    const files = ctx.files;
+    const layered = withSnapshot(files, () => this.#layers(ctx));
+    if (!files.late) return layered;
+    // Not read in time (a project on a mount that does not answer): denied, late, never decided without its rules.
+    return { ...layered, rules: [unreadable("project", RULES_FILE), ...layered.rules], late: { what: "rulesFile" } };
+  }
+
+  #layers(ctx: RuleContext): Layered {
+    const ids = idsOf(ctx);
     const projects = new Map(ids.map((id) => [id, this.project(id)]));
     const role = ctx.session === undefined ? [] : (this.#d.roles.get(ctx.session.role)?.rules ?? []);
     // The local rules of each project (those naming none come back for each: kept once).

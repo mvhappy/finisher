@@ -71,7 +71,6 @@
 //   reason: changed}`) changes nothing, the trust included. A file read whole as nothing (not rules,
 //   another version, conflicted) adopts nothing and the trust goes through; without the hash or the
 //   ids (an older client) nothing is adopted.
-import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { PortableCommand, PortableShape, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
@@ -79,7 +78,7 @@ import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
 import { adoptAll, adoptionOf, rootsHashOf } from "./adopt.ts";
 import { isRootCommand, type MappedRoot } from "./portable-roots.ts";
-import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readBytesOnce, readCached, readCachedBytes } from "./file-cache.ts";
+import { CONFIG_FILE_MAX, entryKind, type FileWanted, firstLine, hashOf, RACY_MS, type Read as FileRead, readBytesOnce, readCached, readCachedBytes } from "./file-cache.ts";
 import { exactlyRememberable, hasConflictMarkers, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 
@@ -252,14 +251,20 @@ const NO_REMEMBERED_FILE: Remembered = { rules: [], skipped: [], hash: NO_FILE }
 /** A file holding git conflict markers is skipped whole, never parsed nor resolved (#687 Q9). */
 const parseRememberedBytes = (bytes: Buffer): Remembered => (hasConflictMarkers(bytes) ? fileSkipped("conflicted") : parseRemembered(JSON.parse(bytes.toString("utf8"))));
 
-/** `finisher.remembered.json` of `dir`, never through a link (module docs): `undefined` when it is a regular file to read. */
+/** `finisher.remembered.json` of `dir`, never through a link (module docs): `undefined` when it is a regular file to read (a decision's snapshot says, `file-cache.ts`). */
 function notRegularRemembered(path: string): Remembered | undefined {
-  try {
-    return lstatSync(path).isFile() ? undefined : fileSkipped("unreadable");
-  } catch (e) {
-    const code = (e as { code?: unknown }).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? NO_REMEMBERED_FILE : fileSkipped("unreadable");
-  }
+  const kind = entryKind(path);
+  return kind === "file" ? undefined : kind === "absent" ? NO_REMEMBERED_FILE : fileSkipped("unreadable");
+}
+
+/** The files a project's rules are read from (`rule-layers.ts` reads them off the event loop first, `file-cache.ts` `prefetchFiles`). */
+export function projectFiles(dir: string): readonly FileWanted[] {
+  const rules = join(dir, RULES_FILE);
+  const remembered = join(dir, REMEMBERED_FILE);
+  return [
+    { path: rules, slot: `project\0${rules}` },
+    { path: remembered, slot: `remembered\0${remembered}`, regular: true },
+  ];
 }
 
 /** `finisher.remembered.json` of `dir`, never through a link (module docs), cached as the rule files are. */

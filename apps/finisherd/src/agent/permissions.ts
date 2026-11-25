@@ -285,10 +285,17 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
   if (typeof d.platform !== "object") void (d.paths ?? pathWorker()).prewarm();
   const decide = (s: Session, req: ProviderRequest, facts: Facts) =>
     Effect.gen(function* () {
-      const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      // The project's rule files read off the event loop first (#530 re-check, `rule-layers.ts`).
+      const files = d.rules.prefetch === undefined ? undefined : yield* Effect.promise(() => d.rules.prefetch!({ session: s }));
+      const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s, ...(files === undefined ? {} : { files }) }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
       const text = textOf(req.input);
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
+      // Not read in time: denied, late (retryable), never decided without the project's rules.
+      if (layered.late !== undefined) {
+        facts.late = layered.late;
+        return { decision: "deny", reason: "rule", rule: "project.unreadable", layer: "project", command: names[0]! } satisfies Explained;
+      }
       const dirOfSession = d.dirOf(s.projectId);
       // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
       // the fallback's project folder is looked up again where each check runs (after the waits),

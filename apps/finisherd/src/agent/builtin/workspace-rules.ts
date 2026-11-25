@@ -207,6 +207,7 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
 function lateWhat(late: Late): string {
   if (late.what === "ruleFolder") return `the folder of rule ${late.rule ?? "?"} did not resolve in time`;
   if (late.what === "pathWorker") return "Finisher's path checks did not finish in time";
+  if (late.what === "rulesFile") return "the project's rule files could not be read in time";
   return "a path of this call did not resolve in time";
 }
 const lateError = (late: Late, again = false) =>
