@@ -100,6 +100,11 @@ impl Store {
         self.pick(&common, Which::CherryPick, |ctx| {
             let txn = ctx.txn;
             let into = ctx.target(&r.into)?.id;
+            // The origin's branch is a pick source: refused while it rests on a differing seed
+            // (#578).
+            if let Some(source) = origin_branch(txn, &r.origin)? {
+                ctx.refuse_catching_up(&source)?;
+            }
             let measurer = ctx.measurer.clone();
             let when_lost = ctx.when_lost;
             let head = ctx.head(&into)?;
@@ -262,5 +267,14 @@ fn tx_hash(conn: &rusqlite::Connection, tx_id: &str) -> Result<Option<String>, S
     Ok(conn
         .prepare_cached("SELECT tx_hash FROM txs WHERE tx_id = ?1")?
         .query_row(params![tx_id], |r| r.get(0))
+        .optional()?)
+}
+
+/// The branch of record `tx_id`, if it exists.
+fn origin_branch(conn: &rusqlite::Connection, tx_id: &str) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row("SELECT branch FROM txs WHERE tx_id = ?1", [tx_id], |r| {
+            r.get(0)
+        })
         .optional()?)
 }
