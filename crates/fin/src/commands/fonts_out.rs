@@ -9,7 +9,19 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::super::edit::out::{Committed, Planned};
 use super::super::item::out::resolved;
+
+/// `fin fonts repin`: the commit, the head it left `unchanged` (the pin already holds the
+/// catalog's file: no commit, no record, as `asset reprobe` answers, #712), or with
+/// `--dry-run` the plan; `kind` says which.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RepinOutput {
+    Committed(Committed<FontsRepin>),
+    Unchanged(RepinUnchanged),
+    Planned(Planned<FontsRepin>),
+}
 
 /// `fin fonts ls`: the catalog, or with `--pinned` this branch's pins; `kind` says which.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -164,8 +176,8 @@ resolved! {
 
     /// `fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:
     /// `before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when
-    /// the commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit
-    /// changes nothing).
+    /// the commit cannot tell (a keyed retry); `unchanged` when both are the same (then nothing
+    /// is committed, #712; a `batch` line commits with the others).
     FontsRepin {
         pub key: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
@@ -185,5 +197,12 @@ resolved! {
     /// `fonts.unpin`.
     FontsUnpin {
         pub key: String,
+    }
+
+    /// A repin that changes nothing: `rev` the head's, nothing committed.
+    RepinUnchanged {
+        pub unchanged: bool,
+        pub rev: u64,
+        pub resolved: FontsRepin,
     }
 }

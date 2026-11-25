@@ -349,13 +349,18 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         "pin a catalog face (or a font asset's) by SHA-256",
         || schema_of::<fonts::PinArgs>("fonts.pin"),
     ),
-    edit::<fonts::out::FontsRepin>(
-        "fonts.repin",
-        "fonts",
-        "<key> [--catalog-version <v>]",
-        "move a catalog pin to this server's catalog file",
-        || schema_of::<fonts::RepinArgs>("fonts.repin"),
-    ),
+    // A composable write whose answer may also be `unchanged` (#712).
+    Command {
+        output: output_of::<fonts::out::RepinOutput>(),
+        ..cmd(
+            "fonts.repin",
+            "fonts",
+            "<key> [--catalog-version <v>]",
+            "move a catalog pin to this server's catalog file",
+            true,
+            || schema_of::<fonts::RepinArgs>("fonts.repin"),
+        )
+    },
     edit::<fonts::out::FontsUnpin>(
         "fonts.unpin",
         "fonts",

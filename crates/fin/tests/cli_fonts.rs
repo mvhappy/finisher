@@ -259,10 +259,23 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
                 "pinnedBefore": { "sha256": sha256(&old), "catalog": "2026.11.1" },
                 "pinnedAfter": { "sha256": sha256(&new), "catalog": "2026.11.2" } })
     );
+    assert_eq!(repin["kind"], "committed", "{repin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned", "--detail"]));
     assert_eq!(pinned["pins"][0]["sha256"], sha256(&new));
-    // Unused now: unpin removes it.
-    ok(fin(&sd, &dir, &["fonts", "unpin", "Test Sans|400|normal"]));
+    // Again to the catalog the pin holds (#712): nothing committed, the head where it was.
+    let key = "Test Sans|400|normal";
+    let again = ok(fin(&sd, &dir, &["fonts", "repin", key]));
+    assert_eq!(again["kind"], "unchanged", "{again}");
+    assert_eq!(again["unchanged"], true);
+    assert_eq!(again["rev"], repin["rev"], "{again}");
+    assert_eq!(again["resolved"]["unchanged"], true);
+    assert_eq!(again.get("txId"), None, "{again}");
+    // Its dry run answers the plan, as before.
+    let dry = ok(fin(&sd, &dir, &["fonts", "repin", key, "--dry-run"]));
+    assert_eq!(dry["kind"], "planned", "{dry}");
+    // Unused now: unpin removes it, the next commit after the repin's.
+    let unpin = ok(fin(&sd, &dir, &["fonts", "unpin", key]));
+    assert_eq!(unpin["rev"], repin["rev"].as_u64().unwrap() + 1, "{unpin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned"]));
     assert_eq!(pinned["pins"], json!([]));
 }
