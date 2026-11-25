@@ -1,7 +1,7 @@
 # fu-363-sweep-busy
 
-Goal: calls right after a project open never fail with ENGINE_BUSY because of the #363 matte sweep.
-Status: fix in place (fin-node `sweepMattes` runs in place, not as a long call); test added.
-Next step: owner review and land into sp4c-edit-breadth.
+Goal: calls right after a project open never fail with ENGINE_BUSY because of the #363 matte sweep, and no libuv thread parks for it.
+Status: sweepMattes is a long call again; the registry runs a call it refused again once it settles (`pastExclusive`); review blocker fixed.
+Next step: re-review and land into sp4c-edit-breadth.
 Blockers/questions: none.
-Last verification: matte-sweep + plugins-hooks + hooks-review 56/56; full finisherd 7113 pass, 1 unrelated flake (library diff.property coverage); cargo test fin-node, clippy -D warnings, typecheck, gates 57/57.
+Last verification: sweep + plugins-hooks + hooks-review 57/57; full finisherd 7158 pass, 0 fail; cargo test fin-node 327 / test-hooks 352; clippy -D warnings both; typecheck; gates 57/57.
