@@ -47,7 +47,13 @@ pub enum Case {
 }
 
 /// A history of alice's and bob's records (`alice[i]`: whose), each record whose `undo[i]` is
-/// set being the undo of its author's previous record (a put-back), when that applies.
+/// set being the undo of its author's previous record (a put-back, or a redo of an undo).
+/// An undo is an internal apply, as the history plans it (#703): its inverses may name a
+/// slide's sides, an item's own restore, which a client's write may not (#729). It panics
+/// when the inverse does not apply right after the record it undoes; when a record of the
+/// other author since meets it, the history would rebase it (`history::undo`), which this one
+/// does not (#745): counted ([`take_undos`]), the author writes `gs[i]` instead. One that
+/// applies there is committed raw, unrebased, and counted too.
 pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
     let mut log = Log::new(base.clone());
     for (i, g) in gs.iter().enumerate() {
@@ -60,9 +66,27 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
         let own = log.records.iter().rposition(|c| c.tx.author == author);
         if let (true, Some(r)) = (undo[i % undo.len()], own) {
             let t = mine(author, "probe", 0, log.inverses[r].clone());
-            if apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t)).is_ok() {
-                log.commit(author, &format!("u{i}"), t.ops);
-                continue;
+            let internal = fin_core::ApplyMode::Internal;
+            match apply_tx_mode(&state, &t, &mut MemIds::after(&state), internal) {
+                Ok(_) => {
+                    // What `mixed` applied undos in before #729: client, unless an op is
+                    // internal.
+                    let refused =
+                        apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t));
+                    count_undo(&t.ops, refused.is_err());
+                    if r + 1 < log.records.len() {
+                        bump(&UNDO_OVER);
+                    }
+                    log.commit_in(author, &format!("u{i}"), t.ops, internal);
+                    continue;
+                }
+                Err(e) if r + 1 == log.records.len() => {
+                    panic!(
+                        "u{i}: the undo of r{r} does not apply after it: {e}\n{:?}",
+                        t.ops
+                    )
+                }
+                Err(_) => bump(&UNDO_STALE),
             }
         }
         let mut w = World::new(&state, MemIds::after(&state), true);
@@ -74,6 +98,50 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
         }
     }
     log
+}
+
+/// How [`mixed`]'s undos came out on this thread since the last [`take_undos`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Undos {
+    /// Committed (internal applies).
+    pub committed: usize,
+    /// Committed, though an apply in [`mode_of`] their ops (a client's, unless an op is
+    /// internal) refuses them: before #729 `mixed` wrote another record in their place.
+    pub client_refused: usize,
+    /// Committed undos (or redos) of a slide: their inverse a slide naming its sides.
+    pub slides: usize,
+    /// Not committed: stale, a record of the other author since meets the inverse.
+    pub stale: usize,
+    /// Committed as the raw inverse over records of the other author since, which the history
+    /// would rebase over them first (#745): what it commits may differ.
+    pub over: usize,
+}
+
+fn count_undo(ops: &[Op], client_refused: bool) {
+    bump(&UNDO_COMMITTED);
+    if client_refused {
+        bump(&UNDO_CLIENT_REFUSED);
+    }
+    if ops.iter().any(|op| matches!(op, Op::ItemSlide(_))) {
+        bump(&UNDO_SLIDES);
+    }
+}
+
+/// [`mixed`]'s undos on this thread since the last call.
+pub fn take_undos() -> Undos {
+    let take = |c: &'static std::thread::LocalKey<std::cell::Cell<usize>>| c.with(|x| x.replace(0));
+    Undos {
+        committed: take(&UNDO_COMMITTED),
+        client_refused: take(&UNDO_CLIENT_REFUSED),
+        slides: take(&UNDO_SLIDES),
+        stale: take(&UNDO_STALE),
+        over: take(&UNDO_OVER),
+    }
+}
+
+/// Whether record `c` is an undo of [`mixed`]'s (or a redo) whose inverse is a slide.
+pub fn undoes_a_slide(c: &fin_core::CommittedTx) -> bool {
+    c.tx.tx_id.starts_with('u') && c.tx.ops.iter().any(|op| matches!(op, Op::ItemSlide(_)))
 }
 
 /// The tracks and times `op` places at.
@@ -380,6 +448,19 @@ thread_local! {
     static GATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HOISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LINKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_COMMITTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_CLIENT_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_SLIDES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_STALE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMPARED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The records of the window the last case on this thread compared ours with: bob's records it
+/// replayed and, when hoisted, alice's records it applied below them. Empty unless the case
+/// got that far; not alice's transparent runs nor records after the base.
+pub fn take_compared() -> Vec<usize> {
+    COMPARED.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 fn bump(c: &'static std::thread::LocalKey<std::cell::Cell<usize>>) {
@@ -522,6 +603,7 @@ fn check(
     ops: Vec<Op>,
     judge: bool,
 ) -> Result<Case, TestCaseError> {
+    COMPARED.with(|c| c.borrow_mut().clear());
     let (frame, head) = (&log.states[base], log.head());
     if ops.is_empty() {
         return Ok(Case::Skipped);
@@ -599,6 +681,7 @@ fn check(
     let (start, shifts) = match hoisted(log, (seen, base), &mine, &all)? {
         Some((start, shifts)) => {
             replayed = all;
+            COMPARED.with(|c| c.borrow_mut().extend(&mine));
             (start, shifts)
         }
         None => {
@@ -612,6 +695,7 @@ fn check(
     if replayed.is_empty() {
         return Ok(Case::Skipped);
     }
+    COMPARED.with(|c| c.borrow_mut().extend(&replayed));
     // Counted only when compared: a skipped one checks nothing (#721).
     if sent.ops.iter().any(|op| linked_move(frame, op)) {
         bump(&LINKED);

@@ -19,7 +19,9 @@ pub const CODES: &[Entry] = &[
 ];
 
 /// `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
-/// `batch` line or in an `apply` edit (there inside `APPLY_INVALID`).
+/// `batch` line or in an `apply` edit (there inside `APPLY_INVALID`), or a retired alias of a
+/// plugin command in `plugin.command.run` (#727; `command` and `use` its full
+/// `plugin:<id>/<command>` names).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandRetired {

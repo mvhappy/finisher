@@ -1,7 +1,7 @@
 //! Command aliases in plugin manifests (arch D54 for `plugin:` names, #550): a command lists its
 //! old names as `aliases: [{name, state: live | retired}]`, omitted when empty; each is in the
 //! command grammar, every command name and alias has one owner in the plugin (`aliasCollision`),
-//! a command lists at most 16; the field is the host feature `field:commands[].aliases`, so a
+//! a command lists at most 16 live ones (retired ones do not count, #727); the field is the host feature `field:commands[].aliases`, so a
 //! host without it refuses the pack instead of dropping the aliases.
 
 mod support;
@@ -192,16 +192,21 @@ fn every_name_and_alias_has_one_owner() {
     assert_eq!(reasons(run(&v)), vec!["duplicateCommand"]);
 }
 
+/// At most 16 live aliases; retired ones do not count (#727: a retired alias stays for ever).
 #[test]
-fn a_command_lists_at_most_sixteen_aliases() {
+fn a_command_lists_at_most_sixteen_live_aliases() {
     assert_eq!(MAX_COMMAND_ALIASES, 16);
-    let list = |n: usize| -> Value {
-        (0..n)
-            .map(|i| json!({ "name": format!("old-{i}"), "state": "retired" }))
+    let list = |live: usize, retired: usize| -> Value {
+        (0..live + retired)
+            .map(|i| {
+                let state = if i < live { "live" } else { "retired" };
+                json!({ "name": format!("old-{i}"), "state": state })
+            })
             .collect()
     };
-    assert!(run(&plugin(json!([command("tidy", list(16))]))).is_ok());
-    let errs = errors(&plugin(json!([command("tidy", list(17))])));
+    assert!(run(&plugin(json!([command("tidy", list(16, 0))]))).is_ok());
+    assert!(run(&plugin(json!([command("tidy", list(16, 40))]))).is_ok());
+    let errs = errors(&plugin(json!([command("tidy", list(17, 3))])));
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].reason(), Some("tooManyAliases"));
     assert_eq!(errs[0].path(), Some("/contributes/commands/0/aliases"));

@@ -156,6 +156,8 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       allowDowngrade: req.allowDowngrade === true,
       ...(installed === undefined ? {} : { installed: installedPlugin(installed, tables.grants(req.id), commandNamesOf(tables.store).running(req.id)) }),
       knownIds: known,
+      // The host's record of the plugin's command names, kept after an uninstall (#727): the plan refuses re-pointing.
+      commandSets: commandNamesOf(tables.store).sets(req.id),
       ...(registryChanged(deps, installed, registry) ? { registryChanged: true } : {}),
       ...(deps.testAgentFacing?.(req.id) === true ? { testAgentFacing: true } : {}),
     };

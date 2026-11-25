@@ -2,7 +2,8 @@
 // host's record of command names (`plugins/command-names.ts`, a real `plugins` chain), a plugin
 // command is named by every spelling of its set; a deny or ask through any of them holds for
 // ever; a remembered allow lifts only through a current name or a live alias of the installed
-// version (never a sibling's name, never a dropped or retired one); a hook's `match` on an old
+// version (never a sibling's name, never a dropped or retired one); a version moving a spelling
+// to another command is refused, so an allow never follows it (#727); a hook's `match` on an old
 // name still fires; a listed rule reports a plugin alias.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,6 +46,11 @@ afterEach(async () => {
 
 /** Installs a version of `@acme/tool` with `commands` (as the lifecycle does, in a transaction). */
 const install = (commands: ManifestCommand[], id = ID) => control.tx(() => commandNamesOf(control).record(id, commands));
+/** A set an older build merged (before #727 refused it): rows written as it left them. */
+const merged = (rows: ReadonlyArray<readonly [spelling: string, live: boolean, command: string]>, setId = 1) => {
+  const add = control.db.prepare("INSERT INTO plugin_command_names (pluginId, spelling, setId, live, command) VALUES (?, ?, ?, ?, ?)");
+  control.tx(() => rows.forEach(([spelling, on, command]) => add.run(ID, spelling, setId, on ? 1 : 0, command)));
+};
 const live = (name: string) => ({ name, state: "live" as const });
 const retired = (name: string) => ({ name, state: "retired" as const });
 
@@ -130,12 +136,13 @@ describe("rules", () => {
     expect(decide([rule("deny", P("clean"))], "tidy", [rule("allow", P("tidy"))]).effect).toBe("deny");
   });
 
-  test("a remembered allow of a sibling in the set lifts nothing", () => {
-    // 1.0: two commands; 2.0 folds `sort` into `tidy` as an alias; 3.0 splits them again. The set
-    // stays merged (a deny on either holds for both), but each lifts only itself.
-    install([{ name: "tidy" }, { name: "sort" }]);
-    install([{ name: "tidy", aliases: [live("sort")] }]);
-    install([{ name: "tidy" }, { name: "sort" }]);
+  test("a remembered allow of a sibling in a set an older build merged lifts nothing", () => {
+    // `sort` was folded into `tidy` as an alias and split out again before #727: one set, each
+    // command live. A deny on either holds for both, but each lifts only itself.
+    merged([
+      ["sort", true, "sort"],
+      ["tidy", true, "tidy"],
+    ]);
     expect(naming.resolve(P("sort"))).toEqual({ kind: "current", command: { name: P("sort") } });
     const ask = rule("ask", P("tidy"));
     expect(decide([ask], "tidy", [rule("allow", P("sort"))]).effect).toBe("ask");
@@ -145,37 +152,47 @@ describe("rules", () => {
     expect(decide([rule("deny", P("sort"))], "tidy")).toMatchObject({ effect: "deny", matchedAs: P("sort"), sibling: true });
     expect(ruleDenied(P("tidy"), rule("deny", P("sort")), "local", P("sort"), true).message).toBe(`${P("tidy")} is denied by rule deny.${P("sort")} (local layer) through ${P("sort")}, another command its plugin's versions tied to it`);
     // An old name of this command is not a sibling.
-    install([{ name: "tidy", aliases: [retired("old")] }, { name: "sort" }]);
+    merged([["old", false, "tidy"]]);
     expect(decide([rule("deny", P("old"))], "tidy")).not.toHaveProperty("sibling");
   });
 
   test("a retired spelling names the command it was last named for, followed through renames", () => {
-    // One merged set {sort, tidy, old}: `old` was tidy's; tidy is renamed to sweep later.
-    install([{ name: "tidy" }, { name: "sort" }]);
-    install([{ name: "tidy", aliases: [live("sort"), retired("old")] }]);
     install([{ name: "tidy", aliases: [retired("old")] }, { name: "sort" }]);
     expect(naming.resolve(P("old"))).toMatchObject({ kind: "retired", command: { name: P("tidy") } });
     expect(decide([rule("ask", P("tidy"))], "tidy", [rule("allow", P("old"))])).toMatchObject({ effect: "ask", retiredRemembered: P("old") });
     expect(decide([rule("ask", P("sort"))], "sort", [rule("allow", P("old"))])).not.toHaveProperty("retiredRemembered");
     expect(listed(rule("deny", P("old")), true, false, naming)).toMatchObject({ renamed: { to: P("tidy"), state: "retired" } });
+    // A later version renames `tidy` to `sweep` and no longer lists `old` (the host's record is
+    // not the publish window): `old` still names `tidy`, which is now `sweep`.
     install([{ name: "sweep", aliases: [retired("tidy")] }, { name: "sort" }]);
     expect(naming.resolve(P("old"))).toMatchObject({ kind: "retired", command: { name: P("sweep") } });
   });
 
-  test("re-pointing: a live alias a later version gives to another command lifts that command (decision 4 as written; the publish gate must refuse it)", () => {
-    // 1.0: `a` with the live alias `z`, and `c`; 2.0 gives `z` to `c`. The sets merge, and a
-    // remembered allow of `z` now lifts `c`, which the person never approved by that name. Pinned
-    // here as today's behaviour; the publish gate (#550 owner items (a), (b)) is to refuse moving a
-    // spelling to a command of another set.
+  test("re-pointing is refused (#727): a live alias never moves to another command, so its remembered allow never lifts that one", () => {
+    // 1.0: `a` with the live alias `z`, and `c`; a 2.0 giving `z` to `c` is refused at its commit
+    // (and at its plan, `plugins-command-names.test.ts`), and nothing of it is recorded.
     install([{ name: "a", aliases: [live("z")] }, { name: "c" }]);
     expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("allow");
-    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
-    expect(naming.resolve(P("z"))).toMatchObject({ kind: "alias", command: { name: P("c") } });
-    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
-    expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("ask");
-    // A deny of `z` holds for both.
+    expect(() => install([{ name: "a" }, { name: "c", aliases: [live("z")] }])).toThrow(expect.objectContaining({ code: "PLUGIN_COMMAND_REPOINTED" }));
+    expect(naming.resolve(P("z"))).toMatchObject({ kind: "alias", command: { name: P("a") } });
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("ask");
+    expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("allow");
+    // A deny of `z` holds for `a`, and names nothing of `c`.
     expect(decide([rule("deny", P("z"))], "a").effect).toBe("deny");
-    expect(decide([rule("deny", P("z"))], "c").effect).toBe("deny");
+    expect(decide([rule("deny", P("z"))], "c").effect).toBe("allow");
+  });
+
+  test("residual (#727): on a host whose record never held the earlier sets, a remembered allow that travelled with the project lifts a re-pointed spelling", () => {
+    // Remembered on another host for `a` through its alias `z`; here only a version giving `z` to
+    // `c` was ever installed (from a registry that skipped the publish gate): nothing to refuse.
+    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+  });
+
+  test("a call by a live alias is asked under the command's current name (its card adds the spelling, #727)", () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    expect(decide([rule("ask", P("tidy"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });
+    expect(decide([rule("ask", P("clean"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });
   });
 
   test("a plugin's names are its own: another plugin's spelling lifts and denies nothing", () => {
