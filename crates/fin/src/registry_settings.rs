@@ -1,69 +1,12 @@
 //! The 4C settings, caption, style, eval and fonts commands' registry entries (plan 4C Task
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
-use crate::commands::{diagnostics, fonts, project};
-use crate::registry::{Command, act, edit, read, schema_of};
+use crate::commands::diagnostics;
+use crate::registry::{Command, act, read, schema_of};
 use crate::registry_output::{lines_of, output_of};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    Command {
-        output: output_of::<fonts::out::FontsLsOutput>(),
-        ..read(
-            1020,
-            "fonts.ls",
-            "fonts",
-            "[--catalog|--cached|--pinned] [--detail]",
-            "catalog entries with cached/pinned flags; --pinned: this project's pins",
-            || schema_of::<fonts::LsArgs>("fonts.ls"),
-        )
-    },
-    Command {
-        output: output_of::<fonts::out::FontsFetchOutput>(),
-        ..act(
-            1030,
-            "fonts.fetch",
-            "fonts",
-            "<key|entry|sha256> | --pinned",
-            "download now and wait (progress on stderr; FONT_FETCH_FAILED exit 5)",
-            || schema_of::<fonts::FetchArgs>("fonts.fetch"),
-        )
-    },
-    Command {
-        output: output_of::<fonts::out::FontsStatusOutput>(),
-        ..read(
-            1040,
-            "fonts.status",
-            "fonts",
-            "",
-            "every font file's state on this server",
-            || schema_of::<project::NoArgs>("fonts.status"),
-        )
-    },
-    edit::<fonts::out::FontsPin>(
-        1050,
-        "fonts.pin",
-        "fonts",
-        "<family> [--weight <n>] [--italic] [--asset <aN>] [--fallback <n>]",
-        "pin a catalog face (or a font asset's) by SHA-256",
-        || schema_of::<fonts::PinArgs>("fonts.pin"),
-    ),
-    edit::<fonts::out::FontsRepin>(
-        1060,
-        "fonts.repin",
-        "fonts",
-        "<key> [--catalog-version <v>]",
-        "move a catalog pin to this server's catalog file",
-        || schema_of::<fonts::RepinArgs>("fonts.repin"),
-    ),
-    edit::<fonts::out::FontsUnpin>(
-        1070,
-        "fonts.unpin",
-        "fonts",
-        "<key>",
-        "remove an unused pin (FONT_IN_USE lists users)",
-        || schema_of::<fonts::UnpinArgs>("fonts.unpin"),
-    ),
     Command {
         output: output_of::<diagnostics::out::DiagnosticsShowOutput>(),
         ..read(

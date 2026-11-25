@@ -79,13 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("fonts.ls", rpc!("fonts.catalog"), NONE),
-    row!(
-        "fonts.fetch",
-        rpc!("fonts.fetch"),
-        &["sha256", "entries", "keys", "pinned"]
-    ),
-    row!("fonts.status", rpc!("fonts.status"), NONE),
     row!("diagnostics.show", rpc!("diagnostics.status"), NONE),
     row!("diagnostics.export", rpc!("diagnostics.export"), NONE),
     row!(

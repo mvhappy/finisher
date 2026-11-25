@@ -20,6 +20,8 @@ pub mod clip;
 pub mod effect;
 #[path = "eval.rs"]
 pub mod eval;
+#[path = "fonts.rs"]
+pub mod fonts;
 #[path = "graphic.rs"]
 pub mod graphic;
 #[path = "history.rs"]
@@ -84,6 +86,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (eval::ORDER, eval::COMMANDS),
     (media::ORDER, media::COMMANDS),
     (cache::ORDER, cache::COMMANDS),
+    (fonts::ORDER, fonts::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -114,4 +117,5 @@ pub const ROWS: &[&[Row]] = &[
     eval::ROWS,
     media::ROWS,
     cache::ROWS,
+    fonts::ROWS,
 ];

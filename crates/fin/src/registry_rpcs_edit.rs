@@ -60,9 +60,6 @@ pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("fonts.pin", op!("font.pin"), TX),
-    row!("fonts.repin", op!("font.repin"), TX),
-    row!("fonts.unpin", op!("font.unpin"), TX),
     row!("batch", crate::registry_rpcs::rpc!("tx.commit"), TX),
     // An apply with `expect` is told apart by its `expectRev`; one without is a batch's request.
     row!(
