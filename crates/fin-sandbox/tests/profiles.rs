@@ -190,6 +190,7 @@ fn agent_protects_project_state() {
         "projects/p/assets",
         "projects/p/finisher.project.json",
         "projects/p/finisher.rules.json",
+        "projects/p/finisher.remembered.json",
         "data/agents/s1/credential.json",
         "data/agents/s1/settings",
     ] {

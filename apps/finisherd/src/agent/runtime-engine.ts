@@ -67,6 +67,8 @@ export abstract class RuntimeEngine {
   readonly #usage: UsageAccounting;
   protected dead = false;
   protected dropped = 0;
+  /** Each published status's session and active run (null: none), for presence (`agent/presence.ts`, #321). */
+  #runs: ((s: Session, runId: string | null) => void) | undefined;
 
   constructor(deps: RuntimeDeps) {
     this.deps = deps;
@@ -205,6 +207,8 @@ export abstract class RuntimeEngine {
   }
 
   protected publishStatus(s: Session, runId?: string | null): void {
+    // Every transition is published here, a run's start included (`store.startRun`).
+    this.#runs?.(s, s.status === "running" || s.status === "waitingApproval" ? this.store.activeRun(s.id) : null);
     this.publish(s.id, {
       type: "statusChanged",
       status: s.status,
@@ -230,6 +234,11 @@ export abstract class RuntimeEngine {
     this.flush(sessionId);
     this.publishStatus(applied.session, this.store.activeRun(sessionId));
     await this.drain();
+  }
+
+  /** `f` hears every session transition with the active run after it (one observer: the server's presence). */
+  observeRuns(f: (s: Session, runId: string | null) => void): void {
+    this.#runs = f;
   }
 
   // The outbox ------------------------------------------------------------------------------

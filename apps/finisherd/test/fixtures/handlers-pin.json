@@ -18,6 +18,7 @@
   "agent.providers": "UNAUTHENTICATED:unproved",
   "agent.rules.add": "UNAUTHENTICATED:unproved",
   "agent.rules.list": "UNAUTHENTICATED:unproved",
+  "agent.rules.localize": "UNAUTHENTICATED:unproved",
   "agent.rules.remove": "UNAUTHENTICATED:unproved",
   "agent.savedPrompt.list": "UNAUTHENTICATED:unproved",
   "agent.savedPrompt.run": "UNAUTHENTICATED:unproved",
