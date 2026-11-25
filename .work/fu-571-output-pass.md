@@ -11,11 +11,9 @@ output, RPC result and stream element as one key-type map (coordinator, 2026-11-
   Old stored rows tested: events/state.json consent, job results, review and comment rows.
 
 ## Next step
-- Coordinator: decide the captionStyle allow-list entry (below); then review and merge.
+- Re-check review; merge; close #571.
 
 ## Blockers/questions
-- scripts/output-conventions-allow.json `captionStyle` (rpc:plugin.content.get): not covered
-  by the coordinator's two kept exceptions (snapshot.get project, formatTemplate).
 - #740: type fin's registry_output::Object values and untyped list elements.
 
 ## Last verification
