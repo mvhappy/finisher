@@ -142,7 +142,10 @@ mod tests {
         assert_eq!(current(), QosClass::Utility);
         CLASS.store(BACKGROUND, Ordering::Release);
         set_darwin_bg(true);
-        assert_eq!(current_deadline_scale(), QosClass::Background.deadline_scale());
+        assert_eq!(
+            current_deadline_scale(),
+            QosClass::Background.deadline_scale()
+        );
         raise_to_utility();
         assert_eq!(current(), QosClass::Utility);
         assert_eq!(current_deadline_scale(), 1);

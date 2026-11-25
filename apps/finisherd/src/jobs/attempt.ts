@@ -164,10 +164,10 @@ export abstract class AttemptBase {
 
   /** The run was promoted: the worker (and the helpers) get `promote`, bundled processes only. */
   protected promote(): void {
+    this.helpers.promote();
     if (this.a.family.profile === "plugin" || this.#promoteSent || this.proc === undefined) return;
     this.#promoteSent = true;
     this.a.env.host.send(this.proc, { t: "promote" });
-    this.helpers.promote();
   }
 
   /** The warm worker's key (a cold attempt has none). */

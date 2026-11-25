@@ -50,9 +50,8 @@ impl HostMsg {
     }
 
     /// Every wire type, for the codec.
-    pub const TYPES: &'static [&'static str] = &[
-        "start", "cancel", "shutdown", "attach", "reply", "promote",
-    ];
+    pub const TYPES: &'static [&'static str] =
+        &["start", "cancel", "shutdown", "attach", "reply", "promote"];
 }
 
 /// Why a `cancel` was sent.

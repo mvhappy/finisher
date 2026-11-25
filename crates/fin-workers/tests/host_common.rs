@@ -750,10 +750,19 @@ fn promote_raises_a_background_worker_to_utility() {
     let p = background_worker(&h);
     h.hello(p);
     h.start(p, "test.qos", json!({ "waitMs": 20_000 }));
-    let WorkerMsg::Progress(_) = h.message(p) else { panic!("progress first") };
+    let WorkerMsg::Progress(_) = h.message(p) else {
+        panic!("progress first")
+    };
     h.host.send(p, &HostMsg::Promote {}).unwrap();
     let r = h.result(p);
-    assert_eq!(r["before"], if cfg!(target_os = "macos") { "background" } else { "default" });
+    assert_eq!(
+        r["before"],
+        if cfg!(target_os = "macos") {
+            "background"
+        } else {
+            "default"
+        }
+    );
     assert_eq!(r["class"], "utility");
     assert_eq!(r["encoderHangMs"], 2_000);
 }
@@ -780,5 +789,8 @@ fn promote_is_refused_for_a_plugin_process() {
     req.profile = Profile::Plugin;
     req.family = fin_jobs::plugin_wire::PLUGIN_FAMILY.into();
     let p = h.spawn(g, req).expect("spawns");
-    assert!(matches!(h.host.send(p, &HostMsg::Promote {}), Err(SendError::Encode(_))));
+    assert!(matches!(
+        h.host.send(p, &HostMsg::Promote {}),
+        Err(SendError::Encode(_))
+    ));
 }

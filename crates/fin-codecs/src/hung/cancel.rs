@@ -33,7 +33,8 @@ pub(crate) fn wait<T>(
         if is_set(cancel) {
             return Err(None);
         }
-        let left = (from + scaled_hang_deadline(deadline)).saturating_duration_since(Instant::now());
+        let left =
+            (from + scaled_hang_deadline(deadline)).saturating_duration_since(Instant::now());
         match rx.recv_timeout(left.min(CANCEL_POLL)) {
             Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
             r => return r.map_err(Some),

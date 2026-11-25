@@ -3,7 +3,7 @@
 // limit, the encoder's) are the utility ones. `test.qos` reports its class and the encoder
 // deadline a 2 s base gets.
 import { afterEach, describe, expect, test } from "vitest";
-import { closeTestEngines, type TestEngine, testEngine, until } from "../support/jobs.ts";
+import { closeTestEngines, hostOf, type TestEngine, testEngine, until } from "../support/jobs.ts";
 
 afterEach(closeTestEngines);
 
@@ -53,5 +53,22 @@ describe("promotion on join", () => {
     t.engine.promote(v.id);
     const done = await t.wait(v.id);
     expect(done.result).toEqual({ before: "default", class: "default", encoderHangMs: 2000 });
+  });
+
+  test("the_helpers_of_a_promoted_job_get_promote_too", async () => {
+    const t = await testEngine({ testKinds: { overrides: { "test.helper": { defaultPriority: "background", qos: "background" } } } });
+    const host = hostOf(t.engine);
+    const send = host.send.bind(host);
+    const promoted: number[] = [];
+    host.send = (proc, msg) => {
+      if (msg.t === "promote") promoted.push(proc);
+      return send(proc, msg);
+    };
+    const v = await t.submit("test.helper", { delayMs: 3000 });
+    await until(() => t.engine.workers().processes.filter((p) => p.job === v.id && p.pid !== undefined).length === 2);
+    t.engine.promote(v.id);
+    // The worker's goes out at once, or at its first event when it had none yet.
+    await until(() => new Set(promoted).size === 2);
+    expect((await t.wait(v.id)).state).toBe("succeeded");
   });
 });
