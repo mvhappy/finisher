@@ -343,7 +343,7 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
         Call::Snapshot { branch } => with_store(store, |s| {
             let (rev, project) = s.snapshot(&branch).map_err(reject)?;
             // With its reader floor, as the stored row carries it (arch D39, #637).
-            let project = fin_store::served_project(&project).map_err(|e| {
+            let project = fin_core::upgrade::served_project(&project).map_err(|e| {
                 reject(CoreError::new(
                     "INTERNAL",
                     format!("cannot encode result: {e}"),

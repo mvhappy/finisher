@@ -9,10 +9,11 @@
 //! none: it cuts at the boundary nearest the later word's start. Source times map to the
 //! timeline through the clip's `sourceIn` and `speed`, exactly.
 //!
-//! **Clip edges.** In `keep` mode a removed run that reaches the clip's first (last) shown
-//! word removes from the clip's start (to its end). In `cut` mode (fillers included) it stops
-//! at the frame boundary nearest that word's own start (end): the lead-in before the first
-//! word and the tail after the last stay (owner to confirm, plan 8C Task 19 review S4). Either
+//! **Clip edges.** In `keep` mode a removed run whose edge word is the clip's first (last)
+//! shown word and one `keep` does not name removes from the clip's start (to its end).
+//! Otherwise (`cut` mode, and a filler `no_fillers` removes in either mode) it stops at the
+//! frame boundary nearest that word's own start (end): the lead-in before the first word and
+//! the tail after the last stay (owner, 2026-11-25; #736). Either
 //! way a kept piece shorter than a frame (at a clip edge, or between two removals) is removed
 //! with them: a split leaves at least a frame on each side.
 //!
@@ -71,21 +72,30 @@ fn cut_between(
     }
 }
 
-/// Whether shown word `k` is removed.
+/// How shown word `k` goes: kept, removed by the cut rule (a named word in `cut`, or a filler),
+/// or removed as a word `keep` does not name (only these reach a clip edge, #736).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    Kept,
+    Cut,
+    Unnamed,
+}
+
+/// How shown word `k` goes.
 fn removed(
     t: &Transcript,
     k: u32,
     ranges: &[WordRange],
     mode: PaperMode,
     no_fillers: bool,
-) -> bool {
+) -> Gone {
     let named = ranges.iter().any(|r| r.first <= k && k <= r.last);
-    let filler = no_fillers && t.words[k as usize].filler;
-    filler
-        || match mode {
-            PaperMode::Cut => named,
-            PaperMode::Keep => !named,
-        }
+    match mode {
+        PaperMode::Keep if !named => Gone::Unnamed,
+        PaperMode::Cut if named => Gone::Cut,
+        _ if no_fillers && t.words[k as usize].filler => Gone::Cut,
+        _ => Gone::Kept,
+    }
 }
 
 /// The timeline intervals to remove, in order, merged, and none closer than a frame to another
@@ -94,8 +104,7 @@ fn removals(
     item: &Item,
     t: &Transcript,
     shown: WordRange,
-    gone: &[bool],
-    mode: PaperMode,
+    gone: &[Gone],
     rate: Rational,
 ) -> Result<Vec<(Rational, Rational, [u32; 2])>, CoreError> {
     let at = |ms: u64| item.start.checked_add(clip_relative(item, ms)?);
@@ -104,27 +113,27 @@ fn removals(
     let mut out: Vec<(Rational, Rational, [u32; 2])> = Vec::new();
     let mut k = 0usize;
     while k < gone.len() {
-        if !gone[k] {
+        if gone[k] == Gone::Kept {
             k += 1;
             continue;
         }
         let a = k;
-        while k < gone.len() && gone[k] {
+        while k < gone.len() && gone[k] != Gone::Kept {
             k += 1;
         }
         let (first, last) = (shown.first + a as u32, shown.first + k as u32 - 1);
         let left = if first == shown.first {
-            match mode {
-                PaperMode::Keep => start,
-                PaperMode::Cut => nearest_frame(at(t.words[first as usize].start_ms)?, rate)?,
+            match gone[a] {
+                Gone::Unnamed => start,
+                _ => nearest_frame(at(t.words[first as usize].start_ms)?, rate)?,
             }
         } else {
             cut_between(item, t, first - 1, first, rate)?
         };
         let right = if last == shown.last {
-            match mode {
-                PaperMode::Keep => end,
-                PaperMode::Cut => nearest_frame(at(t.words[last as usize].end_ms)?, rate)?,
+            match gone[k - 1] {
+                Gone::Unnamed => end,
+                _ => nearest_frame(at(t.words[last as usize].end_ms)?, rate)?,
             }
         } else {
             cut_between(item, t, last, last + 1, rate)?
@@ -183,10 +192,10 @@ pub fn paper_edit(
         let rate = project.timelines[ti.timeline].rate;
         let pieces = match words_within(t, window) {
             Some(shown) => {
-                let gone: Vec<bool> = (shown.first..=shown.last)
+                let gone: Vec<Gone> = (shown.first..=shown.last)
                     .map(|k| removed(t, k, ranges, mode, no_fillers))
                     .collect();
-                removals(item, t, shown, &gone, mode, rate)?
+                removals(item, t, shown, &gone, rate)?
             }
             None => Vec::new(),
         };
