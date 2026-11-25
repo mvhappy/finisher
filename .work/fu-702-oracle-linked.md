@@ -21,4 +21,4 @@ seeds + seeds 1-20 x 4096, placement and run_linked 1001-1130 x 4096: no failure
 fired at most 27 of 4096. Linked-legs mutation: general runners 0/16 (this branch and the
 fu-714 oracle); run_linked 16/16 at 4096 (11 at 2048, 5 at 512); fixed case caught.
 cargo test -p fin-core 1474 passed, 0 failed, 1 ignored; fin-store seen_rev 32 passed;
-test-hooks seen_rev_props passes; clippy -D warnings clean.
+test-hooks seen_rev_props passes; clippy -D warnings clean; gates 55/55.
