@@ -120,6 +120,10 @@ pub enum ReadOnlyReason {
     OldLayout,
     ImportError,
     CatchingUp,
+    /// The branch's effective appender is not claimed in this folder (U2 stage 2, spec 4
+    /// §4.9.4 "Branch authority"): per branch, after the subtree reasons and before the
+    /// lease's.
+    RemoteOwner,
 }
 
 impl ReadOnlyReason {
@@ -133,6 +137,7 @@ impl ReadOnlyReason {
             ReadOnlyReason::OldLayout => "OLD_LAYOUT",
             ReadOnlyReason::ImportError => "IMPORT_ERROR",
             ReadOnlyReason::CatchingUp => "CATCHING_UP",
+            ReadOnlyReason::RemoteOwner => "REMOTE_OWNER",
         }
     }
 
@@ -155,6 +160,9 @@ impl ReadOnlyReason {
             }
             ReadOnlyReason::ImportError => {
                 "a record in the project folder cannot be applied (details in fin project status): update Finisher, or move the damaged segment out of .finisher/segments"
+            }
+            ReadOnlyReason::RemoteOwner => {
+                "another device appends to this branch: fork a child and work there (fin branch new --from <branch>)"
             }
         }
     }

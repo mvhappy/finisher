@@ -70,7 +70,7 @@ export const BranchCreatedSchema = Schema.Struct({
   record: CommittedTxSchema,
 });
 export const branchCreatedMatches: Same<typeof BranchCreatedSchema.Type, T.BranchCreated> = true;
-export const ReadOnlyReasonSchema = Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP"]);
+export const ReadOnlyReasonSchema = Schema.Union([Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP"]), Schema.Literal("REMOTE_OWNER")], { mode: "oneOf" });
 export const readOnlyReasonMatches: Same<typeof ReadOnlyReasonSchema.Type, T.ReadOnlyReason> = true;
 export const BranchReadOnlySchema = Schema.Struct({
   reason: ReadOnlyReasonSchema,

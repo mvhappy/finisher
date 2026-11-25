@@ -98,6 +98,8 @@ pub(crate) struct WriteCtx<'a> {
     project_id: &'a str,
     /// The branches read-only by their subtree (`crate::scope`).
     scopes: &'a crate::scope::Scopes,
+    /// Who this folder may append for (`crate::branch::authority`).
+    authority: crate::branch::authority::Authority<'a>,
     /// The lease's refusal, held back while a subtree reason may outrank it (spec 4 §4.9.3):
     /// answered at the first branch this write changes that has none ([`Self::refuse_scoped`]),
     /// or once `f` is done. The write runs rolled back then (`epoch: None`).
@@ -119,7 +121,17 @@ impl WriteCtx<'_> {
     /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
     /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
     pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
-        self.refuse_scoped(&info.id)?;
+        self.refuse_subtree(&info.id)?;
+        if !self.dry_run
+            && let Some(a) = self.authority.foreign(self.txn, &info.id)?
+        {
+            return Err(crate::branch::authority::refusal(
+                self.project_id,
+                &info.id,
+                &a,
+            ));
+        }
+        self.refuse_deferred()?;
         crate::guard::check(&self.guard, info)?;
         self.refuse_partial(&info.id)
     }
@@ -128,12 +140,18 @@ impl WriteCtx<'_> {
     /// `details {reason, projectId, branch, scope}`); else the lease's refusal held back for
     /// it, if any. Dry runs are never refused.
     pub(crate) fn refuse_scoped(&mut self, id: &str) -> Result<(), StoreError> {
-        if self.dry_run {
-            return Ok(());
+        self.refuse_subtree(id)?;
+        self.refuse_deferred()
+    }
+
+    fn refuse_subtree(&self, id: &str) -> Result<(), StoreError> {
+        match self.scopes.get(id) {
+            Some(s) if !self.dry_run => Err(crate::scope::error(self.project_id, id, s)),
+            _ => Ok(()),
         }
-        if let Some(s) = self.scopes.get(id) {
-            return Err(crate::scope::error(self.project_id, id, s));
-        }
+    }
+
+    fn refuse_deferred(&mut self) -> Result<(), StoreError> {
         match self.deferred.take() {
             Some(e) => Err(e),
             None => Ok(()),
@@ -369,11 +387,12 @@ impl Store {
             }
             if let Some(reason) = self.lease_read_only() {
                 let e = crate::import::read_only_error(&self.project_id, reason);
-                if self.import.scopes.is_empty() {
+                if !self.branch_reasons_possible() {
                     return Err(e);
                 }
-                // A subtree reason outranks the lease's (spec 4 §4.9.3), and which branch
-                // this write changes is known only inside `f`: it runs rolled back.
+                // A subtree reason and `REMOTE_OWNER` outrank the lease's (spec 4 §4.9.3),
+                // and which branch this write changes is known only inside `f`: it runs
+                // rolled back.
                 deferred = Some(e);
             }
             if deferred.is_none() {
@@ -428,6 +447,11 @@ impl Store {
             device: crate::devices::device_hash(&self.project_id, &self.server_id),
             project_id: &self.project_id,
             scopes: &self.import.scopes,
+            authority: crate::branch::authority::Authority {
+                home: self.home,
+                claims: &self.import.claims,
+                own: crate::devices::device_hash(&self.project_id, &self.server_id),
+            },
             deferred,
         };
         let out = f(&mut ctx)?;

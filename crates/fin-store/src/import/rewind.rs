@@ -102,6 +102,8 @@ pub(super) struct Lost {
     winner_epoch: u64,
     /// The descendants orphaned with it ([`orphaned::lost_children`]), parents first.
     children: Vec<Child>,
+    /// It lost to a transfer of the branch (spec 4 §4.9.4): its rows go as `TRANSFERRED`.
+    transfer: bool,
 }
 
 impl Lost {
@@ -126,12 +128,18 @@ pub(super) fn eligible(
     let Some(fork) = res.fork.as_ref() else {
         return Ok(None);
     };
-    if fork.reason != ForkReason::AppliedLineLost {
+    // A line lost to a transfer is rewound whatever the epochs, the lease and the storage
+    // kind: transfer resolution is never a `CHAIN_FORK` (spec 4 §4.9.4).
+    let transfer = fork.reason == ForkReason::Transferred;
+    if fork.reason != ForkReason::AppliedLineLost && !transfer {
         return Ok(None);
     }
     // (a)
-    debug_assert!(!kind.is_sync(), "AppliedLineLost on a sync folder");
-    if kind.is_sync() {
+    debug_assert!(
+        transfer || !kind.is_sync(),
+        "AppliedLineLost on a sync folder"
+    );
+    if kind.is_sync() && !transfer {
         return Ok(None);
     }
     let txn = ctx.txn;
@@ -162,6 +170,14 @@ pub(super) fn eligible(
         .max()
         .unwrap_or(0);
     let children = orphaned::lost_children(txn, branch, from_seq)?;
+    if transfer {
+        return Ok(Some(Lost {
+            from_seq,
+            winner_epoch,
+            children,
+            transfer,
+        }));
+    }
     // (b), the orphaned children's rows included.
     if let Some(e) = held {
         let e = to_i64(e)?;
@@ -189,6 +205,7 @@ pub(super) fn eligible(
         from_seq,
         winner_epoch,
         children,
+        transfer,
     }))
 }
 
@@ -425,13 +442,24 @@ pub(super) fn run(
     segs: &[SegRef],
 ) -> Result<Rewind, StoreError> {
     let winner = lost.winner_epoch;
+    let transfer = lost.transfer;
     let superseded = |seq: u64, epoch: u64| {
-        format!("seq {seq} (epoch {epoch}) superseded by a line at epoch {winner}")
+        if transfer {
+            format!("seq {seq} (epoch {epoch}) lost to a transfer of the branch")
+        } else {
+            format!("seq {seq} (epoch {epoch}) superseded by a line at epoch {winner}")
+        }
     };
-    let taken = take_rows(ctx, branch, lost.from_seq, segs, None, &superseded)?;
+    let reason = transfer.then_some(quarantine::TRANSFERRED);
+    let taken = take_rows(ctx, branch, lost.from_seq, segs, reason, &superseded)?;
     rewind_scan(ctx.txn, branch, lost.from_seq - 1)?;
     let (count, own) = (taken.count, taken.own);
-    let info = taken.info(lost.from_seq, "appliedLine", winner, ctx.now);
+    let kind = if transfer {
+        "transferred"
+    } else {
+        "appliedLine"
+    };
+    let info = taken.info(lost.from_seq, kind, winner, ctx.now);
     let generation = history::record(ctx.txn, branch, info)?;
     Ok(Rewind {
         branch: branch.to_string(),

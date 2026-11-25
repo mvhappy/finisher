@@ -331,23 +331,48 @@ impl Store {
 
     /// Why a write on `branch` is refused, if it is: the project's reason, else its
     /// subtree's (`CHAIN_FORK`, `CONFLICT_COPY` on it or an ancestor, [`crate::scope`]), else
-    /// the lease's (spec 4 §4.9.3 precedence).
+    /// `REMOTE_OWNER` (`crate::branch::authority`), else the lease's (spec 4 §4.9.3
+    /// precedence).
     pub fn read_only_for(&self, branch: &str) -> Option<ReadOnlyReason> {
         self.project_read_only()
             .or_else(|| self.branch_read_only(branch).map(|s| s.reason))
             .or_else(|| self.lease_read_only())
     }
 
-    /// The subtree reason of `branch` (an id or a name), if it has one.
+    /// The branch's own reason, if it has one (`branch` an id or a name): its subtree's,
+    /// else `REMOTE_OWNER` (scope: the branch itself).
     pub fn branch_read_only(&self, branch: &str) -> Option<crate::BranchReadOnly> {
+        let id = self.branch_or_raw(branch);
         let scopes = &self.import.scopes;
-        if scopes.is_empty() {
-            return None;
+        if let Some(s) = scopes.get(branch).or_else(|| scopes.get(&id)) {
+            return Some(s.clone());
         }
-        scopes
-            .get(branch)
-            .or_else(|| scopes.get(&self.branch_or_raw(branch)))
-            .cloned()
+        let foreign = self.authority().foreign(&self.conn, &id).ok().flatten();
+        foreign.map(|_| crate::BranchReadOnly {
+            reason: ReadOnlyReason::RemoteOwner,
+            scope: id,
+        })
+    }
+
+    /// What this folder may append with (`crate::branch::authority`).
+    pub(crate) fn authority(&self) -> crate::branch::authority::Authority<'_> {
+        crate::branch::authority::Authority {
+            home: self.home,
+            claims: &self.import.claims,
+            own: crate::devices::device_hash(&self.project_id, &self.server_id),
+        }
+    }
+
+    /// Whether a write could meet a reason that outranks the lease's: a scoped subtree, or a
+    /// branch this folder may not append to.
+    pub(crate) fn branch_reasons_possible(&self) -> bool {
+        if !self.import.scopes.is_empty() {
+            return true;
+        }
+        let a = self.authority();
+        let ids = crate::db::branches(&self.conn).unwrap_or_default();
+        ids.iter()
+            .any(|b| a.foreign(&self.conn, b).ok().flatten().is_some())
     }
 
     /// The project's own reasons: the folder's content (import) and the project file.

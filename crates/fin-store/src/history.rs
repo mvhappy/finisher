@@ -128,7 +128,7 @@ impl RewindInfo {
 
     /// Whether status reports it at unix ms `now`.
     pub(crate) fn shown(&self, now: i64) -> bool {
-        self.kind == "appliedLine"
+        matches!(self.kind.as_str(), "appliedLine" | "transferred")
             && !self.acknowledged
             && (self.split_brain() || now.saturating_sub(self.at) < WARN_FOR_MS)
     }

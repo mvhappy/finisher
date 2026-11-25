@@ -410,6 +410,14 @@ fn rewind_warnings(
                     list(r.writers.clone()),
                     list(r.epochs.iter().map(u64::to_string).collect()),
                 )
+            } else if r.kind == "transferred" {
+                format!(
+                    "{which} was rewound from rev {} (generation {}): {} record(s) written by {} lost to a transfer of the branch to another device and are set aside (TRANSFERRED)",
+                    r.from_rev,
+                    r.generation,
+                    r.count,
+                    list(r.writers.clone()),
+                )
             } else {
                 format!(
                     "{which} was rewound from rev {} (generation {}): {} record(s) written by {} at epoch {} lost to a line at epoch {} and are set aside (SUPERSEDED)",

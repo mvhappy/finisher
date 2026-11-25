@@ -150,6 +150,8 @@ pub(crate) struct ImportState {
     read_only: Option<ReadOnlyReason>,
     /// The branches read-only by their subtree (`crate::scope`), as the last pass found.
     pub(crate) scopes: crate::scope::Scopes,
+    /// `devices/` as the last pass read it (`crate::branch::authority`).
+    pub(crate) claims: crate::branch::authority::Claims,
     /// The last pass found a file or record that needs a newer Finisher.
     newer: bool,
     /// The last placeholder read: the next pass starts after it (hydration takes turns).
@@ -252,10 +254,12 @@ impl Store {
             fence,
             io_gen,
             folder,
+            claims,
             ..
         } = read;
         // Its cache holds verified write-once files: still valid whatever happened meanwhile.
         self.import.scanner = scanner;
+        self.import.claims = claims;
         self.import.hydrate_from = hydrate_from;
         if io_gen != self.phase.io_gen {
             return Ok(None);

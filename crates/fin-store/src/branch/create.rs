@@ -79,12 +79,15 @@ impl Store {
     /// Every branch (with `all`, archived ones too): `main` first, then by numeric id.
     pub fn branches(&self, all: bool) -> Result<Vec<BranchView>, StoreError> {
         let ix = index::load(&self.conn)?;
-        Ok(ix
-            .list()
-            .into_iter()
-            .filter(|(_, i)| all || !i.archived)
-            .map(|(display, i)| view(i, display, self.head_of(&i.id)))
-            .collect())
+        let mut out = vec![];
+        for (display, i) in ix.list() {
+            // A foreign archive in effect archives the branch (spec 4 §4.9.4).
+            let i = super::authority::with_archive(&self.conn, i.clone())?;
+            if all || !i.archived {
+                out.push(view(&i, display, self.head_of(&i.id)));
+            }
+        }
+        Ok(out)
     }
 
     /// The id branch reference `r` names (Decision 12): an id, the display name of a

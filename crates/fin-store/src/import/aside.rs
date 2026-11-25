@@ -41,13 +41,14 @@ use crate::db::hash_bytes;
 use crate::names::hash12;
 
 /// The reasons that take a branch's segments along.
-const REASONS: [&str; 6] = [
+const REASONS: [&str; 7] = [
     quarantine::STALE_EPOCH,
     quarantine::SUPERSEDED,
     quarantine::DIVERGED_TAIL,
     quarantine::MALFORMED,
     quarantine::ID_COLLISION,
     quarantine::ORPHANED,
+    quarantine::TRANSFERRED,
 ];
 
 /// What became of the `branch` record a segment names.

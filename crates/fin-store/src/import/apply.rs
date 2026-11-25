@@ -285,6 +285,10 @@ pub(super) fn branch(
             QuarantineReason::Malformed(m) => {
                 (quarantine::MALFORMED, format!("{}: {m}", slice.hash()))
             }
+            QuarantineReason::Transferred => (
+                quarantine::TRANSFERRED,
+                format!("{}: lost to a transfer of the branch", slice.hash()),
+            ),
         };
         for bytes in slice.records() {
             let tx_hash = hash_bytes(bytes);

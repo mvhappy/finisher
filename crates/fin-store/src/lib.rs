@@ -264,6 +264,8 @@ pub struct Store {
     file_newer: bool,
     /// `finisher.project.json` is in an older layout (`OLD_LAYOUT`, `crate::newer`).
     file_old: bool,
+    /// The project file has no `replicaOf`: this folder is `main`'s home (spec 4 §4.9.4).
+    home: bool,
     /// The detected kind the holder writes into the project file's `storage`: a sync kind the
     /// file does not record yet (`storage_kind::sync_marker`, D1, SYNC-4), or the detected kind
     /// where the file has no `storage`. Never the override.

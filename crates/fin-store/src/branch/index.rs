@@ -236,15 +236,17 @@ pub(crate) fn unfit(why: &str) -> String {
 /// `BRANCH_AMBIGUOUS` for a name several active branches hold (spec 4 §4.9.1);
 /// `BRANCH_NOT_FOUND` otherwise.
 pub(crate) fn resolve(conn: &Connection, r: &str) -> Result<BranchInfo, StoreError> {
+    // A foreign archive in effect archives the branch (spec 4 §4.9.4).
+    let archive = |info| super::authority::with_archive(conn, info);
     if let Some(info) = get(conn, r)? {
-        return Ok(info);
+        return archive(info);
     }
     let ix = load(conn)?;
     if let Some(e) = ix.ambiguity(r) {
         return Err(e.into());
     }
     if let Some(info) = ix.resolve(r) {
-        return Ok(info.clone());
+        return archive(info.clone());
     }
     if db::latest_rev(conn, r)?.is_some() {
         return Ok(BranchInfo {

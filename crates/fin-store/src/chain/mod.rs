@@ -67,6 +67,7 @@
 //! - `fork.sides`: by the competing record's `txHash`, the local tail last.
 
 mod graph;
+mod transfer;
 mod walk;
 
 use std::collections::HashMap;
@@ -88,6 +89,23 @@ pub struct RecMeta {
     pub tx_hash: String,
     pub seq: u64,
     pub parent_hash: Option<String>,
+    /// What the record says about who appends (branch authority, spec 4 §4.9.4).
+    pub auth: Option<Auth>,
+}
+
+/// A record's branch-authority fields (U2 stage 2, spec 4 §4.9.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Auth {
+    /// A format-4 `branch` record: its creating device.
+    Branch { appender: String },
+    /// A transfer: a `branchSet` naming the new `appender`, the effective appender it takes
+    /// over (`from`, `"home"` for an untransferred `main`) and the position it is written on.
+    Transfer {
+        appender: String,
+        from: String,
+        at_seq: u64,
+        at_hash: String,
+    },
 }
 
 /// A verified segment, or a slice of one, with each record's `txId` and `txHash` parsed once.
@@ -109,6 +127,39 @@ struct RecordHead {
     seq: u64,
     #[serde(default)]
     parent_hash: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    appender: Option<String>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    at: Option<AtHead>,
+}
+
+#[derive(Deserialize)]
+struct AtHead {
+    seq: u64,
+    hash: String,
+}
+
+impl RecordHead {
+    fn auth(&self) -> Option<Auth> {
+        let appender = self.appender.clone()?;
+        match self.kind.as_deref()? {
+            "branch" => Some(Auth::Branch { appender }),
+            "branchSet" => {
+                let at = self.at.as_ref()?;
+                Some(Auth::Transfer {
+                    appender,
+                    from: self.from.clone()?,
+                    at_seq: at.seq,
+                    at_hash: at.hash.clone(),
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl SegRef {
@@ -198,11 +249,13 @@ fn parse_records(seg: &Segment) -> Result<Vec<RecMeta>, String> {
             if let Some(p) = &head.parent_hash {
                 check_hash("parentHash", p).map_err(|e| format!("record {i}: {e}"))?;
             }
+            let auth = head.auth();
             Ok(RecMeta {
                 tx_id: head.tx_id,
                 tx_hash: hash_bytes(bytes),
                 seq: head.seq,
                 parent_hash: head.parent_hash,
+                auth,
             })
         })
         .collect()
@@ -292,6 +345,8 @@ pub enum QuarantineReason {
     /// `parentHash`es that do not continue, a pack that does not contain what it says it
     /// replaces. Only a bug or a hand-made file produces this.
     Malformed(String),
+    /// On a line that lost to a transfer of the branch (spec 4 §4.9.4 "Branch authority").
+    Transferred,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +361,9 @@ pub enum ForkReason {
     AppliedLineLost,
     /// A record to import carries a `txId` the DB already holds with a different `txHash`.
     TxIdReused { tx_id: String },
+    /// A line the DB has already applied lost to a transfer (spec 4 §4.9.4): never a
+    /// `CHAIN_FORK`; import rewinds it whatever the epochs and the lease (`import::rewind`).
+    Transferred,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

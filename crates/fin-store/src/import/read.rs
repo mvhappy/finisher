@@ -82,6 +82,8 @@ pub(crate) struct ImportRead {
     pub(crate) project_file: Option<ProjectFile>,
     /// Conflict copies of the project file beside it (status).
     pub(crate) project_file_copies: Vec<String>,
+    /// The device hashes claimed in `devices/` (branch authority, `crate::branch::authority`).
+    pub(super) claims: crate::branch::authority::Claims,
 }
 
 impl Store {
@@ -114,6 +116,7 @@ impl ImportPlan {
     pub(crate) fn read(mut self) -> ImportRead {
         let project_file = crate::project_file::read_once_in(self.folder.as_ref()).ok();
         let project_file_copies = crate::status::project_file_copies(self.folder.as_ref());
+        let claims = crate::branch::authority::Claims::read(self.folder.as_ref());
         let folder = self.folder();
         #[cfg(any(test, feature = "test-hooks"))]
         self.hooks.at(crate::tick::hooks::TickPoint::ImportRead);
@@ -126,6 +129,7 @@ impl ImportPlan {
             folder,
             project_file,
             project_file_copies,
+            claims,
         }
     }
 

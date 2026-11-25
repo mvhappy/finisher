@@ -259,6 +259,7 @@ impl Store {
         );
         store.file_newer = file.is_newer();
         store.file_old = file.is_old();
+        store.home = file.replica_of.is_none();
         store.sync_marker = marker;
         store.collect = crate::collect::policy_of(&file);
         store.rebuilt = rebuilt;
@@ -304,6 +305,7 @@ impl Store {
             follow: status::Follow::default(),
             file_newer: false,
             file_old: false,
+            home: true,
             sync_marker: None,
             collect: crate::collect::CollectPolicy::Default,
             heads: RefCell::new(heads),

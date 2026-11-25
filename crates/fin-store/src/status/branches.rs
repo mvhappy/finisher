@@ -22,7 +22,11 @@ impl Store {
         all.retain(|b| !ordered.contains(b));
         ordered.append(&mut all);
         for branch in ordered {
-            let info = ix.get(&branch);
+            let info = ix
+                .get(&branch)
+                .map(|i| crate::branch::authority::with_archive(&self.conn, i.clone()))
+                .transpose()?;
+            let info = info.as_ref();
             let through: Option<i64> = self.conn.query_row(
                 "SELECT MAX(seq) FROM txs WHERE branch = ?1 AND exported = 1",
                 params![branch],

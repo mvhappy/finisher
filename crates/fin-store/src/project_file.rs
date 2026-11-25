@@ -147,6 +147,11 @@ pub struct ProjectFile {
     /// newer Finisher round-trips (and reads as `never`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collect: Option<serde_json::Value>,
+    /// The serving device's hash when this folder was made by a pull (U2 stage 2, spec 4
+    /// §4.9.4 "Branch authority"): such a folder is not `main`'s home. Read only; sub-project
+    /// 12 writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica_of: Option<String>,
     /// Fields of a newer revision, kept on rewrite.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -167,6 +172,7 @@ impl ProjectFile {
             genesis: Some(genesis),
             create_key: None,
             collect: None,
+            replica_of: None,
             other: serde_json::Map::new(),
         }
     }

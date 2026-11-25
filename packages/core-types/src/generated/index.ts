@@ -1493,14 +1493,17 @@ export type Link =
  * via the `definition` "ReadOnlyReason".
  */
 export type ReadOnlyReason =
-  | "LEASE_HELD"
-  | "LEASE_LOST"
-  | "CHAIN_FORK"
-  | "CONFLICT_COPY"
-  | "NEWER_FORMAT"
-  | "OLD_LAYOUT"
-  | "IMPORT_ERROR"
-  | "CATCHING_UP";
+  | (
+      | "LEASE_HELD"
+      | "LEASE_LOST"
+      | "CHAIN_FORK"
+      | "CONFLICT_COPY"
+      | "NEWER_FORMAT"
+      | "OLD_LAYOUT"
+      | "IMPORT_ERROR"
+      | "CATCHING_UP"
+    )
+  | "REMOTE_OWNER";
 /**
  * A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for
  * 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
