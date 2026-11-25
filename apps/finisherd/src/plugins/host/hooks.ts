@@ -312,11 +312,13 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (row.state !== "active" && closed === undefined) return notReceived("the plugin is not enabled");
       const entry = applying(row, hooks).find((c) => c.event === h.event && c.handler === h.id);
       // The engine listed `h` earlier in this dispatch (#192 review): the plugin's files may have
-      // gone or come back since. On a blocking-before event neither lets the call through: a
-      // handler of a plugin that cannot run now stands as its blocker whatever its id, and a
-      // stand-in (`UNREADABLE`) whose plugin reads again fails (closed), as its real handlers were not listed.
+      // gone, come back or changed (an update landing) since. On a blocking-before event none
+      // lets the call through: a handler of a plugin that cannot run now stands as its blocker
+      // whatever its id, and a listed handler the plugin no longer declares (a stand-in whose
+      // plugin reads again, a guard the new version dropped or renamed) fails (closed) once,
+      // as what replaces it was not listed.
       const blocking = HOOK_CLASSES[h.event] === "blockingBefore";
-      const stale = entry === undefined && blocking && closed === undefined && h.id === UNREADABLE;
+      const stale = entry === undefined && blocking && closed === undefined;
       if (entry === undefined && !(blocking && closed !== undefined) && !stale) return notReceived("the plugin does not declare this handler");
       const grants = grantsOf(d.tables.grants(row.id));
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
@@ -327,7 +329,11 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: { version: row.version, bundled: row.source === "bundled" } } : {}) };
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
-      return runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
+      const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
+      // A failure because the folder went after the check above (before or while the job ran) is
+      // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
+      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: { version: row.version, bundled: row.source === "bundled" } };
+      return ran;
     },
   };
 }

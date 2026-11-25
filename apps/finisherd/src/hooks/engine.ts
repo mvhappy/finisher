@@ -403,6 +403,8 @@ class Engine implements HookEngineImpl {
     const kept = this.#memo.get(slot);
     if (kept?.key === key) return kept.index;
     const resolved = this.#d.config.resolve(projectId);
+    // The plugin rows changed between the key's digest and the resolution (a store folder went): not kept under that key (#192 review).
+    if ((this.#d.plugins?.digest() ?? "") !== parts[2]) racy = true;
     this.#d.credentials?.retain(projectId, resolved.hooks);
     const index = new Map<HookEvent, ConfiguredHook[]>();
     for (const h of resolved.hooks) {

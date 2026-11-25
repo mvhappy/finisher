@@ -43,7 +43,8 @@ export function grantsOf(stored: ReadonlyArray<string>): Permission[] {
   return stored.map((g) => {
     try {
       const p = JSON.parse(g) as Permission | null;
-      if (p !== null && typeof p === "object" && typeof p.perm === "string") return p;
+      // A `hooks:observe` without its event list is corrupt too (it would throw where it is read).
+      if (p !== null && typeof p === "object" && typeof p.perm === "string" && (p.perm !== "hooks:observe" || Array.isArray(p.hooks))) return p;
     } catch {
       // As below.
     }

@@ -32,6 +32,7 @@ import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
 import { type PluginRootSource, rootsSignal } from "../src/plugins/host/roots.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
+import { grantsOf } from "../src/plugins/store-sync.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { AgentServer, code } from "./support/agent-server.ts";
@@ -516,8 +517,11 @@ describe("reach of an event (the source alone)", () => {
       // A person reaches every project: a server-scoped event reaches it.
       expect(await s.host.pluginHooks.run(row("JobDone", "done"), req("JobDone"), { principal: CONSOLE })).toEqual({ reply: "allow" });
       expect(s.submitted).toHaveLength(2);
-      // A handler the manifest does not declare is not run.
-      expect(await s.host.pluginHooks.run(row("PreCommand", "nope"), req("PreCommand"), system)).toMatchObject({ notRun: "notReceived" });
+      // A handler the manifest does not declare is not run: on a blocking event it was listed
+      // under files that changed since, so it fails closed (#192 review); otherwise it lapses.
+      expect(await s.host.pluginHooks.run(row("PreCommand", "nope"), req("PreCommand"), system)).toMatchObject({ kind: "unavailable", detail: "the plugin's files changed during this event" });
+      expect(await s.host.pluginHooks.run(row("JobDone", "nope"), req("JobDone"), system)).toMatchObject({ notRun: "notReceived" });
+      expect(s.submitted).toHaveLength(2);
     } finally {
       await s.close();
     }
@@ -795,10 +799,10 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
       mkdirSync(storeDir(), { recursive: true });
       writeFileSync(manifest(), JSON.stringify({ id: PLUGIN, contributes: { hooks: [{ event: "PreCommand", handler: "guard" }, { event: "SessionEnd", handler: "seen" }] } }));
     };
-    const source = () =>
+    const source = (current: () => InstalledFull = () => row) =>
       makePluginHooks({
         serverData,
-        tables: { installed: () => [row], installedFull: () => row, grants: () => [JSON.stringify(observe("PreCommand", "SessionEnd"))] } as never,
+        tables: { installed: () => [current()], installedFull: () => current(), grants: () => [JSON.stringify(observe("PreCommand", "SessionEnd"))] } as never,
         rightsOf: () => ({ projects: "all" }) as never,
       });
     const hook = (event: HookEvent, id: string) => ({ layer: "plugin", source: PLUGIN, plugin: PLUGIN, event, id }) as unknown as ConfiguredHook;
@@ -813,6 +817,43 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
       expect(await p.run(hook("PreCommand", "guard"), req("PreCommand"), at)).toMatchObject({ kind: "unavailable", closed: "storeMissing", closedInstall: { version: "1.0.0", bundled: false } });
       // An observe-only handler lapses.
       expect(await p.run(hook("SessionEnd", "seen"), req("SessionEnd"), at)).toMatchObject({ notRun: "notReceived" });
+    });
+
+    test("folder_gone_while_the_job_starts_is_store_missing: a job that fails because the folder went after the check blocks as storeMissing, not a single failure", async () => {
+      writeManifest();
+      const p = source();
+      // The folder goes as the job is submitted; the job then fails as a process without its files would.
+      p.bind({
+        submit: () => Effect.sync(() => (rmSync(storeDir(), { recursive: true }), { id: "j1" }) as unknown as JobView),
+        wait: () => Effect.succeed([{ id: "j1", state: "failed", error: { code: "PLUGIN_CRASHED" } }] as unknown as JobView[]),
+        cancel: () => Effect.void,
+      } as never);
+      expect(await p.run(hook("PreCommand", "guard"), req("PreCommand"), at)).toMatchObject({ kind: "exit", closed: "storeMissing", closedInstall: { version: "1.0.0", bundled: false } });
+    });
+
+    test("handler_dropped_mid_chain_fails_closed: an update landing mid-chain that drops the listed guard fails that event once", async () => {
+      writeManifest();
+      let current = row;
+      const p = source(() => current);
+      expect(p.rows().map((r) => r.handler)).toEqual(["guard", "seen"]);
+      // Version 2 renames its guard: the listed `guard` is no longer declared.
+      const v2 = { ...row, version: "2.0.0", dir: `store/${PLUGIN}/2.0.0-t` } as InstalledFull;
+      const v2Dir = join(serverData, "plugins", ...v2.dir.split("/"));
+      mkdirSync(v2Dir, { recursive: true });
+      writeFileSync(join(v2Dir, "finisher-plugin.json"), JSON.stringify({ id: PLUGIN, contributes: { hooks: [{ event: "PreCommand", handler: "guard-2" }] } }));
+      current = v2;
+      const r = await p.run(hook("PreCommand", "guard"), req("PreCommand"), at);
+      expect(r).toMatchObject({ kind: "unavailable" });
+      expect(r).not.toHaveProperty("notRun");
+      // Not on an observe-only event, and the next listing names the new guard.
+      expect(await p.run(hook("SessionEnd", "seen"), req("SessionEnd"), at)).toMatchObject({ notRun: "notReceived" });
+      expect(p.rows().map((x) => x.handler)).toEqual(["guard-2"]);
+    });
+
+    test("grant_without_its_event_list_is_corrupt: a hooks:observe row with no hooks array guards every blocking event", () => {
+      const [g] = grantsOf([JSON.stringify({ perm: "hooks:observe" })]);
+      expect(g).toEqual({ perm: "hooks:observe", hooks: ["UserPrompt", "PreCommand", "PreMerge", "BranchReady", "PreRender"] });
+      expect(grantsOf([JSON.stringify({ perm: "project:read" })])).toEqual([{ perm: "project:read" }]);
     });
 
     test("files_back_mid_chain_fail_closed: a stand-in listed while the manifest could not be read fails when it reads again", async () => {
