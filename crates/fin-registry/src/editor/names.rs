@@ -6,9 +6,9 @@
 //!   ([`fin_plugin_api::command_history::sets_of`], oldest first) and the version before the new
 //!   one, the highest published version lower than it, yanked or not.
 //! - **First publish**: with no earlier version there is nothing to compare; the manifest's own
-//!   validation is the whole check. A version lower than every published one (a backport) has
-//!   no version before it: re-pointing is checked against every set, and the window against the
-//!   next higher version.
+//!   validation is the whole check. A version lower than every published one has no version
+//!   before it: re-pointing is checked against every set. Any version with a higher published
+//!   one (a backport) is also held to the window against the next higher version.
 //! - **Refusals**: `PLUGIN_COMMAND_REPOINTED` (a spelling of one set offered for another
 //!   command), then `PLUGIN_COMMAND_RENAMED` (the window against the version before, `noAlias`
 //!   included; a spelling any earlier version retired is never revived), and a version lower
