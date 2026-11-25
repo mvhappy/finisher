@@ -8,7 +8,10 @@
 //   file's sampled fingerprint is checked against the record: a file that is not the one the
 //   record names is left alone (6E's refresh owns changed files). The job's hash is committed as
 //   `asset.hash` by the system author `system:media`; a record that moved on meanwhile gets
-//   nothing. A read-only project (`OLD_LAYOUT`, any `readOnly` status) is never hashed.
+//   nothing. A read-only project (`OLD_LAYOUT`, any `readOnly` status) is never hashed, nor is a
+//   branch catching up on a seed rebuild (#578: `SEED_DIFFERS` `details.readOnly`, refused
+//   `CATCHING_UP`): its job's hash is marked only, and the store's `rebuilt` event runs the open's
+//   fill again (`wiring.ts`), which records it from the mark (#762).
 // - **One read per file** (review B1): one job per project, asset and record fingerprint, whichever
 //   branches ask; each branch that asked while it ran gets its own commit when it ends (they
 //   merge clean: fin-core skips a copied `asset.hash` whose result the target has). A file this
@@ -53,6 +56,13 @@ export const ON_HEAD = (rev: number) => ({ actor: { kind: "system" }, expectRev:
 
 /** The store's refusal of an `expectRev` that is no longer the head. */
 export const headMoved = (e: FinError): boolean => e.code === "CONFLICT" && (e.details as { reason?: unknown } | null | undefined)?.reason === "headMoved";
+
+/** The branches a seed rebuild holds read-only (`CATCHING_UP`) until its swap: status `SEED_DIFFERS` `details.readOnly` (#578). */
+export function catchingUp(status: { readonly warnings?: ReadonlyArray<{ readonly code: string; readonly details?: Readonly<Record<string, unknown>> }> }): ReadonlySet<string> {
+  const w = status.warnings?.find((x) => x.code === "SEED_DIFFERS");
+  const ids = w?.details?.readOnly;
+  return new Set(Array.isArray(ids) ? ids.filter((b): b is string => typeof b === "string") : []);
+}
 
 /** A library root's job fields (the library registry's row). */
 export interface HashLibrary {
@@ -172,7 +182,7 @@ export class HashFill {
    */
   async used(projectId: string, branch: string, assets?: ReadonlyArray<string>, missingOnly = false): Promise<void> {
     try {
-      if (await this.#readOnly(projectId)) return;
+      if (await this.#readOnly(projectId, branch)) return;
       const snap = await this.#snapshot(projectId, branch);
       const all = snap.project.assets ?? {};
       for (const id of assets ?? Object.keys(all)) {
@@ -292,7 +302,7 @@ export class HashFill {
   }
 
   async #recordOnce(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat): Promise<Settled> {
-    if (await this.#readOnly(projectId)) return { skipped: "readOnly" };
+    if (await this.#readOnly(projectId, branch)) return { skipped: "readOnly" };
     const snap = await this.#snapshot(projectId, branch);
     const a = snap.project.assets?.[asset];
     if (a === undefined || a.fingerprint !== fingerprint) return { skipped: "moved" };
@@ -316,8 +326,10 @@ export class HashFill {
     return (await Effect.runPromise(this.#deps.registry.snapshot(projectId, branch))) as unknown as Snap;
   }
 
-  async #readOnly(projectId: string): Promise<boolean> {
-    return (await Effect.runPromise(this.#deps.registry.status(projectId))).readOnly != null;
+  /** The project is read-only, or `branch` catches up on a seed rebuild (module docs). */
+  async #readOnly(projectId: string, branch: string): Promise<boolean> {
+    const status = await Effect.runPromise(this.#deps.registry.status(projectId));
+    return status.readOnly != null || catchingUp(status).has(branch);
   }
 
   /** The hash this server read of the file `fingerprint` names, when its stat is still `file`'s. */

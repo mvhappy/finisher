@@ -140,6 +140,8 @@ export interface RegistryOptions {
    */
   readonly idleCloseMs?: number;
   readonly onOpened?: (projectId: string) => void; // 5E Decision 22: a project was loaded (re-derived reviews)
+  /** The engine swapped in a rebuilt database (its `rebuilt` event): a seed rebuild's `CATCHING_UP` branches take writes again (#762). */
+  readonly onRebuilt?: (projectId: string) => void;
   /** A record was written through `commit` or `history` (6B-1 Task 14: assets used for the first time get a 1080 proxy; NODE-4: merges and picks too). */
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
   /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */

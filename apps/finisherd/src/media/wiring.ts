@@ -35,7 +35,8 @@
 // Arch-schema9 Tasks 11 and 15: at open, a writable project's `legacy` assets are converted
 // (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
 // hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
-// leaves without a hash (an add, an `asset.update`, a relink: review N4).
+// leaves without a hash (an add, an `asset.update`, a relink: review N4). The store's `rebuilt`
+// event runs the open's work again: a seed rebuild's `CATCHING_UP` branches were skipped (#762).
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -98,6 +99,8 @@ export interface MediaWiring {
   /** A listener's `/media/` route, under its policy. */
   readonly http: (policy: ListenerPolicy) => MediaRequestHandler;
   readonly onOpened: (projectId: string) => void;
+  /** The registry's `onRebuilt`: the open's file work again, for the branches a seed rebuild held (#762). */
+  readonly onRebuilt: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
   readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string> };
@@ -224,6 +227,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (pcm !== undefined) void pcm.used(id);
       void fileWork(id);
     },
+    onRebuilt: (id) => void fileWork(id),
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {

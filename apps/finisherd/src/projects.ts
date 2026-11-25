@@ -34,7 +34,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onRebuilt, onCommitted, commitGate, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -83,7 +83,8 @@ export function makeProjectRegistry(
     const shuttingDown = () => finError("SERVER_SHUTTING_DOWN", "finisherd is shutting down", {}, "retry once the server is back");
 
     const onEngineEvent = (p: OpenProject, json: string, seq: number): void => {
-      if (byId.get(p.engine.projectId) === p) routeEngineEvent(hubs, p, json, seq, evict);
+      if (byId.get(p.engine.projectId) !== p) return;
+      if (routeEngineEvent(hubs, p, json, seq, evict) === "rebuilt" && onRebuilt !== undefined) queueMicrotask(() => onRebuilt(p.engine.projectId));
     };
 
     const register = ({ engine, root }: { engine: Engine; root: TrustedRoot }, dir: string, name?: string): OpenProject => {
