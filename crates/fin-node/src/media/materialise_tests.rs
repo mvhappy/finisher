@@ -12,6 +12,15 @@ use super::*;
 const LIB: &str = "01jd0000000000000000000001";
 const FOLDER: &str = "01jd0000000000000000000002";
 
+/// `p` without Windows' verbatim prefix (`\\?\C:\…` → `C:\…`): a legacy asset's stored string
+/// is bound in that plain form (the test's canonical tree carries the prefix); elsewhere `p`.
+fn plain(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if cfg!(windows) && rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 /// `<tmp>/project`, `<tmp>/lib`, `<tmp>/shoot`, `<tmp>/elsewhere`, each holding `sub/a.mov`
 /// (other bytes each), the first three mapped.
 fn tree() -> (tempfile::TempDir, PathBuf, Roots) {
@@ -117,10 +126,9 @@ fn binds_an_original_under_each_root_kind() {
         ("asset:f", "shoot"),
         ("asset:g", "elsewhere"),
     ] {
-        assert_eq!(
-            present(&b, name),
-            base.join(dir).join("sub/a.mov").to_str().unwrap()
-        );
+        let want = base.join(dir).join("sub/a.mov");
+        let want = if name == "asset:g" { plain(want) } else { want };
+        assert_eq!(present(&b, name), want.to_str().unwrap());
     }
     // Without its stored string a legacy asset is not placed (never guessed).
     let b = materialise_local(

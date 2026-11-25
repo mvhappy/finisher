@@ -14,6 +14,12 @@ test-work = []
 # `rebase::canary_drop_entity_hits`, the seen-rev oracle's mutation canary (#608); only the
 # self dev-dependency enables it, never a shipped build (`check-test-hooks`).
 test-hooks = []
+# A build one synthetic model step newer (#317, arch D49, D39): `SCHEMA_VERSION` one past
+# `REAL_SCHEMA_VERSION` (11 while the real one is 10), the op `skew.probe` and the project member
+# `skewProbe`, that step additive or breaking, for the skew runs (`scripts/build-skew-next.mjs`). Never both, never in a shipped build
+# (`scripts/check-skew-features.mjs`).
+test-skew-additive = []
+test-skew-breaking = []
 
 [dependencies]
 # Analysis recipe ids (plan 8C Decision 1): BLAKE3 over the canonical recipe; portable on wasm32.

@@ -210,6 +210,9 @@ export async function run() {
     const committed = await ws.call("tx.commit", { projectId, tx, generation });
     const adjustment = committed.bindings?.$adj ?? f(["status"]).timelines?.[0]?.tracks?.find((t) => t.id === v5)?.items?.[0];
     if (typeof adjustment !== "string") throw new Error(`the adjustment layer's id is unknown: ${JSON.stringify(committed)}`);
+    // The layer is another author's commit (`e2e`): `fin` reads the branch before editing it, or
+    // its edit is refused CHANGED_SINCE_SEEN (seen revisions, D41, #303).
+    f(["view"]);
     f(["effect", "add", adjustment, "colorAdjust", "--set", "contrast=0.25", "--set", "temperature=-0.3"]);
 
     step(8, "C1: the captions in a style that pops the active word, their face cached");
@@ -239,7 +242,7 @@ export async function run() {
     let result;
     let jobDir;
     let lookStarted = 0;
-    const inputs = ["snapshot.json", "manifest.json", "params.json", "svg-checks.json", "template-checks.json"];
+    const inputs = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json", "svg-checks.json", "template-checks.json"];
     for (let attempt = 1; attempt <= 3 && !jobDir; attempt++) {
       rmSync(asideDir, { recursive: true, force: true });
       let done = false;

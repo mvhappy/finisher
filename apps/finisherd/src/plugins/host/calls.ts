@@ -32,7 +32,7 @@ import { scrubbedMessage } from "../scrub.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
 import { bareKey } from "./keys.ts";
 import type { Egress } from "./egress.ts";
-import type { PluginLog } from "./log.ts";
+import { hostRoots, type PluginLog } from "./log.ts";
 import type { PluginStatsRecorder } from "./stats.ts";
 import { authorizeMethod, type ReachDeps } from "./reach.ts";
 import { type LiveInvoker, narrowRights, PENDING_METHODS, type ServedMethod } from "./rights.ts";
@@ -67,7 +67,9 @@ export interface HostCallsDeps {
 /**
  * A snapshot a job reads: its rev, its history generation, the project's canonical JSON
  * (`json`, what a command's transaction applies to) and the same project as a plugin reads it
- * (`seen`, absolute asset paths redacted to file names, #439), whose bytes `project.snapshot` pages.
+ * (`seen`, absolute asset paths and the paths inside text redacted to file names, #439, #545),
+ * whose bytes `project.snapshot` pages and against which a command's written-back text is
+ * restored.
  */
 export interface Pinned {
   readonly rev: number;
@@ -80,7 +82,8 @@ export interface Pinned {
 /** `project`'s branch at `rev` as `pinned()` keeps it. */
 export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }): Pinned {
   const json = JSON.stringify(s.project);
-  const seen = pluginRedactProject(json);
+  // Text positions lose the host's folders too (#545, as a hook payload's `hostRoots`).
+  const seen = pluginRedactProject(json, hostRoots());
   return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, seen, bytes: Buffer.from(seen, "utf8") };
 }
 

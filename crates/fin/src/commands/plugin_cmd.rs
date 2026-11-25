@@ -355,7 +355,7 @@ fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Va
 fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
     let RunFailure { error: mut e, sent } = failure;
     if !sent || !writes || dry_run || !crate::client::IN_FLIGHT_CODES.contains(&e.code.as_str()) {
-        return e;
+        return crate::seen::write::plugin_refused(e);
     }
     if let Some(map) = e.details.as_object_mut() {
         map.insert("name".into(), json!(name));
@@ -391,10 +391,7 @@ fn answer(v: Value, name: &str) -> Result<Value, CoreError> {
         );
         let e = e.with_details(details);
         let fix = "run the command again: it starts from the branch's head";
-        return Err(super::fixes::seen_conflict_then(
-            e.with_fix(fix),
-            "run the command again",
-        ));
+        return Err(crate::seen::write::plugin_refused(e.with_fix(fix)));
     }
     Ok(serde_json::to_value(result).unwrap_or(v))
 }
@@ -430,14 +427,15 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
         timeline: None,
     };
     let branch = target_branch(backend, &globals)?;
-    // A writing command's `seenRev`, asked once (a read-only one commits nothing, D41).
-    let mut seen: Option<Option<u64>> = None;
+    // A writing command's `seenRev` and generation, asked once (a read-only one commits none).
+    let mut seen = None;
     loop {
         let info = list.commands.iter().find(|c| c.name == name);
         let writes = info.is_none_or(|c| c.writes);
         if writes && seen.is_none() {
             seen = Some(crate::seen::write::for_plugin(backend, &branch)?);
         }
+        let (seen_rev, seen_generation) = seen.clone().filter(|_| writes).unwrap_or_default();
         let timeout_s = info.map_or(60, |c| u64::from(c.timeout_s));
         let req = PluginCommandRunRequest {
             project_id: project_id.clone(),
@@ -445,7 +443,8 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
             name: name.clone(),
             args: args.clone(),
             dry_run: inv.dry_run.then_some(true),
-            seen_rev: seen.flatten().filter(|_| writes),
+            seen_rev,
+            seen_generation,
         };
         let payload = serde_json::to_value(&req)
             .map_err(|e| internal(format!("cannot encode the run: {e}"), json!({})))?;

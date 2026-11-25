@@ -32,6 +32,7 @@ fn commit(p: &Project, ops: Vec<Op>, tx_id: &str) -> (CommittedTx, Project) {
     }
     .unwrap_or_else(|e| panic!("{tx_id} does not apply: {e}"));
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,
@@ -924,6 +925,9 @@ fn every_op_has_a_footprint() {
                 f.touches == mask_touches(&s.item) && f.uses == [s.mask.matte.clone()]
             }
             Op::MaskRemove(r) => f.touches == mask_touches(&r.item) && f.uses.is_empty(),
+            // The test-only synthetic op (#317) is in no table of this file.
+            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+            Op::SkewProbe(_) => unreachable!("skew.probe is not listed here"),
         };
         assert!(want, "{}: {f:?}", op.name());
         assert!(

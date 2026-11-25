@@ -147,9 +147,12 @@ pub const ANALYZER_QUALIFIED_KIND: Feature = Feature::Field("analyzers[].artifac
 /// An analyzer's `artifactSchema`, the format of the pack kind it makes (#451). Added after the
 /// freeze: no legacy row.
 pub const ANALYZER_ARTIFACT_SCHEMA: Feature = Feature::Field("analyzers[].artifactSchema");
+/// A command's `aliases`, its old names (arch D54 for `plugin:` names, #550): an older host
+/// refuses the pack rather than drop them. Added after the freeze: no legacy row.
+pub const COMMAND_ALIASES: Feature = Feature::Field("commands[].aliases");
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the four fields, the five methods it serves, the model step of host API
+/// kinds it consumes, the five fields, the five methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
@@ -165,6 +168,7 @@ pub const HOST_FEATURES: &[Feature] = &[
     TEMPLATE_ENCODER,
     ANALYZER_QUALIFIED_KIND,
     ANALYZER_ARTIFACT_SCHEMA,
+    COMMAND_ALIASES,
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),

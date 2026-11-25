@@ -13,7 +13,8 @@
 //      the staged tree's hash and that the pack's font ids are still free (the installed rows'
 //      directories are passed in);
 //   4. in one `control.db` transaction re-checks the base again and writes the row, the grants
-//      exactly as planned and the plan's deletion. If that transaction fails, the version just
+//      exactly as planned, the placed version's command names (#550, `command-names.ts`) and the
+//      plan's deletion. If that transaction fails, the version just
 //      placed in the store is removed again: the store keeps no index, so nothing is installed.
 // The Rust commit runs on fin-node's worker thread; holding a SQLite transaction open across
 // it would sweep unrelated writers on the connection into it, so the lock stands in for the
@@ -27,7 +28,8 @@ import { autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, prech
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
-import type { ManifestCheck } from "./manifest-check.ts";
+import { commandNamesOf, type ManifestCommand } from "./command-names.ts";
+import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
 
 /** A version a refresh revoked. */
@@ -62,6 +64,8 @@ export interface LifecycleDeps extends PlanDeps {
    * content packs included, with or without a code-plugin host (#300).
    */
   readonly manifestCheck: ManifestCheck;
+  /** The placed version's command names (#550), recorded with its row; read for code plugins only. */
+  readonly commandsOf: CommandsOf;
   /** Where suggestions live (5E Decision 11): review items. */
   readonly suggestions: PluginSuggestions;
 }
@@ -73,6 +77,7 @@ const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is 
 
 export function makeLifecycle(deps: LifecycleDeps) {
   const { native, tables, clock } = deps;
+  const names = commandNamesOf(tables.store);
   const lock = Semaphore.makeUnsafe(1);
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
@@ -173,7 +178,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const prev = tables.installedFull(row.pluginId);
       // The plan was checked against the host that made it; the one approving it may be another
       // build (a restart within the plan's life): the placed manifest is checked here too (#300).
-      yield* deps.manifestCheck({ id: placed.id, source: placed.source, dir: placed.dir, kind: placed.kind }).pipe(
+      // A code plugin's command names are recorded with its row (#550; developer plugins never come here).
+      const checked = { id: placed.id, source: placed.source, dir: placed.dir, kind: placed.kind };
+      const commands: ManifestCommand[] = yield* Effect.andThen(deps.manifestCheck(checked), placed.kind === "code" ? deps.commandsOf(checked) : Effect.succeed([])).pipe(
         Effect.tapError(() =>
           Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(prev?.dir === placed.dir ? Effect.void : Effect.ignore(attempt(() => native.removePlugin(placed.id, placed.version, false))))),
         ),
@@ -216,6 +223,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
             if (prev === undefined) tables.addPlugin({ ...fields, installedBy: actorOf(by), installedAt: now });
             else tables.replacePlugin(fields, now);
             tables.setGrants(placed.id, placed.version, grants, actorOf(by), now);
+            names.record(placed.id, commands);
             tables.deletePlan(row.id);
           }),
         catch: toFinError,
@@ -299,7 +307,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (row.kind === "code") yield* stopCode(id, { fail: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) });
       // A row whose store directory is already gone (a removal interrupted after it) is removed too.
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
-      yield* Effect.try({ try: () => tables.store.tx(() => tables.deletePlugin(id)), catch: toFinError });
+      // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), names.uninstalled(id))), catch: toFinError });
       return row;
     });
 
@@ -329,12 +338,12 @@ export function makeLifecycle(deps: LifecycleDeps) {
           update: prev !== undefined && rebuilt === undefined,
           // An older app than the installed version (a rollback) installs its own version.
           allowDowngrade: prev !== undefined && rebuilt === undefined,
-          ...(prev === undefined || rebuilt !== undefined ? {} : { installed: installedPlugin(prev, tables.grants(entry.id)) }),
+          ...(prev === undefined || rebuilt !== undefined ? {} : { installed: installedPlugin(prev, tables.grants(entry.id), names.running(entry.id)) }),
         };
         const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
         if (rebuilt !== undefined) {
           yield* Effect.ignore(attempt(() => native.removePlugin(rebuilt.id, rebuilt.version, false)));
-          yield* Effect.try({ try: () => tables.store.tx(() => tables.deletePlugin(rebuilt.id)), catch: toFinError });
+          yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(rebuilt.id), names.uninstalled(rebuilt.id))), catch: toFinError });
         }
         const row: PlanRow = {
           id: plan.planId,

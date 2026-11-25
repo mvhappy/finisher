@@ -8,7 +8,8 @@
 //! The font cache is read through `fin-library`'s no-follow opener too (plan 6B-1 Task 18, spec
 //! §25.5 residual 1): `<cache>/<sha256>` must be a regular file, never a link, of at most
 //! [`MAX_FILE_SIZE`] bytes, and its bytes must hash to its name. `fin-fonts`' `FontCache` opened
-//! it by path and followed a link there.
+//! it by path and followed a link there. Under `--replay` the open is by the whole chain from the
+//! job directory ([`DirInput::open_for_read`], #675): the cache swapped for a link is refused.
 //!
 //! **Kept bytes** (#130 re-review, R3; #584): a face's bytes, once read, are given again while a
 //! no-follow stat of their file stamps as the handle they were read through did (size, mtime,
@@ -26,15 +27,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fin_fonts::{MAX_FILE_SIZE, is_sha256, sha256_hex};
-use fin_library::{Expect, RawRel};
+use fin_library::Expect;
+#[cfg(not(unix))]
+use fin_library::RawRel;
 use fin_media::jobs::ManifestFonts;
 use fin_text::FontBytes;
 
-use super::bound::{FileInput, Inputs};
+use super::bound::{DirInput, FileInput, Inputs};
 
 #[derive(Default)]
 struct Sources {
-    cache: Option<PathBuf>,
+    /// Shared: a fetch takes the job's sources by clone.
+    cache: Option<Arc<DirInput>>,
     files: HashMap<String, Vec<FileInput>>,
 }
 
@@ -226,13 +230,13 @@ fn read_checked(f: File, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
 /// `<dir>/<sha256>` from the font cache: a regular file (not a link), opened by the no-follow
 /// opener against what a no-follow stat saw, whose bytes hash to its name; and its handle's
 /// stamp.
-fn from_cache(dir: &Path, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
+fn from_cache(dir: &DirInput, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
     if !is_sha256(sha256) {
         return None;
     }
     // The server's own cache directory, never a library path (`scripts/clippy-allow.json`).
     #[allow(clippy::disallowed_methods)]
-    let m = std::fs::symlink_metadata(dir.join(sha256)).ok()?;
+    let m = std::fs::symlink_metadata(dir.path().join(sha256)).ok()?;
     if !m.file_type().is_file() || m.len() > MAX_FILE_SIZE {
         return None;
     }
@@ -242,11 +246,7 @@ fn from_cache(dir: &Path, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
         file_id: None,
         dev: None,
     };
-    let rel = RawRel::new(vec![sha256.as_bytes().to_vec()]).ok()?;
-    read_checked(
-        fin_library::open_for_read(dir, &rel, &expect, false).ok()?,
-        sha256,
-    )
+    read_checked(dir.open_for_read(sha256.as_bytes(), &expect).ok()?, sha256)
 }
 
 /// A font asset's file `o`, through the no-follow opener (checked against its bound facts).
@@ -290,7 +290,7 @@ impl Provider {
         let (path, (bytes, stamp)) = sources
             .cache
             .as_ref()
-            .and_then(|d| from_cache(d, sha256).map(|b| (d.join(sha256), b)))
+            .and_then(|d| from_cache(d, sha256).map(|b| (d.path().join(sha256), b)))
             .or_else(|| {
                 files
                     .iter()
@@ -362,7 +362,7 @@ impl Fonts {
             .cache_input
             .as_ref()
             .and_then(|n| inputs.dir(n))
-            .map(Path::to_path_buf);
+            .map(|d| Arc::new(d.clone()));
         m.sources.files.clear();
         for f in &fonts.files {
             let Ok(file) = inputs.file(&f.input) else {

@@ -31,6 +31,26 @@ export const RuleCommand = Schema.String.check(
   Schema.isPattern(/^(?:tool:.*|[^A-Z]*)$/, { message: "a command pattern is lowercase (only a tool: rule names a capitalised tool)" }),
 );
 
+/** The one root token of a portable command (#687 P1): the project's folder on whichever server reads it. */
+export const PORTABLE_PROJECT = "${project}";
+
+/**
+ * A portable path rule (#687 P1), held only by `finisher.remembered.json`'s `portable` list:
+ * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
+ * `${project}` root token in the path argument, which each server reads as its own folder of the
+ * project; every path segment is named (none empty, none only dots and spaces, none ending in a
+ * dot or a space, no trailing `/`), so an entry never names the project folder itself, anything
+ * above it, or (on Windows) another file. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
+ */
+export const PortableCommand = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(200),
+  // Each segment named: never only dots and spaces (`.`, `..`, `. `, `...`), never ending in a dot or
+  // a space (Windows drops those, and a rule's text is trimmed), none empty, no trailing `/`: an
+  // entry names a path below the project, never it, above it, or another file.
+  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one" }),
+);
+
 const RuleWhereFields = Schema.Struct({
   /** A branch reference, resolved per project. */
   branch: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
@@ -82,6 +102,8 @@ export type ProjectRulesStatus = typeof ProjectRulesStatus.Type;
 /** A rule as listed: where it applies (`local` rules; its session is `session` on the wire, #571) and whether it applies now. */
 export const ListedRule = Schema.Struct({
   ...Rule.fields,
+  /** A rule's command, or the portable form of `finisher.remembered.json`'s `portable` list (#687). */
+  command: Schema.Union([RuleCommand, PortableCommand]),
   projectId: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
   /** False for a project rule while the project is untrusted or its file changed. */
@@ -90,6 +112,13 @@ export const ListedRule = Schema.Struct({
   remembered: Schema.optionalKey(Schema.Literal(true)),
   /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
   refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
+  /**
+   * A project file's rule naming one file by its host-absolute path (owner decision 2026-11-24,
+   * #672): `own` when a `remember` on this server wrote it (its record proves it; `agent.rules.localize`
+   * moves it to the project's `local` layer), `foreign` otherwise (another machine's, a deny, or
+   * one edited by hand). Such a rule lifts nothing on another machine and leaks this one's layout.
+   */
+  hostPath: Schema.optionalKey(Schema.Literals(["own", "foreign"])),
   ...CommandRenameFields,
 }).pipe(Schema.encodeKeys({ sessionId: "session" }));
 export type ListedRule = typeof ListedRule.Type;
@@ -113,6 +142,16 @@ export const AgentRulesListSuccess = Schema.Struct({
   rulesHash: Schema.optionalKey(RulesHash),
   /** Why the file does not apply as it is: deleted since trusted, unreadable, or not rules. */
   projectRulesReason: Schema.optionalKey(Schema.Literals(["deleted", "unreadable", "invalidRules"])),
+  /**
+   * What of the project's `finisher.remembered.json` is skipped (#678): an entry (`id`, or `#<index>`
+   * when it has none) that is not an exact `allow` or `deny` (`notExact`: a glob, a bare tool name,
+   * a `where`, an `ask`) or does not decode (`invalid`, a repeated id too), or the whole file (no
+   * `id`: `unreadable`, a link included, `notRules`, or `unknownVersion`, a newer server's). Never a
+   * deny of everything.
+   */
+  rememberedSkipped: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String), reason: Schema.Literals(["unreadable", "notRules", "unknownVersion", "invalid", "notExact"]) })),
+  ),
 });
 
 /** `agent.rules.add`: a `local` rule for every agent call, one project's or one session's. */
@@ -126,9 +165,50 @@ export const AgentRulesAddPayload = Schema.Struct({
 });
 export const AgentRulesAddSuccess = Schema.Struct({ rule: ListedRule });
 
-/** `agent.rules.remove`: a `local` rule by id (`removed: false` when there is none). */
-export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, challenge: ChallengeField });
-export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
+/**
+ * `agent.rules.remove`: a `local` rule by id, or a rule of a project's `finisher.remembered.json`
+ * (#678 review): this server's remembered allow found by its record, any rule there with
+ * `projectId`; taken out of the file with its record (`removed: false` when there is none).
+ */
+export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, projectId: Schema.optionalKey(Schema.String), challenge: ChallengeField });
+/** `forgotten`: the remembered file could not be read whole, so it was left alone and only this server's record of the rule forgotten (#678 review). */
+export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean, forgotten: Schema.optionalKey(Schema.Literal(true)) });
+
+/**
+ * `agent.rules.localize` (`finisherd agent rules localize <dir|id> [--dry-run]`; #672): moves the
+ * project file's `own` host-path rules to the project's `local` layer, with their proof, and its
+ * other `own` remembered allows to `finisher.remembered.json` (`relocated`, #678), in one rewrite of
+ * `finisher.rules.json`, when the file applies here (trusted as it is now); a trust of the file as
+ * it was moves to the new hash. Own rules of a file that does not apply, and `foreign` ones, are
+ * only reported. `dryRun` changes nothing (and needs no code). `expectedHash`: the `rulesHash` the
+ * person was shown (a dry run's); a file changed since is `INVALID_REQUEST {field: expectedHash,
+ * reason: changed}`, as `agent.project.trust`.
+ */
+export const AgentRulesLocalizePayload = Schema.Struct({
+  projectId: Schema.String,
+  dryRun: Schema.optionalKey(Schema.Boolean),
+  expectedHash: Schema.optionalKey(RulesHash),
+  /** `finisher.remembered.json`'s hash as shown (the dry run's `rememberedHash`, #678 review); changed since is refused the same way. */
+  expectedRememberedHash: Schema.optionalKey(RulesHash),
+  challenge: ChallengeField,
+});
+export const AgentRulesLocalizeSuccess = Schema.Struct({
+  /** The file's rules moved (or that a dry run would move), as the file held them. */
+  moved: Schema.Array(ListedRule),
+  /** Own rules left in a file that does not apply here: trust the project first, then localize. */
+  untrusted: Schema.Array(ListedRule),
+  /** The file's host-path rules left where they are. */
+  foreign: Schema.Array(ListedRule),
+  /** The file's other remembered allows of this server moved to `finisher.remembered.json` (or that a dry run would move), as the file held them. */
+  relocated: Schema.Array(ListedRule),
+  /** Remembered allows not relocated: `finisher.remembered.json` holds their id with another rule (#678 review). */
+  conflicted: Schema.optionalKey(Schema.Array(ListedRule)),
+  /** The file's hash afterwards (`none`: no file). */
+  rulesHash: RulesHash,
+  /** `finisher.remembered.json`'s hash afterwards (`none`: no file); absent from an older server. */
+  rememberedHash: Schema.optionalKey(RulesHash),
+  // On the wire `moved` is `movedRules` (#571: `moved` is a yes/no in `branch.seen.ack`).
+}).pipe(Schema.encodeKeys({ moved: "movedRules" }));
 
 /**
  * `agent.project.trust` (`finisherd project trust <id>`): trusts the project's

@@ -4,7 +4,7 @@ import type { CommittedTx } from "@finisher/core-types";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
-import { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails, FinError, FinRpcs, INLINE_RPCS, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
+import { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails, FinError, FinRpcs, INLINE_RPCS, MERGE_INCLUDE_MAX, PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY, PluginCommandRunPayload, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -57,6 +57,12 @@ test("branch_seen_payloads (arch D41, #303): a receipt, never a bare rev, moves 
   // Announced once the store judges it (schema 9, plan Task 3), not before.
   expect(TX_SEEN_REV_CAPABILITY).toBe("tx.seenRev");
   expect(SERVER_FEATURES).toContain(TX_SEEN_REV_CAPABILITY);
+  // #690: `plugin.command.run` takes the generation a person's `seenRev` was read at.
+  expect(PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY).toBe("plugin.command.seenGeneration");
+  expect(SERVER_FEATURES).toContain(PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY);
+  const run = { projectId: "p", name: "plugin:@a/b/c", seenRev: 3, seenGeneration: { incarnation: "i", n: 1 } };
+  expect(Schema.decodeUnknownSync(PluginCommandRunPayload)(run)).toEqual(run);
+  expect(() => Schema.decodeUnknownSync(PluginCommandRunPayload)({ ...run, seenGeneration: { n: 1 } })).toThrow();
 });
 
 test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribes with it", () => {

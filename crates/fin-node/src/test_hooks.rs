@@ -82,6 +82,19 @@ impl Engine {
         self.inner.auto.backup_running()
     }
 
+    /// Records a rewind of the branch id `branch` from `from_rev` in the store, as an import
+    /// would (no record is taken out and no event is sent): a generation read before it is
+    /// judged against it. Returns the new generation's `n`.
+    #[napi(catch_unwind)]
+    pub fn record_rewind_for_test(&self, branch: String, from_rev: u32) -> Result<u32> {
+        crate::engine::with_store(&self.inner, |s| {
+            let n = s
+                .record_rewind_for_test(&branch, u64::from(from_rev))
+                .map_err(reject)?;
+            Ok(u32::try_from(n).unwrap_or(u32::MAX))
+        })
+    }
+
     /// Emits a `rewound` event as the maintenance thread would for an import that took `branch`
     /// back to `from_rev` (the store's real rewinds are tested in fin-store).
     #[napi(catch_unwind)]
@@ -125,7 +138,7 @@ impl Engine {
     /// The next tick stops in its folder I/O, outside the store mutex: `import` (after the
     /// scan, before the apply), `export` (a segment encoded, before its write) or a point in
     /// the automatic compaction step (`compactList`, `compactRead`, `compactWrite`,
-    /// `compactDelete`), until `releaseTickForTest`.
+    /// `compactSnapshotWrite`, `compactDelete`), until `releaseTickForTest`.
     #[napi(catch_unwind)]
     pub fn hang_next_tick_for_test(&self, point: String) -> Result<()> {
         let point = tick_point(&point)?;
@@ -176,8 +189,9 @@ impl Engine {
     }
 }
 
-/// `import`, `export`, or a compaction step's `compactList`, `compactRead`, `compactWrite`,
-/// `compactDelete` (`fin_store::TickPoint`).
+/// `import`, `export`, or a compaction step's `compactList`, `compactRead`, `compactWrite` (a
+/// pack's fence), `compactSnapshotWrite` (a new snapshot's fence: phase 1 and the seed
+/// supersede, #695), `compactDelete` (`fin_store::TickPoint`).
 fn tick_point(point: &str) -> Result<fin_store::TickPoint> {
     match point {
         "import" => Ok(fin_store::TickPoint::ImportRead),
@@ -185,6 +199,7 @@ fn tick_point(point: &str) -> Result<fin_store::TickPoint> {
         "compactList" => Ok(fin_store::TickPoint::CompactList),
         "compactRead" => Ok(fin_store::TickPoint::CompactRead),
         "compactWrite" => Ok(fin_store::TickPoint::CompactWrite),
+        "compactSnapshotWrite" => Ok(fin_store::TickPoint::CompactSnapshotWrite),
         "compactDelete" => Ok(fin_store::TickPoint::CompactDelete),
         other => Err(reject(CoreError::new(
             "INVALID_OP",

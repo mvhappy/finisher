@@ -15,7 +15,7 @@
 // - The job's rights are the event's principal ∩ the plugin's grants.
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HookEvent, JobView, JobViewSchema, Node, Session } from "@finisher/contracts";
 import type { HookContribution, HookRequest, Permission, PluginHookRequest } from "@finisher/core-types";
@@ -28,6 +28,7 @@ import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
 import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
+import { addLogRoots } from "../src/plugins/host/log.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
@@ -468,7 +469,7 @@ describe("timeouts and rights", () => {
 
 describe("reach of an event (the source alone)", () => {
   /** The host's plugin hook source over a fresh control.db, its job engine a recorder. */
-  async function source(o: { source?: "registry" | "dev" } = {}) {
+  async function source(o: { source?: "registry" | "dev"; prompt?: boolean } = {}) {
     const sd = join(tmp, "unit");
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
@@ -477,9 +478,11 @@ describe("reach of an event (the source alone)", () => {
     mkdirSync(dirname(dir), { recursive: true });
     cpSync(PROBE, dir, { recursive: true });
     const manifest = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;
-    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, hostApi: "^1.2", permissions: [observe("JobDone", "PreCommand")], contributes: { hooks: [{ event: "JobDone", handler: "done" }, { event: "PreCommand", handler: "cmd", timeoutS: 7 }] } }));
+    const events: HookEvent[] = ["JobDone", "PreCommand", ...(o.prompt === true ? (["UserPrompt"] as const) : [])];
+    const hooks = [{ event: "JobDone", handler: "done" }, { event: "PreCommand", handler: "cmd", timeoutS: 7 }, ...(o.prompt === true ? [{ event: "UserPrompt", handler: "prompt" }] : [])];
+    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, hostApi: "^1.2", permissions: [observe(...events)], contributes: { hooks } }));
     tables.addPlugin({ id: PLUGIN, version: "1.0.0", source: o.source ?? "registry", treeHash: "t", dir: o.source === "dev" ? realpathSync(dir) : `store/${PLUGIN}/1.0.0-t`, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
-    tables.setGrants(PLUGIN, "1.0.0", [JSON.stringify(observe("JobDone", "PreCommand"))], "console:console", 0);
+    tables.setGrants(PLUGIN, "1.0.0", [JSON.stringify(observe(...events))], "console:console", 0);
     const host = makePluginHost({ serverData: sd, control, tables });
     const submitted: Array<{ owner: unknown; spec: Record<string, unknown> }> = [];
     host.pluginHooks.bind({
@@ -553,6 +556,28 @@ describe("reach of an event (the source alone)", () => {
       expect(bad).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(/^payload/) });
       expect(s.submitted).toHaveLength(7);
     } finally {
+      await s.close();
+    }
+  });
+
+  test("hook_payload_text_paths_are_file_names (#545): a UserPrompt's text reaches the plugin with each path inside it its file name", async () => {
+    const s = await source({ prompt: true });
+    // A server-data folder with spaces: a known root matches whole.
+    const removeRoots = addLogRoots(["/Volumes/Fin Disk/server data"]);
+    try {
+      const system: HookAt = { principal: systemInvoker("library") };
+      const sent = (i: number) => (s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload;
+      const text = `import ${join(homedir(), "Movies", "a.mov")} and /Volumes/Fin Disk/server data/b.mov, then /opt/media/c.mov; keep /cut and/or 16:9 https://example.org/a/b`;
+      const payload = { text, origin: "console" };
+      expect(await s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt"), payload }, system)).toEqual({ reply: "allow" });
+      expect(sent(0)).toEqual({ text: "import a.mov and b.mov, then c.mov; keep /cut and/or 16:9 https://example.org/a/b", origin: "console" });
+      expect(JSON.stringify(s.submitted)).not.toContain(homedir());
+      // The memo follows the roots: once the folder is no root, the same payload is redacted again (by shape only, so the space ends its path).
+      removeRoots();
+      await s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt"), payload }, system);
+      expect((sent(1) as { text: string }).text).toBe("import a.mov and Fin Disk/server data/b.mov, then c.mov; keep /cut and/or 16:9 https://example.org/a/b");
+    } finally {
+      removeRoots();
       await s.close();
     }
   });

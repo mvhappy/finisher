@@ -59,8 +59,10 @@ function writeWav(path: string, seconds: number): void {
 
 const savedGpu = process.env.FIN_GPU;
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
-  work = mkdtempSync(join(tmpdir(), "finisherd-media-session-"));
+  // lavapipe on Linux; elsewhere the host's own adapter (macOS has no software one).
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
+  // Real paths: a job's files under a linked segment (macOS `/tmp`) are SHM_REFUSED.
+  work = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-media-session-")));
   tone = join(work, "tone.wav");
   writeWav(tone, TONE_SECONDS);
 });
@@ -73,7 +75,7 @@ afterAll(() => {
 let tmp: string;
 let server: AgentServer;
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "finisherd-media-session-"));
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-media-session-")));
   mkdirSync(join(tmp, "sd"), { recursive: true, mode: 0o700 });
   server = new AgentServer(join(tmp, "sd"));
 });

@@ -9,7 +9,8 @@
 //!   (`entity_conflict_in`, `overwrite_conflict`) name one (they label, never pass), else
 //!   `CHANGED_SINCE_SEEN`;
 //! - a position → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on the position's
-//!   track; `since.changes`: its item changes there); the neighbours of an item
+//!   track; `since.changes`: its item changes there, and its transition changes there when
+//!   the transition at the position's cut differs); the neighbours of an item
 //!   a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot → `SAME_PARAM`, as the
 //!   engine's slot rule.
 //!
@@ -20,10 +21,11 @@
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
 //! A record of our own author is never compared: our positions are mapped back through its
-//! shifts. An entity it put back is still compared below it, where it existed (an undo of a
-//! removal hides no earlier change); where it did not, it reads absent both before and after.
-//! A record that only appended to a track ([`super::seen_pos::exempt`]) leaves a position at
-//! or past the new end unhit, and the position follows to the old end.
+//! shifts only, even one that appended in form (#714). An entity it put back is still compared
+//! below it, where it existed (an undo of a removal hides no earlier change); where it did
+//! not, it reads absent both before and after. A record of another author that only appended
+//! to a track ([`super::seen_pos::exempt`]) leaves a position at or past the new end unhit,
+//! and the position follows to the old end.
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -47,7 +49,7 @@ use super::map::{Assoc, Unmapped};
 use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
 use super::seen_legs::{groups, legs, unshift};
-use super::seen_pos::{back, exempt, follow, geometry, slot_changes};
+use super::seen_pos::{back, exempt, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
 
 #[cfg(feature = "test-hooks")]
@@ -214,9 +216,12 @@ impl<'a> Judge<'a> {
         let addresses = rec < self.before;
         if c.tx.author == self.author {
             if addresses {
+                // Through its shifts only, even where it appended in form: a put-back onto a
+                // track emptied since followed to the old end would hide another author's
+                // change at our place (#714).
                 for plan in &mut self.plans {
                     for (t, p) in &mut plan.positions {
-                        follow(c, t, p, before, after)?;
+                        back(c, t, p)?;
                     }
                 }
             }
@@ -290,8 +295,8 @@ impl<'a> Judge<'a> {
             .zip(b.positions.iter().zip(&a.positions))
             .zip(exempt)
             .find(|((_, (x, y)), old)| old.is_none() && x != y);
-        if let Some((((t, _), _), _)) = moved {
-            let (changes, shifts) = geometry(c, t);
+        if let Some((((t, _), (x, y)), _)) = moved {
+            let (changes, shifts) = geometry(c, t, x.cut != y.cut);
             out.push(hit(reasons::MOVED_SINCE_SEEN, changes, shifts));
         }
         let (mut removed, mut changed, mut whole) = (Vec::new(), Vec::new(), false);
@@ -357,7 +362,7 @@ impl<'a> Judge<'a> {
                 .find_map(|(e, (id, _))| {
                     (id == item).then(|| e.as_ref()?.chain.first().cloned())?
                 });
-            let (changes, shifts) = track.map(|t| geometry(c, &t)).unwrap_or_default();
+            let (changes, shifts) = track.map(|t| geometry(c, &t, false)).unwrap_or_default();
             out.push(hit(reasons::CHANGED_SINCE_SEEN, changes, shifts));
         }
         if let (Some(list), true) = (&plan.slot, b.slot != a.slot) {

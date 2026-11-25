@@ -1402,6 +1402,16 @@ fn generated_types_have_asset_update() {
         &std::fs::read_to_string(format!("{root}/schema/fin-core.schema.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(checked_in["x-schemaVersion"], json!(SCHEMA_VERSION));
+    // The checked-in schema is generated without the test-only skew features (#317), whose
+    // build is one synthetic step newer.
+    let generated_at = if cfg!(any(
+        feature = "test-skew-additive",
+        feature = "test-skew-breaking"
+    )) {
+        SCHEMA_VERSION - 1
+    } else {
+        SCHEMA_VERSION
+    };
+    assert_eq!(checked_in["x-schemaVersion"], json!(generated_at));
     assert!(checked_in["$defs"]["AssetUpdate"].is_object());
 }

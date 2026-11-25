@@ -20,6 +20,7 @@ fn commit(p: &Project, ops: Vec<Op>, rev: u64, tx_id: &str) -> (Project, Committ
     (
         a.project,
         CommittedTx {
+            min_schema_version: None,
             rev,
             tx: t,
             diff: a.diff,

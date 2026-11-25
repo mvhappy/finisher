@@ -26,9 +26,11 @@
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
 // The invoker's read cursor (arch D41, #303) is read once, beside the snapshot pin (`seenOf`),
 // and travels with the commit in the host's options (`HostCommit.seen`): the chain stamps the
-// commit's `seenRev` from it. An `agent` or `mcp` invoker's `req.seenRev` is ignored; any other
-// invoker's goes into the transaction as sent, judged at the pinned snapshot's generation
-// (`HostCommit.seenGeneration`: the payload carries none; `fin` sends a cursor of that one).
+// commit's `seenRev` from it. An `agent` or `mcp` invoker's `req.seenRev` and `seenGeneration` are
+// ignored; any other invoker's `seenRev` goes into the transaction as sent, judged at the
+// payload's `seenGeneration`, the generation it was read at (#690), else at the pinned
+// snapshot's (`HostCommit.seenGeneration`), so a rewind between the reader's read and the pin
+// is the store's `HISTORY_REWOUND`, never a judgment over history it did not read.
 import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
@@ -210,7 +212,7 @@ export function makeCommandRun(d: CommandRunDeps) {
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));
           const via = { plugin: e.info.plugin, command: e.info.command };
-          const checkedOut = pluginCommandOutcome(pin.json, out, { txId: ulid(clock()), author: d.authorOf(principal), branch, baseRev: pin.rev, via });
+          const checkedOut = pluginCommandOutcome(pin.json, out, { txId: ulid(clock()), author: d.authorOf(principal), branch, baseRev: pin.rev, via }, pin.seen);
           if (!checkedOut.ok) {
             if ("protocol" in checkedOut) return yield* Effect.fail(finError("PLUGIN_PROTOCOL", `${e.info.name} returned something that is not a command result: ${checkedOut.protocol}`, { name: e.info.name, error: checkedOut.protocol }));
             return yield* Effect.fail(txInvalid(e.info.name, [checkedOut.invalid]));
@@ -223,11 +225,12 @@ export function makeCommandRun(d: CommandRunDeps) {
           // Nothing to commit: checked as the commit it would be, never written (no record, event
           // or audit row of one).
           const empty = ops.length === 0;
-          // A person's `seenRev` is the transaction's own, read at the pin's generation; a kept
-          // invoker's is stamped by the chain.
+          // A person's `seenRev` is the transaction's own, read at the payload's generation (else
+          // the pin's); a kept invoker's is stamped by the chain.
           const own = seenAt === undefined && req.seenRev != null;
           const sent = own ? { ...checkedOut.tx, seenRev: req.seenRev } : checkedOut.tx;
-          const seenOpts = seenAt !== undefined ? { seen: seenAt } : own && pin.generation !== undefined ? { seenGeneration: pin.generation as Generation } : {};
+          const readAt = (req.seenGeneration ?? pin.generation) as Generation | undefined;
+          const seenOpts = seenAt !== undefined ? { seen: seenAt } : own && readAt !== undefined ? { seenGeneration: readAt } : {};
           const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...seenOpts }).pipe(
             Effect.map((c) => ({ c }) as const),
             // Only a CONFLICT is an outcome; HISTORY_REWOUND (a cursor of a rewound line) stays the RPC's error (#634).

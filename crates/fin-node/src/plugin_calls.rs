@@ -8,7 +8,7 @@
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
-use fin_core::plugin_paths::{redact_for_plugin, redact_value};
+use fin_core::plugin_paths::{Roots, redact_for_plugin_in, redact_value_in};
 use fin_core::{CoreError, Project};
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
@@ -57,22 +57,31 @@ pub fn decode_plugin_call(method: String, params_json: String) -> Result<String>
 }
 
 /// `pluginRedactProject`: `projectJson` (a snapshot's project) as a plugin reads it, as JSON:
-/// each absolute asset path is its file name (#439, `fin_core::plugin_paths`). The host pins
-/// both: the real project for the commit, this one for `project.snapshot` and `project.view`.
+/// each absolute asset path is its file name (#439, `fin_core::plugin_paths`), and each path
+/// inside a text position (names, labels, caption words, text params) too, under `roots` (the
+/// host's folders) exactly and elsewhere by shape (#545, `redact_for_plugin_in`), with the
+/// reader floor `snapshot.get` serves (`fin_store::served_project`, #725). The host pins
+/// both: the real project for the commit, this one for `project.snapshot` and `project.view`
+/// (and for `pluginCommandOutcome`'s restore).
 #[napi(catch_unwind)]
-pub fn plugin_redact_project(project_json: String) -> Result<String> {
+pub fn plugin_redact_project(project_json: String, roots: Option<Vec<String>>) -> Result<String> {
     guarded(
         || {
             let project = decode_project(&project_json)?;
+            let roots = Roots::new(roots.iter().flatten());
             // Through a `Value`: keys sorted, as the real snapshot's. Not byte-identical to the
             // host's `JSON.stringify` (an integral float is `1.0` here, `1` there): it parses
-            // the same, and `pages` count these bytes.
-            let seen = serde_json::to_value(redact_for_plugin(&project)).map_err(|e| {
-                reject(CoreError::new(
-                    "INTERNAL",
-                    format!("cannot encode result: {e}"),
-                ))
-            })?;
+            // the same, and `pages` count these bytes. With its reader floor, as `snapshot.get`
+            // serves the project, through the same helper (arch D39, #637, #725): a plugin is a
+            // reader too.
+            let seen = fin_store::served_project(&redact_for_plugin_in(&project, &roots)).map_err(
+                |e| {
+                    reject(CoreError::new(
+                        "INTERNAL",
+                        format!("cannot encode result: {e}"),
+                    ))
+                },
+            )?;
             encode(&seen)
         },
         || {},
@@ -80,10 +89,11 @@ pub fn plugin_redact_project(project_json: String) -> Result<String> {
 }
 
 /// `pluginRedactPaths`: `json` (a plugin-bound hook payload) with every string outside the
-/// project replaced by its file name (#511, `fin_core::plugin_paths::redact_value`), as JSON
-/// (keys sorted). `INVALID_REQUEST` when it is not JSON.
+/// project replaced by its file name (#511, `fin_core::plugin_paths::redact_value`), then each
+/// path inside longer text, under `roots` (the host's folders) and by shape (#545,
+/// `redact_value_in`), as JSON (keys sorted). `INVALID_REQUEST` when it is not JSON.
 #[napi(catch_unwind)]
-pub fn plugin_redact_paths(json: String) -> Result<String> {
+pub fn plugin_redact_paths(json: String, roots: Option<Vec<String>>) -> Result<String> {
     guarded(
         || {
             let mut v: serde_json::Value = serde_json::from_str(&json).map_err(|e| {
@@ -92,7 +102,7 @@ pub fn plugin_redact_paths(json: String) -> Result<String> {
                     format!("the payload is not JSON: {e}"),
                 ))
             })?;
-            redact_value(&mut v);
+            redact_value_in(&mut v, &Roots::new(roots.iter().flatten()));
             encode(&v)
         },
         || {},
@@ -187,17 +197,26 @@ impl PluginCommandArgs {
 /// project the plugin saw (`projectJson`, at `baseRev`): `{ok: true, kind: "data", value}`,
 /// `{ok: true, kind: "tx", tx, bindings, diff}`, `{ok: false, protocol: <error>}` when the
 /// result does not decode, or `{ok: false, invalid: <CoreError>}` when fin-core refuses it.
+/// `seenJson` is the project as the plugin read it (`pluginRedactProject`'s pinned answer): text
+/// it writes back unchanged is restored against it (#545); without it, against the project
+/// redacted again with no known root.
 #[napi(catch_unwind)]
 pub fn plugin_command_outcome(
     project_json: String,
     out_json: String,
     tx_json: String,
+    seen_json: Option<String>,
 ) -> Result<String> {
     guarded(
         || {
-            crate::plugin_outcome::command_outcome(&project_json, &out_json, &tx_json)
-                .map(|v| v.to_string())
-                .map_err(reject)
+            crate::plugin_outcome::command_outcome(
+                &project_json,
+                &out_json,
+                &tx_json,
+                seen_json.as_deref(),
+            )
+            .map(|v| v.to_string())
+            .map_err(reject)
         },
         || {},
     )

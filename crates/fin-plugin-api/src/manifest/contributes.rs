@@ -37,6 +37,29 @@ pub struct CaptionStyleContribution {
     pub title: Option<String>,
 }
 
+/// The most aliases one command lists (#550).
+pub const MAX_COMMAND_ALIASES: usize = 16;
+
+/// Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s
+/// own registry aliases: `live` stands for the command, `retired` names it for rules that only
+/// tighten and lifts nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandAliasState {
+    Live,
+    Retired,
+}
+
+/// A command's old name (#550): the registry's alias shape, no dates. A deny or ask written for
+/// it holds whatever its state; a remembered allow of it lifts only while it is `live`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommandAlias {
+    /// The command grammar, owned by no other name or alias of the plugin.
+    pub name: String,
+    pub state: CommandAliasState,
+}
+
 /// A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
 /// `plugin.command` job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -55,6 +78,9 @@ pub struct CommandContribution {
     /// Seconds, 1 to 60; 10 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u16>,
+    /// Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<CommandAlias>,
 }
 
 /// A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the

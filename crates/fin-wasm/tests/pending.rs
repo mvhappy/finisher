@@ -853,13 +853,8 @@ fn send_form_frozen_after_mark_sent() {
 // where the server commits: with the rebase of Task 4 that is a difference only one side makes
 // (the measurer); they are in `tests/pending_rebase.rs`.
 
-/// A session on a partial branch (gates plan Task 6) refuses `propose` with
-/// `NEWER_FORMAT {class: "additive"}`; [`Session::writable`] is a stub until then.
-#[test]
-#[ignore = "gates-plan Task 6: Session::writable()"]
-fn propose_on_partial_branch_refused() {
-    unimplemented!("open a session on a partial branch once gates-plan Task 6 lands");
-}
+// A session on a partial branch (gates plan Task 6) refusing `propose`, `send_form` and
+// `mark_sent` with `NEWER_FORMAT {class: "additive"}`: `tests/session_skew.rs`.
 
 // A parameter path naming an effect of an earlier pending tx (#572):
 // `"path": {"pending": txId, "placeholder": "$f", "param": "radius"}`.

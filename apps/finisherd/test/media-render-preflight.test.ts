@@ -77,6 +77,11 @@ describe("export destinations (Decision 17)", () => {
     // Nothing made by any of them.
     expect(readdirSync(dir).filter((n) => !n.startsWith("to-")).sort()).toEqual([".finisher", "assets"]);
     expect(readdirSync(sd)).toEqual([]);
+    // The project's state files (fin-sandbox PROJECT_STATE, #678 review): no folder is made at their names.
+    for (const out of ["finisher.remembered.json/x.mp4", "finisher.rules.json/x.mp4", "finisher.project.json/x.mp4", "./shots/../finisher.remembered.json/y/x.mp4"]) {
+      expect(await problem(out), out).toBe("protected");
+      expect((await exportDestination(dir, out, "export", "x", false, [sd], { create: true })).problem, out).toBe("protected");
+    }
     // A file named like a protected folder is just a file; an unprotected server-data path is a folder.
     expect(await problem("assets.mp4")).toBeUndefined();
     expect((await exportDestination(dir, join(sd, "x.mp4"), "export", "x", false)).problem).toBeUndefined();

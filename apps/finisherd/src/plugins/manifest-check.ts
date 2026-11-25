@@ -9,6 +9,7 @@ import { validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attemptJson, finError, finErrorRaw } from "../errors.ts";
 import { storeDirOf } from "./host/program.ts";
+import type { ManifestCommand } from "./command-names.ts";
 import type { InstalledFull } from "./tables.ts";
 
 /** The parts of a stored plugin the check reads. */
@@ -42,5 +43,21 @@ export function makeManifestCheck(serverData: string): ManifestCheck {
       // refused a bundled manifest with an off-list model (`MODEL_LICENCE_REFUSED`) and any
       // non-commercial one (`licenceNonCommercial`); a registry or dev one is off-list only as an
       // install-plan warning.
+    });
+}
+
+/** The command names of stored `row`'s manifest (#550: what `command-names.ts` records); fails as the check does when it does not validate here. */
+export type CommandsOf = (row: CheckedRow) => Effect.Effect<ManifestCommand[], FinError>;
+
+/** [`CommandsOf`] over the store of `serverData` (links resolved). */
+export function makeCommandsOf(serverData: string): CommandsOf {
+  return (row) =>
+    Effect.gen(function* () {
+      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(serverData, row), row.source));
+      const first = refusalOf(report);
+      if (first !== undefined || report.manifest == null) {
+        return yield* Effect.fail(finErrorRaw(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? `${row.id}'s manifest does not validate`, { ...first?.details, plugin: row.id }));
+      }
+      return (report.manifest.contributes?.commands ?? []).map((c) => ({ name: c.name, ...(c.aliases === undefined ? {} : { aliases: c.aliases }) }));
     });
 }

@@ -191,7 +191,8 @@ export type ApprovalStatus = typeof ApprovalStatus.Type;
 /**
  * What an answer may add as a rule (spec §7.3; plan 7B Decision 12): `session` (the user's
  * `local` layer, for this session), `projectLocal` (the `local` layer, for the project; never
- * travels) or `project` (the shared `finisher.rules.json`, which travels with the project).
+ * travels) or `project` (the project's shared `finisher.remembered.json`, which travels with the
+ * project and applies with any trust of it on a server; #678, never `finisher.rules.json`).
  */
 export const RememberScope = Schema.Literals(["session", "project", "projectLocal"]);
 export type RememberScope = typeof RememberScope.Type;

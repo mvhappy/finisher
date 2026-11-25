@@ -3,6 +3,12 @@
 //! `upgrade_golden/riders/`: a schema-8 record upgrades to 9 without any rider; a schema-9
 //! record keeps its bytes with or without `seenRev`; a schema-8 log written by two of the
 //! owner's devices derives one owner stack once upgraded.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -54,6 +60,7 @@ fn a_schema_8_record_upgrades_without_a_rider() {
     }
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn a_schema_9_record_keeps_its_bytes_with_or_without_seen_rev() {
     for (name, seen) in [

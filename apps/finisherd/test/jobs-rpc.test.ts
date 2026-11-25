@@ -9,7 +9,7 @@ import type { Audit } from "../src/control/audit.ts";
 import { canSee } from "../src/jobs/access.ts";
 import { watchJobs } from "../src/jobs/watch.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
-import { currentSandboxStatus, sandboxWarnings } from "../src/sandbox/status.ts";
+import { currentSandboxStatus, networkWarning, sandboxWarnings } from "../src/sandbox/status.ts";
 import { sandboxWarning, serverStatus } from "../src/server-admin.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 import { A, agent, B, code, err, normalised, rpc } from "./support/jobs-rpc.ts";
@@ -191,13 +191,15 @@ describe("server.status", () => {
     expect(s.jobs.caps).toEqual(caps);
     // The job host's warning, then plugins', hooks' and the agent runtime's (plan 7C Decision 23).
     const status = currentSandboxStatus();
-    expect(s.warnings).toEqual([sandboxWarning(caps as never, status), ...sandboxWarnings(status, ["plugin", "hook"]), ...agentWarnings(status)]);
+    // Windows without the no-network filter adds its warning after the hooks' (#441).
+    const network = (st: typeof status) => ((w) => (w === undefined ? [] : [w]))(networkWarning(st));
+    expect(s.warnings).toEqual([sandboxWarning(caps as never, status), ...sandboxWarnings(status, ["plugin", "hook"]), ...network(status), ...agentWarnings(status)]);
     expect(s.warnings[0]).toMatchObject({ code: "SANDBOX_DISABLED", sandbox: "none", details: { profile: "worker" } });
     // A spawner that confines and an enforced worker profile: no worker warning.
     const enforced = { kind: "enforced", detail: "test" } as const;
     const boxed = await Effect.runPromise(
       serverStatus({ ...deps({ ...caps, sandboxed: true, sandbox: "fin-sandbox", profiles: { worker: "enforced", plugin: "enforced" } }), sandbox: () => ({ ...status, worker: enforced }) }),
     );
-    expect(boxed.warnings).toEqual([...sandboxWarnings(status, ["plugin", "hook"]), ...agentWarnings(status)]);
+    expect(boxed.warnings).toEqual([...sandboxWarnings(status, ["plugin", "hook"]), ...network({ ...status, worker: enforced }), ...agentWarnings(status)]);
   });
 });

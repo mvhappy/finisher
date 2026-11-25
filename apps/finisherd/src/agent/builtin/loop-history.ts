@@ -18,8 +18,8 @@
 // its trigger: a prompt, an idle steer, held steers); later ones in the run are steers. Hooks'
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
-import type { ClientContext, Node } from "@finisher/contracts";
-import { providerText, said } from "../client-context.ts";
+import type { Node } from "@finisher/contracts";
+import { providerText, storedSaid } from "../client-context.ts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
 import { rawOf } from "../tool-call.ts";
 import { summaryMessage } from "./compact.ts";
@@ -174,8 +174,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     const p = (n.payload ?? {}) as Record<string, unknown>;
     switch (n.kind) {
       case "userMessage": {
-        // The editor's state the message was sent with (#319), right after its text: what the runtime sent (`providerText`).
-        const text = providerText(said(typeof p.text === "string" ? p.text : "", p.clientContext as ClientContext | undefined));
+        // The editor's state the message was sent with (#319), right after its text, with the head read at delivery: what the runtime sent (`providerText`).
+        const text = providerText(storedSaid(p));
         if (opened.has(run) && (p.trigger === "steer" || p.trigger === "hook")) {
           // A steer enters the conversation where the loop took it (`steersTaken`).
           steers.push({ run, text });

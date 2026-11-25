@@ -23,7 +23,7 @@
 //   `core.credentials.handle`, and a resume refreshes the credential first. The journal is
 //   Task 10's (`RuntimeJournal`); the built-in tools are 8b's (`ToolExecutor`).
 // - Hooks (7F Task 6, `hooks/session.ts`, `hook-context.ts`): `UserPrompt`, `SessionStart`, `SessionEnd`, context.
-// - A prompt's `ClientContext` (#319, `client-context.ts`): one `Said` from the call to the node and the provider.
+// - A prompt's `ClientContext` (#319, `client-context.ts`): one `Said` from the call to the node and the provider; its branch's head read for the caller (`read-at.ts`).
 import type { AgentWarning, Approval, ApprovalDecision, ChildResult, ClientContext, FinError, Principal, Run, RunTrigger, Session, WatchItem } from "@finisher/contracts";
 import { Effect, Exit, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
@@ -32,6 +32,7 @@ import { DEFAULT_BUDGET } from "./budget.ts";
 import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { providerText, returnedSaid, type Said, said } from "./client-context.ts";
+import { type ReadAt, stampHead } from "./read-at.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
 import { AgentCoreTag } from "./core.ts";
@@ -223,7 +224,7 @@ export class Runtime extends RuntimeEngine {
    * 2–5 in Task 7's `openSession` (the root branch `agent.<role>-<n>` created as the starter,
    * whose actor and guard `meta` carries; the record; the credential; `idle`), then the first run.
    */
-  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt"): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
+  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt", reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
     return attempt(async () => {
       this.#guard();
       const plan = await this.deps.planner.plan(req, by, parent);
@@ -288,7 +289,7 @@ export class Runtime extends RuntimeEngine {
         // A parent that stopped while the child was opened stops it, and the spawn fails.
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
-        const run = req.prompt === undefined ? undefined : await this.promptIn(id, said(req.prompt, req.context), "prompt", req.attachments);
+        const run = req.prompt === undefined ? undefined : await this.promptIn(id, await this.#stamp(said(req.prompt, req.context), id, reads), "prompt", req.attachments);
         return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: [...sessionWarnings(this.lives.get(id)?.sandbox), ...(this.deps.startWarnings?.(plan.harness) ?? [])] };
       });
     });
@@ -298,8 +299,8 @@ export class Runtime extends RuntimeEngine {
    * `agent.session.start` from a session (7B Decision 16): a child of `parent` (`subagents.ts`),
    * its brief its first run; spawns under one root session one at a time.
    */
-  spawnChild(parent: Session, req: StartRequest, by: Principal, meta: CallMeta): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
-    return attempt(() => this.subagents.serialSpawn(parent, () => exitOf(this.start(req, by, meta, this.session(parent.id)))));
+  spawnChild(parent: Session, req: StartRequest, by: Principal, meta: CallMeta, reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
+    return attempt(() => this.subagents.serialSpawn(parent, () => exitOf(this.start(req, by, meta, this.session(parent.id), undefined, reads))));
   }
 
   /** `agent.session.wait` (7B Decision 21): `WAIT_TIMEOUT` when not done in time. */
@@ -321,10 +322,10 @@ export class Runtime extends RuntimeEngine {
   }
 
   /** `agent.session.prompt`: a run; `SESSION_BUSY` while one runs, `BUDGET_EXCEEDED` when nothing is left. */
-  prompt(sessionId: string, text: string, by: Principal, attachments?: ReadonlyArray<unknown>, client?: ClientContext): Effect.Effect<Run, FinError> {
+  prompt(sessionId: string, text: string, by: Principal, attachments?: ReadonlyArray<unknown>, client?: ClientContext, reads?: ReadAt): Effect.Effect<Run, FinError> {
     return attempt(() => {
       this.#guard();
-      return this.#command(sessionId, (context) => this.promptIn(sessionId, said(text, client), "prompt", attachments, context), { by, text, origin: "prompt" });
+      return this.#command(sessionId, async (context) => this.promptIn(sessionId, await this.#stamp(said(text, client), sessionId, reads), "prompt", attachments, context), { by, text, origin: "prompt" });
     });
   }
 
@@ -370,6 +371,9 @@ export class Runtime extends RuntimeEngine {
     return Exit.isSuccess(exit) ? exit.value.branches.find((b) => b.id === branch)?.head : undefined;
   }
 
+  /** `what` with the head of the branch its context names, read now when the caller and the session may (`read-at.ts`, #319). */
+  #stamp = (what: Said, id: string, reads?: ReadAt): Promise<Said> => stampHead(what, this.session(id), reads, (p, b) => this.#head(p, b));
+
   /** Task 7: the credential's expiry restarts before a resume; an ended one refuses it. */
   async #refresh(s: Session): Promise<void> {
     if (s.status !== "interrupted") return;
@@ -382,11 +386,11 @@ export class Runtime extends RuntimeEngine {
    * (the built-in loop appends it before its next model call), else held for the next run
    * (`queued: true`). On an idle session it starts a run.
    */
-  steer(sessionId: string, text: string, by: Principal, client?: ClientContext): Effect.Effect<{ queued: boolean }, FinError> {
+  steer(sessionId: string, text: string, by: Principal, client?: ClientContext, reads?: ReadAt): Effect.Effect<{ queued: boolean }, FinError> {
     return attempt(() => {
       this.#guard();
       return this.#command(sessionId, async (context) => {
-        const what = said(text, client);
+        const what = await this.#stamp(said(text, client), sessionId, reads);
         const target = { sessionId, status: this.session(sessionId).status, live: this.lives.get(sessionId), hold: (x: Said) => this.#limits.hold(sessionId, x), append: (n: NewNode) => this.append(n) };
         const delivered = await deliverSteer(target, what);
         if (delivered !== undefined) return this.#contexts.deliverThen(sessionId, context, delivered);
@@ -438,7 +442,7 @@ export class Runtime extends RuntimeEngine {
    * (`resendReturned`: the texts the last run handed back, with their newest context unless `client` is given). An agent resumes only a child it
    * interrupted itself (`child-resume.ts`, checked again here under the lock); none past an open budget card (`budget-card.ts`).
    */
-  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext): Effect.Effect<{ session: Session; run?: Run }, FinError> {
+  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext, reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run }, FinError> {
     return attempt(() => {
       this.#guard();
       let prompt = given === undefined ? undefined : said(given, client);
@@ -453,7 +457,7 @@ export class Runtime extends RuntimeEngine {
         if (denied !== null) throw denied;
         await this.#refresh(this.session(sessionId));
         await this.apply(sessionId, { kind: "resumed" });
-        const run = prompt === undefined ? undefined : await this.promptIn(sessionId, prompt, "prompt", undefined, context);
+        const run = prompt === undefined ? undefined : await this.promptIn(sessionId, await this.#stamp(prompt, sessionId, reads), "prompt", undefined, context);
         return { session: this.session(sessionId), ...(run === undefined ? {} : { run }) };
       }, given === undefined && !resendReturned ? undefined : prompted);
     });

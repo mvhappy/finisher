@@ -34,9 +34,10 @@ pub use contribution::{ContributionKind, HOST_API, consumable, host_api};
 pub use features::{FeatureId, host_features};
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
-    AnalyzerContribution, CaptionStyleContribution, CommandContribution, Contributes,
-    FontCatalogContribution, HookContribution, IdError, MANIFEST_FILE, Manifest, ModelFile,
-    ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
+    AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
+    CommandContribution, Contributes, FontCatalogContribution, HookContribution, IdError,
+    MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginId,
+    PluginKind, Publisher, Runtime,
 };
 pub use model_info::{ModelEvent, ModelInfo, ModelState};
 pub use permission::{

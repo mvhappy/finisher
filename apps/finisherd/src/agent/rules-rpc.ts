@@ -7,13 +7,21 @@
 // file's `rulesHash`, which trusting must send back (`expectedHash`: what the person saw).
 // Changes are audited `agent.rule.add|remove` (the rule id, its layer, effect, project and
 // session) and `agent.project.trust` (the project and the `rulesHash`, `promptsHash` and
-// `hooksHash` trusted); never the command text.
+// `hooksHash` trusted); never the command text. A project file's host-path rule is listed with
+// `hostPath: own|foreign`, and `agent.rules.localize` moves the own ones to the `local` layer
+// (`localize.ts`, #672). A project's `finisher.remembered.json` (#678) is listed with the project
+// layer (`applies: false` without a trust row), and its skipped entries as `rememberedSkipped`;
+// `agent.rules.remove` takes one of its rules out (this server's remembered allow by its record,
+// any rule with `projectId`), its record with it (#678 review).
 import type { FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import { type CommandNaming, NAMING } from "./command-of.ts";
+import { hostPathFlag, localize } from "./localize.ts";
+import { originOf } from "./portable-names.ts";
+import { removeRemembered } from "./remember.ts";
 import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
@@ -38,6 +46,8 @@ export interface RulesRpcDeps {
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
   readonly principalOf: (options: object) => Principal;
+  /** How a rule's command is reported among old names (default the exported registry's; the server's knows plugin commands, #550). */
+  readonly naming?: CommandNaming;
 }
 
 const inReach = (p: Principal, projectId: string) => p.projects === "*" || p.projects.includes(projectId);
@@ -68,6 +78,8 @@ export function listed(r: Rule | LocalRule, applies: boolean, remembered = false
 }
 
 export function rulesHandlers(deps: RulesRpcDeps) {
+  /** `listed` through the server's naming (plugin commands' old names too, #550). */
+  const listedAs = (r: Rule | LocalRule, applies: boolean, remembered = false) => listed(r, applies, remembered, deps.naming ?? NAMING);
   const { guard, store, rules, ruleStore } = deps;
   const by = deps.principalOf;
   /** A local rule is in reach when its project (or its session's) is. */
@@ -96,16 +108,26 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           // The server's layers and every local rule the caller reaches.
           const serverData = rules.serverData;
           return {
-            rules: [...managedRules(serverData), ...ruleStore.all().filter((r) => ruleInReach(p, r)), ...userRules(serverData)].map((r) => listed(r, true, r.layer === "local" && ruleStore.proves(r, undefined))),
+            rules: [...managedRules(serverData), ...ruleStore.all().filter((r) => ruleInReach(p, r)), ...userRules(serverData)].map((r) => listedAs(r, true, r.layer === "local" && ruleStore.proves(r, undefined))),
           };
         }
         const layered = yield* sync(() => rules.layers({ ...(session === undefined ? {} : { session }), ...(project === undefined ? {} : { projectIds: [project] }) }));
         const file = project === undefined ? undefined : layered.projects.get(project);
+        // A project file's host-path rule says whether this server's `remember` wrote it (#672).
+        const flagged = (r: Rule, l: ListedRule): ListedRule => {
+          const hostPath = project === undefined ? undefined : hostPathFlag(ruleStore, r, project);
+          return hostPath === undefined ? l : { ...l, hostPath };
+        };
         return {
-          rules: [...layered.rules.map((r) => listed(r, true, layered.lifts?.remembered.has(r) === true)), ...(file?.ignored ?? []).map((r) => listed(r, false))],
+          rules: [
+            // A remembered portable deny as its file holds it, not as expanded here (#687 P1).
+            ...layered.rules.map((r) => flagged(originOf(r), listedAs(originOf(r), true, layered.lifts?.remembered.has(r) === true))),
+            ...[...(file?.ignored ?? []), ...(file?.remembered.applies === false ? file.remembered.rules : [])].map((r) => flagged(r, listedAs(r, false))),
+          ],
           ...(file === undefined ? {} : { projectRules: file.status }),
           ...(file?.rulesHash === undefined ? {} : { rulesHash: file.rulesHash }),
           ...(file?.reason === undefined ? {} : { projectRulesReason: file.reason }),
+          ...(file === undefined || file.remembered.skipped.length === 0 ? {} : { rememberedSkipped: file.remembered.skipped }),
         };
       })),
     "agent.rules.add": (
@@ -134,16 +156,34 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           }),
         );
         audited("agent.rule.add", p, ruleDetails("agent.rules.add", rule));
-        return { rule: listed(rule, true) };
+        return { rule: listedAs(rule, true) };
       })),
-    "agent.rules.remove": ({ id }: { id: string }, options: object) =>
+    "agent.rules.remove": ({ id, projectId }: { id: string; projectId?: string }, options: object) =>
       guard("agent.rules.remove", sync(() => {
         const p = by(options);
         const rule = ruleStore.get(id);
-        if (rule === undefined || !ruleInReach(p, rule) || !ruleStore.remove(id)) return { removed: false };
-        audited("agent.rule.remove", p, ruleDetails("agent.rules.remove", rule));
-        return { removed: true };
+        if (rule !== undefined) {
+          if (!ruleInReach(p, rule) || !ruleStore.remove(id)) return { removed: false };
+          audited("agent.rule.remove", p, ruleDetails("agent.rules.remove", rule));
+          return { removed: true };
+        }
+        // A project remembered rule (#678 review): this server's by its record, any by its project.
+        const project = projectId ?? ruleStore.projectOfRecord(id);
+        if (project === undefined || !inReach(p, project)) return { removed: false };
+        // A rules-file record's id is refused with its hint (`inRulesFile`); an unreadable file forgets the record alone.
+        const r = removeRemembered({ dirOf: deps.dirOf, ruleStore }, project, id);
+        if (r.removed || r.forgotten === true) audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project });
+        return r;
       })),
+    "agent.rules.localize": (
+      { projectId, dryRun, expectedHash, expectedRememberedHash }: { projectId: string; dryRun?: boolean; expectedHash?: string; expectedRememberedHash?: string },
+      options: object,
+    ) =>
+      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock }, projectId, by(options), {
+        dryRun: dryRun === true,
+        ...(expectedHash === undefined ? {} : { expectedHash }),
+        ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
+      }))),
     "agent.project.trust": (
       { projectId, expectedHash, expectedPromptsHash, expectedHooksHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string },
       options: object,
@@ -167,4 +207,4 @@ export function rulesHandlers(deps: RulesRpcDeps) {
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) =>
-  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf });
+  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming });

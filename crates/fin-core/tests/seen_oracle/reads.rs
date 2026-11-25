@@ -33,6 +33,23 @@ fn an_overwrite_inside_an_item_bob_lifted() {
     refused(commutes_ops(&log, (0, 1), vec![overwrite("$n", 12, 2)]));
 }
 
+/// Bob lifts c2 [10,20); ours overwrites [9,21), wholly covering c2 as alice read it. Passed,
+/// ours removes c2 below bob's lift, which then fails: what his record changed, ours took away
+/// (once excused as `Depends`, #702).
+#[test]
+fn an_overwrite_wholly_covering_an_item_bob_lifted() {
+    let mut log = Log::new(with_clips(&[10, 10, 10]));
+    log.commit("bob", "b1", vec![lift("c2")]);
+    let ours = vec![overwrite("$n", 9, 12)];
+    refused(commutes_ops(&log, (0, 1), ours.clone()));
+    let got = passed_commutes(&log, (0, 1), ours);
+    assert!(
+        got.as_ref()
+            .is_err_and(|e| e.to_string().contains("ours removes below bob's records")),
+        "{got:?}"
+    );
+}
+
 /// Bob trims c2's start by 2 s, leaving a gap after c1; ours grows c1's end by 2 s, which as
 /// alice read it carved c2: the neighbour read.
 #[test]
@@ -61,7 +78,7 @@ fn a_place_read_back_through_bobs_ripple() {
 
 /// Bob lifts c2 [10,20); alice ripples 40 s in at 0, then overwrites [52,56): past the end as
 /// bob's record left the track, but read back through her own ripple, [12,16), inside c2 as
-/// she read it: the read back through her own records (`seen_pos::follow`).
+/// she read it: the read back through her own records (`seen_pos::back`).
 #[test]
 fn a_place_read_back_through_our_own_ripple() {
     let mut log = Log::new(with_clips(&[10, 10, 10]));
@@ -72,8 +89,9 @@ fn a_place_read_back_through_our_own_ripple() {
 
 /// c1 on `t1` is linked with c2 on `t2`; bob lifts `z` [8,30) on `t2`. Ours moves c1 to 12 on
 /// `t1`, overwriting: c2 goes with it to [12,16) on `t2`, inside `z` as alice read it. Her
-/// place on `t1` saw nothing of bob's: the linked member's leg. A linked move's place is not
-/// read back (`super::unshifted`), so only this case's verdict pins the read.
+/// place on `t1` saw nothing of bob's: the linked member's leg. No shift of bob's is on a track
+/// the move places on, so the oracle reads its places as it does any other op's: passed, the
+/// write would split `z` below bob's lift, the oracle's failure the random runs see (#702).
 #[test]
 fn a_linked_member_lands_where_bob_lifted() {
     let p = apply(
@@ -83,11 +101,14 @@ fn a_linked_member_lands_where_bob_lifted() {
     .project;
     let mut log = Log::new(p);
     log.commit("bob", "b1", vec![lift("c5")]);
-    refused(commutes_ops(
-        &log,
-        (0, 1),
-        vec![move_to("c1", "t1", secs(12), InsertMode::Overwrite)],
-    ));
+    let ours = vec![move_to("c1", "t1", secs(12), InsertMode::Overwrite)];
+    refused(commutes_ops(&log, (0, 1), ours.clone()));
+    let got = passed_commutes(&log, (0, 1), ours);
+    assert!(
+        got.as_ref()
+            .is_err_and(|e| e.to_string().contains("ours splits an item below bob's")),
+        "{got:?}"
+    );
 }
 
 /// c1, c2 and `e` are linked (`g`); alice takes c1 out alone, bob unlinks the rest, and

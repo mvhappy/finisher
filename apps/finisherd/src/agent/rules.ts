@@ -10,7 +10,10 @@
 //   the refusal and the card name the current command (`matchedAs`: the spelling matched). A
 //   remembered allow resolves its own spelling: a current name or a live alias lifts exactly
 //   that command (never another command of the same RPC), a retired alias lifts nothing (the
-//   card says so), anything else (`tool:`, `rpc:`, a plugin command) compares as written.
+//   card says so), anything else (`tool:`, `rpc:`) compares as written. A plugin command
+//   (#550) is named by every spelling the host's record has in its set; a remembered allow lifts
+//   it only through its current name or a live alias of it in the installed version, never a
+//   sibling's name or a dropped one; a plugin spelling never recorded compares as written.
 // - **Layers** (`managed` > `local` > `project` > `user` > `role`; owner decision 2026-11-08,
 //   Claude Code's model): every applicable rule of every layer is combined. **A `deny` in any
 //   layer wins, then an `ask`, then `allow`; no match is `allow`** within the scopes. Layer
@@ -30,11 +33,16 @@
 //   project) only when every project the call names has its own remembered allow.
 //   **Remembered is proven, never claimed**: the rule's id, layer, project, session and command
 //   must match the server's record of the `remember` that wrote it (`agent_remembered`,
-//   `RuleStore.proves`; only allows are recorded, and trusting a file drops the records of the
-//   remembered rules it no longer holds). A rule's `source` (`approval:<id>`) is display only: files never set
+//   `RuleStore.proves`; only allows are recorded; a project record names its file and only that
+//   file proves it; trusting drops the records of the rules file's remembered rules it no longer
+//   holds, every read those of `finisher.remembered.json`'s, #678). A rule's `source` (`approval:<id>`) is display only: files never set
 //   it (the reader fills it), `agent.rules.add` writes its own, and a file rule reusing a
 //   remembered id or claiming a source matches no record of its layer and project. A project
-//   file's remembered rule lifts only while the file is trusted, as all its rules apply.
+//   file's remembered rule lifts only while the file is trusted, as all its rules apply; one of
+//   `finisher.remembered.json` while the project has a trust row on this server (#678, `trust.ts`).
+//   **A portable one** (`tool:<Tool>(${project}/<relative>)`, #687 P1, `portable-names.ts`) lifts
+//   only by a file target's portable name (`FileTargets`, `harnessLift`), computed under the
+//   session's project, and only when it is that project's own; never by any other name.
 // - **`where`** conditions hold only on values the server resolved at stage 5; all present must
 //   hold. Active now: `branch` (a reference resolved per project, against the branches the call
 //   writes, acts on, forks from or reads, or the one its RPC defaults to when the call omits it:
@@ -65,11 +73,12 @@ import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/
 import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
+import { bindPortable, isPortable } from "./portable-names.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
-import { managedRules, type ProjectRules, projectRules, userRules } from "./trust.ts";
+import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, pruneRemembered, userRules } from "./trust.ts";
 /** The long-render rule's minutes (7G Task 13), re-exported for the handlers' policy list. */
 export { renderMinutes } from "./render-minutes.ts";
 
@@ -132,9 +141,10 @@ const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
  * each one's name, `tool:<Tool>(<resolved path>)` (on Windows spelled with `/`), and whether a
  * remembered allow of it may lift an ask (not when its `..` walk reaches another file). Null:
  * never lifted (a search, a path that does not normalise or is not resolved, more than
- * `MAX_TARGETS`, an oversized input).
+ * `MAX_TARGETS`, an oversized input). `portable`: its portable name under the session's project
+ * (`portable-names.ts`), which a portable remembered allow of that project lifts too (module docs).
  */
-export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
+export type FileTargets = readonly { readonly name: string; readonly liftable: boolean; readonly portable?: string }[] | null;
 
 /** Whether `rule` can decide a call named `command`: an `allow` never does (only a remembered one lifts an ask, and it has no `where`). */
 const decides = (rule: Rule, command: string): boolean => rule.effect !== "allow" && globMatch(rule.command, command);
@@ -143,6 +153,8 @@ const decides = (rule: Rule, command: string): boolean => rule.effect !== "allow
 interface Named {
   readonly command?: string;
   readonly spellings: string[];
+  /** The spellings that belong to another command of a merged plugin set (`via: sibling`, #550). */
+  readonly siblings: Set<string>;
 }
 
 /** What `decide` answers: the outcome, the name it was decided on and how the rule matched. */
@@ -151,6 +163,8 @@ export type Decided = RuleOutcome & {
   readonly remember?: false;
   /** The old name a rule matched through (arch D54). */
   readonly matchedAs?: string;
+  /** `matchedAs` is another command's name or alias in a set a plugin's versions merged (#550), not an old name of this one. */
+  readonly sibling?: true;
   /** A remembered allow of this command's retired name, which lifts nothing (arch D54). */
   readonly retiredRemembered?: string;
 };
@@ -179,9 +193,10 @@ export class RuleSet {
     for (const n of names) {
       const c: CommandCandidate = typeof n === "string" ? this.#candidate(n) : n;
       const key = c.command === undefined ? `\u0000${c.spelling}` : c.command;
-      const g = groups.get(key);
-      if (g === undefined) groups.set(key, { ...(c.command === undefined ? {} : { command: c.command }), spellings: [c.spelling] });
-      else if (!g.spellings.includes(c.spelling)) g.spellings.push(c.spelling);
+      const g = groups.get(key) ?? { ...(c.command === undefined ? {} : { command: c.command }), spellings: [], siblings: new Set<string>() };
+      groups.set(key, g);
+      if (!g.spellings.includes(c.spelling)) g.spellings.push(c.spelling);
+      if (c.via === "sibling") g.siblings.add(c.spelling);
     }
     return [...groups.values()];
   }
@@ -222,9 +237,14 @@ export class RuleSet {
    * one). A name is a command's current name or no registry spelling; the allow's own spelling
    * is resolved first (module docs: a live alias stands for its command, a retired one for none).
    */
-  #covered(names: readonly string[], session: Session | undefined): Set<string> {
+  #covered(names: readonly string[], session: Session | undefined, portable?: string): Set<string> {
     const covered = new Set<string>();
     for (const [rule, scope] of this.#remembered(session)) {
+      // A portable allow: only by the target's portable name, for the session's own project (module docs).
+      if (isPortable(rule.command)) {
+        if (portable === rule.command && scope.projectId === session?.projectId) covered.add(scope.projectId);
+        continue;
+      }
       const lifts = this.#liftsFor(rule.command);
       if (lifts !== undefined && names.includes(lifts)) covered.add(scope.projectId);
     }
@@ -245,19 +265,19 @@ export class RuleSet {
    * Only the remembered rule's spelling is resolved, not `command`'s: pass a current name or a non-registry target
    * (its one caller, `path-rules.ts`, passes `tool:` names).
    */
-  lifts(ask: Rule, command: string, session: Session | undefined): boolean {
-    return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session));
+  lifts(ask: Rule, command: string, session: Session | undefined, portable?: string): boolean {
+    return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session, portable));
   }
 
   /** A file tool's ask is lifted when each target is liftable and lifts it by its own resolved name. */
   #filesLift(ask: Rule, files: FileTargets, session: Session | undefined): boolean {
-    return files !== null && files.length > 0 && files.every((t) => t.liftable && this.#lifted(ask, this.#covered([t.name], session)));
+    return files !== null && files.length > 0 && files.every((t) => t.liftable && this.#lifted(ask, this.#covered([t.name], session, t.portable)));
   }
 
   /** The name a file tool's card for `ask` names: its first target not lifted, else its first; undefined when it does not normalise. */
   #cardOf(ask: Rule, files: FileTargets, session: Session | undefined): string | undefined {
     if (files === null || files.length === 0) return undefined;
-    return (files.find((t) => !(t.liftable && this.#lifted(ask, this.#covered([t.name], session)))) ?? files[0]!).name;
+    return (files.find((t) => !(t.liftable && this.#lifted(ask, this.#covered([t.name], session, t.portable)))) ?? files[0]!).name;
   }
 
   /** An ask is lifted when every project it applies to in this call is covered; a managed one never is. */
@@ -281,13 +301,13 @@ export class RuleSet {
     let ask: Decided | undefined;
     const never = files === null || (files !== undefined && (files.length === 0 || files.some((t) => !t.liftable)));
     // A command's spellings are decided together (arch D54): the outcome names the command.
-    for (const { command: of, spellings } of this.#group(commands)) {
+    for (const { command: of, spellings, siblings } of this.#group(commands)) {
       const command = of ?? spellings[0]!;
       const stand = of === undefined && specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
       const o = this.evaluate({ command, spellings, ...(stand === undefined ? {} : { liftedBy: stand }), ...(files === undefined ? {} : { files }), ...(session === undefined ? {} : { session }), resolved });
       if (o.effect === "allow") continue;
       const matched = spellings.find((s) => globMatch(o.rule.command, s));
-      const via = matched === undefined || matched === command ? {} : { matchedAs: matched };
+      const via = matched === undefined || matched === command ? {} : { matchedAs: matched, ...(siblings.has(matched) ? { sibling: true as const } : {}) };
       if (o.effect === "deny") return { ...o, command, ...via };
       const retired = of === undefined ? undefined : this.#retiredFor(of, session);
       ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...via, ...(retired === undefined ? {} : { retiredRemembered: retired }), ...(never ? { remember: false as const } : {}) };
@@ -308,12 +328,13 @@ export const HARNESS_ASK_RULE = "harness.ask";
  * `RuleStore.proves`) whose command is exactly `name` (the request's most specific name), with no
  * `where`, given in the session's project and, when session-scoped, in this session. An exact
  * lookup, never a glob match (review B-1: a name is the request's whole input, up to 1 MiB, and
- * matching it as a pattern was quadratic). Answers the remembered rule, else undefined (ask).
+ * matching it as a pattern was quadratic). A file target's `portable` name is looked up too (a
+ * portable remembered allow, #687 P1). Answers the remembered rule, else undefined (ask).
  */
-export function harnessLift(name: string, s: Session, rules: readonly Rule[], lifts: Lifts | undefined): Rule | undefined {
+export function harnessLift(name: string, s: Session, rules: readonly Rule[], lifts: Lifts | undefined, portable?: string): Rule | undefined {
   if (lifts === undefined) return undefined;
   for (const rule of rules) {
-    if (rule.effect !== "allow" || rule.where !== undefined || rule.command !== name) continue;
+    if (rule.effect !== "allow" || rule.where !== undefined || (rule.command !== name && rule.command !== portable)) continue;
     const scope = lifts.remembered.get(rule);
     if (scope !== undefined && scope.projectId === s.projectId && (scope.sessionId === undefined || scope.sessionId === s.id)) return rule;
   }
@@ -360,8 +381,11 @@ export class LayeredRules implements RuleSource {
   }
 
   project(projectId: string | undefined): ProjectRules {
-    if (projectId === undefined) return { status: "none", rules: [], ignored: [] };
-    return projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId));
+    if (projectId === undefined) return NO_PROJECT_RULES;
+    const p = projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId));
+    // A remembered rule neither file holds any more loses its record now (#678 review).
+    pruneRemembered(this.#d.store, projectId, p);
+    return p;
   }
 
   layers(ctx: RuleContext): Layered {
@@ -379,8 +403,10 @@ export class LayeredRules implements RuleSource {
       if (bound !== undefined) projectOf.set(r, bound);
       if (r.projectId !== undefined && this.#d.store.proves(r, undefined)) remembered.set(r, { projectId: r.projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) });
     }
-    for (const [id, p] of projects) {
-      for (const r of p.rules) {
+    // A project's rules as they apply here: its remembered portable denies bound to its folder (#687 P1).
+    const applied = new Map([...projects].map(([id, p]) => [id, projectRulesHere(projectLayer(p), this.#d.dirOf(id))]));
+    for (const [id, rules] of applied) {
+      for (const r of rules) {
         projectOf.set(r, id);
         if (this.#d.store.proves(r, id)) remembered.set(r, { projectId: id });
       }
@@ -390,7 +416,7 @@ export class LayeredRules implements RuleSource {
       rules: [
         ...managedRules(this.#d.serverData),
         ...local.values(),
-        ...[...projects.values()].flatMap((p) => p.rules),
+        ...[...applied.values()].flat(),
         ...userRules(this.#d.serverData),
         ...role,
       ],
@@ -399,11 +425,15 @@ export class LayeredRules implements RuleSource {
   }
 }
 
+/** A project's rules with its portable denies bound to its folder (`path-rules.ts` resolves it); with no folder here they match nothing (dropped). */
+const projectRulesHere = (rules: readonly Rule[], dir: string | undefined): readonly Rule[] =>
+  rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) ? [r] : dir === undefined ? [] : [bindPortable(r, dir)]));
+
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
-export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string): FinError {
+export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string, sibling = false): FinError {
   return finError(
     "RULE_DENIED",
-    `${command} is denied by rule ${rule.id} (${layer} layer)${matchedAs === undefined ? "" : ` through its old name ${matchedAs}`}`,
+    `${command} is denied by rule ${rule.id} (${layer} layer)${matchedAs === undefined ? "" : sibling ? ` through ${matchedAs}, another command its plugin's versions tied to it` : ` through its old name ${matchedAs}`}`,
     { command, rule: rule.id, layer, source: rule.source, ...(matchedAs === undefined ? {} : { matchedAs }) },
     "A person decides the rules: `finisherd agent rules ls` lists them. Do not retry this command.",
   );
@@ -547,13 +577,13 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const names = candidates.map((c) => c.spelling);
       const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
       const outcome = set.decide(candidates, session, resolved);
-      if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs) } satisfies Outcome;
+      if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
       // The plugin host's dry-run commit says so beside the payload, never in it.
       if (outcome.effect === "ask" && (isDryRun(input.tag, input.payload) || input.host?.dryRun === true)) return undefined;
       if (outcome.effect === "ask") {
         const command = outcome.command ?? names[0]!;
-        const old = outcome.matchedAs === undefined ? "" : ` (it names ${command} by its old name ${outcome.matchedAs})`;
+        const old = outcome.matchedAs === undefined ? "" : outcome.sibling === true ? ` (it names ${outcome.matchedAs}, another command its plugin's versions tied to ${command})` : ` (it names ${command} by its old name ${outcome.matchedAs})`;
         const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
         const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer };
         const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);

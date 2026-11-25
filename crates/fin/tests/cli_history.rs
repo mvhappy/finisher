@@ -707,7 +707,14 @@ fn dry_run_each_history_command_writes_nothing() {
     t.run(&["branch", "new", "arch"]);
     t.run(&["branch", "archive", "arch"]);
     // The person's read cursor (`seen`) is moved by the snapshot's own reads (arch D41: a
-    // server announcing `tx.seenRev`), not by a dry run; the rest of the config must not change.
+    // server announcing `tx.seenRev`), so the snapshot leaves it out; `dry` compares the raw
+    // config right before and after each dry run, which must leave the cursor alone too.
+    let dry = |t: &T, args: &[&str]| {
+        let raw = t.config();
+        let run = t.raw(args);
+        assert_eq!(t.config(), raw, "{args:?} changed fin-config.json");
+        run
+    };
     let config = |t: &T| {
         let mut c = t.config();
         if let Some(o) = c.as_object_mut() {
@@ -739,7 +746,7 @@ fn dry_run_each_history_command_writes_nothing() {
     for case in cases {
         let mut args = case.clone();
         args.push("--dry-run");
-        let run = t.raw(&args);
+        let run = dry(&t, &args);
         // A planned operation or a reported no-op, never an unrelated failure.
         if run.code == 0 {
             let doc = &run.json;
@@ -751,13 +758,13 @@ fn dry_run_each_history_command_writes_nothing() {
         assert_eq!(snapshot(&t), before, "{args:?} changed something");
     }
     // undo on a dry run; then keep and drop on a try branch.
-    let undo = t.run(&["undo", "--dry-run"]);
+    let undo = ok(dry(&t, &["undo", "--dry-run"]));
     assert_eq!(undo["dryRun"], true, "{undo}");
     assert_eq!(snapshot(&t), before);
     t.run(&["try", "tr"]);
     let before = snapshot(&t);
     for sub in ["keep", "drop"] {
-        let run = t.run(&["try", sub, "--dry-run"]);
+        let run = ok(dry(&t, &["try", sub, "--dry-run"]));
         assert!(
             run["dryRun"] == true || run["merge"]["dryRun"] == true,
             "{run}"

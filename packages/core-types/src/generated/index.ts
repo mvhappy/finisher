@@ -1564,6 +1564,15 @@ export type Range = "full" | "limited";
  */
 export type Transfer = ("srgb" | "linear" | "unknown") | "bt709" | "pq" | "hlg";
 /**
+ * Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s
+ * own registry aliases: `live` stands for the command, `retired` names it for rules that only
+ * tighten and lifts nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAliasState".
+ */
+export type CommandAliasState = "live" | "retired";
+/**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
  * fin-core decides (spec §2.5).
@@ -1951,7 +1960,7 @@ export type EventPayload =
     }
   | {
       kind: "log.commit";
-      kv: 2;
+      kv: 3;
       payload: LogCommit;
     }
   | {
@@ -4210,6 +4219,16 @@ export interface IntentTx {
    */
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+   * is. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes
+   * as that author does; the owner's stack hashes as its name, `owner`.
+   */
+  stack?: Hashed;
   txId: IdRef;
 }
 /**
@@ -6716,6 +6735,13 @@ export interface CommittedTx {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   tx: Tx;
 }
@@ -7292,6 +7318,20 @@ export interface ColourTags {
   transfer: Transfer;
 }
 /**
+ * A command's old name (#550): the registry's alias shape, no dates. A deny or ask written for
+ * it holds whatever its state; a remembered allow of it lifts only while it is `live`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAlias".
+ */
+export interface CommandAlias {
+  /**
+   * The command grammar, owned by no other name or alias of the plugin.
+   */
+  name: string;
+  state: CommandAliasState;
+}
+/**
  * A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
  * `plugin.command` job.
  *
@@ -7299,6 +7339,10 @@ export interface ColourTags {
  * via the `definition` "CommandContribution".
  */
 export interface CommandContribution {
+  /**
+   * Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+   */
+  aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
    * `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
@@ -7360,6 +7404,13 @@ export interface CommitAnswer {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   /**
    * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
@@ -10027,7 +10078,9 @@ export interface PlanSource {
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
  * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
  * `modelLicence {model, license}` (a model off pl §18.2's list),
- * `registryStale {days}`.
+ * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
+ * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
+ * {names}` (one the planned version lists as a retired alias: it stops running).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -10046,6 +10099,13 @@ export interface PlanWarning {
  * via the `definition` "InstalledPlugin".
  */
 export interface InstalledPlugin {
+  /**
+   * The installed version's command spellings that run today, its current names and live
+   * aliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names
+   * those the planned version lacks and `commandsRetired` those it retires. Empty in what a commit
+   * returns.
+   */
+  commands?: string[];
   /**
    * The package directory, relative to `<server-data>/plugins` (`/`-separated).
    */
@@ -12034,10 +12094,28 @@ export interface PluginCommandRunRequest {
   name: string;
   projectId: string;
   /**
+   * The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`
+   * sends its file cursor's own; without one the server takes the pinned snapshot's. Ignored
+   * with an `agent` or `mcp` invoker's `seenRev`.
+   */
+  seenGeneration?: SeenGeneration;
+  /**
    * The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;
    * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
    */
   seenRev?: number;
+}
+/**
+ * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+ * key it does not know is left out).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeenGeneration".
+ */
+export interface SeenGeneration {
+  incarnation: string;
+  n: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

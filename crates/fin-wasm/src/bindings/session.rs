@@ -3,9 +3,11 @@
 //! times are canonical rationals (`"15/4"`); revisions are JS numbers (exact integers to 2^53);
 //! a failure throws the error object `{code, message, details, fix?}`.
 //!
-//! Pending transactions (#321, arch D50): `propose`, `withdraw`, `pending`, `pendingBindings`,
-//! `sendForm`, `markSent`, `reject` and `takeEvents` over [`crate::core::pending`]. Frames and audio show
-//! them; `stateHash` stays the committed state's and `speculativeHash` is what frames show.
+//! `writable` (#317, arch D39): whether the copy may write (read-only once it skipped something
+//! a newer Finisher wrote). Pending transactions (#321, arch D50): `propose`, `withdraw`,
+//! `pending`, `pendingBindings`, `sendForm`, `markSent`, `reject` and `takeEvents` over
+//! [`crate::core::pending`]. Frames and audio show them; `stateHash` stays the committed state's
+//! and `speculativeHash` is what frames show.
 
 use fin_core::{CoreError, Rational};
 use serde::Serialize;
@@ -137,6 +139,13 @@ impl Session {
         self.0.speculative_hash()
     }
 
+    /// Whether this copy may write: returns, or throws `NEWER_FORMAT {kind: "branch", class:
+    /// "additive", sinceRev, schemaVersion, supported}` once it skipped something a newer
+    /// Finisher wrote (it still follows). `commitGuarded` asks it before a `tx.commit`.
+    pub fn writable(&self) -> Result<(), JsValue> {
+        self.0.writable().map_err(|e| throw(&e))
+    }
+
     /// Applies a client tx (JSON `{txId, author, branch, schemaVersion, ops}`) speculatively and
     /// queues it; returns `{txId, bindings}` as JSON. A refused one queues nothing.
     pub fn propose(&mut self, tx_json: &str) -> Result<String, JsValue> {
@@ -160,7 +169,18 @@ impl Session {
         self.0.pending_bindings(tx_id).map(json_of)
     }
 
-    /// What to send for `tx_id`, as JSON `{tx, generation?}`; frozen once `markSent`.
+    /// The author the server stamps on this session's writes (from `auth.whoami`); `undefined`
+    /// or empty: unstamped, the default. A stamped session sends each tx's proposing rev as
+    /// `tx.seenRev` with `seenGeneration`, and drops (`takeEvents`) a pending tx the server would
+    /// refuse for what another author changed since (arch D41). Throws `INVALID_REQUEST` when
+    /// the snapshot had no generation.
+    #[wasm_bindgen(js_name = setAuthor)]
+    pub fn set_author(&mut self, author: Option<String>) -> Result<(), JsValue> {
+        self.0.set_author(author.as_deref()).map_err(|e| throw(&e))
+    }
+
+    /// What to send for `tx_id`, as JSON `{tx, generation?, seenGeneration?}` (`tx.commit`'s
+    /// payload fields); frozen once `markSent`.
     #[wasm_bindgen(js_name = sendForm)]
     pub fn send_form(&self, tx_id: &str) -> Result<String, JsValue> {
         let form = self.0.send_form(tx_id).map_err(|e| throw(&e))?;
@@ -168,7 +188,8 @@ impl Session {
     }
 
     /// Freezes the send form of the head of the queue and returns it as JSON `{tx,
-    /// generation?}`: the sender sends what this returned (every retry the same bytes).
+    /// generation?, seenGeneration?}`: the sender sends what this returned (every retry the same
+    /// bytes).
     #[wasm_bindgen(js_name = markSent)]
     pub fn mark_sent(&mut self, tx_id: &str) -> Result<String, JsValue> {
         let form = self.0.mark_sent(tx_id).map_err(|e| throw(&e))?;

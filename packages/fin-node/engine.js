@@ -229,6 +229,11 @@ export class Engine {
     this.#hook("emitRewoundForTest")(branch, fromRev);
   }
 
+  /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */
+  recordRewindForTest(branch, fromRev) {
+    return this.#hook("recordRewindForTest")(branch, fromRev);
+  }
+
   /** @internal Test builds only: whether the maintenance thread runs. */
   maintenanceRunningForTest() {
     return this.#hook("maintenanceRunningForTest")();
