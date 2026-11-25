@@ -1,7 +1,7 @@
 {
   "branchIndex": [
     {
-      "createdBy": "",
+      "author": "",
       "display": "main",
       "forkSeq": 0,
       "head": 8,
@@ -11,7 +11,7 @@
       "state": "active"
     },
     {
-      "createdBy": "fixture",
+      "author": "fixture",
       "display": "feature-renamed",
       "forkSeq": 2,
       "head": 5,
@@ -21,7 +21,7 @@
       "state": "active"
     },
     {
-      "createdBy": "fixture",
+      "author": "fixture",
       "display": "sub",
       "forkSeq": 4,
       "head": 5,
@@ -31,7 +31,7 @@
       "state": "active"
     },
     {
-      "createdBy": "fixture",
+      "author": "fixture",
       "display": "old#br3_j0w8",
       "forkSeq": 4,
       "head": 5,

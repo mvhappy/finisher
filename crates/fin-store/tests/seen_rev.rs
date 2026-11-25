@@ -943,14 +943,16 @@ fn the_cursor_does_not_advance_past_a_copy() {
             })
             .unwrap();
         }
-        assert_eq!(p.s.head(MAIN), 4, "pick {pick}: the copy is main's rev 4");
-        // Her own `branch` record (3) is passed over; the copy (4) is not.
+        // The `branch` record is the branch's own (spec 4 §4.9.2): main's revs are 1, 2 and
+        // the copy.
+        assert_eq!(p.s.head(MAIN), 3, "pick {pick}: the copy is main's rev 3");
+        // The cursor stops below the copy (3).
         let (c, through) = ann_at(&mut p, &format!("k{pick}"), 2, 0, 0.4);
-        assert_eq!((c.rev, through), (5, Some(3)), "pick {pick}");
+        assert_eq!((c.rev, through), (4, Some(2)), "pick {pick}");
         // What the copy changed is his: her write on it is refused, naming her copy.
         let c3 = p.c[2].clone();
         let e = p
-            .send(seen_tx("k9", "ann", 5, 3, vec![opacity(&c3, 0.1)]))
+            .send(seen_tx("k9", "ann", 4, 2, vec![opacity(&c3, 0.1)]))
             .unwrap_err();
         assert_eq!(first(&e).0, "SAME_PARAM", "pick {pick}: {e:?}");
         assert_eq!(since(&e)["author"], "ann", "pick {pick}");
@@ -959,11 +961,11 @@ fn the_cursor_does_not_advance_past_a_copy() {
             "pick {pick}: {e:?}"
         );
         // Her re-read lists the copy, so an agent's ack past it delivers what it copied.
-        let sum = p.s.seen_summary(MAIN, 3, 4, "ann").unwrap();
-        assert_eq!(sum.through, 4, "pick {pick}");
+        let sum = p.s.seen_summary(MAIN, 2, 3, "ann").unwrap();
+        assert_eq!(sum.through, 3, "pick {pick}");
         assert_eq!(
             sum.others.iter().map(|n| n.rev).collect::<Vec<_>>(),
-            [4],
+            [3],
             "pick {pick}"
         );
     }

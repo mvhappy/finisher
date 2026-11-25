@@ -294,6 +294,7 @@ fn copied(log: &mut Log, ops: Vec<Op>, pick: bool) {
             merge_id: id.clone(),
             from: "b".into(),
             origin: "b1".into(),
+            source_at: None,
         }
     }));
 }
