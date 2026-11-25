@@ -55,6 +55,14 @@ interface Setup {
   look(over?: Partial<LookRequest>): Effect.Effect<unknown, FinError>;
 }
 
+/**
+ * The sandbox the worker reports here (6B-1 Task 18, #737): `none` unless the host enforces the
+ * worker profile; then `landlock` (Linux, Windows) or `worker` (macOS Seatbelt), as
+ * `fin-workers` `media/caps.rs` `sandbox` answers.
+ */
+const workerSandbox = (s: Setup): string =>
+  s.t.engine.workers().caps.profiles.worker !== "enforced" ? "none" : process.platform === "darwin" ? "worker" : "landlock";
+
 async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup> {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = await lookProject(serverData, mkdtempSync(join(work, "proj-")) + "/p", media);
@@ -243,8 +251,8 @@ describe("media.capabilities", () => {
       expect(vt).toMatchObject({ hw: true, class: "os" });
       expect(vt?.sessionLimit).toBeGreaterThanOrEqual(1);
     }
-    // No profile is applied here (the worker profile is not ready by default): `none` (6B-1 Task 18).
-    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 2 });
+    // The host's worker profile decides it (a Landlock host applies it since #424; #737).
+    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: workerSandbox(s), shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 2 });
     expect(c.gpu === null || typeof c.gpu?.vendor === "number").toBe(true);
     const jobs = s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length;
     expect(await Effect.runPromise(caps(OWNER))).toEqual(first);
@@ -306,7 +314,7 @@ describe("media diagnostics (Task 14)", () => {
     await Effect.runPromise(caps(OWNER));
     expect(s.t.sink.forwarded.filter((f) => f.kind === "media.capabilities")).toHaveLength(1);
     const event = sent[0]?.payload as { gpu?: Record<string, unknown>; sandbox: string; copyPath: string };
-    expect(event).toMatchObject({ sandbox: "none", copyPath: "copy" });
+    expect(event).toMatchObject({ sandbox: workerSandbox(s), copyPath: "copy" });
     // v2 (6B-1 Task 19): rows per codec, profile and bit depth; the encoders; the audio rows.
     expect(event).toMatchObject({
       codecs: expect.arrayContaining([expect.objectContaining({ codec: "av1", profile: "main", bitDepth: 10, decode: expect.stringMatching(/^(sw|hw)$/) })]),
