@@ -16,9 +16,11 @@
 //    relative to the project folder (`assets/…`, the path the asset records).
 //
 // The placed name's extension is the content's (`ext.ts`), not only the agent's word for it.
-// The workspace original is never moved or changed. Placing holds the project's workspace lock,
-// which the commit handler also takes when a commit names a placement (to set its
-// `committedAt`) and `workspace gc` takes to delete (Task 11). A commit whose `asset.add` or
+// The workspace original is never moved or changed. Steps 1–3 run in the project's staging queue
+// (one placing at a time per project, so scratch disk holds at most one staged copy, up to 2 GiB,
+// per project; gc never lists the staged name meanwhile), outside the workspace lock (#668); steps
+// 4–5 hold the project's workspace lock, which the commit handler also takes when a commit names
+// a placement (to set its `committedAt`) and `workspace gc` takes to delete (Task 11). A commit whose `asset.add` or
 // `asset.update` path lies under `workspace/` is refused (`PATH_NOT_ALLOWED {reason:
 // workspaceAsset}`, exit 7): no asset may point at a file gc may delete.
 import { randomBytes } from "node:crypto";
@@ -133,23 +135,31 @@ export function placeWorkspaceFile(
   target: WorkspaceTarget,
   probeStaged: (staged: string) => Effect.Effect<Probe, FinError>,
 ): Effect.Effect<AssetProbeAnswer, FinError> {
-  return deps.lock.with(
+  const name = randomBytes(16).toString("hex");
+  return deps.lock.staging(
     projectId,
+    name,
     Effect.gen(function* () {
       const project = (yield* Effect.promise(() => realOr(dir))) ?? dir;
       const stageDir = yield* attempt(() => mkdirSafe(project, STAGING_DIR));
-      const assets = yield* attempt(() => assetsDir(project));
-      const staged = join(stageDir, randomBytes(16).toString("hex"));
+      const staged = join(stageDir, name);
       const work = Effect.gen(function* () {
         const copied = yield* attempt(() => assetStage(target.root, target.path, staged));
         const probed = yield* Effect.mapError(probeStaged(staged), (e) => renamed(e, staged, target.path));
         const ext = yield* attempt(() => placedExt(staged, probed.kind, target.path));
-        const placed = yield* attempt(() => assetPlace(staged, assets, stemOf(target.path), ext));
-        const path = `${ASSETS_DIR}/${placed.name}`;
-        // A folder under `workspace/` that is none of the project's sessions records none.
-        const session = target.sessionId !== undefined && deps.isSession(projectId, target.sessionId) ? target.sessionId : undefined;
-        deps.placements.record({ projectId, path, blake3: copied.blake3, ...(session === undefined ? {} : { sessionId: session }), at: deps.now() });
-        return { ...probed, fingerprint: placed.fingerprint, placed: { path, blake3: copied.blake3, copied: placed.created } };
+        // Only the placing and its record hold the lock: gc and a commit's marks see both or neither.
+        return yield* deps.lock.with(
+          projectId,
+          Effect.gen(function* () {
+            const assets = yield* attempt(() => assetsDir(project));
+            const placed = yield* attempt(() => assetPlace(staged, assets, stemOf(target.path), ext));
+            const path = `${ASSETS_DIR}/${placed.name}`;
+            // A folder under `workspace/` that is none of the project's sessions records none.
+            const session = target.sessionId !== undefined && deps.isSession(projectId, target.sessionId) ? target.sessionId : undefined;
+            deps.placements.record({ projectId, path, blake3: copied.blake3, ...(session === undefined ? {} : { sessionId: session }), at: deps.now() });
+            return { ...probed, fingerprint: placed.fingerprint, placed: { path, blake3: copied.blake3, copied: placed.created } };
+          }),
+        );
       });
       // An interrupt while the native stage copies removes the staging file here, but the native
       // task runs on to its end (the copy is bounded by the kind's limit) and may leave the file

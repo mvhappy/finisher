@@ -30,8 +30,9 @@
 // `listMismatch`), so a card only ever shows a list the server made, and again here; the server
 // deletes exactly the kept list, never a fresh listing: a file added since stays.
 //
-// **Races.** Deletion holds the project's workspace lock (placing and the commit handler's
-// placement marks and existence check take it too) and checks each file again under it: its
+// **Races.** Deletion holds the project's workspace lock (placing's place-and-record step and
+// the commit handler's placement marks and existence check take it too; a placing's staging
+// file, in flight outside the lock, is never listed) and checks each file again under it: its
 // session still ended (`resumed`), no commit named it since (`committed`), its placement row as
 // listed (`changed`: placed again, or a row new for a row-less copy), and fin-node's
 // `workspaceRemove` removes it relative to its folder's handle only while it is the regular file
@@ -228,7 +229,9 @@ export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcReques
       if (again?.ino === f.ino && again.blake3 !== undefined && hex !== undefined && again.blake3.startsWith(hex)) out.push({ kind: "placement", id: identity(f), rowAt: null });
     }
     if (only === undefined) {
-      for (const f of (yield* scan(STAGING_DIR)).files) if (old("staging", mtimeMs(f))) out.push({ kind: "staging", id: identity(f) });
+      // A staging file a placing still uses is no leftover, however old (#668).
+      const inFlight = deps.lock.inFlight(req.projectId);
+      for (const f of (yield* scan(STAGING_DIR)).files) if (!inFlight.has(f.path.slice(STAGING_DIR.length + 1)) && old("staging", mtimeMs(f))) out.push({ kind: "staging", id: identity(f) });
     }
     out.sort((a, b) => (a.id.path < b.id.path ? -1 : a.id.path > b.id.path ? 1 : 0));
     return { entries: out.slice(0, WORKSPACE_LIST_MAX), more: out.length > WORKSPACE_LIST_MAX || truncated };

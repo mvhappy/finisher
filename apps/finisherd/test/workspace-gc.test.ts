@@ -3,9 +3,9 @@
 // under the workspace lock (re-checking each file), and that nothing outside the trees, nothing
 // any commit named and nothing of a live session is ever a candidate. The chain, the rule's card
 // and the console are `workspace-server.test.ts`'s.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError, Principal, Probe, Session, WorkspaceGcSuccess } from "@finisher/contracts";
 import { blake3Hex } from "@finisher/fin-node";
 import { Deferred, Effect, Fiber } from "effect";
@@ -289,19 +289,68 @@ describe("what gc deletes", () => {
     expect(DIR_LINK).toBeDefined();
   });
 
-  test("placement_waits_for_the_workspace_lock: a placing waits while gc (or anyone) holds the lock", async () => {
-    write("workspace/S1/logo.png", Buffer.from("89504e470d0a1a0a0000000d4948445200000008000000080806000000c40fbe8b", "hex"));
-    const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => true, now: () => now, lock: store.placements.lock };
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000008000000080806000000c40fbe8b", "hex");
+  const pngProbe = { kind: "image", fingerprint: "fp", image: { width: 8, height: 8 } } as unknown as Probe;
+  const placeDepsOf = (): PlaceDeps => ({ placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => true, now: () => now, lock: store.placements.lock });
+  /** A placing of `rel` whose probe of the staged copy waits for `gate` (it resolves `probing` with the staged path first). */
+  const heldPlacing = async (rel: string) => {
+    write(rel, PNG);
+    const gate = Effect.runSync(Deferred.make<void>());
+    let probing!: (staged: string) => void;
+    const staged = new Promise<string>((r) => (probing = r));
+    const target = (await workspaceTarget(dir, join(dir, rel)))!;
+    const placing = Effect.runPromise(placeWorkspaceFile(placeDepsOf(), P, dir, target, (path) => Effect.andThen(Effect.sync(() => probing(path)), Effect.as(Deferred.await(gate), pngProbe))));
+    return { staged, placing, release: () => Effect.runSync(Deferred.succeed(gate, undefined)) };
+  };
+
+  test("placement_waits_for_the_workspace_lock: staging and probing run while gc (or anyone) holds the lock; placing and its record wait for it", async () => {
+    write("workspace/S1/logo.png", PNG);
     const release = Effect.runSync(Deferred.make<void>());
     const held = Effect.runFork(store.placements.lock.with(P, Deferred.await(release)));
     await new Promise((r) => setTimeout(r, 20));
+    let probed = false;
     const target = (await workspaceTarget(dir, join(dir, "workspace/S1/logo.png")))!;
-    const placing = Effect.runPromise(placeWorkspaceFile(placeDeps, P, dir, target, () => Effect.succeed({ kind: "image", fingerprint: "fp", image: { width: 8, height: 8 } } as unknown as Probe)));
+    const placing = Effect.runPromise(placeWorkspaceFile(placeDepsOf(), P, dir, target, () => Effect.sync(() => ((probed = true), pngProbe))));
     await new Promise((r) => setTimeout(r, 100));
-    expect(existsSync(join(dir, "assets"))).toBe(false);
+    expect(probed).toBe(true);
+    expect(existsSync(join(dir, "assets")) && readdirSync(join(dir, "assets")).length > 0).toBe(false);
+    expect(store.placements.list(P)).toEqual([]);
     Effect.runSync(Deferred.succeed(release, undefined));
     await Effect.runPromise(Fiber.join(held));
     expect((await placing).placed?.path).toMatch(/^assets\/logo-[0-9a-f]{16}\.png$/);
+    expect(store.placements.list(P).length).toBe(1);
+  });
+
+  test("a commit lands while a placing is staging (the lock is not held through the stage and probe)", async () => {
+    placed("assets/p-1111111111111111.png", { ageMs: DAY });
+    const p = await heldPlacing("workspace/S1/logo.png");
+    await p.staged;
+    let ran = false;
+    const tx = { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "assets/p-1111111111111111.png" } }] };
+    await Effect.runPromise(placingCommit(placeDepsOf(), P, tx, Effect.sync(() => void (ran = true))));
+    expect(ran).toBe(true);
+    p.release();
+    expect((await p.placing).placed?.path).toMatch(/^assets\/logo-/);
+  });
+
+  test("gc never lists a staging file a placing is still using; placings of one project stage one at a time", async () => {
+    write(`${STAGING_DIR}/leftover`, "x", 2 * 3_600_000);
+    const first = await heldPlacing("workspace/S1/a.png");
+    const staged = await first.staged;
+    const second = await heldPlacing("workspace/S1/b.png");
+    // Hours on, the staging file in use is no leftover.
+    now += 3 * 3_600_000;
+    expect((await dry()).list.paths).toEqual([`${STAGING_DIR}/leftover`]);
+    expect(existsSync(staged)).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    // The second waits in the project's staging queue: one staging file at a time.
+    expect(readdirSync(join(dir, STAGING_DIR)).sort()).toEqual([basename(staged), "leftover"].sort());
+    first.release();
+    await first.placing;
+    await second.staged;
+    second.release();
+    await second.placing;
+    expect(readdirSync(join(dir, STAGING_DIR))).toEqual(["leftover"]);
   });
 });
 
