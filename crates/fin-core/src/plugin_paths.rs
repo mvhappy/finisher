@@ -16,7 +16,8 @@
 //!   journal, diff and inverse hold it; any other location follows `asset.add`'s rule. A
 //!   refusal is `PLUGIN_TX_INVALID {reason: absolutePath, op}` and never echoes the path.
 //!
-//! - [`redact_value`]: a plugin-bound hook payload (#511), every string value by the same rule.
+//! - [`redact_value`]: a plugin-bound hook payload (#511), every string value by the same rule;
+//!   [`redact_value_in`] then also a path inside longer text ([`redact_text`], #545, best effort).
 //!
 //! [`outside_project`] (absolute on any host's rules, or escaping the project through `..`) is
 //! the one rule for what is redacted and refused.
@@ -29,6 +30,9 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::model::{AssetLocation, AssetRoot, ItemBody, Project};
 use crate::ops::Op;
+
+mod text;
+pub use text::{Roots, redact_text};
 
 /// Whether a plugin may not see or name `path` (owner decisions 2026-11-23, #439): it is
 /// [`host_absolute`], or a relative path that [`escapes`] the project through `..`. The one rule
@@ -88,6 +92,11 @@ pub fn redacted_path(path: &str) -> Cow<'_, str> {
     if !outside_project(path) {
         return Cow::Borrowed(path);
     }
+    Cow::Owned(file_name(path).to_owned())
+}
+
+/// The name rule of [`redacted_path`], whether or not `path` is outside the project.
+fn file_name(path: &str) -> &str {
     // A URL's path only: past its scheme and `//authority`, short of `?query` and `#fragment`.
     let path = match path.split_once(':') {
         Some((_, rest)) if url(path) => {
@@ -99,8 +108,7 @@ pub fn redacted_path(path: &str) -> Cow<'_, str> {
         }
         _ => path,
     };
-    let name = path
-        .split(['/', '\\'])
+    path.split(['/', '\\'])
         .rev()
         // `C:d.png`, `file:e.mov`: no separator before the name, only the prefix's colon.
         .map(|s| {
@@ -111,8 +119,7 @@ pub fn redacted_path(path: &str) -> Cow<'_, str> {
             }
         })
         .find(|s| !matches!(*s, "" | "." | ".."))
-        .unwrap_or("");
-    Cow::Owned(name.to_owned())
+        .unwrap_or("")
 }
 
 /// `project` as a plugin reads it: each asset location path outside the project (a `legacy`
@@ -151,11 +158,22 @@ pub fn redact_for_plugin(project: &Project) -> Project {
 /// not tell a path, so a string that is no path but reads as one (a web URL, a text starting
 /// with `/`) is shortened too.
 pub fn redact_value(v: &mut serde_json::Value) {
+    redact_value_in(v, &Roots::default());
+}
+
+/// [`redact_value`], then each string's paths inside longer text ([`redact_text`] under `roots`,
+/// #545): best effort, known roots exact, the shape scan conservative.
+pub fn redact_value_in(v: &mut serde_json::Value, roots: &Roots) {
     use serde_json::Value;
     match v {
-        Value::String(s) => redact(s),
-        Value::Array(items) => items.iter_mut().for_each(redact_value),
-        Value::Object(fields) => fields.values_mut().for_each(redact_value),
+        Value::String(s) => {
+            redact(s);
+            if let Cow::Owned(t) = redact_text(s, roots) {
+                *s = t;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|i| redact_value_in(i, roots)),
+        Value::Object(fields) => fields.values_mut().for_each(|f| redact_value_in(f, roots)),
         _ => {}
     }
 }
