@@ -8,12 +8,13 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Principal, Rule, Session } from "@finisher/contracts";
+import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
 import { REGISTRY } from "@finisher/contracts/registry";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type CommandNaming, commandNaming } from "../src/agent/command-of.ts";
-import { NOTHING_RESOLVED, ruleDenied, RuleSet } from "../src/agent/rules.ts";
+import { liftPort } from "../src/agent/lift-record.ts";
+import { commandRules, NOTHING_RESOLVED, ruleDenied, RuleSet } from "../src/agent/rules.ts";
 import { listed } from "../src/agent/rules-rpc.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -187,6 +188,26 @@ describe("rules", () => {
     // `c` was ever installed (from a registry that skipped the publish gate): nothing to refuse.
     install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
     expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+  });
+
+  test("a call by an old spelling a remembered allow lifts writes its decision record with the spelling (#747)", async () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    const [ask, allow] = [rule("ask", P("tidy")), rule("allow", P("tidy"))];
+    const source = { layers: () => ({ rules: [ask, allow], lifts: { remembered: new Map([[allow, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+    const nodes: Array<[string, Record<string, unknown>]> = [];
+    const lifts = liftPort({ approvalLifted: async (id, payload) => void nodes.push([id, payload]) });
+    const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, ref: string) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    const call = (name: string, rules = commandRules(source, { get: () => SESSION }, { naming, lifts })) =>
+      Effect.runPromise(rules({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: P(name) }, projects, projectIds: ["01P"] } as PolicyInput));
+    expect(await call("clean")).toBeUndefined();
+    expect(nodes).toEqual([[SESSION.id, { kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: ask.id, layer: "local", command: P("tidy"), spelling: P("clean") }]]);
+    // By its current name: the record names no spelling.
+    expect(await call("tidy")).toBeUndefined();
+    expect(nodes[1]![1]).not.toHaveProperty("spelling");
+    // Nothing lifted, nothing recorded: no rule asks.
+    const quiet = commandRules({ layers: () => ({ rules: [], projects: new Map() }) }, { get: () => SESSION }, { naming, lifts });
+    expect(await call("clean", quiet)).toBeUndefined();
+    expect(nodes).toHaveLength(2);
   });
 
   test("a call by a live alias is asked under the command's current name (its card adds the spelling, #727)", () => {

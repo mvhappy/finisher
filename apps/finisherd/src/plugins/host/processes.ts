@@ -44,7 +44,8 @@ import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, removeKeyTmp, sessionRoots, sessionRootsStrict } from "./keys.ts";
 import { type EgressTestHooks, makeEgress } from "./egress.ts";
-import { addLogRoots, makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
+import { addLogRootSource, addLogRoots, makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
+import { makeProjectRoots, type PluginRootSource } from "./roots.ts";
 import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPluginCommand } from "./command-journal.ts";
 import { makePluginStats } from "./stats.ts";
 import { splitVia } from "./program.ts";
@@ -97,6 +98,12 @@ export interface PluginHostDeps {
    * made for one (review of #310). `watch`'s replace them.
    */
   readonly credentials?: LiveCredentials;
+  /**
+   * The server's roots (#697): a project's folder, and the open projects', libraries' and
+   * linked folders', which hook payloads, pinned snapshots and the server log lose whole.
+   * Absent (tests): the host's folders alone.
+   */
+  readonly roots?: PluginRootSource;
 }
 
 /** 5C's envelope line (Decision 5). */
@@ -176,6 +183,9 @@ export function makePluginHost(d: PluginHostDeps) {
     now: clock,
   });
   const removeLogRoots = addLogRoots([d.serverData]);
+  const removeRootSource = d.roots === undefined ? () => {} : addLogRootSource(d.roots.serverDirs, d.roots.onChange);
+  /** The known roots of a plugin text about a project (#697). */
+  const rootsOf = makeProjectRoots(d.roots?.dirOf);
   const pluginLog = makePluginLog({
     write: serverLog,
     clock,
@@ -185,7 +195,7 @@ export function makePluginHost(d: PluginHostDeps) {
   // Refusals go to the server log under the plugin's keyed id, scrubbed (never to the journal).
   const egressLog = (plugin: string, message: string): void => serverLog("warning", `[${pluginLog.name(plugin)}] ${scrubLogText(message)}`);
   const egress = makeEgress({ log: egressLog, ...(d.egressHooks === undefined ? {} : { hooks: d.egressHooks }) });
-  const calls = makeHostCalls({ deps: () => callDeps, keyNow: warmKeyOf, coldKey: (job) => cold.get(job)?.key, log: pluginLog, egress, stats });
+  const calls = makeHostCalls({ deps: () => callDeps, keyNow: warmKeyOf, coldKey: (job) => cold.get(job)?.key, log: pluginLog, egress, stats, rootsOf });
   const onStderr = (line: string, from: { readonly job?: string; readonly key?: string }): void => {
     const plugin = from.key !== undefined ? (keyPlugin(from.key).split("|")[0] ?? "") : (cold.get(from.job ?? "")?.plugin ?? "");
     pluginLog.stderr(from.key ?? `job:${from.job ?? ""}`, plugin, line);
@@ -196,7 +206,7 @@ export function makePluginHost(d: PluginHostDeps) {
     const cls = principalClass({ kind: invoker.kind, id: invoker.id }, rootSessionOf);
     return rightsFor({ invoker, grants, class: cls, sessionRoot, generation: generations.of(cls) });
   };
-  const pluginHooks = makePluginHooks({ serverData: d.serverData, tables: d.tables, rightsOf });
+  const pluginHooks = makePluginHooks({ serverData: d.serverData, tables: d.tables, rightsOf, rootsOf });
 
   const matcher = (id: string, version?: string) => (plugin: string) => (version === undefined ? plugin.startsWith(`${id}@`) : plugin === `${id}@${version}`);
 
@@ -249,6 +259,7 @@ export function makePluginHost(d: PluginHostDeps) {
     Effect.suspend(() => {
       if (!closed) {
         removeLogRoots();
+        removeRootSource();
         stats.stop();
         stats.flush();
       }
@@ -413,6 +424,8 @@ export function makePluginHost(d: PluginHostDeps) {
     rightsOf,
     /** The plugins' hook handlers (7F Task 10): the hook engine's plugin layer. */
     pluginHooks,
+    /** The known roots of a plugin text about a project: the host's folders and the server's roots (#697). */
+    rootsOf,
     /** Serves host calls with `deps` (once the server's credentials, sessions and projects exist). */
     serve(deps: CallDeps): void {
       callDeps = deps;

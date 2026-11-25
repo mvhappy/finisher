@@ -193,6 +193,19 @@ impl TargetCustom {
         keys.dedup();
         keys
     }
+
+    /// Why a host at `host_api` announcing `features` would refuse this version by its signed
+    /// `hostApi` and `requires` (`PLUGIN_HOST_API`'s details), by the one check registry search
+    /// and the validator make ([`fin_plugin_api::incompatible`]); `None` when it would not, or
+    /// when `hostApi` does not parse (no such custom is listed, and the plan refuses it).
+    pub fn incompatible(
+        &self,
+        host_api: &semver::Version,
+        features: &std::collections::BTreeSet<FeatureId>,
+    ) -> Option<fin_plugin_api::validate::compat::Incompatible> {
+        let range = semver::VersionReq::parse(&self.host_api).ok()?;
+        fin_plugin_api::incompatible(&range, self.requires.as_deref(), host_api, features)
+    }
 }
 
 /// `requires` when the key is there: a list, never `null` (absent is the legacy `None`).

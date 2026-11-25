@@ -125,11 +125,11 @@
       "description": "One change the window refuses.",
       "properties": {
         "command": {
-          "description": "The command of the version that names it (for `noAlias`, the new command).",
+          "description": "The command of the version that names it (for `noAlias`, the new command; for\n`removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the\ndeclared name).",
           "type": "string"
         },
         "name": {
-          "description": "The spelling (for `noAlias`, the removed command's name).",
+          "description": "The spelling (for `noAlias` and `removedEarly`, the removed command's name; for\n`notRemoved`, the declared name).",
           "type": "string"
         },
         "reason": {
@@ -144,12 +144,14 @@
       "type": "object"
     },
     "NameChangeReason": {
-      "description": "`dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live\nalias turned retired without a higher major version (0.x: minor); `revived`: a retired\nalias runs again; `noAlias`: a command went with all its names while a new one came.",
+      "description": "`dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live\nalias turned retired without a higher major version (0.x: minor); `revived`: a retired\nalias runs again; `noAlias`: a command went with all its names while a new one came, and\nits removal was not declared; `removedEarly`: a command went with all its names without a\nhigher major version (0.x: minor; #747); `notRemoved`: a command declared removed\n(`--removes`) did not go.",
       "enum": [
         "dropped",
         "retiredEarly",
         "revived",
-        "noAlias"
+        "noAlias",
+        "removedEarly",
+        "notRemoved"
       ],
       "type": "string"
     },

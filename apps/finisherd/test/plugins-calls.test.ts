@@ -28,6 +28,7 @@ import { LOG_PER_SECOND, makePluginLog, scrubLogText } from "../src/plugins/host
 import { makePluginHost, type PluginHost, PLUGIN_HOST_API } from "../src/plugins/host/processes.ts";
 import type { Invoker } from "../src/plugins/host/rights.ts";
 import { PENDING_METHODS, rightsFor } from "../src/plugins/host/rights.ts";
+import type { PluginRootSource } from "../src/plugins/host/roots.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
@@ -86,12 +87,12 @@ interface Rig {
 
 type RunOpts = { owner?: JobOwner; project?: string; branch?: string; scopes?: ReadonlyArray<string>; projects?: "*" | string[]; grants?: ReadonlyArray<Permission> };
 
-async function rig(): Promise<Rig> {
+async function rig(o: { roots?: PluginRootSource } = {}): Promise<Rig> {
   const serverData = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-calls-")));
   const control = openControlStore(serverData, { serverId: "sid-test", checkpoint: false });
   const tables = new PluginTables(control);
   const logs: Array<{ level: string; message: string }> = [];
-  const host = makePluginHost({ serverData, control, tables, log: (level, message) => void logs.push({ level, message }) });
+  const host = makePluginHost({ serverData, control, tables, log: (level, message) => void logs.push({ level, message }), ...(o.roots === undefined ? {} : { roots: o.roots }) });
   const sink = memorySink();
   const engine = await Effect.runPromise(
     buildJobEngine(serverData, {
@@ -254,6 +255,19 @@ describe("host calls", () => {
       expect(text).not.toContain(part);
       expect(String(view?.value?.text)).not.toContain(part);
     }
+  });
+
+  test("snapshot_redacts_server_roots: the project's and a library's folders, spaces and all, leave a file name (#697)", async () => {
+    const project = "/Volumes/My Projects/Trip 2024";
+    const library = "/Volumes/Stock Disk/Footage 2023";
+    const r = await rig({ roots: { dirOf: () => project, serverDirs: () => [library], onChange: () => () => {} } });
+    const base = r.world.project as { timelines: Array<Record<string, unknown>> };
+    const [tl, ...rest] = base.timelines;
+    r.world.project = { ...base, timelines: [{ ...tl, name: `From ${project}/a.mov and ${library}/b.mov` }, ...rest] };
+    const [snap] = await replies(r, [{ method: "project.snapshot" }]);
+    const text = Buffer.from(String(snap?.value?.bytesB64), "base64").toString("utf8");
+    expect((JSON.parse(text) as typeof base).timelines[0]!.name).toBe("From a.mov and b.mov");
+    for (const part of ["My Projects", "Trip 2024", "Footage 2023"]) expect(text).not.toContain(part);
   });
 
   test("host_errors_name_no_host_path: a read that fails names no folder to the plugin (#439)", async () => {
