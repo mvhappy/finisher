@@ -17,4 +17,5 @@ Review and merge into sp4c-edit-breadth; close #742 citing the merge.
 None.
 
 ## Last verification
-See the branch's final commit message.
+2026-11-25: cargo test -p fin-registry -p fin-plugin-api -p fin-errors ok; cargo check -p fin-node ok;
+vitest plugins-registries + plugins-lifecycle 51/51; finisherd tsc ok; pnpm gates 57/57.
