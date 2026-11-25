@@ -1,9 +1,9 @@
 //! The `u2s1` fixture (U2 stage 2 plan Task 0): a folder written by the build before stage 2
 //! (branch records on the parent's log, segment formats 2/3, project file 2, database 12), kept
-//! so stage 2 can prove that such a folder still opens, imports and verifies (Task 4, 9) and,
-//! from Task 10, opens read-only `OLD_LAYOUT` with its state intact.
+//! so stage 2 can prove that such a folder opens read-only `OLD_LAYOUT` (Task 10) with its
+//! state intact: reads, verify and `tx.get` work.
 //!
-//! `u2s1_opens_with_its_expected_state` opens it and matches `expected.json`. The writer,
+//! `u2s1_opens_old_layout_with_its_expected_state` opens it and matches `expected.json`. The writer,
 //! `write_u2s1_fixture`, is ignored: only a checkout from before stage 2 (the parent of the
 //! commit that added this file) writes this layout, so never regenerate the committed fixture
 //! from a newer checkout. See `tests/fixtures/u2s1/README.md`.
@@ -14,9 +14,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fin_core::{CommittedTx, Op, SCHEMA_VERSION, Tx};
-use fin_store::{BranchCreate, BranchSet, DropReq, MAIN, OpenOptions, Store};
-use integration_support::diverge::{poll_until_held, split};
-use integration_support::{Env, copy_dir, env, insert};
+use fin_store::{
+    BranchCreate, BranchSet, DropReq, MAIN, OpenOptions, ReadOnlyReason, Store, TxStatus,
+};
+use integration_support::diverge::split;
+use integration_support::{Env, copy_dir, env, held_epoch, insert};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -76,8 +78,11 @@ fn state(s: &Store) -> Value {
     })
 }
 
+/// Task 10 (spec §4.9.5): project file 2 is below this build's 3, so the folder opens
+/// read-only `OLD_LAYOUT`, never takes the lease, and reads, verify and `tx.get` give the state
+/// the build that wrote it gave.
 #[test]
-fn u2s1_opens_with_its_expected_state() {
+fn u2s1_opens_old_layout_with_its_expected_state() {
     let e = env();
     let (data, folder) = fixture_u2s1(&e.root);
     let opts = OpenOptions {
@@ -85,10 +90,16 @@ fn u2s1_opens_with_its_expected_state() {
         ..e.opts()
     };
     let mut store = Store::open_with(&data, &folder, opts).unwrap();
-    poll_until_held(&e, &mut store, 80);
-    e.advance(10);
-    e.poll(&mut store);
-    assert_eq!(store.read_only(), None, "today's build opens it writable");
+    for _ in 0..4 {
+        e.advance(10);
+        e.poll(&mut store);
+    }
+    assert_eq!(store.read_only(), Some(ReadOnlyReason::OldLayout));
+    assert_eq!(held_epoch(&store), None, "an old layout is never leased");
+    assert!(matches!(
+        store.tx_status("01JCU2S1000000000000000002").unwrap(),
+        TxStatus::Committed(_)
+    ));
     let want: Value =
         serde_json::from_slice(&fs::read(fixture_dir().join("expected.json")).unwrap()).unwrap();
     let got = state(&store);

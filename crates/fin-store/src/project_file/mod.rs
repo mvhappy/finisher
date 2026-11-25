@@ -11,7 +11,8 @@
 //!   whose `minReaderVersion` is above ours opens read-only (`NEWER_FORMAT`); one whose
 //!   `formatVersion` is below ours (absent counts as 1: a sub-project 2 file) is an old
 //!   layout and opens read-only (`OLD_LAYOUT`, spec §4.9.5; no conversion). `NEWER_FORMAT`
-//!   wins over `OLD_LAYOUT`. Format 2 (U2 stage 1) adds `.finisher/devices/`;
+//!   wins over `OLD_LAYOUT`. Format 2 (U2 stage 1) adds `.finisher/devices/`, format 3 (U2
+//!   stage 2) per-branch logs and format-4 segments;
 //! - `storage`: the storage kind detected when the file was written (informational only;
 //!   every open detects again);
 //! - `storageOverride`: the user's choice of storage kind (Task 10);
