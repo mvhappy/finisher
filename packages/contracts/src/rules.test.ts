@@ -10,7 +10,7 @@ const is = Schema.is(PortableCommand);
 describe("PortableCommand", () => {
   test("a tool rule whose path argument starts with the one ${project} token", () => {
     expect(PORTABLE_PROJECT).toBe("${project}");
-    for (const c of ["tool:Read(${project}/docs/a.md)", "tool:apply_patch(${project}/src/a b.rs)", "tool:Write(${project}/x(1).txt)", "tool:Read(${project}/a/*.md)", "tool:NotebookEdit(${project}/n.ipynb)", "tool:Read(${project}/.env)", "tool:Read(${project}/..x/x..)", "tool:Read(${project}/a/...)"]) {
+    for (const c of ["tool:Read(${project}/docs/a.md)", "tool:apply_patch(${project}/src/a b.rs)", "tool:Write(${project}/x(1).txt)", "tool:Read(${project}/a/*.md)", "tool:NotebookEdit(${project}/n.ipynb)", "tool:Read(${project}/.env)", "tool:Read(${project}/..x/y)", "tool:Read(${project}/a/.b c)", "tool:Read(${project}/ a/b)"]) {
       expect(is(c), c).toBe(true);
     }
   });
@@ -42,6 +42,17 @@ describe("PortableCommand", () => {
       "tool:Read(${project}//x)",
       "tool:Read(${project}/x/)",
       "tool:Read(${project}/)",
+      // Segments of dots and spaces only, or ending in a dot or a space: trimmed or normalised
+      // elsewhere (a path rule's text, Windows names), they name the project or another file (re-check of 4009ebf7d).
+      "tool:Read(${project}/. )",
+      "tool:Read(${project}/.. )",
+      "tool:Read(${project}/x/.. /y)",
+      "tool:Read(${project}/...)",
+      "tool:Read(${project}/ )",
+      "tool:Read(${project}/x.)",
+      "tool:Read(${project}/x )",
+      "tool:Read(${project}/x./y)",
+      "tool:Read(${project}/x /y)",
       `tool:Read(\${project}/${"a".repeat(200)})`,
     ]) {
       expect(is(c), c).toBe(false);

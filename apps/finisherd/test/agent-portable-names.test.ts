@@ -40,6 +40,9 @@ describe("portablePath", () => {
   test("none in any session's workspace (P4, #671); the workspace folder's own name and look-alikes are names", () => {
     for (const p of ["/p/workspace/S1/a.txt", "/p/workspace/S2/deep/b.txt", "/p/workspace/S1", "/p/Workspace/S1/a.txt"]) expect(portablePath(p, "/p", "linux"), p).toBeUndefined();
     expect(portablePath("/p/workspace", "/p", "linux")).toBe("${project}/workspace");
+    // A `workspace` folder followed by anything, at any depth (a nested project's sessions; re-check of 4009ebf7d).
+    for (const p of ["/p/B/workspace/S1/a.txt", "/p/B/C/Workspace/x/y", "/p/B/workspace/S1"]) expect(portablePath(p, "/p", "linux"), p).toBeUndefined();
+    expect(portablePath("/p/B/workspace", "/p", "linux")).toBe("${project}/B/workspace");
     expect(portablePath("/p/workspaces/S1/a.txt", "/p", "linux")).toBe("${project}/workspaces/S1/a.txt");
   });
   test("Windows: a drive path with either slash, folded by case against the project; the name keeps the file's own spelling", () => {
@@ -56,6 +59,10 @@ describe("portablePath", () => {
     expect(portablePath("/System/Volumes/Data/Users/me/p/a.md", "/Users/me/p", "darwin")).toBe("${project}/a.md");
     expect(portablePath("/Users/me/p/a.md", "/System/Volumes/Data/Users/me/p", "darwin")).toBe("${project}/a.md");
     expect(portablePath("/System/Volumes/Data/Users/me/p/a.md", "/Users/me/p", "linux")).toBeUndefined();
+  });
+  test("no segment of dots and spaces only, or ending in a dot or a space (re-check of 4009ebf7d)", () => {
+    for (const p of ["/p/x./a", "/p/a ", "/p/x /a", "/p/.../a", "/p/. /a", "/p/a/.. "]) expect(portablePath(p, "/p", "linux"), p).toBeUndefined();
+    expect(portablePath("/p/.env", "/p", "linux")).toBe("${project}/.env");
   });
   test("a project whose real path holds a `*` is unmapped: nothing under it is named (review of d866b2132)", () => {
     expect(portablePath("/data/p*1/a.md", "/data/p*1", "linux")).toBeUndefined();
@@ -141,6 +148,8 @@ describe("rules", () => {
     // Windows: a `C:\…` folder, then the entry's `/…` (path rules take both separators there).
     const w = expandPortable(r, "C:\\P")!;
     expect(w.command).toBe("tool:Read(C:\\P/docs/a.md)");
+    // Expanded exactly: a name with an inner space is kept as it is, never trimmed.
+    expect(expandPortable(rule("tool:Read(${project}/a b/c d)"), "/srv/p")!.command).toBe("tool:Read(/srv/p/a b/c d)");
     // A `$` in the folder is taken as it is (no replacement pattern).
     expect(expandPortable(r, "/srv/$&p")!.command).toBe("tool:Read(/srv/$&p/docs/a.md)");
     // A real path holding a `*` (the one glob character) is unmapped: the deny matches nothing.

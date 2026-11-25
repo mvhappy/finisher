@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
 import { useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
@@ -90,7 +91,7 @@ function project3(name: string, as?: string): string {
 const NOT_WIN = process.platform !== "win32";
 const dirOf = (id: string) => dirs.get(id);
 const layered = () => new LayeredRules({ serverData, store: ruleStore, roles: new Map([["editor", { rules: [] } as unknown as Role]]), dirOf });
-const explain = (req: ProviderRequest, s = S1) => Effect.runPromise(providerPermissions({ rules: layered(), dirOf }).explain(s, req));
+const explain = (req: ProviderRequest, s = S1, platform?: PathEnv) => Effect.runPromise(providerPermissions({ rules: layered(), dirOf, ...(platform === undefined ? {} : { platform }) }).explain(s, req));
 const cli = (tool: string, input: unknown): ProviderRequest => ({ tool, input, finalAsk: true });
 const read = (file_path: string) => cli("Read", { file_path });
 const patch = (...paths: string[]): ProviderRequest => cli("apply_patch", { changes: paths.map((path) => ({ path, kind: { type: "add" }, diff: "" })) });
@@ -274,6 +275,53 @@ describe("a remembered portable deny", () => {
 });
 
 describe("review of d866b2132", () => {
+  test("entries of dots and spaces only, or ending in a dot or a space, are skipped (re-check of 4009ebf7d)", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    const bad = { dotsp: "tool:Read(${project}/. )", up: "tool:Read(${project}/.. )", dots: "tool:Read(${project}/...)", dot: "tool:Read(${project}/docs.)", sp: "tool:Read(${project}/docs )" };
+    writeRemembered({ version: 1, rules: [], portable: Object.entries(bad).map(([id, command]) => ({ id, effect: "deny", command })) });
+    expect(list().rememberedSkipped).toEqual(Object.keys(bad).map((id) => ({ id, reason: "invalid" })));
+    expect(await explain(read(join(p1, "docs", "a.md")))).toMatchObject(HARNESS_ASK);
+    expect(await explain(read(join(dir, "outside", "o.md")))).toMatchObject(HARNESS_ASK);
+  });
+
+  test("a project folder whose real path fails or never answers holds its portable denies' family, late; never fails open (re-check of 4009ebf7d)", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    writeRemembered({ version: 1, rules: [], portable: [{ id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }] });
+    const base = hostEnv();
+    const failing = (how: "fail" | "hang"): PathEnv => ({
+      ...base,
+      realpathAsync: (p: string) =>
+        p.replace(/[\\/]+$/, "") === p1 ? (how === "fail" ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" })) : new Promise<string>(() => {})) : Promise.resolve(base.realpath(p)),
+    });
+    for (const how of ["fail", "hang"] as const) {
+      const env = failing(how);
+      const x = await explain(read(join(p1, "docs", "a.md")), S1, env);
+      expect(x, how).toMatchObject({ decision: "deny", reason: "rule", rule: "d1" });
+      expect(x.late, how).toMatchObject({ what: "ruleFolder", rule: "d1" });
+      // Another family (a write) is not held by a read deny.
+      expect(await explain(cli("Write", { file_path: join(p1, "docs", "a.md"), content: "x" }), S1, env), how).toMatchObject(HARNESS_ASK);
+    }
+  });
+
+  test("a stale portable-only card's refusal does not offer the scopes it refuses", async () => {
+    const real = project3("stale~3");
+    const a = join(real, "docs", "a.md");
+    const { approval } = await card(read(a), S3);
+    unlinkSync(a);
+    symlinkOrSkip(join(dir, "outside", "o.md"), a, false);
+    try {
+      rememberAt(approval);
+      expect.unreachable();
+    } catch (e) {
+      const err = e as { details: { reason: string }; fix: string };
+      expect(err.details.reason).toBe("portableChanged");
+      expect(err.fix).not.toContain("projectLocal");
+      expect(err.fix).toContain("without remember");
+    }
+  });
+
   test("a portable deny naming the project itself or above it is skipped, never a deny of the project", async () => {
     trustP1();
     const p1 = dirs.get("P1")!;
