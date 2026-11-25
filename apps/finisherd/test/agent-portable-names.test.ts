@@ -33,7 +33,8 @@ describe("portablePath", () => {
       expect(portablePath(`/p/${s}/inner/x`, "/p", "linux"), s).toBeUndefined();
       expect(portablePath(`/p/${s.toUpperCase()}`, "/p", "linux"), s).toBeUndefined();
     }
-    expect(portablePath("/p/docs/finisher.rules.json", "/p", "linux")).toBe("${project}/docs/finisher.rules.json");
+    // A nested project's state is state too, at any depth (review of d866b2132).
+    for (const p of ["/p/B/finisher.remembered.json", "/p/B/.finisher/x", "/p/B/C/ASSETS/a.png", "/p/docs/finisher.rules.json"]) expect(portablePath(p, "/p", "linux"), p).toBeUndefined();
     expect(portablePath("/p/assets2/a.png", "/p", "linux")).toBe("${project}/assets2/a.png");
   });
   test("none in any session's workspace (P4, #671); the workspace folder's own name and look-alikes are names", () => {
@@ -50,6 +51,14 @@ describe("portablePath", () => {
   test("macOS folds case too; Linux compares exactly", () => {
     expect(portablePath("/Users/Me/Proj/a.md", "/users/me/proj", "darwin")).toBe("${project}/a.md");
     expect(portablePath("/home/u/Proj/a.md", "/home/u/proj", "linux")).toBeUndefined();
+  });
+  test("macOS: the data volume's /System/Volumes/Data names the same folders, on either side", () => {
+    expect(portablePath("/System/Volumes/Data/Users/me/p/a.md", "/Users/me/p", "darwin")).toBe("${project}/a.md");
+    expect(portablePath("/Users/me/p/a.md", "/System/Volumes/Data/Users/me/p", "darwin")).toBe("${project}/a.md");
+    expect(portablePath("/System/Volumes/Data/Users/me/p/a.md", "/Users/me/p", "linux")).toBeUndefined();
+  });
+  test("a project whose real path holds a `*` is unmapped: nothing under it is named (review of d866b2132)", () => {
+    expect(portablePath("/data/p*1/a.md", "/data/p*1", "linux")).toBeUndefined();
   });
 });
 
@@ -104,6 +113,13 @@ describe("cards", () => {
       expect(scopesOf({ subject, sessionId: "S1" }), String(portable)).toEqual(LOCAL);
     }
   });
+  test("a card whose host path no rule can hold but whose portable name can offers project only (review of d866b2132)", () => {
+    const command = "tool:Read(/Users/me/Library/Mobile Documents/com~apple~CloudDocs/p/a.md)";
+    expect(subjectOf({ ...base, command, portable: "tool:Read(${project}/a.md)" }).rememberScopes).toEqual(["project"]);
+    expect(subjectOf({ ...base, command: `tool:Read(/p/${"x".repeat(200)}/a.md)`, portable: "tool:Read(${project}/a.md)" }).rememberScopes).toEqual(["project"]);
+    // Without a portable name it offers what it did (the card itself says remember: false).
+    expect(subjectOf({ ...base, command }).rememberScopes).toEqual(LOCAL);
+  });
   test("a session's workspace stays session-only and a shell card local, whatever a subject claims", () => {
     expect(scopesOf({ subject: { command: "tool:Read(/p/workspace/S1/a.txt)", portable: "tool:Read(${project}/workspace/S1/a.txt)" }, sessionId: "S1" })).toEqual(["session"]);
     expect(scopesOf({ subject: { command: "tool:Bash(cat /p/a)", portable: "tool:Bash(${project}/a)" }, sessionId: "S1" })).toEqual(LOCAL);
@@ -117,13 +133,18 @@ describe("rules", () => {
     expect(isPortable("tool:Read(${project}/a.md)")).toBe(true);
     for (const c of ["tool:Read(/p/a.md)", "render", "tool:Read(${workspace}/a)"]) expect(isPortable(c), c).toBe(false);
   });
-  test("a portable deny expands to this server's project folder, an exact path rule; its listing names the portable form", () => {
+  test("a portable deny expands to this server's project real path, an exact path rule; its listing names the portable form", () => {
     const r = rule("tool:Read(${project}/docs/a.md)");
-    const x = expandPortable(r, "/srv/p");
+    const x = expandPortable(r, "/srv/p")!;
     expect(x.command).toBe("tool:Read(/srv/p/docs/a.md)");
     expect(originOf(x)).toBe(r);
-    const w = expandPortable(r, "C:\\P");
+    // Windows: a `C:\…` folder, then the entry's `/…` (path rules take both separators there).
+    const w = expandPortable(r, "C:\\P")!;
     expect(w.command).toBe("tool:Read(C:\\P/docs/a.md)");
+    // A `$` in the folder is taken as it is (no replacement pattern).
+    expect(expandPortable(r, "/srv/$&p")!.command).toBe("tool:Read(/srv/$&p/docs/a.md)");
+    // A real path holding a `*` (the one glob character) is unmapped: the deny matches nothing.
+    expect(expandPortable(r, "/data/p*1")).toBeUndefined();
     // Any other rule, and a portable allow (lifted by its portable name, never expanded), stays itself.
     const other = rule("tool:Read(/x)");
     expect(expandPortable(other, "/srv/p")).toBe(other);

@@ -74,7 +74,20 @@ afterEach(async () => {
 
 const S1 = { id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
 const S2 = { id: "S2", projectId: "P2", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
-const sessions = new Map([["S1", S1], ["S2", S2]]);
+const S3 = { id: "S3", projectId: "P3", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
+const sessions = new Map([["S1", S1], ["S2", S2], ["S3", S3]]);
+/** Project P3 in a folder named `name` (its session S3), with `docs/a.md` and `docs/secret.md`; `as`: the name it is opened by (a link to it). */
+function project3(name: string, as?: string): string {
+  const d = join(dir, name);
+  mkdirSync(join(d, "workspace", "S3"), { recursive: true });
+  mkdirSync(join(d, "docs"));
+  for (const f of ["a.md", "secret.md"]) writeFileSync(join(d, "docs", f), f);
+  if (as !== undefined) symlinkOrSkip(d, join(dir, as), true);
+  dirs.set("P3", join(dir, as ?? name));
+  ruleStore.trust("P3", NO_FILE, "console:owner", 1);
+  return d;
+}
+const NOT_WIN = process.platform !== "win32";
 const dirOf = (id: string) => dirs.get(id);
 const layered = () => new LayeredRules({ serverData, store: ruleStore, roles: new Map([["editor", { rules: [] } as unknown as Role]]), dirOf });
 const explain = (req: ProviderRequest, s = S1) => Effect.runPromise(providerPermissions({ rules: layered(), dirOf }).explain(s, req));
@@ -257,6 +270,62 @@ describe("a remembered portable deny", () => {
     expect(fileJson().portable).toEqual([{ id: r.rule.id, effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }]);
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
     expect(await explain(read(secret))).toMatchObject({ decision: "deny", rule: r.rule.id });
+  });
+});
+
+describe("review of d866b2132", () => {
+  test("a portable deny naming the project itself or above it is skipped, never a deny of the project", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    writeRemembered({ version: 1, rules: [], portable: [
+      { id: "dot", effect: "deny", command: "tool:Read(${project}/.)" },
+      { id: "up", effect: "deny", command: "tool:Read(${project}/..)" },
+      { id: "upup", effect: "deny", command: "tool:Read(${project}/docs/../..)" },
+      { id: "slash", effect: "deny", command: "tool:Read(${project}/docs/)" },
+    ] });
+    expect(list().rememberedSkipped).toEqual(["dot", "up", "upup", "slash"].map((id) => ({ id, reason: "invalid" })));
+    expect(await explain(read(join(p1, "docs", "a.md")))).toMatchObject(HARNESS_ASK);
+    expect(await explain(cli("Grep", { pattern: "x", path: join(p1, "docs") }))).toMatchObject(HARNESS_ASK);
+  });
+
+  test.runIf(NOT_WIN)("a project opened through a link whose name holds a `*` expands to its real path: the deny holds there, and nothing wider", async () => {
+    const real = project3("p3real", "p*3");
+    writeFileSync(join(dir, "p3realx"), "x");
+    writeFileSync(join(dirs.get("P3")!, REMEMBERED_FILE), JSON.stringify({ version: 1, rules: [], portable: [{ id: "d3", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }] }));
+    expect(await explain(read(join(real, "docs", "secret.md")), S3)).toMatchObject({ decision: "deny", rule: "d3" });
+    expect(await explain(read(join(real, "docs", "a.md")), S3)).toMatchObject(HARNESS_ASK);
+  });
+
+  test.runIf(NOT_WIN)("a project whose real folder holds a `*` is unmapped: its portable deny matches nothing, its cards carry no portable name", async () => {
+    const real = project3("q*3");
+    writeFileSync(join(real, REMEMBERED_FILE), JSON.stringify({ version: 1, rules: [], portable: [{ id: "d3", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }] }));
+    expect(await explain(read(join(real, "docs", "secret.md")), S3)).toMatchObject(HARNESS_ASK);
+    const x = await explain(read(join(real, "docs", "a.md")), S3);
+    expect(x).toMatchObject(HARNESS_ASK);
+    expect(x.portable).toBeUndefined();
+  });
+
+  test("a project folder no rule can name (`~`, `'`) is remembered at project by its portable name only, and lifts", async () => {
+    const real = project3("com~apple~Cloud's");
+    const a = join(real, "docs", "a.md");
+    const { x, approval, scopes } = await card(read(a), S3);
+    expect(x).toMatchObject({ ...HARNESS_ASK, portable: PORTABLE_A });
+    expect(scopes).toEqual(["project"]);
+    for (const scope of ["session", "projectLocal"] as const) {
+      expect(() => rememberAt(approval, scope), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "remember", reason: "portableOnly", scope }) }));
+    }
+    expect(rememberAt(approval).rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
+    expect(await explain(read(a), S3)).toMatchObject({ decision: "allow", reason: "remembered" });
+  });
+
+  test("an undo after another write (an #678-shaped file with a portable key) takes out only its own entry", async () => {
+    trustP1();
+    const portable = [{ id: "pt1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }];
+    writeRemembered({ version: 1, rules: [], portable });
+    const first = rememberAt((await card(cli("WebSearch", { query: "q1" }))).approval);
+    const second = rememberAt((await card(cli("WebSearch", { query: "q2" }))).approval);
+    first.undo();
+    expect(fileJson()).toEqual({ version: 1, rules: [{ id: second.rule.id, effect: "allow", command: "tool:WebSearch(q2)" }], portable });
   });
 });
 
