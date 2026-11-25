@@ -421,6 +421,11 @@ fn a_replay_that_keeps_failing_is_warned() {
     assert_eq!(d["compactionWaits"], true);
     assert_eq!(d["seqs"][MAIN], 4);
     assert_eq!(d["branch"], MAIN);
+    // Known keys (#762): status warnings are not journaled; this keeps the table honest.
+    for k in d.as_object().unwrap().keys() {
+        let known = fin_core::events::names::DETAIL_KEYS.get(k).is_some();
+        assert!(known, "{k} is not in DETAIL_KEYS");
+    }
     assert!(
         d["replayFailed"].as_str().is_some_and(|c| !c.is_empty()),
         "{d}"

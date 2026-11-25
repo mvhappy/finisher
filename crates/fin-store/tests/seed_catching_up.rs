@@ -337,24 +337,29 @@ fn an_archived_ancestor_with_a_differing_seed_holds_its_descendants() {
     );
 }
 
-/// `SEED_DIFFERS`'s `readOnly` detail is a known key. Status warnings are not journaled, so
-/// this keeps the table honest rather than guarding the journal.
+/// `SEED_DIFFERS`'s detail keys, due and failed, are known keys (#578, #762). Status
+/// warnings are not journaled, so this keeps the table honest rather than guarding the
+/// journal.
 #[test]
 fn seed_differs_details_are_known_keys() {
     let e = env();
     let Setup { s, .. } = setup(&e);
-    let w = s
-        .status()
-        .warnings
-        .into_iter()
-        .find(|w| w.code == "SEED_DIFFERS")
-        .expect("warned");
-    let d = w.details.unwrap();
-    for k in ["readOnly", "seqs"] {
+    let details = |s: &Store| {
+        s.status()
+            .warnings
+            .into_iter()
+            .find(|w| w.code == "SEED_DIFFERS")
+            .expect("warned")
+            .details
+            .unwrap()
+    };
+    let d = details(&s);
+    for k in ["readOnly", "seqs", "rebuild", "discarded", "compactionWaits"] {
         assert!(d.get(k).is_some(), "{d}");
     }
-    assert!(
-        DETAIL_KEYS.get("readOnly").is_some(),
-        "readOnly is not in DETAIL_KEYS"
-    );
+    known_keys(&d);
+    set_meta(&s, "seedRebuildFailed", Some("IO_ERROR"));
+    let d = details(&s);
+    assert_eq!(d["rebuildFailed"], "IO_ERROR", "{d}");
+    known_keys(&d);
 }
