@@ -109,7 +109,7 @@ import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
-import { rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
+import { NEVER_REMEMBERED, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
@@ -251,7 +251,7 @@ export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload
   const branches = [...(r.branches ?? [])];
   const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
