@@ -325,12 +325,22 @@ export class Registry {
     return row;
   }
 
-  /** Adds a library (Decision 48); the caller starts its first scan. Audits `library.add`. */
-  add(input: NewLibrary, actor: Actor): Effect.Effect<LibraryRow, FinError> {
+  /**
+   * Adds a library (Decision 48); the caller starts its first scan. Audits `library.add`.
+   * `checked` (#542): `input.root` is the canonical folder the chain checked, so fin-node must
+   * resolve it to itself; one it resolves elsewhere (a link put in its place since the check) is
+   * refused (`LIBRARY_ROOT_INVALID {reason: "notCanonical"}`), never added. fin-node's form is
+   * still the one stored and compared, as a network share's form matters.
+   */
+  add(input: NewLibrary, actor: Actor, opts: { readonly checked?: boolean } = {}): Effect.Effect<LibraryRow, FinError> {
     return Effect.try({ try: () => validateNew(input), catch: toFinError }).pipe(
       Effect.flatMap((fields) =>
         attempt(() => this.#tools.canonicalRoot(input.root, this.#serverData)).pipe(
-          Effect.flatMap((canon) => Effect.try({ try: () => this.#insert(input, fields, canon, actor), catch: toFinError })),
+          Effect.flatMap((canon) =>
+            opts.checked === true && canon.root !== input.root
+              ? Effect.fail(finError("LIBRARY_ROOT_INVALID", "the folder changed while it was checked", { reason: "notCanonical" }, "Add the library again."))
+              : Effect.try({ try: () => this.#insert(input, fields, canon, actor), catch: toFinError }),
+          ),
         ),
       ),
     );
