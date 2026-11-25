@@ -378,7 +378,7 @@ pub fn run(
                 out[k] = r[k].clone();
             }
             // Present only when there is something to say (7B Task 8).
-            for k in ["restored", "archived", "warnings"] {
+            for k in ["restored", "archivedBranches", "warnings"] {
                 if !r[k].is_null() {
                     out[k] = r[k].clone();
                 }

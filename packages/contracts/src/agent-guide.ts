@@ -9,7 +9,8 @@ import { Schema } from "effect";
 export const AgentGuidePayload = Schema.Struct({ projectId: Schema.String, topic: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1))) });
 
 export const GuideTopicEntry = Schema.Struct({ slug: Schema.String, title: Schema.String, summary: Schema.String });
-export const GuideTopic = Schema.Struct({ slug: Schema.String, title: Schema.String, version: Schema.Number, text: Schema.String });
+/** `revision`: the topic file's `version`. */
+export const GuideTopic = Schema.Struct({ slug: Schema.String, title: Schema.String, revision: Schema.Number, text: Schema.String });
 
 export const AgentGuideSuccess = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("list"), serverVersion: Schema.String, topics: Schema.Array(GuideTopicEntry) }),

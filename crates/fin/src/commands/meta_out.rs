@@ -27,9 +27,10 @@ pub enum HelpOutput {
 }
 
 /// The one-screen map: what `fin` is, its groups, each group's commands as typed after `fin`,
-/// and the conventions an agent needs, each a line of text.
+/// and the conventions an agent needs, each a line of text (`writeHelp`: a write's answer,
+/// `errorHelp`: an error's, `pluginsHelp`: how to call a plugin, `moreHelp`: where to read on).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MapOutput {
     pub fin: String,
     pub groups: Vec<String>,
@@ -39,11 +40,11 @@ pub struct MapOutput {
     pub globals: Vec<String>,
     pub time: String,
     pub modes: String,
-    pub write: String,
-    pub error: String,
+    pub write_help: String,
+    pub error_help: String,
     pub exit: String,
-    pub plugins: String,
-    pub more: String,
+    pub plugins_help: String,
+    pub more_help: String,
 }
 
 /// `fin help <group>` (each command of the group) or `fin help <command>` (that one).

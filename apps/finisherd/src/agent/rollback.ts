@@ -19,7 +19,8 @@
 //   be taken back exactly with these (an undo a later edit cleared off the redo stack) is
 //   `CONFLICT {reason: notReversible, why, tx}` before any write. A branch with nothing left to
 //   undo (`NOTHING_TO_UNDO`: the later runs' undos and redos cancel out) is not written; an
-//   archived one is left as it was and named (`archived`, in the answer and the notice).
+//   archived one is left as it was and named (`archivedBranches` in the answer, `archived` in
+//   the notice).
 // - **All or nothing:** a failure on any branch (`CONFLICT`: a person's later edit the undo
 //   cannot be carried over) reverses what was written, newest first (a redo reverses an undo
 //   record whole, an undo a redo), and the call answers that failure with `details.branch` and
@@ -104,7 +105,7 @@ export interface RollbackResult {
   /** The later runs' undo records redone (what they took back is back). */
   readonly restored?: readonly string[];
   /** Branches with later-run transactions left as they were: archived. */
-  readonly archived?: readonly string[];
+  readonly archivedBranches?: readonly string[];
   /** What failed after the undos landed (the marks, the notice): `ROLLBACK_INCOMPLETE`. */
   readonly warnings?: readonly RollbackWarning[];
 }
@@ -191,7 +192,7 @@ export class Rollbacks {
     const restored = steps.filter((x) => x.kind === "redo").flatMap((x) => x.units);
     const txs = { undone, branches, restored, archived };
     const { conversation, warnings } = await this.#conversation(s, toRun, txs, ops);
-    return { undone, branches, conversation, ...(restored.length === 0 ? {} : { restored }), ...(archived.length === 0 ? {} : { archived }), ...(warnings === undefined ? {} : { warnings }) };
+    return { undone, branches, conversation, ...(restored.length === 0 ? {} : { restored }), ...(archived.length === 0 ? {} : { archivedBranches: archived }), ...(warnings === undefined ? {} : { warnings }) };
   }
 
   /** The later runs' records on each branch, newest branch first; the archived branches left alone. */

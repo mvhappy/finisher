@@ -112,7 +112,7 @@ export function rolePromptOf(role: Role, topics: ReadonlyMap<string, Topic> = BU
 
 export type GuideAnswer =
   | { readonly kind: "list"; readonly serverVersion: string; readonly topics: ReadonlyArray<{ slug: string; title: string; summary: string }> }
-  | { readonly kind: "topic"; readonly serverVersion: string; readonly topic: { slug: string; title: string; version: number; text: string } };
+  | { readonly kind: "topic"; readonly serverVersion: string; readonly topic: { slug: string; title: string; revision: number; text: string } };
 
 /**
  * `agent.guide`: `role` is the calling session's role (undefined for a person, who lists every
@@ -129,6 +129,6 @@ export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined
       const slugs = listed.map((x) => x.slug);
       return Effect.fail(finError("GUIDE_TOPIC_UNKNOWN", `no guide topic named ${topic}`, { topic, topics: slugs }, "run `fin guide` for the list, then `fin guide <topic>` with one of its slugs"));
     }
-    return Effect.succeed({ kind: "topic", serverVersion: SERVER_VERSION, topic: { slug: t.slug, title: t.title, version: t.version, text: t.text } });
+    return Effect.succeed({ kind: "topic", serverVersion: SERVER_VERSION, topic: { slug: t.slug, title: t.title, revision: t.version, text: t.text } });
   });
 }

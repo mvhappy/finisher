@@ -508,9 +508,9 @@ describe("after the undos land", () => {
     const { local, projectId } = await boot([worker()]);
     const s = await threeRuns(local, projectId);
     ok(await local.call("branch.set", { projectId, txId: id(), author: "someone", branch: s.tryId, archived: true }));
-    const r = ok<Rolled & { archived?: string[] }>(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 }));
+    const r = ok<Rolled & { archivedBranches?: string[] }>(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 }));
     expect(r.branches).toEqual([s.root]);
-    expect(r.archived).toEqual([s.tryId]);
+    expect(r.archivedBranches).toEqual([s.tryId]);
     expect(nodes(s.session.id).at(-1)).toMatchObject({ kind: "notice", payload: { rollback: { archived: [s.tryId] } } });
   });
 });

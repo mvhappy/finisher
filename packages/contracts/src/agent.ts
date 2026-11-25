@@ -451,7 +451,7 @@ export type AgentSessionRollbackPayload = typeof AgentSessionRollbackPayload.Typ
  * `branches`: the branches written (one undo record each, or the redos of its later undos);
  * `conversation`: `rolledBack` (the provider, or the built-in loop's next request) or `kept` (a
  * provider without the capability: its history stays, a `notice` says so). `restored`: the
- * session's later undo records redone (what they took back is back); `archived`: branches with
+ * session's later undo records redone (what they took back is back); `archivedBranches`: branches with
  * later-run transactions left as they were; `warnings`: what failed after the undos landed
  * (`ROLLBACK_INCOMPLETE {session, failed}`, the one warning shape, #571).
  */
@@ -461,7 +461,7 @@ export const AgentSessionRollbackSuccess = Schema.Struct({
   branches: Schema.Array(Id),
   conversation: Schema.Literals(["rolledBack", "kept"]),
   restored: Schema.optionalKey(Schema.Array(Id)),
-  archived: Schema.optionalKey(Schema.Array(Id)),
+  archivedBranches: Schema.optionalKey(Schema.Array(Id)),
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
 });
 

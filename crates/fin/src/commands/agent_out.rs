@@ -99,7 +99,7 @@ pub struct ResumeOutput {
 /// `fin agent rollback`: the child after the rollback ([`SessionBrief`]'s fields) and
 /// `AgentSessionRollbackSuccess`'s report.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RollbackOutput {
     pub session: String,
     pub role: String,
@@ -123,7 +123,7 @@ pub struct RollbackOutput {
     pub restored: Option<Vec<String>>,
     /// Branches with later-run transactions left as they were.
     #[serde(default)]
-    pub archived: Option<Vec<String>>,
+    pub archived_branches: Option<Vec<String>>,
     /// What failed after the undos landed (`ROLLBACK_INCOMPLETE`).
     #[serde(default)]
     pub warnings: Option<Vec<crate::registry_output::Warning>>,
@@ -267,21 +267,21 @@ pub struct GuideTopicOutput {
     pub topic: GuideTopic,
 }
 
-/// A topic's text and its version (a positive integer).
+/// A topic's text and its revision (the topic file's `version`, a positive integer).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GuideTopic {
     pub slug: String,
     pub title: String,
-    pub version: u32,
+    pub revision: u32,
     pub text: String,
 }
 
-/// `fin note`: the note node's id and its file, relative to the project folder
+/// `fin note`: the note node's id and its file's path, relative to the project folder
 /// (`AgentNoteSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NoteOutput {
     pub node: String,
-    pub file: String,
+    pub path: String,
 }

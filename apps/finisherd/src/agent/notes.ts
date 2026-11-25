@@ -2,7 +2,7 @@
 // writes `workspace/<session>/notes/<seq>.md` itself (so a `plan` session, which cannot write,
 // can note) and appends a `note` node (payload `{text}`) to the session's active run, or to its
 // latest run when it is idle (a node belongs to a run: `nodes.runId` is not null, and Decision 20
-// leaves the one agent migration to the placements). The answer is `{node, file}`; `file` is
+// leaves the one agent migration to the placements). The answer is `{node, path}`; `path` is
 // relative to the project folder.
 //
 // - **Session principals only:** a person (or any credential that is no session's) is
@@ -134,6 +134,6 @@ export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
     }
     const file = await writeFile(root, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
     const { node } = await deps.append({ sessionId: s.id, runId, kind: "note", payload: { text: req.text } });
-    return { node: node.id, file };
+    return { node: node.id, path: file };
   });
 }
