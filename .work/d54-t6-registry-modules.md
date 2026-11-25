@@ -23,5 +23,10 @@ Task 6, "As built" there; arch spec D54 row and §9 item 12). Exports byte-ident
 - Bisect (Batch F3 review): the generated index drifts from `25baeb673` to `4b9521a2f`;
   `ba70a336a` fixed the emitter's mod-line order. Builds and tests pass across that span.
 
-## Last verification
-- See the latest commit on this branch for commands and outcomes.
+## Last verification (2026-11-25, after merging sp4c-edit-breadth c4a37257c)
+- `cargo test -p fin registry`, `--bin fin -- lines apply output schema main`,
+  `FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast`, `fin-core --test events`,
+  registries node tests, `check-registries`, `check-registry`, `pnpm regen` (no diff), clippy
+  fin+fin-core `--all-targets --features fin-store/test-hooks -D warnings`, `gates.mjs`
+  (57/57): all pass. `fin schema --registry|--outputs|--flags`, `schema commands` and the map
+  byte-identical to dc22eed8f.
