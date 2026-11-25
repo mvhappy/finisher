@@ -26,6 +26,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<context::ContextOutput>(),
+        sample: "context",
+        examples: &[],
     },
     Command {
         ord: 1630,
@@ -41,6 +43,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<context::BudgetOutput>(),
+        sample: "budget",
+        examples: &[],
     },
     // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
     Command {
@@ -57,6 +61,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<crate::commands::agent::out::NoteOutput>(),
+        sample: "note tighten-the-intro",
+        examples: &[],
     },
 ];
 

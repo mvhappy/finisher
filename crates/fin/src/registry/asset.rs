@@ -6,7 +6,7 @@ use crate::commands::asset_update::UpdateArgs;
 use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput};
 use crate::commands::item::out as i;
 use crate::commands::{asset, inspect};
-use crate::registry::{Command, Mark, edit, read, schema_of};
+use crate::registry::{Command, Example, Mark, edit, read, schema_of};
 use crate::registry_output::{output_of, read_output_of};
 use crate::registry_rpcs::{Match, PB, Row, RpcUse, row, rpc};
 use crate::registry_rpcs_edit::{OP, TX, op};
@@ -17,6 +17,17 @@ pub const ORDER: u32 = 390;
 pub const COMMANDS: &[Command] = &[
     Command {
         marks: &[Mark::Path("path")],
+        sample: "asset add f.mp4",
+        examples: &[
+            Example {
+                args: r#"{"path":"/m/new.mp4"}"#,
+                shell: "asset|add|/m/new.mp4",
+            },
+            Example {
+                args: r#"{"matte":true,"path":"/m/matte.mp4"}"#,
+                shell: "asset|add|/m/matte.mp4|--matte",
+            },
+        ],
         ..edit::<i::AssetAdd>(
             390,
             "asset.add",
@@ -33,7 +44,12 @@ pub const COMMANDS: &[Command] = &[
         "<aN> [--bin <bN>]",
         "file an asset in a bin (top level without --bin)",
         || schema_of::<asset::MoveArgs>("asset.move"),
-    ),
+    )
+    .with_sample("asset move a1 --bin b1")
+    .with_examples(&[Example {
+        args: r#"{"asset":"a5","bin":"b1"}"#,
+        shell: "asset|move|a5|--bin|b1",
+    }]),
     edit::<i::AssetRemove>(
         700,
         "asset.remove",
@@ -41,11 +57,17 @@ pub const COMMANDS: &[Command] = &[
         "<aN>",
         "remove an unused asset (ASSET_IN_USE lists its users)",
         || schema_of::<asset::RemoveArgs>("asset.remove"),
-    ),
+    )
+    .with_sample("asset remove a1")
+    .with_examples(&[Example {
+        args: r#"{"asset":"a5"}"#,
+        shell: "asset|remove|a5",
+    }]),
     // The server probes and commits it: no `Write` holds it, so a line cannot.
     Command {
         composable: false,
         output: output_of::<ReprobeOutput>(),
+        sample: "asset reprobe a1 --deep",
         ..edit::<serde_json::Value>(
             710,
             "asset.reprobe",
@@ -62,6 +84,7 @@ pub const COMMANDS: &[Command] = &[
         write: false,
         composable: false,
         output: output_of::<HashOutput>(),
+        sample: "asset hash a1 --wait",
         ..edit::<serde_json::Value>(
             720,
             "asset.hash",
@@ -78,6 +101,7 @@ pub const COMMANDS: &[Command] = &[
         write: false,
         composable: false,
         output: output_of::<RelinkOutput>(),
+        sample: "asset relink a1",
         ..edit::<serde_json::Value>(
             730,
             "asset.relink",
@@ -90,6 +114,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<inspect::out::AssetLsOutput>(),
         marks: &[Mark::Sees],
+        sample: "asset ls --bin b1 --offset 2 --limit 3",
         ..read(
             1140,
             "asset.ls",
@@ -116,6 +141,11 @@ pub const COMMANDS: &[Command] = &[
         output: output_of::<
             crate::commands::edit::out::WriteOutput<crate::commands::item::out::AssetUpdate>,
         >(),
+        sample: "asset update a1 v2.mp4",
+        examples: &[Example {
+            args: r#"{"asset":"a5","path":"/m/a5-v2.mp4"}"#,
+            shell: "asset|update|a5|/m/a5-v2.mp4",
+        }],
     },
 ];
 

@@ -3,7 +3,7 @@
 //! `index_gen.rs`.
 
 use crate::commands::{fonts, project};
-use crate::registry::{Command, act, edit, read, schema_of};
+use crate::registry::{Command, Example, act, edit, read, schema_of};
 use crate::registry_output::output_of;
 use crate::registry_rpcs::{NONE, Row, row, rpc};
 use crate::registry_rpcs_edit::{TX, op};
@@ -14,6 +14,7 @@ pub const ORDER: u32 = 1020;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<fonts::out::FontsLsOutput>(),
+        sample: "fonts ls --cached --detail",
         ..read(
             1020,
             "fonts.ls",
@@ -25,6 +26,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<fonts::out::FontsFetchOutput>(),
+        sample: "fonts fetch noto-sans",
         ..act(
             1030,
             "fonts.fetch",
@@ -36,6 +38,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<fonts::out::FontsStatusOutput>(),
+        sample: "fonts status",
         ..read(
             1040,
             "fonts.status",
@@ -52,7 +55,18 @@ pub const COMMANDS: &[Command] = &[
         "<family> [--weight <n>] [--italic] [--asset <aN>] [--fallback <n>]",
         "pin a catalog face (or a font asset's) by SHA-256",
         || schema_of::<fonts::PinArgs>("fonts.pin"),
-    ),
+    )
+    .with_sample("fonts pin Inter --weight 700 --italic --fallback 0")
+    .with_examples(&[
+        Example {
+            args: r#"{"family":"Inter","italic":true,"weight":700}"#,
+            shell: "fonts|pin|Inter|--weight|700|--italic",
+        },
+        Example {
+            args: r#"{"asset":"a3","fallback":1}"#,
+            shell: "fonts|pin|--asset|a3|--fallback|1",
+        },
+    ]),
     edit::<fonts::out::FontsRepin>(
         1060,
         "fonts.repin",
@@ -60,7 +74,18 @@ pub const COMMANDS: &[Command] = &[
         "<key> [--catalog-version <v>]",
         "move a catalog pin to this server's catalog file",
         || schema_of::<fonts::RepinArgs>("fonts.repin"),
-    ),
+    )
+    .with_sample("fonts repin Inter|700|normal --catalog-version 2026.11.1")
+    .with_examples(&[
+        Example {
+            args: r#"{"key":"inter-700"}"#,
+            shell: "fonts|repin|inter-700",
+        },
+        Example {
+            args: r#"{"catalogVersion":"2026.1","key":"inter-700"}"#,
+            shell: "fonts|repin|inter-700|--catalog-version|2026.1",
+        },
+    ]),
     edit::<fonts::out::FontsUnpin>(
         1070,
         "fonts.unpin",
@@ -68,7 +93,12 @@ pub const COMMANDS: &[Command] = &[
         "<key>",
         "remove an unused pin (FONT_IN_USE lists users)",
         || schema_of::<fonts::UnpinArgs>("fonts.unpin"),
-    ),
+    )
+    .with_sample("fonts unpin Inter|700|normal")
+    .with_examples(&[Example {
+        args: r#"{"key":"inter-700"}"#,
+        shell: "fonts|unpin|inter-700",
+    }]),
 ];
 
 pub const ROWS: &[Row] = &[

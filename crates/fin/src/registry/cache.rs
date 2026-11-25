@@ -13,6 +13,7 @@ pub const ORDER: u32 = 940;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<cache::out::CacheStatusOutput>(),
+        sample: "cache status",
         ..read(
             940,
             "cache.status",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<cache::out::CacheGcOutput>(),
+        sample: "cache gc --to 1.5",
         ..act(
             950,
             "cache.gc",

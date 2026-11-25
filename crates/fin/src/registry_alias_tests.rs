@@ -21,6 +21,8 @@ const fn row(name: &'static str, group: &'static str, aliases: &'static [Alias])
         aliases,
         output: crate::registry_output::Output::Untyped,
         marks: &[],
+        sample: "",
+        examples: &[],
     }
 }
 

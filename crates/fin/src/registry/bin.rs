@@ -4,7 +4,7 @@
 
 use crate::commands::item::out as i;
 use crate::commands::{bin, inspect};
-use crate::registry::{Command, Mark, edit, read, schema_of};
+use crate::registry::{Command, Example, Mark, edit, read, schema_of};
 use crate::registry_output::read_output_of;
 use crate::registry_rpcs::{PB, Row, row, rpc};
 use crate::registry_rpcs_edit::{TX, op};
@@ -20,7 +20,12 @@ pub const COMMANDS: &[Command] = &[
         "--name <s> [--parent <bN>]",
         "add a bin; binds $bin",
         || schema_of::<bin::AddArgs>("bin.add"),
-    ),
+    )
+    .with_sample("bin add --name Footage --parent b1")
+    .with_examples(&[Example {
+        args: r#"{"name":"Music","parent":"b1"}"#,
+        shell: "bin|add|--name|Music|--parent|b1",
+    }]),
     edit::<i::BinMove>(
         670,
         "bin.move",
@@ -28,7 +33,18 @@ pub const COMMANDS: &[Command] = &[
         "<bN> [--parent <bN>]",
         "move a bin (top level without --parent)",
         || schema_of::<bin::MoveArgs>("bin.move"),
-    ),
+    )
+    .with_sample("bin move b2 --parent b1")
+    .with_examples(&[
+        Example {
+            args: r#"{"bin":"b2"}"#,
+            shell: "bin|move|b2",
+        },
+        Example {
+            args: r#"{"bin":"b1","parent":"b2"}"#,
+            shell: "bin|move|b1|--parent|b2",
+        },
+    ]),
     edit::<i::BinRemove>(
         680,
         "bin.remove",
@@ -36,10 +52,16 @@ pub const COMMANDS: &[Command] = &[
         "<bN>",
         "remove an empty bin",
         || schema_of::<bin::RemoveArgs>("bin.remove"),
-    ),
+    )
+    .with_sample("bin remove b2")
+    .with_examples(&[Example {
+        args: r#"{"bin":"b2"}"#,
+        shell: "bin|remove|b2",
+    }]),
     Command {
         output: read_output_of::<inspect::out::BinLsOutput>(),
         marks: &[Mark::Sees],
+        sample: "bin ls --offset 2 --limit 3",
         ..read(
             1150,
             "bin.ls",

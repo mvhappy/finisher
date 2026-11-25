@@ -9,14 +9,10 @@ fn args(s: &str) -> Vec<OsString> {
         .collect()
 }
 
-/// One sample command line per registry command, in registry order
-/// (`tests/fixtures/registry-samples.txt`, which `tests/cli_idem_guard.rs` runs too).
-static SAMPLES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-    include_str!("../tests/fixtures/registry-samples.txt")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect()
-});
+/// Each registry command's sample command line, in registry order (its row's
+/// [`registry::Command::sample`], which `tests/cli_idem_guard.rs` runs too).
+static SAMPLES: std::sync::LazyLock<Vec<&'static str>> =
+    std::sync::LazyLock::new(|| registry::commands().map(|c| c.sample).collect());
 
 #[test]
 fn every_registry_command_parses() {

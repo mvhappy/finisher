@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::RecordOutput>(),
+        sample: "checkpoint cp",
+        examples: &[],
     },
     Command {
         ord: 220,
@@ -40,6 +42,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::UndoOutput>(),
+        sample: "undo --to cp",
+        examples: &[],
     },
     Command {
         ord: 230,
@@ -55,6 +59,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::RedoOutput>(),
+        sample: "redo",
+        examples: &[],
     },
     Command {
         ord: 240,
@@ -70,6 +76,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::MergeOutput>(),
+        sample: "merge b --into main --skip-conflicting",
+        examples: &[],
     },
     Command {
         ord: 250,
@@ -85,6 +93,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::CherryPickOutput>(),
+        sample: "cherry-pick tx1 --into b",
+        examples: &[],
     },
     Command {
         ord: 260,
@@ -100,6 +110,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::DropOutput>(),
+        sample: "drop tx1 tx2 --from b --into main",
+        examples: &[],
     },
     Command {
         ord: 350,
@@ -115,9 +127,12 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::RevertOutput>(),
+        sample: "revert m1",
+        examples: &[],
     },
     Command {
         output: output_of::<log::out::LogOutput>(),
+        sample: "log --before 9 --limit 5",
         ..read(
             1170,
             "log",

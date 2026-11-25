@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<branch::out::BranchNewOutput>(),
+        sample: "branch new b --from main@3",
+        examples: &[],
     },
     Command {
         ord: 170,
@@ -40,6 +42,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<branch::out::BranchLsOutput>(),
+        sample: "branch ls --all",
+        examples: &[],
     },
     Command {
         ord: 180,
@@ -55,6 +59,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::RecordOutput>(),
+        sample: "branch rename a b",
+        examples: &[],
     },
     Command {
         ord: 190,
@@ -70,6 +76,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<log::out::RecordOutput>(),
+        sample: "branch archive b --restore --as c",
+        examples: &[],
     },
     Command {
         ord: 200,
@@ -85,6 +93,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::PlansDryRun],
         output: output_of::<branch::out::BranchDefaultOutput>(),
+        sample: "branch default --clear",
+        examples: &[],
     },
 ];
 

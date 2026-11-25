@@ -24,6 +24,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<crate::commands::schema::out::HelpOutput>(),
+        sample: "help clip",
+        examples: &[],
     },
     Command {
         ord: 1680,
@@ -39,6 +41,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<crate::commands::schema::out::WhoamiOutput>(),
+        sample: "whoami",
+        examples: &[],
     },
     Command {
         ord: 1690,
@@ -54,6 +58,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: Output::Dynamic,
+        sample: "schema clip.insert",
+        examples: &[],
     },
     Command {
         ord: 1700,
@@ -69,6 +75,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: Output::Untyped,
+        sample: "schema param --scope style --path text.",
+        examples: &[],
     },
 ];
 

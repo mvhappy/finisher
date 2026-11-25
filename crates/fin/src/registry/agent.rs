@@ -14,6 +14,7 @@ pub const ORDER: u32 = 1500;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::SpawnOutput>(),
+        sample: "agent spawn --role fixer --brief fix --mode draft --budget 2usd --model m --co-writer",
         ..act(
             1500,
             "agent.spawn",
@@ -25,6 +26,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::WaitOutput>(),
+        sample: "agent wait 01s 01s2 --any --timeout 5",
         ..read(
             1510,
             "agent.wait",
@@ -36,12 +38,14 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::LsOutput>(),
+        sample: "agent ls",
         ..read(1520, "agent.ls", "agent", "", "your children", || {
             schema_of::<agent::LsArgs>("agent.ls")
         })
     },
     Command {
         output: output_of::<agent::out::SendOutput>(),
+        sample: "agent send 01s hello",
         ..act(
             1530,
             "agent.send",
@@ -53,6 +57,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::SessionBrief>(),
+        sample: "agent stop 01s",
         ..act(
             1540,
             "agent.stop",
@@ -64,6 +69,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::RollbackOutput>(),
+        sample: "agent rollback 01s --to-run 1",
         ..act(
             1550,
             "agent.rollback",
@@ -75,6 +81,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::ResumeOutput>(),
+        sample: "agent resume 01s go on",
         ..act(
             1560,
             "agent.resume",
@@ -86,6 +93,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::SessionBrief>(),
+        sample: "agent interrupt 01s",
         ..act(
             1570,
             "agent.interrupt",
@@ -110,6 +118,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<crate::commands::agent::out::GuideOutput>(),
+        sample: "guide timeline-basics",
+        examples: &[],
     },
 ];
 

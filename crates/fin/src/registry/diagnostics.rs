@@ -13,6 +13,7 @@ pub const ORDER: u32 = 1080;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<diagnostics::out::DiagnosticsShowOutput>(),
+        sample: "diagnostics show",
         ..read(
             1080,
             "diagnostics.show",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: lines_of::<diagnostics::out::ExportLine>(),
+        sample: "diagnostics export --since 2026-11-01 --project p1 --kind cli.command --limit 9 --as-upload training",
         ..read(
             1090,
             "diagnostics.export",
@@ -35,6 +37,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<diagnostics::out::DiagnosticsPurgeOutput>(),
+        sample: "diagnostics purge --before 2026-11-01",
         ..act(
             1100,
             "diagnostics.purge",
@@ -46,6 +49,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<diagnostics::out::DiagnosticsProjectOutput>(),
+        sample: "diagnostics project never",
         ..act(
             1110,
             "diagnostics.project",
@@ -57,6 +61,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<diagnostics::out::ConsentState>(),
+        sample: "diagnostics consent training off",
         ..act(
             1120,
             "diagnostics.consent",

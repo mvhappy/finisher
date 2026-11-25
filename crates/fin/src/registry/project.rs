@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::Path("dir")],
         output: output_of::<project::out::CreateOutput>(),
+        sample: "project create d --name n",
+        examples: &[],
     },
     Command {
         ord: 20,
@@ -40,6 +42,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::Path("dir")],
         output: output_of::<project::out::OpenOutput>(),
+        sample: "project open d --relocate",
+        examples: &[],
     },
     Command {
         ord: 30,
@@ -55,6 +59,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::ListOutput>(),
+        sample: "project list",
+        examples: &[],
     },
     Command {
         ord: 40,
@@ -70,6 +76,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::out::StatusOutput>(),
+        sample: "project status",
+        examples: &[],
     },
     Command {
         ord: 50,
@@ -85,6 +93,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::out::StatusOutput>(),
+        sample: "project takeover --confirm",
+        examples: &[],
     },
     Command {
         ord: 60,
@@ -100,6 +110,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::out::ReportOutput>(),
+        sample: "project verify",
+        examples: &[],
     },
     Command {
         ord: 70,
@@ -115,6 +127,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::out::RebuildOutput>(),
+        sample: "project rebuild",
+        examples: &[],
     },
     Command {
         ord: 80,
@@ -130,6 +144,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::out::ReportOutput>(),
+        sample: "project compact",
+        examples: &[],
     },
     Command {
         ord: 90,
@@ -145,6 +161,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::Path("import")],
         output: output_of::<project::out::RecoverOutput>(),
+        sample: "project recover --create all --import d --dismiss abc123abc123",
+        examples: &[],
     },
     Command {
         ord: 100,
@@ -166,6 +184,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<project::out::AcknowledgeOutput>(),
+        sample: "project acknowledge --rewind 2 --branch main",
+        examples: &[],
     },
 ];
 

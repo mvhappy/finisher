@@ -4,7 +4,7 @@
 
 use crate::commands::item::out as i;
 use crate::commands::media;
-use crate::registry::{Command, edit, schema_of};
+use crate::registry::{Command, Example, edit, schema_of};
 use crate::registry_rpcs::{Row, row};
 use crate::registry_rpcs_edit::{TX, insert};
 
@@ -18,6 +18,17 @@ pub const COMMANDS: &[Command] = &[edit::<i::GraphicInsert>(
     "--track <t> --at <time|after:i|end> --template <aN> [--dur <time>] [--slot id=value]... [--mode]",
     "place a Lottie template with slot values; binds $graphic",
     || schema_of::<media::GraphicArgs>("graphic.insert"),
-)];
+)
+    .with_sample("graphic insert --track t1 --at 0 --template a3 --slot title=Hi --slot tint=#fff")
+    .with_examples(&[
+        Example {
+            args: r#"{"at":"end","slots":["title=Hi"],"template":"a4","track":"t6"}"#,
+            shell: "graphic|insert|--track|t6|--at|end|--template|a4|--slot|title=Hi",
+        },
+        Example {
+            args: r#"{"at":"end","dur":"2s","mode":"ripple","slots":["title=Hi","tint=#ff0000"],"template":"a4","track":"t6"}"#,
+            shell: "graphic|insert|--track|t6|--at|end|--template|a4|--dur|2s|--mode|ripple|--slot|title=Hi|--slot|tint=#ff0000",
+        },
+    ])];
 
 pub const ROWS: &[Row] = &[row!("graphic.insert", insert!("graphic"), TX)];

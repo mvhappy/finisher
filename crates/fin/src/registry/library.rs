@@ -16,6 +16,7 @@ pub const ORDER: u32 = 1400;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::LsOutput>(),
+        sample: "library ls",
         ..read(
             1400,
             "library.ls",
@@ -27,6 +28,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::StatusOutput>(),
+        sample: "library status raw",
         ..read(
             1410,
             "library.status",
@@ -38,6 +40,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::ScanOutput>(),
+        sample: "library scan raw --full --dir clips",
         ..act(
             1420,
             "library.scan",
@@ -49,6 +52,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::FilesOutput>(),
+        sample: "library files raw clips --state present --kind video --limit 5 --cursor c1",
         ..read(
             1430,
             "library.files",
@@ -60,6 +64,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::ShowOutput>(),
+        sample: "library show raw clips/a.mov",
         ..read(
             1440,
             "library.show",
@@ -71,6 +76,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SearchOutput>(),
+        sample: "library search interview --lib raw --min-duration 90s --since 2026-11-01",
         ..read(
             1450,
             "library.search",
@@ -82,6 +88,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SetOutput>(),
+        sample: "library set raw --name Footage --include *.mov --poll 300 --pause",
         ..act(
             1460,
             "library.set",
@@ -93,6 +100,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SearchOutput>(),
+        sample: "search interview --kind video --limit 5",
         ..read(
             1470,
             "search",

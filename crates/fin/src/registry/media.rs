@@ -13,6 +13,7 @@ pub const ORDER: u32 = 930;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::CapsOutput>(),
+        sample: "media caps",
         ..read(
             930,
             "media.caps",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::ProbeOutput>(),
+        sample: "media probe a1",
         ..read(
             960,
             "media.probe",
@@ -35,6 +37,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::ProxyOutput>(),
+        sample: "media proxy a1 --tier 1080 --codec av1 --no-wait",
         ..read(
             970,
             "media.proxy",
@@ -46,6 +49,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::StatusOutput>(),
+        sample: "media status a1",
         ..read(
             980,
             "media.status",
@@ -57,6 +61,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::ThumbsOutput>(),
+        sample: "media thumbs a1 --at 0,1.5s --max-side 128 --no-wait",
         ..read(
             990,
             "media.thumbs",
@@ -68,6 +73,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::PcmOutput>(),
+        sample: "media pcm a1 --recipe pcm16m --no-wait",
         ..read(
             1000,
             "media.pcm",
@@ -79,6 +85,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::WaveOutput>(),
+        sample: "media wave a1 --no-wait",
         ..read(
             1010,
             "media.wave",

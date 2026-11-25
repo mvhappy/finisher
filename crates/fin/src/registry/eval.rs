@@ -14,6 +14,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
         marks: &[Mark::Sees],
+        sample: "eval frame --at 2s",
         ..read(
             910,
             "eval.frame",
@@ -26,6 +27,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         output: read_output_with_rev::<eval::out::EvalAudioOutput>(),
         marks: &[Mark::Sees],
+        sample: "eval audio --range 0..2s",
         ..read(
             920,
             "eval.audio",

@@ -45,6 +45,22 @@ pub struct Command {
     /// What else the command is (arch D54 Task 6): its path arguments, its exceptions to the
     /// global flags and whether it reports what it shows, so a command is one row.
     pub marks: &'static [Mark],
+    /// A command line that parses as this command (the words after `fin`): every row's is run
+    /// by the parse, flag-guard and `--idem-key` tests (`main_tests.rs`, `cli_idem_guard.rs`).
+    pub sample: &'static str,
+    /// A composable row's round-trip examples (`every_composable_command_round_trips`): at
+    /// least one, and together they give every argument; empty for any other row.
+    pub examples: &'static [Example],
+}
+
+/// One round-trip example ([`Command::examples`]): a `batch` line's `args` (JSON) and the shell
+/// words meaning the same (`|`-separated, as a word may hold a space). The string `{words}`
+/// or `{srt}` stands for a file the test writes (`lines_round_trip_tests.rs`'s snapshot holds
+/// the ids an example names).
+#[derive(Clone, Copy, Debug)]
+pub struct Example {
+    pub args: &'static str,
+    pub shell: &'static str,
 }
 
 /// A row's marks ([`Command::marks`]).
@@ -83,6 +99,16 @@ impl Command {
 
     pub fn id(&self) -> &'static str {
         self.id.unwrap_or(self.name)
+    }
+
+    /// The row with its [`Command::sample`] (for a row built by [`read`], [`act`] or [`edit`]).
+    pub(crate) const fn with_sample(self, sample: &'static str) -> Command {
+        Command { sample, ..self }
+    }
+
+    /// The row with its [`Command::examples`].
+    pub(crate) const fn with_examples(self, examples: &'static [Example]) -> Command {
+        Command { examples, ..self }
     }
 
     /// The command's tool name for a model API or an MCP client (arch D54, agent spec §4.3):
@@ -139,6 +165,8 @@ pub(crate) const fn read(
         aliases: &[],
         output: Output::Untyped,
         marks: &[],
+        sample: "",
+        examples: &[],
     }
 }
 
@@ -250,6 +278,16 @@ pub fn find(name: &str) -> Option<&'static Command> {
     commands().find(|c| c.name == name)
 }
 
+/// The `test-hooks` sample list (`tests/cli_idem_guard.rs`): with `FIN_TEST_SAMPLES` set,
+/// `fin` answers `{samples}`, every row's [`Command::sample`] in registry order, instead of
+/// running a command. Read only through `backend::test_hook`, which reads nothing in a release
+/// build.
+pub fn samples_hook() -> Option<Result<Value, fin_core::CoreError>> {
+    crate::backend::test_hook("FIN_TEST_SAMPLES")?;
+    let samples: Vec<&str> = commands().map(|c| c.sample).collect();
+    Some(Ok(json!({ "samples": samples })))
+}
+
 pub fn names() -> Vec<&'static str> {
     commands().map(|c| c.name).collect()
 }
@@ -265,3 +303,7 @@ mod order_tests;
 #[cfg(test)]
 #[path = "registry_agent_tests.rs"]
 mod agent7g_tests;
+
+#[cfg(test)]
+#[path = "registry_rows_tests.rs"]
+mod rows_tests;

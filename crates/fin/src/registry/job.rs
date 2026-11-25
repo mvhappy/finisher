@@ -13,6 +13,7 @@ pub const ORDER: u32 = 1340;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::LsOutput>(),
+        sample: "job ls --state failed --kind media.look --mine --limit 5",
         ..read(
             1340,
             "job.ls",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::JobView>(),
+        sample: "job show 01job",
         ..read(
             1350,
             "job.show",
@@ -35,6 +37,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::JobView>(),
+        sample: "job cancel 01job",
         ..act(
             1360,
             "job.cancel",
@@ -46,6 +49,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::TargetOutput>(),
+        sample: "job pause --all",
         ..act(
             1370,
             "job.pause",
@@ -57,6 +61,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::TargetOutput>(),
+        sample: "job resume 01job",
         ..act(
             1380,
             "job.resume",
@@ -68,6 +73,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::WaitOutput>(),
+        sample: "wait 01job 01job2 --any --timeout 5",
         ..read(
             1390,
             "wait",

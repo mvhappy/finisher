@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<branch::out::BranchNewOutput>(),
+        sample: "try t",
+        examples: &[],
     },
     Command {
         ord: 370,
@@ -40,6 +42,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<branch::out::TryKeepOutput>(),
+        sample: "try keep",
+        examples: &[],
     },
     Command {
         ord: 380,
@@ -55,6 +59,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<branch::out::TryDropOutput>(),
+        sample: "try drop",
+        examples: &[],
     },
 ];
 

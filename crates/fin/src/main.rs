@@ -320,6 +320,10 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     if let Some(answer) = registry_output::fixture::run() {
         return answer;
     }
+    // Every row's sample command line (test-hooks only, arch D54 Task 6).
+    if let Some(answer) = registry::samples_hook() {
+        return answer;
+    }
     // A command alias's words become the current command's before anything reads them (D54).
     let args = registry_alias::rewrite(args)?;
     // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows

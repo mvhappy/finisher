@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::Sees],
         output: read_output_of::<view::StatusOutput>(),
+        sample: "status",
+        examples: &[],
     },
     Command {
         ord: 120,
@@ -40,6 +42,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::Path("out")],
         output: output_of::<look::out::LookOutput>(),
+        sample: "look --at 1s,f30 --size 960x540 --out looks --no-wait",
+        examples: &[],
     },
     Command {
         ord: 130,
@@ -55,6 +59,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<look::out::ListenOutput>(),
+        sample: "listen --from 1s --to f90 --json --no-wait",
+        examples: &[],
     },
     Command {
         ord: 140,
@@ -70,6 +76,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::ProjectPath("out"), Mark::PlansDryRun],
         output: output_of::<look::out::RenderOutput>(),
+        sample: "render --template @acme/pack:reel --from 1s --to f90 --out a.mp4 --overwrite --qa --json",
+        examples: &[],
     },
     Command {
         ord: 150,
@@ -85,6 +93,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::Sees],
         output: read_output_of::<look::out::ViewOutput>(),
+        sample: "view --track t1 --range 1s.. --budget 200",
+        examples: &[],
     },
 ];
 

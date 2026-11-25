@@ -27,6 +27,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<workspace::out::LsOutput>(),
+        sample: "workspace ls --all",
+        examples: &[],
     },
     Command {
         ord: 1610,
@@ -42,6 +44,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::PlansDryRun],
         output: output_of::<workspace::out::GcOutput>(),
+        sample: "workspace gc --older 7d",
+        examples: &[],
     },
 ];
 

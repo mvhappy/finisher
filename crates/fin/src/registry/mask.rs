@@ -4,7 +4,7 @@
 
 use crate::commands::caption::out as s;
 use crate::commands::mask;
-use crate::registry::{Command, edit, schema_of};
+use crate::registry::{Command, Example, edit, schema_of};
 use crate::registry_rpcs::{Row, row};
 use crate::registry_rpcs_edit::{TX, op};
 
@@ -19,7 +19,18 @@ pub const COMMANDS: &[Command] = &[
         "<i> --matte <aN> [--feather <px>] [--choke <px>] [--invert]",
         "set or replace an item's mask (a matte asset's luma; keyframes on its params stay)",
         || schema_of::<mask::SetArgs>("mask.set"),
-    ),
+    )
+    .with_sample("mask set c1 --matte a4 --feather 2 --choke -1 --invert")
+    .with_examples(&[
+        Example {
+            args: r#"{"feather":2.5,"invert":true,"item":"c1","matte":"a2"}"#,
+            shell: "mask|set|c1|--matte|a2|--feather|2.5|--invert",
+        },
+        Example {
+            args: r#"{"choke":1,"item":"c2","matte":"a2"}"#,
+            shell: "mask|set|c2|--matte|a2|--choke|1",
+        },
+    ]),
     edit::<s::MaskRemove>(
         810,
         "mask.remove",
@@ -27,7 +38,12 @@ pub const COMMANDS: &[Command] = &[
         "<i>",
         "remove an item's mask, with the keyframes of its params",
         || schema_of::<mask::RemoveArgs>("mask.remove"),
-    ),
+    )
+    .with_sample("mask remove c1")
+    .with_examples(&[Example {
+        args: r#"{"item":"c1"}"#,
+        shell: "mask|remove|c1",
+    }]),
 ];
 
 pub const ROWS: &[Row] = &[

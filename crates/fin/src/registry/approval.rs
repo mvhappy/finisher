@@ -13,6 +13,7 @@ pub const ORDER: u32 = 1480;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::ApprovalWaitOutput>(),
+        sample: "approval wait 01appr --timeout 5",
         ..read(
             1480,
             "approval.wait",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::ApprovalLsOutput>(),
+        sample: "approval ls --status open",
         ..read(
             1490,
             "approval.ls",

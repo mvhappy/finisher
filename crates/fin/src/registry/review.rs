@@ -25,6 +25,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::NoIdemKey],
         output: output_of::<review::out::RequestOutput>(),
+        sample: "review request --title t --into main --summary s",
+        examples: &[],
     },
     Command {
         ord: 280,
@@ -40,6 +42,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<review::out::LsOutput>(),
+        sample: "review ls --state open --kind branchReview",
+        examples: &[],
     },
     Command {
         ord: 290,
@@ -55,6 +59,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<review::out::ViewOutput>(),
+        sample: "review show r1",
+        examples: &[],
     },
     Command {
         ord: 300,
@@ -70,6 +76,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::NoIdemKey],
         output: output_of::<review::out::ViewOutput>(),
+        sample: "review refresh r1",
+        examples: &[],
     },
     Command {
         ord: 310,
@@ -85,6 +93,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::NoIdemKey],
         output: output_of::<review::out::CommentOutput>(),
+        sample: "review comment r1 hello --tx tx1 --at 1s",
+        examples: &[],
     },
     Command {
         ord: 320,
@@ -100,6 +110,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::NoIdemKey],
         output: output_of::<review::out::ViewOutput>(),
+        sample: "review decide r1 --accept tx1,tx2 --reject tx3 --reason why",
+        examples: &[],
     },
     Command {
         ord: 330,
@@ -115,6 +127,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<review::out::MergeOutput>(),
+        sample: "review merge r1 --accept-pending",
+        examples: &[],
     },
     Command {
         ord: 340,
@@ -130,6 +144,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::NoIdemKey],
         output: output_of::<review::out::CloseOutput>(),
+        sample: "review close r1 --dismissed",
+        examples: &[],
     },
 ];
 

@@ -4,7 +4,7 @@
 
 use crate::commands::item::out as i;
 use crate::commands::{timeline, track};
-use crate::registry::{Command, edit, one_of, schema_of};
+use crate::registry::{Command, Example, edit, one_of, schema_of};
 use crate::registry_rpcs::{Row, row};
 use crate::registry_rpcs_edit::{TX, op};
 
@@ -19,7 +19,12 @@ pub const COMMANDS: &[Command] = &[
         "--name <s> [--rate <fps>] [--resolution <WxH>]",
         "add a timeline; binds $timeline",
         || schema_of::<timeline::AddArgs>("timeline.add"),
-    ),
+    )
+    .with_sample("timeline add --name Alt --rate 25 --resolution 1920x1080")
+    .with_examples(&[Example {
+        args: r#"{"name":"Cut 2","rate":"25","resolution":"1280x720"}"#,
+        shell: "timeline|add|--name|Cut 2|--rate|25|--resolution|1280x720",
+    }]),
     edit::<i::TimelineSet>(
         610,
         "timeline.set",
@@ -33,7 +38,18 @@ pub const COMMANDS: &[Command] = &[
                 "reset",
             )
         },
-    ),
+    )
+    .with_sample("timeline set tl1 name Main")
+    .with_examples(&[
+        Example {
+            args: r#"{"path":"name","target":"tl2","value":"Alt 2"}"#,
+            shell: "timeline|set|tl2|name|Alt 2",
+        },
+        Example {
+            args: r#"{"path":"name","reset":true,"target":"tl2"}"#,
+            shell: "timeline|set|tl2|name|--reset",
+        },
+    ]),
     edit::<i::TimelineRemove>(
         620,
         "timeline.remove",
@@ -41,7 +57,12 @@ pub const COMMANDS: &[Command] = &[
         "<tl>",
         "remove a timeline with everything on it",
         || schema_of::<timeline::RemoveArgs>("timeline.remove"),
-    ),
+    )
+    .with_sample("timeline remove tl2")
+    .with_examples(&[Example {
+        args: r#"{"timeline":"tl2"}"#,
+        shell: "timeline|remove|tl2",
+    }]),
 ];
 
 pub const ROWS: &[Row] = &[

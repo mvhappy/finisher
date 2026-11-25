@@ -26,6 +26,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[Mark::StdinPath("spec")],
         output: output_of::<crate::commands::edit::out::ApplyOutput>(),
+        sample: "apply -",
+        examples: &[],
     },
     Command {
         ord: 1660,
@@ -41,6 +43,8 @@ pub const COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<crate::commands::edit::out::BatchOutput>(),
+        sample: "batch",
+        examples: &[],
     },
 ];
 

@@ -13,6 +13,7 @@ pub const ORDER: u32 = 1180;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::SearchOutput>(),
+        sample: "plugin search fonts --kind content --registry team",
         ..read(
             1180,
             "plugin.search",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::InfoOutput>(),
+        sample: "plugin info @acme/fonts",
         ..read(
             1190,
             "plugin.info",
@@ -35,6 +37,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::LsOutput>(),
+        sample: "plugin ls",
         ..read(
             1200,
             "plugin.ls",
@@ -46,6 +49,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::SuggestOutput>(),
+        sample: "plugin suggest @acme/fonts --reason why",
         ..act(
             1210,
             "plugin.suggest",
@@ -57,6 +61,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::InstallOutput>(),
+        sample: "plugin install @acme/fonts@1.0.0 --registry team",
         ..act(
             1220,
             "plugin.install",
@@ -68,6 +73,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::InstallOutput>(),
+        sample: "plugin update @acme/fonts",
         ..act(
             1230,
             "plugin.update",
@@ -79,6 +85,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RemoveOutput>(),
+        sample: "plugin rm @acme/fonts --purge-data",
         ..act(
             1240,
             "plugin.rm",
@@ -90,6 +97,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::StateOutput>(),
+        sample: "plugin enable @acme/fonts",
         ..act(
             1250,
             "plugin.enable",
@@ -101,6 +109,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::StateOutput>(),
+        sample: "plugin disable @acme/fonts",
         ..act(
             1260,
             "plugin.disable",
@@ -112,6 +121,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::CommandsOutput>(),
+        sample: "plugin commands @acme/tools",
         ..read(
             1270,
             "plugin.commands",

@@ -13,6 +13,7 @@ pub const ORDER: u32 = 1280;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RegistryLsOutput>(),
+        sample: "registry ls",
         ..read(
             1280,
             "registry.ls",
@@ -24,6 +25,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RegistryEntry>(),
+        sample: "registry status team",
         ..read(
             1290,
             "registry.status",
@@ -35,6 +37,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RefreshOutput>(),
+        sample: "registry refresh team",
         ..act(
             1300,
             "registry.refresh",
@@ -47,6 +50,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RegistryEntry>(),
         marks: &[Mark::Path("dir"), Mark::Path("root")],
+        sample: "registry add team --dir d --root-sha256 ab",
         ..act(
             1310,
             "registry.add",
@@ -58,6 +62,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RemoveOutput>(),
+        sample: "registry rm team",
         ..act(
             1320,
             "registry.rm",
@@ -69,6 +74,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::ForgetOutput>(),
+        sample: "registry forget --root ab",
         ..act(
             1330,
             "registry.forget",
