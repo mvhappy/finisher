@@ -214,13 +214,6 @@ pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option
     newer_policy(rec, &c.reason, c.details.as_deref())
 }
 
-/// [`newer_refusal`] of an error raised before the re-run: reading the source frame
-/// ([`source_frame`]) re-runs the record there in the copy's mode.
-/// Any other error is returned as it is.
-fn newer_error(rec: &LogRec, e: CoreError) -> CoreError {
-    newer_policy(rec, &e.code, Some(&e.details)).unwrap_or(e)
-}
-
 /// The mapping of [`newer_refusal`]: a refusal `code` with `details` of a copy of `rec`. Only a
 /// refusal for want of a spec (`reason: notYet`: `INVALID_OP` and `TRACK_KIND_MISMATCH` of a
 /// generator, `PARAM_UNKNOWN` of a pack effect) is what an update may accept. Any other
@@ -306,11 +299,16 @@ impl<'a, I: IntoIterator<Item = &'a Tx> + Clone> Authors<'a, I> {
 /// ([`LogView::state_at`]), as a judgement of the record reads it: a store's walks forward
 /// through a merge's candidates, restarting at a snapshot it passes, so the frame does not
 /// depend on which records were read before it.
+///
+/// The read runs the record in replay mode, whatever mode the copy re-runs it in: it only
+/// reads where the ops sat, and client policy is judged at the target head alone (#706, §5.1),
+/// so a refusal for want of a spec (`notYet`) is raised there, after the track lock and every
+/// other check that needs no spec. Replay reads the places and anchors the copy's mode reads
+/// wherever that mode accepts the ops (`tests/source_frame_modes.rs`).
 pub(crate) fn source_frame(
     log: &dyn LogView,
     rec: &LogRec,
     tx: &crate::tx::Tx,
-    mode: crate::apply::ApplyMode,
 ) -> Result<FrameReads, CoreError> {
     let (index, at) = (
         crate::rebase::places::any(&tx.ops),
@@ -320,7 +318,7 @@ pub(crate) fn source_frame(
         return Ok(FrameReads::default());
     }
     let frame = log.state_at(&rec.branch, rec.seq.saturating_sub(1))?;
-    FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))
+    FrameReads::read(&frame, tx, crate::apply::ApplyMode::Replay)
 }
 
 /// The places and anchors of a tx's ops, read in their own frame ([`source_frame`]).

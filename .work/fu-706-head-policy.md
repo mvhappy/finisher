@@ -2,14 +2,18 @@
 
 Goal: #706 — client policy judged only at the target head (owner ruling 2026-11-25).
 
-Status:
-- Pin: places/anchors read in replay equal the copy's mode, apart from refusals (done).
-- Source-frame read switched to replay; residual pin flipped to the lock conflict: open.
-- item.move / item.restore lock hoist: open.
-- Spec "Not built yet (#706)" and §5.1 not-built list: open.
+Status: implemented; awaiting coordinator review and landing into sp4c-edit-breadth.
 
-Next step: switch `history::source_frame` to replay mode; flip the residual test.
+Open (spec "Still open", need an owner call before work; not part of #706's list):
+- item.insert: a client generator's notYet precedes its position and body checks.
+- item.move: a generator's track-kind notYet precedes the members' locks and positions.
+- transition.set: a pack kind's notYet precedes the duration fit.
+- effect.add: a pack kind's notYet precedes its params' structural bounds.
+
+Next step: review; on merge, file the open items as one Gitea issue and close #706.
 
 Blockers/questions: none.
 
-Last verification: cargo test -p fin-core --test source_frame_modes (3 passed).
+Last verification: cargo test -p fin-core (1608 passed); fin-store merge, pick,
+additive*, newer_lease, seen_rev, tx_seen_rev (117 passed); clippy -p fin-core
+--all-targets -D warnings clean; cargo fmt --check clean; gates 56/56.
