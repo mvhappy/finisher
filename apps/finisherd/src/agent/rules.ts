@@ -10,7 +10,10 @@
 //   the refusal and the card name the current command (`matchedAs`: the spelling matched). A
 //   remembered allow resolves its own spelling: a current name or a live alias lifts exactly
 //   that command (never another command of the same RPC), a retired alias lifts nothing (the
-//   card says so), anything else (`tool:`, `rpc:`, a plugin command) compares as written.
+//   card says so), anything else (`tool:`, `rpc:`) compares as written. A plugin command
+//   (#550) is named by every spelling the host's record has in its set; a remembered allow lifts
+//   it only through its current name or a live alias of it in the installed version, never a
+//   sibling's name or a dropped one; a plugin spelling never recorded compares as written.
 // - **Layers** (`managed` > `local` > `project` > `user` > `role`; owner decision 2026-11-08,
 //   Claude Code's model): every applicable rule of every layer is combined. **A `deny` in any
 //   layer wins, then an `ask`, then `allow`; no match is `allow`** within the scopes. Layer
@@ -150,6 +153,8 @@ const decides = (rule: Rule, command: string): boolean => rule.effect !== "allow
 interface Named {
   readonly command?: string;
   readonly spellings: string[];
+  /** The spellings that belong to another command of a merged plugin set (`via: sibling`, #550). */
+  readonly siblings: Set<string>;
 }
 
 /** What `decide` answers: the outcome, the name it was decided on and how the rule matched. */
@@ -158,6 +163,8 @@ export type Decided = RuleOutcome & {
   readonly remember?: false;
   /** The old name a rule matched through (arch D54). */
   readonly matchedAs?: string;
+  /** `matchedAs` is another command's name or alias in a set a plugin's versions merged (#550), not an old name of this one. */
+  readonly sibling?: true;
   /** A remembered allow of this command's retired name, which lifts nothing (arch D54). */
   readonly retiredRemembered?: string;
 };
@@ -186,9 +193,10 @@ export class RuleSet {
     for (const n of names) {
       const c: CommandCandidate = typeof n === "string" ? this.#candidate(n) : n;
       const key = c.command === undefined ? `\u0000${c.spelling}` : c.command;
-      const g = groups.get(key);
-      if (g === undefined) groups.set(key, { ...(c.command === undefined ? {} : { command: c.command }), spellings: [c.spelling] });
-      else if (!g.spellings.includes(c.spelling)) g.spellings.push(c.spelling);
+      const g = groups.get(key) ?? { ...(c.command === undefined ? {} : { command: c.command }), spellings: [], siblings: new Set<string>() };
+      groups.set(key, g);
+      if (!g.spellings.includes(c.spelling)) g.spellings.push(c.spelling);
+      if (c.via === "sibling") g.siblings.add(c.spelling);
     }
     return [...groups.values()];
   }
@@ -293,13 +301,13 @@ export class RuleSet {
     let ask: Decided | undefined;
     const never = files === null || (files !== undefined && (files.length === 0 || files.some((t) => !t.liftable)));
     // A command's spellings are decided together (arch D54): the outcome names the command.
-    for (const { command: of, spellings } of this.#group(commands)) {
+    for (const { command: of, spellings, siblings } of this.#group(commands)) {
       const command = of ?? spellings[0]!;
       const stand = of === undefined && specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
       const o = this.evaluate({ command, spellings, ...(stand === undefined ? {} : { liftedBy: stand }), ...(files === undefined ? {} : { files }), ...(session === undefined ? {} : { session }), resolved });
       if (o.effect === "allow") continue;
       const matched = spellings.find((s) => globMatch(o.rule.command, s));
-      const via = matched === undefined || matched === command ? {} : { matchedAs: matched };
+      const via = matched === undefined || matched === command ? {} : { matchedAs: matched, ...(siblings.has(matched) ? { sibling: true as const } : {}) };
       if (o.effect === "deny") return { ...o, command, ...via };
       const retired = of === undefined ? undefined : this.#retiredFor(of, session);
       ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...via, ...(retired === undefined ? {} : { retiredRemembered: retired }), ...(never ? { remember: false as const } : {}) };
@@ -422,10 +430,10 @@ const projectRulesHere = (rules: readonly Rule[], dir: string | undefined): read
   rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) ? [r] : dir === undefined ? [] : [bindPortable(r, dir)]));
 
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
-export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string): FinError {
+export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string, sibling = false): FinError {
   return finError(
     "RULE_DENIED",
-    `${command} is denied by rule ${rule.id} (${layer} layer)${matchedAs === undefined ? "" : ` through its old name ${matchedAs}`}`,
+    `${command} is denied by rule ${rule.id} (${layer} layer)${matchedAs === undefined ? "" : sibling ? ` through ${matchedAs}, another command its plugin's versions tied to it` : ` through its old name ${matchedAs}`}`,
     { command, rule: rule.id, layer, source: rule.source, ...(matchedAs === undefined ? {} : { matchedAs }) },
     "A person decides the rules: `finisherd agent rules ls` lists them. Do not retry this command.",
   );
@@ -569,13 +577,13 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const names = candidates.map((c) => c.spelling);
       const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
       const outcome = set.decide(candidates, session, resolved);
-      if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs) } satisfies Outcome;
+      if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
       // The plugin host's dry-run commit says so beside the payload, never in it.
       if (outcome.effect === "ask" && (isDryRun(input.tag, input.payload) || input.host?.dryRun === true)) return undefined;
       if (outcome.effect === "ask") {
         const command = outcome.command ?? names[0]!;
-        const old = outcome.matchedAs === undefined ? "" : ` (it names ${command} by its old name ${outcome.matchedAs})`;
+        const old = outcome.matchedAs === undefined ? "" : outcome.sibling === true ? ` (it names ${outcome.matchedAs}, another command its plugin's versions tied to ${command})` : ` (it names ${command} by its old name ${outcome.matchedAs})`;
         const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
         const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer };
         const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);

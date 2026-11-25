@@ -19,8 +19,8 @@ use semver::{Version, VersionReq};
 use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
-    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, Feature, FeatureId, HOOK_ON_TIMEOUT,
-    LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
+    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, Feature, FeatureId,
+    HOOK_ON_TIMEOUT, LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
 };
 use crate::manifest::{AnalyzerInputs, Manifest};
 
@@ -59,6 +59,8 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
             .analyzers
             .iter()
             .any(|a| a.artifact_schema.is_some())
+    } else if f == COMMAND_ALIASES {
+        m.contributes.commands.iter().any(|c| !c.aliases.is_empty())
     } else {
         unreachable!("no use test for feature {f:?}")
     }
@@ -96,6 +98,7 @@ fn used(m: &Manifest, files: &dyn PackageFiles) -> BTreeSet<FeatureId> {
         TEMPLATE_ENCODER,
         ANALYZER_QUALIFIED_KIND,
         ANALYZER_ARTIFACT_SCHEMA,
+        COMMAND_ALIASES,
     ];
     kinds(m)
         .into_iter()

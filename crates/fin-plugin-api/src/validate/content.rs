@@ -1,16 +1,16 @@
 //! Contributions: a kind this host does not consume is `PLUGIN_CONTRIBUTION_UNSUPPORTED
 //! {kind, hostApi, feature}` (8A Decision 4; `feature` its `kind:` id, arch D39); font catalogs and caption styles are checked through the
 //! injected [`ContentChecks`]; commands' names, timeouts and argument schemas here (8B
-//! Task 2); hooks' handler names, timeouts, duplicates and `hooks:observe` (7F Task 9); format
+//! Task 2) with their aliases (#550); hooks' handler names, timeouts, duplicates and `hooks:observe` (7F Task 9); format
 //! templates' size cap, the injected check and unique names (6E Task 2b).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
 use super::{ContentChecks, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, consumable};
-use crate::manifest::Manifest;
+use crate::manifest::{MAX_COMMAND_ALIASES, Manifest};
 use crate::permission::Permission;
 use crate::protocol::{MAX_COMMAND_TIMEOUT_S, MAX_HOOK_TIMEOUT_S};
 
@@ -195,8 +195,11 @@ fn hooks(m: &Manifest, out: &mut Vec<Invalid>) {
     }
 }
 
+/// Each command: a name, a timeout of 1 to 60 s, an argument schema in the subset, and its
+/// aliases (#550, [`aliases`]).
 fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
     let mut names = BTreeSet::new();
+    aliases(m, out);
     for (i, c) in m.contributes.commands.iter().enumerate() {
         let base = format!("/contributes/commands/{i}");
         if !style_name_ok(&c.name) {
@@ -238,6 +241,68 @@ fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
                 .with("at", e.at)
                 .with("problem", e.problem),
             );
+        }
+    }
+}
+
+/// Each command's aliases (#550): at most [`MAX_COMMAND_ALIASES`], each in the command grammar,
+/// and every command name and alias owned once in the plugin (`aliasCollision {name, owner}`,
+/// `owner` the pointer of the name it collides with: another command's name or alias, or its own
+/// name). A duplicate command name is `duplicateCommand`, not this.
+fn aliases(m: &Manifest, out: &mut Vec<Invalid>) {
+    let mut owners: BTreeMap<&str, String> = BTreeMap::new();
+    for (i, c) in m.contributes.commands.iter().enumerate() {
+        owners
+            .entry(c.name.as_str())
+            .or_insert_with(|| format!("/contributes/commands/{i}/name"));
+    }
+    for (i, c) in m.contributes.commands.iter().enumerate() {
+        let base = format!("/contributes/commands/{i}/aliases");
+        if c.aliases.len() > MAX_COMMAND_ALIASES {
+            out.push(
+                Invalid::manifest(
+                    &base,
+                    "tooManyAliases",
+                    format!(
+                        "command {} has {} aliases; at most {MAX_COMMAND_ALIASES}",
+                        c.name,
+                        c.aliases.len()
+                    ),
+                )
+                .with("count", c.aliases.len())
+                .with("max", MAX_COMMAND_ALIASES),
+            );
+        }
+        for (j, a) in c.aliases.iter().enumerate() {
+            let path = format!("{base}/{j}/name");
+            if !style_name_ok(&a.name) {
+                out.push(Invalid::manifest(
+                    &path,
+                    "commandName",
+                    format!(
+                        "{:?} is not a command name [a-z0-9][a-z0-9-]{{0,63}}",
+                        a.name
+                    ),
+                ));
+                continue;
+            }
+            match owners.get(a.name.as_str()) {
+                Some(owner) => out.push(
+                    Invalid::manifest(
+                        &path,
+                        "aliasCollision",
+                        format!(
+                            "alias {} of command {} is already a name at {owner}",
+                            a.name, c.name
+                        ),
+                    )
+                    .with("name", a.name.clone())
+                    .with("owner", owner.clone()),
+                ),
+                None => {
+                    owners.insert(a.name.as_str(), path);
+                }
+            }
         }
     }
 }

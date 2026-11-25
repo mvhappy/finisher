@@ -255,7 +255,8 @@ impl<'e> Applier<'e> {
                  asset.remove, asset.reprobe, asset.update, asset.hash, param.set, effect.add, effect.remove, \
                  effect.move, keyframe.set, keyframe.remove, style.add, style.set, style.remove, \
                  style.setSafeArea, font.pin, \
-                 font.unpin, font.repin, caption.setText, caption.split, caption.merge, \
+                 font.unpin, font.repin, caption.setText, caption.setWords, caption.split, \
+                 caption.merge, \
                  caption.setStyle, mask.set or mask.remove",
             ))
         } else if !self.mode.is_client() && op.is_alias() {

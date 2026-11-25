@@ -11,6 +11,7 @@ mod pending_seen;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod pending_tests;
 pub mod session;
+mod tolerant;
 
 /// The crate's name as the wasm module's hosts report it.
 pub const NAME: &str = "fin-wasm";

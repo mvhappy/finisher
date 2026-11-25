@@ -3,8 +3,8 @@
 //! a caption body (`fin caption import` and SubRip import expand into those), `caption.setText`
 //! (refused before the text is aligned) and the result of `caption.merge`. More is
 //! `CAPTION_TOO_LONG {item, words, max, opIndex}`. A check of what clients send: internal
-//! applies (undo, redo, revert, recovery; the internal `caption.setWords`) and replay re-run
-//! committed words and do not re-judge them.
+//! applies (undo, redo, revert, recovery; `caption.setWords` as an inverse) and replay re-run
+//! committed words and do not re-judge them; a client's `caption.setWords` (plan 8C) is judged.
 
 mod common;
 
@@ -158,8 +158,10 @@ fn set_words_restores_committed_words_past_the_limit() {
     };
     mode(&p, vec![set(5_001)], ApplyMode::Internal).unwrap();
     mode(&p, vec![set(5_001)], ApplyMode::Replay).unwrap();
-    // Clients cannot send it at all.
-    assert_eq!(try_apply(&p, vec![set(3)]).unwrap_err().code, "INVALID_OP");
+    // A client op since plan 8C (Decision 22): judged by the limit.
+    assert!(try_apply(&p, vec![set(3)]).is_ok());
+    let e = try_apply(&p, vec![set(5_001)]).unwrap_err();
+    assert_too_long(&e, Some(&ids[0]), 5_001, 0);
 }
 
 #[test]

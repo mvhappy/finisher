@@ -3875,10 +3875,43 @@
       ],
       "type": "object"
     },
+    "CommandAlias": {
+      "additionalProperties": false,
+      "description": "A command's old name (#550): the registry's alias shape, no dates. A deny or ask written for\nit holds whatever its state; a remembered allow of it lifts only while it is `live`.",
+      "properties": {
+        "name": {
+          "description": "The command grammar, owned by no other name or alias of the plugin.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CommandAliasState"
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "CommandAliasState": {
+      "description": "Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s\nown registry aliases: `live` stands for the command, `retired` names it for rules that only\ntighten and lifts nothing.",
+      "enum": [
+        "live",
+        "retired"
+      ],
+      "type": "string"
+    },
     "CommandContribution": {
       "additionalProperties": false,
       "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
       "properties": {
+        "aliases": {
+          "description": "Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.",
+          "items": {
+            "$ref": "#/$defs/CommandAlias"
+          },
+          "type": "array"
+        },
         "args": {
           "$ref": "#/$defs/SchemaSubset"
         },
@@ -10258,6 +10291,13 @@
       "additionalProperties": false,
       "description": "The installed version a plan is made against (from `control.db` in `finisherd`), and what a\ncommit returns.",
       "properties": {
+        "commands": {
+          "description": "The installed version's command spellings that run today, its current names and live\naliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names\nthose the planned version lacks and `commandsRetired` those it retires. Empty in what a commit\nreturns.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "dir": {
           "description": "The package directory, relative to `<server-data>/plugins` (`/`-separated).",
           "type": "string"
@@ -18643,7 +18683,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`.",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
       "properties": {
         "code": {
           "type": "string"

@@ -189,6 +189,51 @@ pub(super) fn action(
     Ok((PlanAction::Downgrade, from, old))
 }
 
+/// The command warnings of an update or downgrade (#550), against `installed`, the installed
+/// version's running spellings (its current names and live aliases, from the host's record):
+/// `commandsRemoved {names}` for those the planned manifest `m` neither names nor lists as an
+/// alias, and `commandsRetired {names}` for those it lists as a retired alias (they stop running;
+/// a rule on them still holds). Each sorted, absent when empty. A rename that keeps the old name
+/// as a live alias warns nothing.
+pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWarning> {
+    use fin_plugin_api::CommandAliasState;
+    use std::collections::BTreeSet;
+    let names: BTreeSet<&str> = m
+        .contributes
+        .commands
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    let aliases: Vec<(&str, CommandAliasState)> = m
+        .contributes
+        .commands
+        .iter()
+        .flat_map(|c| c.aliases.iter().map(|a| (a.name.as_str(), a.state)))
+        .collect();
+    let state = |n: &str| aliases.iter().find(|(a, _)| *a == n).map(|(_, s)| *s);
+    let mut removed = BTreeSet::new();
+    let mut retired = BTreeSet::new();
+    for n in installed.iter().map(String::as_str) {
+        if names.contains(n) {
+            continue;
+        }
+        match state(n) {
+            None => {
+                removed.insert(n);
+            }
+            Some(CommandAliasState::Retired) => {
+                retired.insert(n);
+            }
+            Some(CommandAliasState::Live) => {}
+        }
+    }
+    [("commandsRemoved", removed), ("commandsRetired", retired)]
+        .into_iter()
+        .filter(|(_, n)| !n.is_empty())
+        .map(|(code, n)| PlanWarning::new(code, json!({ "names": n })))
+        .collect()
+}
+
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
     let code = match l.class {
         LicenceClass::Copyleft | LicenceClass::WeakCopyleft => "copyleft",

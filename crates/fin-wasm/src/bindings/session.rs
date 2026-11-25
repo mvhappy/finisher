@@ -3,9 +3,11 @@
 //! times are canonical rationals (`"15/4"`); revisions are JS numbers (exact integers to 2^53);
 //! a failure throws the error object `{code, message, details, fix?}`.
 //!
-//! Pending transactions (#321, arch D50): `propose`, `withdraw`, `pending`, `pendingBindings`,
-//! `sendForm`, `markSent`, `reject` and `takeEvents` over [`crate::core::pending`]. Frames and audio show
-//! them; `stateHash` stays the committed state's and `speculativeHash` is what frames show.
+//! `writable` (#317, arch D39): whether the copy may write (read-only once it skipped something
+//! a newer Finisher wrote). Pending transactions (#321, arch D50): `propose`, `withdraw`,
+//! `pending`, `pendingBindings`, `sendForm`, `markSent`, `reject` and `takeEvents` over
+//! [`crate::core::pending`]. Frames and audio show them; `stateHash` stays the committed state's
+//! and `speculativeHash` is what frames show.
 
 use fin_core::{CoreError, Rational};
 use serde::Serialize;
@@ -135,6 +137,13 @@ impl Session {
     #[wasm_bindgen(js_name = speculativeHash)]
     pub fn speculative_hash(&self) -> String {
         self.0.speculative_hash()
+    }
+
+    /// Whether this copy may write: returns, or throws `NEWER_FORMAT {kind: "branch", class:
+    /// "additive", sinceRev, schemaVersion, supported}` once it skipped something a newer
+    /// Finisher wrote (it still follows). `commitGuarded` asks it before a `tx.commit`.
+    pub fn writable(&self) -> Result<(), JsValue> {
+        self.0.writable().map_err(|e| throw(&e))
     }
 
     /// Applies a client tx (JSON `{txId, author, branch, schemaVersion, ops}`) speculatively and

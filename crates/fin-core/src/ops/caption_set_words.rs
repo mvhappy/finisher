@@ -1,21 +1,38 @@
-//! `caption.setWords` (internal: the inverse of `caption.setText`, `caption.split` and
-//! `caption.merge`): a caption's words and transcript source, exactly. The words must be at least one, ordered and not
-//! overlapping (structural); times outside the item are kept (an undo restores what a start
-//! trim moved out, Decision 13). The word times are item-relative, so a rebase maps them
-//! through the content offsets of the steps between (Decision 16). The diff records the
-//! item's `caption.words`; the inverse sets the old words. It only restores words a caption
-//! held, so [`crate::captions::MAX_CAPTION_WORDS`] is not re-judged here (clients cannot send
-//! it; the limit holds where words are made).
+//! `caption.setWords`: a caption's words and transcript source, exactly. It is the inverse of
+//! `caption.setText`, `caption.split` and `caption.merge`, and since plan 8C (Decision 22,
+//! owner question 10 (a)) also a client op: `fin caption resync` writes the words a transcript
+//! gives a caption, and the block's `source` moves to that artifact and word range in the same
+//! op.
+//!
+//! - Structural (every mode, replay included): at least one word, no control character, ordered
+//!   and not overlapping ([`check_caption_words`]).
+//! - A client's (policy, [`check_client`]): the track is not locked (`TRACK_LOCKED`); at most
+//!   [`crate::captions::MAX_CAPTION_WORDS`] words (`CAPTION_TOO_LONG`); each word's text is
+//!   not blank and holds no control or bidi character (the transcript's rule)
+//!   ([`crate::analysis::forbidden_char`]; `INVALID_OP`); every time lies inside the block's
+//!   shown range `[0, duration]` (`INVALID_RANGE`); a `source` names an artifact ref
+//!   (`ar:<kind>:<hex16>`) and a non-empty word range (`INVALID_OP`).
+//! - Inverses and other internal applies keep times outside the item (an undo restores what a
+//!   start trim moved out, Decision 13) and are not re-judged: they only restore words a
+//!   caption held. A copy of unknown origin that holds this op re-runs as internal, as before
+//!   8C (`history::rerun`).
+//!
+//! The word times are item-relative, so a rebase maps them through the content offsets of the
+//! steps between (Decision 16); a stale client op whose mapped times leave the shown range is
+//! refused at the head, as a stale `keyframe.set` is. The diff records the item's
+//! `caption.words`; the inverse sets the old words and source.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
+use crate::analysis::{ArtifactRef, forbidden_char};
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{CaptionSource, Project, Word};
 use crate::ops::caption_set_text::WORDS;
 use crate::ops::util::{
-    OpDiff, block_mut, caption_at, check_caption_words, check_word_count, wrong_op,
+    OpDiff, block_mut, caption_at, check_caption_words, check_unlocked, check_word_count, wrong_op,
 };
 use crate::ops::{Bindings, Op};
 use crate::rebase::{Footprint, Touch};
@@ -52,8 +69,14 @@ pub(crate) fn apply(
     };
     let id = bindings.resolve(&s.item)?;
     let (ti, i) = caption_at(project, &id)?;
-    check_caption_words(&s.words, None)?;
+    if !bindings.internal() {
+        check_unlocked(ti.get(project), Some(&id), bindings)?;
+    }
     check_word_count(&id, s.words.len(), bindings)?;
+    check_caption_words(&s.words, None)?;
+    if !bindings.internal() {
+        check_client(s, ti.get(project).items[i].duration)?;
+    }
     let track = ti.get(project).id.clone();
     let block = block_mut(project, ti, i)?;
     let old = std::mem::replace(&mut block.words, s.words.clone());
@@ -67,6 +90,49 @@ pub(crate) fn apply(
         }
         .into(),
     ])
+}
+
+/// A client's checks beyond the structural ones (module docs): word texts, times inside the
+/// shown range `[0, duration]`, and the source's shape.
+fn check_client(s: &CaptionSetWords, duration: Rational) -> Result<(), CoreError> {
+    for (k, w) in s.words.iter().enumerate() {
+        // The transcript's rule (`Transcript::validate`): some text, no control or bidi
+        // character; a transcript word may hold a space ("New York", "10 000").
+        let bad = w.text.chars().find(|&c| forbidden_char(c));
+        if w.text.trim().is_empty() || bad.is_some() {
+            let cp = bad.map(|c| format!("U+{:04X}", u32::from(c)));
+            return Err(CoreError::new(
+                "INVALID_OP",
+                format!(
+                    "word {k} ({:?}) is blank or holds a control or bidi character",
+                    w.text
+                ),
+            )
+            .with_details(json!({ "item": s.item, "path": "words", "word": k, "codePoint": cp }))
+            .with_fix("give each word some text, without control or bidi characters"));
+        }
+    }
+    check_caption_words(&s.words, Some(duration))?;
+    if let Some(src) = &s.source {
+        let [first, end] = src.word_range;
+        if ArtifactRef::parse(&src.artifact).is_err() || first >= end {
+            return Err(CoreError::new(
+                "INVALID_OP",
+                format!(
+                    "source {:?} words [{first}, {end}) is not an artifact ref and a word range",
+                    src.artifact
+                ),
+            )
+            .with_details(
+                json!({ "item": s.item, "path": "source", "artifact": src.artifact,
+                                  "wordRange": src.word_range }),
+            )
+            .with_fix(
+                "name an artifact as ar:<kind>:<hex16> and words [first, end) with first < end",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Sets the item's `caption.words`.
@@ -105,8 +171,9 @@ pub(crate) fn inverse_len(_op: &Op, _own: &Diff) -> usize {
 
 /// The wire name.
 pub(crate) const NAME: &str = "caption.setWords";
-/// Whether the op is produced only as an inverse and never accepted from clients.
-pub(crate) const INTERNAL: bool = true;
+/// Whether the op is produced only as an inverse and never accepted from clients: a client op
+/// since plan 8C (Decision 22).
+pub(crate) const INTERNAL: bool = false;
 
 /// Every id reference the op carries, mutably.
 pub(crate) fn refs_mut(op: &mut Op) -> Vec<&mut String> {
