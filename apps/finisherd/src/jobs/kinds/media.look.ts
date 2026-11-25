@@ -39,6 +39,8 @@ import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
 import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
+import { mediaProbeKind } from "./media.probe.ts";
+import type { MediaProbeWorker } from "../../media/probe-worker.ts";
 import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
 import { mediaTemplateSizeCheckKind } from "./media.templateSizeCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
@@ -95,6 +97,8 @@ export interface MediaKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.probe` for a file over the in-process sample limit (the matte's probe; MEDIAIO-2 part 2). */
+  readonly mediaProbes?: MediaProbeWorker;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** What each look's and preview's `prepare` listed, which their size questions trust (#238; `template-size-wait.ts`). */
@@ -392,7 +396,7 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
 }
 
 /**
- * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.shaderCache`
+ * Registers the family and its kinds (`media.look`, `media.capabilities`, `media.probe`; `media.shaderCache`
  * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15
  * (`media.frames` likewise, 6B-2 Task 16);
@@ -404,6 +408,8 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaLookKind(deps));
   registry.registerKind(mediaCapabilitiesKind());
   registry.registerKind(mediaEncoderQualityKind());
+  // MEDIAIO-2 part 2: `asset.probe`'s cold probe of a file over the in-process sample limit.
+  registry.registerKind(mediaProbeKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
   if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));

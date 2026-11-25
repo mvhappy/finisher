@@ -407,11 +407,11 @@ fn cloud_only_placeholder_never_opened() {
     );
 }
 
-/// A media original that opens is probed from the same handle: its codecs are listed; one that
-/// does not parse says why.
+/// A media original that opens is read from the same handle: its codecs (from its headers) are
+/// listed; one that does not parse says why.
 #[cfg(feature = "test-hooks")]
 #[test]
-fn codecs_from_the_shallow_probe() {
+fn codecs_from_the_headers() {
     use fin_probe::fixtures::{FixtureOpts, write_fixture_mp4};
     let tmp = TempDir::new().unwrap();
     let mp4 = tmp.path().join("clip.mp4");
@@ -430,6 +430,33 @@ fn codecs_from_the_shallow_probe() {
     assert_eq!(f.originals[0].probe_error, None);
     assert_eq!(f.originals[1].state, OriginalState::Ok);
     assert!(f.originals[1].probe_error.is_some());
+}
+
+/// MEDIAIO-2 part 2: codecs come from the headers alone, so an original whose tables are over the
+/// in-process probe's limit still has them, with no probe error and no table expanded.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn codecs_of_tables_over_the_in_process_limit() {
+    use fin_probe::fixtures::write_sample_table_mp4;
+    let tmp = TempDir::new().unwrap();
+    let big = tmp.path().join("big.mp4");
+    write_sample_table_mp4(&big, fin_probe::IN_PROCESS_MAX_SAMPLES + 1);
+    assert!(fin_probe::in_process_limit(
+        &fin_probe::probe(&big).unwrap_err()
+    ));
+    let fp = fin_probe::fingerprint(&big).unwrap();
+    let f = facts(
+        &at(one_clip(vec![media("a1", "big.mp4", &fp)]), tmp.path()),
+        "tl1",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(f.originals[0].probe_error, None);
+    assert_eq!(f.originals[0].fingerprint_matches, Some(true));
+    assert_eq!(f.codecs.len(), 1, "{:?}", f.codecs);
+    assert!(f.codecs[0].video.is_some() && f.codecs[0].audio.is_some());
 }
 
 // ---- captions -------------------------------------------------------------------------------

@@ -143,6 +143,8 @@ fn main() {
         g.subschema_for::<fin_media::cache::CacheGcResult>();
         g.subschema_for::<fin_media::jobs::ProbeDeepParams>();
         g.subschema_for::<fin_media::jobs::ProbeDeepResult>();
+        // `media.probe` (MEDIAIO-2 part 2): params; its result is a `Probe`.
+        g.subschema_for::<fin_media::jobs::MediaProbeParams>();
         // `media.proxy` (6B-1 Task 14): params, result, `media.proxy.status`.
         g.subschema_for::<fin_media::jobs::ProxyParams>();
         g.subschema_for::<fin_media::jobs::ProxyResult>();

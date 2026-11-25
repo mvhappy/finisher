@@ -11690,6 +11690,72 @@ export interface MediaPcmReply {
   startSample: number;
 }
 /**
+ * `media.probe` v1: probe the file whose in-process fingerprint is `fingerprint`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaProbeParams".
+ */
+export interface MediaProbeParams {
+  /**
+   * A catalogued library file; absent, the job's [`media_probe_input`].
+   */
+  file?: ProxyLibraryFile;
+  /**
+   * The in-process probe's fingerprint of the file: the worker's must equal it, else the
+   * job fails `FILE_CHANGED` (the file changed between the two probes).
+   */
+  fingerprint: string;
+  /**
+   * Hash the whole file when it is at most `fin_probe::CONTENT_HASH_MAX_BYTES` (what
+   * `asset.probe` answers as `contentHash`).
+   */
+  hash?: boolean;
+  /**
+   * An opaque digest of which file the job binds (the host's hash of its canonical path, or
+   * of its library and chain), never the path itself: with `fingerprint` the job's identity,
+   * so concurrent probes of one file share a job and two files that only share a fingerprint
+   * do not.
+   */
+  source: string;
+}
+/**
+ * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
+ * library's root by name (`library:<library>`, #327: the binding holds the root here and the
+ * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
+ * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
+ * from its registry and catalogue: host only, the worker reads the binding's and its params
+ * carry none of them (`workerParams`, #327, #654).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProxyLibraryFile".
+ */
+export interface ProxyLibraryFile {
+  /**
+   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
+   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
+   * params leave it out (#654).
+   */
+  expect?: unknown;
+  /**
+   * The library hydrates cloud-only files when read. Host only, as `expect`.
+   */
+  hydrate?: boolean;
+  /**
+   * `library:<library>`.
+   */
+  input: InputName;
+  library: string;
+  /**
+   * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
+   */
+  rel: unknown;
+  /**
+   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
+   * worker's params never carry it (`workerParams`, #327).
+   */
+  root?: string;
+}
+/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
@@ -12012,43 +12078,6 @@ export interface PcmParams {
    */
   projectId?: string;
   recipe: PcmRecipe;
-}
-/**
- * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
- * library's root by name (`library:<library>`, #327: the binding holds the root here and the
- * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
- * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
- * from its registry and catalogue: host only, the worker reads the binding's and its params
- * carry none of them (`workerParams`, #327, #654).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ProxyLibraryFile".
- */
-export interface ProxyLibraryFile {
-  /**
-   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
-   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
-   * params leave it out (#654).
-   */
-  expect?: unknown;
-  /**
-   * The library hydrates cloud-only files when read. Host only, as `expect`.
-   */
-  hydrate?: boolean;
-  /**
-   * `library:<library>`.
-   */
-  input: InputName;
-  library: string;
-  /**
-   * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
-   */
-  rel: unknown;
-  /**
-   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
-   * worker's params never carry it (`workerParams`, #327).
-   */
-  root?: string;
 }
 /**
  * `in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding

@@ -5,9 +5,10 @@ use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
-    MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyLibraryFile,
-    ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TemplateCheckParams,
-    TemplateSizeCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
+    MatteEncodeParams, MediaProbeParams, PcmParams, PreviewFramesParams, ProbeDeepParams,
+    ProxyLibraryFile, ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams,
+    TemplateCheckParams, TemplateSizeCheckParams, TestMatteProducerParams, ThumbsParams,
+    WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -60,6 +61,12 @@ static MEDIA: &[KindParams] = &[
         version: 1,
         validate: validate_as::<ProbeDeepParams>,
         schema: schema_as::<ProbeDeepParams>,
+    },
+    KindParams {
+        kind: "media.probe",
+        version: 1,
+        validate: validate_media_probe,
+        schema: schema_as::<MediaProbeParams>,
     },
     KindParams {
         kind: "media.proxy",
@@ -219,6 +226,16 @@ fn validate_pcm(params: &Value) -> Result<Value, Vec<String>> {
 fn validate_proxy(params: &Value) -> Result<Value, Vec<String>> {
     let filled = validate_as::<ProxyParams>(params)?;
     let p: ProxyParams = serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e.message])?;
+    submitted_file(p.file.as_ref())?;
+    Ok(filled)
+}
+
+/// `MediaProbeParams`, then a fingerprint and a library file as submitted (MEDIAIO-2 part 2).
+fn validate_media_probe(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<MediaProbeParams>(params)?;
+    let p: MediaProbeParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
     submitted_file(p.file.as_ref())?;
     Ok(filled)
