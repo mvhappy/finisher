@@ -6,15 +6,17 @@
 //! waits for it within the job's budget, answering the verdicts it then holds for those bytes
 //! (`{checked}`, or `{}` when it has none to give). The template draws if they cover the class;
 //! else it is skipped `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}`, retryable (the check
-//! goes on in the background, and the look's end asks for it again). One question per (bytes,
-//! class) per job: every later frame takes its answer. Without a host (`--replay`, tests'
-//! pictures) nothing is asked.
+//! goes on in the background, and the look's end asks for it again). The job reports progress
+//! before and after the question, so the wait does not count against its stall limit. One
+//! question per (bytes, class) per job: every later frame takes its answer. Without a host
+//! (`--replay`, tests' pictures) nothing is asked.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use fin_compositor::LayerIssue;
 use fin_jobs::worker::{CancelToken, JobCtx, Reporter};
+use fin_jobs::{Progress, ProgressUnit};
 use fin_media::Size;
 use fin_media::jobs::{ManifestAsset, SizeCover, TemplateChecked, template_size_class};
 use serde_json::json;
@@ -58,13 +60,24 @@ impl SizeAsk {
         let answer = self.host.as_ref().and_then(|(reporter, token)| {
             let params =
                 json!({ "fingerprint": check.fingerprint, "blake3": check.blake3, "side": class });
-            let v = reporter.call_until(SIZE_CALL, params, token).ok()?;
+            // The job reports nothing while it waits, so a report on each side of the wait keeps
+            // the host's stall watch (`no begin, item or progress`) from taking it for stalled:
+            // the host waits at most half the stall limit, and the draw after starts afresh.
+            reporter.progress(waiting());
+            let answered = reporter.call_until(SIZE_CALL, params, token);
+            reporter.progress(waiting());
+            let v = answered.ok()?;
             let c: TemplateChecked = serde_json::from_value(v.get("checked")?.clone()).ok()?;
             (c.fingerprint == check.fingerprint && c.blake3 == check.blake3).then_some(c)
         });
         self.answers.borrow_mut().insert(key, answer.clone());
         answer
     }
+}
+
+/// The progress report around a size question (`SizeAsk::ask`).
+fn waiting() -> Progress {
+    Progress::new(0.0, ProgressUnit::Items).phase(SIZE_CALL)
 }
 
 /// Whether `asset`'s template may be drawn at `raster` under `check` (module docs); `ask`: the

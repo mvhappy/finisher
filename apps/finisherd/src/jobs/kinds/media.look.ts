@@ -32,7 +32,7 @@ import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
-import { templateSizeOnCall } from "../../media/template-size-wait.ts";
+import { type LookTemplateJobs, type LookTemplateListing, templateSizeOnCall } from "../../media/template-size-wait.ts";
 import type { PreviewRetry } from "../../media/preview-retry.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
@@ -97,6 +97,8 @@ export interface MediaKindDeps {
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
+  /** What each look's and preview's `prepare` listed, which their size questions trust (#238; `template-size-wait.ts`). */
+  readonly templateJobs?: LookTemplateJobs;
   /** Tests shorten `media.templateCheck`'s limits. */
   readonly templateCheckLimits?: Pick<TemplateCheckKindDeps, "timeoutS" | "memory">;
   /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */
@@ -210,10 +212,11 @@ export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked:
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
 export function registerMediaFamily(
   registry: KindRegistry,
-  deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy" | "templateChecks">,
+  deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy" | "templateChecks" | "templateJobs">,
 ): void {
   const shaders = deps?.shaderCache;
   const checks = deps?.templateChecks;
+  const jobs = deps?.templateJobs;
   // The local materialiser unless the server binds another (a cell's, #327). The kinds hand it
   // what they hold (the roots their prepare resolved under, the caches); these are fallbacks.
   const rootsOf = deps?.projects.rootsOf;
@@ -237,14 +240,21 @@ export function registerMediaFamily(
     // The kinds the worker may send as `diag` (Task 14); the journal sink records them.
     diagKinds: ["media.capabilities", "render.stats"],
     // A look's wait for a template's size class (#238, `template-size-wait.ts`).
-    ...(checks === undefined || deps === undefined
+    ...(checks === undefined || jobs === undefined
       ? {}
-      : { onCall: templateSizeOnCall({ checks, kinds: { [MEDIA_LOOK]: LOOK_TIMEOUT_S, [MEDIA_PREVIEW_FRAMES]: PREVIEW_TIMEOUT_S } }) }),
+      : {
+          onCall: templateSizeOnCall({
+            checks,
+            jobs,
+            kinds: { [MEDIA_LOOK]: { timeoutS: LOOK_TIMEOUT_S, stallS: LOOK_STALL_S }, [MEDIA_PREVIEW_FRAMES]: { timeoutS: PREVIEW_TIMEOUT_S, stallS: PREVIEW_TIMEOUT_S } },
+          }),
+        }),
   });
 }
 
-/** A look's time limit (s). */
+/** A look's time and stall limits (s). */
 export const LOOK_TIMEOUT_S = 60;
+export const LOOK_STALL_S = 30;
 
 /** `media.look` v1: frames of a timeline at some times, as PNGs in the project's workspace. */
 export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, LookResult> {
@@ -259,7 +269,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     defaultPriority: "interactive",
     qos: "normal",
     timeoutS: LOOK_TIMEOUT_S,
-    stallS: 30,
+    stallS: LOOK_STALL_S,
     maxAttempts: 2,
     files: [
       { name: "in/snapshot.json", mode: "read" },
@@ -313,7 +323,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         // one is kept (#275).
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
         // The templates it may load: those with a passing `media.templateCheck` of their bytes.
-        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks), catch: toFinError });
+        const listed = (l: LookTemplateListing) => deps.templateJobs?.listed(ctx.job.id, l);
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks, listed), catch: toFinError });
         // What the capability report left out, which the worker must not open (6B-1 Task 8
         // review round 2): for originals and proxies alike.
         return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.proxy?.report()) } };

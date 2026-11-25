@@ -25,6 +25,7 @@ import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { type PreviewRetry, retryableAt } from "../../media/preview-retry.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
+import type { LookTemplateJobs, LookTemplateListing } from "../../media/template-size-wait.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
@@ -50,6 +51,8 @@ export interface PreviewFramesKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** The passing `media.templateCheck`s a frame may load (none without; 6D Decision 17). */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
+  /** What each preview's `prepare` listed, which its size questions trust (#238). */
+  readonly templateJobs?: Pick<LookTemplateJobs, "listed">;
   /** Marks the entries of frames drawn with a retryable skip (#238 review B1, `preview-retry.ts`). */
   readonly previewRetry?: Pick<PreviewRetry, "mark">;
   /** Notes each project a frame was prepared for (`retireClosedLooks`: it opens sources warm, as a look). */
@@ -114,7 +117,8 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         });
         // The SVG and template checks read their originals through the binding.
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(inDir, deps.svgChecks), catch: toFinError });
-        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(inDir, deps.templateChecks), catch: toFinError });
+        const listed = (l: LookTemplateListing) => deps.templateJobs?.listed(ctx.job.id, l);
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(inDir, deps.templateChecks, listed), catch: toFinError });
         return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.report?.()) } };
       }),
     onSucceeded: (ctx) =>

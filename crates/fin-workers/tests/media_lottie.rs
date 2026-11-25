@@ -275,16 +275,17 @@ fn look(job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
 
 /// [`look`] on the warm worker `p` (its caches kept from the jobs before).
 fn look_on(p: &mut Proc, job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
-    look_replying(p, job, params, no_calls)
+    let (res, rgba, _) = look_replying(p, job, params, no_calls);
+    (res, rgba)
 }
 
-/// [`look_on`], the worker's host calls answered by `reply`.
+/// [`look_on`], the worker's host calls answered by `reply`; also each progress report's phase.
 fn look_replying(
     p: &mut Proc,
     job: &Job,
     params: &LookParams,
     reply: impl FnMut(&str, &Value) -> Result<Value, fin_jobs::JobError>,
-) -> (LookResult, Vec<u8>) {
+) -> (LookResult, Vec<u8>, Vec<Option<String>>) {
     let start = job.start(
         "media.look",
         serde_json::to_value(params).unwrap(),
@@ -300,7 +301,7 @@ fn look_replying(
     let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
     assert_eq!(size, OUT);
-    (res, rgba)
+    (res, rgba, run.phases.clone())
 }
 
 /// The reference's provider: the same thorvg raster the worker must draw.
@@ -450,7 +451,7 @@ fn look_waits_for_the_host_size_check() {
         let mut asked = Vec::new();
         let mut p = spawn_with(&["media", "--warm"], &worker_env());
         p.hello();
-        let (res, _) = look_replying(&mut p, &job, &params, |method, v| {
+        let (res, _, phases) = look_replying(&mut p, &job, &params, |method, v| {
             asked.push((method.to_owned(), v.clone()));
             Ok(
                 json!({ "checked": { "fingerprint": "fp-lottie", "blake3": answer_b3, "side": 1024 } }),
@@ -463,6 +464,9 @@ fn look_waits_for_the_host_size_check() {
             json!({ "fingerprint": "fp-lottie", "blake3": blake3, "side": 1024 })
         );
         assert_eq!(res.skipped.is_empty(), drawn, "{:?}", res.skipped);
+        // A progress report on each side of the wait (the host's stall watch, #238 review F2).
+        let waits = phases.iter().filter(|p| p.as_deref() == Some("media.templateSizeCheck"));
+        assert_eq!(waits.count(), 2, "{phases:?}");
     }
 }
 

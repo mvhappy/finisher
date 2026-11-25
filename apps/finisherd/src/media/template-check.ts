@@ -74,6 +74,7 @@ import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./l
 import { type CheckEngine, type LookWait, makeWaiters, once, submitAndWait } from "./look-check-wait.ts";
 import { memoryPolicy } from "./svg-check-verdict.ts";
 import { MEDIA_TEMPLATE_SIZE_CHECK, TEMPLATE_BASE_SIDE, isSizeClass, sizeCoverage, templateCheckKey, templateSizeKeepPeakBytes } from "./template-size-check.ts";
+import type { LookTemplateListing } from "./template-size-wait.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 import { readBinding } from "../jobs/materialiser.ts";
 
@@ -568,8 +569,13 @@ function noTemplateChecks(): TemplateChecks {
  * time. A listed pass whose bytes the file no longer has is skipped `{otherBytes}` by the worker,
  * not retried: no check starts until the asset's fingerprint changes. Without `checks` the list is empty and no template is loaded.
  */
-export async function writeLookTemplateChecks(inDir: string, checks: Pick<TemplateChecks, "passing" | "ensure"> | undefined): Promise<void> {
+export async function writeLookTemplateChecks(
+  inDir: string,
+  checks: Pick<TemplateChecks, "passing" | "ensure"> | undefined,
+  onListed?: (listing: LookTemplateListing) => void,
+): Promise<void> {
   const listed: TemplateChecked[] = [];
+  const originals = new Map<string, string>();
   if (checks !== undefined) {
     const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
     // The manifest names each original; the binding places it (#327).
@@ -579,13 +585,15 @@ export async function writeLookTemplateChecks(inDir: string, checks: Pick<Templa
       if (a.kind !== "lottieTemplate" || seen.has(a.fingerprint)) continue;
       seen.add(a.fingerprint);
       const pass = await checks.passing(a.fingerprint);
-      if (pass !== undefined) listed.push(pass);
-      else {
-        const original = bound.file(a.input);
-        if (original !== undefined) void checks.ensure(a.fingerprint, original.path);
-      }
+      const original = bound.file(a.input);
+      if (pass !== undefined) {
+        listed.push(pass);
+        if (original !== undefined) originals.set(a.fingerprint, original.path);
+      } else if (original !== undefined) void checks.ensure(a.fingerprint, original.path);
     }
   }
+  // What the job's size questions trust (`template-size-wait.ts`), never the job directory.
+  onListed?.({ checks: listed, originals });
   const file: TemplateChecksFile = { version: 1, checks: listed };
   await writeFile(join(inDir, "template-checks.json"), JSON.stringify(file), { mode: 0o600 });
 }
