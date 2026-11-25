@@ -165,6 +165,19 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       ...(deps.testAgentFacing?.(req.id) === true ? { testAgentFacing: true } : {}),
     };
     const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
+    // A refill puts back the bytes the person approved, nothing else: the same version with
+    // another tree would also take the store's folder of that version (#192 review).
+    if (refill && plan.treeHash !== installed.treeHash) {
+      yield* Effect.ignore(attempt(() => native.discardPlan(plan.planId)));
+      return yield* Effect.fail(
+        finError(
+          "PLUGIN_ALREADY_INSTALLED",
+          `${req.id} ${installed.version} is installed, its files are missing, and the registry's ${installed.version} is not the package that was installed`,
+          { id: req.id, installed: installed.version, version: installed.version, reason: "treeChanged" },
+          `Remove it (finisherd plugin remove ${req.id}) and install it again, approving the package the registry has now.`,
+        ),
+      );
+    }
     yield* Effect.try({
       try: () =>
         tables.addPlan({

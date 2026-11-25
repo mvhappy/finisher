@@ -27,12 +27,12 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
-import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
+import { jobFailure, makePluginHooks, PLUGIN_HOOK_PAYLOAD_BYTES, UNREADABLE } from "../src/plugins/host/hooks.ts";
 import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
 import { type PluginRootSource, rootsSignal } from "../src/plugins/host/roots.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
-import { PluginTables } from "../src/plugins/tables.ts";
+import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { AgentServer, code } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, generationOf, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
@@ -762,6 +762,8 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     // Nothing ran, and the observe-only handler lapsed: only the synthetic blockers are listed.
     expect((await hookJobs(b)).length).toBe(jobs);
     expect((await pluginRows(b)).every((h) => h.id === ".manifest")).toBe(true);
+    // Audited with its details (the stand-in's id is a `hook.block` id, #192 review).
+    expect(auditRows("hook.block").at(-1)).toMatchObject({ details: { event: "PreCommand", hookId: ".manifest", layer: "plugin", pluginId: PLUGIN } });
     expect(withTables((t) => t.installedOne(PLUGIN))).toMatchObject({ enabled: true, state: "active" });
 
     // The files back (a reinstall puts the same version's folder back): the guards run again.
@@ -782,6 +784,50 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     const b = await boot({ ...spec, grants: [observe("SessionEnd")] });
     rmSync(storeDir(), { recursive: true });
     ok(await merge(b));
+  });
+
+  // The engine lists a dispatch's handlers once, then runs them in turn (#192 review): files that
+  // go or come back between the listing and a handler's turn never let the call through.
+  describe("files that change during a dispatch", () => {
+    const row = { id: PLUGIN, version: "1.0.0", source: "registry", treeHash: "t", dir: `store/${PLUGIN}/1.0.0-t`, kind: "code", enabled: true, state: "active" } as InstalledFull;
+    const manifest = () => join(storeDir(), "finisher-plugin.json");
+    const writeManifest = () => {
+      mkdirSync(storeDir(), { recursive: true });
+      writeFileSync(manifest(), JSON.stringify({ id: PLUGIN, contributes: { hooks: [{ event: "PreCommand", handler: "guard" }, { event: "SessionEnd", handler: "seen" }] } }));
+    };
+    const source = () =>
+      makePluginHooks({
+        serverData,
+        tables: { installed: () => [row], installedFull: () => row, grants: () => [JSON.stringify(observe("PreCommand", "SessionEnd"))] } as never,
+        rightsOf: () => ({ projects: "all" }) as never,
+      });
+    const hook = (event: HookEvent, id: string) => ({ layer: "plugin", source: PLUGIN, plugin: PLUGIN, event, id }) as unknown as ConfiguredHook;
+    const at = { principal: CONSOLE } as unknown as HookAt;
+    const req = (event: HookEvent) => ({ event, v: 1, payload: {} }) as unknown as PluginHookRequest;
+
+    test("folder_gone_mid_chain_blocks_the_listed_handler: a real handler listed before the folder went stands as its blocker", async () => {
+      writeManifest();
+      const p = source();
+      expect(p.rows().map((r) => r.handler)).toEqual(["guard", "seen"]);
+      rmSync(storeDir(), { recursive: true });
+      expect(await p.run(hook("PreCommand", "guard"), req("PreCommand"), at)).toMatchObject({ kind: "unavailable", closed: "storeMissing", closedInstall: { version: "1.0.0", bundled: false } });
+      // An observe-only handler lapses.
+      expect(await p.run(hook("SessionEnd", "seen"), req("SessionEnd"), at)).toMatchObject({ notRun: "notReceived" });
+    });
+
+    test("files_back_mid_chain_fail_closed: a stand-in listed while the manifest could not be read fails when it reads again", async () => {
+      writeManifest();
+      const good = readFileSync(manifest(), "utf8");
+      writeFileSync(manifest(), "{ not json");
+      const p = source();
+      expect(p.rows().filter((r) => r.event === "PreCommand").map((r) => r.handler)).toEqual([UNREADABLE]);
+      writeFileSync(manifest(), good);
+      const r = await p.run(hook("PreCommand", UNREADABLE), req("PreCommand"), at);
+      expect(r).toMatchObject({ kind: "unavailable" });
+      expect(r).not.toHaveProperty("notRun");
+      // The next listing has the real handlers again.
+      expect(p.rows().map((x) => x.handler)).toEqual(["guard", "seen"]);
+    });
   });
 
   test("in_flight_crash_loop_or_revocation_fails_closed: a hook job that fails PLUGIN_CRASH_LOOP or PLUGIN_REVOKED blocks; PLUGIN_DISABLED does not", () => {

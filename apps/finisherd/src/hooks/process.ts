@@ -82,8 +82,8 @@ export interface HookFailure {
    * blocking event it blocks with this state as its reason (`plugin-closed.ts`), never passes.
    */
   readonly closed?: "crashLoop" | "revoked" | "unreadable" | "storeMissing";
-  /** The plugin's installed version, for a `storeMissing` block's fix. */
-  readonly closedVersion?: string;
+  /** The plugin's installed version and whether it comes with the app, for a `storeMissing` block's fix. */
+  readonly closedInstall?: { readonly version: string; readonly bundled: boolean };
 }
 
 /**

@@ -29,18 +29,30 @@ const WHY: Readonly<Record<PluginBlockState, string>> = {
   crashLoop: "is in a crash loop (it crashed three times within ten minutes)",
   revoked: "was revoked",
   unreadable: "has a manifest the server cannot read",
-  storeMissing: "has its plugin files missing: reinstall it",
+  storeMissing: "has its plugin files missing",
 };
 
-/** The fix a person is given: what lifts the blocker (`version`: the installed one, named for `storeMissing`). */
-export function pluginBlockedFix(id: string, state: PluginBlockState, version?: string): string {
+/** What a `storeMissing` fix names: the installed version, and whether the plugin comes with the app (restored at start). */
+export interface PluginInstall {
+  readonly version: string;
+  readonly bundled: boolean;
+}
+
+/** How a person puts a plugin's missing files back (`storeMissing`). */
+export function reinstallFix(id: string, install?: PluginInstall): string {
+  if (install?.bundled === true) return "restart the server to restore its files from the app (reinstall Finisher if that does not)";
+  return `reinstall it (finisherd plugin install ${id}${install === undefined ? "" : `@${install.version}`})`;
+}
+
+/** The fix a person is given: what lifts the blocker (`install`: named for `storeMissing`). */
+export function pluginBlockedFix(id: string, state: PluginBlockState, install?: PluginInstall): string {
   const back =
     state === "crashLoop"
       ? `fix the plugin's crash and re-enable it (finisherd plugin enable ${id})`
       : state === "revoked"
         ? "install a version its revocation does not name (a bundled plugin: reinstall Finisher)"
         : state === "storeMissing"
-          ? `reinstall it (finisherd plugin install ${id}${version === undefined ? "" : `@${version}`})`
+          ? reinstallFix(id, install)
           : "restore its store folder (reinstall it)";
   return `the plugin ${id} ${WHY[state]}, so its blocking hooks fail closed: a person may ${back}, or disable it (finisherd plugin disable ${id}) or remove it to lift them`;
 }
@@ -49,14 +61,14 @@ export function pluginBlockedFix(id: string, state: PluginBlockState, version?: 
 export function pluginBlockedError(
   event: HookEvent,
   b: { readonly hook: string; readonly reason: string; readonly layer: string },
-  p: { readonly id: string; readonly state: PluginBlockState; readonly version?: string },
+  p: { readonly id: string; readonly state: PluginBlockState; readonly install?: PluginInstall },
 ): FinError {
   const why = p.state === "storeMissing" ? "plugin files missing: reinstall" : `the plugin ${p.id} ${WHY[p.state]}`;
   return finError(
     "HOOK_BLOCKED",
     `the ${event} hook ${b.hook} blocked this: ${why}${p.state === "storeMissing" ? ` (the plugin ${p.id})` : ""}, and its blocking hooks fail closed`,
     { hook: b.hook, reason: b.reason, event, layer: b.layer, plugin: p.id, pluginState: p.state },
-    pluginBlockedFix(p.id, p.state, p.version),
+    pluginBlockedFix(p.id, p.state, p.install),
   );
 }
 

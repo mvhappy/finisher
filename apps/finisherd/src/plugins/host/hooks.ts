@@ -57,6 +57,7 @@ import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { hostRoots } from "./log.ts";
+import { grantsOf } from "../store-sync.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
@@ -310,14 +311,21 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const closed = gone ? "storeMissing" : hooks === undefined ? "unreadable" : closedState(row.state);
       if (row.state !== "active" && closed === undefined) return notReceived("the plugin is not enabled");
       const entry = applying(row, hooks).find((c) => c.event === h.event && c.handler === h.id);
-      if (entry === undefined) return notReceived("the plugin does not declare this handler");
-      const grants = d.tables.grants(row.id).map((g) => JSON.parse(g) as Permission);
+      // The engine listed `h` earlier in this dispatch (#192 review): the plugin's files may have
+      // gone or come back since. On a blocking-before event neither lets the call through: a
+      // handler of a plugin that cannot run now stands as its blocker whatever its id, and a
+      // stand-in (`UNREADABLE`) whose plugin reads again fails (closed), as its real handlers were not listed.
+      const blocking = HOOK_CLASSES[h.event] === "blockingBefore";
+      const stale = entry === undefined && blocking && closed === undefined && h.id === UNREADABLE;
+      if (entry === undefined && !(blocking && closed !== undefined) && !stale) return notReceived("the plugin does not declare this handler");
+      const grants = grantsOf(d.tables.grants(row.id));
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
       const rights = d.rightsOf(at.principal, grants, isAgentSession(at.principal) ? sessionReach(at.session) : undefined);
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
-      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedVersion: row.version } : {}) };
+      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: { version: row.version, bundled: row.source === "bundled" } } : {}) };
+      if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       return runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
     },

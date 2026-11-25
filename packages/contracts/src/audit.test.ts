@@ -63,6 +63,9 @@ describe("audit details", () => {
     expect(auditDetailsValid("hook.block", row)).toBe(true);
     expect(auditDetailsValid("hook.block", { ...row, event: "PostCommand", after: true })).toBe(true);
     expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: "managed.unreadable", layer: "managed" })).toBe(true);
+    // A plugin's stand-in (`plugin:<id>/.manifest`, #192), and nothing else with a dot.
+    expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: ".manifest", layer: "plugin", pluginId: "@acme/guard" })).toBe(true);
+    expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: ".other", layer: "plugin" })).toBe(false);
     expect(auditDetailsValid("hook.block", { event: "JobDone", hookId: "x", layer: "plugin" })).toBe(true);
     // A plugin handler's row names its plugin (7F Task 10); never a version or a free word there.
     expect(auditDetailsValid("hook.block", { event: "PreCommand", hookId: "guard", layer: "plugin", pluginId: "@test/probe", projectId: id })).toBe(true);

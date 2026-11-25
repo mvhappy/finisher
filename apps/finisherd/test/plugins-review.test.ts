@@ -368,6 +368,32 @@ describe("L3 and L4: the store and the rows agree", () => {
     await run(s.plugins.reconcileStore());
     expect(s.plugins.problems()).toEqual([]);
   });
+
+  test("refill_with_other_bytes_is_refused (#192 review): the same version with another tree does not replace the approved package", async () => {
+    const s = await f.setup({ packages: [GUARD] });
+    await installCode(s, "@acme/guard");
+    enable(s, "@acme/guard");
+    rmSync(storeOf("@acme/guard"), { recursive: true });
+    // Another registry under the same id lists 1.0.0 with other bytes (one more permission).
+    await swapRegistry(s, f.registry({ packages: [code("@acme/guard", "1.0.0", [{ perm: "project:read" }, { perm: "hooks:observe", hooks: ["SessionEnd", "PreMerge", "PreCommand"] }])] }));
+    const e = await failure(s.life.plan({ id: "@acme/guard", version: "1.0.0", registry: "team" }, CONSOLE));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLUGIN_ALREADY_INSTALLED", "treeChanged"]);
+    expect(e?.fix).toContain("finisherd plugin remove @acme/guard");
+    // Nothing changed: no folder, the row as it was, no plan left.
+    expect(f.storeDirs("@acme/guard")).toEqual([]);
+    expect(s.tables.installedOne("@acme/guard")).toMatchObject({ version: "1.0.0", enabled: true, state: "active" });
+    expect(f.control.db.prepare("SELECT COUNT(*) AS n FROM plugin_plans").get()).toEqual({ n: 0 });
+  });
+
+  test("corrupt_grant_fails_closed_at_start (#192 review): a grant row that does not parse counts as guarding and does not stop the check", async () => {
+    const s = await f.setup({ packages: [WATCH] });
+    await installCode(s, "@acme/watch");
+    enable(s, "@acme/watch");
+    f.control.db.prepare("UPDATE plugin_grants SET permission = '{not json' WHERE pluginId = ?").run("@acme/watch");
+    rmSync(storeOf("@acme/watch"), { recursive: true });
+    await run(s.plugins.reconcileStore());
+    expect(s.tables.installedOne("@acme/watch")).toMatchObject({ enabled: true, state: "active" });
+  });
 });
 
 describe("L5: audit details", () => {

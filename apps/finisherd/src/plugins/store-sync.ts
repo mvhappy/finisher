@@ -13,8 +13,10 @@
 // plugin has no row but the store is not ours to judge: only versions no row names go.
 import { Effect } from "effect";
 import { type FinError, HOOK_CLASSES, type HookEvent } from "@finisher/contracts";
+import type { Permission } from "@finisher/core-types";
 import type { Registry } from "@finisher/fin-node";
 import { attempt, attemptJson } from "../errors.ts";
+import { reinstallFix } from "../hooks/plugin-closed.ts";
 import type { PluginTables } from "./tables.ts";
 
 /** A row whose package folder is not in the store. */
@@ -30,23 +32,50 @@ interface StoreDir {
   readonly dir: string;
 }
 
-/** Whether `grants` (as stored) name a blocking-before event in a `hooks:observe` grant: the plugin guards something. */
-export function guardsByGrant(grants: ReadonlyArray<string>): boolean {
-  return grants.some((g) => {
-    const p = JSON.parse(g) as { perm?: unknown; hooks?: unknown };
-    return p.perm === "hooks:observe" && Array.isArray(p.hooks) && p.hooks.some((e) => typeof e === "string" && Object.hasOwn(HOOK_CLASSES, e) && HOOK_CLASSES[e as HookEvent] === "blockingBefore");
+const BLOCKING = (Object.keys(HOOK_CLASSES) as HookEvent[]).filter((e) => HOOK_CLASSES[e] === "blockingBefore");
+
+/**
+ * Stored grants (canonical JSON) as permissions. One that does not parse (`control.db` edited)
+ * stands as `hooks:observe` on every blocking-before event: it fails closed for that plugin
+ * (its guards stay; #192 review) and never stops the server's start.
+ */
+export function grantsOf(stored: ReadonlyArray<string>): Permission[] {
+  return stored.map((g) => {
+    try {
+      const p = JSON.parse(g) as Permission | null;
+      if (p !== null && typeof p === "object" && typeof p.perm === "string") return p;
+    } catch {
+      // As below.
+    }
+    return { perm: "hooks:observe", hooks: [...BLOCKING] } as Permission;
   });
 }
 
+/** Whether `grants` (as stored) name a blocking-before event in a `hooks:observe` grant: the plugin guards something. */
+export function guardsByGrant(grants: ReadonlyArray<string>): boolean {
+  return grantsOf(grants).some((p) => p.perm === "hooks:observe" && Array.isArray(p.hooks) && p.hooks.some((e) => typeof e === "string" && BLOCKING.includes(e as HookEvent)));
+}
+
 /** What a start notice says of a row whose folder is missing (`kept`: it stays enabled, failing closed). */
-const missingNotice = (r: { readonly id: string; readonly version: string }, kept: boolean): string =>
-  `finisherd: plugin ${r.id} ${r.version}: plugin files missing: reinstall (finisherd plugin install ${r.id}@${r.version})` +
+const missingNotice = (r: { readonly id: string; readonly version: string; readonly source: string }, kept: boolean): string =>
+  `finisherd: plugin ${r.id} ${r.version}: plugin files missing: ${reinstallFix(r.id, { version: r.version, bundled: r.source === "bundled" })}` +
   (kept ? "; it stays enabled and its blocking hooks fail closed until it is reinstalled, disabled or removed" : "; it was disabled");
+
+export interface ReconcileOptions {
+  /**
+   * At start the bundled plugins' sync runs between two checks and puts a bundled row's missing
+   * folder back (`lifecycle.installBundled`): `defer` (the first) lists such a row but leaves it
+   * as it is, without a notice; `only` (the second) settles the bundled rows still missing and
+   * lists the rest without a second notice. Without it, every row is settled.
+   */
+  readonly bundled?: "defer" | "only";
+}
 
 export function reconcileStore(
   native: Registry,
   tables: PluginTables,
   clock: () => number,
+  options: ReconcileOptions = {},
 ): Effect.Effect<{ readonly removed: StoreDir[]; readonly problems: StoreProblem[]; readonly notices: string[] }, FinError> {
   return Effect.gen(function* () {
     const dirs = yield* attemptJson<StoreDir[]>(() => native.installedDirs());
@@ -68,7 +97,7 @@ export function reconcileStore(
       // A developer plugin (sp8b Task 11) is served from its own folder, never the store.
       if (r.source === "dev" || dirs.some((d) => d.dir === r.dir)) continue;
       problems.push({ id: r.id, version: r.version, reason: "storeMissing" });
-      if (!r.enabled) continue;
+      if (!r.enabled || (options.bundled === "defer" && r.source === "bundled") || (options.bundled === "only" && r.source !== "bundled")) continue;
       const kept = r.kind === "code" && guardsByGrant(tables.grants(r.id));
       if (!kept) tables.setState(r.id, false, r.state === "active" ? "disabled" : r.state, clock());
       notices.push(missingNotice(r, kept));
