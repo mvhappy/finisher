@@ -21,6 +21,10 @@ use crate::output::usage;
 #[derive(Debug, Clone, Subcommand)]
 pub enum ServerCmd {
     /// Renew this server data's id at the next start (a new device hash in every project).
+    ///
+    /// The next finisherd start then marks the environment moved (devices wait). On a clone,
+    /// run `finisherd env reset` (a new environment); run on the original machine,
+    /// `finisherd env adopt` keeps the environment.
     ResetId,
 }
 

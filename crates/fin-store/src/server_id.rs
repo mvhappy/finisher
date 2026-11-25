@@ -307,6 +307,8 @@ pub(crate) fn mark_shared(server_data: &Path, id: &str) -> Result<(), StoreError
 /// spec 4 §4.9.7 check 4): the next [`server_identity`] mints a new id (`reset`), so every
 /// project sees a new device hash. Like [`mark_shared`]'s, the marker lists ids, one per line,
 /// under the `server-id.lock`; an id it lists is renewed once, a fresh one is not in it. The
+/// marker only grows, never pruned: harmless, since an id is minted once, so a listed id never
+/// comes back as the current one, and a server data reset a few times lists a few ids. The
 /// caller makes sure no server runs on this server data. No id file yet: nothing to reset
 /// (`None`); otherwise the id marked.
 pub fn mark_reset(server_data: &Path) -> Result<Option<String>, StoreError> {

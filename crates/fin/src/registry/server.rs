@@ -18,7 +18,7 @@ pub const COMMANDS: &[Command] = &[Command {
         "server.reset-id",
         "server",
         "",
-        "renew this server data's id at the next start, a new device hash in every project (offline; SERVER_RUNNING exit 5 while finisherd runs)",
+        "renew this server data's id at the next start, a new device hash in every project (offline; SERVER_RUNNING exit 5 while finisherd runs); the environment then shows moved: a clone then runs finisherd env reset, the original machine finisherd env adopt",
         || schema_of::<project::NoArgs>("server.reset-id"),
     )
 }];
