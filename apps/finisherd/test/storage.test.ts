@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect, Exit, Fiber, PubSub, Scope, Stream } from "effect";
@@ -400,6 +401,30 @@ describe("engine events in the registry", () => {
     await until(() => (again.revs.length === 1 ? true : undefined), 5_000, "rev 1 again");
     expect(r.engineOf(projectId)).not.toBe(engine);
   });
+
+  test("an engine whose store was not reopened after a seed rebuild's swap is evicted; the next call reopens the project (#762)", async () => {
+    const r = await registry();
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+    const exported = async () => ((await run(r.status(projectId))) as { branches: { exportedThrough: number }[] }).branches[0]?.exportedThrough === 1;
+    for (let end = Date.now() + 10_000; !(await exported()); await new Promise((res) => setTimeout(res, 100))) {
+      if (Date.now() > end) throw new Error("tx-0 was never exported");
+    }
+    // Main's seed differs from the log, as a background replay would record: rebuilt in session.
+    const db = new DatabaseSync(join(tmp, "sd", "projects", projectId, "project.fdb"));
+    try {
+      db.prepare("INSERT INTO meta (key, value) VALUES ('seedDiffers.main', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    } finally {
+      db.close();
+    }
+    const engine = r.engineOf(projectId)!;
+    engine.failNextSeedRebuildReconnectForTest();
+    engine.setAutoIdleForTest(0);
+    await until(() => (r.engineOf(projectId) === undefined ? true : undefined), 20_000, "the eviction");
+    expect(((await run(r.snapshot(projectId, "main"))) as { rev: number }).rev).toBe(1);
+    expect(r.engineOf(projectId)).not.toBe(engine);
+    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
+  }, 40_000);
 
   test("an idle engine is closed (lease released) and the next call reopens it", async () => {
     const r = await registry({ idleCloseMs: 300 });
