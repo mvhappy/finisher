@@ -193,7 +193,7 @@ fn wave_levels_header() {
     let p = wave_params("fp");
     let r = outcome(&run_wave(&job, &p, None), "fp").unwrap();
     assert_eq!(r.key, p.key);
-    assert_eq!((r.levels, r.from), (5, WaveFrom::Decode));
+    assert_eq!((r.levels_total, r.from), (5, WaveFrom::Decode));
     let bytes = peaks_bytes(&job, &p.key);
     assert_eq!(r.bytes, bytes.len() as u64);
     assert_eq!(&bytes[..8], b"FINWAVE1");
