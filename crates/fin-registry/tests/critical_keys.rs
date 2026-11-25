@@ -157,7 +157,7 @@ fn search_info_and_status_mark_what_install_refuses_before_download() {
 }
 
 #[test]
-fn an_unknown_platform_matches_no_host() {
+fn an_unknown_platform_matches_no_host_and_needs_a_newer_one() {
     let (mut r, acme) = with_legacy();
     let native = |platforms: Value| json!({ "kind": "code", "platforms": platforms });
     forge(

@@ -11004,7 +11004,8 @@ export interface Listing {
 }
 /**
  * Why this host cannot use a version: the signed `custom` keys it does not understand
- * (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know.
+ * (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,
+ * `platforms` for a platform it does not know.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "NeedsNewerHost".
@@ -13967,7 +13968,7 @@ export interface TargetCustom {
    */
   permissionsDigest: string;
   /**
-   * An unknown platform matches no host.
+   * An unknown platform matches no host and needs a newer host.
    */
   platforms?: (Platform | string)[];
   /**

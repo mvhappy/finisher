@@ -15785,7 +15785,7 @@
       "x-fin-class": "meta"
     },
     "NeedsNewerHost": {
-      "description": "Why this host cannot use a version: the signed `custom` keys it does not understand\n(`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know.",
+      "description": "Why this host cannot use a version: the signed `custom` keys it does not understand\n(`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,\n`platforms` for a platform it does not know.",
       "properties": {
         "keys": {
           "items": {
@@ -25441,7 +25441,7 @@
           "type": "string"
         },
         "platforms": {
-          "description": "An unknown platform matches no host.",
+          "description": "An unknown platform matches no host and needs a newer host.",
           "items": {
             "anyOf": [
               {

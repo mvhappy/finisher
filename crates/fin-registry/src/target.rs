@@ -22,7 +22,7 @@ pub struct TargetCustom {
     /// An unknown kind reads as needing a newer host ([`TargetCustom::needs_newer_host`]).
     pub kind: Lenient<PluginKind>,
     pub host_api: String,
-    /// An unknown platform matches no host.
+    /// An unknown platform matches no host and needs a newer host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<Lenient<Platform>>,
     pub license: String,

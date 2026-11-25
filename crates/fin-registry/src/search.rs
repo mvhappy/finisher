@@ -7,7 +7,7 @@
 //! `platformExcluded` its `PLUGIN_PLATFORM` details ([`fin_plugin_api::platform_excluded`],
 //! #481), and `nodeExcluded` its `PLUGIN_NODE_VERSION` details, from the signed `node` range
 //! ([`fin_plugin_api::node_excluded`], #535). A version whose signed `custom` this host cannot
-//! use (a key `critical` lists that it does not know, or a `kind` it does not know) is marked
+//! use (a key `critical` lists that it does not know, or a `kind` or platform it does not know) is marked
 //! `needsNewerHost`, never hidden (#652).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +45,8 @@ pub struct HostCaps {
 }
 
 /// Why this host cannot use a version: the signed `custom` keys it does not understand
-/// (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know.
+/// (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,
+/// `platforms` for a platform it does not know.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NeedsNewerHost {
