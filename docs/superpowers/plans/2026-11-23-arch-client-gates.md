@@ -473,13 +473,13 @@ same project works.
    `modelSchema {version, minReader}` in `ServerHelloSuccess`: a hint that can disagree with the
    project's data, on a parked contract file.
    - Decided (design review, 2026-11-23): (a).
-3. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
+3. **Skew in the other direction** (a client one step ahead of the server): out of D49's
+   wording; recorded as a follow-up issue when Task 6 lands, not built here.
+4. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
    tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
    loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must
    prove the tolerant read (`check-skew-pin.mjs` requires `Session.writable` in a pin at 10 or
    later, and `skew.spec.ts` asserts the pin takes the tolerant branch).
-4. **Skew in the other direction** (a client one step ahead of the server): out of D49's
-   wording; recorded as a follow-up issue when Task 6 lands, not built here.
 
 - **Review fixes (Codex, 2026-11-23).** (1) **S1 is real and required.** The page loads
   the pinned build's production modules from a second folder of the served harness directory
