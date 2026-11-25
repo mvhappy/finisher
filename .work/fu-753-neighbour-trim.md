@@ -22,10 +22,12 @@ Facing edge: the neighbour's end on the prev side, its start on the next side.
    neighbour exists only below the record (compared with the length read above), unchanged.
 
 ## Status
-- Step 1 done: cases found, rule above. Step 2: tests then code.
+- Rule implemented (seen_frame.rs), cases_753.rs (3 pinned + hand case B, 2 counter-cases), spec.
+- Rule 2 has no case that bites (its counter-case is refused by other reads too): kept as is.
 
 ## Next step
-- Pin A-C + counter-cases (cases_753.rs), implement in seen_frame.rs, sweep, spec §4.3.
+- Coordinator review and merge; then close #753 citing the merge.
 
 ## Last verification
-- Baseline sweep seeds 1-200 x 4096 (release): all four runners pass.
+- Sweep seeds 1-200 x 4096, release, all four runners: 0 failures; shares unchanged at 0.1 per
+  mille, no floor moves. fin-core --features test-hooks: green.
