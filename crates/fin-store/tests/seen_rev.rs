@@ -437,7 +437,7 @@ fn window_records_are_decoded_once() {
 /// `INVALID_FORMAT`.
 #[test]
 fn stale_write_on_a_forward_built_base() {
-    let every = 200;
+    let every = fin_store::SNAPSHOT_EVERY;
     let mut p = long((every - 2 + 1) as usize);
     let (c1, c2) = (p.c[0].clone(), p.c[1].clone());
     assert_eq!(p.s.head(MAIN), every + 1);

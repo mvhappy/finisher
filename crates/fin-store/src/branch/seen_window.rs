@@ -50,8 +50,8 @@ impl crate::Store {
 /// then the cursor's generation, checked as a base's is ([`history::check`]), against
 /// `seenRev`. A tx without `seenRev` is not checked, and a `seenGeneration` beside none is
 /// ignored, not refused (#661): the server drops an agent's or MCP client's own `seenRev`
-/// (`chain/seen.ts`: it stamps the window itself, or sends the write unjudged when it has no
-/// cursor and no generation to stamp) and leaves the payload's `seenGeneration` in the
+/// (`chain/seen.ts`: it stamps the window itself; without cursors configured,
+/// `chain.ts`'s `dropSeenRev`, it sends the write unjudged) and leaves the payload's `seenGeneration` in the
 /// commit's meta, so a refusal would refuse a write for a field the server removed. With no
 /// `seenRev` there is no window, so the generation judges nothing.
 pub(crate) fn check_cursor(
