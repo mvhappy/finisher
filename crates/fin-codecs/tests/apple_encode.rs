@@ -409,6 +409,9 @@ fn export_signals_its_level_and_caps_its_rate() {
 fn export_on_heavy_grain_fits_the_level_hrd() {
     const MAX_BR: f64 = 25_000_000.0;
     const CPB: f64 = 31_250_000.0;
+    // Ten seconds, so the buffer is seen to refill after the first frames (made per index:
+    // `encode_all` may start again from the first frame).
+    const FRAMES: u32 = 300;
     let social = Size::new(1080, 1920);
     let c = cfg(
         VideoCodec::H264,
@@ -420,30 +423,61 @@ fn export_on_heavy_grain_fits_the_level_hrd() {
     let Some(mut s) = open(&c) else {
         return;
     };
-    let (packets, _) = encode(&mut s, &grain_frames(social, 60, 32));
+    let packets = encode_all(&mut s, FRAMES, |i| grain_frame(social, i, 32)).unwrap();
+    assert_eq!(packets.len(), FRAMES as usize, "one access unit a frame");
+    assert!(
+        packets.windows(2).all(|w| w[0].pts < w[1].pts),
+        "decoding order is presentation order (no B-frames)"
+    );
     let bits: Vec<f64> = packets.iter().map(|p| 8.0 * p.data.len() as f64).collect();
-    let first_second: f64 = bits.iter().take(30).sum();
+    let seconds: Vec<f64> = bits
+        .chunks(30)
+        .map(|c| c.iter().sum::<f64>() / 1e6)
+        .collect();
     let (delay, frame) = (CPB / MAX_BR, 1.0 / 30.0);
     // VBR: arrival at MaxBR whenever the buffer has room; `fill` is the buffer before each
-    // removal, `low` the least it held after one.
-    let (mut fill, mut at, mut low) = (0.0f64, 0.0f64, f64::MAX);
+    // removal; the least it held after one, and at which access unit.
+    let (mut fill, mut at, mut low) = (0.0f64, 0.0f64, (f64::MAX, 0usize));
     for (i, b) in bits.iter().enumerate() {
         let remove = delay + i as f64 * frame;
         fill = (fill + (remove - at) * MAX_BR).min(CPB);
         at = remove;
         assert!(
             fill >= *b,
-            "access unit {i} ({b} bits) underflows the CPB holding {fill:.0} bits"
+            "access unit {i} ({b} bits) underflows the CPB holding {fill:.0} bits; seconds (Mbit): {seconds:.2?}"
         );
         fill -= b;
-        low = low.min(fill);
+        if fill < low.0 {
+            low = (fill, i);
+        }
     }
     eprintln!(
-        "±32 grain at 12 Mb/s: first second {:.2} Mbit, CPB low {:.2} of {:.2} Mbit",
-        first_second / 1e6,
-        low / 1e6,
-        CPB / 1e6
+        "±32 grain at 12 Mb/s, Mbit per second: {seconds:.2?}; CPB low {:.2} of {:.2} Mbit at access unit {}, {:.2} after the last",
+        low.0 / 1e6,
+        CPB / 1e6,
+        low.1,
+        fill / 1e6
     );
+    // The buffer recovered: the low point is behind it, not cut off by the end of the clip.
+    let last = *seconds.last().unwrap();
+    assert!(
+        last * 1e6 <= MAX_BR && low.1 < bits.len() - 30,
+        "the stream still drains the CPB in its last second ({last:.2} Mbit, low at {})",
+        low.1
+    );
+}
+
+/// Frame `i` of [`grain_frames`]-like grain, from `i` alone (an LCG seeded by the index).
+fn grain_frame(size: Size, i: u32, amp: u32) -> RawFrame {
+    let mut x = 0x2545_f491_u32 ^ i.wrapping_mul(0x9e37_79b9);
+    let mut byte = move || {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (128 + (x >> 16) % (2 * amp + 1) - amp) as u8
+    };
+    let (w, h) = (size.width as usize, size.height as usize);
+    let y = (0..w * h).map(|_| byte()).collect();
+    let uv = (0..w * h.div_ceil(2)).map(|_| byte()).collect();
+    RawFrame::nv12(size, y, uv)
 }
 
 /// 6E Batch J review (VideoToolbox session mode): the software-held backend (an export the
