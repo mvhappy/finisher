@@ -232,12 +232,12 @@ function checkUnion(s, res, where, out) {
   const br = variants(s, res);
   if (br.length < 2 || !br.some(isObject)) return;
   if (!br.every(isObject)) {
-    out.push(finding("OUTPUT_UNION_TAG", where.key, where, `${where.id}: ${where.path}: a union mixes objects and other values; give it one type`));
+    out.push(finding("OUTPUT_UNION_TAG", where.key || ROOT, where, `${where.id}: ${where.path}: a union mixes objects and other values; give it one type`));
     return;
   }
   const keys = new Set(br.flatMap((b) => Object.keys(b.properties ?? {})));
   if (![...keys].some((k) => tags(br, k, res))) {
-    out.push(finding("OUTPUT_UNION_TAG", where.key, where, `${where.id}: ${where.path}: a union of ${br.length} objects has no tag (a key every branch requires, with string literals no other branch has)`));
+    out.push(finding("OUTPUT_UNION_TAG", where.key || ROOT, where, `${where.id}: ${where.path}: a union of ${br.length} objects has no tag (a key every branch requires, with string literals no other branch has)`));
   }
 }
 

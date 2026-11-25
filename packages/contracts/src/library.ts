@@ -146,7 +146,7 @@ export type LibraryAddResult = typeof LibraryAddSuccess.Type;
 
 /** `library.remove` (`library.admin`): cancels its jobs and deletes its catalog; the files under the root are never touched. */
 export const LibraryRemovePayload = Schema.Struct({ id: LibraryRef, challenge: ChallengeField });
-export const LibraryRemoveSuccess = Schema.Struct({});
+export { EmptySuccess as LibraryRemoveSuccess } from "./rpc-results.ts";
 
 /**
  * `library.set`: `name`, `include`, `exclude`, `kinds`, `scan`, `paused` and `stages` need

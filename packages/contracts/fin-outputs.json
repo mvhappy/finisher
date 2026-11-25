@@ -48746,6 +48746,14 @@
             "codec": {
               "$ref": "#/$defs/VideoCodec"
             },
+            "envId": {
+              "default": null,
+              "description": "A hardware encoder's quality environment (#285): the worker's digest of its adapter's\ndriver and the OS build; absent for software encoders.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "exportQuality": {
               "anyOf": [
                 {

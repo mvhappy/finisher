@@ -23,6 +23,9 @@
 import { Schema, SchemaTransformation } from "effect";
 import { ContentBlockOut, KnownNodeKind } from "./agent-events.ts";
 import { ToolKind } from "./agent-nodes.ts";
+import { inline, kept } from "./kept.ts";
+
+export { strictPayloads } from "./kept.ts";
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const Str = Schema.String;
@@ -31,31 +34,6 @@ const rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
 
 /** A tolerant record: `fields` typed, any other member kept (D39). */
 const tolerant = <F extends Schema.Struct.Fields>(fields: F) => Schema.StructWithRest(Schema.Struct(fields), rest);
-
-/** The JSON Schema of `s`, inline (a payload's schemas name no definitions). */
-function inline(s: Schema.Top): Record<string, unknown> {
-  const doc = Schema.toJsonSchemaDocument(s);
-  if (Object.keys(doc.definitions ?? {}).length > 0) throw new Error("a kept payload's schema must not reference definitions");
-  return doc.schema as Record<string, unknown>;
-}
-
-/**
- * Whether payloads are checked against their kind (#771): only under `FIN_STRICT_ERRORS=1`, the
- * tests' switch (`vitest.config.ts`, `scripts/e2e.mjs`, `fin`'s test server), read at each check.
- */
-export const strictPayloads = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.FIN_STRICT_ERRORS === "1";
-
-/**
- * An object passed through untouched (its key order and members it does not name kept): typed as
- * `typed`'s type; its JSON Schema `typed`'s. Checked against `typed` only when `strictPayloads()`:
- * a test fails on a writer that broke its kind's record, production relays the payload as stored.
- */
-export function kept<S extends Schema.Top>(typed: S): Schema.Codec<S["Type"], { readonly [k: string]: unknown }> {
-  const is = Schema.is(typed as unknown as Schema.Codec<unknown>);
-  const json = inline(typed);
-  // On `Any` (`{}`), the filter's JSON Schema is the whole schema, not an `allOf` member (`Unknown` drops it).
-  return Schema.Any.check(Schema.makeFilter((v) => !strictPayloads() || is(v), { expected: "the payload of its kind", toJsonSchema: () => json })) as unknown as Schema.Codec<S["Type"], { readonly [k: string]: unknown }>;
-}
 
 /**
  * A stored key's value: typed by `s`, its JSON Schema marked `"x-stored": name` (a name

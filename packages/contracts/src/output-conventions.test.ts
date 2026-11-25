@@ -13,7 +13,7 @@ import { expect, test } from "vitest";
 import { conventions } from "../../../scripts/output-conventions.mjs";
 import { ModelsListSuccess } from "./analysis-models.ts";
 import { CommittedTxSchema } from "./generated/schemas.ts";
-import { LibraryFileSchema } from "./library.ts";
+import { LibraryFileSchema, LibraryStageRowSchema } from "./library.ts";
 import { PresenceStateView } from "./presence.ts";
 import { MediaTemplatesSuccess } from "./render.ts";
 import { FinRpcs } from "./rpc.ts";
@@ -50,22 +50,27 @@ test("every RPC result, stream element and fin output keeps the output conventio
   expect(findings).toEqual([]);
 });
 
-test("a typed RPC value keeps every key it carries (#740: typing changes no byte)", () => {
+/** The bytes `s` sends for `v`: typing changes none (#740), key order included. */
+const bytes = (s: Schema.Top, v: unknown) => JSON.stringify(Schema.encodeUnknownSync(s as Schema.Codec<unknown>)(v));
+
+test("a typed RPC value keeps every key it carries, in its order (#740: typing changes no byte)", () => {
   // The stored boundary (`stored`): any object, kept whole, its JSON Schema the marker.
   const rec = { rev: 3, tx: { id: "t" }, newer: { kept: [1, 2] } };
-  expect(Schema.encodeUnknownSync(CommittedTxSchema)(rec)).toEqual(rec);
-  expect(Schema.decodeUnknownSync(CommittedTxSchema)(rec)).toEqual(rec);
+  expect(bytes(CommittedTxSchema, rec)).toBe(JSON.stringify(rec));
+  expect(JSON.stringify(Schema.decodeUnknownSync(CommittedTxSchema)(rec))).toBe(JSON.stringify(rec));
   const probe = { kind: "media", fingerprint: "fp2:x", size: 1, later: true };
-  const file = Schema.encodeUnknownSync(Schema.Struct({ probe: LibraryFileSchema.fields.probe }))({ probe });
-  expect(file).toEqual({ probe });
+  expect(bytes(Schema.Struct({ probe: LibraryFileSchema.fields.probe }), { probe })).toBe(JSON.stringify({ probe }));
   expect(Schema.toJsonSchemaDocument(CommittedTxSchema).schema).toEqual({ type: "object", allOf: [{ "x-stored": "CommittedTx" }] });
-  // A refusal (`CoreError`) with keys its schema does not name.
-  const template = { name: "t", title: "T", templateVersion: 1, videoCodec: "h264", audioCodec: "aac", supported: false, unsupported: { code: "X", message: "m", details: {}, class: "usage", extra: 1 } };
-  expect(Schema.encodeUnknownSync(MediaTemplatesSuccess)({ templates: [template] })).toEqual({ templates: [template] });
+  // A refusal (`CoreError`) in its writer's order (not the schema's), with keys its schema does not name.
+  const template = { name: "t", title: "T", templateVersion: 1, videoCodec: "h264", audioCodec: "aac", supported: false, unsupported: { message: "m", code: "X", class: "usage", details: {}, extra: 1 } };
+  expect(bytes(MediaTemplatesSuccess, { templates: [template] })).toBe(JSON.stringify({ templates: [template] }));
   // A drag's ops, a job's grants, a model row, a review's conflicts: stored, kept whole.
   const op = { op: "item.move", item: "c1", by: "1", future: { x: 1 } };
   const state = Schema.encodeUnknownSync(PresenceStateView)({ drag: { branch: "main", ops: [op] } });
-  expect(state.drag?.ops).toEqual([op]);
-  const models = { models: [{ id: "m", newer: 1 }] };
-  expect(Schema.encodeUnknownSync(ModelsListSuccess)(models)).toEqual(models);
+  expect(JSON.stringify(state.drag?.ops)).toBe(JSON.stringify([op]));
+  const models = { models: [{ id: "m", newer: 1, alpha: 0 }] };
+  expect(bytes(ModelsListSuccess, models)).toBe(JSON.stringify(models));
+  // A stage row as the catalogue selects it (`queries.ts`: stage, version, state, code, jobId, attempts, updatedAt).
+  const row = { stage: "probe", version: "3", state: "done", code: null, jobId: null, attempts: 1, updatedAt: 5 };
+  expect(bytes(LibraryStageRowSchema, row)).toBe(JSON.stringify(row));
 });

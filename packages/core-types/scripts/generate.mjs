@@ -51,8 +51,40 @@ const ROOTS = [
   "CommitAnswer",
   // #571: a review's `plan` (`contracts/review-rpcs.ts`).
   "ReviewPlan",
+  // #740 review B2: the media job results the RPCs relay, renamed at the wire (#571, #771;
+  // `contracts/media-results.ts` types the answers from these).
+  "LookResult",
+  "ListenResult",
+  "MediaCapabilities",
+  "ProbeDeepResult",
+  "RenderResult",
+  "PreflightReport",
+  // #740 review B2: the other results the RPCs relay as Rust wrote them (each RPC's contract
+  // types its answer from these; the media ones in `contracts/media-results.ts`).
+  "AudioPlan",
+  "CacheGcResult",
+  "CacheStatus",
+  "ConsentState",
+  "DiagnosticsReport",
+  "FontsPlan",
+  "FontsStatus",
+  "FramePlan",
+  "Listing",
+  "MatteEncodeResult",
+  "ModelEvent",
+  "PcmResult",
+  "PluginCommandList",
+  "PluginInfo",
+  "ProxyResult",
+  "ProxyStatus",
+  "PurgeReport",
+  "RefreshReport",
+  "RegistryList",
+  "RegistryStatus",
+  "WaveResult",
 ];
-const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer"];
+// Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
+const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"];
 
 const cargo = spawnSync("cargo", ["run", "-q", "-p", "fin-store", "--example", "export_schema"], {
   cwd: repo,

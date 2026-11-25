@@ -23,7 +23,7 @@ export const ModelsFetchPayload = Schema.Struct({ models: Models });
 
 /** `models.watch {}`: every model's state change and progress, as they happen. */
 export const ModelsWatchPayload = Schema.Struct({});
-export const ModelEventSchema = Schema.Unknown;
+export { ModelEventWire as ModelEventSchema } from "./rpc-results.ts";
 export type ModelWatchEvent = Omit<ModelEvent, "verified">;
 
 /**

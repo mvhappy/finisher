@@ -31,5 +31,95 @@
     ],
     "reason": "the plugin-command pattern's answer is the plugin's own contract (`Output::Dynamic`, plan 2026-11-23-arch-fin-commands.md Task 3): fin declares no shape for it",
     "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:diagnostics.export (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (its lines' `ctx.project`, an id, is an object elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:fonts.catalog (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`fallback` a list, `licence` an object; `fonts ls` has a number and a string); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:jobs.workers (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`group` a number, `warm` a list, `stuck` a list beside `pools[].stuck` a boolean); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:media.frames (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`result.gpu.device` a number, as `look`'s `device` before #771; `result.toneMapped` a boolean, a string in `media.proxy`); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:media.previewFrames (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (its frames' `file` and `plan` strings and `frames` a list, as `look`'s before #571 and #771); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:plugin.command.run (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "rpc:plugin.plan (root)"
+    ],
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`plugin`, `source`, `licence` objects and `diff`'s `from`, `to`, `removed`; its warnings' `details` an open object); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNION_TAG",
+    "key": "(root)",
+    "at": [
+      "rpc:media.look (root)"
+    ],
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNION_TAG",
+    "key": "(root)",
+    "at": [
+      "rpc:media.listen (root)"
+    ],
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNION_TAG",
+    "key": "(root)",
+    "at": [
+      "rpc:media.render (root)"
+    ],
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`, `dryRun` `{preflight}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   }
 ]

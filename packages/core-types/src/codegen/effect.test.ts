@@ -60,6 +60,8 @@ test("arrays: mutable, fixed-length items and prefixItems as tuples", () => {
   expect(t({ type: "array", prefixItems: [{ type: "string" }, { type: "boolean" }], minItems: 2, maxItems: 2 })).toBe(
     "Schema.mutable(Schema.Tuple([Schema.String, Schema.Boolean]))",
   );
+  // a Rust set (#740 review B2: the consent's purposes)
+  expect(t({ type: "array", items: { type: "string" }, uniqueItems: true })).toBe("Schema.mutable(Schema.Array(Schema.String).check(Schema.isUnique()))");
 });
 
 test("objects: required and optional fields, quoted keys, maps", () => {
@@ -83,6 +85,7 @@ test("anything else fails loudly, naming the definition", () => {
     { type: "integer", format: "u128" },
     { type: "array", items: { type: "string" }, maxItems: 3 },
     { type: "array", items: { type: "string" }, minItems: 1 },
+    { type: "array", items: { type: "string" }, uniqueItems: true, minItems: 1 },
     { type: "array", prefixItems: [{ type: "string" }] },
     { type: "array" },
     { type: "object" },

@@ -19,7 +19,7 @@ export type {
 
 export const DiagnosticsStatusPayload = Schema.Struct({});
 /** `DiagnosticsReport`: the consent, the journal's state and counts per kind and project. */
-export const DiagnosticsStatusSuccess = Schema.Unknown;
+export { DiagnosticsStatusSuccess } from "./rpc-results.ts";
 
 /**
  * One page of the journal, oldest first. A caller that is not a person gets it redacted
@@ -42,14 +42,14 @@ export const DiagnosticsExportPayload = Schema.Struct({
    */
   store: Schema.optional(Schema.Literals(["diagnostics", "journal", "agentTraces"])),
 });
-export const DiagnosticsExportSuccess = Schema.Unknown;
+export { DiagnosticsExportSuccess } from "./rpc-results.ts";
 
 /**
  * `selector`: the journal's `PurgeSelector` (`"all"`, `{project: id}`, `{before: ms}`); answers
  * `PurgeReport`. Human-only, every selector.
  */
 export const DiagnosticsPurgePayload = Schema.Struct({ selector: Schema.Unknown, challenge: ChallengeField });
-export const DiagnosticsPurgeSuccess = Schema.Unknown;
+export { DiagnosticsPurgeSuccess } from "./rpc-results.ts";
 
 /**
  * The project's collection flag in `finisher.project.json` (needs the writer lease); `never`
@@ -80,7 +80,7 @@ export const DiagnosticsConsentPayload = Schema.Struct({
   value: Schema.Literals(["on", "off", "unset"]),
   challenge: ChallengeField,
 });
-export const DiagnosticsConsentSuccess = Schema.Unknown;
+export { DiagnosticsConsentSuccess } from "./rpc-results.ts";
 
 /**
  * An event from a client (`fin` and the MCP adapter: `cli.command`, `error.panic`; the console

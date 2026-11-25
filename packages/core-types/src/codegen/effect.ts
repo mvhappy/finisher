@@ -14,6 +14,7 @@
 // - `type: [T, "null"]` is `NullOr(T)`; `const`/`enum` are `Literal`/`Literals`;
 // - arrays are `Array` (mutable, as the generated types), or a `Tuple`: `prefixItems`, or
 //   `items` with `minItems` = `maxItems` (json-schema-to-typescript writes these as tuples);
+//   `uniqueItems` (a Rust set) an `Array` checked `isUnique`;
 // - `integer` is a `Number` checked `isInt`, `minimum`/`maximum` checks, string `pattern`s and
 //   lengths checks too;
 // - `true`/`{}` (any JSON) is `Unknown`; each `opaque` definition is a pass-through Rust has
@@ -313,7 +314,12 @@ function typed(s: Json, used: Set<string>): string {
 }
 
 function array(s: Json, used: Set<string>): string {
-  only(s, ["type", "items", "prefixItems", "minItems", "maxItems"]);
+  only(s, ["type", "items", "prefixItems", "minItems", "maxItems", "uniqueItems"]);
+  // A set (Rust's `BTreeSet`): an `Array` checked `isUnique`.
+  if (s.uniqueItems === true) {
+    if ("prefixItems" in s || "minItems" in s || "maxItems" in s || s.items === undefined || typeof s.items !== "object" || Array.isArray(s.items)) fail("uniqueItems other than a set", s);
+    return `Schema.mutable(Schema.Array(${expr(s.items, used)}).check(Schema.isUnique()))`;
+  }
   const { minItems: min, maxItems: max } = s;
   if (Array.isArray(s.prefixItems)) {
     const n = s.prefixItems.length;
