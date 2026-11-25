@@ -1,5 +1,6 @@
-// The `review.*` handlers and `history.drop` (5E plan Decision 23). The chain has checked scopes, reach and the item
-// (`review` resolver: the payload carries the item's `projectId`, `source` and `target`); a
+// The `review.*` handlers and `history.drop` (5E plan Decision 23). The chain has checked
+// scopes, reach and the item (`review` resolver: the payload carries the item's `projectId`,
+// `source` and `target`); a
 // project another principal reaches is `PROJECT_NOT_FOUND` before this. `review.decide|merge|
 // close` are writes: their records carry the chain's guard (`writeGuardOf`) and, for a
 // credential, the author the chain stamped; the chain holds the project's policy gate until they
