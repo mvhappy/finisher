@@ -4,7 +4,6 @@
 //! to `registry_agent_tests.rs`, which pins `write`, `mutates` and the global flags per row and
 //! fails a row it does not list).
 
-use crate::commands::guide::GuideArgs;
 use crate::commands::{context, note, workspace};
 use crate::registry::{Command, Mark, schema_of};
 use crate::registry_output::output_of;
@@ -105,22 +104,6 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         aliases: &[],
         marks: &[],
         output: output_of::<crate::commands::agent::out::NoteOutput>(),
-    },
-    // Task 8: a read of the server's bundled topics (`agent.guide`).
-    Command {
-        ord: 1650,
-        name: "guide",
-        group: "agent",
-        args: "[<topic>]",
-        summary: "your role's skill topics (slug, summary); with a topic, its text",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<GuideArgs>("guide"),
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: output_of::<crate::commands::agent::out::GuideOutput>(),
     },
 ];
 

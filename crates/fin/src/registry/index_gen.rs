@@ -4,6 +4,8 @@
 use crate::registry::Command;
 use crate::registry_rpcs::Row;
 
+#[path = "agent.rs"]
+pub mod agent;
 #[path = "approval.rs"]
 pub mod approval;
 #[path = "asset.rs"]
@@ -105,6 +107,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (job::ORDER, job::COMMANDS),
     (library::ORDER, library::COMMANDS),
     (approval::ORDER, approval::COMMANDS),
+    (agent::ORDER, agent::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -142,4 +145,5 @@ pub const ROWS: &[&[Row]] = &[
     job::ROWS,
     library::ROWS,
     approval::ROWS,
+    agent::ROWS,
 ];

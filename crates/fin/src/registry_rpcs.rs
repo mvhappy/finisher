@@ -79,25 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    // 7B Task 6: `send` is a steer, which prompts an idle child itself; `ls` lists children.
-    row!("agent.spawn", rpc!("agent.session.start"), &["role"]),
-    row!("agent.wait", rpc!("agent.session.wait"), &["ids"]),
-    row!("agent.ls", rpc!("agent.session.list"), NONE),
-    row!("agent.send", rpc!("agent.session.steer"), &["sessionId"]),
-    row!("agent.stop", rpc!("agent.session.end"), &["sessionId"]),
-    // 7B Task 8: a parent's rollback of its own direct child.
-    row!(
-        "agent.rollback",
-        rpc!("agent.session.rollback"),
-        &["sessionId"]
-    ),
-    // 7B Decision 16 as amended (2026-11-13): a resume of a child the parent interrupted.
-    row!("agent.resume", rpc!("agent.session.resume"), &["sessionId"]),
-    row!(
-        "agent.interrupt",
-        rpc!("agent.session.interrupt"),
-        &["sessionId"]
-    ),
     // 7G Task 6: one server view; `budget` asks for its part only.
     row!(
         "context",
@@ -111,8 +92,6 @@ pub const ROWS: &[Row] = &[
     ),
     // 7G Task 7: a session's own note.
     row!("note", rpc!("agent.note"), NONE),
-    // 7G Task 8: the bundled skill topics.
-    row!("guide", rpc!("agent.guide"), &["topic"]),
     // 7G Task 11: the workspace; a gc's card names its list.
     row!("workspace.ls", rpc!("workspace.list"), P),
     row!("workspace.gc", rpc!("workspace.gc"), &["projectId", "list"]),
