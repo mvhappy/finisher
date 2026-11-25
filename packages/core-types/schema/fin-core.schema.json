@@ -3943,6 +3943,25 @@
       ],
       "type": "object"
     },
+    "CommandDeprecated": {
+      "additionalProperties": false,
+      "description": "A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full\nspelling the call used, `use` the command's current full name.",
+      "properties": {
+        "command": {
+          "description": "The spelling the call used.",
+          "type": "string"
+        },
+        "use": {
+          "description": "The command's current name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "use"
+      ],
+      "type": "object"
+    },
     "CommandOut": {
       "description": "What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host\nunder the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,\nfin-core decides (spec §2.5).",
       "oneOf": [
@@ -18863,6 +18882,13 @@
       "additionalProperties": false,
       "description": "One command as `plugin.commands` lists it.",
       "properties": {
+        "aliases": {
+          "description": "The manifest's old names of the command (#550), bare: a live one runs it with a\n`deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.",
+          "items": {
+            "$ref": "#/$defs/CommandAlias"
+          },
+          "type": "array"
+        },
         "args": {
           "$ref": "#/$defs/SchemaSubset"
         },
@@ -19011,6 +19037,14 @@
       "properties": {
         "data": {
           "description": "A data command's value as the plugin returned it."
+        },
+        "deprecated": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandDeprecated"
+            }
+          ],
+          "description": "The host's notice when the call named the command by a live alias (#727, arch D54, as\n`fin`'s own answers say it): the spelling used and the current name. Never the plugin's."
         },
         "details": {
           "description": "A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write\njudged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),\nso `fin plugin run` names the other author as an edit's refusal does."

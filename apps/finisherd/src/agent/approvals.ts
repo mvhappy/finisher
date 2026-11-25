@@ -156,6 +156,17 @@ export interface Subject {
   readonly rememberScopes: readonly RememberScope[];
   /** A file-tool card's target by its portable name (`portable-names.ts`, #687 P1): `project` remembers it. */
   readonly portable?: string;
+  /**
+   * The spelling the call used when it is not `command`, the current name (#727: a plugin
+   * command run by a live alias); `text` says it too.
+   */
+  readonly spelling?: string;
+}
+
+/** A `plugin.command.run` call's spelling when it is not `command` (#727). */
+function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
+  const name = tag === "plugin.command.run" ? (payload as { name?: unknown } | null)?.name : undefined;
+  return typeof name === "string" && name !== command ? name : undefined;
 }
 
 export interface Asked {
@@ -251,9 +262,10 @@ export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload
   const args = requestArgs(r.tag, r.payload);
   const json = canonicalJson(args);
   const branches = [...(r.branches ?? [])];
-  const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
+  const spelling = spellingOf(r.command, r.tag, r.payload);
+  const full = `${r.command}${spelling === undefined ? "" : ` (called as ${spelling})`} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
