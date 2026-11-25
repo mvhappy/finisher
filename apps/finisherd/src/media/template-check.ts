@@ -52,11 +52,12 @@
 // away) backs that fingerprint off for looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass
 // whose bytes are no longer the file's (`otherBytes`) is not retried: the pass stays listed
 // until the asset's fingerprint changes (re-added or reprobed), as for SVGs (plan 6D Decision 29).
-// Size classes (#238, `template-size-check.ts`): a look's skip `{sizeUnchecked, side}` asks
+// Size classes (#238, `template-size-check.ts`): a look's question about a class
+// (`template-size-wait.ts`, waited for) and its skip `{sizeUnchecked, side}` (not) ask
 // `ensure(fp, path, side)` through the same queue (joined and backed off per (fingerprint, side)):
 // the base check first when there is no base pass (a base refusal stops it), nothing when a kept
-// pass at that class or above, or a kept refusal at or below it, exists, else a
-// `media.templateSizeCheck` at that side, whole. `checkSized` is the export's: direct, waited for.
+// pass at that class or above, or a kept refusal at or below it, exists, nor for a file that is
+// not the listed pass's bytes, else a `media.templateSizeCheck` at that side, whole. `checkSized` is the export's: direct, waited for.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";

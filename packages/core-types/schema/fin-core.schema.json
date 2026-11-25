@@ -25662,7 +25662,7 @@
     },
     "TemplateChecks": {
       "additionalProperties": false,
-      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A missing file lists nothing.",
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A raster above the classes a listed check covers (#238) is drawn once the host's\ncheck of its class passes (asked and waited for within the look's budget); else it is skipped\n`TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` (retryable), or past a kept refusal\n`TEMPLATE_INVALID {reason, side}`. A missing file lists nothing.",
       "properties": {
         "checks": {
           "items": {

@@ -79,7 +79,10 @@ pub const TEMPLATE_CHECKS_VERSION: u32 = 1;
 /// `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
 /// assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
 /// skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
-/// loaded. A missing file lists nothing.
+/// loaded. A raster above the classes a listed check covers (#238) is drawn once the host's
+/// check of its class passes (asked and waited for within the look's budget); else it is skipped
+/// `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` (retryable), or past a kept refusal
+/// `TEMPLATE_INVALID {reason, side}`. A missing file lists nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateChecks {

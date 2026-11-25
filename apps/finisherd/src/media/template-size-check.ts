@@ -1,9 +1,11 @@
 // Template checks by size class (#238, spec §11.1): the base `media.templateCheck` draws at 256 px,
 // but a look may draw a template up to 8192 px a side. A look's raster above 256 px is drawn only
 // with a kept pass of `media.templateSizeCheck` at its class (the smallest of
-// `TEMPLATE_SIZE_CLASSES` holding its longer side; fin-media's `template_size_class`), else the
-// worker skips the layer `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` and the look's end
-// starts that class's check in the background (`noteTemplateSizeSkips`). Coverage is monotone: a
+// `TEMPLATE_SIZE_CLASSES` holding its longer side; fin-media's `template_size_class`). The look
+// asks the host for a class with no verdict and waits for its check within its budget
+// (`template-size-wait.ts`); only if that does not pass in time does the worker skip the layer
+// `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}`, and the look's end asks for the check
+// again (`noteTemplateSizeSkips`, joining the one still running). Coverage is monotone: a
 // pass at C covers every class up to C, a kept refusal at C every class from C, so a look's
 // `in/template-checks.json` lists, per fingerprint, the largest class passed (`side`) and the
 // smallest refused (`refused`). The verdicts share the base check's store under their own key
