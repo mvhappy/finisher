@@ -18,6 +18,11 @@
 //!   (none are trusted from the directory); a directory is walked when bound, and one holding a
 //!   link or anything but files and directories is refused (`link`). An input that is not there
 //!   is absent (`notFound`), not a fault.
+//! - **A directory input** ([`DirInput`]) is read below its path, never with a link followed, by
+//!   whatever changed after the bind (#675): a cache entry's files open through `fin-shm`'s
+//!   checked open (no link at any segment from the volume root, on every open); the font cache's
+//!   through [`DirInput::open_for_read`], which under `--replay` opens by the whole chain from the
+//!   job directory, so the directory swapped for a link (or one above it) is refused.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -109,11 +114,48 @@ impl FileInput {
     }
 }
 
+/// A bound directory input: where it is, and how a file directly in it is opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirInput {
+    path: PathBuf,
+    /// Replay: the job directory and this directory's chain below it.
+    confined: Option<(PathBuf, RawRel)>,
+}
+
+impl DirInput {
+    /// The directory at `path` (absolute), as the host binds it.
+    pub fn at(path: PathBuf) -> DirInput {
+        DirInput {
+            path,
+            confined: None,
+        }
+    }
+
+    /// The path the directory has here.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Opens the file `name` directly in the directory through `fin-library`'s no-follow
+    /// opener, checked against `expect`. Under `--replay` the open is by the whole chain from
+    /// the job directory, so no link is followed at any segment below it, the directory's own
+    /// included, whatever changed since the bind; otherwise below the bound path.
+    pub fn open_for_read(&self, name: &[u8], expect: &Expect) -> Result<File, OpenError> {
+        match &self.confined {
+            Some((root, rel)) => fin_library::open_for_read(root, &rel.join(name), expect, false),
+            None => {
+                let rel = RawRel::new(vec![name.to_vec()]).map_err(|_| OpenError::Escapes)?;
+                fin_library::open_for_read(&self.path, &rel, expect, false)
+            }
+        }
+    }
+}
+
 /// Where one input is.
 #[derive(Debug, Clone)]
 enum Place {
     File(FileInput),
-    Dir(PathBuf),
+    Dir(DirInput),
     Library {
         root: PathBuf,
         expect: Value,
@@ -241,7 +283,7 @@ impl Inputs {
     }
 
     /// The directory input `name`, when it is here.
-    pub fn dir(&self, name: &InputName) -> Option<&Path> {
+    pub fn dir(&self, name: &InputName) -> Option<&DirInput> {
         match self.place(name) {
             Some(Place::Dir(d)) => Some(d),
             _ => None,
@@ -335,7 +377,7 @@ fn place_of(b: Bound) -> Result<Place, JobError> {
             if !dir.is_absolute() {
                 return Err(invalid(BINDING_FILE, "a directory is not absolute".into()));
             }
-            Place::Dir(dir)
+            Place::Dir(DirInput::at(dir))
         }
         Bound::LibraryFile {
             root,
@@ -487,9 +529,12 @@ fn replay_place(src: &NativeSource, root: &Path, name: &InputName) -> Place {
         }
         (Scheme::Cache | Scheme::Fonts, EntryType::Dir) => {
             match tree_ok(src, &rel, REPLAY_DIR_DEPTH) {
-                Ok(()) => Place::Dir(rel.components().iter().fold(root.to_path_buf(), |p, c| {
-                    p.join(String::from_utf8_lossy(c).as_ref())
-                })),
+                Ok(()) => Place::Dir(DirInput {
+                    path: rel.components().iter().fold(root.to_path_buf(), |p, c| {
+                        p.join(String::from_utf8_lossy(c).as_ref())
+                    }),
+                    confined: Some((root.to_path_buf(), rel)),
+                }),
                 Err(why) => absent(Some(why)),
             }
         }
@@ -499,49 +544,10 @@ fn replay_place(src: &NativeSource, root: &Path, name: &InputName) -> Place {
 }
 
 #[cfg(test)]
-impl Inputs {
-    /// These inputs with `name` bound to the directory `dir`.
-    pub(crate) fn with_dir(&self, name: &InputName, dir: &Path) -> Inputs {
-        let mut places = (*self.places).clone();
-        places.insert(name.clone(), Place::Dir(dir.to_path_buf()));
-        Inputs {
-            places: Arc::new(places),
-            list: self.list.clone(),
-        }
-    }
-
-    /// These inputs with `name` absent for `why`.
-    pub(crate) fn with_absent(&self, name: &InputName, why: Option<&str>) -> Inputs {
-        let mut places = (*self.places).clone();
-        places.insert(name.clone(), absent(why));
-        Inputs {
-            places: Arc::new(places),
-            list: self.list.clone(),
-        }
-    }
-
-    /// These inputs with `name` bound to the file `f` (its one test is Unix-only).
-    #[cfg(unix)]
-    pub(crate) fn with_file(&self, name: &InputName, f: BoundFile) -> Inputs {
-        let mut places = (*self.places).clone();
-        places.insert(name.clone(), Place::File(FileInput::at(f)));
-        Inputs {
-            places: Arc::new(places),
-            list: self.list.clone(),
-        }
-    }
-}
-
-/// Inputs binding each asset's original (`None`: absent, not found), for tests.
+#[path = "bound_fixtures.rs"]
+mod fixtures;
 #[cfg(test)]
-pub(crate) fn inputs_for(assets: &[(fin_media::jobs::ManifestAsset, Option<BoundFile>)]) -> Inputs {
-    let mut b = InputBinding::new();
-    for (a, f) in assets {
-        let bound = f.clone().map_or(Bound::absent(None), Bound::Present);
-        b.inputs.insert(a.input.clone(), bound);
-    }
-    Inputs::of(b)
-}
+pub(crate) use fixtures::inputs_for;
 
 #[cfg(test)]
 #[path = "bound_tests.rs"]

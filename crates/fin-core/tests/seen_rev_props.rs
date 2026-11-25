@@ -113,27 +113,55 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
     }
 }
 
-/// The share of cases, in percent, expected at least to reach the commutation check, less
-/// three standard deviations ([`floor`]). The placement runs come nearest: 18.3-21.8% over 155
-/// runs of 4096 cases, 72 of 512 at the least, which the plain share (77) failed (#702).
-const CHECKED_MIN: usize = 15;
+/// The share of a run's cases a count reaches, per mille, measured over seeds 1-200 of 4096
+/// cases (#721): its mean and standard deviation. In the comments by each, the least of those
+/// runs (2.3-3.3 deviations below the mean), and the deviation measured over
+/// seeds 1-400 of 512 cases, which the 4096 one predicts (times √8) within 10%.
+#[derive(Clone, Copy)]
+struct Share {
+    mean: f64,
+    sd: f64,
+}
+
+const fn share(mean: f64, sd: f64) -> Share {
+    Share { mean, sd }
+}
+
+/// Mixed histories ([`run_mixed`]) reaching the check: least 243.9‰; 18.7‰ at 512.
+const MIXED_CHECKED: Share = share(264.2, 6.7);
+/// Mixed histories hoisting alice's records: least 48.8‰; 10.2‰ at 512.
+const MIXED_HOISTED: Share = share(57.3, 3.6);
+/// Placements ([`run_places`]) reaching the check: least 177.5‰; 17.6‰ at 512.
+const PLACED_CHECKED: Share = share(198.2, 6.2);
+/// Placements hoisting alice's records: least 29.5‰; 8.4‰ at 512.
+const PLACED_HOISTED: Share = share(37.3, 3.0);
+/// Linked moves ([`run_linked`]) reaching the check: least 73.2‰; 11.3‰ at 512.
+const LINKED_CHECKED: Share = share(86.3, 4.1);
+/// Linked-move histories hoisting alice's records: least 7.3‰; 4.5‰ at 512.
+const LINKED_HOISTED: Share = share(11.2, 1.7);
+/// Linked moves the judge passes, compared with a record of bob's: least 6.1‰; 4.5‰ at 512.
+const LINKED_PASSED: Share = share(11.1, 1.7);
+/// Put-backs ([`run_put_back`]) reaching the check: least 209.2‰; 18.3‰ at 512.
+const PUT_BACK_CHECKED: Share = share(228.3, 7.1);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met): more means the oracle checks less than it claims. Measured
-/// under 0.3% (#608: ten runs of 4096 cases); the ceiling leaves room for a 512-case run.
+/// at most 0.37% over seeds 1-200 of 4096 cases (mixed), 0.98% over seeds 1-400 of 512 (#721).
 const EXCUSED_MAX: usize = 2;
 
 /// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
 /// the baseline (`seen_oracle::passes_at_seen`), give or take three cases: more means the gate,
-/// not the judge, decides the cases. Measured at most 23.3% (`run_linked`; placement 14.7%,
-/// mixed 6.3%: 360 runs of 4096, #702).
+/// not the judge, decides the cases. Measured at most 25.5% over seeds 1-200 of 4096 cases
+/// (`run_linked`; placement 14.8%, mixed 6.8%; #721).
 const GATED_SHARE_MAX: usize = 40;
 
-/// A floor on a count expected at `permille` of `cases`: that mean less three standard
-/// deviations, so that it holds at 512 cases as at 4096.
-fn floor(cases: usize, permille: usize) -> usize {
-    let n = (cases * permille) as f64 / 1000.0;
-    (n - 3.0 * n.sqrt()).max(0.0) as usize
+/// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
+/// deviations at that many cases (the measured one, which falls as 1/√cases). Four, not three:
+/// the least of 200 runs sits up to 3.3 deviations below the mean, so that three would trip
+/// about once in a thousand runs per floor; four holds at 512 cases as at 4096.
+fn floor(cases: usize, share: Share) -> usize {
+    let sd = share.sd * (4096.0 / cases as f64).sqrt();
+    ((share.mean - 4.0 * sd) * cases as f64 / 1000.0).max(0.0) as usize
 }
 
 /// How the cases of a run came out.
@@ -159,13 +187,9 @@ struct Tally {
 }
 
 impl Tally {
-    /// Checks a run of `cases`: enough reached the check, few were excused without it.
-    fn check(&self, what: &str, cases: usize) {
-        self.check_min(what, cases, floor(cases, CHECKED_MIN * 10));
-    }
-
-    /// [`Tally::check`] with at least `min` cases to reach the check.
-    fn check_min(&self, what: &str, cases: usize, min: usize) {
+    /// Checks a run of `cases`: at least `min` cases reached the check, few were excused
+    /// without it.
+    fn check(&self, what: &str, cases: usize, min: usize) {
         assert!(
             self.checked >= min,
             "only {} of {cases} {what} cases reached the check (floor {min})",
@@ -423,8 +447,8 @@ fn a_passed_write_commutes_with_the_window() {
     let cases = config.cases as usize;
     let t = run_mixed(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} cases: {t:?}");
-    t.check("mixed", cases);
-    t.check_hoist("mixed", floor(cases, 30));
+    t.check("mixed", cases, floor(cases, MIXED_CHECKED));
+    t.check_hoist("mixed", floor(cases, MIXED_HOISTED));
 }
 
 /// A passed write that places (inserts, moves, puts back) commutes with the window, over
@@ -435,13 +459,14 @@ fn a_passed_placement_commutes_with_the_window() {
     let cases = config.cases as usize;
     let t = run_places(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} placement cases: {t:?}");
-    t.check("placement", cases);
-    t.check_hoist("placement", floor(cases, 25));
+    t.check("placement", cases, floor(cases, PLACED_CHECKED));
+    t.check_hoist("placement", floor(cases, PLACED_HOISTED));
 }
 
 /// A passed linked move commutes with the window, over [`run_linked`] histories. Most cases
-/// are skipped (ours does not realise) or refused: 7.5-11% reach the check, 2.7-3.7% send a
-/// linked move the judge passes (#702; floors hold at 512 cases, [`floor`]). 4096 cases:
+/// are skipped (ours does not realise) or refused: 7.3-9.7% reach the check, 0.6-1.6% send a
+/// linked move the judge passes and compare it (#721; floors hold at 512 cases, [`floor`],
+/// where those of the hoisted and the passed are 0). 4096 cases:
 /// with the judge's linked members' legs dropped, 16 of 16 seeds fail on the oracle's own
 /// assertion (11 at 2048, 5 at 512).
 #[test]
@@ -450,11 +475,12 @@ fn a_passed_linked_move_commutes_with_the_window() {
     let cases = config.cases as usize;
     let t = run_linked(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} linked cases: {t:?}");
-    t.check_min("linked", cases, floor(cases, 70));
-    t.check_hoist("linked", floor(cases, 6));
+    t.check("linked", cases, floor(cases, LINKED_CHECKED));
+    t.check_hoist("linked", floor(cases, LINKED_HOISTED));
+    let min = floor(cases, LINKED_PASSED);
     assert!(
-        t.linked >= floor(cases, 25),
-        "only {} linked moves passed of {cases} cases: {t:?}",
+        t.linked >= min,
+        "only {} linked moves passed of {cases} cases (floor {min}): {t:?}",
         t.linked
     );
 }
@@ -467,7 +493,7 @@ fn a_put_back_hides_no_earlier_record() {
     let cases = config.cases as usize;
     let t = run_put_back(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} put-back cases: {t:?}");
-    t.check("put-back", cases);
+    t.check("put-back", cases, floor(cases, PUT_BACK_CHECKED));
 }
 
 /// The mutation canary (fin-core's test-only `test-hooks` feature): with the judge's entity

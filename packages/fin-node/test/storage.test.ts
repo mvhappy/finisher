@@ -499,6 +499,24 @@ describe("storage", () => {
     expect(JSON.parse(await again.verify()).ok).toBe(true);
   }, 30_000);
 
+  test("a tick can be held at a compaction step's snapshot fence (#695)", async () => {
+    const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    // `compactSnapshotWrite` is the snapshot's fence (`TickPoint::CompactSnapshotWrite`), apart
+    // from `compactWrite` (the packs'). Reaching it takes a branch past the 200-segment trigger
+    // or a seed to supersede, which fin-store's tests drive (`compact_unlocked.rs`).
+    a.hangNextTickForTest("compactSnapshotWrite");
+    a.panicNextTickIoForTest("compactSnapshotWrite");
+    a.releaseTickForTest();
+    expect(a.tickHungForTest()).toBe(false);
+    let thrown: FinNodeError | undefined;
+    try {
+      a.hangNextTickForTest("compactSnapshot" as never);
+    } catch (e) {
+      thrown = e as FinNodeError;
+    }
+    expect(thrown?.code).toBe("INVALID_OP");
+  });
+
   test("records imported at open are announced as applied", async () => {
     const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
     await a.commit(tx("tx-1", 0, [addAsset]));

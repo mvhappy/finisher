@@ -3,10 +3,17 @@ import type { EngineMediaJobs } from "./media-jobs.js";
 
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
- * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
- * delete.
+ * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write,
+ * snapshot write (phase 1 and the seed supersede) or delete.
  */
-export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
+export type TickPoint =
+  | "import"
+  | "export"
+  | "compactList"
+  | "compactRead"
+  | "compactWrite"
+  | "compactSnapshotWrite"
+  | "compactDelete";
 
 /** The JSON `Engine.patchesPageAt` resolves to. */
 export interface PatchesPage {
