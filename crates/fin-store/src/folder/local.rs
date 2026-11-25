@@ -209,7 +209,7 @@ impl SegmentStore for LocalFolder {
         return Ok(crate::identity::file_identity(&path));
         #[cfg(not(windows))]
         match fs::symlink_metadata(&path) {
-            Ok(meta) => Ok(crate::scan::file_identity(&path, &meta)),
+            Ok(meta) => Ok(crate::scan::file::file_identity(&path, &meta)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }

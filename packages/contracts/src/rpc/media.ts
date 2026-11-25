@@ -100,7 +100,8 @@ export const RULES: RulesFor<typeof RPCS> = {
   // 6B-1 Task 14: a proxy reads the project and may submit a job; its status only reads.
   "media.proxy": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   "media.proxy.status": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
-  "media.previewFrames": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH }, // 6F Task 19: read-only preview frames (Decision 22).
+  // 6F Task 19: preview frames read the project and submit a worker job, like a look or thumbs (owner, #24).
+  "media.previewFrames": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // Thumbnails and filmstrips (6B-1 Task 15): read the project, submit the job.
   "media.thumbs": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: BRANCH },
   // 6B-2 Task 16: an analysis frame feed reads the project and submits the job.
