@@ -11,7 +11,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realp
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type JobView, type Principal, requiredScopes, type Session } from "@finisher/contracts";
-import { type FormatTemplate, type PreflightReport, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
+import { type FormatTemplate, type PreflightReport, type RenderParams, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -462,8 +462,10 @@ describe("a whole render", () => {
       if (got.failure.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return void console.warn("media.render: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
       throw new Error(`the render failed: ${JSON.stringify(got.failure)}`);
     }
-    const out = got.success as RenderResult;
-    expect(out.report).toMatchObject({ frames: 15, template: { name: "av1-web" }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
+    // The stored report under the answers' names (#740 review B1): `templateRef`, as `fin render --json`.
+    const out = got.success as { report: Record<string, unknown> };
+    expect(out.report).toMatchObject({ frames: 15, templateRef: { name: "av1-web" }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
+    expect("template" in out.report || "size" in out.report).toBe(false);
     expect(s.fired.map((f) => f.event)).toEqual(["PreRender"]);
   }, 300_000);
 });

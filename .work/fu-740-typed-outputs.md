@@ -1,25 +1,25 @@
 # fu-740-typed-outputs
 
 ## Goal
-Gitea #740: type what the output-conventions check skipped, the stored boundary, `openObjects`
-and `elements` everywhere; with #771 (owner ruling 2026-11-25): the media results' clashing keys
-renamed in the second sanctioned pre-release pass, the node payload's stored keys marked stored,
-the payload check strict in tests only.
+Gitea #740 (output typing) with #771 (the second sanctioned pre-release pass: the media results'
+clashing keys renamed at the wire), and the #740 review's findings (B1-B3, S1-S4, O1, O2, O4).
 
 ## Status
-- Done (#740): stored boundary, fin and RPC typing, switches on, node payload by kind, docs.
-- Done (#771, local branch fu-771-renames): renames at the wire, mirrors, `STORED_KEYS`,
-  strict-only payload check, allow-list down to the three open objects, approvals removed.
-- Not pushed: Gitea rejected the git and API token (git push and `gt` fail).
+- Review fixes in: the root check, stored-marker places, the RPC answers typed (B2), the render
+  report renamed (B1), `kept` pass-throughs with byte tests (S2), the contracts config (S3).
 
 ## Next step
-- Push fu-740-typed-outputs and fu-771-renames to home once Gitea auth works again.
-- Coordinator: review and land fu-771-renames; close #771 and #740 after the merge.
+- Coordinator: decide the pins below, then review and land the branch; close #740 and #771 after.
 
 ## Blockers/questions
-- Coordinator: `library.file stages[].version` is a string (catalogue `TEXT`), so it was typed,
-  not renamed to `stageVersion`; confirm.
-- Coordinator: the #771 key names were chosen here (issue body unreadable); confirm them.
+- Coordinator: `media.look`, `media.listen`, `media.render` keep an untagged root union (the
+  request picks the branch); pinned `OUTPUT_UNION_TAG (root)`, or add a tag (a byte change)?
+- Coordinator: seven answers pinned at `(root)` because their generated types clash with other
+  outputs' keys (`diagnostics.export`, `fonts.catalog`, `jobs.workers`, `media.frames`,
+  `media.previewFrames`, `plugin.command.run`, `plugin.plan`); renames are the owner's call.
+- Coordinator: `media.capabilities` now answers `workerInfo` (fin's #571 name) instead of `worker`.
 
 ## Last verification
-- See the fu-771-renames report (commands and outcomes).
+- See the latest commit's report; rerun: `node --test scripts/output-conventions.test.mjs
+  scripts/check-registry.test.mjs`, `FIN_GATE_BASE=home/sp4c-edit-breadth node
+  scripts/check-registry.mjs`, `cd packages/contracts && npx vitest run`.
