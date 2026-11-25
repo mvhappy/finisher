@@ -5,18 +5,20 @@
 // class), `noteTemplateSizeSkips`, the export's `checkSized` (direct, waited for), and the kind's
 // limits by class. The engine is a fake whose jobs the tests end; the files and their probes are
 // real.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import { probe as fileProbe, stagedBlake3 } from "@finisher/fin-node";
+import { probe as fileProbe, stagedBlake3, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { mediaTemplateSizeCheckKind, TEMPLATE_SIZE_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.templateSizeCheck.ts";
-import type { CheckEngine } from "../src/media/svg-check.ts";
+import type { CheckEngine } from "../src/media/look-check-wait.ts";
 import { makeTemplateChecks, templateVerdictOf } from "../src/media/template-check.ts";
-import { noteTemplateSizeSkips, templateCheckKey, templateSizeMemory } from "../src/media/template-size-check.ts";
+import { MEDIA_TEMPLATE_SIZE_CHECK, noteTemplateSizeSkips, templateCheckKey, templateSizeMemory } from "../src/media/template-size-check.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { type FakeJob, fakeCheckEngine, templatePass } from "./support/fake-check-engine.ts";
 
 let work: string;
 beforeAll(() => {
@@ -230,13 +232,46 @@ describe("ensure at a class", () => {
   });
 });
 
+describe("the backstop of a look's sized check (#569)", () => {
+  test("a queued job is failed and its class backed off; a paused one keeps its stage until it ends", async () => {
+    const t = await template();
+    let staged: (b: string) => string | undefined = () => undefined;
+    const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
+    const checks = makeTemplateChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => fake.engine, waitMs: 50, backoffMs: 500 });
+    staged = checks.staged;
+    const jobAt = async (i: number) => {
+      await until(() => fake.jobs.length > i, `job ${i}`);
+      return fake.jobs[i] as FakeJob;
+    };
+    const base = checks.ensure(t.fp, t.path);
+    const b = await jobAt(0);
+    fake.pass(b, templatePass(b.params));
+    await base;
+    // Never dispatched: failed at the back-off, its stage let go, the class (only) backed off.
+    await checks.ensure(t.fp, t.path, 2048);
+    expect([fake.calls.failQueued, fake.jobs[1]?.state, checks.staged(t.blake3)]).toEqual([1, "failed", undefined]);
+    const submits = fake.calls.submit;
+    await checks.ensure(t.fp, t.path, 2048);
+    expect(fake.calls.submit).toBe(submits);
+    // A user's pause: the look moves on, the stage held by a detached waiter until the job ends.
+    const paused = checks.ensure(t.fp, t.path, 4096);
+    const job = await jobAt(2);
+    job.state = "paused";
+    await paused;
+    expect([fake.calls.failQueued, checks.staged(t.blake3) !== undefined]).toEqual([1, true]);
+    job.state = "running";
+    fake.pass(job, { ...templatePass(job.params), side: 4096 });
+    await until(() => checks.staged(t.blake3) === undefined, "the paused job's stage let go");
+  }, 30_000);
+});
+
 describe("noteTemplateSizeSkips", () => {
   test("starts the class of a template of the look's own manifest only", async () => {
     const inDir = join(work, `in-${n++}`);
     mkdirSync(inDir);
     const original = { path: "/lib/title.lottie", size: 1, mtimeNs: "1" };
-    const asset = (fingerprint: string, kind = "lottieTemplate") => ({ asset: fingerprint, kind, fingerprint, original, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("fp1"), asset("fp2", "image")], fonts: {}, pcm: {} }));
+    const asset = (fingerprint: string, kind = "lottieTemplate") => ({ asset: fingerprint, kind, fingerprint, original });
+    writeBoundManifest(inDir, { assets: [asset("fp1"), asset("fp2", "image")] });
     const skip = (details: object, code = "TEMPLATE_UNCHECKED") => ({ code, details });
     const calls: unknown[] = [];
     await noteTemplateSizeSkips(
@@ -300,6 +335,15 @@ describe("the kind's limits", () => {
     expect(templateSizeMemory(4096)).toEqual({ fixedMiB: 1024, sampledMiB: 1536 });
     const dedupe = kind.dedupe as (p: unknown) => string;
     expect(dedupe({ blake3: "b3", side: 2048 })).toBe('["media.templateSizeCheck","b3",2048]');
+  });
+
+  test("fin-node's params take each size class and refuse any other side", () => {
+    const params = (side: number) => ({ fingerprint: "fp", blake3: "b3", side });
+    for (const side of [1024, 2048, 4096, 8192]) expect(validateJobParams(MEDIA_TEMPLATE_SIZE_CHECK, 1, params(side))).toMatchObject({ ok: true });
+    for (const side of [0, 256, 512, 1000, 3000, 16384]) expect(validateJobParams(MEDIA_TEMPLATE_SIZE_CHECK, 1, params(side))).toMatchObject({ ok: false });
+    expect(JSON.stringify(validateJobParams(MEDIA_TEMPLATE_SIZE_CHECK, 1, params(3000)))).toContain("params.side");
+    // The base check's params are unchanged: a side is no field of it.
+    expect(validateJobParams("media.templateCheck", 2, params(1024))).toMatchObject({ ok: false });
   });
 
   test("a sampled pass over half its class's limit is not kept", () => {

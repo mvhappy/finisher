@@ -2,20 +2,20 @@
 
 ## Goal
 #238: a look drawing a template above 256 px needs a kept pass at that size class
-(1024/2048/4096/8192, `media.templateSizeCheck` v1); the first look triggers it (Fable design, MD1 brief).
+(1024/2048/4096/8192, `media.templateSizeCheck` v1); the first look triggers it.
 
 ## Status
-- Implemented: fin-media classes/params, worker `run_sized` + hooks, lotties `size_gate`, host kind,
-  queue (`ensure` with side), `checkSized` seam, onSucceeded wiring, spec §11.1 + D17 rows.
+- Up to date with sp4c-edit-breadth; adapted to the looks' wait/backstop (#569) and input names (#327).
+- Measured (spec §28.4 costs table); pre-warm planned in spec §11.1; export wiring in 6E Task 19.
 
 ## Next step
-- Full targeted verification (cargo fin-media/fin-workers/fin-node, clippy, vitest set, tsc,
-  check-generated-types, gates) and the 8192² measurements; then review.
+- Review, then land into sp4c-edit-breadth (owner); close #238 citing the merge.
 
 ## Blockers/questions
-- Follow-up (owner B2): pre-warm the 2048 class at probe/gate time, so the first big look draws.
-- Export wiring of `checkSized` is 6E Task 19.
+- None.
 
 ## Last verification
-- cargo: media_template_size_check 7/7, media_lottie 12/12 (GPU ran), lotties unit 7/7.
-- vitest template-size-check + media-look-size-skips: 16/16.
+- cargo (fin-workers test-hooks): media_template_size_check 6, media_lottie 12, media_look 32,
+  media_template_check 13, lotties unit 7; fin-media template_check 6; clippy -D warnings clean.
+- vitest: template-size-check, media-look-size-skips, media-look, template-check*,
+  template-gate-server, media-templates, media-look-kind: pass. tsc finisherd: clean.

@@ -1,7 +1,7 @@
 // #238 at the looks' kinds: a look's `in/template-checks.json` carries each pass's size classes
 // (`side`, `refused`), and `media.look`'s and `media.previewFrames`' `onSucceeded` start the sized
 // check their skips ask for (`noteTemplateSizeSkips`), from the host's own manifest.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TemplateChecked } from "@finisher/core-types";
@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { mediaLookKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaPreviewFramesKind } from "../src/jobs/kinds/media.previewFrames.ts";
 import { writeLookTemplateChecks } from "../src/media/template-check.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 beforeAll(() => {
@@ -18,7 +19,7 @@ beforeAll(() => {
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 const ORIGINAL = { path: "/lib/title.lottie", size: 1, mtimeNs: "1" };
-const manifest = { version: 1, assets: [{ asset: "g1", kind: "lottieTemplate", fingerprint: "fp1", original: ORIGINAL, proxies: [] }], fonts: {}, pcm: {} };
+const manifest = { assets: [{ asset: "g1", kind: "lottieTemplate", fingerprint: "fp1", original: ORIGINAL }] };
 const SKIP = { code: "TEMPLATE_UNCHECKED", details: { reason: "sizeUnchecked", side: 2048, asset: "g1", fingerprint: "fp1", retryable: true } };
 
 /** Fake checks: `fp1` passes up to 2048 and is refused at 8192; `ensure` calls are kept. */
@@ -35,12 +36,12 @@ function checks() {
   };
 }
 
-/** A job directory `j1` under a fresh jobs root, its `in/manifest.json` written. */
+/** A job directory `j1` under a fresh jobs root, its `in/manifest.json` and binding written. */
 function jobsRoot(): string {
   const root = realpathSync(mkdtempSync(join(work, "jobs-")));
   mkdirSync(join(root, "j1", "in"), { recursive: true });
   mkdirSync(join(root, "j1", "out"), { recursive: true });
-  writeFileSync(join(root, "j1", "in", "manifest.json"), JSON.stringify(manifest));
+  writeBoundManifest(join(root, "j1", "in"), manifest);
   return root;
 }
 

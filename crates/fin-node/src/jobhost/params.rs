@@ -325,7 +325,3 @@ pub fn job_kind_versions() -> Vec<JobKindVersion> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "params_tests.rs"]
-mod tests;
