@@ -216,6 +216,9 @@ pub(crate) enum Cmd {
         /// Every declared output (committed as `packages/contracts/fin-outputs.json`).
         #[arg(long)]
         outputs: bool,
+        /// Every long flag of the command line (committed as `packages/contracts/fin-flags.json`).
+        #[arg(long)]
+        flags: bool,
     },
 }
 
@@ -370,7 +373,16 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             registry,
             output: out,
             outputs,
+            flags,
         }) => match command.as_slice() {
+            [] if flags && !outputs && !registry && !out && scope.is_none() && path.is_none() => {
+                Ok(commands::schema::flag_names(&configure(Cli::command())))
+            }
+            _ if flags => Err(output::usage(
+                "--flags takes no command, --output, --outputs, --registry, --scope or --path",
+                json!({ "command": command }),
+                "run fin schema --flags alone",
+            )),
             [] if outputs && !registry && !out && scope.is_none() && path.is_none() => {
                 Ok(registry_output::outputs())
             }

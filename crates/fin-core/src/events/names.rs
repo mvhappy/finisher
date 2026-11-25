@@ -284,6 +284,7 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "expect",
         "fallback",
         "feather",
+        "flags",
         "from",
         "full",
         "hydrate",
