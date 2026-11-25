@@ -176,19 +176,26 @@ impl Store {
                 Some(code) => format!("its rebuild from the log alone failed ({code})"),
                 None => "the next open rebuilds it from the log alone".to_string(),
             };
+            // Those branches and their descendants are read-only, `CATCHING_UP` (#578).
+            let read_only: Vec<String> = crate::db::branches(&self.conn)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|b| matches!(crate::diffs::catching_up(&self.conn, b), Ok(Some(_))))
+                .collect();
             warnings.push(Warning {
                 code: "SEED_DIFFERS".into(),
                 message: format!(
-                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot, and compaction of those branches and their descendants, and every seed supersede, waits (reason seed) until the rebuild; {when}",
+                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot; those branches and their descendants ({}) are read-only (CATCHING_UP), and their compaction, and every seed supersede, waits (reason seed) until the rebuild; {when}",
                     seeds
                         .iter()
                         .map(|(b, s)| format!("{b} at seq {s}"))
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    read_only.join(", ")
                 ),
                 details: Some(match &failed {
-                    Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code, "compactionWaits": true }),
-                    None => serde_json::json!({ "seqs": seeds, "rebuild": "nextOpen", "compactionWaits": true }),
+                    Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code, "compactionWaits": true, "readOnly": read_only }),
+                    None => serde_json::json!({ "seqs": seeds, "rebuild": "nextOpen", "compactionWaits": true, "readOnly": read_only }),
                 }),
                 fix: Some(
                     match failed {

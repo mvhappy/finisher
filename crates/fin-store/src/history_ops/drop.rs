@@ -84,6 +84,8 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &DropReq) -> Result<CommittedTx, StoreError> 
     super::merge_id_taken(txn, &r.tx_id)?;
     let into = ctx.target(&r.into)?.id;
     let from = index::resolve(txn, &r.from)?.id;
+    // A source resting on a differing seed is refused (#578).
+    ctx.refuse_catching_up(&from)?;
     // Inside the write's transaction: any rewind of the source since the caller planned (#355).
     if let Some(g) = &r.source_generation {
         history::check(txn, &from, g, u64::MAX)?;
