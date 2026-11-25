@@ -55,6 +55,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
+import { type CommandNaming, NAMING } from "./command-of.ts";
 import { hostPathOf, hostPathRule } from "./host-paths.ts";
 import { exactlyRememberable, PORTABLE_KEY, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
@@ -68,6 +69,8 @@ export interface LocalizeDeps {
   readonly dirOf: (projectId: string) => string | undefined;
   readonly audit: Audit;
   readonly clock: Clock;
+  /** How a rule's command is reported among old names: the server's knows plugin commands' (#550, #748); default the exported registry's. */
+  readonly naming?: CommandNaming;
 }
 
 export interface Localized {
@@ -146,7 +149,9 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
     if (approvalId === undefined) foreign.push(rule);
     else own.push({ index, rule, approvalId });
   });
-  const flagged = (r: Rule, hostPath: "own" | "foreign") => ({ ...listed(r, applies), hostPath });
+  // Listed as `agent.rules.list` lists them: a plugin command's old spelling is `renamed` too (#748).
+  const naming = d.naming ?? NAMING;
+  const flagged = (r: Rule, hostPath: "own" | "foreign") => ({ ...listed(r, applies, false, naming), hostPath });
   // An id the remembered file holds with another rule is a conflict (not moved, reported), one it
   // holds as is is not written twice (a run cut short).
   // Its portable entries' ids too (#687 P1): ids are unique across both lists.
@@ -161,11 +166,11 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
   relocate.splice(0, relocate.length, ...relocate.filter((x) => !conflicted.includes(x)));
   const answer = (rulesHash: string, remembered = rememberedHash): Localized => ({
     moved: applies ? own.map((x) => flagged(x.rule, "own")) : [],
-    untrusted: applies ? [] : [...own.map((x) => flagged(x.rule, "own")), ...relocate.map((x) => listed(x.rule, false))],
+    untrusted: applies ? [] : [...own.map((x) => flagged(x.rule, "own")), ...relocate.map((x) => listed(x.rule, false, false, naming))],
     foreign: foreign.map((r) => flagged(r, "foreign")),
     // Moved, they apply with the project's trust row (the file applies, so there is one).
-    relocated: applies ? relocate.map((x) => listed(x.rule, d.ruleStore.trustOf(projectId) !== undefined, true)) : [],
-    ...(conflicted.length === 0 ? {} : { conflicted: conflicted.map((x) => listed(x.rule, applies, applies)) }),
+    relocated: applies ? relocate.map((x) => listed(x.rule, d.ruleStore.trustOf(projectId) !== undefined, true, naming)) : [],
+    ...(conflicted.length === 0 ? {} : { conflicted: conflicted.map((x) => listed(x.rule, applies, applies, naming)) }),
     rulesHash,
     rememberedHash: remembered,
   });
