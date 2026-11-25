@@ -16,13 +16,22 @@
 //!   are only followed. A refusal (`CONFLICT`: `MOVED_SINCE_SEEN`, `CHANGED_SINCE_SEEN`, …,
 //!   with `details.seen` as the store adds it) drops the tx with what depends on it, and the
 //!   rest are drawn and judged again.
-//! - **Not judged:** the sent tx (the server answers it), a held queue (nothing is drawn), and a
-//!   tx whose window is no longer held (more records than the prediction window since it was
-//!   proposed, or proposed before the stamp was set): it is sent as it is and the server decides.
+//!   A window longer than [`SEEN_WINDOW_MAX`] records (`head - seenRev`, the txs before it
+//!   counted) is `SEEN_TOO_OLD` before anything is judged, whoever wrote its records, as the
+//!   store refuses it. A refused head is answered as the server's refusal of it sent now
+//!   (`reject`: the frame moves to the head, the rest are rebased past its form inverted), not
+//!   removed in the frame as a withdrawal is: there a later tx written over the head's effect
+//!   can meet the records since the frame and be dropped, though the store commits it.
+//! - **Not judged:** anything while a sent tx is in flight (the judgment would count it
+//!   committed, and a queued tx dropped on that premise would be lost if the server refuses it;
+//!   the queue is judged once its record arrives or it is refused), a held queue (nothing is
+//!   drawn), and a tx whose window is no longer held (more records than the prediction window
+//!   since it was proposed, or proposed before the stamp was set) unless it is too old: it is
+//!   sent as it is and the server decides.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
-use fin_core::rebase::{Window, judge_rewinding};
+use fin_core::rebase::{Conflict, Conflicts, SEEN_WINDOW_MAX, Window, judge_rewinding, reasons};
 use fin_core::{
     Applied, ApplyEnv, ApplyMode, CommittedTx, CoreError, Op, Project, TextMeasurer, Tx,
 };
@@ -39,24 +48,39 @@ pub(crate) struct Seen {
     stamp: Option<String>,
     /// Judgment off (tests: a twin that sends `seenRev` and lets the server decide).
     off: bool,
-    /// The records after `from`, each with its inverse, oldest first.
-    log: VecDeque<(CommittedTx, Vec<Op>)>,
+    /// The records after `from`, oldest first (during a judgment, the pending txs after them).
+    log: Vec<CommittedTx>,
+    /// The inverse of each record of `log`.
+    inverses: Vec<Vec<Op>>,
     /// Every record above this rev is in `log`.
     from: u64,
 }
 
-/// `e` (a `CONFLICT` of `tx`, judged at the head `rev`) with `details.seen`, as the store adds it.
-fn with_seen(mut e: CoreError, tx: &Tx) -> CoreError {
+/// `e` (a `CONFLICT` of `tx`, judged with the head at `head`, where the store has it when `tx`
+/// is sent: the txs before it committed, and its `baseRev` there) with `details.seen`, as the
+/// store adds it.
+fn with_seen(mut e: CoreError, tx: &Tx, head: u64) -> CoreError {
     if let Value::Object(map) = &mut e.details {
         let seen = json!({
             "seenRev": tx.seen_rev,
-            "baseRev": tx.base_rev,
-            "head": tx.base_rev,
+            "baseRev": head,
+            "head": head,
             "branch": tx.branch,
         });
         map.insert("seen".into(), seen);
     }
     e
+}
+
+/// Whether the window of `e`, sent with the head at `head`, is longer than the store judges.
+fn too_old(e: &Entry, head: u64) -> bool {
+    head.saturating_sub(e.proposed_rev) > SEEN_WINDOW_MAX as u64
+}
+
+/// The store's refusal of a window too long to judge, for `tx` sent with the head at `head`.
+fn too_old_error(tx: &Tx, head: u64) -> CoreError {
+    let c = Conflicts::one(Conflict::new(&tx.tx_id, 0, reasons::SEEN_TOO_OLD, None));
+    with_seen(c.into(), tx, head)
 }
 
 impl Pending {
@@ -65,6 +89,7 @@ impl Pending {
     pub fn set_stamp(&mut self, stamp: Option<String>, rev: u64) {
         self.seen.stamp = stamp.filter(|s| !s.is_empty());
         self.seen.log.clear();
+        self.seen.inverses.clear();
         self.seen.from = rev;
     }
 
@@ -83,19 +108,23 @@ impl Pending {
         if self.seen.stamp.is_none() {
             return;
         }
-        self.seen.log.push_back((c.clone(), inverse.to_vec()));
+        self.seen.log.push(c.clone());
+        self.seen.inverses.push(inverse.to_vec());
         self.trim_seen();
     }
 
-    /// Drops the records no pending tx's window needs, and those past the prediction window.
+    /// Drops the records no pending tx's window needs, and those past the prediction window or
+    /// [`SEEN_WINDOW_MAX`] (a window that needs them is too old to judge).
     pub(crate) fn trim_seen(&mut self) {
         let floor = self.entries.iter().map(|e| e.proposed_rev).min();
-        while let Some((c, _)) = self.seen.log.front() {
-            if floor.is_some_and(|f| c.rev > f) && self.seen.log.len() <= self.window {
-                break;
-            }
-            self.seen.from = self.seen.from.max(c.rev);
-            self.seen.log.pop_front();
+        let log = &self.seen.log;
+        let unneeded = log.partition_point(|c| floor.is_none_or(|f| c.rev <= f));
+        let past = log.len().saturating_sub(self.window.min(SEEN_WINDOW_MAX));
+        let k = unneeded.max(past);
+        if k > 0 {
+            self.seen.from = self.seen.from.max(log[k - 1].rev);
+            self.seen.log.drain(..k);
+            self.seen.inverses.drain(..k);
         }
     }
 
@@ -112,7 +141,8 @@ impl Pending {
         while let Some((i, error)) = self.first_refused(committed, rev, m) {
             if i == 0 {
                 // As the server's refusal of it sent now is answered (`mark_sent`, `reject`):
-                // the frame moves to the head, the rest are rebased past its form inverted.
+                // the frame moves to the head, the rest are rebased past its form inverted
+                // (not `remove`, module docs; `judged_head_drop_keeps_what_the_store_commits`).
                 self.write_over_head(committed, rev);
                 let tx_id = self.entries[0].tx_id.clone();
                 self.events.push(Event::Dropped {
@@ -146,33 +176,61 @@ impl Pending {
 
     /// The first queued tx the server would refuse, with the refusal.
     fn first_refused(
-        &self,
+        &mut self,
         committed: &Project,
         rev: u64,
         m: Option<&dyn TextMeasurer>,
     ) -> Option<(usize, CoreError)> {
-        let stamp = self.seen.stamp.as_deref().filter(|_| !self.seen.off)?;
-        let judged = |e: &Entry| e.frozen.is_none() && e.proposed_rev >= self.seen.from;
+        let stamp = self.seen.stamp.clone().filter(|_| !self.seen.off)?;
+        // In flight, the sent tx would be judged committed (module docs): wait for its answer.
+        if self.entries.first()?.frozen.is_some() {
+            return None;
+        }
+        let from = self.seen.from;
         let floor = self
             .entries
             .iter()
-            .filter(|e| judged(e))
             .map(|e| e.proposed_rev)
-            .min()?;
-        // Nothing of another author in any window: nothing to judge.
-        if !self
-            .seen
-            .log
-            .iter()
-            .any(|(c, _)| c.rev > floor && c.tx.author != stamp)
-        {
-            return None;
+            .filter(|&p| p >= from)
+            .min();
+        let foreign = floor.is_some_and(|f| {
+            let start = self.seen.log.partition_point(|c| c.rev <= f);
+            self.seen.log[start..].iter().any(|c| c.tx.author != stamp)
+        });
+        if !foreign {
+            // Nothing of another author in any window: only a window too long is refused.
+            let (j, e) =
+                (self.entries.iter().enumerate()).find(|(j, e)| too_old(e, rev + *j as u64))?;
+            let tx = Tx {
+                seen_rev: Some(e.proposed_rev),
+                ..e.tx(rev, Vec::new())
+            };
+            return Some((j, too_old_error(&tx, rev + j as u64)));
         }
+        // The txs before each one join the log as its own records, and leave it after.
+        let n = self.seen.log.len();
+        let found = self.judge_queue(committed, rev, m, &stamp);
+        self.seen.log.truncate(n);
+        self.seen.inverses.truncate(n);
+        found
+    }
+
+    /// [`Self::first_refused`] over the queue (not in flight, some window has another author's
+    /// record): each tx made at the head with the txs before it applied, and judged.
+    fn judge_queue(
+        &mut self,
+        committed: &Project,
+        rev: u64,
+        m: Option<&dyn TextMeasurer>,
+        stamp: &str,
+    ) -> Option<(usize, CoreError)> {
+        let Pending { entries, seen, .. } = self;
+        let from = seen.from;
         let mut state = committed.clone();
         let mut names: BTreeMap<String, String> = BTreeMap::new();
-        let mut own: Vec<(CommittedTx, Vec<Op>)> = Vec::new();
-        for (j, e) in self.entries.iter().enumerate() {
-            // A held queue draws nothing: the sent tx's answer comes first.
+        for (j, e) in entries.iter().enumerate() {
+            let head = rev + j as u64;
+            // A held queue draws nothing.
             let mut ops = e.current.clone()?;
             for (ph, id) in &names {
                 replace(&mut ops, ph, id);
@@ -180,11 +238,14 @@ impl Pending {
             let mut tx = e.tx(rev, strip_ops(&ops));
             tx.author = stamp.to_string();
             tx.seen_rev = Some(e.proposed_rev);
+            if too_old(e, head) {
+                return Some((j, too_old_error(&tx, head)));
+            }
             let applied = apply_in(&state, &tx, ApplyEnv::measuring(m)).ok()?;
-            if judged(e)
-                && let Some(error) = self.judge_one(&tx, &applied, &state, &own)
+            if e.proposed_rev >= from
+                && let Some(error) = judge_one(seen, &tx, &applied, &state)
             {
-                return Some((j, error));
+                return Some((j, with_seen(error, &tx, head)));
             }
             names.extend(
                 applied
@@ -192,50 +253,36 @@ impl Pending {
                     .iter()
                     .map(|(k, v)| (ns(e.ord, k), v.clone())),
             );
-            let record = CommittedTx {
-                rev: rev + 1 + j as u64,
+            seen.log.push(CommittedTx {
+                rev: head + 1,
                 tx,
                 diff: applied.diff,
                 bindings: applied.bindings,
                 link: None,
-            };
-            own.push((record, applied.inverse));
+            });
+            seen.inverses.push(applied.inverse);
             state = applied.project;
         }
         None
     }
+}
 
-    /// The store's judgment of `tx` (made at `base`, the head with the earlier pending txs
-    /// `own` applied; `applied` its apply there) over its window: the refusal, if any.
-    fn judge_one(
-        &self,
-        tx: &Tx,
-        applied: &Applied,
-        base: &Project,
-        own: &[(CommittedTx, Vec<Op>)],
-    ) -> Option<CoreError> {
-        let seen = tx.seen_rev?;
-        let window: Vec<&(CommittedTx, Vec<Op>)> = self
-            .seen
-            .log
-            .iter()
-            .filter(|(c, _)| c.rev > seen)
-            .chain(own)
-            .collect();
-        let records: Vec<CommittedTx> = window.iter().map(|(c, _)| c.clone()).collect();
-        let inverses: Vec<&[Op]> = window.iter().map(|(_, i)| i.as_slice()).collect();
-        let w = Window {
-            base,
-            before: &records,
-            after: &[],
-            mode: Some(ApplyMode::Client),
-        };
-        let e: CoreError = match judge_rewinding(tx, &applied.diff, &w, base, &inverses) {
-            Ok(Some(c)) => c.into(),
-            Err(e) if e.code == "CONFLICT" => e,
-            // Judged clean, or not judgeable here: the server decides.
-            _ => return None,
-        };
-        Some(with_seen(e, tx))
+/// The store's judgment of `tx` (made at `base`, the head with the earlier pending txs applied,
+/// which end `seen.log`; `applied` its apply there) over its window: the refusal, if any.
+fn judge_one(seen: &Seen, tx: &Tx, applied: &Applied, base: &Project) -> Option<CoreError> {
+    let seen_rev = tx.seen_rev?;
+    let start = seen.log.partition_point(|c| c.rev <= seen_rev);
+    let inverses: Vec<&[Op]> = seen.inverses[start..].iter().map(Vec::as_slice).collect();
+    let w = Window {
+        base,
+        before: &seen.log[start..],
+        after: &[],
+        mode: Some(ApplyMode::Client),
+    };
+    match judge_rewinding(tx, &applied.diff, &w, base, &inverses) {
+        Ok(Some(c)) => Some(c.into()),
+        Err(e) if e.code == "CONFLICT" => Some(e),
+        // Judged clean, or not judgeable here: the server decides.
+        _ => None,
     }
 }

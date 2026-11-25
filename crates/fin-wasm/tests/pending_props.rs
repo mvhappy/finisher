@@ -14,10 +14,11 @@
 //!   refused at propose and dropped: whether an earlier edit is pending or committed does not
 //!   change what a later one does (#623).
 //! - `judges_as_the_store` (#599 item 2, arch D41): a stamped session's own proposals between
-//!   another author's (or its own second device's) random edits; once the client drops a tx by
-//!   the seen-rev judgment (or at the end), a tx it dropped is one the store refuses at that head,
-//!   and one it keeps the store commits (a twin session that does not judge sends every tx, the
-//!   store judging `seenRev`), with the same reason while the queues were the same.
+//!   another author's (or its own second device's) random edits, a sent tx in flight between
+//!   them; once the client drops a tx by the seen-rev judgment (or at the end), a tx it dropped
+//!   is one the store refuses at that head, and one it keeps the store commits (a twin session
+//!   that does not judge sends every tx, the store judging `seenRev`), with the same reason while
+//!   the queues were the same.
 //!
 //! Throughout, no pending form names another tx's entity without a reference to it, and no send
 //! form fails closed on one (#623).
@@ -445,12 +446,18 @@ enum Seen {
     /// A record the sessions apply at once; `true`: by the user's own second device (the
     /// stamped author).
     Foreign(Edit, bool),
+    /// Both send the head (the twin's form goes to the server at the next `Deliver`): nothing
+    /// queued is judged while it is in flight.
+    Send,
+    Deliver,
 }
 
 fn seen_act() -> impl Strategy<Value = Seen> {
     prop_oneof![
         3 => edit().prop_map(Seen::Propose),
         4 => (edit(), prop::bool::weighted(0.2)).prop_map(|(e, own)| Seen::Foreign(e, own)),
+        2 => Just(Seen::Send),
+        1 => Just(Seen::Deliver),
     ]
 }
 
@@ -471,10 +478,38 @@ fn tx_ids(sess: &Session) -> Vec<String> {
     sess.pending().into_iter().map(|r| r.tx_id).collect()
 }
 
-/// A judging session and a twin that does not judge take the same proposals and records (each
-/// applied as it is committed: the client judges at the store's head); once the client drops a
-/// tx by the judgment, or at the end, the twin sends everything in order (the store judging
-/// each, as of that head: a later record may change a verdict, #599), the judging one following.
+/// Both send the head of their (same) queues; the twin's form is kept for the server.
+fn send_both(sess: &mut Session, twin: &mut Session, flight: &mut Flight) {
+    let Some(head) = twin.pending().first().cloned() else {
+        return;
+    };
+    if flight.is_some() || tx_ids(sess) != tx_ids(twin) {
+        return;
+    }
+    let (a, b) = (sess.mark_sent(&head.tx_id), twin.mark_sent(&head.tx_id));
+    assert_eq!(a.is_ok(), b.is_ok(), "{}: {a:?} {b:?}", head.tx_id);
+    if let Ok(form) = b {
+        *flight = Some((head.tx_id, form));
+    }
+}
+
+/// The server takes the twin's sent form; a refusal is answered to both.
+fn deliver_both(sess: &mut Session, twin: &mut Session, s: &mut Server, flight: &mut Flight) {
+    if let Some((tx_id, form)) = flight.take()
+        && let Err(e) = commit_form(s, form)
+    {
+        sess.reject(&tx_id, e.clone()).unwrap();
+        twin.reject(&tx_id, e).unwrap();
+    }
+    catch_up(sess, s);
+    catch_up(twin, s);
+}
+
+/// A judging session and a twin that does not judge take the same proposals, sends and records
+/// (each applied as it is committed: the client judges at the store's head); once the client
+/// drops a tx by the judgment, or at the end, the twin sends everything in order (the store
+/// judging each, as of that head: a later record may change a verdict, #599), the judging one
+/// following.
 fn judge_run(acts: &[Seen]) {
     let mut s = server();
     let mut sess = stamped(&s);
@@ -482,6 +517,7 @@ fn judge_run(acts: &[Seen]) {
     twin.set_seen_judgment(false);
     let (mut dropped, mut ignored) = Default::default();
     let mut queued = Vec::new();
+    let mut flight: Flight = None;
     for (n, a) in acts.iter().enumerate() {
         match a {
             // Proposals stop once the two queues differ: they would be written over other states.
@@ -499,6 +535,8 @@ fn judge_run(acts: &[Seen]) {
                 catch_up(&mut sess, &s);
                 catch_up(&mut twin, &s);
             }
+            Seen::Send => send_both(&mut sess, &mut twin, &mut flight),
+            Seen::Deliver => deliver_both(&mut sess, &mut twin, &mut s, &mut flight),
         }
         drops(&mut sess, &mut dropped);
         drops(&mut twin, &mut ignored);
@@ -507,6 +545,13 @@ fn judge_run(acts: &[Seen]) {
         }
     }
     let mut refused = std::collections::BTreeMap::new();
+    if let Some((tx_id, form)) = flight.take()
+        && let Err(e) = commit_form(&mut s, form)
+    {
+        refused.insert(tx_id.clone(), serde_json::to_value(&e).unwrap());
+        sess.reject(&tx_id, e.clone()).unwrap();
+        twin.reject(&tx_id, e).unwrap();
+    }
     for _ in 0..200 {
         catch_up(&mut twin, &s);
         catch_up(&mut sess, &s);

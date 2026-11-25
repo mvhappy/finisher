@@ -647,6 +647,180 @@ fn unheld_window_sends_as_is() {
     assert_eq!(of_type(&events(&mut sess), "dropped"), ["p1"]);
 }
 
+/// The `dropped` events of `ev`: `(txId, reason of its first conflict, because)`.
+fn drops_of(ev: &Value) -> Vec<(String, Value, Value)> {
+    ev.as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "dropped")
+        .map(|e| {
+            let id = e["txId"].as_str().unwrap().to_string();
+            (id, reason(&e["error"]).clone(), e["because"].clone())
+        })
+        .collect()
+}
+
+/// An effect added to `item` as `$f`.
+fn blur(item: &str) -> Value {
+    json!({"op": "effect.add", "item": item, "id": "$f", "kind": "blur"})
+}
+
+/// Review fix (#599): a queued tx is not judged while the sent tx is in flight, as the judgment
+/// counts it committed. Here the sent move of c2 to 14 and the queued insert at 14 meet another
+/// author's trim of c2: with the move committed the insert would be refused, but the store
+/// refuses the move, and the insert, judged again without it, is committed.
+#[test]
+fn in_flight_sent_premise_drops_nothing() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let moved = op(move_to(&c2, "t1", 14, InsertMode::Overwrite));
+    sess.propose(&proposal("p1", &[moved])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$n", 14, 1))]))
+        .unwrap();
+    s.foreign("f1", vec![trim(&c2, -1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(drops_of(&events(&mut sess)), []);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let e = commit_form(&mut s, form).expect_err("the store refuses the move");
+    assert!(
+        serde_json::to_value(&e).unwrap()["details"]["seen"].is_object(),
+        "{e:?}"
+    );
+    sess.reject("p1", e).unwrap();
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_eq!(states(&sess), json!([["p2", "queued"]]));
+    drain(&mut sess, &mut s);
+    assert_converged(&sess, &s);
+}
+
+/// Review fix (#599): the queued tx behind an in-flight sent one is judged once the sent tx
+/// resolves; another author's trim of c3 refuses the effect queued on it then, not before.
+#[test]
+fn judged_once_the_sent_tx_resolves() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (c1, c3) = (s.id("c1"), s.id("c3"));
+    sess.propose(&proposal("p1", &[blur(&c1)])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[blur(&c3)])).unwrap();
+    s.foreign("f1", vec![trim(&c3, -1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(drops_of(&events(&mut sess)), []);
+    commit_form(&mut s, form).expect("the store commits p1");
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let changed = json!("CHANGED_SINCE_SEEN");
+    assert_eq!(drops_of(&ev), [("p2".into(), changed, Value::Null)], "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert_converged(&sess, &s);
+}
+
+/// Review fix (#599): a judged drop of the head is answered as the server's refusal of it sent
+/// now (frame moved to the head, the rest rebased past it), not removed in the frame (as a
+/// withdrawal is): there p3's overwrite at 13 meets p0's extension of c3 to 13 and is dropped,
+/// though the store commits it. (`judges_as_the_store`'s shrunk case.)
+#[test]
+fn judged_head_drop_keeps_what_the_store_commits() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (a1, c1, c3) = (s.id("a1"), s.id("c1"), s.id("c3"));
+    let mut extend = op(trim(&c3, 1));
+    extend["mode"] = "overwrite".into();
+    sess.propose(&proposal("p0", &[extend])).unwrap();
+    let moved = op(move_to(&c1, "t1", 14, InsertMode::Overwrite));
+    sess.propose(&proposal("p1", &[moved])).unwrap();
+    s.try_foreign_as("test", "f2", vec![split(&c1, 1, "$r")])
+        .unwrap();
+    catch_up(&mut sess, &s);
+    let over = clip_on(&a1, "$n", "t1", 13, 1, InsertMode::Overwrite);
+    sess.propose(&proposal("p3", &[op(over)])).unwrap();
+    s.foreign("f4", vec![clip(&a1, "$x", 13, 1)]);
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let drops = drops_of(&ev);
+    assert_eq!(drops.len(), 1, "{ev}");
+    assert_eq!(drops[0].0, "p0", "{ev}");
+    assert_eq!(states(&sess), json!([["p1", "queued"], ["p3", "queued"]]));
+    drain(&mut sess, &mut s);
+    assert_converged(&sess, &s);
+    let records = s.store.ops_since(fin_store::MAIN, 4).unwrap();
+    let ids: Vec<String> = records.into_iter().map(|c| c.tx.tx_id).collect();
+    assert_eq!(ids, ["p1", "p3"]);
+}
+
+/// Review fix (#599): a judged drop of a queued tx behind the head takes what names its
+/// entities with it (`because` it); the head stays and the store commits it.
+#[test]
+fn judged_drop_takes_its_dependants() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (c1, c3) = (s.id("c1"), s.id("c3"));
+    sess.propose(&proposal("p1", &[blur(&c1)])).unwrap();
+    sess.propose(&proposal("p2", &[blur(&c3)])).unwrap();
+    let path = json!({"pending": "p2", "placeholder": "$f", "param": "radius"});
+    let set = json!({"op": "param.set", "item": c3, "path": path, "value": 5.0});
+    sess.propose(&proposal("p3", &[set])).unwrap();
+    s.foreign("f1", vec![trim(&c3, -1)]);
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let changed = json!("CHANGED_SINCE_SEEN");
+    let expect = [
+        ("p2".to_string(), changed, Value::Null),
+        ("p3".to_string(), Value::Null, json!("p2")),
+    ];
+    assert_eq!(drops_of(&ev), expect, "{ev}");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    drain(&mut sess, &mut s);
+    assert_converged(&sess, &s);
+}
+
+/// Review fix (#599): a window longer than `SEEN_WINDOW_MAX` records is refused `SEEN_TOO_OLD`
+/// by the store whoever wrote them, the user's own second device too; the client drops it alike
+/// (and not one record earlier).
+#[test]
+fn too_old_window_drops_as_the_store() {
+    use fin_core::rebase::SEEN_WINDOW_MAX;
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let mut twin = stamped(&s);
+    twin.set_seen_judgment(false);
+    let (c1, c3) = (s.id("c1"), s.id("c3"));
+    for x in [&mut sess, &mut twin] {
+        x.propose(&proposal("p1", &[blur(&c1)])).unwrap();
+    }
+    for n in 0..SEEN_WINDOW_MAX {
+        let by = if n % 2 == 0 { 1 } else { -1 };
+        s.try_foreign_as("test", &format!("f{n}"), vec![trim(&c3, by)])
+            .unwrap();
+    }
+    catch_up(&mut sess, &s);
+    assert_eq!(drops_of(&events(&mut sess)), []);
+    s.try_foreign_as("test", "last", vec![trim(&c3, 1)])
+        .unwrap();
+    catch_up(&mut sess, &s);
+    catch_up(&mut twin, &s);
+    let ev = events(&mut sess);
+    let old = json!("SEEN_TOO_OLD");
+    assert_eq!(
+        drops_of(&ev),
+        [("p1".into(), old.clone(), Value::Null)],
+        "{ev}"
+    );
+    let e = try_send(&mut twin, &mut s, "p1").expect_err("refused by the store");
+    let refused = serde_json::to_value(&e).unwrap();
+    assert_eq!(reason(&refused), &old, "{refused}");
+    let dropped = &ev
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "dropped")
+        .unwrap()["error"];
+    assert_eq!(dropped["details"]["seen"], refused["details"]["seen"]);
+}
+
 /// A sent caption that fits, a queued clip, then another author's size change that makes the
 /// caption overflow under the client's measurer (the server measures nothing): the client's
 /// prediction of the sent tx fails, though the server will commit it.
