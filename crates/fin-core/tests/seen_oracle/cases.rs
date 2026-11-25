@@ -457,3 +457,143 @@ fn bobs_slide_replayed_after_ours_moves_ours_new_edge() {
     let got = commutes(&log, (0, 2), &ours);
     assert!(matches!(got, Ok(Case::Met)), "{got:?}");
 }
+
+/// A shape whose first clips of `t1` and `t2` are linked, with these clip lengths in frames.
+fn linked_pair(t1: Vec<i64>, t2: Vec<i64>) -> Shape {
+    Shape {
+        lens: vec![t1, t2, vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    }
+}
+
+/// Bob overwrites c1's first 3 frames, then alice's own overwrite covers the rest of c1,
+/// removing it and dissolving its group with c2; bob lifts his item. Ours (seen 0) moves c2 to
+/// the end of `t2`, overwriting. Hoisted below bob's, her record would leave c1 linked to c2
+/// under ours, which then carries it; but her record fails the judge at seen 0 (bob's
+/// overwrite changed c1), so that history is not hers from that cursor: unhoisted, the sides
+/// are compared on the baseline (#702, seed 1049 of `run_linked`).
+#[test]
+fn a_record_of_ours_the_judge_refuses_at_seen_is_not_hoisted() {
+    use G::*;
+    let gs = [
+        Insert {
+            t: 0,
+            k: Some(0),
+            off: 0,
+            len: 3,
+            overwrite: true,
+            kind: 0,
+        },
+        Insert {
+            t: 0,
+            k: Some(1),
+            off: 0,
+            len: 10,
+            overwrite: true,
+            kind: 0,
+        },
+        Delete {
+            t: 0,
+            k: 0,
+            lift: true,
+        },
+    ];
+    let ours = [Move {
+        t: 1,
+        k: 0,
+        to: 1,
+        at: None,
+        off: 0,
+        overwrite: true,
+    }];
+    let log = mixed(
+        &base4c(&linked_pair(vec![13], vec![12])),
+        &gs,
+        &[false, true],
+        &[false],
+    );
+    take_gated();
+    let got = commutes(&log, (0, 3), &ours);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+    assert_eq!(take_gated(), 1, "unhoisted by the gate");
+}
+
+/// No linked move: alice lifts c1, bob trims c4's end by 2 frames (overwrite mode), alice
+/// moves c4 to the end of `t2`. Ours (seen 0) moves c2 to where c4 now ends, overwriting: at
+/// the base it abuts c4. Hoisted, alice's move would put c4 there whole before bob's trim; but
+/// her move fails the judge at seen 0 (bob trimmed c4), so the case is not hoisted (#702, seed
+/// 1117 of `run_linked`). Bob then trims c3 (`t2`'s first item, away from ours' place), so the
+/// unhoisted baseline has a record of his to replay above alice's and is compared, not
+/// skipped.
+#[test]
+fn a_move_of_ours_the_judge_refuses_at_seen_is_not_hoisted() {
+    use G::*;
+    let gs = [
+        Delete {
+            t: 0,
+            k: 0,
+            lift: true,
+        },
+        Trim {
+            t: 1,
+            k: 2,
+            start: false,
+            n: -2,
+            mode: 2,
+        },
+        Move {
+            t: 1,
+            k: 2,
+            to: 1,
+            at: None,
+            off: 0,
+            overwrite: true,
+        },
+        Trim {
+            t: 1,
+            k: 0,
+            start: false,
+            n: -1,
+            mode: 2,
+        },
+    ];
+    let ours = [Move {
+        t: 0,
+        k: 0,
+        to: 1,
+        at: None,
+        off: 0,
+        overwrite: true,
+    }];
+    let shape = linked_pair(vec![12, 12], vec![12, 13, 12]);
+    let log = mixed(&base4c(&shape), &gs, &[true, false], &[false]);
+    assert_eq!(log.records.len(), 4);
+    take_gated();
+    let got = commutes(&log, (0, 4), &ours);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+    assert_eq!(take_gated(), 1, "unhoisted by the gate");
+}
+
+/// Alice sets c1's opacity, bob (unseen) trims its start, alice undoes her set. Her undo is a
+/// history record, which the real system never judges (#703), so the gate does not judge it
+/// (the judge would refuse it at seen: bob changed c1): it commutes with bob's trim, is
+/// hoisted below it, and ours (an opacity on c2) is compared above it, not skipped for want
+/// of a record of bob's to replay (#702 review).
+#[test]
+fn an_undo_of_ours_is_hoisted_without_the_gate() {
+    use crate::common::with_clips;
+    use fin_core::Edge;
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("alice", "r0", vec![opacity("c1", 0.3)]);
+    log.commit("bob", "r1", vec![strict_trim("c1", Edge::Start, 2)]);
+    let undo = log.inverses[0].clone();
+    log.commit("alice", "u2", undo);
+    take_gated();
+    let got = commutes_ops(&log, (1, 3), vec![opacity("c2", 0.5)]);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+    assert_eq!(take_gated(), 0, "not gated");
+}

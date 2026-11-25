@@ -1,8 +1,9 @@
 //! The seen-rev judgment's positions through the window (`seen_judge`, D41). A position an
 //! op names is read in the frame of each state the judge compares: from the base down, it is
-//! read back through each record's shifts ([`back`]), or, where the record only appended to its
-//! track and it is at or past the new end, it follows to the old end ([`exempt`]): an append
-//! after an append passes. What of a record moved a position is [`geometry`].
+//! read back through each record's shifts ([`back`]), or, where a record of another author only
+//! appended to its track and it is at or past the new end, it follows to the old end
+//! ([`exempt`]): an append after an append passes. What of a record moved a position is
+//! [`geometry`].
 
 use crate::error::CoreError;
 use crate::model::Project;
