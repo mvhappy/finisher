@@ -463,25 +463,6 @@ fn cause_c_hoists_alices_record() {
 
 // ---- C: the neighbour read's three conditions (design judge, 2026-11-25) ----
 
-/// `Log::commit` in internal mode: an undo whose inverse `Log::commit` refuses in client mode.
-fn commit_internal(log: &mut Log, author: &str, tx_id: &str, ops: Vec<Op>) {
-    let rev = log.records.len() as u64 + 1;
-    let p = log.head().clone();
-    let t = mine(author, tx_id, rev - 1, ops);
-    let a = fin_core::apply_tx_mode(&p, &t, &mut log.ids, fin_core::ApplyMode::Internal)
-        .unwrap_or_else(|e| panic!("{tx_id}: {e}"));
-    log.records.push(fin_core::CommittedTx {
-        min_schema_version: None,
-        rev,
-        tx: t,
-        diff: a.diff,
-        bindings: a.bindings,
-        link: None,
-    });
-    log.inverses.push(a.inverse);
-    log.states.push(a.project);
-}
-
 /// Asserts the oracle fails on `ours` were the judge to pass it.
 fn oracle_fails(log: &Log, window: (usize, usize), ours: Vec<Op>) {
     let got = passed_commutes(log, window, ours).map_err(|e| e.to_string());
@@ -530,7 +511,7 @@ fn an_undo_of_an_own_slide_hides_no_change() {
         ],
     );
     let undo = log.inverses[1].clone();
-    commit_internal(&mut log, "alice", "u3", undo);
+    log.commit_in("alice", "u3", undo, fin_core::ApplyMode::Internal);
     let ours = vec![trim("c3", Edge::Start, -5)];
     refused_case(&log, (2, 4), ours.clone());
     oracle_fails(&log, (2, 4), ours);

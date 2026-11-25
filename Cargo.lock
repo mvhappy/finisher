@@ -1618,6 +1618,7 @@ dependencies = [
  "blake3",
  "bytes",
  "crc32fast",
+ "fin-errors",
  "fin-plugin-api",
  "fin-registry",
  "flate2",

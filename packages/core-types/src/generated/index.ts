@@ -7330,7 +7330,7 @@ export interface CommandAlias {
  */
 export interface CommandContribution {
   /**
-   * Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+   * Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
    */
   aliases?: CommandAlias[];
   args: SchemaSubset;
@@ -7350,6 +7350,23 @@ export interface CommandContribution {
    * Whether the command returns a transaction (`project.write` for the invoker).
    */
   writes?: boolean;
+}
+/**
+ * A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full
+ * spelling the call used, `use` the command's current full name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandDeprecated".
+ */
+export interface CommandDeprecated {
+  /**
+   * The spelling the call used.
+   */
+  command: string;
+  /**
+   * The command's current name.
+   */
+  use: string;
 }
 /**
  * A command run: the host has checked `args` against the command's schema and pinned `rev`
@@ -12012,6 +12029,11 @@ export interface PcmResult {
  * via the `definition` "PluginCommandInfo".
  */
 export interface PluginCommandInfo {
+  /**
+   * The manifest's old names of the command (#550), bare: a live one runs it with a
+   * `deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.
+   */
+  aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
    * The command's name in its manifest.
@@ -12103,6 +12125,11 @@ export interface PluginCommandRunResult {
    * A data command's value as the plugin returned it.
    */
   data?: unknown;
+  /**
+   * The host's notice when the call named the command by a live alias (#727, arch D54, as
+   * `fin`'s own answers say it): the spelling used and the current name. Never the plugin's.
+   */
+  deprecated?: CommandDeprecated;
   /**
    * A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
    * judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),

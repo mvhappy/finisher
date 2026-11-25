@@ -13,6 +13,7 @@
 //! `wasm32-unknown-unknown`.
 
 pub mod approval;
+pub mod command_history;
 pub mod content_ref;
 pub mod contribution;
 pub mod effect_kinds;
