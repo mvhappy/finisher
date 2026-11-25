@@ -90,6 +90,8 @@ describe("jobs RPCs", () => {
     expect(resumed.jobs.map((j) => j.state)).toEqual(["queued"]);
     expect(await local.ok("jobs.resume", { all: true })).toEqual({ jobs: [], dispatch: "running" });
     expect((await t.wait(q.id)).state).toBe("succeeded");
+    // A cancel after the run ended cancels nothing: an error, not a success (#571 item 23).
+    expect(err(await local.call("jobs.cancel", { job: q.id }))).toMatchObject({ code: "JOB_ENDED", details: { job: q.id, state: "succeeded" } });
   }, 60_000);
 
   test("library_jobs_need_library_read", async () => {

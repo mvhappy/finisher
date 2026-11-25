@@ -222,8 +222,18 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
       // The slot is held for the stream's life and given back when it ends, however it ends.
       return Stream.unwrap(Effect.as(slots.hold(p), watchJobs(engine, (id) => viewOf(engine, id), p, req))).pipe(Stream.catchDefect((d) => Stream.fail(toFinError(d))));
     },
+    // A job whose run had ended is `JOB_ENDED`: nothing was cancelled (#571 item 23).
     "jobs.cancel": ({ job }: { job: string }, options: object) =>
-      guard("jobs.cancel", Effect.flatMap(visible(engine, principalOf(options), job), () => engine.cancel(job))),
+      guard(
+        "jobs.cancel",
+        Effect.flatMap(visible(engine, principalOf(options), job), () =>
+          Effect.flatMap(engine.cancel(job), (v) =>
+            v.state === "cancelled"
+              ? Effect.succeed(v)
+              : Effect.fail(finError("JOB_ENDED", `job ${job} had already ${v.state === "running" ? "passed its last cancellable phase" : `ended (${v.state})`}`, { job, state: v.state }, `fin job show ${job} shows how it ended`)),
+          ),
+        ),
+      ),
     "jobs.pause": (req: { job?: string | undefined; all?: boolean | undefined }, options: object) =>
       guard(
         "jobs.pause",

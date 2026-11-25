@@ -129,6 +129,7 @@ INVALID_TIME	validation
 IO_ERROR	internal
 JOBHOST_STATE	validation
 JOB_CANCELLED	conflict
+JOB_ENDED	conflict
 JOB_FAILED	conflict
 JOB_INPUT_INVALID	internal
 JOB_INTERRUPTED	conflict
@@ -269,6 +270,7 @@ REV_GAP	conflict
 REV_UNAVAILABLE	validation
 ROLE_INVALID	validation
 ROLE_UNKNOWN	validation
+ROLLBACK_INCOMPLETE	unavailable
 ROOT_EMPTY_SUSPECT	unavailable
 ROOT_TIMEOUT	unavailable
 ROOT_UNMOUNTED	unavailable
