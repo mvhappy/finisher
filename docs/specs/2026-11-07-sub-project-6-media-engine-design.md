@@ -916,7 +916,7 @@ All errors use the one shape `{code, message, details, fix?}` (arch §19). Job-l
 | `MEDIA_CORRUPT` | a structurally broken file or sample | `asset`, `at` (byte offset or frame) |
 | `MEDIA_LIMIT` | a file exceeds a container limit (boxes, samples, box bytes), or a raster a size limit (`limit: captionRaster`: a caption bitmap, glyph or box past 16,384 px a side or 8 Mi px, or its masks past 32 Mi px; 6D) | `limit`, `value` |
 | `CODEC_UNAVAILABLE` | no decoder or encoder for codec/profile/bit depth on this machine | `codec`, `profile`, `os`, `direction`; fix: the capability report's advice |
-| `DECODE_FAILED`, `ENCODE_FAILED` | the backend reported an error | `backend`, `frame` |
+| `DECODE_FAILED`, `ENCODE_FAILED` | the backend reported an error; `ENCODE_FAILED {reason: level}` (6E Task 20, VideoToolbox): an export's H.264 frame size, rate and bitrate fit no level (`level: null`) or only one above 5.2, the highest VideoToolbox names (`level: "6.0"`…), refused before the session starts | `backend`, `frame`; `reason`, `level` |
 | `ENCODER_HUNG` | a hardware encoder produced no output within its deadline (arch §27.3) | `backend`, `adapter`; the job falls back to the next backend |
 | `GPU_UNAVAILABLE` | no adapter, not even a software one | fix: install Mesa / use server-rendered preview |
 | `GPU_DEVICE_LOST`, `GPU_OUT_OF_MEMORY` | device loss or allocation failure | the job reports it; 5C retries it (an interactive job once, on a fresh worker) |

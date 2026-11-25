@@ -397,6 +397,55 @@ fn export_signals_its_level_and_caps_its_rate() {
     );
 }
 
+/// #249: the level's own limit, not Finisher's 1.5 × window. On ±32 grain VideoToolbox's first
+/// frames pass the one-second `DataRateLimits` (they are encoded before its rate control has
+/// seen the content), so an export at 1080 × 1920, 30 fps, 12 Mb/s (High 4.0) is checked
+/// against the level's hypothetical reference decoder instead (ITU-T H.264 Annex C, VBR): the
+/// coded picture buffer of High 4.0 (MaxCPB 25,000 × 1.25 = 31.25 Mbit) fills at its MaxBR (25
+/// Mb/s) from the start, waits the full buffer's delay (1.25 s) before the first removal, then
+/// removes each access unit at its frame time; no access unit may be missing from it when it is
+/// removed (an underflow: the stream is not level 4.0).
+#[test]
+fn export_on_heavy_grain_fits_the_level_hrd() {
+    const MAX_BR: f64 = 25_000_000.0;
+    const CPB: f64 = 31_250_000.0;
+    let social = Size::new(1080, 1920);
+    let c = cfg(
+        VideoCodec::H264,
+        social,
+        gop(30),
+        RateControl::Vbr { bps: 12_000_000 },
+        EncodePurpose::Export,
+    );
+    let Some(mut s) = open(&c) else {
+        return;
+    };
+    let (packets, _) = encode(&mut s, &grain_frames(social, 60, 32));
+    let bits: Vec<f64> = packets.iter().map(|p| 8.0 * p.data.len() as f64).collect();
+    let first_second: f64 = bits.iter().take(30).sum();
+    let (delay, frame) = (CPB / MAX_BR, 1.0 / 30.0);
+    // VBR: arrival at MaxBR whenever the buffer has room; `fill` is the buffer before each
+    // removal, `low` the least it held after one.
+    let (mut fill, mut at, mut low) = (0.0f64, 0.0f64, f64::MAX);
+    for (i, b) in bits.iter().enumerate() {
+        let remove = delay + i as f64 * frame;
+        fill = (fill + (remove - at) * MAX_BR).min(CPB);
+        at = remove;
+        assert!(
+            fill >= *b,
+            "access unit {i} ({b} bits) underflows the CPB holding {fill:.0} bits"
+        );
+        fill -= b;
+        low = low.min(fill);
+    }
+    eprintln!(
+        "±32 grain at 12 Mb/s: first second {:.2} Mbit, CPB low {:.2} of {:.2} Mbit",
+        first_second / 1e6,
+        low / 1e6,
+        CPB / 1e6
+    );
+}
+
 /// 6E Batch J review (VideoToolbox session mode): the software-held backend (an export the
 /// plan takes as software) opens with hardware disabled and either refuses a hardware session
 /// (`ENCODE_FAILED {reason: hardwareSession}`) or its session is software
