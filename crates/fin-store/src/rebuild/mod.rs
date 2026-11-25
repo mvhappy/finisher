@@ -97,7 +97,8 @@ pub struct RebuildReport {
     pub reason: String,
     /// What made the old database count as damaged (`corrupt`).
     pub problem: Option<String>,
-    /// Records in the new database.
+    /// Records in the new database (`recordsTotal` on the wire, #571).
+    #[serde(rename = "recordsTotal")]
     pub records: u64,
     /// Rows salvaged into quarantine: records the new database lacks (`SALVAGED`,
     /// `MISSING_FROM_FOLDER`) and the old databases' own quarantine rows.

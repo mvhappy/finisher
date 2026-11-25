@@ -79,7 +79,7 @@ export function scopesOf(a: { readonly subject: unknown; readonly sessionId?: st
 }
 
 /** `INVALID_REQUEST {field: remember, reason}`: a card remembered at a scope it does not offer (`limitOf`). */
-export function scopeRefused(a: Pick<Approval, "id" | "subject" | "sessionId">, scope: RememberScope): FinError {
+export function scopeRefused(a: Pick<Approval, "id" | "subject">, scope: RememberScope): FinError {
   const { scopes, reason = "workspaceCard" } = limitOf(a);
   const what = reason === "workspaceCard" ? "names a file of this session's workspace"
     : reason === "shellCard" ? "is a shell command, whose text may hold this machine's paths"

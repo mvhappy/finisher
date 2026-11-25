@@ -3,7 +3,7 @@
 // `{{name}}` slots are typed parameters (no expressions, no code), and optionally a budget.
 // They come from the bundle, the owner's `agents.savedPrompts` and a trusted project's
 // `prompts/*.json`; expansion and validation are the server's (`agent/saved-prompts.ts`).
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { BudgetSpec, Harness, Mode } from "./agent-events.ts";
 import { AgentSessionStartSuccess, BuiltinPreset } from "./agent.ts";
 import { ProjectRulesStatus, RulesHash } from "./rules.ts";
@@ -46,7 +46,28 @@ export type SavedPrompt = typeof SavedPrompt.Type;
 export const SavedPromptSource = Schema.Literals(["bundle", "settings", "project"]);
 export type SavedPromptSource = typeof SavedPromptSource.Type;
 
-export const ListedSavedPrompt = Schema.Struct({ ...SavedPrompt.fields, source: SavedPromptSource });
+/**
+ * A parameter as a list shows it (#571: one type per key): its default is `defaultInt` or
+ * `defaultText` by its type, never one key of two types; the prompt file keeps `default`.
+ */
+const ListedParamWire = Schema.Struct({
+  ...Schema.Struct(SavedPromptParam.fields).mapFields(({ default: _d, ...rest }) => rest).fields,
+  defaultInt: Schema.optionalKey(Whole),
+  defaultText: Schema.optionalKey(Schema.String),
+});
+type ListedParamWire = typeof ListedParamWire.Type;
+const ListedParam = ListedParamWire.pipe(
+  Schema.decodeTo(
+    SavedPromptParam,
+    SchemaTransformation.transform({
+      decode: ({ defaultInt, defaultText, ...rest }: ListedParamWire): SavedPromptParam => ({ ...rest, ...(defaultInt !== undefined ? { default: defaultInt } : defaultText !== undefined ? { default: defaultText } : {}) }),
+      encode: ({ default: d, ...rest }: SavedPromptParam): ListedParamWire => ({ ...rest, ...(d === undefined ? {} : typeof d === "number" ? { defaultInt: d } : { defaultText: d }) }),
+    }),
+  ),
+);
+
+/** A prompt as a list shows it: its parameters are `parameters` on the wire (#571: `params` is a value map). */
+export const ListedSavedPrompt = Schema.Struct({ ...SavedPrompt.fields, params: Schema.Array(ListedParam), source: SavedPromptSource }).pipe(Schema.encodeKeys({ params: "parameters" }));
 export type ListedSavedPrompt = typeof ListedSavedPrompt.Type;
 
 /** `agent.savedPrompt.list`: the prompts a project can run (its own only once trusted). */

@@ -32,7 +32,7 @@ async function setup(local: NdjsonClient) {
   const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
   const asset = minted(await commit(local, projectId, tx("t-asset", 0, [addAsset()])));
   const made = ok<BranchCreated>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" }));
-  const branch = made.branch.id;
+  const branch = made.branchInfo.id;
   const f1 = ok<CommittedTx>(await commit(local, projectId, { ...tx("f1", 1, [insert(0, 5, asset)]), branch }));
   ok(await commit(local, projectId, { ...tx("f2", f1.rev, [insert(5, 5, asset)]), branch }));
   return { projectId, branch };

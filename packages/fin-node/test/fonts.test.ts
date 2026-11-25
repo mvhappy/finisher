@@ -96,7 +96,7 @@ describe("font manager", () => {
     const pin = catalogPin(f);
     await pinFonts(engine, pin.fonts);
     const fonts = FontManager.open(serverData);
-    await waitFor(async () => (JSON.parse(await fonts.status()) as { files: Array<{ state: { state: string } }> }).files[0]?.state.state === "cached" || undefined, 10_000, "cached");
+    await waitFor(async () => (JSON.parse(await fonts.status()) as { files: Array<{ cache: { kind: string } }> }).files[0]?.cache.kind === "cached" || undefined, 10_000, "cached");
     expect(existsSync(join(serverData, "fonts", sha256(f.bytes)))).toBe(true);
     expect(server.hitsOf("sans.ttf")).toBe(1);
     const now = await status(engine);
@@ -125,7 +125,7 @@ describe("font manager", () => {
     expect(server.hitsOf("sans.ttf")).toBe(0);
     fonts.setAutoFetch(true);
     engine = await Engine.open(serverData, join(tmp, "p"));
-    await waitFor(async () => (JSON.parse(await fonts.status()) as { files: Array<{ state: { state: string } }> }).files[0]?.state.state === "cached" || undefined, 10_000, "the open's fetch");
+    await waitFor(async () => (JSON.parse(await fonts.status()) as { files: Array<{ cache: { kind: string } }> }).files[0]?.cache.kind === "cached" || undefined, 10_000, "the open's fetch");
     expect(server.hitsOf("sans.ttf")).toBe(1);
     expect(existsSync(join(serverData, "fonts", sha256(f.bytes)))).toBe(true);
     expect((await status(engine)).fonts).toEqual({ missing: [], fetching: [], failed: [] });
@@ -186,8 +186,8 @@ describe("font manager", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(server.hitsOf("rtl.ttf")).toBe(0);
     // `fin fonts fetch --pinned` fetches anyway.
-    const after = JSON.parse(await fonts.fetch(JSON.stringify({ pinned: engine.projectId }))) as { files: Array<{ entry: string; state: { state: string } }> };
-    expect(after.files.find((x) => x.entry === "sans")?.state.state).toBe("cached");
+    const after = JSON.parse(await fonts.fetch(JSON.stringify({ pinned: engine.projectId }))) as { files: Array<{ entry: string; cache: { kind: string } }> };
+    expect(after.files.find((x) => x.entry === "sans")?.cache.kind).toBe("cached");
     expect((await status(engine)).fonts.missing).toEqual([]);
     // On again: what is pinned and missing is fetched at once.
     await pinFonts(engine, catalogPin(b).fonts);

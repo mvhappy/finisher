@@ -76,7 +76,7 @@ describe("font catalogs", () => {
     expect(await catalogIds()).toEqual([...builtin, "acme-sans"]);
     // Fetched like any catalog file: the pinned SHA-256 is checked.
     const status = await run(fonts.fetch({ entries: ["acme-sans"] }));
-    expect(status.files.find((x) => x.entry === "acme-sans")?.state.state).toBe("cached");
+    expect(status.files.find((x) => x.entry === "acme-sans")?.cache.kind).toBe("cached");
     expect(existsSync(join(f.serverData, "fonts", sha256(a.bytes)))).toBe(true);
 
     // Disabling the pack takes its entries out for new pins; the cached bytes stay.

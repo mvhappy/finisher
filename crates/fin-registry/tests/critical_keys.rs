@@ -125,7 +125,7 @@ fn search_info_and_status_mark_what_install_refuses_before_download() {
         json!({ "keys": ["embargo", "zone"] })
     );
     // The registry's count drops none of them (the malformed one is not a package).
-    assert_eq!(reg.status(r.clock.as_ref()).plugins, 4);
+    assert_eq!(reg.status(r.clock.as_ref()).plugins_total, 4);
 
     let out = r.tmp.path().join("fetched.finpkg");
     let fetch = |id: &str, version: Option<&str>| {

@@ -78,9 +78,9 @@ describe("branch and history RPCs", () => {
   test("branch.create then branch.list (all)", async () => {
     await project();
     const made = await create("b1", "feature");
-    const br = made.branch.id;
+    const br = made.branchInfo.id;
     expect(br).toMatch(/^br1_[0-9a-hjkmnp-tv-z]{4}$/);
-    expect(made.branch).toMatchObject({ name: "feature", parent: "main", forkSeq: 2 });
+    expect(made.branchInfo).toMatchObject({ name: "feature", parent: "main", forkSeq: 2 });
     expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main", br]);
     await run(r.history(projectId, "branchSet", { projectId, txId: "s1", author, branch: "feature", archived: true }));
     expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main"]);
@@ -93,7 +93,7 @@ describe("branch and history RPCs", () => {
 
   test("commit on a branch publishes only to that branch", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     const onMain = watch("main", 3);
     const onBranch = watch(br, 2);
     await settle();
@@ -109,7 +109,7 @@ describe("branch and history RPCs", () => {
 
   test("merge publishes each record to the target hub in rev order", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
     const onMain = watch("main", 3);
@@ -129,7 +129,7 @@ describe("branch and history RPCs", () => {
 
   test("undo conflict is CONFLICT with details.conflicts", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [{ op: "clip.delete", clip }])));
     await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: SESSION }));
     const err = await failure(r.history(projectId, "merge", { projectId, txId: "m1", author, from: br, into: "main" }));
@@ -149,7 +149,7 @@ describe("branch and history RPCs", () => {
 
   test("dryRun publishes nothing", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     const onMain = watch("main", 3);
     await settle();
@@ -175,7 +175,7 @@ describe("branch and history RPCs", () => {
 
   test("ops.subscribe by branch name resolves to the id", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     const byName = watch("feature", 2);
     const byId = watch(br, 2);
     await settle();
@@ -192,7 +192,7 @@ describe("branch and history RPCs", () => {
 
   test("a cascaded branch's rewind ends its subscribers", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     const sub = watch("feature", 0);
     const main = watch("main", 0);
@@ -210,7 +210,7 @@ describe("branch and history RPCs", () => {
 
   test("undo, redo and revert publish their records", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
     const onMain = watch("main", 3);
@@ -261,7 +261,7 @@ describe("branch and history RPCs", () => {
     const hooked: CommittedTx[] = [];
     r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), { onCommitted: (_p, c) => void hooked.push(c) })));
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));

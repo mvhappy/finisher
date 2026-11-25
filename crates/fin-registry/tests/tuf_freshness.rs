@@ -49,6 +49,7 @@ fn stale_within_max_stale_days_warns() {
     assert_eq!(rep.stale_days, Some(3));
     let w = &rep.warnings[0];
     assert_eq!(w.code, "REGISTRY_STALE");
+    assert!(w.message.contains("3 day(s)"), "{}", w.message);
     assert_eq!(
         (
             w.details["role"].as_str(),
@@ -187,7 +188,11 @@ fn clock_suspect_changes_nothing() {
     let before = Reg::files(c.store().dir());
     let e = at(&r, &mut c, &clock, Freshness::Relaxed).unwrap_err();
     assert_eq!(e.code, "CLOCK_SUSPECT");
-    assert_eq!(e.details["lastRefreshAt"].as_i64(), Some(last));
+    // The details are in ms (the output conventions, #571); `state.json` keeps seconds.
+    assert_eq!(e.details["lastRefreshAt"].as_i64(), Some(last * 1000));
+    let now = e.details["now"].as_i64().unwrap();
+    assert_eq!(now % 1000, 0, "{now}");
+    assert!(now < last * 1000, "{now}");
     assert_eq!(Reg::files(c.store().dir()), before);
     assert_eq!(c.versions().1, ts);
     // Fixed clock: the refresh goes through.

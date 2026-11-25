@@ -4,7 +4,10 @@
 import { createHash } from "node:crypto";
 import type { JobOwner } from "@finisher/contracts";
 
-/** What a job's key is bound to: principal + project (or library) + branch + kind + kind version + params. */
+/**
+ * What a job's key is bound to: principal + project (or library) + kind + kind version +
+ * params. A branch a job works on is in its params (and so in the params hash).
+ */
 export interface IdemScopeInput {
   readonly owner: JobOwner;
   readonly kind: string;
@@ -13,8 +16,6 @@ export interface IdemScopeInput {
   readonly params: unknown;
   readonly project?: string | undefined;
   readonly library?: string | undefined;
-  /** The branch the job's rights reach (a plugin job's `rights.branch`); a branch named in params is in the params hash. */
-  readonly branch?: string | undefined;
 }
 
 /** Canonical JSON: object keys sorted, `undefined` members left out; arrays keep their order. */
@@ -38,16 +39,12 @@ export function idemScope(s: IdemScopeInput): string {
     principal: [s.owner.kind, s.owner.id],
     project: s.project ?? null,
     library: s.library ?? null,
-    branch: s.branch ?? null,
+    // Always null: kept so every stored scope hashes the same (a plugin job's rights reach a
+    // subtree `{root, subtree}`, never a branch name, so nothing ever filled it).
+    branch: null,
     kind: s.kind,
     kindVersion: s.kindVersion,
     params: createHash("sha256").update(canonical(s.params)).digest("hex"),
   };
   return createHash("sha256").update(canonical(scope)).digest("hex");
-}
-
-/** The branch a job's rights reach, if they name one (only plugin jobs carry rights). */
-export function rightsBranch(rights: unknown): string | undefined {
-  const b = (rights as { readonly branch?: unknown } | null | undefined)?.branch;
-  return typeof b === "string" ? b : undefined;
 }

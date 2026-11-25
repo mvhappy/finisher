@@ -13,9 +13,9 @@ const report = (over = {}) => ({
   duration: "4",
   frames: 120,
   rate: "30",
-  size: { width: 640, height: 360 },
+  dimensions: { width: 640, height: 360 },
   range: { from: "0", to: "4" },
-  template: { name: "av1-web", version: 1 },
+  templateRef: { name: "av1-web", version: 1 },
   purpose: "export",
   video: { codec: "av1", profile: "main", encoder: "svt-av1", class: "software", hw: false, bitrate: 2_000_000 },
   audio: {

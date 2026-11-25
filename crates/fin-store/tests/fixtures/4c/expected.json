@@ -352,7 +352,7 @@
   },
   "views": [
     {
-      "createdBy": "",
+      "author": "",
       "display": "main",
       "forkSeq": 0,
       "head": 14,
@@ -362,7 +362,7 @@
       "state": "active"
     },
     {
-      "createdBy": "fixture",
+      "author": "fixture",
       "display": "feature",
       "forkSeq": 6,
       "head": 10,

@@ -75,8 +75,8 @@ describe("a key's scope in the server's replays", () => {
     const work = mkdtempSync(join(tmpdir(), "fin-idem-scope-"));
     const engine = await Engine.create(join(work, "sd"), join(work, "p"), "P", "25");
     try {
-      const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "ann", name: "feature", from: "main" }))) as { branch: { id: string } };
-      const id = made.branch.id;
+      const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "ann", name: "feature", from: "main" }))) as { branchInfo: { id: string } };
+      const id = made.branchInfo.id;
       await engine.branchSet(JSON.stringify({ txId: "s1", author: "ann", branch: id, archived: true }));
       const resolve = (r: string) => attemptJson<string>(() => engine.resolveBranch(r));
       const byId = await Effect.runPromise(anotherBranch("k", 1, "main", id, resolve));

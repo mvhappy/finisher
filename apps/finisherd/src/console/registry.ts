@@ -146,8 +146,8 @@ async function add(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
   ctx.output.out(`Added registry ${id} (root ${safe(entry.added.rootSha256)}).`);
   if (entry.refreshed.ok) {
     const result = (entry.refreshed.value as RegistryRefreshResult).results[0];
-    if (result?.ok === true) ctx.output.out(`It lists ${result.status.plugins} plugins.`);
-    else if (result !== undefined && !result.ok) ctx.output.out(`Its listing could not be fetched yet: ${safe(result.error.code)}. Try \`finisherd registry refresh ${id}\`.`);
+    if (result?.kind === "refreshed") ctx.output.out(`It lists ${result.registryView.pluginsTotal} plugins.`);
+    else if (result?.kind === "failed") ctx.output.out(`Its listing could not be fetched yet: ${safe(result.error.code)}. Try \`finisherd registry refresh ${id}\`.`);
   } else ctx.output.out(`Its listing could not be fetched yet: ${safe(entry.refreshed.error.code)}. Try \`finisherd registry refresh ${id}\`.`);
   return 0;
 }
@@ -182,17 +182,17 @@ async function refresh(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else {
     for (const x of r.results) ctx.output.out(refreshLine(x));
-    for (const v of r.applied.revoked) ctx.output.out(`Revoked ${safe(v.id)} ${safe(v.version)}: advisory ${safe(v.advisory)} says to disable it.`);
-    for (const u of r.applied.updated) ctx.output.out(`Updated ${safe(u.id)} ${safe(u.from)} → ${safe(u.to)} automatically (it widens nothing).`);
+    for (const v of r.applied.revocations) ctx.output.out(`Revoked ${safe(v.id)} ${safe(v.version)}: advisory ${safe(v.advisory)} says to disable it.`);
+    for (const u of r.applied.updates) ctx.output.out(`Updated ${safe(u.id)} ${safe(u.from)} → ${safe(u.to)} automatically (it widens nothing).`);
   }
   // A refresh that failed for a registry exits as its error would.
-  const failed = r.results.find((x): x is Extract<RefreshResult, { ok: false }> => !x.ok);
+  const failed = r.results.find((x): x is Extract<RefreshResult, { kind: "failed" }> => x.kind === "failed");
   return failed === undefined ? 0 : printFailure(ctx.output, failed.error);
 }
 
 function refreshLine(x: RefreshResult): string {
-  if (!x.ok) return `${safe(x.id)}: refresh failed (${safe(x.error.code)})`;
-  return `${safe(x.id)}: refreshed, ${safe(x.status.plugins)} plugins`;
+  if (x.kind === "failed") return `${safe(x.id)}: refresh failed (${safe(x.error.code)})`;
+  return `${safe(x.id)}: refreshed, ${safe(x.registryView.pluginsTotal)} plugins`;
 }
 
 async function rm(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {

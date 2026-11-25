@@ -275,7 +275,7 @@ describe("storage", () => {
     const rebuiltEvent = await until(() => events.find((e) => e.type === "rebuilt"), 3_000, "a rebuilt event");
     expect(rebuiltEvent.incarnation).toBe(JSON.parse(await engine.status()).incarnation);
     const compacted = JSON.parse(await engine.compact());
-    expect(compacted).toMatchObject({ packsWritten: 0, deleted: 0 });
+    expect(compacted).toMatchObject({ packsWritten: 0, deletedTotal: 0 });
     expect(Array.isArray(compacted.manifests)).toBe(true);
   });
 

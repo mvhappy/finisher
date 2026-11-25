@@ -215,7 +215,7 @@ fn map_is_small_and_lists_every_group() {
                 listed.contains(&typed.as_str()),
                 "map lacks {name} in {line}"
             );
-            assert!(c["usage"].as_str().unwrap().starts_with("fin "));
+            assert!(c["synopsis"].as_str().unwrap().starts_with("fin "));
         }
     }
     assert_eq!(env.run(&["help"]).json, run.json);
@@ -335,7 +335,7 @@ fn trim_takes_signed_deltas() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(
         run.json["resolved"],
-        json!({ "clip": "c1", "edge": "start", "delta": "1/2", "mode": "ripple", "edgeAt": "0" })
+        json!({ "clip": "c1", "edge": "start", "delta": "1/2", "mode": "ripple", "edgePosition": "0" })
     );
     let run = env.run(&["clip", "trim", "c2", "--end", "-1s"]);
     assert_eq!(run.json["resolved"]["delta"], "-1", "{}", run.stdout);
@@ -377,7 +377,7 @@ fn reads_come_from_the_snapshot() {
     assert_eq!(status.json["rev"], 7);
     assert_eq!(
         status.json["timelines"][0]["tracks"][0],
-        json!({ "id": "t1", "name": "V1", "kind": "video", "items": 2, "end": "10" })
+        json!({ "id": "t1", "name": "V1", "kind": "video", "itemsTotal": 2, "end": "10" })
     );
     assert_eq!(status.json["server"], false);
     assert_eq!(status.json["assets"], json!(["a1"]));
@@ -410,8 +410,8 @@ fn batch_is_one_transaction_with_numbered_placeholders() {
         run.json["bindings"],
         json!({ "$clip1": "c3", "$clip3": "c4" })
     );
-    assert_eq!(run.json["resolved"][1]["resolved"]["at"], "12");
-    assert_eq!(run.json["resolved"][2]["line"], 4);
+    assert_eq!(run.json["steps"][1]["resolved"]["at"], "12");
+    assert_eq!(run.json["steps"][2]["line"], 4);
     let bad = env.run_with_stdin(&["batch"], r#"{"cmd":"clip.delete","args":{"clip":"c9"}}"#);
     assert_error(&bad, 3, "NOT_FOUND");
     assert_eq!(bad.json["error"]["details"]["line"], 1);

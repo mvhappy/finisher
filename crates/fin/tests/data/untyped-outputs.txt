@@ -1,5 +1,4 @@
 # Commands whose output is not declared yet (arch D54, #325 Tasks 4a-4d). The list only
 # shrinks: a new command declares its output (registry_output::output_of), and
 # scripts/check-registry.mjs fails on an id the merge base did not list (UNTYPED_OUTPUT_ADDED).
-schema
 schema.param

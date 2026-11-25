@@ -63,7 +63,7 @@ async function gc(ctx: CommandContext): Promise<number> {
     const listed = valueOf<WorkspaceGcSuccess>(await c.call("workspace.gc", { ...scope, dryRun: true }));
     const count = listed.list.count ?? 0;
     // A removed session's folder left empty is removed too (#731 review): it lists no file.
-    const bare = listed.folders;
+    const bare = listed.foldersTotal;
     if (count === 0 && bare === 0) return listed;
     const shown = (listed.list.paths ?? []).map((p) => `  ${safe(p)}`).join("\n");
     const rest = count > (listed.list.paths?.length ?? 0) ? `\n  … and ${count - (listed.list.paths?.length ?? 0)} more` : "";
@@ -80,6 +80,6 @@ async function gc(ctx: CommandContext): Promise<number> {
     ctx.output.out("Nothing to delete.");
     return 0;
   }
-  ctx.output.out(`Deleted ${r.deleted.length} files (${size(r.bytes)})${r.folders === 0 ? "" : ` and ${r.folders} folders`}${r.skipped.length === 0 ? "" : `; ${r.skipped.length} skipped (changed or in use since the listing)`}.`);
+  ctx.output.out(`Deleted ${r.deletedFiles.length} files (${size(r.bytes)})${r.foldersTotal === 0 ? "" : ` and ${r.foldersTotal} folders`}${r.skipped.length === 0 ? "" : `; ${r.skipped.length} skipped (changed or in use since the listing)`}.`);
   return 0;
 }

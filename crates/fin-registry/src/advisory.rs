@@ -80,14 +80,50 @@ pub struct AdvisoryFile {
     pub advisories: Vec<Advisory>,
 }
 
-/// An advisory with the role that signed it.
+/// An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed
+/// file's `versions` range is `versionRange` there (#571).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(into = "AdvisoryAnswer")]
+#[schemars(with = "AdvisoryAnswer")]
 pub struct SignedAdvisory {
     /// `targets` for registry-wide advisories, else the publisher.
     pub signed_by: String,
-    #[serde(flatten)]
     pub advisory: Advisory,
+}
+
+/// A [`SignedAdvisory`] as an answer names it: its [`Advisory`]'s fields, the semver range of
+/// affected versions as `versionRange`, and the role that signed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvisoryAnswer {
+    /// `targets` for registry-wide advisories, else the publisher.
+    pub signed_by: String,
+    pub id: String,
+    /// The plugin id, `@publisher/name`.
+    pub plugin: String,
+    /// A semver range of affected versions.
+    pub version_range: String,
+    pub severity: Severity,
+    pub action: AdvisoryAction,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+impl From<SignedAdvisory> for AdvisoryAnswer {
+    fn from(s: SignedAdvisory) -> Self {
+        let a = s.advisory;
+        AdvisoryAnswer {
+            signed_by: s.signed_by,
+            id: a.id,
+            plugin: a.plugin,
+            version_range: a.versions,
+            severity: a.severity,
+            action: a.action,
+            summary: a.summary,
+            url: a.url,
+        }
+    }
 }
 
 impl SignedAdvisory {

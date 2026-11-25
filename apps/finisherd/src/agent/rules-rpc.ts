@@ -225,7 +225,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         const remembered = rememberedHash === undefined ? {} : { rememberedHash };
         audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes, ...remembered, adopted: adopted.length });
         for (const r of adopted) audited("agent.rule.add", p, { rpc: "agent.project.trust", ruleId: r.id, layer: "project", value: "allow", projectId, from: "adopt" });
-        return { projectId, rulesHash: trust.rulesHash, rules: count, ...hashes, ...remembered, adopted: adopted.length, trustedAt: trust.trustedAt };
+        return { projectId, rulesHash: trust.rulesHash, rulesTotal: count, ...hashes, ...remembered, adoptedTotal: adopted.length, trustedAt: trust.trustedAt };
       })),
   };
 }

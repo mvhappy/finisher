@@ -161,8 +161,8 @@ fn batch_bindings_for_every_create() {
     }
     assert!(bindings.contains_key("$split12"), "{}", r.json["bindings"]);
     // Line 5 edited the key line 4 made: one key more than the snapshot's two, at 0.25.
-    assert_eq!(r.json["resolved"][4]["resolved"]["key"], bindings["$kf4"]);
-    assert_eq!(r.json["resolved"][4]["resolved"]["value"], 0.25);
+    assert_eq!(r.json["steps"][4]["resolved"]["key"], bindings["$kf4"]);
+    assert_eq!(r.json["steps"][4]["resolved"]["value"], 0.25);
 }
 
 /// `timeline` in a line selects that line's timeline (as `fin --timeline <tl>` does); the next
@@ -194,7 +194,7 @@ fn batch_line_timeline() {
         &lines,
     );
     assert_eq!(r.code, 0, "{}", r.stdout);
-    let resolved = &r.json["resolved"];
+    let resolved = &r.json["steps"];
     assert_eq!(resolved[0]["resolved"]["timeline"], "tl2", "{resolved}");
     assert_eq!(resolved[1]["resolved"]["timeline"], "tl1", "{resolved}");
 }
@@ -352,7 +352,7 @@ fn batch_dry_run_delta() {
     assert!(dry.get("rev").is_none(), "{dry}");
     assert!(dry["bindings"]["$track1"].is_string(), "{dry}");
     assert!(dry["bindings"]["$fx2"].is_string(), "{dry}");
-    assert_eq!(dry["resolved"].as_array().unwrap().len(), 3, "{dry}");
+    assert_eq!(dry["steps"].as_array().unwrap().len(), 3, "{dry}");
     assert!(
         !dry["diff"]["changes"].as_array().unwrap().is_empty(),
         "{dry}"
@@ -440,13 +440,13 @@ fn batch_takes_4c_edits() {
     let r = ok(batch_in(sd, &dir, &[], None, &lines));
     assert_eq!(r["rev"], head + 1, "{r}");
     assert_eq!(rev(sd, &dir), head + 1);
-    assert_eq!(r["resolved"].as_array().unwrap().len(), 7, "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 7, "{r}");
     let planned = r["fonts"]["planned"].as_array().unwrap();
     assert_eq!(planned.len(), 1, "{r}");
     assert!(r["bindings"]["$cap1_3"].is_string(), "{r}");
     assert!(r["bindings"]["$fx5"].is_string(), "{r}");
-    assert_eq!(r["resolved"][3]["resolved"]["text"], "Hi there", "{r}");
-    assert_eq!(r["resolved"][5]["resolved"]["value"], 0.5, "{r}");
+    assert_eq!(r["steps"][3]["resolved"]["text"], "Hi there", "{r}");
+    assert_eq!(r["steps"][5]["resolved"]["value"], 0.5, "{r}");
 }
 
 /// A line edits an effect an earlier line added, through its binding in the parameter path
@@ -471,14 +471,10 @@ fn batch_edits_new_effect_by_binding() {
     ]);
     assert_eq!(r.code, 0, "{}", r.stdout);
     for i in 1..4 {
-        assert_eq!(
-            r.json["resolved"][i]["resolved"]["path"], path,
-            "{}",
-            r.stdout
-        );
+        assert_eq!(r.json["steps"][i]["resolved"]["path"], path, "{}", r.stdout);
     }
     assert_eq!(
-        r.json["resolved"][3]["resolved"]["key"], r.json["resolved"][2]["resolved"]["key"],
+        r.json["steps"][3]["resolved"]["key"], r.json["steps"][2]["resolved"]["key"],
         "{}",
         r.stdout
     );
@@ -571,7 +567,7 @@ fn batch_keyframe_echoes_committed_key() {
     ));
     let minted = r["bindings"]["$kf2"].as_str().unwrap();
     assert_ne!(minted, old, "{r}");
-    assert_eq!(r["resolved"][1]["resolved"]["key"], minted, "{r}");
+    assert_eq!(r["steps"][1]["resolved"]["key"], minted, "{r}");
 }
 
 /// A keyed retry answered from the log gives each split line its own cuts, also when the
@@ -594,7 +590,7 @@ fn batch_retry_splits_per_line() {
     let shifted = ok(batch_in(sd, &dir, &args, None, &format!("\n{lines}")));
     assert_eq!(shifted["rev"], first["rev"], "{shifted}");
     let ids = |doc: &Value, i: usize| -> Vec<Value> {
-        doc["resolved"][i]["resolved"]["splits"]
+        doc["steps"][i]["resolved"]["splits"]
             .as_array()
             .unwrap_or_else(|| panic!("line {}: {doc}", i + 1))
             .iter()
@@ -634,10 +630,10 @@ fn batch_retry_keyframe_line_keeps_key() {
     let first = ok(batch_in(sd, &dir, &args, None, &lines));
     let key = first["bindings"]["$kf1"].clone();
     assert!(key.is_string(), "{first}");
-    assert_eq!(first["resolved"][0]["resolved"]["key"], key, "{first}");
+    assert_eq!(first["steps"][0]["resolved"]["key"], key, "{first}");
     let again = ok(batch_in(sd, &dir, &args, None, &lines));
     assert_eq!(again["rev"], first["rev"], "{again}");
-    let echo = &again["resolved"][0]["resolved"];
+    let echo = &again["steps"][0]["resolved"];
     assert_eq!(echo["key"], key, "{again}");
     assert_eq!(echo["item"], t.id("c1"), "{again}");
     assert_eq!(echo["path"], "opacity", "{again}");
@@ -714,25 +710,22 @@ fn batch_retry_nested_insert_owns_its_splits() {
     ];
     let (first, again, shifted) = keyed_twice(sd, &dir, "nested-retry", &lines);
     assert_eq!(
-        first["resolved"][0]["resolved"]["split"]["item"],
+        first["steps"][0]["resolved"]["split"]["item"],
         t.id("c1"),
         "{first}"
     );
     assert_eq!(
-        first["resolved"][1]["resolved"]["splits"][0]["item"],
+        first["steps"][1]["resolved"]["splits"][0]["item"],
         t.id("c2"),
         "{first}"
     );
     for doc in [&again, &shifted] {
         for i in 0..2 {
-            let (a, b) = (
-                &doc["resolved"][i]["resolved"],
-                &first["resolved"][i]["resolved"],
-            );
+            let (a, b) = (&doc["steps"][i]["resolved"], &first["steps"][i]["resolved"]);
             assert_eq!(a["split"], b["split"], "line {}: {doc}", i + 1);
             assert_eq!(a["splits"], b["splits"], "line {}: {doc}", i + 1);
         }
-        let insert = &doc["resolved"][0]["resolved"];
+        let insert = &doc["steps"][0]["resolved"];
         assert_eq!(insert["at"], "1", "{doc}");
         assert_eq!(insert["duration"], "1", "{doc}");
     }
@@ -761,14 +754,11 @@ fn batch_retry_insert_whose_anchor_was_deleted() {
         ),
     ];
     let (first, again, shifted) = keyed_twice(sd, &dir, "anchor-retry", &lines);
-    assert_eq!(first["resolved"][0]["resolved"]["at"], "4", "{first}");
-    assert_eq!(first["resolved"][2]["resolved"]["in"], "2", "{first}");
+    assert_eq!(first["steps"][0]["resolved"]["at"], "4", "{first}");
+    assert_eq!(first["steps"][2]["resolved"]["in"], "2", "{first}");
     for doc in [&again, &shifted] {
         for i in 0..3 {
-            let (a, b) = (
-                &doc["resolved"][i]["resolved"],
-                &first["resolved"][i]["resolved"],
-            );
+            let (a, b) = (&doc["steps"][i]["resolved"], &first["steps"][i]["resolved"]);
             assert_eq!(a, b, "line {}: {doc}", i + 1);
         }
     }
@@ -796,12 +786,12 @@ fn batch_retry_answers_commit_despite_usage() {
         ),
     ];
     let (first, again, shifted) = keyed_twice(sd, &dir, "usage-retry", &lines);
-    let audio = &first["resolved"][0]["resolved"]["audio"];
+    let audio = &first["steps"][0]["resolved"]["audio"];
     assert_eq!(audio["track"], "t2", "{first}");
     for doc in [&again, &shifted] {
-        let insert = &doc["resolved"][0]["resolved"];
+        let insert = &doc["steps"][0]["resolved"];
         for k in ["at", "duration", "in", "out", "mode", "track", "asset"] {
-            assert_eq!(insert[k], first["resolved"][0]["resolved"][k], "{k}: {doc}");
+            assert_eq!(insert[k], first["steps"][0]["resolved"][k], "{k}: {doc}");
         }
         assert_eq!(insert["audio"]["track"], "t2", "{doc}");
     }
@@ -865,16 +855,16 @@ fn batch_retry_ambiguous_op_is_null() {
     ];
     let (first, again, shifted) = keyed_twice(sd, &dir, "ambiguous-retry", &lines);
     assert_eq!(
-        first["resolved"][0]["resolved"]["transitions"][0]["updated"], true,
+        first["steps"][0]["resolved"]["transitions"][0]["updated"], true,
         "{first}"
     );
     assert!(
-        first["resolved"][1]["resolved"]["transitions"][0]["id"].is_string(),
+        first["steps"][1]["resolved"]["transitions"][0]["id"].is_string(),
         "{first}"
     );
     for doc in [&again, &shifted] {
         for i in 0..2 {
-            let t = &doc["resolved"][i]["resolved"]["transitions"];
+            let t = &doc["steps"][i]["resolved"]["transitions"];
             assert!(t.is_null(), "line {}: {doc}", i + 1);
         }
     }
@@ -923,10 +913,7 @@ fn batch_retry_two_transition_sets() {
     let (first, again, shifted) = keyed_twice(sd, &dir, "transitions-retry", &lines);
     for doc in [&again, &shifted] {
         for i in 0..2 {
-            let (a, b) = (
-                &doc["resolved"][i]["resolved"],
-                &first["resolved"][i]["resolved"],
-            );
+            let (a, b) = (&doc["steps"][i]["resolved"], &first["steps"][i]["resolved"]);
             assert_eq!(a["transitions"], b["transitions"], "line {}: {doc}", i + 1);
         }
     }
@@ -980,13 +967,10 @@ fn batch_retry_two_caption_imports() {
     };
     let lines = [import("1s"), import("6s")];
     let (first, again, shifted) = keyed_twice(sd, &dir, "captions-retry", &lines);
-    assert_eq!(first["resolved"][1]["resolved"]["at"], "6", "{first}");
+    assert_eq!(first["steps"][1]["resolved"]["at"], "6", "{first}");
     for doc in [&again, &shifted] {
         for i in 0..2 {
-            let (a, b) = (
-                &doc["resolved"][i]["resolved"],
-                &first["resolved"][i]["resolved"],
-            );
+            let (a, b) = (&doc["steps"][i]["resolved"], &first["steps"][i]["resolved"]);
             assert_eq!(a["at"], b["at"], "line {}: {doc}", i + 1);
         }
     }
@@ -1049,9 +1033,9 @@ fn batch_line_asset_update() {
     ];
     let r = ok(batch_in(sd, &dir, &[], None, &jsonl(&lines)));
     assert_eq!(r["rev"], head + 1, "{r}");
-    assert_eq!(r["resolved"][1]["cmd"], "asset.update", "{r}");
+    assert_eq!(r["steps"][1]["cmd"], "asset.update", "{r}");
     let path = dir.join("v2.mp4").display().to_string();
-    assert_eq!(r["resolved"][1]["resolved"]["path"], path.as_str(), "{r}");
+    assert_eq!(r["steps"][1]["resolved"]["path"], path.as_str(), "{r}");
     let listed = ok(fin(sd, &dir, &["asset", "ls"]));
     let a2 = listed["assets"]
         .as_array()

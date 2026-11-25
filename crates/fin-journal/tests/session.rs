@@ -158,7 +158,7 @@ fn report_counts_kinds_and_projects() {
     let v = serde_json::to_value(&r).unwrap();
     assert_eq!(v["state"], "on");
     assert_eq!(v["consent"]["diagnostics"], "on");
-    assert_eq!(v["projects"][P1], "default");
+    assert_eq!(v["byProject"][P1], "default");
     j.close();
 }
 

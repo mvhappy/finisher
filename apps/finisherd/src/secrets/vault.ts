@@ -143,8 +143,7 @@ export function secretsWarnings(backend: VaultBackend): ReadonlyArray<Record<str
   return [
     {
       code: "SECRETS_FILE_STORE",
-      reason: backend.reason ?? "requested",
-      wrapped: backend.kind === "fileWrapped",
+      details: { reason: backend.reason ?? "requested", wrapped: backend.kind === "fileWrapped" },
       message:
         backend.kind === "fileWrapped"
           ? "the server keeps its secrets in encrypted files in its data folder"
@@ -215,6 +214,16 @@ function unavailableBox(reason: string): SecretBox {
   return { seal: refuse, open: refuse };
 }
 
+/** `server.status`'s warning while the keychain recorded as holding the secrets does not answer (`reason`: the vault's). */
+export function keychainWarning(reason: string): Record<string, unknown> {
+  return {
+    code: "SECRETS_KEYCHAIN_UNAVAILABLE",
+    details: { reason },
+    message: "the system keychain that holds this server's identity and secrets does not answer: paired devices, remote access and stored provider keys are unavailable",
+    fix: "Unlock the system keychain, then restart the server.",
+  };
+}
+
 /** The vault, the identity key and the secret box of a starting server. */
 export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
   const recorded = readMeta(deps.store, SECRETS_BACKEND_META);
@@ -223,12 +232,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
   const reason = keychainMissing(recorded, backend);
   if (reason !== undefined) {
     // The keychain holds this environment's secrets and does not answer: never a rotation.
-    const warning = {
-      code: "SECRETS_KEYCHAIN_UNAVAILABLE",
-      reason,
-      message: "the system keychain that holds this server's identity and secrets does not answer: paired devices, remote access and stored provider keys are unavailable",
-      fix: "Unlock the system keychain, then restart the server.",
-    };
+    const warning = keychainWarning(reason);
     const refuse = (): never => {
       throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, "Unlock the system keychain, then restart the server.");
     };

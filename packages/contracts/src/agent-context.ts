@@ -25,37 +25,46 @@ export const AgentContextPayload = Schema.Struct({
 });
 export type AgentContextPayload = typeof AgentContextPayload.Type;
 
-/** One budget kind: `left` is `limit − used − reserved`, never below 0. */
-export const ContextBudgetLine = Schema.Struct({ limit: Count, used: Count, reserved: Count, left: Count });
+/** One budget kind (`CONTEXT_BUDGET_KINDS`, in that order): `left` is `limit − used −
+ * reserved`, never below 0. `modelCalls` and `toolCalls` are the current run's against the
+ * per-run caps (0 used between runs). */
+export const ContextBudgetLine = Schema.Struct({ kind: Schema.Literals(CONTEXT_BUDGET_KINDS), limit: Count, used: Count, reserved: Count, left: Count });
 export type ContextBudgetLine = typeof ContextBudgetLine.Type;
 
-export const ContextBudget = Schema.Struct({
-  tokens: ContextBudgetLine,
-  moneyMicros: ContextBudgetLine,
-  wallMs: ContextBudgetLine,
-  /** The current run's model calls against the per-run cap (0 used between runs). */
-  modelCalls: ContextBudgetLine,
-  toolCalls: ContextBudgetLine,
-});
+/** The budget, one line per kind (#571: a list, so a kind's name is never a key). */
+export const ContextBudget = Schema.Array(ContextBudgetLine);
 export type ContextBudget = typeof ContextBudget.Type;
 
+/**
+ * Each list is the newest first and at most `CONTEXT_NEWEST` long; `<list>Total` says how many
+ * there are (#571: a count beside its list, never a count and a list under one key). `branch`
+ * and `session` are references, as everywhere: the branch's (`display`) with its `head`, the
+ * session's id with its `mode`, `role`, `harness`, `model` and `parent`. On the wire the
+ * budget's lines are `budgets` (#571: a session's `budget` is its spec, an object).
+ */
 export const AgentContextSuccess = Schema.Struct({
   project: Schema.optionalKey(Schema.Struct({ id: Schema.String, name: Schema.String })),
-  /** The branch the caller's commands act on by default: its reference (`display`) and head. */
-  branch: Schema.optionalKey(Schema.Struct({ name: Schema.String, head: Count })),
-  session: Schema.optionalKey(
-    Schema.Struct({ id: Schema.String, mode: Mode, role: Schema.String, harness: Harness, model: Schema.String, parent: Schema.optionalKey(Schema.String) }),
-  ),
+  /** The branch the caller's commands act on by default, and its head. */
+  branch: Schema.optionalKey(Schema.String),
+  head: Schema.optionalKey(Count),
+  session: Schema.optionalKey(Schema.String),
+  mode: Schema.optionalKey(Mode),
+  role: Schema.optionalKey(Schema.String),
+  harness: Schema.optionalKey(Harness),
+  model: Schema.optionalKey(Schema.String),
+  parent: Schema.optionalKey(Schema.String),
   budget: Schema.optionalKey(ContextBudget),
-  /** The session's own open cards: how many, and the newest. */
-  approvals: Schema.optionalKey(
-    Schema.Struct({ open: Count, newest: Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String, command: Schema.optionalKey(Schema.String) })) }),
-  ),
-  /** The session's own children: how many, and the newest. */
-  children: Schema.optionalKey(Schema.Struct({ count: Count, newest: Schema.Array(Schema.Struct({ id: Schema.String, role: Schema.String, status: SessionStatus })) })),
-  /** The session's notes (`fin note`, 7G Task 7): how many, and the newest, text ≤ 200 chars. */
-  notes: Schema.optionalKey(Schema.Struct({ count: Count, newest: Schema.Array(Schema.Struct({ node: Schema.String, at: Count, text: Schema.String })) })),
+  /** The session's own open cards. */
+  approvals: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String, command: Schema.optionalKey(Schema.String) }))),
+  approvalsTotal: Schema.optionalKey(Count),
+  /** The session's own children. */
+  children: Schema.optionalKey(Schema.Array(Schema.Struct({ session: Schema.String, role: Schema.String, status: SessionStatus }))),
+  childrenTotal: Schema.optionalKey(Count),
+  /** The session's notes (`fin note`, 7G Task 7), text ≤ 200 chars. */
+  notes: Schema.optionalKey(Schema.Array(Schema.Struct({ node: Schema.String, createdAt: Count, text: Schema.String }))),
+  notesTotal: Schema.optionalKey(Count),
   /** The session's recorded tries (branch references). */
   tries: Schema.optionalKey(Schema.Array(Schema.String)),
-});
+  triesTotal: Schema.optionalKey(Count),
+}).pipe(Schema.encodeKeys({ budget: "budgets" }));
 export type AgentContextSuccess = typeof AgentContextSuccess.Type;

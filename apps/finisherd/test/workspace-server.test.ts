@@ -64,7 +64,7 @@ describe("workspace gc from an agent", () => {
     const owner = await server.console();
     // The dry run lists and opens no card.
     const listed = ok<WorkspaceGcSuccess>(await a.call("workspace.gc", { projectId, dryRun: true }));
-    expect(listed.deleted).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
+    expect(listed.deletedFiles).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
     expect(server.core.store.approvals(live.id)).toEqual([]);
     // The deletion asks: the card's arguments are the list.
     const asked = await a.call("workspace.gc", { projectId, list: listed.list });
@@ -76,7 +76,7 @@ describe("workspace gc from an agent", () => {
     write(`workspace/${ended.id}/b.png`, "b changed");
     ok(await confirmed(owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     const done = ok<WorkspaceGcSuccess>(await a.call("workspace.gc", { projectId, list: listed.list }));
-    expect(done).toMatchObject({ deleted: [`workspace/${ended.id}/a.png`], skipped: [{ path: `workspace/${ended.id}/b.png`, reason: "changed" }], bytes: 1 });
+    expect(done).toMatchObject({ deletedFiles: [`workspace/${ended.id}/a.png`], skipped: [{ path: `workspace/${ended.id}/b.png`, reason: "changed" }], bytes: 1 });
     expect(existsSync(join(dir, `workspace/${ended.id}/new.png`))).toBe(true);
     expect(readFileSync(join(dir, `workspace/${ended.id}/b.png`), "utf8")).toBe("b changed");
     // The grant was used once: another list asks again.
@@ -102,7 +102,7 @@ describe("workspace gc from an agent", () => {
     const long = await a.call("workspace.gc", { projectId, list: { ...listed.list, paths: Array.from({ length: 51 }, (_, i) => `p${i}`) } });
     expect(code(long)).toBe("INVALID_REQUEST");
     expect(server.core.store.approvals(live.id)).toEqual([]);
-    expect(listed.deleted.every((p) => existsSync(join(dir, p)))).toBe(true);
+    expect(listed.deletedFiles.every((p) => existsSync(join(dir, p)))).toBe(true);
   });
 
   test("a session-less agent credential's deletion is APPROVAL_REQUIRED (#731): no card, nothing deleted; its dry run lists", async () => {
@@ -111,12 +111,12 @@ describe("workspace gc from an agent", () => {
     const minted = ok<{ file: CredentialFile }>(await confirmed(owner, "auth.credential.mint", { kind: "agent", label: "gc", scopes: ["project.read", "project.write"], projects: [projectId] }));
     const { client: bare } = await server.proveAs(minted.file);
     const listed = ok<WorkspaceGcSuccess>(await bare.call("workspace.gc", { projectId, dryRun: true }));
-    expect(listed.deleted).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
+    expect(listed.deletedFiles).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
     const asked = await bare.call("workspace.gc", { projectId, list: listed.list });
     expect(code(asked)).toBe("APPROVAL_REQUIRED");
     expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(true);
     // A person's deletion of the same list goes ahead.
-    expect(ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, list: listed.list })).deleted).toHaveLength(2);
+    expect(ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, list: listed.list })).deletedFiles).toHaveLength(2);
   });
 
   test("a reader is SCOPE_DENIED before its list is checked, and cannot refresh a kept list (re-review 5)", async () => {
@@ -145,7 +145,7 @@ describe("agent.session.delete {gcWorkspace} (#731)", () => {
     const { ended } = await sessions();
     const owner = await server.console();
     const done = ok<{ deleted: true; gc?: WorkspaceGcSuccess }>(await confirmed(owner, "agent.session.delete", { sessionId: ended.id, gcWorkspace: true }));
-    expect(done.gc).toMatchObject({ deleted: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2, folders: 1 });
+    expect(done.gc).toMatchObject({ deletedFiles: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2, foldersTotal: 1 });
     expect(existsSync(join(dir, "workspace", ended.id))).toBe(false);
     const audit = ok<{ entries: Array<{ details: Record<string, unknown>; principalKind: string }> }>(await owner.call("auth.audit.list", { kind: "workspace.gc" }));
     expect(audit.entries).toHaveLength(1);
@@ -158,8 +158,8 @@ describe("agent.session.delete {gcWorkspace} (#731)", () => {
     expect(done).toEqual({ deleted: true });
     expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(true);
     const listed = ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, dryRun: true }));
-    expect(listed.deleted).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
-    expect(ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, list: listed.list })).folders).toBe(1);
+    expect(listed.deletedFiles).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
+    expect(ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, list: listed.list })).foldersTotal).toBe(1);
     expect(existsSync(join(dir, "workspace", ended.id))).toBe(false);
   });
 
@@ -189,7 +189,7 @@ describe("history", () => {
     expect(server.core.store.placements.list(projectId).every((p) => p.committedAt === undefined)).toBe(true);
     // Neither is used by the head, and neither is a candidate.
     const listed = ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, dryRun: true, olderMs: 1 }));
-    expect(listed.deleted).toEqual([]);
+    expect(listed.deletedFiles).toEqual([]);
     // Undo both: the asset points at the first copy again, which is still there.
     ok(await local.call("history.undo", { projectId, branch: "main", txId: "01GCH00000000000000000000D", author: "test" }));
     ok(await local.call("history.undo", { projectId, branch: "main", txId: "01GCH00000000000000000000E", author: "test" }));
@@ -223,7 +223,7 @@ describe("finisherd workspace gc", () => {
     const yes = person();
     const done = await run([...args, "--json"], yes);
     expect(done.exit, done.err).toBe(0);
-    expect(JSON.parse(done.out)).toMatchObject({ deleted: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2 });
+    expect(JSON.parse(done.out)).toMatchObject({ deletedFiles: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2 });
     expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(false);
     // Nothing left: nothing is asked.
     const quiet = person();
@@ -245,7 +245,7 @@ describe("finisherd workspace gc", () => {
     const done = await run(["workspace", "gc", "--project", projectId, "--json"], yes);
     expect(done.exit, done.err).toBe(0);
     expect(yes.shown[0]).toContain("1 emptied session folder");
-    expect(JSON.parse(done.out)).toMatchObject({ deleted: [], folders: 2 });
+    expect(JSON.parse(done.out)).toMatchObject({ deletedFiles: [], foldersTotal: 2 });
     expect(existsSync(join(dir, "workspace", ended.id))).toBe(false);
   });
 });

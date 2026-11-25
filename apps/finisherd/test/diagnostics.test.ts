@@ -225,7 +225,7 @@ describe("settings and the journal", () => {
     const c = await client("console");
     const consent = ok<ConsentState>(await confirmed(c, "diagnostics.consent", { purpose: "diagnostics", value: "off" }));
     // The setting is written, but the environment still decides.
-    expect(consent).toMatchObject({ diagnostics: "on", basis: "env", env: ["diagnostics"] });
+    expect(consent).toMatchObject({ diagnostics: "on", basis: "env", envPurposes: ["diagnostics"] });
     expect(JSON.parse(readFileSync(settingsPath(serverData), "utf8")).privacy).toEqual({ diagnostics: "off" });
   });
 
@@ -456,8 +456,8 @@ describe("diagnostics RPCs", () => {
     }
     const status = ok<DiagnosticsReport>(await c.call("diagnostics.status", {}));
     expect(status.state).toBe("on");
-    expect(status.kinds["cli.command"]).toBe(5);
-    expect(status.projects[projectId]).toBe("default");
+    expect(status.byKind["cli.command"]).toBe(5);
+    expect(status.byProject[projectId]).toBe("default");
 
     const page = ok<ExportPage>(await c.call("diagnostics.export", { filter: { kinds: ["cli.command"] }, limit: 2 }));
     expect(page.lines).toHaveLength(2);
@@ -471,8 +471,8 @@ describe("diagnostics RPCs", () => {
     // The upload view reads closed files only: the active one is not in it.
     expect(ok<ExportPage>(await c.call("diagnostics.export", { asUpload: "diagnostics" })).lines).toEqual([]);
 
-    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ project: projectId, collect: "never" });
-    expect(ok<DiagnosticsReport>(await c.call("diagnostics.status", {})).projects[projectId]).toBe("never");
+    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ projectId, collect: "never" });
+    expect(ok<DiagnosticsReport>(await c.call("diagnostics.status", {})).byProject[projectId]).toBe("never");
     expect(await exported(c, { project: projectId })).toHaveLength(0);
     const project = JSON.parse(readFileSync(join(tmp, "P", "finisher.project.json"), "utf8"));
     expect(project.collect).toBe("never");
@@ -480,8 +480,8 @@ describe("diagnostics RPCs", () => {
     const person = await client("console");
     ok(await confirmed(person, "diagnostics.project", { projectId, collect: "default" }));
 
-    const purged = ok<{ removed: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" }));
-    expect(purged.removed).toBeGreaterThan(0);
+    const purged = ok<{ removedTotal: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" }));
+    expect(purged.removedTotal).toBeGreaterThan(0);
     expect(existsSync(join(serverData, "events", "key"))).toBe(false);
     const badSel = await confirmed(person, "diagnostics.purge", { selector: { project: "not-an-id" } });
     expect(!badSel.ok && badSel.error.code).toBe("INVALID_ARGS");

@@ -363,7 +363,7 @@ export function registryBranchOps(
     branches: (projectId) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
     resolveBranch: (projectId, ref) => registry.resolveBranch(projectId, ref),
     createBranch: (projectId, req) =>
-      Effect.map(registry.history(projectId, "branchCreate", { projectId, ...req }, meta), (r) => (r as BranchCreated).branch),
+      Effect.map(registry.history(projectId, "branchCreate", { projectId, ...req }, meta), (r) => (r as BranchCreated).branchInfo),
     // The server's own cleanup of a failed record (#349): written by the system, limited to that
     // branch, so a starter whose credential ended meanwhile (its parent's end) cannot block it.
     archiveBranch: (projectId, { session, ...req }) => {

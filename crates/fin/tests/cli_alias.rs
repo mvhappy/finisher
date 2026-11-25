@@ -112,7 +112,7 @@ fn a_retired_alias_is_refused_with_the_new_words() {
 #[test]
 fn batch_and_apply_lines_name_the_current_command() {
     let r = ok(batch(&[line("lane.add"), line("track.add")]));
-    let lines = r["resolved"].as_array().unwrap();
+    let lines = r["steps"].as_array().unwrap();
     assert_eq!(lines[0]["cmd"], "track.add", "{r}");
     assert_eq!(lines[0]["deprecated"], notice(), "{r}");
     assert_eq!(lines[1]["cmd"], "track.add", "{r}");
@@ -120,7 +120,7 @@ fn batch_and_apply_lines_name_the_current_command() {
     assert!(r.get("deprecated").is_none(), "{r}");
 
     let r = ok(apply(&[line("track.add"), line("lane.add")]));
-    let edits = r["resolved"].as_array().unwrap();
+    let edits = r["steps"].as_array().unwrap();
     assert_eq!(edits[1]["cmd"], "track.add", "{r}");
     assert_eq!(edits[1]["deprecated"], notice(), "{r}");
     assert!(edits[0].get("deprecated").is_none(), "{r}");
@@ -150,8 +150,9 @@ fn schema_of_an_alias_is_the_current_command_s() {
     let current = ok(offline(&["schema", "track.add"]));
     for words in [&["schema", "lane.add"][..], &["schema", "lane", "add"][..]] {
         let mut alias = ok(offline(words));
-        // JSON Schema 2020-12's `deprecated` is a boolean annotation; the notice is `x-deprecated`.
-        assert_eq!(alias["deprecated"], true, "{alias}");
+        // The notice is `x-deprecated` only: a top-level `deprecated` is JSON Schema 2020-12's
+        // boolean annotation, which the D54 envelope would read as fin's notice (#571 item 1).
+        assert!(alias.get("deprecated").is_none(), "{alias}");
         assert_eq!(alias["x-deprecated"], notice(), "{alias}");
         alias.as_object_mut().unwrap().remove("x-deprecated");
         assert_eq!(without_notice(alias), current);
@@ -160,10 +161,9 @@ fn schema_of_an_alias_is_the_current_command_s() {
     // `--output` the same way: the current command's output schema, flagged (arch D54, #325).
     let current = ok(offline(&["schema", "track.add", "--output"]));
     let mut alias = ok(offline(&["schema", "lane.add", "--output"]));
-    assert_eq!(alias["deprecated"], true, "{alias}");
+    assert!(alias.get("deprecated").is_none(), "{alias}");
     assert_eq!(alias["x-deprecated"], notice(), "{alias}");
     let map = alias.as_object_mut().unwrap();
-    map.remove("deprecated");
     map.remove("x-deprecated");
     assert_eq!(alias, current);
     assert_error(
@@ -259,13 +259,13 @@ fn alias_lines_commit_against_a_server() {
         Some(&format!("{}\n", line("lane.add"))),
     ));
     assert_eq!(r["rev"], head + 1, "{r}");
-    assert_eq!(r["resolved"][0]["cmd"], "track.add", "{r}");
-    assert_eq!(r["resolved"][0]["deprecated"], notice(), "{r}");
+    assert_eq!(r["steps"][0]["cmd"], "track.add", "{r}");
+    assert_eq!(r["steps"][0]["deprecated"], notice(), "{r}");
     let spec = json!({ "version": 1, "edits": [line("lane.add")] });
     std::fs::write(dir.join("spec.json"), spec.to_string()).unwrap();
     let r = ok(run(&dir, &["apply", "spec.json"], None));
     assert_eq!(r["rev"], head + 2, "{r}");
-    assert_eq!(r["resolved"][0]["deprecated"], notice(), "{r}");
+    assert_eq!(r["steps"][0]["deprecated"], notice(), "{r}");
     let r = ok(run(&dir, &["lane", "add", "--kind", "audio"], None));
     assert_eq!(r["deprecated"], notice(), "{r}");
     assert_eq!(r["rev"], head + 3, "{r}");

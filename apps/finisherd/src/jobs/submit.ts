@@ -7,7 +7,7 @@ import { validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { type Engine, finished, MAX_ATTEMPTS_LIMIT, type SubmitSpec } from "./engine.ts";
-import { idemScope, rightsBranch } from "./idem-scope.ts";
+import { idemScope } from "./idem-scope.ts";
 import { resolveOrFn, validateMappedFiles } from "./kinds.ts";
 import { jobNotFound, ownerKey, ownerLimited } from "./access.ts";
 import { viewOf } from "./store.ts";
@@ -49,13 +49,13 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
       throw finError("RESOURCE_STUCK", `the resource pool ${pool} is stuck`, { pool }, "processes on it did not exit when killed: wait for them, or check the disk");
     }
   }
-  const scope = { owner, kind: kind.kind, kindVersion: kind.version, params, project: spec.project, library: spec.library, branch: rightsBranch(spec.rights) };
+  const scope = { owner, kind: kind.kind, kindVersion: kind.version, params, project: spec.project, library: spec.library };
   const idem = spec.idemKey === undefined ? undefined : idemScope(scope);
   if (spec.idemKey !== undefined) {
     const same = store.idemRow(owner, spec.idemKey);
     if (same !== undefined) {
       // A row from before jobs 0006 has no stored scope: its own columns give it.
-      const held = same.idemScope ?? idemScope({ ...same, branch: rightsBranch(same.rights) });
+      const held = same.idemScope ?? idemScope(same);
       if (held !== idem) {
         throw finError(
           "IDEM_KEY_REUSED",

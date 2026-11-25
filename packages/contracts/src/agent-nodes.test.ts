@@ -15,6 +15,9 @@ const roundTrip = <A>(schema: Schema.Codec<A, unknown>, value: A) => {
 
 const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0, estimated: false } as const;
 const node = { id: "n1", runId: "r1", sessionId: "s1", seq: 3, kind: "toolCall", providerId: "call_1", callId: "c1", createdAt: 3 } as const;
+/** The node as the wire carries it: its session is `session` (#571). */
+const { sessionId: _sessionId, ...nodeRest } = node;
+const wireNode = { ...nodeRest, session: node.sessionId };
 const v2 = {
   v: 2,
   kind: "fin",
@@ -48,18 +51,18 @@ describe("the neutral toolCall payload", () => {
 
 describe("result kind lists are open; request lists are not (D39)", () => {
   it("a node of an unknown kind decodes with its payload", () => {
-    expect(decode(Node, { ...node, kind: "somethingNew", payload: { a: 1 } })).toEqual({ ...node, kind: "somethingNew", payload: { a: 1 } });
+    expect(decode(Node, { ...wireNode, kind: "somethingNew", payload: { a: 1 } })).toEqual({ ...node, kind: "somethingNew", payload: { a: 1 } });
     expect(KnownNodeKind.literals).toContain("toolCall");
   });
 
   it("a session's harness, a run's trigger and an approval's kind take new values", () => {
     const session = {
       id: "s1", projectId: "p1", harness: "somethingNew", provider: "openai", model: "m", weights: "unknown", role: "editor", mode: "draft",
-      base: { branch: "main", seq: 1 }, status: "idle", credentialId: "s1", budget: {}, usage, createdBy: { principal: { kind: "local", id: "local" } }, createdAt: 1,
+      base: { branch: "main", seq: 1 }, status: "idle", credentialId: "s1", budget: {}, usage, creator: { principal: { kind: "local", id: "local" } }, createdAt: 1,
     };
     expect(decode(Session, session).harness).toBe("somethingNew");
-    expect(decode(Run, { id: "r1", sessionId: "s1", seq: 1, trigger: "somethingNew", status: "completed", startedAt: 1, usage }).trigger).toBe("somethingNew");
-    expect(decode(Approval, { id: "a1", sessionId: "s1", kind: "somethingNew", status: "open", subject: null, argsHash: "x", requestedAt: 1, expiresAt: 2 }).kind).toBe("somethingNew");
+    expect(decode(Run, { id: "r1", session: "s1", seq: 1, trigger: "somethingNew", status: "completed", startedAt: 1, usage }).trigger).toBe("somethingNew");
+    expect(decode(Approval, { id: "a1", session: "s1", kind: "somethingNew", status: "open", subject: {}, argsHash: "x", requestedAt: 1, expiresAt: 2 }).kind).toBe("somethingNew");
   });
 
   it("a request naming an unknown harness or attachment type is refused", () => {
@@ -78,7 +81,7 @@ describe("result kind lists are open; request lists are not (D39)", () => {
     const success = FinRpcs.requests.get("agent.watch")!.successSchema;
     const item = (RpcSchema.isStreamSchema(success) ? success.success : success) as Schema.Codec<unknown, unknown>;
     expect(decode(item, { type: "presenceChanged", who: "x", at: [1] })).toEqual({ type: "presenceChanged", who: "x", at: [1] });
-    expect(decode(WatchItem, { type: "nodeAdded", node: { ...node, kind: "handoff", payload: { to: "b" } } })).toMatchObject({ node: { kind: "handoff" } });
+    expect(decode(WatchItem, { type: "nodeAdded", nodeInfo: { ...wireNode, kind: "handoff", payload: { to: "b" } } })).toMatchObject({ node: { kind: "handoff" } });
     expect(() => decode(item, { type: "statusChanged", status: 3 })).toThrow();
     // A delta of a kind this build does not know decodes through the stream (#611); its other fields are still checked.
     expect(decode(item, { type: "delta", runId: "r", kind: "plan", text: "x" })).toEqual({ type: "delta", runId: "r", kind: "plan", text: "x" });
