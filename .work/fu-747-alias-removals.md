@@ -22,4 +22,6 @@ Review and merge into sp4c-edit-breadth; close #747 citing the merge.
 None.
 
 ## Last verification
-Pending: see the next commit.
+2026-11-25 at a6bed9f56: cargo test fin-registry/fin-plugin-api/fin-errors/fin-plugin-cli 351 ok;
+vitest agent-rules, agent-rules-args, agent-approvals, plugins-command-names,
+agent-plugin-aliases 95/95; finisherd tsc ok; pnpm gates 56/56.
