@@ -19,7 +19,8 @@ import { Fonts } from "../fonts.ts";
 import { type Installed, type Lifecycle, makeLifecycle } from "./lifecycle.ts";
 import { type Bundled, type BundledStatus, defaultBundledRoot, makeBundled } from "./bundled.ts";
 import { type Content, type ContentProblem, type FontSink, makeContent } from "./content.ts";
-import { type ManifestCheck, makeManifestCheck } from "./manifest-check.ts";
+import { type CommandsOf, type ManifestCheck, makeCommandsOf, makeManifestCheck } from "./manifest-check.ts";
+import { commandNamesOf } from "./command-names.ts";
 import { reconcileStore, type StoreProblem } from "./store-sync.ts";
 import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
@@ -69,6 +70,12 @@ export interface PluginsShape {
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
   /** Aligns the store's folders with the rows: orphans are deleted, rows without a folder disabled. */
   readonly reconcileStore: () => Effect.Effect<void, FinError>;
+  /**
+   * Records every installed code plugin's command names (#550) at start: plugins installed
+   * before the table, and any an older build changed since. One whose manifest no longer
+   * validates keeps the names it had (a warning).
+   */
+  readonly recordCommandNames: () => Effect.Effect<void>;
   readonly search: (q: PluginSearchRequest) => Effect.Effect<Listing[], FinError>;
   readonly info: (id: string) => Effect.Effect<PluginInfoResult, FinError>;
 }
@@ -104,6 +111,8 @@ export interface MakePluginsOptions {
   readonly suggestions?: PluginSuggestions;
   /** Tests only: the enable and approval check (default `makeManifestCheck(serverData)`; #300). */
   readonly manifestCheck?: ManifestCheck;
+  /** Tests only: an installed version's command names (default `makeCommandsOf(serverData)`; #550). */
+  readonly commandsOf?: CommandsOf;
 }
 
 /** An audit log that records nothing, for services made without one. */
@@ -137,6 +146,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
 
   let problems: ReadonlyArray<StoreProblem> = [];
   const content = makeContent({ native, tables, fonts: options.fonts });
+  const commandsOf: CommandsOf = options.commandsOf ?? makeCommandsOf(serverData);
   const failed = (r: RefreshResult) => (r.ok ? undefined : finErrorRaw(r.error.code, r.error.message, r.error.details, r.error.fix));
   const lifecycle = makeLifecycle({
     native,
@@ -146,6 +156,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     ...(options.testAgentFacing === undefined ? {} : { testAgentFacing: options.testAgentFacing }),
     ...(options.host === undefined ? {} : { host: options.host }),
     manifestCheck: options.manifestCheck ?? makeManifestCheck(serverData),
+    commandsOf,
     suggestions: options.suggestions ?? pluginSuggestions(new ReviewStore(tables.store, clock)),
     refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.ok ? Effect.void : Effect.fail(failed(r)!))),
   });
@@ -207,6 +218,15 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       Effect.map(reconcileStore(native, tables, clock), (r) => {
         problems = r.problems;
       }),
+    recordCommandNames: () =>
+      Effect.forEach(
+        tables.installed().filter((p) => p.kind === "code" && p.source !== "dev"),
+        (p) =>
+          Effect.flatMap(commandsOf(tables.installedFull(p.id)!), (commands) => Effect.try({ try: () => tables.store.tx(() => commandNamesOf(tables.store).record(p.id, commands)), catch: toFinError })).pipe(
+            Effect.catch((e) => Effect.logWarning(`finisherd: the command names of ${p.id} could not be recorded: ${e.code}: ${e.message}`)),
+          ),
+        { discard: true },
+      ),
     installed: () =>
       Effect.gen(function* () {
         const stale = new Map((yield* list()).registries.flatMap((r) => (r.staleDays === undefined ? [] : [[r.id, r.staleDays] as const])));
@@ -265,6 +285,7 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       const fonts = yield* Fonts;
       const plugins = makePlugins(serverData, native, tables, clock, { audit, fonts: fonts.setExtraCatalogs, ...(bundledRoot === undefined ? {} : { bundledRoot }), ...(host === undefined ? {} : { host }), ...(suggestions === undefined ? {} : { suggestions }) });
       yield* plugins.reconcileStore();
+      yield* plugins.recordCommandNames();
       // The plugins that come with the app: installed, updated or revoked before anything is served.
       yield* Effect.catch(plugins.syncBundled(), (e) => Effect.logWarning(`finisherd: bundled plugins could not be checked: ${e.code}`));
       // The enabled packs' font catalogs join the server's before anything is served.
