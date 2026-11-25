@@ -39716,7 +39716,16 @@
               ]
             },
             "probe": {
-              "description": "fin-probe's `Probe` as stored (`LibraryFileSchema.probe` is `Schema.Unknown`), with the\nrow's `kind`, `fingerprint` and `size` put back; `null` until probed."
+              "anyOf": [
+                {
+                  "type": "object",
+                  "x-stored": "Probe"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "fin-probe's `Probe` as stored, with the row's `kind`, `fingerprint` and `size` put back;\n`null` until probed: a stored type (#740)."
             },
             "probeVersion": {
               "format": "uint32",
@@ -40940,7 +40949,16 @@
               ]
             },
             "probe": {
-              "description": "fin-probe's `Probe` as stored (`LibraryFileSchema.probe` is `Schema.Unknown`), with the\nrow's `kind`, `fingerprint` and `size` put back; `null` until probed."
+              "anyOf": [
+                {
+                  "type": "object",
+                  "x-stored": "Probe"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "fin-probe's `Probe` as stored, with the row's `kind`, `fingerprint` and `size` put back;\n`null` until probed: a stored type (#740)."
             },
             "probeVersion": {
               "format": "uint32",

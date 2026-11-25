@@ -33,34 +33,6 @@
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "probe",
-    "at": [
-      "library.files files[].probe",
-      "library.show file.probe",
-      "rpc:library.file file.probe",
-      "rpc:library.files files[].probe"
-    ],
-    "reason": "fin-probe's Probe as stored (LibraryFileSchema.probe is Schema.Unknown); typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "unsupported",
-    "at": [
-      "rpc:media.templates templates[].unsupported"
-    ],
-    "reason": "a template's unsupported report from fin-media, relayed untyped; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "record",
-    "at": [
-      "rpc:branch.create record",
-      "rpc:tx.get record"
-    ],
-    "reason": "a committed op-log record (CommittedTx) served as stored; its contracts schema is untyped; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
     "key": "adapter",
     "at": [
       "look adapter"
@@ -212,6 +184,15 @@
       "media.caps encoders[]"
     ],
     "reason": "fin-media's EncoderCaps: `exportQuality.guidance` is one object here, a list in codecs[].guidance and media.caps guidance; `adapter` an object here while look's `adapter` is untyped; kept untyped by coordinator decision (#740, 2026-11-25), the owner decides on renames in #771",
+    "approved": "#740"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "stages",
+    "at": [
+      "rpc:library.file stages[]"
+    ],
+    "reason": "the library catalogue's stage rows ({stage, version, state, code, jobId, attempts, updatedAt}): a stage's `version` is a number here, a string in a pack's, help's and a plugin's `version`; kept untyped until the owner decides on a rename (#771)",
     "approved": "#740"
   }
 ]

@@ -90,7 +90,9 @@ export const OPEN_OBJECT_KEYS = new Map([
  * model types, whose names and shapes never change for an output's sake (#571's "stored shapes
  * never change", as `snapshot.get`'s `project`). An output references one with the marker
  * `"x-stored": true` where it names the type (on the property, a nullable's branch, or a list's
- * items or a map's values: schemars' `extend("x-stored" = true)`, the contracts' `stored`); the
+ * items or a map's values: schemars' `extend("x-stored" = true)`), or `"x-stored": "<Name>"`
+ * naming the definition where the schema cannot reference it (the contracts' generated
+ * `stored`: `{type: object, allOf: [{"x-stored": "<Name>"}]}`); the
  * value must be typed, by a `$ref` to one of these definitions (in the output's `$defs`, or the
  * model contract's, `models`), but its members stay outside the key-type, union-tag, timestamp
  * and other rules. The marker anywhere else, or on a ref to another definition, is
@@ -105,9 +107,11 @@ export const STORED_DEFS = new Map([
   ["CommittedTx", "an op-log record as stored (tx.get, branch.create, history pages, a merge's committed)"],
   ["Conflict", "a merge conflict as control.db stores it in a review's subject (review.subject.conflicts[])"],
   ["FramePlan", "fin-core's frame plan, the renderer's model (eval.frame's plan)"],
+  ["ModelInfo", "a model manager row as fin-plugin-api's model store gives it (models.list|fetch's models[])"],
   ["Op", "an op as stored (log tx.ops[], presence drag ops[])"],
   ["ParamValue", "a parameter value, untagged by design (value, params, overrides, set)"],
   ["PatchRecord", "a stored patch record"],
+  ["Permission", "a plugin job's granted permission as the job row stores it (a job view's rights.grants[])"],
   ["Probe", "fin-probe's Probe as stored in the library (probe)"],
   ["Project", "the whole project model (project.create --dry-run's project), as snapshot.get's"],
   ["Shift", "a committed diff's ripple shift (diff.shifts[], log tx.shifts[])"],
@@ -325,7 +329,14 @@ function storedLeaves(p) {
   const visit = (s, depth) => {
     if (!s || typeof s !== "object" || depth > 6) return void leaves.push(s);
     if (s["x-stored"] === true) marked = true;
+    // The marker naming its definition (Effect's `stored`, whose schema cannot hold a `$ref`):
+    // that definition, typed `object` or `allOf: [{x-stored: name}]` beside it.
+    if (typeof s["x-stored"] === "string") {
+      marked = true;
+      return void leaves.push({ $ref: `#/$defs/${s["x-stored"]}` });
+    }
     if (typeof s.$ref === "string") return void leaves.push(s);
+    if (Array.isArray(s.allOf) && s.allOf.length === 1 && typeof s.allOf[0]?.["x-stored"] === "string" && SAYS.filter((k) => k in s).every((k) => k === "type" || k === "allOf")) return visit(s.allOf[0], depth + 1);
     const br = branchesOf(s) ?? (Array.isArray(s.allOf) && s.allOf.length === 1 ? s.allOf : undefined);
     if (br) return void br.filter((b) => !isNullType(b)).forEach((b) => visit(b, depth + 1));
     if (s.items !== undefined && !Array.isArray(s.items)) return visit(s.items, depth + 1);
@@ -362,7 +373,7 @@ function walk(s, res, where, ctx, seen) {
   if (!s || typeof s !== "object") return;
   if (seen.has(s)) return;
   seen.add(s);
-  if (s["x-stored"] === true) {
+  if (s["x-stored"] !== undefined) {
     ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: x-stored marks where a stored type is referenced (a property, a list's items, a map's values), not a definition or a union's member`));
   }
   checkUnion(s, res, where, ctx.out);

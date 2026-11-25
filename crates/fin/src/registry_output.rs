@@ -186,6 +186,14 @@ pub fn stored_or_null<T: JsonSchema>(g: &mut schemars::SchemaGenerator) -> schem
     s
 }
 
+/// The schema of an always-emitted, nullable stored value whose type `fin` cannot name (#740):
+/// fin-probe's `Probe` (`fin` does not depend on fin-probe). The marker names the model
+/// contract's definition (`"x-stored": "Probe"`, as the contracts' `stored` does), so the output
+/// conventions type it by that definition; the check takes any object or `null`.
+pub fn stored_probe_or_null(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "anyOf": [{ "type": "object", "x-stored": "Probe" }, { "type": "null" }] })
+}
+
 /// The schema of an always-emitted, nullable value of a named type: a reference to `T`'s
 /// definition or `null` (`or_null` on a required `Option<T>` inlines `T`, so another crate's
 /// type would lose its name). With `nullable` and `required`, as [`stored_or_null`].

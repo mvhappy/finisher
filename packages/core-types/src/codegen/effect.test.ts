@@ -121,7 +121,7 @@ const options = { roots: ["A"], opaque: ["Tx"], typesModule: "@finisher/core-typ
 test("a module: the closure in dependency order, opaque pass-throughs, each checked against its type", () => {
   const out = effectSchemas(doc, options);
   expect(out).toContain('import type * as T from "@finisher/core-types";');
-  expect(out).toContain("export const TxSchema = opaque<T.Tx>();");
+  expect(out).toContain('export const TxSchema = stored<T.Tx>("Tx");');
   expect(out).not.toContain("OpSchema"); // an opaque definition is not walked
   expect(out).not.toContain("Unused");
   expect(out.indexOf("export const BSchema")).toBeLessThan(out.indexOf("export const ASchema"));
@@ -134,9 +134,9 @@ test("schemas in their types' own file: no import, the types named directly", ()
   const out = effectSchemas(doc, { ...options, typesModule: null });
   expect(out).not.toMatch(/^import /m);
   expect(out).not.toContain("T.");
-  expect(out).toContain("export const TxSchema = opaque<Tx>();");
+  expect(out).toContain('export const TxSchema = stored<Tx>("Tx");');
   expect(out).toContain("export const aMatches: Same<typeof ASchema.Type, A> = true;");
-  expect(EFFECT_IMPORT).toBe('import { Schema } from "effect";');
+  expect(EFFECT_IMPORT).toBe('import { Schema, SchemaTransformation } from "effect";');
   expect(effectSchemas(doc, options)).toContain(EFFECT_IMPORT);
 });
 
@@ -169,7 +169,7 @@ test("the committed contracts schemas cover the RPC results (the drift gate comp
     expect(committed).toContain(`export const ${name}Schema = `);
     expect(schema.$defs[name]).toBeDefined();
   }
-  expect(committed).toContain("export const CommittedTxSchema = opaque<T.CommittedTx>();");
+  expect(committed).toContain('export const CommittedTxSchema = stored<T.CommittedTx>("CommittedTx");');
 });
 
 test("a oneOf is a oneOf union (exactly one member matches), an anyOf a first-match one", () => {

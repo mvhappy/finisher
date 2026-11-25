@@ -5,11 +5,19 @@
  * Do not edit by hand: change the Rust types and run `pnpm --filter @finisher/core-types generate`.
  */
 import type * as T from "@finisher/core-types";
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-/** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
-const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;
+/**
+ * A value Rust has validated, passed through: any object, kept whole (its keys are never
+ * dropped), typed as its generated type `name`. Its JSON Schema is the output conventions'
+ * stored boundary (`x-stored`, #740): typed by that definition, its members outside the
+ * conventions' rules (`STORED_DEFS` in `scripts/output-conventions.mjs` lists the names).
+ */
+export const stored = <A>(name: string): Schema.Codec<A> =>
+  Schema.Record(Schema.String, Schema.Unknown)
+    .check(Schema.makeFilter(() => true, { toJsonSchema: () => ({ "x-stored": name }) }))
+    .pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false }))) as unknown as Schema.Codec<A>;
 
 export const ActorKindSchema = Schema.Literals(["user", "agent", "plugin", "system", "unknown"]);
 export const actorKindMatches: Same<typeof ActorKindSchema.Type, T.ActorKind> = true;
@@ -72,7 +80,7 @@ export const BranchViewSchema = Schema.Struct({
   state: BranchStateSchema,
 });
 export const branchViewMatches: Same<typeof BranchViewSchema.Type, T.BranchView> = true;
-export const CommittedTxSchema = opaque<T.CommittedTx>();
+export const CommittedTxSchema = stored<T.CommittedTx>("CommittedTx");
 export const committedTxMatches: Same<typeof CommittedTxSchema.Type, T.CommittedTx> = true;
 export const BranchCreatedSchema = Schema.Struct({
   branchInfo: BranchViewSchema,
@@ -131,7 +139,7 @@ export const ColourTagsSchema = Schema.Struct({
   transfer: TransferSchema,
 });
 export const colourTagsMatches: Same<typeof ColourTagsSchema.Type, T.ColourTags> = true;
-export const CommitAnswerSchema = opaque<T.CommitAnswer>();
+export const CommitAnswerSchema = stored<T.CommitAnswer>("CommitAnswer");
 export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
   abandoned: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
@@ -429,7 +437,7 @@ export const MergeReportSchema = Schema.Struct({
   sourceState: BranchStateSchema,
 });
 export const mergeReportMatches: Same<typeof MergeReportSchema.Type, T.MergeReport> = true;
-export const PatchRecordSchema = opaque<T.PatchRecord>();
+export const PatchRecordSchema = stored<T.PatchRecord>("PatchRecord");
 export const patchRecordMatches: Same<typeof PatchRecordSchema.Type, T.PatchRecord> = true;
 export const VideoInfoSchema = Schema.Struct({
   display: Schema.optionalKey(DisplaySizeSchema),

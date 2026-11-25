@@ -16,8 +16,10 @@
 //   `items` with `minItems` = `maxItems` (json-schema-to-typescript writes these as tuples);
 // - `integer` is a `Number` checked `isInt`, `minimum`/`maximum` checks, string `pattern`s and
 //   lengths checks too;
-// - `true`/`{}` (any JSON) is `Unknown`, as is each `opaque` definition: a pass-through Rust
-//   has validated, typed as its generated type.
+// - `true`/`{}` (any JSON) is `Unknown`; each `opaque` definition is a pass-through Rust has
+//   validated (`stored`): any object kept whole, typed as its generated type, its JSON Schema
+//   the stored boundary's marker naming the definition (`x-stored`, the output conventions,
+//   #740).
 //
 // The output is deterministic: definitions in dependency order, then by name.
 
@@ -59,7 +61,7 @@ function shapeKeys(s: Json): string[] {
 class Unhandled extends Error {}
 
 /** The import the emitted schemas need (emitted by `effectSchemas` unless `typesModule` is null). */
-export const EFFECT_IMPORT = `import { Schema } from "effect";`;
+export const EFFECT_IMPORT = `import { Schema, SchemaTransformation } from "effect";`;
 
 /** Emits the Effect schemas of `roots` and their `$ref` closure. */
 export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: EffectOptions): string {
@@ -77,7 +79,7 @@ export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: Effec
     }
     const used = new Set<string>();
     code.set(name, ""); // guards against revisiting while walking
-    const expr = opaque.has(name) ? `opaque<${t}${name}>()` : translate(defs[name], name, used, defs);
+    const expr = opaque.has(name) ? `stored<${t}${name}>(${JSON.stringify(name)})` : translate(defs[name], name, used, defs);
     code.set(name, expr);
     deps.set(name, used);
     for (const d of used) visit(d);
@@ -90,8 +92,16 @@ export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: Effec
     ...(o.typesModule === null ? [] : [`import type * as T from ${JSON.stringify(o.typesModule)};`, EFFECT_IMPORT]),
     "",
     "type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;",
-    "/** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */",
-    "const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;",
+    "/**",
+    " * A value Rust has validated, passed through: any object, kept whole (its keys are never",
+    " * dropped), typed as its generated type `name`. Its JSON Schema is the output conventions'",
+    " * stored boundary (`x-stored`, #740): typed by that definition, its members outside the",
+    " * conventions' rules (`STORED_DEFS` in `scripts/output-conventions.mjs` lists the names).",
+    " */",
+    "export const stored = <A>(name: string): Schema.Codec<A> =>",
+    "  Schema.Record(Schema.String, Schema.Unknown)",
+    "    .check(Schema.makeFilter(() => true, { toJsonSchema: () => ({ \"x-stored\": name }) }))",
+    "    .pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false }))) as unknown as Schema.Codec<A>;",
     "",
   ];
   for (const name of order) {

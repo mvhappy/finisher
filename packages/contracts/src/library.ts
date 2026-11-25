@@ -11,6 +11,7 @@
 import { Schema, SchemaTransformation } from "effect";
 import { ChallengeField } from "./auth.ts";
 import { JobStateSchema, JobViewSchema, ProgressSchema } from "./jobs.ts";
+import { stored } from "./generated/schemas.ts";
 import { wildcardList } from "./wire-shapes.ts";
 
 export const LIBRARY_STORAGES = ["local", "network", "sync"] as const;
@@ -234,7 +235,8 @@ export const LibraryFileSchema = Schema.Struct({
   fp: Schema.NullOr(Schema.String),
   /** `blake3:…`, once hashed on demand. */
   fullHash: Schema.NullOr(Schema.String),
-  probe: Schema.Unknown,
+  /** fin-probe's `Probe` as stored (`null` until probed): a stored type, kept whole (#740). */
+  probe: Schema.NullOr(stored<unknown>("Probe")),
   probeVersion: Schema.NullOr(Schema.Number),
   durationMs: Schema.NullOr(Schema.Number),
   width: Schema.NullOr(Schema.Number),
@@ -291,6 +293,11 @@ export const LibraryFilePayload = Schema.Struct({
   path: Schema.optional(Schema.String),
   fileId: Schema.optional(Schema.Number),
 });
+/**
+ * `stages`: the file's stage rows as the catalogue keeps them (`{stage, version, state, code,
+ * jobId, attempts, updatedAt}`), untyped: a stage's `version` is a number where every other
+ * `version` is a string (#740's exception, #771).
+ */
 export const LibraryFileSuccess = Schema.Struct({ file: LibraryFileSchema, stages: Schema.Array(Schema.Unknown) });
 
 const RangeSchema = Schema.Struct({ min: Schema.optional(Schema.Number), max: Schema.optional(Schema.Number) });

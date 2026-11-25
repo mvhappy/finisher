@@ -155,7 +155,7 @@ fn every_always_sent_nullable_key_is_required_and_nullable_in_both() {
     // The schema half by reference (#740): a type's reference or `null` (`ref_or_null`), marked
     // `x-stored` for a stored type (`stored_or_null`).
     let by_ref = |a: &str| {
-        ["stored_or_null::<", "ref_or_null::<"].iter().any(|f| {
+        ["stored_or_null::<", "ref_or_null::<", "stored_probe_or_null\""].iter().any(|f| {
             a.contains(&format!(
                 "#[schemars(required, schema_with = \"crate::registry_output::{f}"
             ))

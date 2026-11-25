@@ -271,6 +271,11 @@ test("a stored type is typed by its reference; its members stay outside the rule
   assert.ok(run({ a: { $defs: {}, ...obj({ o: { anyOf: [{ ...obj({ k: { const: "x", type: "string" } }), "x-stored": true }, obj({ k: { const: "y", type: "string" } })] } }) } }).some((f) => f.startsWith("OUTPUT_STORED_REF: a: o: ")));
   const onDef = run({ a: { $defs: { D: { ...obj({ n: S0 }), "x-stored": true } }, ...obj({ o: { $ref: "#/$defs/D" } }) } });
   assert.deepEqual(onDef.map((f) => f.slice(0, 40)), ["OUTPUT_STORED_REF: a: o: x-stored marks "]);
+  // the contracts' form: the marker names the definition (in the model contract)
+  const named = (name) => ({ type: "object", allOf: [{ "x-stored": name }] });
+  assert.deepEqual(run({ a: obj({ r: named("Probe"), l: { type: "array", items: named("Probe") } }) }, { models: { Probe: obj({ kind: S0 }) } }), []);
+  assert.match(run({ a: obj({ r: named("Other") }) }, { models: { Other: obj({ kind: S0 }) } })[0], /^OUTPUT_STORED_REF: a: r: .*not Other$/);
+  assert.match(run({ a: obj({ r: named("Probe") }) })[0], /^OUTPUT_STORED_REF: a: r: Probe names no definition/);
   // a whole answer may be stored
   assert.deepEqual(run({ a: { $defs: { Change }, ...ref("Change") } }), []);
   // a run of every output names a listed definition no output references
