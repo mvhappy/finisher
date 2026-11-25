@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 
 use fin_core::CoreError;
-use fin_probe::tree::{Hash, Identity, MAX_DEPTH, remove_beneath, scan_beneath_with};
+use fin_probe::tree::{
+    Hash, Identity, MAX_DEPTH, remove_beneath, remove_folders_beneath, scan_beneath_with,
+};
 use napi::bindgen_prelude::AsyncTask;
 use napi::{Env, Result, Task};
 use napi_derive::napi;
@@ -30,6 +32,9 @@ pub enum TreeCall {
     },
     Remove {
         files: String,
+    },
+    RemoveFolders {
+        folders: String,
     },
 }
 
@@ -66,6 +71,15 @@ impl Task for WorkspaceTreeTask {
                         ))
                     })?;
                     encode(&remove_beneath(root, expect, &files).map_err(reject)?)
+                }
+                TreeCall::RemoveFolders { folders } => {
+                    let folders: Vec<String> = serde_json::from_str(folders).map_err(|e| {
+                        reject(CoreError::new(
+                            "INVALID_REQUEST",
+                            format!("the folders to remove: {e}"),
+                        ))
+                    })?;
+                    encode(&remove_folders_beneath(root, expect, &folders).map_err(reject)?)
                 }
             },
             || {},
@@ -131,5 +145,23 @@ pub fn workspace_remove(
         root: root.into(),
         expect: folder_id(expect),
         call: TreeCall::Remove { files: files_json },
+    })
+}
+
+/// Removes each folder of `foldersJson` (`["rel/path", …]`, deepest first) while it is empty,
+/// relative to its parent folder's handle reached from `root`'s without a link (#668):
+/// `["removed" | "changed" | "busy" | "failed", …]` JSON in order.
+#[napi(catch_unwind)]
+pub fn workspace_remove_folders(
+    root: String,
+    folders_json: String,
+    expect: Option<RootIdentity>,
+) -> AsyncTask<WorkspaceTreeTask> {
+    AsyncTask::new(WorkspaceTreeTask {
+        root: root.into(),
+        expect: folder_id(expect),
+        call: TreeCall::RemoveFolders {
+            folders: folders_json,
+        },
     })
 }

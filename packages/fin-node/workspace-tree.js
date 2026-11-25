@@ -12,3 +12,8 @@ export async function workspaceScan(root, dir, hashSizes, max, expect, options) 
 export async function workspaceRemove(root, files, expect) {
   return JSON.parse(await call(native.workspaceRemove(root, JSON.stringify(files), expect)));
 }
+
+/** Removes each of `folders` while it is empty; see `workspace-tree.d.ts`. */
+export async function workspaceRemoveFolders(root, folders, expect) {
+  return JSON.parse(await call(native.workspaceRemoveFolders(root, JSON.stringify(folders), expect)));
+}

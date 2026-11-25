@@ -160,7 +160,8 @@ export const WorkspaceGcPayload = Schema.Struct({
 });
 /**
  * What was deleted (a dry run: what would be), what was skipped and why, the bytes freed (would
- * be) and the list; `more`: candidates past the `WORKSPACE_LIST_MAX` listed, for another run.
+ * be), how many folders the deletion emptied and removed (`foldersTotal`) and the list; `more`:
+ * candidates past the `WORKSPACE_LIST_MAX` listed, for another run.
  */
 export const WorkspaceGcSuccess = Schema.Struct({
   list: GcListSchema,
@@ -168,6 +169,8 @@ export const WorkspaceGcSuccess = Schema.Struct({
   deletedFiles: Schema.Array(Schema.String),
   skipped: Schema.Array(Schema.Struct({ path: Schema.String, reason: GcSkipReason })),
   bytes: Schema.Number,
+  /** How many folders the deletion emptied and removed (#668; a dry run: 0). */
+  foldersTotal: Schema.Number,
   dryRun: Schema.optional(Schema.Literal(true)),
   more: Schema.optional(Schema.Literal(true)),
 });

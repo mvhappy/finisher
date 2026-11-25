@@ -83,7 +83,7 @@ describe("workspace gc from an agent", () => {
     // gc_audited: one row of counts for the deletion, no path.
     const audit = ok<{ entries: Array<{ details: Record<string, unknown>; outcome: string; principalKind: string }> }>(await owner.call("auth.audit.list", { kind: "workspace.gc" }));
     expect(audit.entries).toHaveLength(1);
-    expect(audit.entries[0]).toMatchObject({ outcome: "ok", principalKind: "agent", details: { projectId, count: 1, bytes: 1, skipped: 1 } });
+    expect(audit.entries[0]).toMatchObject({ outcome: "ok", principalKind: "agent", details: { projectId, count: 1, bytes: 1, skipped: 1, folders: 0 } });
     expect(JSON.stringify(audit.entries)).not.toContain("workspace/");
   });
 

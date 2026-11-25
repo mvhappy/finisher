@@ -1,0 +1,67 @@
+// The folders a `workspace gc` deletion emptied (#668), removed after its files under the same
+// workspace lock, deepest first, each only while it is empty (fin-node `workspaceRemoveFolders`:
+// relative to its parent folder's handle, never through a link; the system refuses a folder that
+// is not empty, and a folder above one refused is not tried).
+//
+// Only the folders above a file this deletion removed, and only these:
+// - below an ended session's own folder (`workspace/<session>/…/`), never the session's folder
+//   itself (a resume uses it again), and none once the session is not ended any more;
+// - below `workspace/shared/look/` and `workspace/shared/qa/` (`SHARED_GC`), each only when its own
+//   modification time, read before any file went, passes the shared rule's age (7 days, or the
+//   request's `olderMs`).
+// Never `workspace/`, `workspace/shared/` or a folder directly under it, `assets/` or anything in
+// it, `.finisher/tmp/place/`, a live session's folders, or a folder this deletion did not empty.
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { WORKSPACE_DIR } from "@finisher/contracts";
+import { workspaceRemoveFolders } from "@finisher/fin-node";
+import type { Session } from "@finisher/contracts";
+import type { TrustedRoot } from "../../project-root.ts";
+import type { GcEntry } from "./gc.ts";
+
+/** The `shared/` folders gc may clear. */
+export const SHARED_GC: ReadonlySet<string> = new Set(["look", "qa"]);
+
+/** The folders above `e`'s file that may go if emptied (module docs), nearest first. */
+function above(e: GcEntry): string[] {
+  const parts = e.id.path.split("/");
+  if (parts[0] !== WORKSPACE_DIR) return [];
+  // The folders that stay: `workspace/<session>`, or `workspace/shared/<look|qa>`.
+  const floor = e.kind === "session" && parts[1] !== "shared" ? 2 : e.kind === "shared" && SHARED_GC.has(parts[2] ?? "") ? 3 : undefined;
+  if (floor === undefined) return [];
+  const out: string[] = [];
+  for (let n = parts.length - 1; n > floor; n--) out.push(parts.slice(0, n).join("/"));
+  return out;
+}
+
+/**
+ * What the deletion of `go` may empty, read before any file goes: every folder above a session
+ * file, and the shared folders above a shared file whose own time is `old`.
+ */
+export async function foldersBefore(root: TrustedRoot, go: readonly GcEntry[], old: (mtimeMs: number) => boolean): Promise<Set<string>> {
+  const out = new Set<string>();
+  const shared = new Set<string>();
+  for (const e of go) for (const f of above(e)) (e.kind === "shared" ? shared : out).add(f);
+  for (const f of shared) {
+    const st = await lstat(join(root.real, f)).catch(() => undefined);
+    if (st?.isDirectory() === true && old(st.mtimeMs)) out.add(f);
+  }
+  return out;
+}
+
+/**
+ * Removes the folders of `allowed` above the files of `removed` (those this deletion removed),
+ * deepest first, skipping a session no longer ended (`sessionOf`); answers how many went.
+ */
+export async function removeEmptied(root: TrustedRoot, removed: readonly GcEntry[], allowed: ReadonlySet<string>, sessionOf: (id: string) => Pick<Session, "status"> | undefined): Promise<number> {
+  const folders = new Set<string>();
+  for (const e of removed) {
+    if (e.kind === "session" && sessionOf(e.session!)?.status !== "ended") continue;
+    for (const f of above(e)) if (allowed.has(f)) folders.add(f);
+  }
+  if (folders.size === 0) return 0;
+  const depth = (f: string) => f.split("/").length;
+  const order = [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? 1 : a > b ? -1 : 0));
+  const results = await workspaceRemoveFolders(root.real, order, { dev: root.dev, ino: root.ino });
+  return results.filter((r) => r === "removed").length;
+}

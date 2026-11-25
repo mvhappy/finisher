@@ -87,16 +87,24 @@ function probeFile(principal: Principal | undefined, deps: ChainProjects, projec
  * from its size and first bytes only, **before anything probes it**: `ASSET_TOO_LARGE {path, size,
  * max, kind}` (2 GiB a media file or image, 16 MiB an SVG or Lottie template) or
  * `ASSET_TYPE_UNSUPPORTED {path, detected?}` (a type outside fin-probe's allow-list). A catalogued
- * library file is opened only by its catalogue's opener (5D Decision 20), so its size is checked
- * from the probe's answer instead (`probeLimit`, before any check worker runs).
+ * library file is opened only by its catalogue's opener (5D Decision 20), which may hydrate it, so
+ * its catalogue row's size is checked against the largest limit first (#668: `ASSET_TOO_LARGE
+ * {path, size, max, reason: "catalogued"}`, nothing opened); its kind's own limit is checked from
+ * the probe's answer (`probeLimit`, before any check worker runs).
  */
 export function assetLimits(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<void, FinError> {
   return Effect.flatMap(routeOf(principal, deps, projectId, path), (route) => {
-    if (route.via === "library") return Effect.void;
+    if (route.via === "library") {
+      const size = route.row.expect.size;
+      return size > LARGEST ? Effect.fail(finError("ASSET_TOO_LARGE", `the file is ${size} bytes; an asset is at most ${LARGEST} bytes`, { path, size, max: LARGEST, reason: "catalogued" }, `use a smaller file: an asset is at most ${Math.floor(LARGEST / 2 ** 20)} MiB`)) : Effect.void;
+    }
     const root = route.via === "beneath" ? route.root : undefined;
     return Effect.asVoid(Effect.mapError(attempt(() => assetCheck(root, path)), beneathRefused(path)));
   });
 }
+
+/** The largest of the asset limits: a catalogued file over it is no asset of any kind. */
+const LARGEST = Math.max(...Object.values(LIMITS.assetMaxBytes as Record<string, number>));
 
 /** `ASSET_TOO_LARGE` for a probe answer over its kind's limit (`@finisher/contracts/limits`), as fin-probe words it. */
 export function probeLimit(probed: Pick<Probe, "kind" | "size">, path: string): FinError | undefined {

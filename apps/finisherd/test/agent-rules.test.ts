@@ -132,6 +132,17 @@ describe("units", () => {
     }
   });
 
+  test("a remembered allow of workspace.gc never lifts its ask (#668: a record written before its card stopped offering remember)", () => {
+    for (const command of ["workspace.gc", "rpc:workspace.gc"]) {
+      const lift = rule("local", "allow", command, undefined, `remembered.${command}`);
+      const set = new RuleSet([lift, rule("role", "ask", "workspace.gc"), rule("role", "ask", "render")], { remembered: new Map([[lift, { projectId: "01P" }]]), projectIds: ["01P"] });
+      expect(set.decide(["workspace.gc", "rpc:workspace.gc"], SESSION, NOTHING_RESOLVED), command).toMatchObject({ effect: "ask", layer: "role" });
+    }
+    // Any other command's remembered allow still lifts.
+    const render = rule("local", "allow", "render", undefined, "remembered.render");
+    expect(new RuleSet([render, rule("role", "ask", "render")], { remembered: new Map([[render, { projectId: "01P" }]]), projectIds: ["01P"] }).decide(["render"], SESSION, NOTHING_RESOLVED).effect).toBe("allow");
+  });
+
   test("remembered_allow_lifts_ask: an exact remembered allow lifts asks below managed, never a deny or a managed ask", () => {
     // `remembered` is the set of allows whose record proves a person's `remember` wrote them.
     const lift = rule("local", "allow", "render", undefined, "remembered");

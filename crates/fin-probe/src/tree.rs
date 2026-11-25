@@ -3,9 +3,12 @@
 //!
 //! - [`scan_beneath`] lists the regular files under a folder beneath the root, each with its
 //!   identity (device, file id, size, modification time in nanoseconds) and, for the sizes asked
-//!   for, its BLAKE3 (read through [`crate::open`]'s confined open, no link followed). A link,
-//!   junction or other reparse point is neither listed nor entered. The listing is advisory:
-//!   what is deleted is checked again by [`remove_beneath`].
+//!   for, its BLAKE3. It reads **relative to folder handles** too (#668, module `scan`): the root
+//!   opened once (its identity compared), each folder reached from its parent's handle without
+//!   following a link, its names read from that handle and each name examined (and hashed)
+//!   relative to it, so a folder swapped for a link mid-scan never shows what the link leads to.
+//!   A link, junction or other reparse point is neither listed nor entered. The listing is
+//!   advisory: what is deleted is checked again by [`remove_beneath`].
 //! - [`remove_beneath`] removes files **relative to an open folder handle**: the root is opened
 //!   once (its identity compared, #620), each parent folder is reached from it one folder handle
 //!   at a time without following a link (`openat(O_DIRECTORY | O_NOFOLLOW)`; Windows
@@ -16,10 +19,11 @@
 //!   is skipped (`Changed`), never followed, so a folder swapped for a link between the listing
 //!   and the deletion deletes nothing outside it. On Windows a file another process holds open
 //!   without sharing deletion is `Busy`.
+//! - [`remove_folders_beneath`] removes folders the same way, each only while it is empty (#668:
+//!   the folders a gc emptied).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
-use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use fin_core::CoreError;
@@ -27,6 +31,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::create::{FolderId, refusal, root_handle};
 use crate::open::{self, Refused};
+
+#[path = "tree_scan.rs"]
+mod scan;
+pub use scan::{scan_beneath, scan_beneath_with};
 
 /// A file's identity: what must still hold for it to be removed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,165 +116,6 @@ fn slashed(rel: &Path) -> Option<String> {
     parts.map(|p| p.join("/"))
 }
 
-fn mtime_ns(m: &std::fs::Metadata) -> io::Result<i128> {
-    let t = m.modified()?;
-    Ok(match t.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_nanos() as i128,
-        Err(e) => -(e.duration().as_nanos() as i128),
-    })
-}
-
-/// A file's device and file id as Node's bigint `lstat` reports them, and its change time (ns).
-fn ids(m: &std::fs::Metadata, path: &Path) -> io::Result<(u64, u64, i128)> {
-    #[cfg(unix)]
-    {
-        let _ = path;
-        use std::os::unix::fs::MetadataExt;
-        Ok((
-            m.dev(),
-            m.ino(),
-            i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()),
-        ))
-    }
-    #[cfg(windows)]
-    {
-        let _ = m;
-        // `std` keeps the volume serial and file index unstable on Windows: read them from a
-        // handle opened as the name itself (never through a reparse point).
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        };
-        let f = std::fs::OpenOptions::new()
-            .access_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)?;
-        let id = crate::create::folder_id(&f)?;
-        Ok((id.dev, id.ino, sys::change_time(&f)?))
-    }
-}
-
-#[cfg(windows)]
-fn is_reparse(m: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    m.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-#[cfg(not(windows))]
-fn is_reparse(_: &std::fs::Metadata) -> bool {
-    false
-}
-
-/// The BLAKE3 of the regular file `path` beneath `root`, opened without following a link.
-fn hash_beneath(root: &Path, path: &Path) -> Result<String, Refused> {
-    let (file, _) = open::open_beneath(root, path)?;
-    let mut h = blake3::Hasher::new();
-    h.update_reader(file)?;
-    Ok(h.finalize().to_hex().to_string())
-}
-
-/// Lists the regular files under `dir` (relative to the canonical `root`, plain components;
-/// empty: the root) as the module docs say; `dir` missing is an empty listing. `hash_sizes`:
-/// the sizes whose files are hashed. With `expect`, `root` must still be that folder.
-pub fn scan_beneath(
-    root: &Path,
-    expect: Option<FolderId>,
-    dir: &Path,
-    hash_sizes: &BTreeSet<u64>,
-    max: usize,
-) -> Result<Scan, CoreError> {
-    scan_beneath_with(
-        root,
-        expect,
-        dir,
-        &Hash::Sizes(hash_sizes.clone()),
-        max,
-        MAX_DEPTH,
-    )
-}
-
-/// [`scan_beneath`], hashing what `hash` says and entering at most `depth` levels of folders
-/// (`1`: `dir`'s own files only; at most [`MAX_DEPTH`]).
-pub fn scan_beneath_with(
-    root: &Path,
-    expect: Option<FolderId>,
-    dir: &Path,
-    hash: &Hash,
-    max: usize,
-    depth: usize,
-) -> Result<Scan, CoreError> {
-    let max_depth = depth.clamp(1, MAX_DEPTH);
-    let refuse = |r: Refused| refusal(r, root, &root.join(dir));
-    if !plain(dir) {
-        return Err(refuse(Refused::Outside("outsideRoot")));
-    }
-    // The root as recorded, and the folder reached through plain folders only.
-    let handle = root_handle(root, expect).map_err(refuse)?;
-    match open::folder_beneath(handle, dir) {
-        Ok(_) => {}
-        Err(Refused::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(Scan::default()),
-        Err(r) => return Err(refuse(r)),
-    }
-    let mut out = Scan::default();
-    let mut stack: Vec<(PathBuf, usize)> = vec![(dir.to_path_buf(), 0)];
-    while let Some((rel, depth)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(root.join(&rel)) else {
-            continue;
-        };
-        let mut names: Vec<_> = rd.filter_map(Result::ok).map(|e| e.file_name()).collect();
-        names.sort();
-        // Files in name order, then each folder's (depth first, in name order).
-        let mut folders = Vec::new();
-        for name in names {
-            let child = rel.join(&name);
-            let abs = root.join(&child);
-            let Ok(m) = std::fs::symlink_metadata(&abs) else {
-                continue;
-            };
-            if m.file_type().is_symlink() || is_reparse(&m) {
-                continue;
-            }
-            if m.is_dir() {
-                if depth + 1 < max_depth {
-                    folders.push((child, depth + 1));
-                }
-                continue;
-            }
-            if !m.is_file() {
-                continue;
-            }
-            let Some(path) = slashed(&child) else {
-                continue;
-            };
-            if out.files.len() >= max {
-                out.truncated = true;
-                return Ok(out);
-            }
-            let Ok((dev, ino, ctime)) = ids(&m, &abs) else {
-                continue;
-            };
-            let Ok(mtime) = mtime_ns(&m) else { continue };
-            let blake3 = if hash.wants(&path, m.len()) {
-                hash_beneath(root, &abs).ok()
-            } else {
-                None
-            };
-            out.files.push(Listed {
-                id: Identity {
-                    path,
-                    dev: dev.to_string(),
-                    ino: ino.to_string(),
-                    size: m.len(),
-                    mtime_ns: mtime.to_string(),
-                    ctime_ns: ctime.to_string(),
-                },
-                blake3,
-            });
-        }
-        stack.extend(folders.into_iter().rev());
-    }
-    Ok(out)
-}
-
 /// What a listed identity says, parsed; `None` when it does not parse (never removed).
 struct Want {
     dev: u64,
@@ -334,6 +183,49 @@ pub fn remove_beneath(
     Ok(out)
 }
 
+/// Removes each of `folders` (relative to the canonical `root`, plain components, the deepest
+/// first: a caller's order) **while it is empty**, relative to its parent folder's handle reached
+/// from the root's without a link (#668: `unlinkat(AT_REMOVEDIR)`; Windows the name opened as
+/// itself with `DELETE`, a reparse point refused, then `FILE_DISPOSITION_INFO`). The system
+/// refuses a folder that is not empty, atomically; a link, file or anything gone is `Changed`,
+/// never followed. A folder above one refused is not tried (`Changed`). Which folders may go is
+/// the caller's to decide; this only never removes more than an empty folder.
+pub fn remove_folders_beneath(
+    root: &Path,
+    expect: Option<FolderId>,
+    folders: &[String],
+) -> Result<Vec<Removed>, CoreError> {
+    let handle = root_handle(root, expect).map_err(|r| refusal(r, root, root))?;
+    let mut refused: Vec<&str> = Vec::new();
+    let mut out = Vec::with_capacity(folders.len());
+    for f in folders {
+        let rel = PathBuf::from(f);
+        let above = refused.iter().any(|r| {
+            r.strip_prefix(f.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let (Some(name), true, false) = (rel.file_name(), plain(&rel), above) else {
+            refused.push(f);
+            out.push(Removed::Changed);
+            continue;
+        };
+        let parent = rel.parent().unwrap_or(Path::new(""));
+        let got = match handle
+            .try_clone()
+            .map_err(Refused::Io)
+            .and_then(|h| open::folder_beneath(h, parent))
+        {
+            Ok(dir) => sys::rmdir_in(&dir, name).unwrap_or(Removed::Failed),
+            Err(_) => Removed::Changed,
+        };
+        if got != Removed::Removed {
+            refused.push(f);
+        }
+        out.push(got);
+    }
+    Ok(out)
+}
+
 #[cfg(unix)]
 mod sys {
     use std::ffi::{CString, OsStr};
@@ -386,6 +278,24 @@ mod sys {
                 Ok(Removed::Changed)
             } else {
                 Err(e)
+            };
+        }
+        Ok(Removed::Removed)
+    }
+
+    /// `unlinkat(AT_REMOVEDIR)` of `name` relative to `dir`: never follows a link (`ENOTDIR`), and
+    /// the system refuses a folder that is not empty (`ENOTEMPTY`, `EEXIST`).
+    pub(super) fn rmdir_in(dir: &File, name: &OsStr) -> io::Result<Removed> {
+        let c = CString::new(name.as_bytes())
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: valid fd and NUL-terminated name.
+        if unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), libc::AT_REMOVEDIR) } < 0 {
+            let e = io::Error::last_os_error();
+            return match e.raw_os_error() {
+                Some(libc::ENOENT | libc::ENOTDIR | libc::ENOTEMPTY | libc::EEXIST) => {
+                    Ok(Removed::Changed)
+                }
+                _ => Err(e),
             };
         }
         Ok(Removed::Removed)
@@ -481,6 +391,52 @@ mod sys {
                 Ok(Removed::Busy)
             } else {
                 Err(e)
+            };
+        }
+        Ok(Removed::Removed)
+    }
+
+    /// The folder `name` opened as itself relative to `dir` with `DELETE` access (a reparse point
+    /// refused), then marked for deletion: the system refuses one that is not empty
+    /// (`ERROR_DIR_NOT_EMPTY`).
+    pub(super) fn rmdir_in(dir: &File, name: &OsStr) -> io::Result<Removed> {
+        use windows_sys::Wdk::Storage::FileSystem::{
+            FILE_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
+        };
+        use windows_sys::Win32::Foundation::{ERROR_DIR_NOT_EMPTY, ERROR_DIRECTORY};
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES, SYNCHRONIZE};
+        let access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        let options = FILE_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTENT;
+        let file = match crate::open::entry_in(dir, name, access, options) {
+            Ok(f) => f,
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
+                return Ok(Removed::Busy);
+            }
+            Err(e) if matches!(e.raw_os_error(), Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32 || c == ERROR_DIRECTORY as i32) =>
+            {
+                return Ok(Removed::Changed);
+            }
+            Err(e) => return Err(e),
+        };
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(Removed::Changed);
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const info).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            let e = io::Error::last_os_error();
+            return match e.raw_os_error() {
+                Some(c) if c == ERROR_DIR_NOT_EMPTY as i32 => Ok(Removed::Changed),
+                Some(c) if c == ERROR_SHARING_VIOLATION as i32 => Ok(Removed::Busy),
+                _ => Err(e),
             };
         }
         Ok(Removed::Removed)

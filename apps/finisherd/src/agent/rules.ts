@@ -74,6 +74,7 @@ import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
 import { bindPortable, isPortable } from "./portable-names.ts";
+import { NEVER_REMEMBERED } from "./remember-scopes.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
@@ -245,8 +246,9 @@ export class RuleSet {
         if (portable === rule.command && scope.projectId === session?.projectId) covered.add(scope.projectId);
         continue;
       }
+      // A command no card offers to remember never lifts, by any record (#668: one written before).
       const lifts = this.#liftsFor(rule.command);
-      if (lifts !== undefined && names.includes(lifts)) covered.add(scope.projectId);
+      if (lifts !== undefined && names.includes(lifts) && !NEVER_REMEMBERED.has(lifts.replace(/^rpc:/, ""))) covered.add(scope.projectId);
     }
     return covered;
   }
