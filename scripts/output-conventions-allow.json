@@ -38,7 +38,7 @@
     "at": [
       "rpc:diagnostics.export (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (its lines' `ctx.project`, an id, is an object elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (its lines' `ctx.project`, an id, is an object elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -47,7 +47,7 @@
     "at": [
       "rpc:fonts.catalog (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`fallback` a list, `licence` an object; `fonts ls` has a number and a string); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`fallback` a list, `licence` an object; `fonts ls` has a number and a string); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -56,7 +56,7 @@
     "at": [
       "rpc:jobs.workers (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`group` a number, `warm` a list, `stuck` a list beside `pools[].stuck` a boolean); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`group` a number, `warm` a list, `stuck` a list beside `pools[].stuck` a boolean); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -65,7 +65,7 @@
     "at": [
       "rpc:media.frames (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`result.gpu.device` a number, as `look`'s `device` before #771; `result.toneMapped` a boolean, a string in `media.proxy`); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`result.gpu.device` a number, as `look`'s `device` before #771; `result.toneMapped` a boolean, a string in `media.proxy`); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -74,7 +74,7 @@
     "at": [
       "rpc:media.previewFrames (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (its frames' `file` and `plan` strings and `frames` a list, as `look`'s before #571 and #771); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (its frames' `file` and `plan` strings and `frames` a list, as `look`'s before #571 and #771); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -83,7 +83,7 @@
     "at": [
       "rpc:plugin.command.run (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -92,7 +92,7 @@
     "at": [
       "rpc:plugin.plan (root)"
     ],
-    "reason": "typed by its generated type it breaks one type per key against other outputs (`plugin`, `source`, `licence` objects and `diff`'s `from`, `to`, `removed`; its warnings' `details` an open object); renaming those keys is a byte change of the answer, the owner's call as #771's was (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`plugin`, `source`, `licence` objects and `diff`'s `from`, `to`, `removed`; its warnings' `details` an open object); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -101,7 +101,7 @@
     "at": [
       "rpc:media.look (root)"
     ],
-    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -110,7 +110,7 @@
     "at": [
       "rpc:media.listen (root)"
     ],
-    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   },
   {
@@ -119,7 +119,7 @@
     "at": [
       "rpc:media.render (root)"
     ],
-    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`, `dryRun` `{preflight}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pending coordinator confirmation, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`, `dryRun` `{preflight}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
     "approved": "#740"
   }
 ]
