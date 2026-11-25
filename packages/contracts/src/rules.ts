@@ -104,6 +104,8 @@ export const ListedRule = Schema.Struct({
   ...Rule.fields,
   /** A rule's command, or the portable form of `finisher.remembered.json`'s `portable` list (#687). */
   command: Schema.Union([RuleCommand, PortableCommand]),
+  /** Its conditions by name (an answer: the strict decode of `RuleWhere` is for what is read in). */
+  where: Schema.optionalKey(RuleWhereFields),
   projectId: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
   /** False for a project rule while the project is untrusted or its file changed. */

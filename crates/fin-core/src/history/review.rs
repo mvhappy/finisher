@@ -58,7 +58,9 @@ pub struct ReviewEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
+    /// The journal's [`Actor`](crate::events::Actor) shape (#571: typed on the wire; kept a
+    /// `Value` here, as the server fills it).
+    #[schemars(with = "Option<crate::events::Actor>")]
     pub actor: Option<Value>,
     pub ops_count: usize,
     /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).

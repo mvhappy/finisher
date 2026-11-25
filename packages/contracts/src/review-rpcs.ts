@@ -1,11 +1,9 @@
 // The payloads and answers of the `review.*` RPCs (5E plan Decision 23, spec §8.6); the RPCs, their
 // rules and streams are the review feature module's (`rpc/review.ts`, #230). Review text (titles,
 // summaries, comments, reasons) is content: never audited, never in an error.
-import type { ReviewPlan } from "@finisher/core-types";
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
-import { anyObject } from "./agent-nodes.ts";
-import { MergeReportSchema } from "./generated/schemas.ts";
+import { MergeReportSchema, ReviewPlanSchema } from "./generated/schemas.ts";
 import {
   AutoMergePolicySchema,
   BranchPolicySchema,
@@ -61,7 +59,7 @@ export const ReviewCommentSuccess = Schema.Struct({ comment: CommentSchema });
 export const ReviewViewSchema = Schema.Struct({
   item: ReviewItemSchema,
   stale: Schema.Boolean,
-  plan: Schema.optional(anyObject),
+  plan: Schema.optional(ReviewPlanSchema),
   decisions: Schema.Array(DecisionSchema),
   comments: Schema.Array(CommentSchema),
   /**
@@ -70,7 +68,7 @@ export const ReviewViewSchema = Schema.Struct({
    */
   undropped: Schema.optional(Schema.Array(Schema.Struct({ txId: Schema.String, dropTx: Schema.String, droppedBy: Schema.String }))),
 }).pipe(Schema.encodeKeys({ item: "review" }));
-export type ReviewView = Omit<typeof ReviewViewSchema.Type, "plan"> & { readonly plan?: ReviewPlan };
+export type ReviewView = typeof ReviewViewSchema.Type;
 
 export const ReviewListPayload = Schema.Struct({
   projectId: Schema.String,

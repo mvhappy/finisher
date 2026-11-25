@@ -87,6 +87,31 @@ test("an untyped value under a key typed elsewhere is a finding", () => {
   assert.match(hidden.join("\n"), /^OUTPUT_KEY_TYPE: job is untyped in a \(job\); string in a \(job\) elsewhere/m);
 });
 
+test("{not: …} with no type is untyped", () => {
+  const f = run({ a: obj({ job: { not: { type: "null" } } }), b: obj({ job: { type: "string" } }) });
+  assert.equal(f.length, 1, f.join("\n"));
+  assert.match(f[0], /^OUTPUT_KEY_TYPE: job is untyped in a \(job\)/);
+  // with a type it is that type
+  assert.deepEqual(run({ a: obj({ job: { type: "string", not: { const: "" } } }), b: obj({ job: { type: "string" } }) }), []);
+});
+
+test("an open object only under a genuinely open key", () => {
+  const open = { type: "object", additionalProperties: true };
+  const f = run({ a: obj({ actor: open, nested: obj({ plan: { type: "object" } }) }) });
+  assert.equal(f.length, 2, f.join("\n"));
+  assert.match(f[0], /^OUTPUT_OPEN_OBJECT: a: actor: /);
+  assert.match(f[1], /^OUTPUT_OPEN_OBJECT: a: nested\.plan: /);
+  // a nullable or optional one too
+  assert.equal(run({ a: obj({ actor: { anyOf: [open, { type: "null" }] } }) }).length, 1);
+  // the open keys, a typed map, a typed object, a list's element and a map's value pass
+  assert.deepEqual(run({ a: obj({ details: open, params: open, result: { type: "object" }, subject: open }) }), []);
+  assert.deepEqual(run({ a: obj({ byKind: { type: "object", additionalProperties: { type: "integer" } } }) }), []);
+  assert.deepEqual(run({ a: obj({ tracks: { type: "array", items: open }, fonts: { type: "object", additionalProperties: open } }) }), []);
+  // only the outputs `openObjects` names are judged
+  assert.deepEqual(run({ a: obj({ actor: open }) }, { openObjects: false }), []);
+  assert.equal(run({ "rpc:x": obj({ actor: open }), a: obj({ other: open }) }, { openObjects: (id) => id.startsWith("rpc:") }).length, 1);
+});
+
 test("tuples and pattern maps are walked", () => {
   const tuple = { type: "array", prefixItems: [obj({ sessionId: { type: "string" } })] };
   assert.match(run({ t: obj({ pair: tuple }) })[0], /^OUTPUT_SESSION_KEY: t: pair\[\]\.sessionId: /);
@@ -134,6 +159,7 @@ test("an exception that matches no finding is stale; one without outputs fails",
 test("the committed fin outputs keep the conventions", () => {
   const outputs = JSON.parse(readFileSync(join(ROOT, "packages/contracts/fin-outputs.json"), "utf8")).outputs;
   const exceptions = JSON.parse(readFileSync(join(ROOT, "scripts/output-conventions-allow.json"), "utf8"));
-  const f = conventions(outputs, { fin: true, exceptions });
+  // fin's `registry_output::Object` values stay outside OUTPUT_OPEN_OBJECT until typed (#740).
+  const f = conventions(outputs, { fin: true, exceptions, openObjects: false });
   assert.deepEqual(f, [], f.join("\n"));
 });

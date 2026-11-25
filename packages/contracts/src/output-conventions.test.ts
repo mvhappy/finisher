@@ -33,6 +33,9 @@ test("every RPC result, stream element and fin output keeps the output conventio
   expect(Object.keys(rpc).length).toBeGreaterThan(150);
   expect(Object.keys(rpc).filter((k) => k.startsWith("stream:")).length).toBeGreaterThanOrEqual(10);
   const fin = read("../fin-outputs.json").outputs as Record<string, unknown>;
-  const findings = conventions({ ...fin, ...rpc }, { fin: (id) => !/^(rpc|stream):/.test(id), exceptions });
+  const isRpc = (id: string) => /^(rpc|stream):/.test(id);
+  // An open object only under a genuinely open key: judged in the RPC results and stream elements
+  // (fin's `registry_output::Object` values stay outside until typed, agent spec §11.2).
+  const findings = conventions({ ...fin, ...rpc }, { fin: (id) => !isRpc(id), exceptions, openObjects: isRpc });
   expect(findings).toEqual([]);
 });

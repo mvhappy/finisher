@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "rule": "OUTPUT_OPEN_OBJECT",
+    "key": "project",
+    "at": [
+      "rpc:snapshot.get"
+    ],
+    "reason": "the whole project model (fin-core's Project, ~100 definitions): a full Effect schema would validate every snapshot on encode and an opaque one is untyped under a key typed elsewhere; open design question of the #571 re-check"
+  },
+  {
+    "rule": "OUTPUT_OPEN_OBJECT",
+    "key": "formatTemplate",
+    "at": [
+      "rpc:plugin.content.get"
+    ],
+    "reason": "fin-core's FormatTemplate holds an untagged union (RcRule) the schema generator cannot translate, and tagging it would change the template file format; open design question of the #571 re-check"
+  },
+  {
+    "rule": "OUTPUT_OPEN_OBJECT",
+    "key": "captionStyle",
+    "at": [
+      "rpc:plugin.content.get"
+    ],
+    "reason": "fin-core's CaptionStyle (a stored model type): typed, its `text` (a text style object) breaks one type per key against `text` strings elsewhere, and the model's names cannot change; open design question of the #571 re-check"
+  }
+]

@@ -13557,9 +13557,11 @@ export interface RenderResult {
  * via the `definition` "ReviewEntry".
  */
 export interface ReviewEntry {
-  actor?: {
-    [k: string]: unknown;
-  };
+  /**
+   * The journal's [`Actor`](crate::events::Actor) shape (#571: typed on the wire; kept a
+   * `Value` here, as the server fills it).
+   */
+  actor?: Actor;
   author: string;
   blame?: string;
   branch: string;

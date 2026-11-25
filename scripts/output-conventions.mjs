@@ -21,6 +21,13 @@
 //   second type.
 // - OUTPUT_SESSION_KEY: a session id is `session` (another's `<role>Session`), never `child`,
 //   `childId` or `sessionId`.
+// - OUTPUT_OPEN_OBJECT: an object that names none of its keys (`{type: object}`, contracts'
+//   `anyObject`, fin's `registry_output::Object`, a map of untyped values) stands only under a
+//   key whose value is genuinely open (`OPEN_OBJECT_KEYS`: an error's `details`, a job's
+//   `params` and `result`, …); under any other key it hides its shape, so type it. A list's
+//   element or a map's value is not a key: an untyped one is outside this rule. It judges the
+//   outputs `openObjects` names (the RPC results and stream elements); `fin`'s own
+//   `registry_output::Object` values stay outside it until they are typed (agent spec §11.2).
 //
 // Every property is walked: objects, `anyOf`/`oneOf`/`allOf`, lists, tuples (`prefixItems`, an
 // `items` list), maps (`additionalProperties`, `patternProperties`).
@@ -37,6 +44,20 @@ const TIMESTAMP_KEY = /^(at|[a-z][A-Za-z0-9]*At)$/;
 const UNIT_SUFFIX = /At(Ms|S|Secs|Seconds|Us|Ns)$/;
 const SESSION_KEY = /^(child|childId|childSession|childSessionId|sessionId|[a-z][A-Za-z0-9]*SessionId)$/;
 const WARNING_KEYS = new Set(["code", "message", "details", "fix"]);
+
+/**
+ * Keys whose value is an object of any shape on purpose: what a caller, a kind or a plugin
+ * puts there is its own. Every other key types its object.
+ */
+export const OPEN_OBJECT_KEYS = new Set([
+  // An error's or a warning's facts (spec §19), as each code has its own.
+  "details",
+  // A job kind's own params and result (each kind, a plugin's among them, has its own).
+  "params",
+  "result",
+  // An approval card's subject: the command and its resolved arguments, or a budget's ask.
+  "subject",
+]);
 
 function resolver(root) {
   const defs = root.$defs ?? root.definitions ?? {};
@@ -86,7 +107,16 @@ function isUntyped(s, res) {
   s = res(s);
   if (s === true) return true;
   if (!s || typeof s !== "object") return false;
-  return !["type", "const", "enum", "anyOf", "oneOf", "allOf", "properties", "items", "prefixItems", "additionalProperties", "patternProperties", "$ref", "not"].some((k) => k in s);
+  // `{not: …}` alone says what the value is not, never what it is: untyped too.
+  return !["type", "const", "enum", "anyOf", "oneOf", "allOf", "properties", "items", "prefixItems", "additionalProperties", "patternProperties", "$ref"].some((k) => k in s);
+}
+
+/** Whether `s` is an object that names none of its keys: no properties, its values (if any) untyped. */
+function isOpenObject(s, res) {
+  if (!s || !(s.type === "object" || (Array.isArray(s.type) && s.type.includes("object")))) return false;
+  if (Object.keys(s.properties ?? {}).length > 0 || Object.keys(s.patternProperties ?? {}).length > 0) return false;
+  const ap = s.additionalProperties;
+  return ap === undefined || ap === true || (typeof ap === "object" && isUntyped(ap, res));
 }
 
 /** The non-null schemas `s` may be (one for a plain or nullable value). */
@@ -212,6 +242,9 @@ function walk(s, res, where, ctx, seen) {
     if (isUntyped(p, res) || variants(p, res).some((b) => isUntyped(b, res))) (ctx.untyped[key] ??= []).push(loc);
     checkTimestamp(key, p, res, at, ctx.fin(where.id), ctx.out);
     if (key === "warnings" || key === "warning") checkWarnings(key, p, res, at, ctx.out);
+    if (ctx.openObjects(where.id) && !OPEN_OBJECT_KEYS.has(key) && variants(p, res).some((b) => isOpenObject(b, res))) {
+      ctx.out.push(finding("OUTPUT_OPEN_OBJECT", key, at, `${at.id}: ${at.path}: an object that names none of its keys; type it (only a genuinely open key, OPEN_OBJECT_KEYS, may hold any object)`));
+    }
     if (SESSION_KEY.test(key)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));
     walk(p, res, at, ctx, new Set(seen));
   }
@@ -231,10 +264,11 @@ const sample = (locs) => `${[...new Set(locs)].slice(0, 3).join(", ")}${new Set(
  * key's types, `OUTPUT_KEY_TYPE: <key> is …`). `fin`: which outputs are fin's own (a timestamp
  * is a `UnixMs`): true, false, or a function of the output id. `exceptions`: [{rule, key, at}]
  * still allowed where `at` says; an `at` entry of a checked output that matches no finding is a
- * finding, as is an exception without `at`.
+ * finding, as is an exception without `at`. `openObjects`: which outputs OUTPUT_OPEN_OBJECT judges
+ * (true, false, or a function of the output id).
  */
-export function conventions(outputs, { fin = false, exceptions = [] } = {}) {
-  const ctx = { out: [], keys: {}, untyped: {}, fin: typeof fin === "function" ? fin : () => fin };
+export function conventions(outputs, { fin = false, exceptions = [], openObjects = true } = {}) {
+  const ctx = { out: [], keys: {}, untyped: {}, fin: typeof fin === "function" ? fin : () => fin, openObjects: typeof openObjects === "function" ? openObjects : () => openObjects };
   for (const id of Object.keys(outputs).sort()) {
     const root = outputs[id];
     walk(root, resolver(root), { id, key: "", path: "(root)" }, ctx, new Set());
