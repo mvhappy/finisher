@@ -22,9 +22,10 @@ pub enum FontsLsOutput {
 /// `fin fonts fetch`: the server's file states once every requested file is cached.
 pub type FontsFetchOutput = FontsStatusOutput;
 
-/// A font file's state on this server (`fin-fonts`' `FileState`).
+/// A font file's state in this server's font cache (`fin-fonts`' `FileState`); `kind` says
+/// which.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FileState {
     Cached {},
     /// Not cached and not queued: never requested, or background fetching is off.
@@ -64,7 +65,8 @@ resolved! {
     }
 
     /// One style of an entry (`italic` only when true); with `--detail`, its file's hash and
-    /// size, its state here (`null` when the server does not list it) and its source URLs.
+    /// size, its `cache` state here (`null` when the server does not list it) and its source
+    /// URLs.
     LsStyle {
         pub style: String,
         pub weight: u16,
@@ -77,7 +79,7 @@ resolved! {
         #[serde(default)]
         pub size: Option<u64>,
         #[serde(default)]
-        pub state: Option<FileState>,
+        pub cache: Option<FileState>,
         #[serde(default)]
         pub urls: Option<Vec<String>>,
     }
@@ -86,18 +88,18 @@ resolved! {
     LsOther {
         pub keys: Vec<String>,
         pub sha256: String,
-        pub state: FileState,
+        pub cache: FileState,
     }
 
     /// `fin fonts ls --pinned` (`--detail`): the branch's pins and fallback order.
     FontsLsPinned {
         pub rev: u64,
         pub pins: Vec<LsPin>,
-        pub fallback: Vec<String>,
+        pub fallback_order: Vec<String>,
     }
 
     /// One pin: `source` `fin_core`'s `FontSource`, `fallback` its place in the order, and the
-    /// styles and captions using it; `state` its file's ([`FileState`], `null` offline or when
+    /// styles and captions using it; `cache` its file's ([`FileState`], `null` offline or when
     /// the server does not list it); with `--detail`, its file's hash, size and scripts.
     LsPin {
         pub key: String,
@@ -109,7 +111,7 @@ resolved! {
         pub captions: Vec<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
-        pub state: Option<FileState>,
+        pub cache: Option<FileState>,
         #[serde(default)]
         pub sha256: Option<String>,
         #[serde(default)]
@@ -143,7 +145,7 @@ resolved! {
         pub weight: u16,
         pub italic: bool,
         pub keys: Vec<String>,
-        pub state: FileState,
+        pub cache: FileState,
     }
 
     /// `fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in
@@ -160,15 +162,15 @@ resolved! {
         pub unchanged: Option<bool>,
     }
 
-    /// `fonts.repin`: the key's file and catalog before and after; `from` `null` when the commit
-    /// cannot tell (a keyed retry); `unchanged` when both are the same (the commit changes
-    /// nothing).
+    /// `fonts.repin`: the key's file and catalog `before` and `after`; `before` `null` when the
+    /// commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit
+    /// changes nothing).
     FontsRepin {
         pub key: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
-        pub from: Option<RepinFile>,
-        pub to: RepinFile,
+        pub before: Option<RepinFile>,
+        pub after: RepinFile,
         #[serde(default)]
         pub unchanged: Option<bool>,
     }

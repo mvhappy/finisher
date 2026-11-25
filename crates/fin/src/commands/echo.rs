@@ -278,7 +278,7 @@ impl<'a> Ctx<'a> {
                 set(map, "safeArea", after.map(|s| json!(s.safe_area)));
             }
             "keyframe.set" | "keyframe.remove" => self.keyframe(map, cmd, args),
-            "fonts.repin" => set(map, "from", None),
+            "fonts.repin" => set(map, "before", None),
             _ if op_of(cmd).is_some() => self.item_op(map, cmd),
             _ if INPUT_ONLY.contains(&cmd) => {}
             // No rule: only what the input says survives.

@@ -22,7 +22,8 @@ pub struct FontsStatus {
 }
 
 /// One font file. `entry` and `style` name its catalog style, when the catalog lists it;
-/// `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.
+/// `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;
+/// `cache` its state in the font cache.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFileStatus {
@@ -38,7 +39,7 @@ pub struct FontFileStatus {
     pub weight: u16,
     pub italic: bool,
     pub keys: Vec<String>,
-    pub state: FileState,
+    pub cache: FileState,
 }
 
 /// `fonts.plan`: the `font.pin` ops a client prepends to its tx, and notes about faces or
@@ -50,9 +51,9 @@ pub struct FontsPlan {
     pub notes: Vec<CoreError>,
 }
 
-/// A catalog file's state in this server (Decision 34).
+/// A catalog file's state in this server (Decision 34); `kind` says which.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(tag = "state", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FileState {
     Cached,
     /// Not cached and not queued: never requested, or background fetching is off.
