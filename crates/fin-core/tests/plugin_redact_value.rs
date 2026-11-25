@@ -2,7 +2,9 @@
 //! value outside the project (absolute, a URL, or escaping through `..`) replaced by its file
 //! name, at any depth, whatever its key; keys, numbers, booleans and null are unchanged.
 
-use fin_core::plugin_paths::{FOLDER, Roots, redact_value, redact_value_in, redacted_path};
+use fin_core::plugin_paths::{
+    FOLDER, Roots, redact_text, redact_value, redact_value_in, redacted_path,
+};
 use serde_json::json;
 
 #[test]
@@ -72,6 +74,33 @@ fn a_bare_known_root_reads_folder() {
         redact_value_in(&mut v, &roots);
         assert_eq!(v, json!({ "dir": FOLDER }), "{b:?}");
     }
+    // Nothing naming a file below the root (`.`, `..`, a `file:` URL's query or fragment): the
+    // root itself, as the in-text rule reads it.
+    let home = Roots::with_case_folding(["/Users/x"], false);
+    for b in [
+        "/Users/x/.",
+        "/Users/x/./",
+        "/Users/x/..",
+        "file:///Users/x?a=1",
+        "file:///Users/x#f",
+        "file:///Users/x/?a=1",
+    ] {
+        let mut v = json!(b);
+        redact_value_in(&mut v, &home);
+        assert_eq!(v, json!(FOLDER), "{b:?}");
+        // In text, a trailing `.` is the sentence's (`<folder>.`): the folder's name never shows.
+        for t in [b.to_owned(), format!("see {b} now")] {
+            let out = redact_text(&t, &home);
+            assert!(
+                out.contains(FOLDER) && !out.contains('x'),
+                "in text: {t:?} -> {out:?}"
+            );
+        }
+    }
+    // A query after a plain path spelling is part of a longer name.
+    let mut v = json!(["/Users/x?a=1", "file:///Users/x/a.mov?t=1"]);
+    redact_value_in(&mut v, &home);
+    assert_eq!(v, json!(["x?a=1", "a.mov"]));
     // Below a root, or a longer name: the file name rule, as before.
     let mut v = json!(["/Users/some one/a.mov", "/Users/some oneself", "/Users"]);
     redact_value_in(&mut v, &roots);

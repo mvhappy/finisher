@@ -100,15 +100,22 @@ impl Roots {
         }
     }
 
-    /// Whether `s` is exactly one of the roots, in any spelling [`redact_text`] knows (a
-    /// trailing separator allowed), compared case-insensitively when folding (#545 Q2).
+    /// Whether `s` names one of the roots itself, in any spelling [`redact_text`] knows: the
+    /// spelling followed by nothing that names a file below it (separators, `.` and `..`
+    /// segments, a `file:` URL's query or fragment), compared case-insensitively when folding;
+    /// what [`redact_text`] reads as [`FOLDER`] (#545 Q2).
     pub fn is_root(&self, s: &str) -> bool {
-        let t = s.trim_end_matches(['/', '\\']);
-        !t.is_empty()
-            && self
-                .forms
-                .iter()
-                .any(|f| prefix_len(t, f, self.fold) == Some(t.len()))
+        self.forms.iter().any(|f| {
+            let Some(n) = prefix_len(s, f, self.fold) else {
+                return false;
+            };
+            let below = match s.as_bytes().get(n) {
+                None | Some(b'/' | b'\\') => true,
+                Some(b'?' | b'#') => is_url_form(f),
+                _ => false,
+            };
+            below && names_no_file(s, n)
+        })
     }
 
     /// The spellings that may start at the head of `rest`, longest first.
@@ -311,37 +318,53 @@ fn prefix_len(hay: &str, form: &str, fold: bool) -> Option<usize> {
 
 /// The length of the run a root spelling `n` bytes long starts at the head of `rest`, when the
 /// run goes on below the root (or is the root alone), never into a longer name. A refused
-/// occurrence costs only the punctuation after it, so no run is rescanned (B1).
-fn root_run(rest: &str, n: usize) -> Option<usize> {
+/// occurrence costs only the punctuation after it, so no run is rescanned (B1). After a `file:`
+/// URL spelling (`url`), a query or fragment (`?`, `#`) goes on below the root too.
+fn root_run(rest: &str, n: usize, url: bool) -> Option<usize> {
     let b = rest.as_bytes();
-    let to = match b.get(n) {
-        None | Some(b'/' | b'\\') => rest.len(),
+    let below = |c: Option<&u8>| match c {
+        None | Some(b'/' | b'\\') => true,
+        Some(b'?' | b'#') => url,
+        _ => false,
+    };
+    let to = if below(b.get(n)) {
+        rest.len()
+    } else {
         // Otherwise only a run trimmed back to the root itself is taken: what follows the root
         // to the run's end must all be trailing punctuation.
-        Some(_) => {
-            let m = n + b[n..].iter().take_while(|&&c| trailing(c)).count();
-            let to = rest[m..].chars().next().map_or(m, |c| m + c.len_utf8());
-            if to < rest.len() && run_end(&rest[..to], n) == to {
-                return None;
-            }
-            to
+        let m = n + b[n..].iter().take_while(|&&c| trailing(c)).count();
+        let to = rest[m..].chars().next().map_or(m, |c| m + c.len_utf8());
+        if to < rest.len() && run_end(&rest[..to], n) == to {
+            return None;
         }
+        to
     };
     let run = trim_run(&rest[..run_end(&rest[..to], n).max(n)], n);
-    matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some(run.len())
+    below(run.as_bytes().get(n)).then_some(run.len())
+}
+
+/// Whether `form` is a `file:` URL spelling.
+fn is_url_form(form: &str) -> bool {
+    form.get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
 }
 
 /// What a plugin reads for a known root's `run` whose spelling is `n` bytes long: its file name,
 /// or [`FOLDER`] when nothing names a file below the root (owner decision 2026-11-24, #545 Q2),
 /// so a root's own folder name (a user or machine name) never reaches a plugin.
 fn run_name(run: &str, n: usize) -> &str {
-    // A `file:` URL's query or fragment is no name.
-    let tail = run[n..].split(['?', '#']).next().unwrap_or("");
-    if file_name(tail).is_empty() {
+    if names_no_file(run, n) {
         FOLDER
     } else {
         file_name(run)
     }
+}
+
+/// Whether nothing in `run` past its root spelling (`n` bytes) names a file.
+fn names_no_file(run: &str, n: usize) -> bool {
+    // A `file:` URL's query or fragment is no name.
+    let tail = run[n..].split(['?', '#']).next().unwrap_or("");
+    file_name(tail).is_empty()
 }
 
 /// The word a bare known root reads as (owner decision 2026-11-24, #545 Q2).
@@ -381,7 +404,7 @@ pub(super) fn root_spans<'a>(text: &'a str, roots: &Roots) -> Vec<(Range<usize>,
         } else {
             forms.find_map(|form| {
                 let n = prefix_len(rest, form, roots.fold)?;
-                Some((n, root_run(rest, n)?))
+                Some((n, root_run(rest, n, is_url_form(form))?))
             })
         };
         if let Some((n, len)) = found {
