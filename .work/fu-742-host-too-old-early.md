@@ -18,4 +18,5 @@ Review and merge into sp4c-edit-breadth; close #742 citing the merge.
 None.
 
 ## Last verification
-Pending: see the next commit.
+2026-11-25 at 3619db895: cargo test -p fin-registry -p fin-plugin-api -p fin-errors 325 ok;
+pnpm gates 57/57.
