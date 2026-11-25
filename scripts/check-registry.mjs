@@ -141,8 +141,9 @@ function kept(root) {
   const file = join(root, FILES.outputs);
   if (!existsSync(file)) return [];
   const exceptions = existsSync(join(root, CONVENTION_EXCEPTIONS)) ? JSON.parse(readFileSync(join(root, CONVENTION_EXCEPTIONS), "utf8")) : [];
-  // fin's `registry_output::Object` values stay outside OUTPUT_OPEN_OBJECT until typed (#740, agent spec §11.2).
-  return conventions(JSON.parse(readFileSync(file, "utf8")).outputs ?? {}, { fin: true, exceptions, openObjects: false });
+  // fin's `registry_output::Object` values, list elements and map values stay outside the check
+  // until typed (#740, agent spec §11.2).
+  return conventions(JSON.parse(readFileSync(file, "utf8")).outputs ?? {}, { fin: true, exceptions, openObjects: false, elements: false });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

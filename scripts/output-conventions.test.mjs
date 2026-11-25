@@ -7,6 +7,7 @@ import { conventions, exceptionsAdded } from "./output-conventions.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MS = { type: "integer", format: "unix-ms" };
+const S0 = { type: "string" };
 const obj = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required });
 const run = (outputs, opts = {}) => conventions(outputs, { fin: true, ...opts });
 
@@ -96,12 +97,30 @@ test("an untyped value is a finding wherever it stands, an open key in its own o
   assert.match(run({ a: obj({ v: { anyOf: [{}, { type: "null" }] } }) })[0], /^OUTPUT_UNTYPED: a: v: /);
   assert.match(run({ a: obj({ v: { default: null, description: "x" } }) })[0], /^OUTPUT_UNTYPED: a: v: /);
   // an error's details and a job's result, in their own objects
-  assert.deepEqual(run({ a: obj({ code: { type: "string" }, details: {} }), b: obj({ kind: { type: "string" }, state: { type: "string" }, result: true }) }), []);
+  assert.deepEqual(run({ a: obj({ code: { type: "string" }, message: { type: "string" }, details: {} }), b: obj({ kind: { type: "string" }, state: { type: "string" }, result: true }) }), []);
   // the same keys elsewhere are not open
   const elsewhere = run({ a: obj({ details: {}, result: true }) });
   assert.deepEqual(elsewhere.map((x) => x.replace(/: a value.*/, "")), ["OUTPUT_UNTYPED: a: details", "OUTPUT_UNTYPED: a: result"]);
   // an exception holds where it says
-  assert.deepEqual(run({ a: obj({ v: {} }) }, { exceptions: [{ rule: "OUTPUT_UNTYPED", key: "v", at: ["a"] }] }), []);
+  assert.deepEqual(run({ a: obj({ v: {} }) }, { exceptions: [{ rule: "OUTPUT_UNTYPED", key: "v", at: ["a v"] }] }), []);
+});
+
+test("untyped list elements and map values are findings, open keys and tolerant records aside (#740)", () => {
+  const S = { type: "string" };
+  const f = run({ a: obj({ changes: { type: "array", items: {} }, byId: { type: "object", additionalProperties: { type: "object" } }, pair: { type: "array", prefixItems: [S, true] } }) });
+  assert.deepEqual(f.map((x) => x.replace(/: an element.*/, "")), ["OUTPUT_UNTYPED: a: changes[]", "OUTPUT_OPEN_OBJECT: a: byId{}", "OUTPUT_UNTYPED: a: pair[]"]);
+  // under a genuinely open key, in a record that admits other keys, or where `elements` is off
+  assert.deepEqual(run({ a: obj({ kind: S, state: S, result: { type: "array", items: {} } }) }), []);
+  assert.deepEqual(run({ a: { ...obj({ n: S }), additionalProperties: true }, b: { ...obj({ n: S }), additionalProperties: {} } }), []);
+  assert.deepEqual(run({ a: obj({ changes: { type: "array", items: {} } }) }, { elements: false }), []);
+});
+
+test("an empty properties or untyped items without a type says nothing (#740)", () => {
+  for (const v of [{ properties: {} }, { items: {} }, { items: true, description: "x" }]) {
+    assert.match(run({ a: obj({ v }) })[0], /^OUTPUT_UNTYPED: a: v: /, JSON.stringify(v));
+  }
+  // with a type, or with members, they say what they are
+  assert.deepEqual(run({ a: obj({ v: { type: "object", properties: {} }, w: { properties: { n: S0 } } }) }, { openObjects: false }), []);
 });
 
 test("{not: …} with no type is untyped", () => {
@@ -121,17 +140,25 @@ test("an open object only under a genuinely open key", () => {
   assert.match(f[1], /^OUTPUT_OPEN_OBJECT: a: nested\.plan: /);
   // a nullable or optional one too
   assert.equal(run({ a: obj({ actor: { anyOf: [open, { type: "null" }] } }) }).length, 1);
-  // the open keys in their own objects, a typed map, a typed object, a list's element and a map's value pass
+  // the open keys in their own objects, a typed map and a typed object pass
   const S = { type: "string" };
-  assert.deepEqual(run({ a: obj({ code: S, details: open }), b: obj({ kind: S, state: S, params: open, result: { type: "object" } }), c: obj({ kind: S, status: S, subject: open }) }), []);
-  assert.deepEqual(run({ a: obj({ reason: S, details: open }), b: obj({ name: S, ok: { type: "boolean" }, details: open }) }), []);
+  assert.deepEqual(run({ a: obj({ code: S, message: S, details: open }), b: obj({ kind: S, state: S, params: open, result: { type: "object" } }), c: obj({ kind: S, status: S, subject: open }) }), []);
+  assert.deepEqual(run({ a: obj({ reason: S, opIndex: S, txId: S, details: open }), b: obj({ name: S, ok: { type: "boolean" }, details: open }), c: obj({ code: S, outcome: S, details: open }) }), []);
+  // `details` beside a `code` or a `reason` alone is not open (#740)
+  assert.equal(run({ a: obj({ code: S, details: open }), b: obj({ reason: S, details: open }) }).length, 2);
   // an open key outside its own object is not open
   const outside = run({ a: obj({ details: open, nested: obj({ kind: S, subject: open }) }) });
   assert.equal(outside.length, 2, outside.join("\n"));
   assert.match(outside[0], /^OUTPUT_OPEN_OBJECT: a: details: /);
   assert.match(outside[1], /^OUTPUT_OPEN_OBJECT: a: nested\.subject: /);
   assert.deepEqual(run({ a: obj({ byKind: { type: "object", additionalProperties: { type: "integer" } } }) }), []);
-  assert.deepEqual(run({ a: obj({ tracks: { type: "array", items: open }, fonts: { type: "object", additionalProperties: open } }) }), []);
+  // a list's element and a map's value are judged only where `elements` says
+  const lists = { a: obj({ tracks: { type: "array", items: open }, fonts: { type: "object", additionalProperties: open } }) };
+  assert.deepEqual(run(lists, { elements: false }), []);
+  assert.deepEqual(
+    run(lists).map((x) => x.replace(/: an element.*/, "")),
+    ["OUTPUT_OPEN_OBJECT: a: tracks[]", "OUTPUT_OPEN_OBJECT: a: fonts{}"],
+  );
   // only the outputs `openObjects` names are judged
   assert.deepEqual(run({ a: obj({ actor: open }) }, { openObjects: false }), []);
   assert.equal(run({ "rpc:x": obj({ actor: open }), a: obj({ other: open }) }, { openObjects: (id) => id.startsWith("rpc:") }).length, 1);
@@ -177,16 +204,19 @@ test("session ids go under session", () => {
 
 test("an exception holds only for the outputs (or places) it names", () => {
   const out = { a: obj({ sessionId: { type: "string" } }), b: obj({ sessionId: { type: "string" } }) };
-  const onA = [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a"] }];
+  const onA = [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a sessionId"] }];
   const f = run(out, { exceptions: onA });
   assert.equal(f.length, 1, f.join("\n"));
   assert.match(f[0], /^OUTPUT_SESSION_KEY: b: sessionId: /);
-  assert.deepEqual(run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a sessionId", "b"] }] }), []);
-  assert.equal(run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a other", "b"] }] }).length, 2);
+  assert.deepEqual(run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a sessionId", "b sessionId"] }] }), []);
+  assert.equal(run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a other", "b sessionId"] }] }).length, 2);
+  // a whole output is no place: pinned by path only (#740)
+  const whole = run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a", "b sessionId"] }] });
+  assert.deepEqual(whole.map((x) => x.replace(/: a session.*| names a whole.*/, "")), ["OUTPUT_SESSION_KEY: a: sessionId", "OUTPUT_EXCEPTION_SCOPE: OUTPUT_SESSION_KEY sessionId at a"]);
   // an output this run does not check is not judged stale, unless the run holds every output
   assert.deepEqual(run({ c: obj({ x: { type: "string" } }) }, { exceptions: onA }), []);
   assert.deepEqual(run({ c: obj({ x: { type: "string" } }) }, { exceptions: onA, complete: true }), [
-    "OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY sessionId at a names no output there is; remove it from the allow-list",
+    "OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY sessionId at a sessionId names no output there is; remove it from the allow-list",
   ]);
 });
 
@@ -195,12 +225,15 @@ test("an exception names its rule, key and outputs; the list only shrinks", () =
   const after = JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a", "b"] }, { rule: "OUTPUT_KEY_TYPE", key: "b", at: ["c"] }]);
   assert.deepEqual(exceptionsAdded(before, after), ["OUTPUT_SESSION_KEY child at b", "OUTPUT_KEY_TYPE b at c"]);
   assert.deepEqual(exceptionsAdded(undefined, after), []);
+  // pinning a whole output's exception to its places is no addition (#740)
+  const pinned = JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a x.child", "a y[].child", "b child"] }]);
+  assert.deepEqual(exceptionsAdded(before, pinned), ["OUTPUT_SESSION_KEY child at b child"]);
 });
 
 test("an exception that matches no finding is stale; one without outputs fails", () => {
   const clean = { a: obj({ session: { type: "string" } }) };
-  const stale = run(clean, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a"] }] });
-  assert.deepEqual(stale, ["OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY child at a matches no finding; remove it from the allow-list"]);
+  const stale = run(clean, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a child"] }] });
+  assert.deepEqual(stale, ["OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY child at a child matches no finding; remove it from the allow-list"]);
   const unscoped = run({ a: obj({ child: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child" }] });
   assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_EXCEPTION_SCOPE: OUTPUT_SESSION_KEY child names no output")), unscoped.join("\n"));
   // an unscoped entry allows nothing
@@ -210,7 +243,7 @@ test("an exception that matches no finding is stale; one without outputs fails",
 test("the committed fin outputs keep the conventions", () => {
   const outputs = JSON.parse(readFileSync(join(ROOT, "packages/contracts/fin-outputs.json"), "utf8")).outputs;
   const exceptions = JSON.parse(readFileSync(join(ROOT, "scripts/output-conventions-allow.json"), "utf8"));
-  // fin's `registry_output::Object` values stay outside OUTPUT_OPEN_OBJECT until typed (#740).
-  const f = conventions(outputs, { fin: true, exceptions, openObjects: false });
+  // fin's `registry_output::Object` values, list elements and map values stay outside until typed (#740).
+  const f = conventions(outputs, { fin: true, exceptions, openObjects: false, elements: false });
   assert.deepEqual(f, [], f.join("\n"));
 });
