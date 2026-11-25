@@ -17,6 +17,7 @@ import { CommittedCache, committedPaths, type HistorySource } from "../src/agent
 import { workspaceList } from "../src/agent/workspace/list.ts";
 import { type PlaceDeps, placingCommit, placeWorkspaceFile, STAGING_DIR, workspaceTarget } from "../src/agent/workspace/place.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { finError } from "../src/errors.ts";
 import { trustRoot } from "../src/project-root.ts";
 import { LOCAL } from "../src/principal.ts";
 import { DIR_LINK, linkOrSkip } from "./support/link-or-skip.ts";
@@ -352,6 +353,30 @@ describe("what gc deletes", () => {
     second.release();
     await second.placing;
     expect(readdirSync(join(dir, STAGING_DIR))).toEqual(["leftover"]);
+  });
+});
+
+describe("the staging queue lets go (#668 re-review)", () => {
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000008000000080806000000c40fbe8b", "hex");
+  const placeDepsOf = (): PlaceDeps => ({ placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => true, now: () => now, lock: store.placements.lock });
+
+  test("after a placing fails, or is interrupted, its staging name leaves the in-flight set: a leftover there is listed again once old", async () => {
+    write("workspace/S1/logo.png", PNG);
+    const target = (await workspaceTarget(dir, join(dir, "workspace/S1/logo.png")))!;
+    const names: string[] = [];
+    // One fails in its probe; one is interrupted while probing.
+    const failed = await Effect.runPromise(Effect.flip(placeWorkspaceFile(placeDepsOf(), P, dir, target, (staged) => Effect.andThen(Effect.sync(() => names.push(basename(staged))), Effect.fail(finError("ASSET_UNREADABLE", "unreadable", {}, "x"))))));
+    expect(failed.code).toBe("ASSET_UNREADABLE");
+    let probing!: () => void;
+    const started = new Promise<void>((r) => (probing = r));
+    const fiber = Effect.runFork(placeWorkspaceFile(placeDepsOf(), P, dir, target, (staged) => Effect.andThen(Effect.sync(() => (names.push(basename(staged)), probing())), Effect.never)));
+    await started;
+    expect(store.placements.lock.inFlight(P).has(names[1]!)).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect([...store.placements.lock.inFlight(P)]).toEqual([]);
+    // A file left at either name (the native copy runs on after an interrupt) is a leftover once old.
+    for (const n of names) write(`${STAGING_DIR}/${n}`, "s", 2 * 3_600_000);
+    expect((await dry()).list.paths).toEqual(names.map((n) => `${STAGING_DIR}/${n}`).sort());
   });
 });
 
@@ -756,6 +781,19 @@ describe("emptied folders (#668)", () => {
       expect(existsSync(join(dir, kept)), kept).toBe(true);
     }
     expect(audits.at(-1)).toMatchObject({ count: 8, folders: 4 });
+  });
+
+  test("a session resumed between its files' removal and its folders' keeps its folders", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a/b/x.png", "x");
+    const l = await dry();
+    // The entry's check sees it ended; by the folders' turn it runs again.
+    let asked = 0;
+    deps = { ...deps, session: (id) => ({ ...sessions.get(id)!, status: asked++ === 0 ? "ended" : "running" }) as Session };
+    const done = await gc({ list: l.list });
+    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.folders).toBe(0);
+    expect(existsSync(join(dir, "workspace/S1/a/b"))).toBe(true);
   });
 
   test("a folder that holds something new since the listing stays (the system refuses it), and so do its parents", async () => {

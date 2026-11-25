@@ -195,8 +195,10 @@ export interface Approvals {
 export { isWorkspaceCard, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 
 /** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
-export function notRememberable(a: Pick<Approval, "id">): FinError {
-  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (the session's shell is unconfined)`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
+export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
+  const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
+  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
+  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
 /** What a `remember` wrote, and how to take it back when the answer is refused. */

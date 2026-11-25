@@ -206,14 +206,14 @@ describe("answers and remember over a real control.db", () => {
     expect(await refusedAnswer(old, "projectLocal")).toMatchObject({ details: { reason: "hostPath" } });
   });
   test("a workspace.gc card offers no remember scope, written now or stored before (#668): a remembered allow would lift the grant of one list", async () => {
-    const gc = subjectOf({ command: "workspace.gc", tag: "workspace.gc", payload: { projectId: "P1", list: { hash: "sha256:x", count: 1, bytes: 1, paths: ["a"] } }, rule: "default.workspace-gc", layer: "managed" });
+    const gc = subjectOf({ command: "workspace.gc", tag: "workspace.gc", payload: { projectId: "P1", list: { hash: "sha256:x", count: 1, bytes: 1, paths: ["a"] } }, rule: "default.workspace-gc", layer: "role" });
     expect(gc).toMatchObject({ remember: false, rememberScopes: [] });
     for (const stored of [gc, { rpc: "workspace.gc", rule: "default.workspace-gc", rememberScopes: ALL }]) {
       const a = await card(() => "workspace.gc", stored as Record<string, unknown>);
       expect(scopesOf(a)).toEqual([]);
       expect(a.subject).toMatchObject({ rememberScopes: [] });
       for (const scope of ALL) {
-        expect(await refusedAnswer(a, scope), scope).toMatchObject({ code: "INVALID_REQUEST", details: { field: "remember", reason: "notRememberable" } });
+        expect(await refusedAnswer(a, scope), scope).toMatchObject({ code: "INVALID_REQUEST", message: expect.stringContaining("the one list it shows"), details: { field: "remember", reason: "notRememberable" } });
         expect(() => remember(deps(), a, "allow", scope, PEOPLE), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "notRememberable" }) }));
       }
     }

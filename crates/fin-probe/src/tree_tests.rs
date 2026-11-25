@@ -431,3 +431,38 @@ fn a_folder_swapped_for_a_link_before_its_removal_removes_nothing_outside() {
     assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
     assert!(outside.join("s1/sub").is_dir());
 }
+
+/// The Windows half of `a_folder_swapped_for_a_link_before_its_removal_removes_nothing_outside`
+/// (#668): a folder, or a folder on the way, replaced by a junction to an empty folder outside is
+/// never removed through it. Compile-checked on Linux; owed a Windows run (#689).
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_for_a_junction_before_its_removal_removes_nothing_outside() {
+    let junction = |at: &Path, to: &Path| {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(at)
+            .arg(to)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    };
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    std::fs::create_dir_all(r.join("ws").join("s1")).unwrap();
+    std::fs::create_dir_all(outside.join("empty")).unwrap();
+    junction(&r.join("ws").join("s1").join("sub"), &outside.join("empty"));
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("empty").is_dir());
+    // A folder on the way a junction: its empty subfolder outside stays.
+    std::fs::create_dir_all(outside.join("s1").join("sub")).unwrap();
+    std::fs::remove_dir(r.join("ws").join("s1").join("sub")).unwrap();
+    std::fs::remove_dir(r.join("ws").join("s1")).unwrap();
+    junction(&r.join("ws").join("s1"), &outside.join("s1"));
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("s1").join("sub").is_dir());
+}
