@@ -29,6 +29,7 @@ import {
 import { basename, dirname, join, relative, sep } from "node:path";
 import { createGunzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { shellArg } from "./run-pnpm.mjs";
 
 export const TARGETS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
 export const EXPERIMENTAL_FILES = ["codex_app_server_protocol.schemas.json", "codex_app_server_protocol.v2.schemas.json"];
@@ -255,14 +256,25 @@ export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun }) {
   return diffs;
 }
 
+/**
+ * `npm pack` of the platform package into `cacheDir`, as `[command, args, options]` for `run`. On
+ * Windows `npm` is `npm.cmd`, which only a shell runs: the line goes to the shell whole, each
+ * argument quoted (a user folder with a space, #752), with no argument list (DEP0190), as
+ * `run-pnpm.mjs` does for pnpm (#738).
+ */
+export function npmPack(version, target, cacheDir, platform = process.platform) {
+  const args = ["pack", `@openai/codex@${version}-${target}`, "--pack-destination", cacheDir, "--silent"];
+  if (platform !== "win32") return ["npm", args, {}];
+  return [["npm", ...args.map(shellArg)].join(" "), [], { shell: true }];
+}
+
 /** The platform package's tarball in `cacheDir`, fetched with `npm pack` unless already there with the right integrity. */
 export async function ensureTarball({ version, target, integrity, cacheDir, run = defaultRun }) {
   const file = join(cacheDir, `openai-codex-${version}-${target}.tgz`);
   if (existsSync(file) && (await integrityOf(file)) === integrity) return file;
   rmSync(file, { force: true });
   mkdirSync(cacheDir, { recursive: true });
-  const win = process.platform === "win32";
-  const r = run(win ? "npm.cmd" : "npm", ["pack", `@openai/codex@${version}-${target}`, "--pack-destination", cacheDir, "--silent"], { shell: win });
+  const r = run(...npmPack(version, target, cacheDir));
   if (r.status !== 0 || !existsSync(file)) throw new Error(`npm pack @openai/codex@${version}-${target} failed: ${String(r.stderr).slice(0, 300)}`);
   await verifyTarball(file, integrity);
   return file;

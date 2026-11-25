@@ -2,11 +2,12 @@
 # `tests/manifest_freeze.rs` (run by `pnpm gates`) fails on a schema field, or a value of a field
 # with a closed set (an enum or a tag), that is neither here nor covered by a host-API feature id
 # validation derives (`field:` in fin-plugin-api's DERIVED_FIELDS for a field, `field:<path>.<value>`
-# for a value, `kind:` for a new kind), because an older host would refuse a manifest using it as
-# a schema error instead of PLUGIN_HOST_API. Add a line or a value here only for one that ships in
-# the first release, or on purpose for a value-keyed entry such as a new platform, which no
-# feature id can name. `[]` is an array's items, `*` a map's values; `<path>=<v>|<v>` lists a
-# field's frozen values.
+# for a value, each value character outside the id grammar written `.`, so `media:write` is
+# `field:permissions[].perm.media.write`, matched exactly; `kind:` for a new kind), because an older
+# host would refuse a manifest using it as a schema error instead of PLUGIN_HOST_API. Add a line or
+# a value here only for one that ships in the first release, or on purpose for a new platform,
+# which also adds a `runtime.exec.<platform>` key and is read leniently (`needsNewerHost`, #652).
+# `[]` is an array's items, `*` a map's values; `<path>=<v>|<v>` lists a field's frozen values.
 contributes
 contributes.analyzers
 contributes.analyzers[].appliesTo

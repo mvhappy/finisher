@@ -269,20 +269,23 @@ describe("history", () => {
     expect(twice.committed).toEqual([]);
     expect(twice.noOp).toBe("ALREADY_REVERTED");
 
-    const nothing = await rejection(e.undo(req({ txId: "u9", branch: "main", author: "someone-else" })));
+    // Every person author shares the owner's stack (#309, arch D44); a non-person author has its
+    // own, here empty (#700).
+    const nothing = await rejection(e.undo(req({ txId: "u9", branch: "main", author: "plugin:someone-else" })));
     expect(nothing.code).toBe("NOTHING_TO_UNDO");
   });
 
   test("an undo whose item lost both neighbours: a user's snaps, an agent's is NEIGHBOURS_GONE", async () => {
-    // c1 [0,5) c2 [5,10) c3 [10,15); alice deletes c2, bob deletes c1 and c3.
+    // c1 [0,5) c2 [5,10) c3 [10,15); alice deletes c2, then a plugin deletes c1 and c3 (on its own
+    // stack: every person author shares the owner's, #309, so alice's undo is her own a1, #700).
     const e = await project();
     await e.commit(tx("t-c2", "main", 2, [insert(5)]));
     await e.commit(tx("t-c3", "main", 3, [insert(10)]));
     const by = (author: string, txId: string, baseRev: number, ops: unknown[]) =>
       e.commit(JSON.stringify({ txId, author, branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops }));
     await by("alice", "a1", 4, [{ op: "clip.delete", clip: tag.id("c2") }]);
-    await by("bob", "b1", 5, [{ op: "clip.delete", clip: tag.id("c1") }]);
-    await by("bob", "b2", 6, [{ op: "clip.delete", clip: tag.id("c3") }]);
+    await by("plugin:bob", "b1", 5, [{ op: "clip.delete", clip: tag.id("c1") }]);
+    await by("plugin:bob", "b2", 6, [{ op: "clip.delete", clip: tag.id("c3") }]);
     const undo = (txId: string, meta?: object) =>
       e.undo(req({ txId, branch: "main", author: "alice" }), meta === undefined ? undefined : JSON.stringify(meta));
     for (const meta of [{ actor: { kind: "agent", session: "s1" } }, { actor: { kind: "unknown" } }, undefined]) {

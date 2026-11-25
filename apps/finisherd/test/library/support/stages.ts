@@ -36,6 +36,8 @@ export function registerTestStageKind(kinds: KindRegistry, healthy: () => boolea
     timeoutS: 600,
     stallS: 120,
     batch: { items: (p) => p.items, restrict: (p, items) => ({ ...p, items: [...items] }) },
+    // The library root, read under the worker profile as every library kind reads it (#737).
+    reads: (_extra, p) => [p.root],
     resourceHealthy: () => Effect.sync(healthy),
   };
   kinds.registerKind(spec);

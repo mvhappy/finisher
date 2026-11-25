@@ -10,12 +10,15 @@
 // an allowed origin only; none sets a cookie. Errors are `{error: {code, message, details,
 // fix?}}` with the status of Decision 33. A refusal before a route (Host, Origin, body) of a
 // pairing or token path is reported to `onRefused` (the audit: `auth.fail` with the remote
-// address, aggregated). Nothing here logs a body, a header value or a token.
+// address, aggregated). Nothing here logs a body, a header value or a token. With
+// `FIN_STRICT_ERRORS=1` (tests) every answer's errors are checked against the error catalogue as
+// it is sent (`strictAnswer`, arch D51 #705); production sends an error as raised.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { DEVICE_ERROR_CODES, FinError } from "@finisher/contracts";
 import type { Audit } from "../control/audit.ts";
 import { finError, toFinError } from "../errors.ts";
 import { SERVER_PROTOCOL } from "../protocol-range.ts";
+import { strictAnswer } from "../strict-errors.ts";
 import { corsHeaders, preflightHeaders } from "./cors.ts";
 import { hostAllowed, type ListenerPolicy, normalOrigin, originAllowed, RPC_PATH } from "./policy.ts";
 
@@ -66,6 +69,8 @@ export interface FrontOptions {
   readonly onRefused?: (r: FrontRefusal) => void;
   /** The peer's address (tests inject one); default the socket's. */
   readonly remoteOf?: (req: IncomingMessage) => string;
+  /** Check every error sent against the catalogue (`strictAnswer`); default `FIN_STRICT_ERRORS=1`. */
+  readonly strictErrors?: boolean;
 }
 
 /** The status of `code` (Decision 33), else by the error's class. */
@@ -127,6 +132,7 @@ export function makeFront(
   options: FrontOptions = {},
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const paths = new Set(Object.keys(routes).map((k) => k.slice(k.indexOf(" ") + 1)));
+  const strict = options.strictErrors ?? process.env.FIN_STRICT_ERRORS === "1";
   return (req, res) => {
     const remote = options.remoteOf?.(req) ?? req.socket.remoteAddress ?? "";
     let url: URL;
@@ -138,7 +144,8 @@ export function makeFront(
     const path = url.pathname;
     const kind = credentialKindOf(path);
     const rawOrigin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    const send = (a: HttpAnswer, origin?: string) => {
+    const send = (answer: HttpAnswer, origin?: string) => {
+      const a = strict ? strictAnswer(answer) : answer;
       const text = a.body === undefined ? "" : JSON.stringify(a.body);
       res.writeHead(a.status, {
         // A route's own headers first: the front's below always win.

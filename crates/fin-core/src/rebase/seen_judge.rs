@@ -1,6 +1,6 @@
 //! The seen-rev judgment as a comparison of states ([`Judge`]; `rebase::seen` has the
 //! contract). The window's records are stepped from the head down, each with the states
-//! before and after it ([`rewind`] rebuilds them from the head by inverse-applying each
+//! before and after it ([`super::rewind`] rebuilds them from the head by inverse-applying each
 //! record). For a record of another author, each op of ours is hit when what it reads
 //! ([`Reads`]) differs between those two states, and the hit is the record's:
 //! - an entity it writes or uses that existed before and not after → `REMOVED`;
@@ -23,12 +23,15 @@
 //! (decided, plan Task 3): it costs a re-read and a retry.
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
-//! A record of our own author is never compared: our positions are mapped back through its
-//! shifts only, even one that appended in form (#714). An entity it put back is still compared
-//! below it, where it existed (an undo of a removal hides no earlier change); where it did
-//! not, it reads absent both before and after. A record of another author that only appended
-//! to a track ([`super::seen_pos::exempt`]) leaves a position at or past the new end unhit,
-//! and the position follows to the old end.
+//! A record of our own author that was judged (it carries `seenRev`), or that is no copy and
+//! has no compared record below it in the window, is never compared ([`own_frames`], #746):
+//! our positions are mapped back through its shifts only, even one that appended in form
+//! (#714). Any other record of hers (a copy, or an undo or redo above a compared record) is
+//! compared as another author's, read back through its shifts only. An entity it put back is
+//! still compared below it, where it existed (an undo of a removal hides no earlier change);
+//! where it did not, it reads absent both before and after. A record of another author that
+//! only appended to a track ([`super::seen_pos::exempt`]) leaves a position at or past the new
+//! end unhit, and the position follows to the old end.
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -36,20 +39,18 @@
 
 use std::collections::BTreeSet;
 
-use crate::apply::{ApplyEnv, ApplyMode, apply_owned, canonicalize_mode};
+use crate::apply::canonicalize_mode;
 use crate::error::CoreError;
-use crate::ids::{IdAlloc, IdKind, MemIds};
-use crate::model::{Project, SCHEMA_VERSION};
-use crate::ops::Op;
+use crate::model::Project;
 use crate::record::invalid_format;
 use crate::time::Rational;
 use crate::tx::{CommittedTx, Diff, Tx};
 
-use super::conflict::{Conflict, Conflicts, reasons};
+use super::conflict::{Conflicts, reasons};
 use super::engine::own_frame;
 use super::footprint::{Footprint, committed_footprints, footprint};
 use super::map::{Assoc, Unmapped};
-use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
+use super::seen::{Hit, Window, infer_mode, judged, own_frames};
 use super::seen_entity::{label, removed_changes};
 use super::seen_frame::{earlier, follow, neighbours_differ, own_record, span_end};
 use super::seen_legs::{groups, legs, unshift};
@@ -76,6 +77,8 @@ pub struct Judge<'a> {
     tx_id: String,
     author: String,
     records: Vec<&'a CommittedTx>,
+    /// Per record, whether it only moves our author's frame ([`own_frames`]).
+    mine: Vec<bool>,
     /// Records `..before` are before the base.
     before: usize,
     plans: Vec<Plan>,
@@ -185,9 +188,10 @@ impl<'a> Judge<'a> {
         earlier(window.base, tx, mode, &own, &mut plans)?;
         Ok(Judge {
             tx_id: tx.tx_id.clone(),
-            author: tx.author.clone(),
             before: window.before.len(),
             next: records.len(),
+            mine: own_frames(&tx.author, &records),
+            author: tx.author.clone(),
             records,
             plans,
             labels,
@@ -220,7 +224,7 @@ impl<'a> Judge<'a> {
         }
         let c = self.records[rec];
         let addresses = rec < self.before;
-        if c.tx.author == self.author {
+        if self.mine[rec] {
             if addresses {
                 // Through its shifts only, even where it appended in form: a put-back onto a
                 // track emptied since followed to the old end would hide another author's
@@ -242,10 +246,13 @@ impl<'a> Judge<'a> {
         for k in 0..self.plans.len() {
             let plan = &self.plans[k];
             // Positions at or past the end an append made: unhit, they follow to the old end.
+            // Not past a record of ours' author compared here: through its shifts only, as
+            // below one of hers that only moves the frame (#714).
+            let theirs_only = c.tx.author != self.author;
             let exempt: Vec<Option<Rational>> = if addresses {
                 plan.positions
                     .iter()
-                    .map(|(t, p)| exempt(before, after, t, *p))
+                    .map(|(t, p)| exempt(before, after, t, *p).filter(|_| theirs_only))
                     .collect()
             } else {
                 Vec::new()
@@ -413,7 +420,7 @@ impl<'a> Judge<'a> {
             ));
         }
         Ok(judged(
-            &self.tx_id,
+            (&self.tx_id, &self.author),
             &self.records,
             self.plans.len(),
             self.hits,
@@ -422,8 +429,8 @@ impl<'a> Judge<'a> {
 
     /// The judgment of op `op` of `tx`, one that could not be applied (the store's fresh apply
     /// failed): judged by what it names (its footprint with an empty diff) against the
-    /// window's records of other authors, never replayed, under its own index; what our
-    /// earlier ops name as created is ours.
+    /// window's records of other authors (and those of hers it compares, [`own_frames`]),
+    /// never replayed, under its own index; what our earlier ops name as created is ours.
     pub fn failed_op(
         tx: &Tx,
         op: usize,
@@ -440,15 +447,21 @@ impl<'a> Judge<'a> {
             .collect();
         let fp = footprint(failed, &none);
         let mut hits = Vec::new();
+        let mine = own_frames(&tx.author, &records);
         for (i, c) in records.iter().enumerate() {
-            if c.tx.author != tx.author {
+            if !mine[i] {
                 let theirs = committed_footprints(c)?;
                 hits.extend(super::seen_entity::failed_hits(
                     op, i, c, &fp, &created, &theirs,
                 ));
             }
         }
-        Ok(judged(&tx.tx_id, &records, tx.ops.len(), hits))
+        Ok(judged(
+            (&tx.tx_id, &tx.author),
+            &records,
+            tx.ops.len(),
+            hits,
+        ))
     }
 }
 
@@ -485,107 +498,4 @@ fn entities(fp: &Footprint, created: &BTreeSet<String>, copies: bool) -> Vec<(St
         }
     }
     out
-}
-
-/// The window's states from `head` down: each record's inverse (`inverses[i]`, as its apply
-/// returned it, in window order) replayed on the state after it gives the state before it, and
-/// `f(i, before, after)` is called for each record, the last first. An inverse that does not
-/// apply leaves the window unjudgeable: `CONFLICT {reason: SEEN_TOO_OLD}` for `tx_id` (read
-/// the branch again), and the state it left half rewound is never handed on.
-///
-/// The head is copied twice, never per record: both copies are rewound in place, `before` one
-/// record ahead of `after`, so each inverse is applied twice (an inverse's apply is a few ops;
-/// a copy of a large project is not).
-pub fn rewind(
-    tx_id: &str,
-    head: &Project,
-    inverses: &[&[Op]],
-    mut f: impl FnMut(usize, &Project, &Project) -> Result<(), CoreError>,
-) -> Result<(), CoreError> {
-    if inverses.is_empty() {
-        return Ok(());
-    }
-    let (mut before, mut after) = (head.clone(), head.clone());
-    for (i, inverse) in inverses.iter().enumerate().rev() {
-        let mut ids = LazyIds {
-            frame: &after,
-            start: None,
-            ids: None,
-        };
-        before = undo(tx_id, before, inverse, &mut ids)?;
-        let start = ids.start;
-        f(i, &before, &after)?;
-        if i > 0 {
-            // The same inverse on the same state from the same counters: it applies as it did
-            // on `before` (and takes no id when that took none).
-            after = undo(tx_id, after, inverse, &mut start.unwrap_or_default())?;
-            // Checked in debug builds only: a release build relies on apply being deterministic
-            // (the same state and the same counters give the same result).
-            debug_assert!(after == before, "an inverse replayed twice differs");
-        }
-    }
-    Ok(())
-}
-
-/// `project` with `inverse` replayed on it (Replay mode), in place; `SEEN_TOO_OLD` when it
-/// does not apply.
-fn undo(
-    tx_id: &str,
-    project: Project,
-    inverse: &[Op],
-    ids: &mut dyn IdAlloc,
-) -> Result<Project, CoreError> {
-    let env = ApplyEnv::default();
-    apply_owned(
-        project,
-        SCHEMA_VERSION,
-        inverse,
-        ids,
-        ApplyMode::Replay,
-        env,
-    )
-    .map(|a| a.project)
-    .map_err(|_| too_old(tx_id))
-}
-
-/// The ids an inverse replayed on `frame` takes: `MemIds::after(frame)`, counted only when it
-/// takes one. An inverse names its entities by their ids, so it seldom does, and the count is
-/// a pass over every id of the project.
-struct LazyIds<'p> {
-    frame: &'p Project,
-    /// The counters as `frame` set them, once counted.
-    start: Option<MemIds>,
-    ids: Option<MemIds>,
-}
-
-impl IdAlloc for LazyIds<'_> {
-    fn next(&mut self, kind: IdKind) -> String {
-        let (frame, start) = (self.frame, &mut self.start);
-        self.ids
-            .get_or_insert_with(|| start.insert(MemIds::after(frame)).clone())
-            .next(kind)
-    }
-}
-
-/// `CONFLICT {reason: SEEN_TOO_OLD}`: the window cannot be judged.
-fn too_old(tx_id: &str) -> CoreError {
-    Conflicts::one(Conflict::new(tx_id, 0, reasons::SEEN_TOO_OLD, None)).into()
-}
-
-/// [`Judge`] over `window`, its states rebuilt from `head` (the state after its last record)
-/// with each record's inverse ([`rewind`]). A window of more than [`SEEN_WINDOW_MAX`] records
-/// is `SEEN_TOO_OLD` before anything is judged or rewound.
-pub fn judge_rewinding(
-    tx: &Tx,
-    own: &Diff,
-    window: &Window<'_>,
-    head: &Project,
-    inverses: &[&[Op]],
-) -> Result<Option<Conflicts>, CoreError> {
-    if window.before.len() + window.after.len() > SEEN_WINDOW_MAX {
-        return Err(too_old(&tx.tx_id));
-    }
-    let mut judge = Judge::new(tx, own, window)?;
-    rewind(&tx.tx_id, head, inverses, |i, b, a| judge.step(i, b, a))?;
-    judge.finish()
 }

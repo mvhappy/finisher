@@ -102,6 +102,7 @@ import { type MappedRoot, namingCandidates } from "./portable-roots.ts";
 export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
+import { rulePath } from "./rule-path.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
 const READS: Readonly<Record<string, { readonly field: string; readonly search: boolean }>> = {
@@ -332,8 +333,8 @@ function cwdOf(ctx: PathRuleContext, env: PathEnv): { readonly cwd: string | und
  */
 function targetOf(v: Spelled, env: PathEnv): { readonly path: string; readonly liftable: boolean } {
   const t = v.walked !== undefined && v.walked !== v.real ? { path: v.walked, liftable: false } : { path: v.real, liftable: true };
-  // Windows: spelled with `/` (no Windows file name holds one), which `RuleCommand` accepts and a rule can remember (#485).
-  return env.platform === "win32" ? { ...t, path: t.path.replaceAll("\\", "/") } : t;
+  // As a rule spells it (`rule-path.ts`: `/` on Windows, #485).
+  return { ...t, path: rulePath(t.path, env.platform) };
 }
 
 /**

@@ -513,6 +513,10 @@ describe("the triggers", () => {
     store.placements.record({ projectId: P, path: "assets/reg-0123456789abcdef.png", blake3: blake3Hex(Buffer.from("REG")), at: 1 });
     heads.add("assets/reg-0123456789abcdef.png");
     deps = { ...deps, watchTiming: { timers, native: false, racyMs: 0 } };
+    // With no racy window a file is kept only when its mtime and ctime are before the scan's
+    // clock reading: let a timestamp tick pass first (Windows stamps files at ~15.6 ms; a scan
+    // in the same tick as the write hashed the file again on the next refresh, #739).
+    await new Promise((r) => setTimeout(r, 50));
     start();
     await waitFor(() => seen.length === 1);
     expect(seen[0]).toMatchObject({ files: [] });
