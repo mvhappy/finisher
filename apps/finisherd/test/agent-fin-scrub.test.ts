@@ -130,6 +130,23 @@ describe("fin tool scrub, Windows-style roots", () => {
   });
 });
 
+// #212 re-check: the boundary after a folder once scanned each `,`/`(` run to its end and back,
+// quadratic in a failed fin's stdout (up to 1 MiB) or a hook's 64 KiB context; now linear. The
+// quadratic form took ~4 s on 100 KB, so a 256 KB text under 5 s even under load proves it.
+test("rebase stays linear on a folder repeated before `,` and `(`", () => {
+  for (const sep of [",", "("]) {
+    const text = `/srv/p${sep}`.repeat(256 * 1024 / 7) + "x".repeat(64 * 1024);
+    const t0 = performance.now();
+    const out = rebase(text, "/srv/p", ".", "linux");
+    expect(performance.now() - t0).toBeLessThan(5_000);
+    // Each folder but the last is followed by a run with a separator (the next one) and stays.
+    expect(out).toBe(`${text.slice(0, text.lastIndexOf("/srv/p"))}.${text.slice(text.lastIndexOf("/srv/p") + 6)}`);
+  }
+  // Same matches as before: a folder before a space-run with a separator is left alone.
+  expect(rebase("/srv/p old/a.mov", "/srv/p", ".", "linux")).toBe("/srv/p old/a.mov");
+  expect(rebase("/srv/p, then", "/srv/p", ".", "linux")).toBe("., then");
+});
+
 describe.skipIf(!posix)("fin tool scrub through the executor", () => {
   let tmp: string;
   let project: string;

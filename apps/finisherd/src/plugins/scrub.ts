@@ -9,9 +9,10 @@ import { finError, finErrorRaw } from "../errors.ts";
 
 /**
  * After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of
- * two or more parts (any script: `/media/jürgen/Disk`), a drive path, a `\\?\` path or a UNC path inside a text. A Windows path stops
- * short of a `\` that escapes a quote (`\"` in JSON text, #496), taking `\\` as a pair (a prefix's
- * separator too: `"C:\\"`), so a path in JSON-escaped text leaves the text JSON.
+ * two or more parts (any script: `/media/jürgen/Disk`), a drive path, a `\\?\` path or a UNC
+ * path inside a text. A Windows path stops short of a `\` that escapes a quote (`\"` in JSON
+ * text, #496), taking `\\` as a pair (a prefix's separator too: `"C:\\"`), so a path in
+ * JSON-escaped text leaves the text JSON.
  */
 const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\p{L}\p{N}\p{M}_.@~+-]+(?:\/[\p{L}\p{N}\p{M}_.@~+-]*)+|[A-Za-z]:(?:\\\\|\\(?!["'])|\/)(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+\?(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+[\p{L}\p{N}\p{M}_.$-]+(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*)/u;
 /** Detail keys that hold locations whatever their value looks like. */
@@ -55,7 +56,8 @@ export function rootStripper(roots: readonly string[]): (text: string) => string
 // after it alone: more of a name, or a space, `(` or `,` and a run with a separator (`Film old/a.mov`).
 const PART = String.raw`\p{L}\p{N}\p{M}_.@~+\-`;
 const BEFORE = `(?<![${PART}$/\\\\])`;
-const AFTER = `(?![${PART}]|[\\s(,][^\\s"'\`]*[/\\\\])`;
+// The run stops at its first separator, so a match is linear (not a scan to the run's end and back).
+const AFTER = `(?![${PART}]|[\\s(,][^\\s"'\`/\\\\]*[/\\\\])`;
 
 /**
  * `t` with `dir` and the paths below it (either separator; `\` on Windows or for a Windows-shaped

@@ -15,9 +15,9 @@
 //   `--project`, are checked before `fin` starts (the same confinement `fin` applies itself under
 //   an agent credential, §5.6). What it cannot read is refused, and without the index nothing
 //   runs: the tool fails closed in front of `fin`'s own check.
-// - **No host path back (#212):** the stderr tail, the text a failed `fin` printed and its error
-//   whole answer are scrubbed (`fin-scrub.ts`): the workspace and the project folder relative to
-//   the workspace, server data and any other absolute path `<path>`.
+// - **No host path back (#212):** the stderr tail and all a failed `fin` printed (its error JSON,
+//   other JSON, text) are scrubbed (`fin-scrub.ts`): the workspace and the project folder become
+//   relative to the workspace; server data and any other absolute path become `<path>`.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
