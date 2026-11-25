@@ -609,6 +609,21 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(r.err).toContain("instead of exit code 0");
   }, 30_000);
 
+  test("finisherd's teardown stops a path worker still loading: the exit keeps its code (#615)", async () => {
+    // `run-serve.ts` `start` with a server that ends at once, right after the prewarm (the real
+    // thread entry, which takes tens of milliseconds to load): the teardown quiesces before it
+    // exits, so the loading thread never turns exit code 0 into the guard's SIGKILL.
+    const r = await child("teardown", [
+      `import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};`,
+      `import { pathWorker } from ${src("path-worker.ts")};`,
+      `import { start } from ${JSON.stringify(new URL("../src/run-serve.ts", import.meta.url).href)};`,
+      `void pathWorker().prewarm();`,
+      `start(Effect.void);`,
+    ]);
+    expect(r.ended, r.err).toEqual({ code: 0, signal: null });
+    expect(r.err).not.toContain("SIGKILL");
+  }, 30_000);
+
   test("a graceful exit waits for a healthy running path probe (#615)", async () => {
     const r = await child("quiesce-probe", [
       `import { writeSync } from "node:fs";`,
