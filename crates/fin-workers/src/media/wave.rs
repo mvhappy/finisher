@@ -280,7 +280,7 @@ fn make(
     write_file(&dir, &out.join(META_FILE), &text)?;
     let result = WaveResult {
         key: p.key.clone(),
-        levels: peaks.levels.len() as u32,
+        levels_total: peaks.levels.len() as u32,
         frames: peaks.frames,
         bytes: bytes.len() as u64,
         from,

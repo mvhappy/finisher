@@ -187,7 +187,7 @@ describe("the job and the RPC", () => {
     const a = await run(wave.request(OWNER, { projectId: pid, asset }));
     expect(a).toMatchObject({ asset, key: w.key, levels: w.levels, state: "ready" });
     // 132,300 frames at 44.1 kHz → 144,000 at 48 kHz.
-    expect(a.result).toMatchObject({ key: w.key, levels: 5, frames: 144_000, from: "decode" });
+    expect(a.result).toMatchObject({ key: w.key, levelsTotal: 5, frames: 144_000, from: "decode" });
     const meta = (await cache.lookup(w.key)) as EntryMeta;
     expect(meta).toMatchObject({ recipe: "wave", fingerprint: fakeFp2("a1"), decoderClass: "software", params: { rate: 48000 } });
     expect(meta.files.map((f) => f.name)).toEqual(["peaks.bin"]);
@@ -196,7 +196,7 @@ describe("the job and the RPC", () => {
     expect(bytes.readUInt32LE(8)).toBe(5);
     expect(bytes.readBigUInt64LE(16)).toBe(144_000n);
     expect(await cache.projectsOf(w.key)).toEqual([pid]);
-    expect(await run(wave.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, key: w.key, levels: w.levels, state: "ready", cached: true });
+    expect(await run(wave.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, key: w.key, levels: w.levels, state: "ready", cached: true, job: null });
     expect((await Effect.runPromise(Effect.flip(wave.request(OWNER, { projectId: pid, asset: "a404" })))).code).toBe("ASSET_NOT_FOUND");
   }, 180_000);
 
@@ -224,7 +224,7 @@ describe("the job and the RPC", () => {
     expect(b.id).toBe(a.id);
     const done: JobView = await t.wait(a.id, 120_000);
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    expect((done.result as { items: Record<string, WaveResult> }).items[fakeFp2("a1")]).toMatchObject({ key: p.key, levels: 5 });
+    expect((done.result as { items: Record<string, WaveResult> }).items[fakeFp2("a1")]).toMatchObject({ key: p.key, levelsTotal: 5 });
   }, 180_000);
 
   test("a fingerprint that moved since the ask fails the job ASSET_CHANGED", async () => {
@@ -308,7 +308,7 @@ describe("a request while the background waveform is being made", () => {
     const states = new Map<string, string>();
     const submitted: Array<{ owner: unknown; params: WaveParams; priority?: string }> = [];
     const failedQueued: string[] = [];
-    const view = (id: string) => ({ id, state: states.get(id), result: { items: { [fakeFp2("j")]: { key: w.key, levels: 5 } } } }) as unknown as JobView;
+    const view = (id: string) => ({ id, state: states.get(id), result: { items: { [fakeFp2("j")]: { key: w.key, levelsTotal: 5 } } } }) as unknown as JobView;
     const engine = {
       submit: (owner: unknown, req: { params: WaveParams; priority?: string }) =>
         Effect.sync(() => {
@@ -332,8 +332,8 @@ describe("a request while the background waveform is being made", () => {
     wave.afterPcm48(pcmPlanned);
     await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 10_000 });
     expect(submitted[0]!.owner).toEqual({ kind: "system", id: "media" });
-    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1", wait: false }))).toEqual({ asset: "a1", key: w.key, levels: w.levels, state: "making" });
-    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: w.key, state: "ready", result: { levels: 5 } });
+    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1", wait: false }))).toEqual({ asset: "a1", key: w.key, levels: w.levels, state: "making", cached: false, job: null });
+    expect(await run(wave.request(OWNER, { projectId: "p1", asset: "a1" }))).toMatchObject({ key: w.key, state: "ready", result: { levelsTotal: 5 } });
     expect(submitted).toHaveLength(1);
   });
 

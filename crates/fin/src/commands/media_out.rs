@@ -1,8 +1,8 @@
 //! The `media` group's answers (arch D54 outputs, #325 Task 4c), as the server's media
 //! services send them: [`super::run`] forwards each answer as it is, `fin media caps` adds its
 //! `guidance` lines. A cached kind (`proxy`, `thumbs`, `pcm`, `wave`) answers one shape, its
-//! entry `ready` (`cached`: it was in the cache before the call) or `making` (`job`: the job
-//! making it, absent when the server's own background job does). A job's result is the worker's
+//! entry `ready` or `making`, `cached` whether it was in the cache before the call and `job` the
+//! job making it (`null` for a hit or when the server's own background job does, #571 item 19). A job's result is the worker's
 //! (`fin-media`'s `ProxyResult`, `PcmResult`, `WaveResult`, `ProbeDeepResult`), whose top
 //! level is spelled out here; `fin` does not depend on `fin-media`, so a part of one that takes
 //! unknown keys there stays `Value`, named in its field's documentation.
@@ -120,9 +120,11 @@ pub struct ProxyOutput {
     pub codec: CodecArg,
     pub key: String,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<ProxyResult>,
@@ -227,7 +229,7 @@ pub enum TierState {
     None,
 }
 
-/// `fin media thumbs`: the entry; `files` (each file's name and bytes) when it is ready.
+/// `fin media thumbs`: the entry; `result.files` (each file's name and bytes) when it is ready.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThumbsOutput {
@@ -235,12 +237,21 @@ pub struct ThumbsOutput {
     pub mode: ThumbsMode,
     pub key: String,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub job: Option<String>,
     #[serde(default)]
-    pub files: Option<Vec<EntryFile>>,
+    pub result: Option<ThumbsResult>,
+}
+
+/// The thumbnails' entry once ready: its files (`result`, as the other kinds', #571 item 20).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThumbsResult {
+    pub files: Vec<EntryFile>,
 }
 
 /// `--at` (`thumbs`) or `--strip`.
@@ -267,9 +278,11 @@ pub struct PcmOutput {
     pub recipe: RecipeArg,
     pub key: String,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<PcmResult>,
@@ -308,21 +321,23 @@ pub struct WaveOutput {
     pub key: String,
     pub levels: Vec<u32>,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<WaveResult>,
 }
 
-/// The job's result for the asset (`fin-media`'s `WaveResult`): `levels` how many, `frames`
+/// The job's result for the asset (`fin-media`'s `WaveResult`): `levelsTotal` how many, `frames`
 /// of the 48 kHz signal, `from` `pcm48` or `decode`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaveResult {
     pub key: String,
-    pub levels: u32,
+    pub levels_total: u32,
     pub frames: u64,
     pub bytes: u64,
     pub from: String,

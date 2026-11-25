@@ -38,8 +38,10 @@ export interface WaveAnswer {
   /** Samples per peak of each level of `peaks.bin`, finest first. */
   readonly levels: ReadonlyArray<number>;
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
   readonly result?: WaveResult;
 }
 
@@ -105,23 +107,23 @@ export function makeWaveService(deps: WaveServiceDeps): WaveService {
       const pcm = yield* deps.pcm.planFeed(req.projectId, branch, req.asset);
       const { p, levels } = yield* paramsOf(pcm, req.asset, req.projectId, branch);
       const base = { asset: req.asset, key: p.key, levels };
-      if (yield* hit(p.key, req.projectId)) return { ...base, state: "ready", cached: true };
+      if (yield* hit(p.key, req.projectId)) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(p.key, { wait: req.wait !== false, timeoutMs: WAVE_WAIT_MS, fix: "the waveform is still being made: ask for it again", inCache: hit(p.key, req.projectId) });
-      if (isMaking(joined)) return { ...base, state: "making" };
+      if (isMaking(joined)) return { ...base, state: "making", cached: false, job: null };
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, p.fingerprint);
-        return { ...base, state: "ready", ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
       const job = yield* submit(owner, p, "normal");
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAVE_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the waveform is still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const result = resultOf(view, p.fingerprint);
-      return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
   const afterPcm48: WaveService["afterPcm48"] = (pcm, job) => {

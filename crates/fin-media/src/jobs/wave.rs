@@ -123,8 +123,9 @@ pub enum WaveFrom {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaveResult {
     pub key: String,
-    /// Levels in `peaks.bin` (5).
-    pub levels: u32,
+    /// How many levels `peaks.bin` holds (5): `levelsTotal`, as the answer's `levels` lists
+    /// them (#571 item 18).
+    pub levels_total: u32,
     /// Frames of the 48 kHz signal the peaks cover.
     pub frames: u64,
     /// `peaks.bin`'s size.
