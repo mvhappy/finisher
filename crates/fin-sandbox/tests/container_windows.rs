@@ -20,7 +20,9 @@ use std::path::PathBuf;
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 use fin_sandbox::launch::LaunchRequest;
-use fin_sandbox::windows::capability::{self, INTERNET_CLIENT, NO_NETWORK, TOOLCHAIN, capability_sid};
+use fin_sandbox::windows::capability::{
+    self, INTERNET_CLIENT, NO_NETWORK, TOOLCHAIN, capability_sid,
+};
 use fin_sandbox::windows::grants::{self, AclGrant, MODIFY, Trustee};
 use fin_sandbox::windows::sid::{Sid, current_user};
 use fin_sandbox::windows::{acl, appcontainer};

@@ -508,7 +508,11 @@ fn a_real_plugin_runs_in_its_plugin_container_with_its_calls_grants() {
     let call = capability_sid(&capability::call("c1").unwrap());
     let (ac, mut caps) = container_of(&tok).expect("an AppContainer token");
     caps.sort();
-    let mut want = vec![capability_sid(TOOLCHAIN), call.clone(), capability_sid(NO_NETWORK)];
+    let mut want = vec![
+        capability_sid(TOOLCHAIN),
+        call.clone(),
+        capability_sid(NO_NETWORK),
+    ];
     want.sort();
     assert_eq!(
         (ac, caps),
