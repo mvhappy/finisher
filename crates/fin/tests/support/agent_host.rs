@@ -150,6 +150,11 @@ impl AgentHost {
         self.request(json!({ "op": "end", "sessionId": s.id }));
     }
 
+    /// Deletes the session as its owner (#731: its folder is tombstoned for `workspace gc`).
+    pub fn delete(&self, s: &Session) {
+        self.request(json!({ "op": "delete", "sessionId": s.id }));
+    }
+
     /// Answers an approval card as the owner.
     pub fn answer(&self, id: &str, decision: &str) {
         self.request(json!({ "op": "answer", "id": id, "decision": decision }));

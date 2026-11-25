@@ -165,8 +165,8 @@ fn gc(backend: &dyn Backend, g: &Globals, a: &GcArgs) -> Result<Value, CoreError
     }
     let mut listed = backend.project_call("workspace.gc", Value::Object(listing))?;
     // A removed session's folder left empty lists no file but is removed (#731 review).
-    let nothing =
-        listed["list"]["count"].as_u64() == Some(0) && listed["foldersTotal"].as_u64().unwrap_or(0) == 0;
+    let nothing = listed["list"]["count"].as_u64() == Some(0)
+        && listed["foldersTotal"].as_u64().unwrap_or(0) == 0;
     if g.dry_run || nothing {
         return Ok(listed);
     }
