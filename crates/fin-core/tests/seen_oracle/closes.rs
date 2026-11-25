@@ -33,11 +33,14 @@ pub fn positions(op: &mut Op) -> Vec<(String, &mut Rational)> {
 }
 
 /// Record `c` with its positions mapped through `ours` (our closes' shifts, in `c`'s frame),
-/// replayed on `p`; and the other members of each linked item it moves to a place the mapping
-/// changed. Those move by the named item's delta, so one op cannot carry them as they were (the
-/// limit `shifted_linked` names for ours): the sides may differ on those members alone.
+/// replayed on `p`; and the other members of each linked item it moves that ours' shifts meet:
+/// its place on the target track changed under the mapping, or its source track is one ours
+/// shifted (the item itself moved there, so the move's delta differs). Those move by the named
+/// item's delta, so one op cannot carry them as they were (the limit `shifted_linked` names for
+/// ours): the sides may differ on the tracks those members are on, and on nothing else.
 pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec<String>) {
     let map = StepMap::from_shifts(ours.to_vec());
+    let shifted = |t: &str| ours.iter().any(|s| s.track == t);
     let mut c = c.clone();
     let mut members = Vec::new();
     for op in &mut c.tx.ops {
@@ -45,19 +48,31 @@ pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec
             Op::ItemMove(m) => Some(m.item.clone()),
             _ => None,
         };
+        let mut met = moved
+            .as_deref()
+            .and_then(|id| track_of(p, id))
+            .is_some_and(|t| shifted(&t));
         for (track, at) in positions(op) {
             let Ok(m) = map.map(&track, *at, Assoc::After) else {
                 continue;
             };
-            if m.pos != *at
-                && let Some(id) = &moved
-            {
-                members.extend(group_of(p, id));
-            }
+            met |= moved.is_some() && m.pos != *at;
             *at = m.pos;
+        }
+        if met && let Some(id) = &moved {
+            members.extend(group_of(p, id));
         }
     }
     (c, members)
+}
+
+/// The track item `id` is on in `p`.
+pub fn track_of(p: &Project, id: &str) -> Option<String> {
+    p.timelines
+        .iter()
+        .flat_map(|tl| &tl.tracks)
+        .find(|t| t.items.iter().any(|i| i.id == id))
+        .map(|t| t.id.clone())
 }
 
 /// The other members of item `id`'s link group in `p`.
@@ -102,19 +117,6 @@ pub fn carried(ours: &[Shift], c: &CommittedTx) -> Vec<Shift> {
         .collect()
 }
 
-/// `p` with the `start` of items `ids` set to zero, each track's items in id order: the sides
-/// compared on everything of those items but where they start.
-pub fn unstarted(p: &Project, ids: &[String]) -> Project {
-    let mut p = p.clone();
-    for t in p.timelines.iter_mut().flat_map(|tl| &mut tl.tracks) {
-        for i in t.items.iter_mut().filter(|i| ids.contains(&i.id)) {
-            i.start = Rational::zero();
-        }
-        t.items.sort_by(|a, b| a.id.cmp(&b.id));
-    }
-    p
-}
-
 /// A linked ripple move of bob's onto the track ours closes, after the range: mapped through
 /// our shift, the moved item lands where it is at the base, but its member on another track
 /// moves by the mapped delta, a second earlier (`Case::LinkedMapped`).
@@ -149,6 +151,86 @@ fn a_linked_move_onto_the_closed_track_is_linked_mapped() {
     );
     let close: Op = TrackCloseRange {
         track: "t3".into(),
+        from: Rational::zero(),
+        to: secs(1),
+    }
+    .into();
+    let got = super::commutes_ops(&log, (0, 1), vec![close]).unwrap();
+    assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
+}
+
+/// Lane C's case (a): bob's linked move *off* the closed track. Alice saw c1 on `t3` after his
+/// first move; his second moves it to `t1`. Below his record ours shifted c1 on `t3`, so the
+/// move's delta, and its member c2 on `t2`, differ by the close's length.
+#[test]
+fn a_linked_move_off_the_closed_track_is_linked_mapped() {
+    use crate::common::moves::{link, move_to};
+    use crate::common::{apply, audio_asset, insert, secs, with_clips};
+    let t3: Op = fin_core::TrackAdd {
+        id: "$t".into(),
+        timeline: "tl1".into(),
+        kind: fin_core::TrackKind::Video,
+        index: None,
+        name: None,
+    }
+    .into();
+    let p = apply(
+        &with_clips(&[4]),
+        vec![
+            t3,
+            audio_asset("$b", secs(20)),
+            insert("$s", "t2", secs(0), "$b", secs(0), secs(4)),
+            insert("$x", "$t", secs(0), "a1", secs(10), secs(6)),
+            link(&["c1", "$s"], "$l"),
+        ],
+    )
+    .project;
+    let mut log = super::Log::new(p);
+    let ripple = fin_core::InsertMode::Ripple;
+    log.commit("bob", "b1", vec![move_to("c1", "t3", secs(6), ripple)]);
+    log.commit("bob", "b2", vec![move_to("c1", "t1", secs(5), ripple)]);
+    let close: Op = TrackCloseRange {
+        track: "t3".into(),
+        from: Rational::zero(),
+        to: secs(1),
+    }
+    .into();
+    let got = super::commutes_ops(&log, (1, 2), vec![close]).unwrap();
+    assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
+}
+
+/// Lane C's case (b): the member's move overwrites. Bob overwrite-moves linked audio c4 from
+/// `t3` into a gap on `t2`; its member c1 on `t1` lands 1 s later than below ours (the close
+/// on `t2` moved the target back) and overwrites other items there: the sides differ on c1's
+/// start and on what each placement carved (c3 on one side, c4's head on the other).
+#[test]
+fn a_linked_overwrite_move_onto_the_closed_track_is_linked_mapped() {
+    use crate::common::moves::{link, move_to};
+    use crate::common::{apply, audio_asset, insert, secs, with_clips};
+    let t3: Op = fin_core::TrackAdd {
+        id: "$t".into(),
+        timeline: "tl1".into(),
+        kind: fin_core::TrackKind::Audio,
+        index: None,
+        name: None,
+    }
+    .into();
+    let p = apply(
+        &with_clips(&[1, 1, 1, 2]),
+        vec![
+            t3,
+            audio_asset("$b", secs(20)),
+            insert("$bed", "t2", secs(0), "$b", secs(0), secs(2)),
+            insert("$m", "$t", secs(0), "$b", secs(5), secs(1)),
+            link(&["c1", "$m"], "$l"),
+        ],
+    )
+    .project;
+    let mut log = super::Log::new(p);
+    let overwrite = fin_core::InsertMode::Overwrite;
+    log.commit("bob", "b1", vec![move_to("c6", "t2", secs(3), overwrite)]);
+    let close: Op = TrackCloseRange {
+        track: "t2".into(),
         from: Rational::zero(),
         to: secs(1),
     }
