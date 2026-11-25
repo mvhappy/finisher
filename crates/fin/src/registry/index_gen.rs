@@ -48,6 +48,8 @@ pub mod plugin;
 pub mod project;
 #[path = "read.rs"]
 pub mod read;
+#[path = "registry.rs"]
+pub mod registry;
 #[path = "review.rs"]
 pub mod review;
 #[path = "style.rs"]
@@ -93,6 +95,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (fonts::ORDER, fonts::COMMANDS),
     (diagnostics::ORDER, diagnostics::COMMANDS),
     (plugin::ORDER, plugin::COMMANDS),
+    (registry::ORDER, registry::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -126,4 +129,5 @@ pub const ROWS: &[&[Row]] = &[
     fonts::ROWS,
     diagnostics::ROWS,
     plugin::ROWS,
+    registry::ROWS,
 ];

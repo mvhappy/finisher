@@ -3,79 +3,12 @@
 //! `fin` sends them and the server refuses them with `HUMAN_ONLY` (exit 7). Then the 5C-2 `job`
 //! commands and `wait`, then the 7B `approval` and `agent` commands.
 
-use crate::commands::{agent, approval, job, plugin, project};
-use crate::registry::{Command, Mark, act, read, schema_of};
+use crate::commands::{agent, approval, job};
+use crate::registry::{Command, act, read, schema_of};
 use crate::registry_output::output_of;
 
 pub const PLUGIN_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    Command {
-        output: output_of::<plugin::out::RegistryLsOutput>(),
-        ..read(
-            1280,
-            "registry.ls",
-            "registry",
-            "",
-            "the added plugin registries and their state",
-            || schema_of::<project::NoArgs>("registry.ls"),
-        )
-    },
-    Command {
-        output: output_of::<plugin::out::RegistryEntry>(),
-        ..read(
-            1290,
-            "registry.status",
-            "registry",
-            "<id>",
-            "one registry: trusted versions, expiry, staleness, last refresh",
-            || schema_of::<plugin::RegistryIdArgs>("registry.status"),
-        )
-    },
-    Command {
-        output: output_of::<plugin::out::RefreshOutput>(),
-        ..act(
-            1300,
-            "registry.refresh",
-            "registry",
-            "[<id>]",
-            "refresh one registry or all (installs nothing for fin)",
-            || schema_of::<plugin::RefreshArgs>("registry.refresh"),
-        )
-    },
-    Command {
-        output: output_of::<plugin::out::RegistryEntry>(),
-        marks: &[Mark::Path("dir"), Mark::Path("root")],
-        ..act(
-            1310,
-            "registry.add",
-            "registry",
-            "<id> --dir <path> (--root <file>|--root-sha256 <hex>)",
-            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-            || schema_of::<plugin::AddArgs>("registry.add"),
-        )
-    },
-    Command {
-        output: output_of::<plugin::out::RemoveOutput>(),
-        ..act(
-            1320,
-            "registry.rm",
-            "registry",
-            "<id>",
-            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-            || schema_of::<plugin::RegistryIdArgs>("registry.rm"),
-        )
-    },
-    Command {
-        output: output_of::<plugin::out::ForgetOutput>(),
-        ..act(
-            1330,
-            "registry.forget",
-            "registry",
-            "--root <sha256>",
-            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-            || schema_of::<plugin::ForgetArgs>("registry.forget"),
-        )
-    },
 ];
 
 pub const JOB_COMMANDS: &[Command] = &[

@@ -79,12 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("registry.ls", rpc!("registry.list"), NONE),
-    row!("registry.status", rpc!("registry.status"), &["id"]),
-    row!("registry.refresh", rpc!("registry.refresh"), &["id"]),
-    row!("registry.add", rpc!("registry.add"), &["cfg", "root"]),
-    row!("registry.rm", rpc!("registry.remove"), &["id"]),
-    row!("registry.forget", rpc!("registry.forget"), &["rootSha256"]),
     row!(
         "job.ls",
         rpc!("jobs.list"),
