@@ -297,6 +297,24 @@ describe("the backstop of a look's sized check (#569)", () => {
   }, 30_000);
 });
 
+describe("refused (#238 re-check N2)", () => {
+  test("a kept base refusal of a fingerprint's bytes is noted; a later pass is what looks list", async () => {
+    const t = await template();
+    const s = setup();
+    expect(await s.checks.refused(t.fp)).toBe(false);
+    const p = s.checks.ensure(t.fp, t.path);
+    s.fail(await s.job(0), "TEMPLATE_INVALID", { reason: "loadFailed" });
+    await p;
+    expect([await s.checks.refused(t.fp), await s.checks.passing(t.fp)]).toEqual([true, undefined]);
+    // A hang is not kept: no refusal noted.
+    const h = await template();
+    const q = s.checks.ensure(h.fp, h.path);
+    s.fail(await s.job(1), "WORKER_HUNG");
+    await q;
+    expect(await s.checks.refused(h.fp)).toBe(false);
+  });
+});
+
 describe("a look's sized check of other bytes (#238 review O1)", () => {
   test("a file that is not the listed pass's bytes starts no sized check, and is backed off", async () => {
     const t = await template();

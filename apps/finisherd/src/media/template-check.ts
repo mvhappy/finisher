@@ -52,6 +52,7 @@
 // away) backs that fingerprint off for looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass
 // whose bytes are no longer the file's (`otherBytes`) is not retried: the pass stays listed
 // until the asset's fingerprint changes (re-added or reprobed), as for SVGs (plan 6D Decision 29).
+// `writeLookTemplateChecks` (a look's list) is `look-template-checks.ts`'s.
 // Size classes (#238, `template-size-check.ts`): a look's question about a class
 // (`template-size-wait.ts`, waited for) and its skip `{sizeUnchecked, side}` (not) ask
 // `ensure(fp, path, side)` through the same queue (joined and backed off per (fingerprint, side)):
@@ -60,10 +61,10 @@
 // not the listed pass's bytes, else a `media.templateSizeCheck` at that side, whole. `checkSized` is the export's: direct, waited for.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
-import type { RenderManifest, TemplateCheckResult, TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
+import type { TemplateCheckResult, TemplateChecked } from "@finisher/core-types";
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
@@ -74,9 +75,7 @@ import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./l
 import { type CheckEngine, type LookWait, makeWaiters, once, submitAndWait } from "./look-check-wait.ts";
 import { memoryPolicy } from "./svg-check-verdict.ts";
 import { MEDIA_TEMPLATE_SIZE_CHECK, TEMPLATE_BASE_SIDE, isSizeClass, sizeCoverage, templateCheckKey, templateSizeKeepPeakBytes } from "./template-size-check.ts";
-import type { LookTemplateListing } from "./template-size-wait.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
-import { readBinding } from "../jobs/materialiser.ts";
 
 /**
  * How long a probe or a commit waits for its checks, as one deadline over every run (a second
@@ -211,6 +210,8 @@ export interface TemplateChecks {
   check(fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError>;
   /** The kept pass of the bytes a check last passed for `fingerprint`, with the size classes their kept verdicts cover (what a look lists). */
   passing(fingerprint: string): Promise<TemplateChecked | undefined>;
+  /** Whether the base check last refused bytes of `fingerprint` and that refusal is kept (a preview's wait ends with it). */
+  refused(fingerprint: string): Promise<boolean>;
   /** A look's background check of the template at `path` whose manifest fingerprint is `fingerprint`, at the class `side` if given (module docs); never fails. */
   ensure(fingerprint: string, path: string, side?: number): Promise<void>;
   /**
@@ -237,6 +238,8 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const verdicts = makeVerdictStore<TemplateVerdict>(join(serverData, "media", "template-checks"), keepFiles, deps.log, "template check");
   /** Per fingerprint, the BLAKE3 a check last passed for it (looks' way in; a refusal never moves it). */
   const index = makeVerdictStore<string>(join(serverData, "media", "template-check-index"), keepFiles, deps.log, "template check index");
+  /** Per fingerprint, the BLAKE3 a base check last refused (a preview's wait is decided by it too). */
+  const refusals = makeVerdictStore<string>(join(serverData, "media", "template-check-refusals"), keepFiles, deps.log, "template check refusals");
   const ensuring = new Map<string, Promise<void>>();
   /** Looks' back-off after a check that kept no verdict, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
@@ -273,9 +276,14 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       const reason = (v.error.details as { reason?: unknown } | undefined)?.reason;
       return { ok: false, reason: typeof reason === "string" ? reason : "failed" };
     });
-  /** `fingerprint`'s bytes `blake3` have the kept verdict `v`: a pass is what looks list from now on. */
+  /** `fingerprint`'s bytes `blake3` have the kept verdict `v`: a pass is what looks list from now on; a refusal is noted. */
   const point = async (fingerprint: string, blake3: string, v: TemplateVerdict): Promise<void> => {
-    if (v.ok && (await index.lookup(keyOf(fingerprint))) !== blake3) await index.store(keyOf(fingerprint), blake3);
+    const store = v.ok ? index : refusals;
+    if ((await store.lookup(keyOf(fingerprint))) !== blake3) await store.store(keyOf(fingerprint), blake3);
+  };
+  const refused = async (fingerprint: string): Promise<boolean> => {
+    const blake3 = await refusals.lookup(keyOf(fingerprint));
+    return blake3 !== undefined && (await known(blake3))?.ok === false;
   };
   const passing = async (fingerprint: string): Promise<TemplateChecked | undefined> => {
     const blake3 = await index.lookup(keyOf(fingerprint));
@@ -538,11 +546,13 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     check,
     checkSized,
     passing,
+    refused,
     ensure,
     settled: async () => {
       await Promise.all([...ensuring.values()]);
       await verdicts.settled();
       await index.settled();
+      await refusals.settled();
     },
   };
 }
@@ -557,43 +567,10 @@ function noTemplateChecks(): TemplateChecks {
     check: (fingerprint, _stage, asset) => Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset)),
     checkSized: (fingerprint, _stage, _side, asset) => Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset)),
     passing: async () => undefined,
+    refused: async () => false,
     ensure: async () => {},
     settled: async () => {},
   };
 }
 
-/**
- * A look's `in/template-checks.json` (`prepare`, after the manifest is written into `inDir`): the
- * passing verdicts of the manifest's template assets. Each one without a pass gets a check
- * started from its original (`ensure`); its layer is skipped `TEMPLATE_UNCHECKED {noVerdict}` this
- * time. A listed pass whose bytes the file no longer has is skipped `{otherBytes}` by the worker,
- * not retried: no check starts until the asset's fingerprint changes. Without `checks` the list is empty and no template is loaded.
- */
-export async function writeLookTemplateChecks(
-  inDir: string,
-  checks: Pick<TemplateChecks, "passing" | "ensure"> | undefined,
-  onListed?: (listing: LookTemplateListing) => void,
-): Promise<void> {
-  const listed: TemplateChecked[] = [];
-  const originals = new Map<string, string>();
-  if (checks !== undefined) {
-    const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
-    // The manifest names each original; the binding places it (#327).
-    const bound = await readBinding(inDir);
-    const seen = new Set<string>();
-    for (const a of manifest.assets) {
-      if (a.kind !== "lottieTemplate" || seen.has(a.fingerprint)) continue;
-      seen.add(a.fingerprint);
-      const pass = await checks.passing(a.fingerprint);
-      const original = bound.file(a.input);
-      if (pass !== undefined) {
-        listed.push(pass);
-        if (original !== undefined) originals.set(a.fingerprint, original.path);
-      } else if (original !== undefined) void checks.ensure(a.fingerprint, original.path);
-    }
-  }
-  // What the job's size questions trust (`template-size-wait.ts`), never the job directory.
-  onListed?.({ checks: listed, originals });
-  const file: TemplateChecksFile = { version: 1, checks: listed };
-  await writeFile(join(inDir, "template-checks.json"), JSON.stringify(file), { mode: 0o600 });
-}
+export { writeLookTemplateChecks } from "./look-template-checks.ts";

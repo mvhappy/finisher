@@ -18,14 +18,15 @@
 //   draws the template when they cover the class and skips it `sizeUnchecked` otherwise, and the
 //   job's `in/template-checks.json` is written again from the host's listing with them in place,
 //   so the job directory says what the look drew with (`fin-workers media --replay` asks no host).
-//   The write refuses a job or `in` directory that is not a real directory, never follows a link,
-//   and runs only if the call was not interrupted (the attempt's end closes its calls, and waits
-//   for a write under way) before the directory moves home. A check still running at the wait's
+//   The write refuses a job or `in` directory that is not a real directory (and an `in` whose real
+//   path moved before the rename), never follows a link, and runs only if the call was not
+//   interrupted (the attempt's end closes its calls, and waits for a write under way) before the
+//   directory moves home. A check still running at the wait's
 //   end goes on; the job's end asks for it again (`noteTemplateSizeSkips`), joining it.
 // Every failure answers `{}` (the worker skips as before); only a malformed call fails.
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, rename, rm } from "node:fs/promises";
+import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { FinError } from "@finisher/contracts";
 import type { TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
@@ -153,6 +154,7 @@ export async function recordTemplateCheck(jobs: LookTemplateJobs, job: string, j
   const inDir = join(jobDir, "in");
   await realDir(jobDir);
   await realDir(inDir);
+  const expected = join(await realpath(jobDir), "in");
   const tmp = join(inDir, `.template-checks.${randomUUID()}.tmp`);
   // A new file of its own (`O_EXCL`, no link followed), renamed over the name (a link there is
   // replaced, not followed).
@@ -162,8 +164,13 @@ export async function recordTemplateCheck(jobs: LookTemplateJobs, job: string, j
   } finally {
     await f.close();
   }
-  await rename(tmp, join(inDir, "template-checks.json")).catch(async (e: unknown) => {
-    await rm(tmp, { force: true });
+  const placed = async (): Promise<void> => {
+    // `in` swapped for a link since it was checked: refused (the window left is this check's to the rename's).
+    if ((await realpath(inDir)) !== expected) throw new Error(`${inDir} moved while the list was written`);
+    await rename(tmp, join(inDir, "template-checks.json"));
+  };
+  await placed().catch(async (e: unknown) => {
+    await rm(tmp, { force: true }).catch(() => undefined);
     throw e;
   });
 }
