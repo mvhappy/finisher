@@ -13,7 +13,8 @@
 //   session's workspace (a `workspace` segment followed by another, at any depth, so a nested
 //   project's sessions too: P4, #671), nor for a name the portable form cannot hold exactly (a
 //   `*`, a character outside `RuleCommand`'s charset, a segment of dots and spaces only or ending
-//   in a dot or a space, past 200 characters). A project
+//   in a dot or a space, a `:` (a Linux or macOS name; on Windows a stream or a drive, #717),
+//   past 200 characters: such a card offers what a host-path card does). A project
 //   whose real path holds a `*` (the one glob character) is **unmapped**: nothing in it is named,
 //   and its portable rules match nothing.
 // - **Case.** The target is taken under the project as the platform compares paths (`foldFor`:
@@ -22,7 +23,10 @@
 // - **Cards.** A card's subject carries the portable name its decision computed (`portable`);
 //   `remember-scopes.ts` offers `project` again for it (`cardPortable`), and `remember.ts`
 //   recomputes it from the card's host path at answer time (`portableAt`): a file moved or linked
-//   since is refused `project`.
+//   since is refused `project`. That lookup runs off the event loop (#717), as a decision's: the
+//   project folder through `resolveFolders` (so a re-pointed project link is seen within
+//   `RESOLVE_TTL_MS` here too), the path probed (`answered`) before it is walked; a folder or a
+//   path that fails or does not answer within its wait names nothing, so `project` is refused.
 // - **Denies.** A remembered portable deny stays as written in the rule layers, bound to its
 //   project's folder (`bindPortable`); `path-rules.ts` resolves that folder off the event loop
 //   with the rule folders (`resolveFolders`, the one lookup the portable names use too: a
@@ -36,6 +40,8 @@ import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
 import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
 import { hostPathOf } from "./host-paths.ts";
+import { resolveFolders } from "./path-folders.ts";
+import { answered } from "./path-probe.ts";
 
 /** The root token (contracts `PORTABLE_PROJECT`). */
 const TOKEN = "${project}";
@@ -62,8 +68,8 @@ export function portablePath(real: string, projectReal: string, platform: NodeJS
   if (target.length <= prefix.length || fold(target.slice(0, prefix.length)) !== fold(prefix)) return undefined;
   const rel = target.slice(prefix.length);
   const segments = rel.split("/");
-  // Every segment named: not only dots and spaces, not ending in a dot or a space (contracts `PortableCommand`).
-  if (segments.some((x) => /^[. ]*$/.test(x) || /[. ]$/.test(x))) return undefined;
+  // Every segment named: not only dots and spaces, not ending in a dot or a space, no `:` (contracts `PortableCommand`).
+  if (segments.some((x) => /^[. ]*$/.test(x) || /[. ]$/.test(x) || x.includes(":"))) return undefined;
   const folded = segments.map((x) => x.normalize("NFC").toLowerCase());
   // A state name at any depth (a nested project's too), and a session's workspace at any depth.
   if (folded.some((x, i) => STATE.has(x) || (x === "workspace" && i < folded.length - 1))) return undefined;
@@ -97,18 +103,22 @@ export function cardPortable(subject: unknown, command: string): string | undefi
 
 /**
  * The portable name of a card's host path now (answer time, module docs): the path and the
- * project folder resolved as the kernel does, synchronously. None when either does not resolve,
- * or the command names no host-absolute path.
+ * project folder resolved as the kernel does, off the event loop and at once. None when either
+ * does not resolve or answer within its wait, or the command names no host-absolute path.
  */
-export function portableAt(command: string, projectDir: string, platform: NodeJS.Platform | PathEnv = process.platform): string | undefined {
+export async function portableAt(command: string, projectDir: string, platform: NodeJS.Platform | PathEnv = process.platform): Promise<string | undefined> {
   const path = hostPathOf(command);
   const tool = toolOf(command);
   if (path === undefined || tool === undefined) return undefined;
   const env = envOf(platform);
-  const native = env.platform === "win32" ? path.replaceAll("/", "\\") : path;
-  const real = kernelPath(env.path.normalize(native), env);
-  const root = kernelPath(env.path.resolve(projectDir), env);
-  return real === null || root === null ? undefined : portableName(tool.slice("tool:".length), real, root, env.platform);
+  const target = env.path.normalize(env.platform === "win32" ? path.replaceAll("/", "\\") : path);
+  const dir = env.path.resolve(projectDir);
+  const [roots, ok] = await Promise.all([resolveFolders(new Set([dir]), env), answered([target], env)]);
+  const root = roots.get(dir);
+  if (!ok || root === undefined || root === null) return undefined;
+  // Walked only once its probe answered (`path-probe.ts`), as a decision's paths are.
+  const real = kernelPath(target, env);
+  return real === null ? undefined : portableName(tool.slice("tool:".length), real, root, env.platform);
 }
 
 /** The portable rule an expanded one stands for (`originOf`). */
