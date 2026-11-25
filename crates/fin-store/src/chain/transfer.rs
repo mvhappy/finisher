@@ -9,6 +9,9 @@
 //! valid transfer beats every sibling that is not one, whatever the epochs and the storage
 //! kind (never a `CHAIN_FORK`); among valid transfers the lowest `txHash` wins. A transfer
 //! whose parent record is set aside falls with it (it is in the losing subtree).
+//!
+//! The DB's unexported tail is checked the same way ([`Transfers::tail`]): its first record
+//! not in the folder is a valid transfer when it is one on the line it continues.
 
 use super::graph::{Graph, ROOT};
 use super::{Auth, Known};
@@ -19,6 +22,8 @@ pub(super) struct Transfers {
     pub(super) invalid: Vec<Option<String>>,
     /// Per node: whether it is a valid transfer.
     pub(super) valid: Vec<bool>,
+    /// Per node: the effective appender after it (`None`: unknown).
+    eff: Vec<Option<String>>,
 }
 
 impl Transfers {
@@ -62,6 +67,31 @@ impl Transfers {
                 _ => before,
             };
         }
-        Transfers { invalid, valid }
+        Transfers {
+            invalid,
+            valid,
+            eff: eff.into_iter().map(|e| e.map(str::to_string)).collect(),
+        }
+    }
+
+    /// Whether the tail record `auth` (written after node `at`; a transfer is never a branch's first record) is a
+    /// valid transfer: placed right after `at` and from the effective appender there.
+    pub(super) fn tail(&self, g: &Graph<'_>, at: usize, auth: Option<&Auth>) -> bool {
+        let Some(Auth::Transfer {
+            from,
+            at_seq,
+            at_hash,
+            ..
+        }) = auth
+        else {
+            return false;
+        };
+        if at == ROOT {
+            return false;
+        }
+        let node = &g.nodes[at];
+        node.meta.tx_hash == *at_hash
+            && node.meta.seq == *at_seq
+            && self.eff[at].as_deref() == Some(from.as_str())
     }
 }

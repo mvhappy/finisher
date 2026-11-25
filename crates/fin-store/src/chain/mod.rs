@@ -40,6 +40,14 @@
 //! writers can both have committed, so there the same situation is a `SyncFolder` fork with
 //! the local tail as one side (spec §3.5): the user chooses, nothing is set aside.
 //!
+//! # Transfers
+//!
+//! Before the epoch rule, a valid transfer beats every sibling that is not one (spec 4
+//! §4.9.4, `transfer`). The tail is such a sibling when its first unexported record is a valid
+//! transfer on the DB line ([`Known::tail_auth`]): then it competes whatever the lease and the
+//! storage kind, as a follower that sees it exported decides. An invalid transfer is no
+//! candidate at all: it is `Malformed` with what follows it.
+//!
 //! # Nothing is dropped
 //!
 //! Every record of a usable segment ends up in exactly one of: `apply`, `mark_exported`,
@@ -141,6 +149,11 @@ struct RecordHead {
 struct AtHead {
     seq: u64,
     hash: String,
+}
+
+/// The authority fields of one record's bytes (`None`: none, or the bytes do not parse).
+pub(crate) fn auth_of(bytes: &[u8]) -> Option<Auth> {
+    serde_json::from_slice::<RecordHead>(bytes).ok()?.auth()
 }
 
 impl RecordHead {
@@ -297,6 +310,11 @@ pub struct Known {
     pub tail: Vec<(String, String)>,
     /// The highest epoch the tail was committed at (`txs.epoch`). Ignored when `tail` is empty.
     pub tail_epoch: u64,
+    /// The authority fields of the tail records that carry them, by `txHash`. When the
+    /// unexported part of the tail starts with a transfer that is valid on the DB line, the
+    /// tail competes as a transfer (spec 4 §4.9.4), whatever the epochs, the lease and the
+    /// storage kind: the verdict a follower reaches once it is exported.
+    pub tail_auth: HashMap<String, Auth>,
     /// Whether this server holds the lease now. Without it the tail never wins: once the
     /// folder has moved on from where the tail starts, the tail is set aside (spec §3.6 step 7).
     pub holds_lease: bool,
@@ -329,6 +347,7 @@ impl Known {
             known_tx: HashMap::new(),
             tail: Vec::new(),
             tail_epoch: 0,
+            tail_auth: HashMap::new(),
             holds_lease: false,
             kind,
             fork,

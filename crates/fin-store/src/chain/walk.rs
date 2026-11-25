@@ -16,7 +16,11 @@
 //! 3. **At the end of the DB line**, the unexported tail competes with the folder's children
 //!    the same way. Losing sets `local_tail_diverged`. Without the lease the tail does not
 //!    compete: it is set aside (and the folder's children are decided among themselves), or
-//!    on sync storage the branch forks with the tail as one side.
+//!    on sync storage the branch forks with the tail as one side. A tail that starts with a
+//!    valid transfer always competes, as a transfer ([`Known::tail_auth`]).
+//!
+//! An invalid transfer is never a candidate: it is `MALFORMED` with its subtree, as a
+//! malformed segment is, and its siblings are decided without it.
 //! 4. **New records**: follow the unique child, or the epoch-rule winner, quarantining losers,
 //!    until a leaf, a fork, or a record whose `txId` the DB already holds with other bytes
 //!    (or that repeats on the chain): `TxIdReused` fork.
@@ -65,6 +69,8 @@ struct Walk<'g, 'a> {
     transfers: Transfers,
     /// Tail txIds that are being set aside, so importing the same txId is not a reuse.
     dropped: HashSet<&'g str>,
+    /// The `txHash` of the tail's first unexported record when it is a valid transfer.
+    tail_transfer: Option<&'g str>,
     fork: Option<ForkInfo>,
     diverged: bool,
     waiting: Vec<String>,
@@ -83,6 +89,7 @@ pub(super) fn run(g: &Graph<'_>, known: &Known) -> Resolution {
         bad: vec![],
         transfers: Transfers::of(g, known),
         dropped: HashSet::new(),
+        tail_transfer: None,
         fork: None,
         diverged: false,
         waiting: vec![],
@@ -133,11 +140,19 @@ impl<'g, 'a> Walk<'g, 'a> {
         }
         let tail_left = self.known.tail.len() > line.len() - n_known;
         self.subtree_epochs((tail_left && self.known.holds_lease).then_some(at));
+        if let Some((_, hash)) = self.known.tail.get(line.len() - n_known)
+            && self
+                .transfers
+                .tail(g, at, self.known.tail_auth.get(hash.as_str()))
+        {
+            self.tail_transfer = Some(hash.as_str());
+        }
 
         // 2. Down the DB line.
         let mut parent = ROOT;
         for (i, &d) in line.iter().enumerate() {
-            let kids = g.kids(parent);
+            let kids = self.screen(g.kids(parent), Some(d));
+            let kids = kids.as_slice();
             if kids.len() > 1 {
                 let cands: Vec<Cand> = kids.iter().map(|&k| Cand::Node(k)).collect();
                 match self.decide(&cands) {
@@ -170,10 +185,16 @@ impl<'g, 'a> Walk<'g, 'a> {
         self.marked.extend_from_slice(&line[n_known..]);
 
         // 3. The unexported tail against the folder.
-        let kids = g.kids(at);
-        if tail_left && !kids.is_empty() {
+        if tail_left {
+            let kids = self.screen(g.kids(at), None);
+            let kids = kids.as_slice();
+            if kids.is_empty() {
+                return;
+            }
             let mut cands: Vec<Cand> = kids.iter().map(|&k| Cand::Node(k)).collect();
+            let transfer = self.tail_transfer.is_some();
             if !self.known.holds_lease
+                && !transfer
                 && self.known.kind.is_sync()
                 && !kids.iter().any(|&k| self.transfers.valid[k])
             {
@@ -182,7 +203,7 @@ impl<'g, 'a> Walk<'g, 'a> {
                 cands.push(Cand::Tail);
                 return self.set_fork(ForkReason::SyncFolder, at, &cands);
             }
-            if !self.known.holds_lease {
+            if !self.known.holds_lease && !transfer {
                 // Spec §3.6 step 7: without the lease the tail never wins once the folder
                 // has moved on from where it starts.
                 self.diverge();
@@ -202,7 +223,7 @@ impl<'g, 'a> Walk<'g, 'a> {
             }
             cands.push(Cand::Tail);
             match self.decide(&cands) {
-                Decision::Win(Cand::Tail, _) => self.lose_all(kids, usize::MAX, false),
+                Decision::Win(Cand::Tail, t) => self.lose_all(kids, usize::MAX, t),
                 Decision::Win(Cand::Node(win), t) => {
                     self.diverge();
                     self.lose_all(kids, win, t);
@@ -240,21 +261,20 @@ impl<'g, 'a> Walk<'g, 'a> {
 
     fn decide(&self, cands: &[Cand]) -> Decision {
         // A valid transfer beats every other sibling, the lowest txHash among transfers
-        // (`super::transfer`); before the epoch rule, on any storage.
+        // (`super::transfer`); before the epoch rule, on any storage. The tail is one when it
+        // starts with a valid transfer.
         let transfer = cands
             .iter()
             .filter_map(|&c| match c {
-                Cand::Node(n) if self.transfers.valid[n] => Some(n),
-                _ => None,
+                Cand::Node(n) if self.transfers.valid[n] => {
+                    Some((c, self.g.nodes[n].meta.tx_hash.as_str()))
+                }
+                Cand::Tail => self.tail_transfer.map(|h| (c, h)),
+                Cand::Node(_) => None,
             })
-            .min_by(|&a, &b| {
-                self.g.nodes[a]
-                    .meta
-                    .tx_hash
-                    .cmp(&self.g.nodes[b].meta.tx_hash)
-            });
-        if let Some(n) = transfer {
-            return Decision::Win(Cand::Node(n), true);
+            .min_by(|a, b| a.1.cmp(b.1));
+        if let Some((c, _)) = transfer {
+            return Decision::Win(c, true);
         }
         if cands.len() > 1 && self.known.kind.is_sync() {
             return Decision::Fork(ForkReason::SyncFolder);
@@ -264,6 +284,28 @@ impl<'g, 'a> Walk<'g, 'a> {
         match (best.next(), best.next()) {
             (Some(&c), None) => Decision::Win(c, false),
             _ => Decision::Fork(ForkReason::EqualEpoch),
+        }
+    }
+
+    /// `kids` without the invalid transfers (but `keep`), whose subtrees are `MALFORMED`:
+    /// they are no candidates (module docs).
+    fn screen(&mut self, kids: &[usize], keep: Option<usize>) -> Vec<usize> {
+        let mut out = vec![];
+        for &k in kids {
+            match self.transfers.invalid[k].clone() {
+                Some(why) if Some(k) != keep => self.malformed(k, &why),
+                _ => out.push(k),
+            }
+        }
+        out
+    }
+
+    /// `n` and its subtree are `MALFORMED` (`why`).
+    fn malformed(&mut self, n: usize, why: &str) {
+        let mut stack = vec![n];
+        while let Some(m) = stack.pop() {
+            self.bad.push((m, why.to_string()));
+            stack.extend_from_slice(self.g.kids(m));
         }
     }
 
@@ -309,11 +351,11 @@ impl<'g, 'a> Walk<'g, 'a> {
             at = e;
         }
         loop {
-            let kids = g.kids(at);
-            let next = match kids {
+            let kids = self.screen(g.kids(at), None);
+            let next = match kids.as_slice() {
                 [] => return,
                 [only] => *only,
-                _ => {
+                kids => {
                     let cands: Vec<Cand> = kids.iter().map(|&k| Cand::Node(k)).collect();
                     match self.decide(&cands) {
                         Decision::Win(Cand::Node(win), t) => {
@@ -337,11 +379,7 @@ impl<'g, 'a> Walk<'g, 'a> {
     fn apply(&mut self, parent: usize, n: usize) -> bool {
         if let Some(why) = self.transfers.invalid[n].clone() {
             // An invalid transfer is `MALFORMED`, with what follows it.
-            let mut stack = vec![n];
-            while let Some(m) = stack.pop() {
-                self.bad.push((m, why.clone()));
-                stack.extend_from_slice(self.g.kids(m));
-            }
+            self.malformed(n, &why);
             return false;
         }
         let id = self.g.nodes[n].meta.tx_id.as_str();

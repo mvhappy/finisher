@@ -19,6 +19,8 @@ pub(super) struct TailRow {
     pub(super) tx_hash: String,
     /// The lease epoch it was committed at.
     pub(super) epoch: u64,
+    /// Its authority fields (a transfer), read only for `branchSet` rows.
+    pub(super) auth: Option<crate::chain::Auth>,
 }
 
 /// The branch's DB line: the highest exported row and the unexported rows after it.
@@ -53,8 +55,9 @@ pub(super) fn line(conn: &Connection, branch: &str) -> Result<Line, StoreError> 
         .map(|(s, h)| Ok::<_, StoreError>((to_u64(s)?, h)))
         .transpose()?;
     let mut stmt = conn.prepare(
-        "SELECT seq, tx_id, tx_hash, epoch FROM txs WHERE branch = ?1 AND exported = 0
-         ORDER BY seq",
+        "SELECT seq, tx_id, tx_hash, epoch,
+                CASE WHEN kind = 'branchSet' THEN record_bytes END
+         FROM txs WHERE branch = ?1 AND exported = 0 ORDER BY seq",
     )?;
     let rows = stmt.query_map(params![branch], |r| {
         Ok((
@@ -62,11 +65,12 @@ pub(super) fn line(conn: &Connection, branch: &str) -> Result<Line, StoreError> 
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, i64>(3)?,
+            r.get::<_, Option<Vec<u8>>>(4)?,
         ))
     })?;
     let mut tail: Vec<TailRow> = vec![];
     for row in rows {
-        let (seq, tx_id, tx_hash, epoch) = row?;
+        let (seq, tx_id, tx_hash, epoch, bytes) = row?;
         let seq = to_u64(seq)?;
         let after = tail.last().map(|t| t.seq).or(head.as_ref().map(|h| h.0));
         if after.is_some_and(|a| a + 1 != seq) {
@@ -82,6 +86,7 @@ pub(super) fn line(conn: &Connection, branch: &str) -> Result<Line, StoreError> 
             tx_id,
             tx_hash,
             epoch: to_u64(epoch)?,
+            auth: bytes.as_deref().and_then(crate::chain::auth_of),
         });
     }
     Ok(Line { head, tail })
@@ -128,6 +133,11 @@ pub(super) fn build(
             .map(|t| (t.tx_id.clone(), t.tx_hash.clone()))
             .collect(),
         tail_epoch: line.tail.iter().map(|t| t.epoch).max().unwrap_or(0),
+        tail_auth: line
+            .tail
+            .iter()
+            .filter_map(|t| Some((t.tx_hash.clone(), t.auth.clone()?)))
+            .collect(),
         holds_lease,
         kind,
         fork,

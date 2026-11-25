@@ -361,8 +361,7 @@ fn a_transfer_beats_its_sibling_and_its_line() {
     export(&mut d);
     f.import().unwrap();
     assert_eq!(f.head(&kid), d.head(&kid), "F applied D's line");
-    // A exports without importing D's line first (its unexported transfer would lose as a
-    // diverged tail: a local tail never competes as a transfer).
+    // A exports without importing D's line first.
     hidden(&new_since(&e, &had), || export(&mut a));
     let r = f.import().unwrap();
     assert!(r.fork.is_none(), "never a CHAIN_FORK: {r:?}");
@@ -375,6 +374,37 @@ fn a_transfer_beats_its_sibling_and_its_line() {
     g.import().unwrap();
     assert_eq!(reasons(&g), want);
     assert_eq!(g.snapshot(&one).unwrap(), f.snapshot(&one).unwrap());
+}
+
+/// The reviewer's scenario: two copies of a home folder. S, in the copy, hands A's `one` to
+/// itself (unexported); A's ordinary record at the same seq, at a higher epoch, arrives first.
+/// S keeps its transfer and A's record is `TRANSFERRED`, as a follower that sees both exported
+/// decides; never a `CHAIN_FORK`.
+#[test]
+fn an_unexported_transfer_keeps_against_an_arriving_sibling() {
+    let e = env();
+    let (mut a, one) = two_folders(&e);
+    copy_dir(&e.dir("P"), &e.dir("P2"));
+    let mut s = open(&e, "s", "P2", 1);
+    let (ha, hs) = (a.device_hash_for_test(), s.device_hash_for_test());
+    let at = head_pos(&s, &one);
+    s.append_link_for_test("T", &one, transfer(&one, &hs, &ha, at))
+        .unwrap();
+    a.set_test_lease(5, true);
+    ins(&mut a, "R", &one, 0);
+    export(&mut a);
+    carry(&e, "P", "P2", &one);
+    let r = s.import().unwrap();
+    assert!(r.fork.is_none(), "never a CHAIN_FORK: {r:?}");
+    assert_eq!(reasons(&s), [("R".to_string(), "TRANSFERRED".to_string())]);
+    assert_eq!(head_pos(&s, &one).hash, hash_of(&s, "T"), "S keeps T");
+    assert_eq!(s.read_only_for(&one), None, "S's own now");
+    // A follower of P2 that sees both exported agrees.
+    export(&mut s);
+    let mut f = open(&e, "f", "P2", 0);
+    assert_eq!(reasons(&f), [("R".to_string(), "TRANSFERRED".to_string())]);
+    assert_eq!(head_pos(&f, &one).hash, hash_of(&s, "T"));
+    f.import().unwrap();
 }
 
 /// A foreign archive: on `main`, after a merge of `two` whose `sourceAt` is `two`'s head, it
