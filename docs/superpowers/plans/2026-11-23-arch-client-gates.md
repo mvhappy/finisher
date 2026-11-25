@@ -235,7 +235,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
 
 - [ ] **2.1 Failing test.** `client-path.spec.ts` with the eight steps → FAIL at `connect`
   (`window.__harness.clientPath` is undefined). Command:
-  `rtk pnpm --filter @finisher/preview harness -- client-path`.
+  `rtk pnpm --filter @finisher/preview harness client-path`.
 - [ ] **2.2 Implement** `project.ts`, `client-path.ts`, `fixtures.ts` `fin`; pass step by step.
 - [ ] **2.3 Mutation check (recorded in the handoff, not committed).** Break one thing per step
   and see that step fail: offer only `finisher.v1`; open an unknown id; subscribe with a wrong
@@ -246,7 +246,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
   run is the harness spec `client-path.spec.ts`: connect, open by id, subscribe (ops and
   patches), three own edits and one by `fin`, state equal to a fresh snapshot, frame plans equal
   to the server's, a dropped socket survived. Stage 2 draws the frame."
-- [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness -- client-path` three times
+- [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness client-path` three times
   in a row and once under load (`stress`, test-infra plan's rule); `rtk pnpm test`;
   `rtk pnpm gates`. **Commit** `test(preview): the headless client-path run (#317, arch D49)`.
 
@@ -517,7 +517,7 @@ same project works.
 - [ ] **6.1 Failing tests.** `skew.spec.ts` `s1_real_previous_client`, `s2_additive_keeps_working`,
   `s2_partial_after_unknown_op`, `s3_breaking_is_update_needed_once`, `s3_server_unharmed`,
   `s4_protocol_outside_range` → FAIL: `startHarness` takes no dist or binary directory. Command:
-  `rtk pnpm --filter @finisher/preview harness -- skew`.
+  `rtk pnpm --filter @finisher/preview harness skew`.
 - [ ] **6.2 Implement** `skew.ts` and the fixture options; make the rows pass. A row that
   exposes a client or server defect is fixed in its own commit on this branch when it is in
   `packages/preview` or `crates/fin-wasm`, else filed as an issue that blocks #317.
