@@ -31,6 +31,7 @@ fn tuf(e: TufError) -> Error {
         message: e.message,
         details: Value::Object(e.details),
         fix: None,
+        class: None,
     })
 }
 

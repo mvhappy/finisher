@@ -111,7 +111,7 @@ fn by_edit(e: CoreError) -> CoreError {
 /// other (`PATH_NOT_ALLOWED`, a denial an agent must not retry; a conflict; the server
 /// unavailable) keeps its code and exit, with `details.index`.
 fn at_edit(index: usize, mut e: CoreError) -> CoreError {
-    if matches!(exit_code(&e.code), USAGE | VALIDATION) {
+    if matches!(exit_code(&e.code, e.class.as_deref()), USAGE | VALIDATION) {
         return invalid(index, e);
     }
     if let Some(map) = e.details.as_object_mut() {

@@ -61,6 +61,8 @@ describe("wire", () => {
         expected: { incarnation: "an-older-database", n: 0 },
       },
       fix: "read main again (snapshot.get) and subscribe from that rev",
+      // The class the server stamped (#323 Task 3b).
+      class: "conflict",
     });
   });
 
@@ -128,6 +130,15 @@ describe("wire", () => {
       cause: [{ _tag: "Interrupt", fiberId: 1 }, { _tag: "Die", defect: "d" }, { _tag: "Fail", error: { _tag: "FinError", code: "ENGINE_CLOSED", message: "closed" } }],
     });
     expect(mixed.ok ? undefined : mixed.error).toEqual({ code: "ENGINE_CLOSED", message: "closed", details: {} });
+  });
+
+  it("a_failure_keeps_the_class_the_server_stamped", () => {
+    // #323 Task 3b: what to do about a code this page does not know; a non-string class is dropped.
+    const fail = (error: unknown) => exitResult({ _tag: "Failure", cause: [{ _tag: "Fail", error }] });
+    const stamped = fail({ _tag: "FinError", code: "NEWER_CODE", message: "m", details: {}, class: "unavailable" });
+    expect(stamped.ok ? undefined : stamped.error).toEqual({ code: "NEWER_CODE", message: "m", details: {}, class: "unavailable" });
+    const odd = fail({ _tag: "FinError", code: "NEWER_CODE", message: "m", details: {}, class: 5 });
+    expect(odd.ok ? undefined : odd.error).toEqual({ code: "NEWER_CODE", message: "m", details: {} });
   });
 
   it("interrupt_only_exit_is_not_coded", () => {

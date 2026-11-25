@@ -400,6 +400,9 @@ pub struct RegistryProblem {
     pub id: String,
     pub code: String,
     pub message: String,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// `fin registry status` (and `registry add`, a person's only): one registry (`RegistryEntry`:
@@ -497,7 +500,7 @@ pub struct RefreshFailed {
     pub error: RefreshError,
 }
 
-/// Why a refresh failed: an error's `{code, message, details, fix?}`.
+/// Why a refresh failed: an error's `{code, message, details, fix?, class?}`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshError {
@@ -508,6 +511,9 @@ pub struct RefreshError {
     pub details: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub fix: Option<String>,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// What a refresh found (fin-registry's `RefreshReport`).

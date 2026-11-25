@@ -8,7 +8,8 @@
 // Every answer carries `Connection: close`, `Cache-Control: no-store`,
 // `X-Content-Type-Options: nosniff`, the current DPoP nonce (`DPoP-Nonce`) and CORS headers for
 // an allowed origin only; none sets a cookie. Errors are `{error: {code, message, details,
-// fix?}}` with the status of Decision 33. A refusal before a route (Host, Origin, body) of a
+// fix?, class?}}` with the status of Decision 33 (`class` stamped as the body is sent, `wireJson`,
+// #323 Task 3b). A refusal before a route (Host, Origin, body) of a
 // pairing or token path is reported to `onRefused` (the audit: `auth.fail` with the remote
 // address, aggregated). Nothing here logs a body, a header value or a token. With
 // `FIN_STRICT_ERRORS=1` (tests) every answer's errors are checked against the error catalogue as
@@ -18,7 +19,7 @@ import { DEVICE_ERROR_CODES, FinError } from "@finisher/contracts";
 import type { Audit } from "../control/audit.ts";
 import { finError, toFinError } from "../errors.ts";
 import { SERVER_PROTOCOL } from "../protocol-range.ts";
-import { strictAnswer } from "../strict-errors.ts";
+import { strictAnswer, wireJson } from "../strict-errors.ts";
 import { corsHeaders, preflightHeaders } from "./cors.ts";
 import { hostAllowed, type ListenerPolicy, normalOrigin, originAllowed, RPC_PATH } from "./policy.ts";
 
@@ -146,7 +147,7 @@ export function makeFront(
     const rawOrigin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     const send = (answer: HttpAnswer, origin?: string) => {
       const a = strict ? strictAnswer(answer) : answer;
-      const text = a.body === undefined ? "" : JSON.stringify(a.body);
+      const text = a.body === undefined ? "" : wireJson(a.body);
       res.writeHead(a.status, {
         // A route's own headers first: the front's below always win.
         ...a.headers,

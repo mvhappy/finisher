@@ -1,1 +1,1 @@
-{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"FinError","code":"ASSET_NOT_FOUND","message":"no asset a99 on main","details":{"asset":"a99","branch":"main"},"fix":"use the id of an existing asset"}}]}}
+{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"FinError","code":"ASSET_NOT_FOUND","message":"no asset a99 on main","details":{"asset":"a99","branch":"main"},"fix":"use the id of an existing asset","class":"validation"}}]}}

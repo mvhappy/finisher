@@ -10,7 +10,9 @@
 // - every connection is registered in `Connections` with a `Link` that can close it, and dropped
 //   before its id reaches the server's `disconnects` queue;
 // - with `FIN_STRICT_ERRORS=1` (tests) every error a frame carries is checked against the error
-//   catalogue as it is encoded (`strictFrame`, arch D51 #323).
+//   catalogue as it is encoded (`strictFrame`, arch D51 #323);
+// - every error a frame carries is stamped with its catalogue class as it is written
+//   (`wireJson`, #323 Task 3b).
 import type { FinError } from "@finisher/contracts";
 import { Context, Deferred, Effect, Exit, Option, Queue, Schema, Scope } from "effect";
 import { Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
@@ -18,7 +20,7 @@ import type { Socket } from "effect/socket/Socket";
 import { SocketServer } from "effect/socket/SocketServer";
 import { ConnectionPeer, type Connections } from "./connections.ts";
 import { finError } from "./errors.ts";
-import { refusalTexts, refusedErrors } from "./strict-errors.ts";
+import { refusalTexts, refusedErrors, wireJson } from "./strict-errors.ts";
 import { UpgradePrincipal } from "./upgrade.ts";
 
 /** The longest line either side reads: 16 MiB (spec §4.3). */
@@ -221,8 +223,9 @@ export const makeFinProtocol = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>, 
         const writer = yield* socket.writer;
         const closed = Deferred.makeUnsafe<void>();
         const client: Client = {
-          // The one point every frame of a connection is encoded for the wire (#323 Task 3).
-          write: (frame) => Effect.orDie(writer.write(`${JSON.stringify(strict ? strictFrame(frame as Record<string, unknown>) : frame)}\n`)),
+          // The one point every frame of a connection is encoded for the wire (#323 Task 3): the
+          // strict check (tests), then the class stamp (`wireJson`, Task 3b).
+          write: (frame) => Effect.orDie(writer.write(`${wireJson(strict ? strictFrame(frame as Record<string, unknown>) : frame)}\n`)),
           closed,
           open: new Set(),
           closing: false,

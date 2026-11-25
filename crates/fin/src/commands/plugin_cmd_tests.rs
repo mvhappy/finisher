@@ -57,7 +57,7 @@ fn split_finds_the_plugin_after_fin_flags() {
 #[test]
 fn a_lost_writing_run_may_have_run() {
     let e = || RunFailure {
-        error: CoreError::new("SERVER_TIMEOUT", "late").with_details(json!({})),
+        error: Box::new(CoreError::new("SERVER_TIMEOUT", "late").with_details(json!({}))),
         sent: true,
     };
     let lost_write = lost(e(), "plugin:@a/b/go", true, false);
@@ -69,7 +69,7 @@ fn a_lost_writing_run_may_have_run() {
     assert!(lost(e(), "n", true, true).details.get("name").is_none());
     // A refusal is not a lost answer.
     let refused = RunFailure {
-        error: CoreError::new("PLUGIN_TX_INVALID", "x").with_details(json!({})),
+        error: Box::new(CoreError::new("PLUGIN_TX_INVALID", "x").with_details(json!({}))),
         sent: true,
     };
     assert!(
@@ -84,7 +84,7 @@ fn a_lost_writing_run_may_have_run() {
 fn a_run_that_never_connected_did_not_run() {
     // A connection that never opened is SERVER_UNAVAILABLE too, but nothing was sent.
     let unsent = RunFailure {
-        error: CoreError::new("SERVER_UNAVAILABLE", "no server").with_details(json!({})),
+        error: Box::new(CoreError::new("SERVER_UNAVAILABLE", "no server").with_details(json!({}))),
         sent: false,
     };
     let e = lost(unsent, "plugin:@a/b/go", true, false);
@@ -102,7 +102,10 @@ fn a_conflict_is_fins_conflict() {
     )
     .unwrap_err();
     assert_eq!(
-        (e.code.as_str(), crate::output::exit_code(&e.code)),
+        (
+            e.code.as_str(),
+            crate::output::exit_code(&e.code, e.class.as_deref())
+        ),
         ("CONFLICT", 4)
     );
     assert_eq!(e.details["rev"], 4);

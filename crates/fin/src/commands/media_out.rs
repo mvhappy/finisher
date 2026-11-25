@@ -120,6 +120,9 @@ pub struct ProbeFailure {
     /// The decoder error's details (a `Value` in `ProbeFailure` too).
     #[serde(default)]
     pub details: Option<crate::registry_output::Object>,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// A cached entry's state: in the cache, or a job making it.
