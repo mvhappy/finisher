@@ -32,8 +32,9 @@ fn t(n: i64) -> Rational {
 impl Snapshot {
     fn of(project: Project, rev: u64, source: &'static str) -> Snapshot {
         let seen = fin_core::plugin_paths::redact_for_plugin(&project);
-        // Keys sorted through a `Value`, as the host's `pluginRedactProject` writes them.
-        let bytes = serde_json::to_value(&seen)
+        // Keys sorted through a `Value`, with the reader floor, as the host's
+        // `pluginRedactProject` writes them (#725, #730).
+        let bytes = fin_core::upgrade::served_project(&seen)
             .and_then(|v| serde_json::to_vec(&v))
             .expect("a project serialises");
         Snapshot {
@@ -271,6 +272,23 @@ mod tests {
         let back: Project = serde_json::from_slice(&s.bytes).unwrap();
         assert_eq!(back, s.project);
         assert_eq!(s.rev, 1);
+    }
+
+    #[test]
+    fn snapshot_carries_the_reader_floor_the_host_serves() {
+        // #730: the fake host serves `project.snapshot` as the real one does (#725), with the
+        // floor under `minModelSchemaVersion` after an additive step (run with
+        // `--features fin-core/test-skew-additive` to see it present).
+        let s = Snapshot::builtin();
+        let v: Value = serde_json::from_slice(&s.bytes).unwrap();
+        let floor = fin_core::upgrade::floor_for(s.project.schema_version);
+        assert_eq!(
+            v.get(fin_core::upgrade::SNAPSHOT_FLOOR_KEY)
+                .and_then(Value::as_u64),
+            floor.map(u64::from),
+            "{v}"
+        );
+        assert_eq!(v, fin_core::upgrade::served_project(&s.seen).unwrap());
     }
 
     #[test]
