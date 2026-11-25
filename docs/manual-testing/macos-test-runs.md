@@ -1,6 +1,6 @@
 # Validation runs owed on macOS
 
-Runs owed on the Mac (Apple silicon), from closed Gitea issues (`was #N`). The macOS minimum is macOS 26 (D31): a row that named macOS 14 now means macOS 26. Each row only asks to run or check something; a failure found gets its own fix. Re-check a row first: a later round may have covered it. Rows that need more than one host are in `cross-host-test-runs.md`.
+Runs owed on the Mac (Apple silicon), from closed Gitea issues (`was #N`). The macOS minimum is macOS 26 (D31): a row that named macOS 14 now means macOS 26 (the owner's 2026-11-22 decision lets macOS 27 qualify `READY` rows). Each row only asks to run or check something; a failure found gets its own fix. Re-check a row first: a later round may have covered it. Rows that need more than one host are in `cross-host-test-runs.md`.
 
 ## Validation backlog
 
@@ -10,6 +10,7 @@ Runs owed on the Mac (Apple silicon), from closed Gitea issues (`was #N`). The m
 - [ ] 5D: an iCloud Drive folder with evicted files (`brctl evict`) and a dataless directory in a library: after scan and probe every item stays evicted, no download shows in the activity view, and the catalog shows `cloudOnly`; an unmounted `hdiutil` image shows offline with nothing missing; spec 5 §7.7 (was #235).
 - [ ] 5D: `library-budget.ts --cold` (needs `purge`, so root) and the `FIN_TEST_SHARE` figures; write them, and the warm figures of 2026-11-19 (five-library search first page 134–136 ms), into spec 5 §7.8 (was #235).
 - [ ] 6D: matte H.264 4:0:0 through VideoToolbox; no test drives it yet (was #235).
+- [ ] 6D: Landlock-equivalent grant tests for the new asset kinds (image, SVG, Lottie template, LUT, matte) once 7C's macOS profile is `READY` (was #235).
 - [ ] 7B Task 14 Step 2: a real model run (an OpenRouter key or a local model server) and a second device (was #235).
 - [ ] 7C Task 16 on macOS 26: the `hook` row on (full suites, the `scripts/e2e/hooks.mjs` launcher assertion, a fin-hook-under-Seatbelt case), then `READY` and spec 7 §25.3; the owner's answer on making `hook` mandatory (was #235).
 - [ ] 8A Task 15: the macOS 26 run, and a registry on a NAS share and on a synced folder (`FIN_TEST_SHARE`, `FIN_TEST_SHARE_DIR`); spec 8 §23.5 (was #235).

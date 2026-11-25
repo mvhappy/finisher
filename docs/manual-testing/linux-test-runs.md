@@ -18,5 +18,5 @@ Runs owed on Linux hosts the shared VMs cannot stand in for (unprivileged user n
 - [ ] 6D: a `layers` T0 entry for linux-aarch64, if a host is available (`E2E_LAYERS_BLESS=1 node scripts/e2e.mjs layers`, the bless reviewed in its commit) (was #272).
 - [ ] 6B-2: fin-vpx-sys and fin-codecs' vpx and probe tests on a native aarch64 host; only qemu-user has run them (was #588).
 - [ ] 7C spike S9: a boot with Landlock disabled (B5's warn-and-run path); seccomp's io_uring and x32 refusal on a 6.2-series kernel; the init and budget-flag checks; plan 7C Task 0 (was #164).
-- [ ] 7F hook latency under the launcher with user namespaces (`probeLauncher()` available): 200 runs direct and under the launcher, plus a `fin: true` hook; record in spec 7 §27.6; if p95 is over 100 ms, the `hook` row's gate fails (was #547).
+- [ ] 7F hook latency under the launcher with user namespaces (`probeLauncher()` available): 200 runs direct and under the launcher, plus a `fin: true` hook; record in spec 7 §27.6; if p95 is over 100 ms, the `hook` row's latency gate (#190, #425) is missed and needs reopening (was #547).
 - [ ] Arch §27 (S3b): vsync and present latency on a real desktop, Wayland and X11, and the S3b latency (was #200).
