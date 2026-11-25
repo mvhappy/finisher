@@ -100,6 +100,31 @@ describe("project trust adopts what it lists", () => {
     for (const id of ["a2", "x1", "p3"]) expect(entries.every((e) => !JSON.stringify(e.details).includes(`"${id}"`)), id).toBe(true);
   });
 
+  test("a ${workspace} line (#687 P4) is listed adoptable with its note, said to hold in every session's workspace, adopted only when shown, and a decline sticks", async () => {
+    const { owner, projectId, dir } = await setUp();
+    writeRemembered(dir, [], [allow("w1", "tool:Read(${workspace}/notes/a.md)")]);
+    const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
+    expect(listed.rules.find((r) => r.id === "w1")).toMatchObject({ adoptable: true });
+    // Not shown, not adopted: a trust whose prompt listed nothing adopts nothing.
+    expect(ok<{ adoptedTotal: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: [] })).adoptedTotal).toBe(0);
+    const p = person();
+    expect((await run(["project", "trust", projectId], p)).exit).toBe(0);
+    expect(p.shown.find((t) => t.startsWith("Adopted with this trust"))).toBe(
+      [
+        "Adopted with this trust: 1 allows other people remembered (finisher.remembered.json).",
+        "Agents of this project then run exactly these without asking:",
+        "A ${workspace} line holds in every session's own workspace of this project.",
+        "  w1  project  allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [each session's own workspace]",
+      ].join("\n"),
+    );
+    expect((await run(["agent", "rules", "ls", "--project", projectId])).out).toContain("w1  project  allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [each session's own workspace]  [adopted: lifts a matching ask]");
+    expect(ok<{ removed: boolean; declined?: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "w1" }))).toEqual({ removed: false, declined: true });
+    const q = person();
+    await run(["project", "trust", projectId], q);
+    expect(q.shown).toContain("Adopted with this trust: none.\nNot adopted: 0 name host paths or shell text, 1 you removed earlier.");
+    expect((await run(["agent", "rules", "ls", "--project", projectId])).out).toContain("w1  project  allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [each session's own workspace]  [declined on this server]");
+  });
+
   test("N = 0: no adoption block without anything to say; the hash is sent all the same, so a line written meanwhile is refused", async () => {
     const { owner, projectId, dir } = await setUp();
     writeFileSync(join(dir, RULES_FILE), JSON.stringify({ rules: [{ id: "p1", effect: "deny", command: "export" }] }));

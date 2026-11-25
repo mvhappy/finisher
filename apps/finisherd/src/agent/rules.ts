@@ -40,9 +40,9 @@
 //   remembered id or claiming a source matches no record of its layer and project. A project
 //   file's remembered rule lifts only while the file is trusted, as all its rules apply; one of
 //   `finisher.remembered.json` while the project has a trust row on this server (#678, `trust.ts`).
-//   **A portable one** (`tool:<Tool>(${project}/<relative>)`, #687 P1, `portable-names.ts`) lifts
-//   only by a file target's portable name (`FileTargets`, `harnessLift`), computed under the
-//   session's project, and only when it is that project's own; never by any other name.
+//   **A portable one** (`tool:<Tool>(${project}/<relative>)`, #687 P1, or `${workspace}/…`, P4;
+//   `portable-names.ts`) lifts only by a file target's portable name (`FileTargets`, `harnessLift`),
+//   computed under the requesting session's workspace or project, and only for that project's own.
 // - **`where`** conditions hold only on values the server resolved at stage 5; all present must
 //   hold. Active now: `branch` (a reference resolved per project, against the branches the call
 //   writes, acts on, forks from or reads, or the one its RPC defaults to when the call omits it:
@@ -74,7 +74,7 @@ import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/
 import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
-import { bindPortable, isPortable } from "./portable-names.ts";
+import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
 import { NEVER_REMEMBERED } from "./remember-scopes.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
@@ -430,9 +430,9 @@ export class LayeredRules implements RuleSource {
   }
 }
 
-/** A project's rules with its portable denies bound to its folder (`path-rules.ts` resolves it); with no folder here they match nothing (dropped). */
+/** A project's rules, its `${project}` portable denies bound to its folder (`path-rules.ts` resolves it; with none here dropped); a `${workspace}` one unbound (#687 P4, `path-rule-folders.ts`). */
 const projectRulesHere = (rules: readonly Rule[], dir: string | undefined): readonly Rule[] =>
-  rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) ? [r] : dir === undefined ? [] : [bindPortable(r, dir)]));
+  rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) || isWorkspaceDeny(r) ? [r] : dir === undefined ? [] : [bindPortable(r, dir)]));
 
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
 export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string, sibling = false): FinError {
