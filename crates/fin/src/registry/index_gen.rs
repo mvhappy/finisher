@@ -16,6 +16,8 @@ pub mod cache;
 pub mod caption;
 #[path = "clip.rs"]
 pub mod clip;
+#[path = "diagnostics.rs"]
+pub mod diagnostics;
 #[path = "effect.rs"]
 pub mod effect;
 #[path = "eval.rs"]
@@ -87,6 +89,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (media::ORDER, media::COMMANDS),
     (cache::ORDER, cache::COMMANDS),
     (fonts::ORDER, fonts::COMMANDS),
+    (diagnostics::ORDER, diagnostics::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -118,4 +121,5 @@ pub const ROWS: &[&[Row]] = &[
     media::ROWS,
     cache::ROWS,
     fonts::ROWS,
+    diagnostics::ROWS,
 ];
