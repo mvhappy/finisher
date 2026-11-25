@@ -1428,9 +1428,9 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
       expect(role.endsWith(FRAMES_CLI_NOTE)).toBe(withheld);
       if (!withheld) expect(deny).toBeUndefined();
       else {
-        // The CLI runs in the session workspace (its cwd): that folder and its `shared/` sibling.
+        // The CLI runs in the session workspace (its cwd): all of `workspace/`, and the resolved `shared/`.
         const ws = String(w.spawns.at(-1)!.opts.cwd);
-        expect(deny).toContain(`Read(/${ws}/**/*.png)`);
+        expect(deny).toContain(`Read(/${dirname(ws)}/**/*.png)`);
         expect(deny).toContain(`Read(/${join(dirname(ws), "shared")}/**/*.png)`);
       }
       await w.close();

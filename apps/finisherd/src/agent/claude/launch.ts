@@ -35,8 +35,8 @@
 // - **Claude Code's own Bash sandbox** (AM-18, owner Q-B): `bash-sandbox.ts` decides the
 //   `sandbox` keys an instance's settings carry (none on Windows, Q-W).
 // - **Frames withheld** (#365, `agents.frames` off for the session's project): the settings'
-//   `permissions.deny` holds `cli/frames.ts`' `Read` rules for image files under the session's
-//   workspace and `workspace/shared/`, and the role file ends with the note saying why; the argv
+//   `permissions.deny` holds `cli/frames.ts`' `Read` rules for image files under the project's
+//   `workspace/` and the resolved `shared/`, and the role file ends with the note saying why; the argv
 //   is unchanged. They are the only `deny` rules a session's settings hold (`checkSettings`).
 // - **Paths come from the sandbox**: `settings/` and `CLAUDE_CODE_TMPDIR` are derived from the
 //   session environment's `TMPDIR`, so they name the directories the sandbox protects and grants.
@@ -49,7 +49,7 @@ import type { Session } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
-import { claudeFrameRules, withFramesNote } from "../cli/frames.ts";
+import { claudeFrameRules, type FrameFolders, withFramesNote } from "../cli/frames.ts";
 import { assertSpawnEnv } from "../sandbox-env.ts";
 import { type SessionDirs, sessionDirs } from "../session-dirs.ts";
 import type { SandboxSettings } from "./bash-sandbox.ts";
@@ -97,9 +97,9 @@ export interface LaunchContext {
   readonly sandbox?: SandboxSettings;
   /**
    * `agents.frames` withholds frames for the session's project (#365, read per process start):
-   * the session workspace's spellings (as given, as resolved) the deny rules cover.
+   * the folders the deny rules cover (`cli/frames.ts`).
    */
-  readonly framesWithheld?: { readonly workspaces: readonly string[] };
+  readonly framesWithheld?: FrameFolders;
 }
 
 /** The CLI tools Finisher maps, in `--tools` order (Decision 2; `Bash` again since 7D Task 20, AM-13). */
@@ -316,7 +316,7 @@ export function launchPlan(s: Session, spec: SessionSpec, probe: ProbeResult, os
     tools,
     mode: ctx.mode ?? "auto",
     ...(ctx.sandbox === undefined ? {} : { sandbox: ctx.sandbox }),
-    ...(frames === undefined ? {} : { framesDeny: claudeFrameRules(frames.workspaces, os) }),
+    ...(frames === undefined ? {} : { framesDeny: claudeFrameRules(frames, os) }),
     probe,
     model: spec.model,
     system: frames === undefined ? spec.system : withFramesNote(spec.system),

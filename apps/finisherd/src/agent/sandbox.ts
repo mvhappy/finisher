@@ -122,6 +122,8 @@ interface Prepared {
   readonly workspace: string;
   /** A session's workspace as configured, unresolved (`SessionSandbox.workspaceGiven`, #374); a host sandbox's has none. */
   readonly workspaceGiven?: string;
+  /** `workspace/shared/` resolved (`SessionSandbox.shared`); a host sandbox's has none. */
+  readonly shared?: string;
   /** Where a process may start (at any depth). */
   readonly roots: readonly string[];
   readonly input: AgentInput;
@@ -190,7 +192,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           if (sid === null) throw finError("SANDBOX_UNAVAILABLE", "no SID for the project's container", { profile: "agent", os, need: "the project's container SID" });
           deps.allowPipe(sid);
         };
-        return { env, workspace, workspaceGiven: join(dir, "workspace", s.id), roots: [workspace, shared], input, beforeGrant };
+        return { env, workspace, workspaceGiven: join(dir, "workspace", s.id), shared, roots: [workspace, shared], input, beforeGrant };
       },
     },
     deps,
@@ -393,6 +395,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         ...(warning === undefined ? {} : { warning }),
         workspace,
         ...(p.workspaceGiven === undefined ? {} : { workspaceGiven: p.workspaceGiven }),
+        ...(p.shared === undefined ? {} : { shared: p.shared }),
         ...(rule === undefined ? {} : { cliHome: rule }),
         spawn: (argv, opts) =>
           Effect.tryPromise({

@@ -11,12 +11,12 @@ model why, drop the start warning, tests for withheld/sent on both CLIs, spec §
   agent-claude-session.test.ts and agent-codex-session.test.ts.
 
 ## Next step
-- Coordinator review and landing into sp4c-edit-breadth (merges cleanly as of 2026-11-25).
+- Coordinator re-review of round 1 fixes, then landing into sp4c-edit-breadth.
 
 ## Blockers/questions
 - Owner call (not built): OS-sandbox read denial of the frame folders for withheld sessions.
 
 ## Last verification
 - pnpm typecheck (apps/finisherd): pass.
-- vitest, 13 affected files: 395 passed, 3 skipped (the claude-session frames case fixed after
-  the run, rerun alone with the codex one: 2 passed).
+- vitest, 15 affected files (review round 1): 430 passed, 3 skipped. The three Codex session
+  files need a short TMPDIR (their Unix socket path passes 108 bytes under ~/.cache/...).

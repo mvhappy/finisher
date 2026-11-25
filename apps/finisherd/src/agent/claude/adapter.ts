@@ -17,7 +17,7 @@
 // (`attribution.announced`, AM-5), after the open awaited the index (`attribution.ready`).
 //
 // Each process also reads `agents.frames` for the session's project (#365): withheld, its settings
-// deny `Read` of image files under the workspace and `workspace/shared/` and its role file says
+// deny `Read` of image files under the project's `workspace/` and its role file says
 // why (`launch.ts`, `cli/frames.ts`), the probe vouches for such a settings file (its flags), and
 // the instance's first events carry `notice {framesWithheld: {harness, reason}}`.
 //
@@ -236,7 +236,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // O2: the baseline at each `result` (an unseen end then re-charges only the unseen tail).
         let pid: number | null = null;
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces } }) }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }) } }) }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,

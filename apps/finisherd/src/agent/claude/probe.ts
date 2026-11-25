@@ -209,7 +209,7 @@ function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: Nod
     tools,
     mode: flags.mode ?? "auto",
     ...(flags.bashSandboxKeys === undefined ? {} : { sandbox: flags.bashSandboxKeys }),
-    ...(flags.framesWithheld === true ? { framesDeny: claudeFrameRules([workspace], os) } : {}),
+    ...(flags.framesWithheld === true ? { framesDeny: claudeFrameRules({ workspaces: [workspace] }, os) } : {}),
     probe: { permissionPath: path },
     model: "default",
     system: "Finisher capability probe.",
