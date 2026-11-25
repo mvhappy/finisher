@@ -19,8 +19,8 @@ use semver::{Version, VersionReq};
 use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
-    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, Feature, FeatureId,
-    HOOK_ON_TIMEOUT, LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
+    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, DERIVED_FIELDS, Feature,
+    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
 };
 use crate::manifest::{AnalyzerInputs, Manifest};
 
@@ -93,19 +93,13 @@ fn used_legacy(m: &Manifest, files: &dyn PackageFiles) -> Vec<(u64, Feature)> {
 
 /// The derivable features `m` uses: every kind it contributes and every field it sets.
 fn used(m: &Manifest, files: &dyn PackageFiles) -> BTreeSet<FeatureId> {
-    let fields = [
-        HOOK_ON_TIMEOUT,
-        TEMPLATE_ENCODER,
-        ANALYZER_QUALIFIED_KIND,
-        ANALYZER_ARTIFACT_SCHEMA,
-        COMMAND_ALIASES,
-    ];
     kinds(m)
         .into_iter()
         .map(|k| Feature::Kind(k).id())
         .chain(
-            fields
-                .into_iter()
+            DERIVED_FIELDS
+                .iter()
+                .copied()
                 .filter(|f| uses_field(m, files, *f))
                 .map(Feature::id),
         )
