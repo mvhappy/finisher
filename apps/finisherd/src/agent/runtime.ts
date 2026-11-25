@@ -25,20 +25,20 @@
 // - Hooks (7F Task 6, `hooks/session.ts`, `hook-context.ts`): `UserPrompt`, `SessionStart`, `SessionEnd`, context.
 // - A prompt's `ClientContext` (#319, `client-context.ts`): one `Said` from the call to the node and the provider; its branch's head read for the caller (`read-at.ts`).
 import type { AgentWarning, Approval, ApprovalDecision, ChildResult, ClientContext, FinError, Principal, Run, RunTrigger, Session, WatchItem } from "@finisher/contracts";
-import { Effect, Exit, type Stream } from "effect";
+import { Effect, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
 import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { providerText, returnedSaid, type Said, said } from "./client-context.ts";
-import { type ReadAt, stampHead } from "./read-at.ts";
+import { branchHead, type ReadAt, stampHead } from "./read-at.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
 import { AgentCoreTag } from "./core.ts";
 import { openSession, registryBranchOps } from "./credentials.ts";
 import { attempt, type BudgetRaise, exitOf, principalRef } from "./runtime-util.ts";
-import { approvalNode, deliverSteer, reviewNotice, sandboxViolationNotice, sandboxWarningNotice, userMessageNode } from "./runtime-nodes.ts";
+import { approvalNode, deliverSteer, reviewNotice, sandboxNotices, sandboxViolationNotice, userMessageNode } from "./runtime-nodes.ts";
 import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine.ts";
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
@@ -92,7 +92,7 @@ export class Runtime extends RuntimeEngine {
       turns: {
         session: (id) => this.session(id),
         open: (s) => this.ensureLive(s),
-        started: (live, runId) => this.#sandboxNotices(live, runId),
+        started: (live, runId) => sandboxNotices(live, runId, (n) => this.append(n)),
         startClock: (s) => this.budget(s).startRun(),
         facts: (s) => this.facts(s),
         append: async (n) => (await this.append(n)).node,
@@ -353,23 +353,8 @@ export class Runtime extends RuntimeEngine {
     );
   }
 
-  /**
-   * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
-   * `agent` profile (F2, spec §8.9) and of its own sandbox (O5), so a person sees it on the session.
-   */
-  async #sandboxNotices(live: Live, runId: string): Promise<void> {
-    if (live.sandbox === undefined || live.noticed) return;
-    live.noticed = true;
-    for (const w of sessionWarnings(live.sandbox)) {
-      await this.append(sandboxWarningNotice(live.sessionId, runId, w));
-    }
-  }
-
   /** A branch's head seq (by id), for `headAtStart`; undefined when it cannot be read. */
-  async #head(projectId: string, branch: string): Promise<number | undefined> {
-    const exit = await Effect.runPromiseExit(this.deps.registry.branches(projectId, false));
-    return Exit.isSuccess(exit) ? exit.value.branches.find((b) => b.id === branch)?.head : undefined;
-  }
+  #head = (projectId: string, branch: string): Promise<number | undefined> => branchHead(this.deps.registry, projectId, branch);
 
   /** `what` with the head of the branch its context names, read now when the caller and the session may (`read-at.ts`, #319). */
   #stamp = (what: Said, id: string, reads?: ReadAt): Promise<Said> => stampHead(what, this.session(id), reads, (p, b) => this.#head(p, b));

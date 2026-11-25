@@ -2,12 +2,14 @@
 // `runtime.ts` to keep it under the size limit): a user message, a steer, and the `notice` and
 // `approval` nodes. Each answers the `NewNode` for `append`; moves only, the payloads are as
 // they were inline. 7G Task 7 adds the `note` node here. A person's message stores what they
-// said (`saidPayload`, #319); `deliverSteer` is where a steer goes (moved out of `runtime.ts`).
+// said (`saidPayload`, #319); `deliverSteer` is where a steer goes, and
+// `sandboxNotices` writes a sandboxed instance's warnings (both moved out of `runtime.ts`).
 
 import type { RunTrigger, SessionStatus } from "@finisher/contracts";
 import { providerText, type Said, saidPayload } from "./client-context.ts";
 import { call, type Live } from "./runtime-live.ts";
 import type { Appended, NewNode } from "./store.ts";
+import { sessionWarnings } from "./warnings.ts";
 
 /** A prompt's `userMessage` node (the run's first), with its attachments when it has any. */
 export function userMessageNode(sessionId: string, runId: string, said: Said, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>): NewNode {
@@ -67,4 +69,14 @@ export function sandboxWarningNotice(sessionId: string, runId: string, w: { code
 /** A card the chain opened (7B Task 4): its `approval` node. */
 export function approvalNode(sessionId: string, runId: string, payload: Record<string, unknown>): NewNode {
   return { sessionId, runId, kind: "approval", payload };
+}
+
+/**
+ * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
+ * `agent` profile (F2, spec §8.9) and of its own sandbox (O5), so a person sees it on the session.
+ */
+export async function sandboxNotices(live: Live, runId: string, append: (n: NewNode) => Promise<unknown>): Promise<void> {
+  if (live.sandbox === undefined || live.noticed) return;
+  live.noticed = true;
+  for (const w of sessionWarnings(live.sandbox)) await append(sandboxWarningNotice(live.sessionId, runId, w));
 }
