@@ -419,9 +419,10 @@ fn build(
     );
     store.export.lease = export::StoreLease::NotHeld;
     let expected = db::meta(&store.conn, "genesisHash")?.unwrap_or_default();
-    // A database whose seed differed from the log is rebuilt from the log alone (#384): no
-    // seed at all (a child's was compared against a start taken from its parent's).
-    if !old.is_some_and(crate::diffs::seeds_differed_at) {
+    // A database whose seed differed from the log, or is not compared yet, is rebuilt from the
+    // log alone (#384, #577): no seed at all (a child's was compared against a start taken
+    // from its parent's; an uncompared one would be taken again).
+    if !old.is_some_and(crate::diffs::seeds_unsettled_at) {
         store.import.seeds = seeds::read(plan.folder.as_ref(), &plan.file.id, &expected);
     }
     let imported = store.import()?;

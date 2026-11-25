@@ -12,7 +12,7 @@
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { LookParams } from "@finisher/core-types";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -131,7 +131,7 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   return Effect.fail(
     e === undefined
       ? finError("JOB_FAILED", `the look ended ${job.state}`, { job: job.id, state: job.state })
-      : finError(e.code, e.message, e.details, e.fix),
+      : finErrorRaw(e.code, e.message, e.details, e.fix),
   );
 }
 

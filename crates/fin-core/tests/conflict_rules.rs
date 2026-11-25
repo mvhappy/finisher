@@ -32,6 +32,7 @@ fn commit(p: &Project, ops: Vec<Op>, tx_id: &str) -> (CommittedTx, Project) {
     }
     .unwrap_or_else(|e| panic!("{tx_id} does not apply: {e}"));
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,

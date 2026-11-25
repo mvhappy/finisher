@@ -185,4 +185,10 @@ pub struct CommittedTx {
     /// link would double the size of every `CommittedTx`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Box<Link>>,
+    /// The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+    /// absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+    /// stored floor; any other is served at this version, with this version's floor. So a
+    /// client tells an additive step from a breaking one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_schema_version: Option<u32>,
 }

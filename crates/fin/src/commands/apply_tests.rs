@@ -41,7 +41,7 @@ impl Backend for Counting {
         })
     }
     fn commit(&self, tx: &Tx, _: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {
-        self.sent.borrow_mut().push((tx.clone(), *o));
+        self.sent.borrow_mut().push((tx.clone(), o.clone()));
         Err((self.refuse.clone())
             .unwrap_or_else(|| CoreError::new("RECORDED", "recorded, not committed")))
     }

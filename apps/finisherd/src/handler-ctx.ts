@@ -27,6 +27,8 @@ import type { PlaceDeps } from "./agent/workspace/place.ts";
 import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
+import { agentPresenceOf, tracksOfProject, withAgentPresence } from "./agent/presence.ts";
+import { hubOf } from "./presence-rpc.ts";
 import { workspaceDeps } from "./agent/workspace/rpc.ts";
 import { type GcRequest, gcListRefusal } from "./agent/workspace/gc.ts";
 import { commandRules, renderMinutes } from "./agent/rules.ts";
@@ -178,7 +180,14 @@ export const makeHandlerCtx = Effect.gen(function* () {
   const workspace = workspaceDeps({ registry, store: agents.store, now: agents.clock.now, audit, transport: connections.transport }); // 7G Task 11
   const tracked = withOutcomes(agentChainHooks({ reach, paths: new PathReach(agents.store, projects), sessions: agents.store, clock: agents.clock.now, attribution: agentRuntime.attribution, gcList: (tag, payload) => (tag === "workspace.gc" ? gcListRefusal(workspace, payload as GcRequest) : undefined) }), agents.outcomes, projects);
   // Then `PostCommand` and `PostMerge` (7F Task 7), queued off the call's path.
-  const hooks = agentRuntime.hookWiring.wrapAfter(withReviewLink(tracked, agents.reviewLink, reach));
+  // Then agent presence (#321, plan Task 8): a session's write sets where it works; one per server.
+  const agentPresence = agentPresenceOf(hubOf(everyConnection), agentRuntime.runtime, () => ({
+    sessions: { get: (id) => agents.store.get(id), defaultBranch: (id) => agents.store.state(id).defaultBranch },
+    resolveBranch: (projectId, ref) => Effect.runPromise(registry.resolveBranch(projectId, ref)),
+    tracksOf: (projectId, branch) => Effect.runPromise(Effect.map(registry.snapshot(projectId, branch), (s) => tracksOfProject(s.project))),
+    log: (m) => void process.stderr.write(`finisherd: ${m}\n`),
+  }));
+  const hooks = agentRuntime.hookWiring.wrapAfter(withAgentPresence(withReviewLink(tracked, agents.reviewLink, reach), agentPresence));
   // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
   // Then protected branches (5E Task 6), for every principal without `branch.protected`.
   // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.

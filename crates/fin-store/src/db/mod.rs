@@ -281,26 +281,22 @@ pub(crate) fn insert_snapshot_marked(
     project: &Project,
     partial: Option<crate::partial::Mark>,
 ) -> Result<String, StoreError> {
-    // The floor rides in the row's JSON when it is below the version (arch D39); otherwise the
-    // project's own bytes, unchanged.
-    let floor = fin_core::upgrade::floor_for(project.schema_version);
-    let json = if floor.is_none() && partial.is_none() {
-        serde_json::to_string(project)?
-    } else {
-        let mut v = serde_json::to_value(project)?;
-        if let serde_json::Value::Object(map) = &mut v {
-            if let Some(floor) = floor {
-                map.insert(fin_core::upgrade::SNAPSHOT_FLOOR_KEY.into(), floor.into());
-            }
-            if let Some(m) = partial {
+    // The floor rides in the row's JSON when it is below the version (arch D39), marked as
+    // `snapshot.get` serves it (`crate::served_project`); otherwise the project's own bytes,
+    // unchanged.
+    let json =
+        if fin_core::upgrade::floor_for(project.schema_version).is_none() && partial.is_none() {
+            serde_json::to_string(project)?
+        } else {
+            let mut v = crate::served_project(project)?;
+            if let (serde_json::Value::Object(map), Some(m)) = (&mut v, partial) {
                 map.insert(
                     crate::partial::PARTIAL_KEY.into(),
                     serde_json::json!({ "seq": m.since_seq, "schemaVersion": m.schema_version }),
                 );
             }
-        }
-        serde_json::to_string(&v)?
-    };
+            serde_json::to_string(&v)?
+        };
     conn.execute(
         "INSERT INTO snapshots (branch, seq, json, model_version, partial)
          VALUES (?1, ?2, ?3, ?4, ?5)",

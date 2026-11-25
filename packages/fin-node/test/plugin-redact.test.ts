@@ -10,3 +10,11 @@ test("plugin_redact_paths_round_trip", () => {
   expect(JSON.parse(out).a[0]).toBe(0.1);
   expect(() => pluginRedactPaths("{nope")).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
 });
+
+test("plugin_redact_paths_in_text (#545): a path inside text, under a known root with spaces or by shape, is its file name", () => {
+  const roots = ["/Users/My Name"];
+  const out = JSON.parse(pluginRedactPaths(JSON.stringify({ text: "import /Users/My Name/a.mov, then /opt/m/c.mov and/or /cut" }), roots));
+  expect(out).toEqual({ text: "import a.mov, then c.mov and/or /cut" });
+  // Without roots only the shape scan runs: the space ends the path.
+  expect(JSON.parse(pluginRedactPaths(JSON.stringify({ text: "import /Users/My Name/a.mov" }))).text).toBe("import My Name/a.mov");
+});

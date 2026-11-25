@@ -208,14 +208,16 @@ describe("host calls", () => {
 
   test("snapshot_redacts_host_paths: an absolute asset path reaches a plugin as its file name (#439)", async () => {
     const r = await rig();
-    const asset = (id: string, path: string) => ({ id, kind: "media", path, fingerprint: "fp", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
+    // Schema 9 (arch D40): an absolute path can only be a `legacy` root's (a schema-8 upcast).
+    type Root = { kind: "legacy" } | { kind: "project" };
+    const asset = (id: string, path: string, root: Root = { kind: "legacy" }) => ({ id, kind: "media", location: { root, path }, fingerprint: "fp", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
     const base = r.world.project as Record<string, unknown>;
     r.world.project = {
       ...base,
       assets: {
         a1: asset("a1", "/Users/someone/Movies/Secret Project/clip.mov"),
         a2: asset("a2", "C:\\Users\\someone\\Hidden\\take.mov"),
-        a3: asset("a3", "media/rel.mov"),
+        a3: asset("a3", "media/rel.mov", { kind: "project" }),
       },
     };
     const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view", params: { budget: 4000 } }]);
@@ -226,8 +228,8 @@ describe("host calls", () => {
       expect(String(view?.value?.text)).not.toContain(part);
     }
     // Only the absolute paths change: relative media is kept, everything else is the snapshot's.
-    const assets = (JSON.parse(text) as { assets: Record<string, { path: string }> }).assets;
-    expect(Object.values(assets).map((a) => a.path)).toEqual(["clip.mov", "take.mov", "media/rel.mov"]);
+    const assets = (JSON.parse(text) as { assets: Record<string, { location: { path: string } }> }).assets;
+    expect(Object.values(assets).map((a) => a.location.path)).toEqual(["clip.mov", "take.mov", "media/rel.mov"]);
     expect({ ...(JSON.parse(text) as object), assets: {} }).toEqual({ ...base, assets: {} });
     expect(String(view?.value?.text)).toMatch(/timeline/i);
     expect(r.world.reads).toBe(1);

@@ -37,6 +37,10 @@ export default defineConfig({
       // temporary home (`test/support/claude-sign-in.ts`).
       CLAUDE_CONFIG_DIR: join(cliHomes, "claude"),
       CODEX_HOME: join(cliHomes, "codex"),
+      // Writers are strict in tests (arch D51, #323): every error a server under test sends is
+      // checked against the error catalogue as it is encoded (`apps/finisherd/src/protocol.ts`
+      // `strictFrame`); a refused one fails its request as `INTERNAL`, naming code, path, reason.
+      FIN_STRICT_ERRORS: "1",
     },
   },
 });

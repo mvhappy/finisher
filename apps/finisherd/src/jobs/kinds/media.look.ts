@@ -19,7 +19,7 @@ import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
 import { commitJobOutput, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError, toFinError } from "../../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
@@ -138,7 +138,7 @@ function refusal(e: unknown, jobDir: string): FinError {
   const file = (err.details as { file?: unknown } | undefined)?.file;
   if (typeof file !== "string") return err;
   const rel = inside(file, jobDir) ? relative(jobDir, file).split(sep).join("/") : "<outside the job directory>";
-  return finError(err.code, err.message.split(file).join(rel), { ...(err.details as object), file: rel }, err.fix);
+  return finErrorRaw(err.code, err.message.split(file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
 const exists = (path: string): Promise<boolean> =>

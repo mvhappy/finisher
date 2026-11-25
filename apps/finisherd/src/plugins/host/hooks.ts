@@ -23,7 +23,8 @@
 //   principal, `via` the plugin, its rights the principal ∩ the grants (`rights.ts`; an agent's
 //   branch reach its session's subtree; `systemInvoker` for system events), on the key's warm
 //   process; params `HookRun {handler, request}` (`PluginHookRequest`: the project by id, never its
-//   folder, #439; every path string in the payload its file name, #511, `forHandler`; a payload
+//   folder, #439; every path string in the payload its file name, #511, and each path inside a
+//   longer string too, best effort under the host's folders and by shape, #545, `forHandler`; a payload
 //   over `PLUGIN_HOOK_PAYLOAD_BYTES` after that sent
 //   as `{payloadOmitted, bytes}`, so the job's start fits the envelope's 1 MiB line). Cancelled at
 //   the manifest's `timeoutS` counted from the submit (a `timeout` failure), or when the server
@@ -50,6 +51,7 @@ import type { HookAt } from "../../hooks/engine.ts";
 import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from "../../hooks/process.ts";
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
+import { hostRoots } from "./log.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
@@ -125,21 +127,30 @@ export function jobFailure(e: { readonly code: string; readonly details?: unknow
   }
 }
 
+/** Each event payload's redacted JSON and the roots it was redacted under. */
+export type RedactionMemo = WeakMap<object, { readonly roots: readonly string[]; readonly json: string }>;
+
 /**
  * `req` as its plugin handler receives it: every string in its payload outside the project is
- * its file name (#511, `fin_core::plugin_paths::redact_value`; once per event payload, `memo`),
- * then a payload too large for one envelope line replaced, as a command hook's stdin does, by
- * the redacted size. Throws when the payload cannot be redacted: it is never sent as it was.
+ * its file name (#511, `fin_core::plugin_paths::redact_value`), and each path inside a longer
+ * string too (#545, best effort: under `roots`, the host's folders, exactly; elsewhere by a
+ * conservative shape scan); once per event payload and roots (`memo`). Then a payload too large
+ * for one envelope line is replaced, as a command hook's stdin does, by the redacted size.
+ * Throws when the payload cannot be redacted: it is never sent as it was.
  */
-export function forHandler(req: PluginHookRequest, memo: WeakMap<object, string>): PluginHookRequest {
+export function forHandler(req: PluginHookRequest, memo: RedactionMemo, roots: readonly string[] = hostRoots()): PluginHookRequest {
   const p = req.payload;
   if (p === undefined) return req;
   const keyed = typeof p === "object" && p !== null;
-  let json = keyed ? memo.get(p) : undefined;
+  const kept = keyed ? memo.get(p) : undefined;
+  let json = kept?.roots === roots ? kept.json : undefined;
   if (json === undefined) {
     // Lone surrogates (a cut emoji) as U+FFFD: serde refuses them, and that would fail every guard.
-    json = pluginRedactPaths(JSON.stringify(p, (_k, v: unknown) => (typeof v === "string" ? v.toWellFormed() : v)));
-    if (keyed) memo.set(p, json);
+    json = pluginRedactPaths(
+      JSON.stringify(p, (_k, v: unknown) => (typeof v === "string" ? v.toWellFormed() : v)),
+      roots,
+    );
+    if (keyed) memo.set(p, { roots, json });
   }
   const bytes = Buffer.byteLength(json);
   return bytes > PLUGIN_HOOK_PAYLOAD_BYTES ? { ...req, payload: { payloadOmitted: true, bytes } } : { ...req, payload: JSON.parse(json) as unknown };
@@ -206,7 +217,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   };
 
   /** Each event payload's redacted JSON, shared by the event's handlers (#511). */
-  const redacted = new WeakMap<object, string>();
+  const redacted: RedactionMemo = new WeakMap();
 
   const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: PluginHookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
     let request: PluginHookRequest;
