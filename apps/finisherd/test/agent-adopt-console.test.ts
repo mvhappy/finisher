@@ -12,6 +12,7 @@ import { RULES_FILE } from "../src/agent/trust.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
+import { ruleRef } from "../src/agent/audit-rule.ts";
 import { person } from "./support/person.ts";
 import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts";
 
@@ -92,6 +93,12 @@ describe("project trust adopts what it lists", () => {
     const ls = (await run(["agent", "rules", "ls", "--project", projectId])).out;
     expect(ls).toContain("a2  project  allow checkpoint  (finisher.remembered.json)  [adopted: lifts a matching ask]");
     expect(ls).toContain("x1  project  allow history.undo  (finisher.remembered.json)  [declined on this server]");
+    // Audited with their details though the ids are hand-written (#744): named by reference, never by text.
+    const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
+    const ref = (id: string) => ruleRef(id);
+    expect(entries.map((e) => e.details)).toContainEqual({ rpc: "agent.project.trust", ruleRef: ref("a2"), layer: "project", value: "allow", projectId, from: "adopt" });
+    expect(entries.map((e) => e.details)).toContainEqual({ rpc: "agent.rules.remove", ruleRef: ref("x1"), layer: "project", projectId, declined: true });
+    expect(entries.every((e) => !JSON.stringify(e.details).includes("\"x1\""))).toBe(true);
   });
 
   test("N = 0: no adoption block without anything to say; the hash is sent all the same, so a line written meanwhile is refused", async () => {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ListedRule, Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { ruleRef } from "../src/agent/audit-rule.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
@@ -157,7 +158,7 @@ describe("localize over a real control.db", () => {
     expect(kinds.filter((k) => k === "agent.rule.add")).toHaveLength(3);
     expect(kinds.filter((k) => k === "agent.rule.remove")).toHaveLength(3);
     expect(audits.find((a) => a.kind === "agent.project.trust")!.details).toMatchObject({ rpc: "agent.rules.localize", projectId: P, rulesHash: r.rulesHash });
-    expect(audits.find((a) => a.kind === "agent.rule.remove")!.details).toMatchObject({ rpc: "agent.rules.localize", ruleId: "own1", layer: "project", projectId: P });
+    expect(audits.find((a) => a.kind === "agent.rule.remove")!.details).toMatchObject({ rpc: "agent.rules.localize", ruleRef: ruleRef("own1"), layer: "project", projectId: P });
     expect(JSON.stringify(audits)).not.toContain("/data/notes.md");
   });
 
@@ -308,7 +309,7 @@ describe("localize over a real control.db", () => {
     expect(listed.find((l) => l.id === "rel1")).toMatchObject({ layer: "project", source: REMEMBERED_FILE, applies: true, remembered: true });
     expect(listed.find((l) => l.command === own.command)).toMatchObject({ layer: "local", remembered: true });
     // Audited without the command text: the relocated rule's removal and its add (from its approval).
-    const forRel = audits.filter((a) => a.details.ruleId === "rel1");
+    const forRel = audits.filter((a) => a.details.ruleRef === ruleRef("rel1"));
     expect(forRel.map((a) => [a.kind, a.details.layer, a.details.from])).toEqual([["agent.rule.remove", "project", undefined], ["agent.rule.add", "project", "A-rel1"]]);
     expect(JSON.stringify(audits)).not.toContain("a.txt");
     // A second run has nothing to move.
