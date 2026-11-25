@@ -30,7 +30,7 @@ import { acquireLock, countSession, counted, dayCount, deadRunServer, type HeldL
 import type { ResultEntry } from "./results.ts";
 import { attachServer, berlinDate, stopServer } from "./server.ts";
 
-export type GuardCode = "EVAL_PAID_PROVIDER" | "EVAL_NOT_SUBSCRIPTION" | "EVAL_SESSION_CAP" | "EVAL_NEEDS_YES";
+export type GuardCode = "EVAL_PAID_PROVIDER" | "EVAL_NOT_SUBSCRIPTION" | "EVAL_SESSION_CAP" | "EVAL_NEEDS_YES" | "EVAL_CHILD_SESSION";
 
 export class GuardError extends Error {
   readonly code: GuardCode;
@@ -175,8 +175,9 @@ export function infraStop(results: readonly ResultEntry[]): string | undefined {
 }
 
 /**
- * A result that ran a session, or whose start the server refused (`REFUSED_SESSION`: counted
- * before the start). The driver's infra lines from before a start (`"none"`) never reach the guard.
+ * A result that ran a session, or whose start the server refused or died during
+ * (`REFUSED_SESSION`: counted before the start). The driver's infra lines from before a start
+ * (`"none"`) never reach the guard.
  */
 const ranSession = (r: ResultEntry): boolean => r.record !== null && r.record.session.id !== "none";
 

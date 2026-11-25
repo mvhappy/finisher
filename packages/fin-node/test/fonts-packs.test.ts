@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, FontManager, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, sha256, waitFor } from "./fontserver.ts";
@@ -41,7 +42,7 @@ type Rejected = { rejected: Array<{ id: string; code: string; details: { rule?: 
 const setPacks = (m: FontManager, ...packs: ReturnType<typeof pack>[]): Rejected => JSON.parse(m.setExtraCatalogs(JSON.stringify(packs))) as Rejected;
 const catalogOf = (m: FontManager) => JSON.parse(m.catalog()) as { catalogVersion: string; fallback: string[]; entries: Array<{ id: string }> };
 const cached = async (m: FontManager, sha: string) => {
-  const s = JSON.parse(await m.status()) as { files: Array<{ sha256: string; entry?: string; state: { state: string } }> };
+  const s = JSON.parse(await m.status()) as { files: Array<{ sha256: string; entry?: string; cache: { kind: string } }> };
   return s.files.find((f) => f.sha256 === sha);
 };
 
@@ -59,8 +60,8 @@ describe("pack font catalogs", () => {
     expect((await cached(m, sha256(sans.bytes)))?.entry).toBe("acme-sans");
 
     // The pack's file is fetched like a built-in one: pinned SHA-256, same checks.
-    const after = JSON.parse(await m.fetch(JSON.stringify({ entries: ["acme-sans"] }))) as { files: Array<{ entry?: string; state: { state: string } }> };
-    expect(after.files.find((f) => f.entry === "acme-sans")?.state.state).toBe("cached");
+    const after = JSON.parse(await m.fetch(JSON.stringify({ entries: ["acme-sans"] }))) as { files: Array<{ entry?: string; cache: { kind: string } }> };
+    expect(after.files.find((f) => f.entry === "acme-sans")?.cache.kind).toBe("cached");
     expect(existsSync(join(serverData, "fonts", sha256(sans.bytes)))).toBe(true);
     expect(server.hitsOf("acme-sans.ttf")).toBe(1);
   });
@@ -71,12 +72,12 @@ describe("pack font catalogs", () => {
     engine = await Engine.create(serverData, join(tmp, "p"), "Demo", "30");
     const pin = catalogPin(sans);
     const ops = Object.entries((JSON.parse(pin.fonts) as { pins: Record<string, unknown> }).pins).map(([key, p]) => ({ op: "font.pin", key, pin: p }));
-    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
+    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
     await new Promise((r) => setTimeout(r, 150));
     expect(server.hitsOf("late-sans.ttf")).toBe(0);
 
     setPacks(m, pack("@acme/fonts", sans));
-    await waitFor(async () => ((await cached(m, sha256(sans.bytes)))?.state.state === "cached" ? true : undefined), 10_000, "the pack's pin fetched");
+    await waitFor(async () => ((await cached(m, sha256(sans.bytes)))?.cache.kind === "cached" ? true : undefined), 10_000, "the pack's pin fetched");
     expect(server.hitsOf("late-sans.ttf")).toBe(1);
   });
 
@@ -87,8 +88,8 @@ describe("pack font catalogs", () => {
     engine = await Engine.create(serverData, join(tmp, "p"), "Demo", "30");
     const pin = catalogPin(sans);
     const ops = Object.entries((JSON.parse(pin.fonts) as { pins: Record<string, unknown> }).pins).map(([key, p]) => ({ op: "font.pin", key, pin: p }));
-    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
-    await waitFor(async () => ((await cached(m, sha256(sans.bytes)))?.state.state === "cached" ? true : undefined), 10_000, "cached");
+    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
+    await waitFor(async () => ((await cached(m, sha256(sans.bytes)))?.cache.kind === "cached" ? true : undefined), 10_000, "cached");
 
     expect(setPacks(m)).toEqual({ rejected: [] });
     // No new pin can name it now…
@@ -98,7 +99,7 @@ describe("pack font catalogs", () => {
     // …but the pinned bytes are still in the cache, listed as the project's own pin, and measure.
     expect(existsSync(join(serverData, "fonts", sha256(sans.bytes)))).toBe(true);
     const row = await cached(m, sha256(sans.bytes));
-    expect(row).toMatchObject({ state: { state: "cached" } });
+    expect(row).toMatchObject({ cache: { kind: "cached" } });
     expect(row?.entry).toBeUndefined();
     const status = JSON.parse(await engine.status()) as { fonts: { missing: unknown[] }; warnings: Array<{ code: string }> };
     expect(status.fonts.missing).toEqual([]);

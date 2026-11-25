@@ -87,6 +87,14 @@ describe("the static rules", () => {
   });
 });
 
+describe("the arguments", () => {
+  it.each([["--task", "-x"], ["--task", "--bogus"], ["--root", "-x"]])("%s %s: any `-`-prefixed value is refused (#587)", async (a, v) => {
+    const errors: string[] = [];
+    expect(await runCheck([a, v], { log: () => {}, error: (l) => errors.push(l) })).toBe(2);
+    expect(errors.join("\n")).toContain(`${a} needs a value`);
+  });
+});
+
 describe("the oracle and the null solution, on the fake harness", () => {
   it("oracle_must_pass and null_must_fail: a sound task passes; a task whose oracle fails, or whose null passes, is refused", async () => {
     const noOracle: EvalTask = { ...FORMAT, id: "tiny-no-oracle", catches: "an oracle that does nothing", oracle: [] };

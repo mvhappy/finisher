@@ -174,44 +174,65 @@ pub fn rewrite(args: Vec<OsString>) -> Result<Vec<OsString>, CoreError> {
 }
 
 /// The `test-hooks` fixture: with `FIN_TEST_ALIASES` set, `track.add` has the live alias
-/// `lane.add` and the retired `track.create` (`tests/cli_alias.rs`). The variable is read only
-/// through `backend::test_hook`, which reads nothing in a release build; without it the
-/// registry (and its export) is unchanged.
+/// `lane.add` and the retired `track.create` (`tests/cli_alias.rs`), and the read `track.ls` the
+/// live alias `lane.ls` (`tests/cli_seen.rs`: a read's marks follow the row, not the spelling).
+/// The variable is read only through `backend::test_hook`, which reads nothing in a release
+/// build; without it the registry (and its export) is unchanged.
 pub mod fixture {
+    use std::sync::OnceLock;
+
     use super::{Alias, AliasState};
     use crate::registry::Command;
 
-    const TARGET: &str = "track.add";
-    const ALIASES: &[Alias] = &[
-        Alias {
-            name: "lane.add",
-            state: AliasState::Live,
-        },
-        Alias {
-            name: "track.create",
-            state: AliasState::Retired,
-        },
+    const FIXTURE: &[(&str, &[Alias])] = &[
+        (
+            "track.add",
+            &[
+                Alias {
+                    name: "lane.add",
+                    state: AliasState::Live,
+                },
+                Alias {
+                    name: "track.create",
+                    state: AliasState::Retired,
+                },
+            ],
+        ),
+        (
+            "track.ls",
+            &[Alias {
+                name: "lane.ls",
+                state: AliasState::Live,
+            }],
+        ),
     ];
 
     /// The fixture's aliases of `name` (switched on or not).
     #[cfg(test)]
     pub fn aliases_of(name: &str) -> &'static [Alias] {
-        if name == TARGET { ALIASES } else { &[] }
+        FIXTURE
+            .iter()
+            .find(|(t, _)| *t == name)
+            .map_or(&[], |(_, a)| a)
     }
 
     fn on() -> bool {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| crate::backend::test_hook("FIN_TEST_ALIASES").is_some())
     }
 
     /// `c`, or the fixture's copy of it with aliases.
     pub fn with_aliases(c: &'static Command) -> &'static Command {
-        static ROW: std::sync::OnceLock<Command> = std::sync::OnceLock::new();
-        if c.name != TARGET || !on() {
+        static ROWS: [OnceLock<Command>; FIXTURE.len()] =
+            [const { OnceLock::new() }; FIXTURE.len()];
+        let Some(i) = FIXTURE.iter().position(|(t, _)| *t == c.name) else {
+            return c;
+        };
+        if !on() {
             return c;
         }
-        ROW.get_or_init(|| Command {
-            aliases: ALIASES,
+        ROWS[i].get_or_init(|| Command {
+            aliases: FIXTURE[i].1,
             ..*c
         })
     }

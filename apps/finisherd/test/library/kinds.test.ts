@@ -205,11 +205,11 @@ describe("library.probe and library.hash", () => {
     const png = listed.find((f) => f.nameNfc === "b.png")!;
     await run(
       rig.catalogs.indexer.applyProbed(lib.id, [
-        { fileId: flac.id, size: flac.size, mtimeNs: flac.mtimeNs, fp: "fp1:flac", probeVersion: v - 1, state: "probeFailed", code: "UNSUPPORTED_CONTAINER" },
-        { fileId: png.id, size: png.size, mtimeNs: png.mtimeNs, fp: "fp1:png", probeVersion: v - 1, state: "present", kind: "image", width: 1, height: 1 },
+        { fileId: flac.id, size: flac.size, mtimeNs: flac.mtimeNs, fp: "fp2:flac", probeVersion: v - 1, state: "probeFailed", code: "UNSUPPORTED_CONTAINER" },
+        { fileId: png.id, size: png.size, mtimeNs: png.mtimeNs, fp: "fp2:png", probeVersion: v - 1, state: "present", kind: "image", width: 1, height: 1 },
       ]),
     );
-    await run(rig.catalogs.indexer.stagesSet(lib.id, [{ fp: "fp1:png", stage: "proxy540", version: "v1", state: "done", at: 5 }]));
+    await run(rig.catalogs.indexer.stagesSet(lib.id, [{ fp: "fp2:png", stage: "proxy540", version: "v1", state: "done", at: 5 }]));
     const before = await run(rig.catalogs.reader.stageCounts(lib.id));
     // Both are the probe stage's again, and nothing else moved.
     expect((await pendingIds(rig, lib.id)).sort()).toEqual([flac.id, png.id].sort());

@@ -1,6 +1,8 @@
 //! Format templates as data and the export severity table (6E plan Task 2; Decisions 2–4, 11;
 //! spec §9.2).
 
+use fin_core::captions::frozen_v1;
+use fin_core::captions::presets::{Catalogue, with_catalogue};
 use fin_media::export::severity::{self, Severity};
 use fin_media::export::template::{
     self, AudioSpec, Container, FormatTemplate, GopRule, LoudnessTarget, Profile, RcRule, SizeRule,
@@ -42,6 +44,15 @@ fn with(at: &str, value: Option<Value>) -> Value {
         None => obj.remove(key),
     };
     v
+}
+
+/// The release's own tables, spelled out: the frozen v1 presets, zones and base style.
+fn baseline() -> Catalogue {
+    Catalogue {
+        presets: frozen_v1::presets().to_vec(),
+        zones: frozen_v1::zones().to_vec(),
+        default: frozen_v1::default_style(),
+    }
 }
 
 fn first(name: &str) -> &'static FormatTemplate {
@@ -91,8 +102,11 @@ fn first_party_parse_and_validate() {
         assert!(!t.title.is_empty(), "{}", t.name);
         assert!(t.video.gop.closed, "{}", t.name);
         assert_eq!((t.audio.channels, t.audio.rate), (2, 48_000), "{}", t.name);
-        // Round trip: what is served (and copied into a job's params) parses again to itself.
-        let again = template::parse(&serde_json::to_string(t).unwrap()).unwrap();
+        // Round trip: what is served (and copied into a job's params) parses again to itself,
+        // under the release's own tables spelled out (so retuning the live catalogue does not
+        // fail it; a first-party job's own check reads the frozen zones).
+        let json = serde_json::to_string(t).unwrap();
+        let again = with_catalogue(baseline(), || template::parse(&json)).unwrap();
         assert_eq!(&again, t);
     }
     let video = |t: &FormatTemplate| t.video.clone();
@@ -398,8 +412,9 @@ fn bounds_refused() {
         ("/loudness", json!({ "integrated": 0.0, "truePeak": 0.0 })),
         ("/safeZone", json!("generic-9x16")),
     ] {
+        // Under the baseline tables: a catalogue zone a later release drops is not a bound.
         assert!(
-            parse(&with(at, Some(value.clone()))).is_ok(),
+            with_catalogue(baseline(), || parse(&with(at, Some(value.clone())))).is_ok(),
             "{at} = {value}"
         );
     }
@@ -459,6 +474,7 @@ fn severity_table() {
         "SOURCE_OUT_OF_RANGE",
         "COLOUR_PROFILE_UNSUPPORTED",
         "AUDIO_STRETCH_EXTREME",
+        "AUDIO_NON_FINITE",
     ] {
         assert_eq!(severity::of(code), Severity::Warn, "{code}");
     }
@@ -470,7 +486,8 @@ fn severity_table() {
         [
             "SOURCE_OUT_OF_RANGE",
             "COLOUR_PROFILE_UNSUPPORTED",
-            "AUDIO_STRETCH_EXTREME"
+            "AUDIO_STRETCH_EXTREME",
+            "AUDIO_NON_FINITE"
         ]
     );
     assert!(severity::REFUSE.contains(&"AUDIO_EFFECT_UNAVAILABLE"));

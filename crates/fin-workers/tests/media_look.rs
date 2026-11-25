@@ -13,14 +13,14 @@ use std::time::Instant;
 use fin_compositor::compare;
 use fin_core::events::names_jobs::{JOB_KINDS, WORKER_FAMILIES};
 use fin_jobs::{HostMsg, Role};
-use fin_media::jobs::{LookFrame, LookResult, LookSource};
+use fin_media::jobs::{Bound, InputName, LookFrame, LookResult, LookSource};
 use fin_media::testing::{Rect, read_id_rgba};
 use media_support::{
     Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, read_png_typed, ssim_luma,
     worker_env, write_params,
 };
 use serde_json::Value;
-use support::{Ev, Job, Proc, Run, no_calls, spawn_with};
+use support::{Ev, Job, Proc, Run, bound_dir, bound_facts, bound_file, no_calls, spawn_with};
 
 fn warm_worker() -> Proc {
     let mut p = spawn_with(&["media", "--warm"], &worker_env());
@@ -277,14 +277,16 @@ fn a_missing_or_changed_original_is_skipped() {
         return;
     }
     let fx = Fixture::new();
-    let mut m = fx.manifest();
-    m.assets[0].original = None;
+    let av1 = InputName::asset(&fx.av1_id).unwrap();
+    let m = fx.manifest();
+    fx.bind(av1.clone(), Bound::absent(None));
     let mut p = warm_worker();
     let res = result(&look(&mut p, &fx.job(Some(&m)), &fx.params(&[r("1")])));
     assert_eq!(res.skipped[0].code, "ORIGINALS_MISSING");
     assert_eq!(res.skipped[0].details["reason"], "missing");
-    let mut m = fx.manifest();
-    m.assets[0].original.as_mut().unwrap().size += 1;
+    let mut facts = bound_facts(&fx.av1);
+    facts.size += 1;
+    fx.bind(av1, Bound::Present(facts));
     let res = result(&look(&mut p, &fx.job(Some(&m)), &fx.params(&[r("1")])));
     assert_eq!(res.skipped[0].details["reason"], "changed");
 }
@@ -747,8 +749,10 @@ fn replay_refuses_links_leftovers_and_outside_originals() {
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"].clone()
     };
 
-    // Originals elsewhere on the machine (the fixture's are in its own temp dir): refused as
-    // missing, the frame still drawn and the skip reported, unless the flag allows them.
+    // Originals elsewhere on the machine (the fixture's are in its own temp dir, bound by the
+    // directory's `in/inputs.local.json`): never read, since a replay binds each input from the
+    // directory's own `inputs/` (#327), where none is laid out. Missing, the frame still drawn and
+    // the skip reported, unless `--originals-anywhere` trusts the binding.
     let job = fx.job(None);
     write_params(&job, &params);
     let out = replay(&job, &[]);
@@ -760,9 +764,7 @@ fn replay_refuses_links_leftovers_and_outside_originals() {
     let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
     let skipped = answer["result"]["skipped"].as_array().unwrap();
     assert!(
-        skipped
-            .iter()
-            .any(|s| s["details"]["reason"] == "outsideReplay"),
+        skipped.iter().any(|s| s["details"]["reason"] == "missing"),
         "{answer}"
     );
     let job = fx.job(None);
@@ -988,12 +990,26 @@ fn a_proxy_that_does_not_belong_falls_back_with_its_reason() {
     let meta = std::fs::read_to_string(p.dir.join("meta.json")).unwrap();
     std::fs::write(p.dir.join("meta.json"), meta.replace("fp-av1", "fp-other")).unwrap();
     assert_eq!(reason_of(&p), "invalid");
-    // A directory that is not `<key[0..2]>/<key>`.
+    // A directory bound for it that holds another entry (#327: the binding places an entry
+    // anywhere, its `meta.json` must still be the key's).
     let p = make_proxy(&fx);
-    let mut listed = fx.manifest_with(&p);
-    listed.assets[0].proxies[0].dir = p.dir.parent().unwrap().to_str().unwrap().into();
+    let other = make_proxy(&fx);
+    let meta = std::fs::read_to_string(other.dir.join("meta.json")).unwrap();
+    let key = &other.key;
+    let wrong = "0".repeat(64);
+    std::fs::write(
+        other.dir.join("meta.json"),
+        meta.replace(key.as_str(), &wrong),
+    )
+    .unwrap();
+    let listed = fx.manifest_with(&p);
+    fx.bind(p.input(), bound_dir(&other.dir));
     let (res, _) = look_with(&fx, &listed, false);
     assert_eq!(res.frames[0].proxy_fallbacks[0].reason, "invalid");
+    // A directory that holds no entry: missing.
+    fx.bind(p.input(), bound_dir(p.dir.parent().unwrap()));
+    let (res, _) = look_with(&fx, &listed, false);
+    assert_eq!(res.frames[0].proxy_fallbacks[0].reason, "missing");
 }
 
 /// Sets `fit` and `scale` on every item of the fixture's timeline.
@@ -1060,12 +1076,16 @@ fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
     // Gone when the host wrote the manifest (`original: null`), and gone after it (the file
     // deleted once the proxy was made, the manifest still naming it): the worker plans from the
     // proxy's table alone, never opening the original.
-    let mut unlisted = fx.manifest_with(&proxy);
-    unlisted.assets[0].original = None;
+    let av1 = InputName::asset(&fx.av1_id).unwrap();
     let listed = fx.manifest_with(&proxy);
+    let present = bound_file(&fx.av1);
     std::fs::remove_file(&fx.av1).unwrap();
-    for (what, manifest) in [("unlisted", &unlisted), ("deleted", &listed)] {
-        let (res, pixels) = look_with(&fx, manifest, false);
+    for (what, original) in [
+        ("unlisted", Bound::absent(None)),
+        ("deleted", present.clone()),
+    ] {
+        fx.bind(av1.clone(), original);
+        let (res, pixels) = look_with(&fx, &listed, false);
         assert!(res.skipped.is_empty(), "{what}: {:?}", res.skipped);
         for (i, f) in res.frames.iter().enumerate() {
             assert_eq!(f.source, LookSource::Proxy, "{what} {i}");
@@ -1083,8 +1103,9 @@ fn a_listed_proxy_serves_a_layer_whose_original_is_gone() {
     }
     // `--originals`: the same manifests (each still listing the valid proxy) read originals
     // only, and there is none to read: the layer is skipped as before, with no notice.
-    for manifest in [&unlisted, &listed] {
-        let (res, _) = look_with(&fx, manifest, true);
+    for original in [Bound::absent(None), present] {
+        fx.bind(av1.clone(), original);
+        let (res, _) = look_with(&fx, &listed, true);
         assert!(
             res.skipped.iter().any(|s| s.code == "ORIGINALS_MISSING"),
             "{:?}",
@@ -1105,8 +1126,11 @@ fn a_changed_original_is_not_drawn_from_its_proxy() {
     let at = [r("1/2")];
     // The file changed after the manifest was written (its size is not the listed one): the
     // proxy is of the content the model names, not of this file, so neither is drawn.
-    let mut changed = fx.manifest_with(&proxy);
-    changed.assets[0].original.as_mut().unwrap().size += 1;
+    let changed = fx.manifest_with(&proxy);
+    let av1 = InputName::asset(&fx.av1_id).unwrap();
+    let mut facts = bound_facts(&fx.av1);
+    facts.size += 1;
+    fx.bind(av1.clone(), Bound::Present(facts));
     let (res, _) = look_at(&fx, &changed, false, &at);
     let f = &res.frames[0];
     assert_eq!(f.source, LookSource::Original);
@@ -1117,7 +1141,7 @@ fn a_changed_original_is_not_drawn_from_its_proxy() {
     // entry is of the old content and stands in for nothing.
     let mut moved = fx.manifest_with(&proxy);
     moved.assets[0].fingerprint = "fp-av1-new".into();
-    moved.assets[0].original = None;
+    fx.bind(av1, Bound::absent(None));
     let (res, _) = look_at(&fx, &moved, false, &at);
     let f = &res.frames[0];
     assert_eq!(f.source, LookSource::Original);
@@ -1216,8 +1240,7 @@ fn a_warm_worker_reuses_a_proxy_and_notices_it_gone() {
     // The entry made again (another file at the same path) is opened afresh, not read through
     // the old handle.
     let remade = make_proxy(&fx);
-    let mut listed = manifest.clone();
-    listed.assets[0].proxies = vec![remade.listed()];
+    let listed = fx.manifest_with(&remade);
     let job = fx.job(Some(&listed));
     let fourth = result(&look(&mut p, &job, &params));
     assert_eq!(fourth.frames[0].source, LookSource::Proxy);
@@ -1430,6 +1453,8 @@ fn warm_worker_retired_after_decoder_hang() {
     let mut p = spawn_with(&["media", "--warm"], &env);
     assert!(p.hello().warm);
     let job = fx.job(None);
+    // Mutated only where an OS decoder must be avoided (#512).
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_mut))]
     let mut start = job.start(
         "media.look",
         serde_json::to_value(&params).unwrap(),
@@ -1441,6 +1466,14 @@ fn warm_worker_retired_after_decoder_hang() {
     if fin_codecs::apple::av1_decode_available() {
         start.job.extra = Some(serde_json::json!({
             "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] }
+        }));
+    }
+    // So does Media Foundation's own decoder on Windows (`mf-ms`, class `os`) where AV1 is
+    // installed: without the avoid it decodes and the fake never hangs (#515).
+    #[cfg(windows)]
+    {
+        start.job.extra = Some(serde_json::json!({
+            "avoid": { "decoders": [{ "backend": "mf-ms", "codec": "av1" }] }
         }));
     }
     p.send(&HostMsg::Start(start));

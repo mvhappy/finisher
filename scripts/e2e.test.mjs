@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkRevs, parseFrames } from "./e2e.mjs";
 import { clipsOf, failure } from "./e2e/history-lib.mjs";
@@ -251,8 +251,10 @@ test("fin and fin-plugin are looked for in CARGO_TARGET_DIR when it is set", () 
   const root = fileURLToPath(new URL("..", import.meta.url));
   const set = inChild("console.log(JSON.stringify([lib.TARGET_DIR, lib.FIN, lib.FIN_PLUGIN]))", { CARGO_TARGET_DIR: "/somewhere/else" });
   const [dir, fin, plugin] = JSON.parse(set.stdout);
-  assert.equal(dir, "/somewhere/else");
-  assert.ok(fin.startsWith("/somewhere/else/release/fin") && plugin.startsWith("/somewhere/else/release/fin-plugin"));
+  // The host's own form of the path (`C:\\somewhere\\else` on Windows, #689).
+  const want = resolve("/somewhere/else");
+  assert.equal(dir, want);
+  assert.ok(fin.startsWith(join(want, "release", "fin")) && plugin.startsWith(join(want, "release", "fin-plugin")));
   const unset = inChild("console.log(lib.TARGET_DIR)", { CARGO_TARGET_DIR: "" });
   assert.equal(unset.stdout.trim(), join(root, "target"));
 });

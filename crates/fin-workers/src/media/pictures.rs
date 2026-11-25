@@ -7,13 +7,13 @@
 //! Adjustment and nested layers have no picture a provider gives (the compositor makes groups
 //! itself, 6D Decision 3): a nested group's children come through this same provider, which
 //! the walk tells the group's frame and target size while it draws them ([`Ctx::frame`],
-//! [`Ctx::out`]).
+//! [`Ctx::out`]). What a drawn layer's picture leaves out (an SVG's unpinned text, #275) is
+//! asked once it is drawn ([`PictureProvider::notes`]) and reported as its part skips.
 //!
 //! Each module keeps its own `State` (its caches), held by the warm worker in [`States`] and
 //! lent to the frame's `Pictures`; a module's picture borrows from its state. What every
 //! module reads besides its state is the frame's [`Ctx`].
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_compositor::{
@@ -26,6 +26,7 @@ use fin_media::Size;
 use fin_media::jobs::{LayerReads, RenderManifest, SvgChecks, TemplateChecks};
 use serde_json::json;
 
+use super::bound::Inputs;
 use super::fonts::Fonts;
 use super::sources::Sources;
 use super::{captions_src, images, lotties, luts, mattes, svgs};
@@ -57,9 +58,10 @@ pub(crate) struct States {
 pub(super) struct Ctx<'a> {
     /// The job's manifest: every asset's originals.
     pub manifest: &'a RenderManifest,
-    /// Where originals must lie (`--replay`; `None`: anywhere), for `open_original_in`.
-    pub confine: Option<&'a Path>,
-    /// The project's fonts (the measurer and the pinned faces).
+    /// The job's inputs: where each asset's original is bound (`bound.rs`).
+    pub inputs: &'a Inputs,
+    /// The project's fonts (the measurer, and the bytes of the pinned faces captions and SVG
+    /// text draw with).
     pub fonts: &'a Fonts,
     /// The job's snapshot of the project (a caption's request, 6D Task 20).
     pub project: &'a Project,
@@ -96,7 +98,7 @@ pub struct Pictures<'a> {
     project: &'a Project,
     states: &'a mut States,
     checks: &'a Checks,
-    confine: Option<PathBuf>,
+    inputs: Inputs,
     out: Size,
     frame: Resolution,
 }
@@ -112,14 +114,14 @@ impl<'a> Pictures<'a> {
         out: Size,
         frame: Resolution,
     ) -> Self {
-        let confine = sources.cache.confined().map(Path::to_path_buf);
+        let inputs = sources.cache.inputs().clone();
         Pictures {
             sources,
             fonts,
             project,
             states,
             checks,
-            confine,
+            inputs,
             out,
             frame,
         }
@@ -137,7 +139,7 @@ macro_rules! ctx {
     ($p:expr) => {
         Ctx {
             manifest: $p.sources.manifest,
-            confine: $p.confine.as_deref(),
+            inputs: &$p.inputs,
             fonts: $p.fonts,
             project: $p.project,
             reads: $p.sources.reads,
@@ -170,7 +172,8 @@ impl PictureProvider for Pictures<'_> {
             ItemKind::Graphic => lotties::picture(&mut s.lotties, &ctx, l),
             ItemKind::Caption => captions_src::picture(&mut s.captions, &ctx, l),
             // Never asked: the compositor draws both itself (6D Decisions 10 and 11).
-            ItemKind::Adjustment | ItemKind::Nested => Err(not_yet()),
+            // A generator is drawn by its pack's stage (8H; arch D47).
+            ItemKind::Adjustment | ItemKind::Nested | ItemKind::Generator => Err(not_yet()),
         }
     }
 
@@ -206,5 +209,13 @@ impl PictureProvider for Pictures<'_> {
     fn lut(&mut self, asset: &str) -> Result<Arc<Lut3d>, LayerIssue> {
         let ctx = ctx!(self);
         luts::lut(&mut self.states.luts, &ctx, asset)
+    }
+
+    /// An SVG layer's text left out (`FONT_UNPINNED`, `svgUnchecked {why: otherFaces}`; #275).
+    fn notes(&mut self, l: &Layer) -> Vec<LayerIssue> {
+        if l.kind != ItemKind::Image {
+            return Vec::new();
+        }
+        svgs::notes(&mut self.states.svgs, l)
     }
 }

@@ -26,6 +26,18 @@ impl fmt::Display for KeyError {
 
 impl std::error::Error for KeyError {}
 
+impl From<KeyError> for crate::StoreError {
+    fn from(e: KeyError) -> Self {
+        crate::StoreError::Core(fin_core::CoreError::new("IO_ERROR", e.to_string()))
+    }
+}
+
+impl From<KeyError> for std::io::Error {
+    fn from(e: KeyError) -> Self {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, e)
+    }
+}
+
 /// Whether `s` is one valid segment.
 fn segment_ok(s: &str) -> bool {
     !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', '\0'])

@@ -27,12 +27,12 @@ import { FinError, type JobView } from "@finisher/contracts";
 import type { NetFetch, NetRead } from "@finisher/core-types";
 import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError, toFinError } from "../../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { scrubbedMessage } from "../scrub.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
 import { bareKey } from "./keys.ts";
 import type { Egress } from "./egress.ts";
-import type { PluginLog } from "./log.ts";
+import { hostRoots, type PluginLog } from "./log.ts";
 import type { PluginStatsRecorder } from "./stats.ts";
 import { authorizeMethod, type ReachDeps } from "./reach.ts";
 import { type LiveInvoker, narrowRights, PENDING_METHODS, type ServedMethod } from "./rights.ts";
@@ -62,12 +62,16 @@ export interface HostCallsDeps {
   readonly egress: Egress;
   /** `plugin.stats`' counters (Task 15). */
   readonly stats?: PluginStatsRecorder;
+  /** The known roots of a project's text (`PluginHost.rootsOf`, #697); `hostRoots()` without it. */
+  readonly rootsOf?: (projectId: string) => readonly string[];
 }
 
 /**
  * A snapshot a job reads: its rev, its history generation, the project's canonical JSON
  * (`json`, what a command's transaction applies to) and the same project as a plugin reads it
- * (`seen`, absolute asset paths redacted to file names, #439), whose bytes `project.snapshot` pages.
+ * (`seen`, absolute asset paths and the paths inside text redacted to file names, #439, #545),
+ * whose bytes `project.snapshot` pages and against which a command's written-back text is
+ * restored.
  */
 export interface Pinned {
   readonly rev: number;
@@ -78,9 +82,10 @@ export interface Pinned {
 }
 
 /** `project`'s branch at `rev` as `pinned()` keeps it. */
-export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }): Pinned {
+export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }, roots: readonly string[] = hostRoots()): Pinned {
   const json = JSON.stringify(s.project);
-  const seen = pluginRedactProject(json);
+  // Text positions lose the host's folders and the server's roots too (#545, #697, as a hook payload's).
+  const seen = pluginRedactProject(json, roots);
   return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, seen, bytes: Buffer.from(seen, "utf8") };
 }
 
@@ -105,7 +110,7 @@ export function opaque(e: FinError): FinError {
   const d = e.details !== null && typeof e.details === "object" ? (e.details as Record<string, unknown>) : {};
   const ok = (v: unknown) => typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && LITERAL.test(v));
   const kept = Object.fromEntries(OPAQUE_KEYS.flatMap((k) => (ok(d[k]) ? [[k, d[k]]] : [])));
-  return finError(e.code, scrubbedMessage(e.code), kept);
+  return finErrorRaw(e.code, scrubbedMessage(e.code), kept);
 }
 
 /**
@@ -169,6 +174,8 @@ export function makeHostCalls(h: HostCallsDeps) {
    * run's (a rewind or rebuild can reach the same rev in a newer history generation).
    */
   const held = new Map<string, { project: string; branch: string; pin: Pinned }>();
+  /** The known roots of `project`'s text (#697). */
+  const textRoots = (project: string): readonly string[] => h.rootsOf?.(project) ?? hostRoots();
 
   const pinned = (deps: CallDeps, job: JobView, project: string, branch: string): Effect.Effect<Pinned, FinError> =>
     Effect.suspend(() => {
@@ -181,7 +188,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         pins.set(job.id, p);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), pinOf));
+        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));
         pins.set(job.id, p);
         // A failed read is not kept: the next call reads again.
         p.catch(() => pins.get(job.id) === p && pins.delete(job.id));

@@ -19,7 +19,7 @@ pub(crate) fn identity(c: &crate::registry::Command, row: &mut Value) {
 }
 
 fn entry(c: &crate::registry::Command) -> Value {
-    let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "input": (c.schema)() });
+    let mut e = json!({ "name": c.name, "synopsis": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "inputSchema": (c.schema)() });
     let kinds = arg_kinds(c.name);
     if !kinds.is_empty() {
         e["argKinds"] = Value::Object(kinds);
@@ -106,17 +106,41 @@ pub fn index(cli: &clap::Command) -> Value {
     json!({ "commands": list, "globals": flags(&built) })
 }
 
+/// `fin schema --flags`: `{version, flags}`, every long flag of the command line (the global
+/// ones included), without dashes, sorted (arch D54 Task 6). Committed as
+/// `packages/contracts/fin-flags.json`, the source `pnpm regen` mirrors fin-core's `CLI_FLAGS`
+/// from; computed from clap alone, never from that mirror.
+pub fn flag_names(cli: &clap::Command) -> Value {
+    fn walk(c: &clap::Command, out: &mut std::collections::BTreeSet<String>) {
+        out.extend(
+            c.get_arguments()
+                .filter_map(|a| a.get_long())
+                .map(str::to_string),
+        );
+        c.get_subcommands().for_each(|s| walk(s, out));
+    }
+    let mut built = cli.clone();
+    built.build();
+    let mut longs = std::collections::BTreeSet::new();
+    walk(&built, &mut longs);
+    json!({ "version": 1, "flags": longs })
+}
+
 /// The commands of a group (or a single command by name), with usage and input schema.
 pub fn help(topic: &str) -> Result<Value, CoreError> {
     let commands: Vec<Value> = commands().filter(|c| c.group == topic).map(entry).collect();
     if !commands.is_empty() {
-        return Ok(json!({ "group": topic, "commands": commands }));
+        return Ok(json!({ "kind": "group", "group": topic, "commands": commands }));
     }
     match registry_alias::resolve(&topic.replace(' ', ".")) {
-        Resolved::Current(c) => return Ok(json!({ "group": c.group, "commands": [entry(c)] })),
+        Resolved::Current(c) => {
+            return Ok(json!({ "kind": "group", "group": c.group, "commands": [entry(c)] }));
+        }
         Resolved::Alias(c, a) => {
             let notice = registry_alias::notice(c, a);
-            return Ok(json!({ "group": c.group, "commands": [entry(c)], "deprecated": notice }));
+            return Ok(
+                json!({ "kind": "group", "group": c.group, "commands": [entry(c)], "deprecated": notice }),
+            );
         }
         Resolved::Retired(c, a) => return Err(registry_alias::retired(c, a)),
         Resolved::Unknown => {}
@@ -145,12 +169,12 @@ fn schema_by(
     let name = words.join(".");
     match registry_alias::resolve(&name) {
         Resolved::Current(c) => Ok(of(c)),
-        // The current command's schema, saying so (D54). JSON Schema 2020-12's `deprecated` is a
-        // boolean annotation, so the notice `{command, use}` goes under `x-deprecated`.
+        // The current command's schema, saying so (D54) under `x-deprecated` only: a top-level
+        // `deprecated` is JSON Schema 2020-12's boolean annotation, which the D54 envelope reads
+        // as the `{command, use}` notice (#571 item 1).
         Resolved::Alias(c, a) => {
             let mut schema = of(c);
             if let Some(map) = schema.as_object_mut() {
-                map.insert("deprecated".into(), Value::Bool(true));
                 map.insert("x-deprecated".into(), registry_alias::notice(c, a));
             }
             Ok(schema)
@@ -183,6 +207,7 @@ pub fn params(scope: Option<&str>, path: Option<&str>) -> Result<Value, CoreErro
         "image",
         "adjustment",
         "nested",
+        "generator",
     ];
     if let Some(s) = scope
         && !SCOPES.contains(&s)
@@ -222,3 +247,7 @@ pub fn params(scope: Option<&str>, path: Option<&str>) -> Result<Value, CoreErro
         .collect();
     Ok(json!({ "count": list.len(), "params": list }))
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "meta_out.rs"]
+pub mod out;

@@ -78,7 +78,12 @@ describe("job kinds", () => {
     expect(() => r.registerKind(spec({ kind: "fam.rpc", rpc: true }))).toThrow(/declares paramsReach/);
     expect(() => r.registerKind(spec({ kind: "plug.rpc", family: "plug", rpc: true, paramsReach: () => [] }))).toThrow(/plugin family's kind cannot be submitted by RPC/);
     expect(() => r.registerKind(spec({ kind: "plugid.rpc", family: "plugid", rpc: true, paramsReach: () => [] }))).toThrow(/plugin family/);
-    r.registerKind(spec({ kind: "fam.rpc", rpc: true, paramsReach: () => [] }));
+    // #534: an RPC kind says which params fields name its branch (`[]`: none), project or not.
+    expect(() => r.registerKind(spec({ kind: "fam.rpc", rpc: true, paramsReach: () => [] }))).toThrow(/declares branchFields/);
+    r.registerKind(spec({ kind: "fam.rpc", rpc: true, paramsReach: () => [], branchFields: [] }));
+    expect(() => r.registerKind(spec({ kind: "fam.proj", rpc: true, requiresProject: true, paramsReach: () => [] }))).toThrow(/declares branchFields/);
+    r.registerKind(spec({ kind: "fam.proj", rpc: true, requiresProject: true, paramsReach: () => [], branchFields: [] }));
+    r.registerKind(spec({ kind: "fam.projlocal", requiresProject: true }));
     r.registerKind(spec({ kind: "plug.local", family: "plug" }));
     expect(r.kind("fam.rpc")?.rpc).toBe(true);
   });

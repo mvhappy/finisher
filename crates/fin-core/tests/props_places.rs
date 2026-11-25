@@ -335,7 +335,7 @@ fn bob(log: &mut MemLog, kind: Kind, gens: &[Gen]) -> BTreeSet<String> {
                 mv(kind, &m, to % now.len())
             }
         };
-        log.commit("main", &format!("b{n}"), "bob", vec![op]);
+        log.commit("main", &format!("b{n}"), BOB, vec![op]);
     }
     moved
 }

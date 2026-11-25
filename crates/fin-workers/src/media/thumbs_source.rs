@@ -69,13 +69,14 @@ impl Source {
     /// first decoder when it has one (the key's class: `ProbeResult::preferring`), never by one
     /// the job avoids (`Warm::backends`).
     pub fn original(file: File, warm: &Warm, planned: VendorClass) -> Result<Source, Fail> {
-        let reader = FrameReader::open_with_limit(
+        let mut reader = FrameReader::open_with_limit(
             file,
             &Limits::default(),
             &warm.backends.preferring(planned),
             DecodeThreads::default(),
             WORKER_MAX_PIXELS,
         )?;
+        reader.set_cancel(warm.sources.cancel());
         let decoder = reader.backend().0;
         let decoder_class = backend(decoder).map(|b| b.class).ok_or_else(|| {
             CoreError::new("INTERNAL", format!("{decoder} is not a known backend"))
@@ -99,8 +100,14 @@ impl Source {
     }
 
     /// The listed proxy entry `proxy` of the content `fingerprint` (module docs).
-    pub fn proxy(proxy: &ManifestProxy, fingerprint: &str, warm: &Warm) -> Result<Source, Refusal> {
-        let o = proxy_source::open(proxy, fingerprint, &warm.backends)?;
+    pub fn proxy(
+        proxy: &ManifestProxy,
+        dir: &std::path::Path,
+        fingerprint: &str,
+        warm: &Warm,
+    ) -> Result<Source, Refusal> {
+        let mut o = proxy_source::open(dir, proxy, fingerprint, &warm.backends)?;
+        o.reader.set_cancel(warm.sources.cancel());
         if o.meta.render_version != RENDER_VERSION {
             return Err(Refusal::Invalid);
         }

@@ -14,12 +14,13 @@ import type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus }
 import { Context, Effect, Layer } from "effect";
 import { type Audit, AuditTag } from "../control/audit.ts";
 import { ControlStoreTag } from "../control/db.ts";
-import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
+import { attempt, attemptJson, finError, finErrorRaw, toFinError } from "../errors.ts";
 import { Fonts } from "../fonts.ts";
 import { type Installed, type Lifecycle, makeLifecycle } from "./lifecycle.ts";
 import { type Bundled, type BundledStatus, defaultBundledRoot, makeBundled } from "./bundled.ts";
 import { type Content, type ContentProblem, type FontSink, makeContent } from "./content.ts";
-import { type ManifestCheck, makeManifestCheck } from "./manifest-check.ts";
+import { type CommandsOf, type ManifestCheck, makeCommandsOf, makeManifestCheck } from "./manifest-check.ts";
+import { commandNamesOf } from "./command-names.ts";
 import { reconcileStore, type StoreProblem } from "./store-sync.ts";
 import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
@@ -33,6 +34,11 @@ export interface Asker {
   readonly kind: string;
   readonly id: string;
   readonly human: boolean;
+  /**
+   * A person is present at the call (`personPresent`, #242): the planner's person checks ask
+   * this. A handler's asker reads it lazily (a getter), so never spread one before it is needed.
+   */
+  readonly present: boolean;
 }
 
 export interface PluginsShape {
@@ -64,6 +70,13 @@ export interface PluginsShape {
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
   /** Aligns the store's folders with the rows: orphans are deleted, rows without a folder disabled. */
   readonly reconcileStore: () => Effect.Effect<void, FinError>;
+  /**
+   * Records every installed code plugin's command names (#550) at start: plugins installed
+   * before the table, and any an older build changed since. One whose manifest no longer
+   * validates keeps the names it had (a warning). A plugin no longer installed keeps its names,
+   * none live.
+   */
+  readonly recordCommandNames: () => Effect.Effect<void>;
   readonly search: (q: PluginSearchRequest) => Effect.Effect<Listing[], FinError>;
   readonly info: (id: string) => Effect.Effect<PluginInfoResult, FinError>;
 }
@@ -99,6 +112,8 @@ export interface MakePluginsOptions {
   readonly suggestions?: PluginSuggestions;
   /** Tests only: the enable and approval check (default `makeManifestCheck(serverData)`; #300). */
   readonly manifestCheck?: ManifestCheck;
+  /** Tests only: an installed version's command names (default `makeCommandsOf(serverData)`; #550). */
+  readonly commandsOf?: CommandsOf;
 }
 
 /** An audit log that records nothing, for services made without one. */
@@ -116,22 +131,24 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     Effect.map(attemptJson<RegistryStatus>(() => native.registryStatus(id)), (s) => entryOf(s, row(s.id)));
 
   const refreshOne = (id: string, by: Asker): Effect.Effect<RefreshResult> =>
-    Effect.matchEffect(attemptJson<{ status: RegistryStatus; report: RefreshReport }>(() => native.registryRefresh(id, by.human)), {
+    // The journal's "a person asked" is a person present, as `control.db` records it (#579).
+    Effect.matchEffect(attemptJson<{ status: RegistryStatus; report: RefreshReport }>(() => native.registryRefresh(id, by.present)), {
       onFailure: (error) =>
         Effect.sync(() => {
-          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.human, ok: false, code: error.code });
-          return { id, ok: false as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
+          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: false, code: error.code });
+          return { id, kind: "failed" as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
         }),
       onSuccess: (r) =>
         Effect.sync(() => {
-          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.human, ok: true });
-          return { id, ok: true as const, status: entryOf(r.status, row(id)), report: r.report };
+          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: true });
+          return { id, kind: "refreshed" as const, registryView: entryOf(r.status, row(id)), report: r.report };
         }),
     });
 
   let problems: ReadonlyArray<StoreProblem> = [];
   const content = makeContent({ native, tables, fonts: options.fonts });
-  const failed = (r: RefreshResult) => (r.ok ? undefined : finError(r.error.code, r.error.message, r.error.details, r.error.fix));
+  const commandsOf: CommandsOf = options.commandsOf ?? makeCommandsOf(serverData);
+  const failed = (r: RefreshResult) => (r.kind === "refreshed" ? undefined : finErrorRaw(r.error.code, r.error.message, r.error.details, r.error.fix));
   const lifecycle = makeLifecycle({
     native,
     tables,
@@ -140,8 +157,9 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     ...(options.testAgentFacing === undefined ? {} : { testAgentFacing: options.testAgentFacing }),
     ...(options.host === undefined ? {} : { host: options.host }),
     manifestCheck: options.manifestCheck ?? makeManifestCheck(serverData),
+    commandsOf,
     suggestions: options.suggestions ?? pluginSuggestions(new ReviewStore(tables.store, clock)),
-    refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.ok ? Effect.void : Effect.fail(failed(r)!))),
+    refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.kind === "refreshed" ? Effect.void : Effect.fail(failed(r)!))),
   });
 
   const bundled: Bundled = makeBundled({ native, tables, lifecycle, audit: options.audit ?? NO_AUDIT, root: options.bundledRoot ?? defaultBundledRoot() });
@@ -150,7 +168,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
   const refreshApplying = (id: string, by: Asker) =>
     Effect.gen(function* () {
       const result = yield* refreshOne(id, by);
-      if (!result.ok) return { result, revoked: [], updates: [] };
+      if (result.kind === "failed") return { result, revoked: [], updates: [] };
       const applied = yield* lifecycle.afterRefresh(id, by);
       return { result, revoked: applied.revoked, updates: applied.updated };
     });
@@ -181,17 +199,16 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       Effect.gen(function* () {
         const ids = id !== undefined ? [id] : (yield* list()).registries.map((r) => r.id);
         const results: RefreshResult[] = [];
-        const revoked: Array<RegistryRefreshResult["applied"]["revoked"][number]> = [];
+        const revoked: Array<RegistryRefreshResult["applied"]["revocations"][number]> = [];
         const updates: Installed[] = [];
         for (const rid of ids) {
           const one = yield* refreshApplying(rid, by);
-          if (id !== undefined && !one.result.ok) return yield* Effect.fail(failed(one.result)!);
+          if (id !== undefined && one.result.kind === "failed") return yield* Effect.fail(failed(one.result)!);
           results.push(one.result);
           revoked.push(...one.revoked);
           updates.push(...one.updates);
         }
-        const updated = updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version }));
-        return { byHuman: by.human, results, applied: { revoked, updated }, updates };
+        return { byHuman: by.present, results, applied: { revocations: revoked, updates: updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version })) }, updates };
       }),
     problems: () => [...problems, ...content.problems()],
     content,
@@ -201,6 +218,19 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       Effect.map(reconcileStore(native, tables, clock), (r) => {
         problems = r.problems;
       }),
+    recordCommandNames: () =>
+      Effect.andThen(
+        // Rows of plugins no longer installed run nothing (an uninstall by an older build left them live).
+        Effect.ignore(Effect.try({ try: () => commandNamesOf(tables.store).clearExcept(new Set(tables.installed().map((p) => p.id))), catch: toFinError })),
+        Effect.forEach(
+        tables.installed().filter((p) => p.kind === "code" && p.source !== "dev"),
+        (p) =>
+          Effect.flatMap(commandsOf(tables.installedFull(p.id)!), (commands) => Effect.try({ try: () => tables.store.tx(() => commandNamesOf(tables.store).record(p.id, commands)), catch: toFinError })).pipe(
+            Effect.catch((e) => Effect.logWarning(`finisherd: the command names of ${p.id} could not be recorded: ${e.code}: ${e.message}`)),
+          ),
+        { discard: true },
+        ),
+      ),
     installed: () =>
       Effect.gen(function* () {
         const stale = new Map((yield* list()).registries.flatMap((r) => (r.staleDays === undefined ? [] : [[r.id, r.staleDays] as const])));
@@ -259,11 +289,15 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       const fonts = yield* Fonts;
       const plugins = makePlugins(serverData, native, tables, clock, { audit, fonts: fonts.setExtraCatalogs, ...(bundledRoot === undefined ? {} : { bundledRoot }), ...(host === undefined ? {} : { host }), ...(suggestions === undefined ? {} : { suggestions }) });
       yield* plugins.reconcileStore();
+      yield* plugins.recordCommandNames();
       // The plugins that come with the app: installed, updated or revoked before anything is served.
       yield* Effect.catch(plugins.syncBundled(), (e) => Effect.logWarning(`finisherd: bundled plugins could not be checked: ${e.code}`));
       // The enabled packs' font catalogs join the server's before anything is served.
       yield* plugins.content.sync();
-      yield* Effect.ignore(plugins.lifecycle.sweep());
+      // Every plan a previous process stored goes, unexpired or not (#242 review): an older
+      // build stored a plan as a person's under an older maker rule, and a row cannot tell.
+      // A sweep that fails does not block start (#580): the lifecycle refuses those plans instead.
+      yield* Effect.catch(plugins.lifecycle.sweep({ atStart: true }), (e) => Effect.logWarning(`finisherd: plugin plans of the previous run could not be swept: ${e.code}: ${e.message}`));
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const timer = setInterval(() => void Effect.runPromise(Effect.ignore(plugins.lifecycle.sweep())), sweepMs);

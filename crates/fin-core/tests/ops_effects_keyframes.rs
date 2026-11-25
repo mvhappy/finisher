@@ -106,7 +106,14 @@ fn keys(p: &Project, id: &str, path: &str) -> Vec<(Rational, ParamValue)> {
 }
 
 fn lut_asset(id: &str) -> Op {
-    let mut a = AssetAdd::media(id, "/m/look.cube", secs(1), None, None, "fp");
+    let mut a = AssetAdd::media(
+        id,
+        fin_core::AssetLocation::project("m/look.cube"),
+        secs(1),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = AssetKind::Lut;
     a.duration = None;
     a.lut = Some(LutInfo { size: 33 });
@@ -525,6 +532,7 @@ fn commit(p: &Project, ops: Vec<Op>, rev: u64, tx_id: &str) -> (Project, Committ
     (
         a.project,
         CommittedTx {
+            min_schema_version: None,
             rev,
             tx: t,
             diff: a.diff,
@@ -602,12 +610,7 @@ fn stale_effect_restore_after_start_trim() {
     let p = busy();
     let mut log = MemLog::new(p);
     log.commit("main", "tx-r", "alice", vec![remove("c1", "fx1")]);
-    log.commit(
-        "main",
-        "tx-t",
-        "bob",
-        vec![trim("c1", Edge::Start, secs(1))],
-    );
+    log.commit("main", "tx-t", BOB, vec![trim("c1", Edge::Start, secs(1))]);
     log.undo("main", "alice", "tx-u").unwrap();
     let got = log.state("main");
     assert_eq!(effect_ids(&got, "c1"), ["fx1", "fx2"]);
@@ -832,7 +835,7 @@ fn undo_of_effect_remove_after_another_removal() {
     for first in [remove("c1", "fx3"), mv("c1", "fx3", 0)] {
         let mut log = MemLog::new(p.clone());
         log.commit("main", "tx-a", "alice", vec![first.clone()]);
-        log.commit("main", "tx-b", "bob", vec![remove("c1", "fx1")]);
+        log.commit("main", "tx-b", BOB, vec![remove("c1", "fx1")]);
         log.undo("main", "alice", "tx-u").unwrap();
         assert_eq!(
             effect_ids(&log.state("main"), "c1"),
@@ -844,7 +847,7 @@ fn undo_of_effect_remove_after_another_removal() {
     // The case the old index got wrong: Alice removes fx2, Bob removes fx1, Alice undoes.
     let mut log = MemLog::new(p.clone());
     log.commit("main", "tx-a", "alice", vec![remove("c1", "fx2")]);
-    log.commit("main", "tx-b", "bob", vec![remove("c1", "fx1")]);
+    log.commit("main", "tx-b", BOB, vec![remove("c1", "fx1")]);
     log.undo("main", "alice", "tx-u").unwrap();
     assert_eq!(effect_ids(&log.state("main"), "c1"), ["fx2", "fx3"]);
     replays(&log, &p, 3);

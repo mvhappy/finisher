@@ -333,6 +333,7 @@ fn commit(
     t.base_rev = rev - 1;
     let a = apply_tx(p, &t, ids).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev,
         tx: t,
         diff: a.diff,
@@ -349,6 +350,7 @@ fn undo(p: &Project, unit: &CommittedTx, inverse: Vec<Op>, rev: u64) -> (Project
     t.base_rev = rev - 1;
     let a = apply_internal(p, &t, &mut MemIds::after(p)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev,
         tx: t,
         diff: a.diff,

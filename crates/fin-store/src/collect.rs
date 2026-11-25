@@ -62,42 +62,33 @@ impl Store {
             |s: &Store, e: &fin_core::CoreError| crate::import::lease_lost_error(&s.project_id, e);
         // A folder write takes a full check (the cached state may be a tick old).
         let epoch = self.export.lease.check().map_err(|e| lost(self, &e))?;
-        let mut f = project_file::read_project_file(&self.project_dir)?;
+        let folder = self.folder.clone();
+        let mut f = project_file::read_in(folder.as_ref())?;
         f.collect = match policy {
             CollectPolicy::Never => Some(Value::String("never".into())),
             CollectPolicy::Default => None,
         };
-        let path = crate::paths::project_file(&self.project_dir);
-        let mut bytes = serde_json::to_vec_pretty(&f)?;
-        bytes.push(b'\n');
-        let tmp = self.project_dir.join(crate::names::temp_name());
-        let io = |e: std::io::Error| crate::unwritable(&path)(e);
-        let written = (|| -> Result<(), StoreError> {
-            let mut file = std::fs::File::create(&tmp).map_err(io)?;
-            std::io::Write::write_all(&mut file, &bytes).map_err(io)?;
-            crate::fsio::sync_file(&file).map_err(io)?;
-            drop(file);
-            match self.export.lease.quick_check() {
-                Ok(e) if e == epoch => {}
-                Ok(e) => {
-                    let cause = fin_core::CoreError::new(
-                        "LEASE_LOST",
-                        format!("the lease changed from epoch {epoch} to {e} during the write"),
-                    );
-                    return Err(lost(self, &cause));
-                }
-                Err(e) => return Err(lost(self, &e)),
+        let key = crate::folder::FolderKey::project_file();
+        let bytes = project_file::encode(&f)?;
+        let mut before_publish = || match self.export.lease.quick_check() {
+            Ok(e) if e == epoch => Ok(()),
+            Ok(e) => {
+                let cause = fin_core::CoreError::new(
+                    "LEASE_LOST",
+                    format!("the lease changed from epoch {epoch} to {e} during the write"),
+                );
+                Err(lost(self, &cause).into())
             }
-            std::fs::rename(&tmp, &path).map_err(io)?;
-            crate::fsio::sync_dir(&self.project_dir).map_err(io)?;
-            Ok(())
-        })();
+            Err(e) => Err(lost(self, &e).into()),
+        };
+        let written = folder.publish_replacing(&key, &bytes, &mut before_publish);
         // A tick's project-file read from before this write is stale (`crate::tick`).
         self.phase.io_gen += 1;
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+        match written {
+            Ok(()) => {}
+            Err(crate::folder::PublishError::Io(e)) => return Err(folder.unwritable(&key)(e)),
+            Err(crate::folder::PublishError::Refused(e)) => return Err(e.into()),
         }
-        written?;
         self.observe_project_file(&f);
         Ok(())
     }

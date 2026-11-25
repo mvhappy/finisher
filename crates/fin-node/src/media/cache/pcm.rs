@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use fin_core::CoreError;
-use fin_media::cache::{CacheKey, EntryMeta};
-use fin_media::jobs::{ManifestPcm, PcmRecipe};
+use fin_media::cache::EntryMeta;
+use fin_media::jobs::{InputName, ManifestPcm, PcmRecipe};
 use fin_media::{AUDIO_VERSION, RENDER_VERSION};
 
 use super::state::{Cache, check_holder, check_projects};
@@ -25,13 +25,13 @@ fn current(meta: &EntryMeta) -> bool {
 
 impl Cache {
     /// The current `pcm48` entry of each of `fingerprints` (module docs), by fingerprint (one
-    /// with none is absent), with the files a worker reads from it (absolute).
+    /// with none is absent), as a manifest names it (its input: `cache:<key>`).
     pub fn pcm_for(
         &mut self,
         fingerprints: &[String],
         holder: &str,
         projects: &[String],
-    ) -> Result<BTreeMap<String, (ManifestPcm, Vec<String>)>, CoreError> {
+    ) -> Result<BTreeMap<String, ManifestPcm>, CoreError> {
         check_holder(holder)?;
         check_projects(projects)?;
         let mut out = BTreeMap::new();
@@ -50,19 +50,14 @@ impl Cache {
                 {
                     continue;
                 }
-                let Ok(key) = CacheKey::parse(&meta.key) else {
+                let Ok(input) = InputName::cache(&meta.key) else {
                     continue;
                 };
-                let dir = self.entry_dir(&key);
-                let files = std::iter::once(fin_media::cache::META_FILE.to_string())
-                    .chain(meta.files.iter().map(|f| f.name.clone()))
-                    .map(|f| dir.join(f).to_string_lossy().into_owned())
-                    .collect();
                 let entry = ManifestPcm {
                     key: meta.key.clone(),
-                    dir: dir.to_string_lossy().into_owned(),
+                    input,
                 };
-                out.insert(fp.clone(), (entry, files));
+                out.insert(fp.clone(), entry);
                 break;
             }
         }

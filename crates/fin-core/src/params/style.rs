@@ -4,14 +4,16 @@
 //!
 //! `None` means nothing is stored: no stroke, background, highlight or maximum duration (or,
 //! inside an absent stroke or box, its field). Setting `None` resets a field to the default
-//! style's ([`CaptionStyle::default`]); a stroke or box equal to its default is dropped, so it
+//! style's ([`CaptionStyle::default`], the frozen v1 default: the registry's defaults are part
+//! of the frozen set); a stroke or box equal to its default is dropped, so it
 //! exists exactly while it differs from it and every set has an exact inverse.
 
 use serde_json::json;
 
+use crate::captions::frozen_v1;
 use crate::error::CoreError;
 use crate::layout::Align;
-use crate::model::{Anchor, CaptionAnimation, CaptionBox, CaptionStyle, ParamValue, Stroke};
+use crate::model::{Anchor, CaptionAnimation, CaptionStyle, ParamValue};
 use crate::params::access::{boolean, number, rational, text, time, wrong};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
 use crate::time::Rational;
@@ -41,9 +43,10 @@ const fn num(min: f64, max: f64) -> ParamType {
 const COLOUR: &str = "use a colour #rrggbb or #rrggbbaa (lowercase hex)";
 const RANGE: &str = "use a value from {min} to {max} {unit}";
 
-/// The names of the safe zones (`captions::safe_zones`, in that order).
-pub(crate) const SAFE_ZONES: &[&str] =
-    &["tiktok", "reels", "shorts", "generic-9x16", "generic-16x9"];
+/// The names of the frozen v1 safe zones (`captions::frozen_v1::zones`, in that order, read
+/// from that table; arch D48). Fixed: a zone the catalogue adds later reaches a style by
+/// copying its values (plan `2026-11-23-arch-vocabularies.md` Task 4), not as a new name here.
+pub(crate) const SAFE_ZONES: &[&str] = &frozen_v1::ZONE_NAMES;
 
 pub(super) const STYLE: &[ParamSpec] = &[
     spec(
@@ -56,42 +59,42 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "text.family",
         ParamType::Text { max_len: 128 },
-        DefaultValue::Text("Inter"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.family),
         None,
         "use a font family name (fin fonts ls --catalog)",
     ),
     spec(
         "text.weight",
         num(100.0, 900.0),
-        DefaultValue::Number(700.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.weight as f64),
         None,
         "use a whole weight from {min} to {max}",
     ),
     spec(
         "text.italic",
         ParamType::Bool,
-        DefaultValue::Bool(false),
+        DefaultValue::Bool(frozen_v1::DEFAULTS.italic),
         None,
         "use true or false",
     ),
     spec(
         "text.size",
         num(1.0, 1000.0),
-        DefaultValue::Number(64.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.size),
         Some("px"),
         RANGE,
     ),
     spec(
         "text.lineHeight",
         num(0.5, 4.0),
-        DefaultValue::Number(1.2),
+        DefaultValue::Number(frozen_v1::DEFAULTS.line_height),
         None,
         "use a line height from {min} to {max} times the size",
     ),
     spec(
         "text.letterSpacing",
         num(-0.5, 2.0),
-        DefaultValue::Number(0.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.letter_spacing),
         Some("em"),
         RANGE,
     ),
@@ -100,14 +103,14 @@ pub(super) const STYLE: &[ParamSpec] = &[
         ParamType::Enum {
             values: &["left", "center", "right"],
         },
-        DefaultValue::Text("center"),
+        DefaultValue::Text(align_name(frozen_v1::DEFAULTS.align)),
         None,
         "use left, center or right",
     ),
     spec(
         "color",
         ParamType::Color,
-        DefaultValue::Text("#ffffff"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.color),
         None,
         COLOUR,
     ),
@@ -158,42 +161,42 @@ pub(super) const STYLE: &[ParamSpec] = &[
         ParamType::Enum {
             values: &["top", "middle", "bottom"],
         },
-        DefaultValue::Text("bottom"),
+        DefaultValue::Text(anchor_name(frozen_v1::DEFAULTS.anchor)),
         None,
         "use top, middle or bottom",
     ),
     spec(
         "position.offset",
         num(0.0, 1.0),
-        DefaultValue::Number(0.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.offset),
         None,
         "use a fraction of the safe zone's height from {min} to {max}",
     ),
     spec(
         "safeZone",
         ParamType::Enum { values: SAFE_ZONES },
-        DefaultValue::Text("generic-9x16"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.safe_zone),
         None,
         "use tiktok, reels, shorts, generic-9x16 or generic-16x9",
     ),
     spec(
         "maxChars",
         num(1.0, 200.0),
-        DefaultValue::Number(32.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.max_chars as f64),
         None,
         "use a whole number of characters per line from {min} to {max}",
     ),
     spec(
         "maxLines",
         num(1.0, 10.0),
-        DefaultValue::Number(2.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.max_lines as f64),
         None,
         "use a whole number of lines from {min} to {max}",
     ),
     spec(
         "gap",
         ParamType::Time { min: Some("0") },
-        DefaultValue::Text("1/2"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.gap),
         Some("s"),
         "use a pause of at least {min} {unit} (0: never split on pauses)",
     ),
@@ -209,16 +212,17 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "animation",
         ParamType::Enum { values: ANIMATIONS },
-        DefaultValue::Text("none"),
+        DefaultValue::Text(animation_name(frozen_v1::DEFAULTS.animation)),
         None,
         "use none, pop, karaoke, fade or slideUp",
     ),
 ];
 
 /// The caption animation presets (schema 7, plan 6D Decision 19), by wire name.
+// An enum an op accepts: the model's contract, not a frozen table (`frozen_v1`, the boundary).
 const ANIMATIONS: &[&str] = &["none", "pop", "karaoke", "fade", "slideUp"];
 
-fn animation_name(a: CaptionAnimation) -> &'static str {
+const fn animation_name(a: CaptionAnimation) -> &'static str {
     match a {
         CaptionAnimation::None => "none",
         CaptionAnimation::Pop => "pop",
@@ -234,7 +238,7 @@ fn unknown(path: &str) -> CoreError {
         .with_fix("fin schema param --scope style lists every path")
 }
 
-fn align_name(a: Align) -> &'static str {
+const fn align_name(a: Align) -> &'static str {
     match a {
         Align::Left => "left",
         Align::Center => "center",
@@ -242,7 +246,7 @@ fn align_name(a: Align) -> &'static str {
     }
 }
 
-fn anchor_name(a: Anchor) -> &'static str {
+const fn anchor_name(a: Anchor) -> &'static str {
     match a {
         Anchor::Top => "top",
         Anchor::Middle => "middle",
@@ -254,7 +258,8 @@ fn text_value(s: &str) -> ParamValue {
     ParamValue::Text(s.to_string())
 }
 
-/// A whole number of `path` in `[0, max]` (`PARAM_TYPE` otherwise).
+/// A whole number of `path` in `[0, max]` (`PARAM_TYPE` otherwise). The ceilings callers pass
+/// are structural bounds: the model's contract, not a frozen table (`frozen_v1`, the boundary).
 fn whole(path: &str, v: Option<&ParamValue>, default: f64, max: f64) -> Result<f64, CoreError> {
     let x = number(path, v, default)?;
     if x < 0.0 || x > max || x != x.floor() {
@@ -291,7 +296,7 @@ pub fn get_style(style: &CaptionStyle, path: &str) -> Result<Option<ParamValue>,
         "gap" => Some(time(style.gap)),
         "maxDuration" => style.max_duration.map(time),
         "animation" => Some(text_value(animation_name(
-            style.animation.unwrap_or_default(),
+            style.animation.unwrap_or_else(frozen_v1::animation_default),
         ))),
         _ => return Err(unknown(path)),
     })
@@ -306,7 +311,7 @@ pub fn set_style(
     value: Option<ParamValue>,
 ) -> Result<Option<ParamValue>, CoreError> {
     let old = get_style(style, path)?;
-    let base = CaptionStyle::default();
+    let base = frozen_v1::default_style();
     let v = value.as_ref();
     let t = &mut style.text;
     let required =
@@ -335,23 +340,23 @@ pub fn set_style(
         }
         "color" => style.color = text(path, v)?.unwrap_or(base.color),
         "stroke.color" | "stroke.width" => {
-            let mut s = style.stroke.take().unwrap_or_default();
-            let d = Stroke::default();
+            let d = frozen_v1::stroke_default();
+            let mut s = style.stroke.take().unwrap_or_else(|| d.clone());
             match path {
-                "stroke.color" => s.color = text(path, v)?.unwrap_or(d.color),
+                "stroke.color" => s.color = text(path, v)?.unwrap_or_else(|| d.color.clone()),
                 _ => s.width = number(path, v, d.width)?,
             }
-            style.stroke = (s != Stroke::default()).then_some(s);
+            style.stroke = (s != d).then_some(s);
         }
         "background.color" | "background.padding" | "background.radius" => {
-            let mut b = style.background.take().unwrap_or_default();
-            let d = CaptionBox::default();
+            let d = frozen_v1::box_default();
+            let mut b = style.background.take().unwrap_or_else(|| d.clone());
             match path {
-                "background.color" => b.color = text(path, v)?.unwrap_or(d.color),
+                "background.color" => b.color = text(path, v)?.unwrap_or_else(|| d.color.clone()),
                 "background.padding" => b.padding = number(path, v, d.padding)?,
                 _ => b.radius = number(path, v, d.radius)?,
             }
-            style.background = (b != CaptionBox::default()).then_some(b);
+            style.background = (b != d).then_some(b);
         }
         "highlight" => style.highlight = text(path, v)?,
         "position.anchor" => {
@@ -364,7 +369,13 @@ pub fn set_style(
             }
         }
         "position.offset" => style.position.offset = number(path, v, base.position.offset)?,
-        "safeZone" => style.safe_zone = text(path, v)?.unwrap_or(base.safe_zone),
+        // A set or a reset of the name drops a copied area (#316, arch D48), so the named zone
+        // is what renders: the one place every path goes through (`style.set`, `style.add`'s
+        // `set`, a caption's override). `style.setSafeArea` sets the area alone.
+        "safeZone" => {
+            style.safe_zone = text(path, v)?.unwrap_or(base.safe_zone);
+            style.safe_area = None;
+        }
         "maxChars" | "maxLines" => {
             let d = if path == "maxChars" {
                 base.max_chars

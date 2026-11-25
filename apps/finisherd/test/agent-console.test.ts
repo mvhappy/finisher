@@ -2,13 +2,15 @@
 // prompt|end|watch|approve|delete|providers`), the OpenRouter key read without echo and never
 // from the command line, the local endpoint, and the counsel gate. Commands run in-process
 // against a real server through an injected `Prompt`; sessions run on the `fake` harness.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import { DEFAULT_BUDGET } from "../src/agent/budget.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -16,6 +18,7 @@ import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { type Person, person as confirming } from "./support/person.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { rulePath } from "../src/agent/rule-path.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -90,7 +93,7 @@ async function project(local: NdjsonClient): Promise<{ id: string; dir: string }
 
 async function until(local: NdjsonClient, sessionId: string, status: Session["status"]): Promise<Session> {
   for (let i = 0; i < 200; i++) {
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.get", { sessionId }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.get", { sessionId }));
     if (session.status === status) return session;
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -98,14 +101,28 @@ async function until(local: NdjsonClient, sessionId: string, status: Session["st
 }
 
 describe("agent sessions from the console", () => {
+  test("with the agent row forced, a start prints no unsandboxed warning (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), "agent console start twin", skip);
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.dir, "--harness", "fake", "--prompt", "say hello", "--json"]);
+    expect(started.code, started.err).toBe(0);
+    expect(started.err).not.toContain("SANDBOX_DISABLED");
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
+    await until(local, session.id, "idle");
+  });
+
   test("start by folder, ls, show, watch until the end, delete with the id typed back", async () => {
+    // Pinned to an unconfined host: it reads the unsandboxed warning (its twin follows).
+    unconfinedHost();
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.dir, "--harness", "fake", "--prompt", "say hello", "--json"]);
     expect(started.code, started.err).toBe(0);
     // The persistent warning goes to stderr; the answer to stdout.
     expect(started.err).toContain("SANDBOX_DISABLED");
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     expect(session.projectId).toBe(p.id);
     await until(local, session.id, "idle");
     const ls = await run(["agent", "ls"]);
@@ -141,7 +158,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -169,7 +186,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
     const stopped = await until(local, session.id, "interrupted");
@@ -191,7 +208,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -235,7 +252,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--budget-tokens", "500", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "prompt", session.id, "spend", "it"])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -266,7 +283,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -306,7 +323,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     expect((await run(["agent", "interrupt", session.id])).code).toBe(0);
     await until(local, session.id, "interrupted");
@@ -350,7 +367,7 @@ describe("agent sessions from the console", () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     server.core.store.startRun(session.id, { trigger: "prompt" });
     const subject = { command: "checkpoint", rpc: "history.checkpoint", args: {}, branches: [], rule: "r1", layer: "local", text: "checkpoint {}" };
@@ -366,17 +383,104 @@ describe("agent sessions from the console", () => {
     expect(server.agents.ruleStore.get(rule!)).toMatchObject({ effect: "deny", command: "checkpoint", sessionId: session.id, source: `approval:${approval.id}` });
   });
 
+  test("--remember project on a portable card names the portable form it writes, never the host path (#687 P1)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    mkdirSync(join(p.dir, "docs"), { recursive: true });
+    writeFileSync(join(p.dir, "docs", "a.md"), "a");
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const command = `tool:Read(${join(p.dir, "docs", "a.md")})`;
+    const subject = { command, rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: command, portable: "tool:Read(${project}/docs/a.md)" };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "project"], owner);
+    expect(r.code, r.err).toBe(0);
+    expect(owner.shown[0]).toContain("It also adds a rule: allow tool:Read(${project}/docs/a.md) in the project's shared finisher.remembered.json.");
+    expect(owner.shown[0]).not.toContain(join(p.dir, "docs"));
+  });
+
+  test("--remember project on a ${workspace} card says it holds in every session's own workspace; projectLocal is refused (#687 P4)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    mkdirSync(join(p.dir, "workspace", session.id, "notes"), { recursive: true });
+    writeFileSync(join(p.dir, "workspace", session.id, "notes", "a.md"), "a");
+    const card = () => {
+      const command = `tool:Read(${rulePath(join(realpathSync.native(p.dir), "workspace", session.id, "notes", "a.md"), process.platform)})`;
+      const subject = { command, rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: command, portable: "tool:Read(${workspace}/notes/a.md)" };
+      return server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 }).approval;
+    };
+    const refused = await run(["agent", "approve", card().id, "allow", "--remember", "projectLocal"], person());
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain("names a file of this session's workspace: it can be remembered for session or project only, not projectLocal");
+    const owner = person();
+    const r = await run(["agent", "approve", card().id, "allow", "--remember", "project"], owner);
+    expect(r.code, r.err).toBe(0);
+    expect(owner.shown[0]).toContain(
+      "It also adds a rule: allow tool:Read(${workspace}/notes/a.md) in the project's shared finisher.remembered.json: agents then do this without asking at notes/a.md in every session's own workspace of this project, on this server now and on another once a person trusts the project there.",
+    );
+    expect(owner.shown[0]!.slice(owner.shown[0]!.indexOf("It also adds a rule"))).not.toContain(session.id);
+    const denier = person();
+    const d = await run(["agent", "approve", card().id, "deny", "--remember", "project"], denier);
+    expect(d.code, d.err).toBe(0);
+    expect(denier.shown[0]).toContain("It also adds a rule: deny tool:Read(${workspace}/notes/a.md) in the project's shared finisher.remembered.json: every session of this project is refused notes/a.md in its own workspace, on every server that trusts the project.");
+    // Listed with its note.
+    expect((await run(["agent", "rules", "ls", "--project", p.id])).out).toContain("allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [ignored: project not trusted]  [each session's own workspace]");
+  });
+
+  test("--remember at a scope the card does not offer is refused before the question, with the server's reason (#672)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const subject = { command: "tool:Read(/data/notes.md)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Read(/data/notes.md) {}" };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "project"], owner);
+    expect(r.code).not.toBe(0);
+    expect(owner.asked).toEqual([]);
+    expect(r.err).toContain("INVALID_REQUEST");
+    expect(r.err).toContain("hostPath");
+    expect(r.err).toContain("session or projectLocal");
+    expect(server.core.store.approval(approval.id)!.status).toBe("open");
+  });
+
+  test("--remember on a card that offers no scope is refused notRememberable before the question (#672 re-check O2)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const subject = { command: "tool:Glob(src)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Glob(src) {}", remember: false };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:01", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "session"], owner);
+    expect(r.code).not.toBe(0);
+    expect(owner.asked).toEqual([]);
+    expect(r.err).toContain("notRememberable");
+    expect(server.core.store.approval(approval.id)!.status).toBe("open");
+  });
+
   test("agent rollback takes --to-run <seq> as its usage says (found by the e2e subagents scenario)", async () => {
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     // `--to-run 0` with a space: the session id is the only word (before the fix, `0` was a second one: USAGE).
     const r = await run(["agent", "rollback", session.id, "--to-run", "0", "--json"]);
     expect(r.err).not.toContain("USAGE");
     expect(r.code, r.err).toBe(0);
-    expect(JSON.parse(r.out)).toMatchObject({ session: { id: session.id }, undone: [] });
+    expect(JSON.parse(r.out)).toMatchObject({ sessionInfo: { id: session.id }, undone: [] });
   });
 
   test("agent providers", async () => {

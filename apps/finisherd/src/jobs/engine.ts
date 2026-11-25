@@ -11,6 +11,7 @@ import { finError, toFinError } from "../errors.ts";
 import { Abandonment, cancelJob, failQueuedJob, pauseJobs, resumeJobs } from "./control.ts";
 import { runDispatched, type WarmLease } from "./attempt-flow.ts";
 import { removeJobDir, jobDirs } from "./files.ts";
+import { releaseInputs } from "./materialiser.ts";
 import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
@@ -57,6 +58,8 @@ export class Engine implements JobEngine {
   readonly queue = new QueueIndex();
   /** The running attempts' controls (cancel, pause, close). */
   readonly runs = new Map<string, RunControl>();
+  /** Cancels asked of a job shown `running` before its control registered (`cancelJob`): their grace. */
+  readonly cancelAsked = new Map<string, number>();
   /** Runs and hook re-runs in flight. */
   readonly active = new Set<Promise<void>>();
   readonly resources = new Map<string, ReadonlyArray<string>>();
@@ -311,7 +314,10 @@ export class Engine implements JobEngine {
     this.publish({ type: "state", job: view });
     const control = new RunControl(spends);
     this.runs.set(id, control);
+    const asked = this.cancelAsked.get(id);
+    if (asked !== undefined) control.request("cancel", asked);
     this.track(runDispatched(this, id, resources, control, lease));
+    if (asked !== undefined) this.wakeWaiters(id);
     return true;
   }
 
@@ -373,6 +379,7 @@ export class Engine implements JobEngine {
     } catch (e) {
       this.d.log("warning", `job ${id}: its directory could not be deleted: ${toFinError(e).message}`);
     }
+    await releaseInputs(this.kinds, view.kind, id, this.d.log);
   }
 
   /** A failed job's error as its family names it (`FamilySpec.mapError`, sp8b Task 4). */

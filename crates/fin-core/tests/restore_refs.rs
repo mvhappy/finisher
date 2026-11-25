@@ -20,18 +20,25 @@ fn matte_add(id: &str) -> Op {
         kind: AssetKind::Matte,
         ..AssetAdd::media(
             id,
-            "/media/matte.mp4",
+            fin_core::AssetLocation::project("media/matte.mp4"),
             secs(100),
             Some(VideoInfo::coded(1920, 1080, secs(30))),
             None,
-            "fp-matte",
+            "fp2:b5eb50603c46184f9aea1f23e02d2bf8e1701705b08a16d671e841efa1118fd4",
         )
     }
     .into()
 }
 
 fn lut_add(id: &str) -> Op {
-    let mut a = AssetAdd::media(id, "/m/look.cube", secs(1), None, None, "fp-lut");
+    let mut a = AssetAdd::media(
+        id,
+        fin_core::AssetLocation::project("m/look.cube"),
+        secs(1),
+        None,
+        None,
+        "fp2:1fd10a585211c241bf4d7a3a751b2d85ce0b9d7375da723d0a86d0e939d3f0ae",
+    );
     a.kind = AssetKind::Lut;
     a.duration = None;
     a.lut = Some(LutInfo { size: 33 });
@@ -149,7 +156,7 @@ fn restore_meets_removal_of_an_asset_its_item_names() {
             // Bob removes c1: a2 (a3) is unused. Alice then removes the asset, and bob's undo
             // (the restore, written at the record before hers) is rebased over her removal.
             let mut log = MemLog::new(p.clone());
-            log.commit("main", "s1", "bob", vec![removal.clone()]);
+            log.commit("main", "s1", BOB, vec![removal.clone()]);
             log.commit(
                 "main",
                 "a1",
@@ -158,7 +165,7 @@ fn restore_meets_removal_of_an_asset_its_item_names() {
             );
             let before = log.state("main");
             let e = log
-                .undo("main", "bob", "u1")
+                .undo("main", BOB, "u1")
                 .expect_err(&format!("{name} of an item naming {asset} applied"));
             assert_eq!(
                 blame(&e),
@@ -168,8 +175,8 @@ fn restore_meets_removal_of_an_asset_its_item_names() {
             assert_eq!(log.state("main"), before, "{name} {asset}");
             // Without her removal, the undo is the restore.
             let mut log = MemLog::new(p.clone());
-            log.commit("main", "s1", "bob", vec![removal]);
-            let u = log.undo("main", "bob", "u1").unwrap();
+            log.commit("main", "s1", BOB, vec![removal]);
+            let u = log.undo("main", BOB, "u1").unwrap();
             assert!(u.record.resolved.iter().any(|o| o.name() == name), "{name}");
             assert_eq!(log.state("main"), p, "{name} {asset}");
         }

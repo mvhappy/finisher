@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Envelope, ExportPage } from "@finisher/core-types";
+import { type Envelope, type ExportPage, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, FontManager, Journal, kindVersion, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, waitFor } from "./fontserver.ts";
@@ -50,17 +50,17 @@ async function create(data = serverData): Promise<Engine> {
 }
 
 function tx(txId: string, baseRev: number, ops: unknown[], branch = "main", author = "test"): string {
-  return JSON.stringify({ txId, author, branch, baseRev, schemaVersion: 2, ops });
+  return JSON.stringify({ txId, author, branch, baseRev, schemaVersion: SCHEMA_VERSION, ops });
 }
 
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: null,
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 
 /** The asset `project()` minted (`a1_<tag>`) and the project's device tag (spec 4 §4.9.1). */
@@ -248,14 +248,14 @@ describe("log.commit from history calls", () => {
     expect(at(byTx(all, U(15)), 0).payload).toMatchObject({ record: "revert", outcome: "noOp", code: "ALREADY_REVERTED" });
   });
 
-  test("drop_is_log_commit_v2", async () => {
+  test("drop_is_log_commit_v3", async () => {
     const j = open();
     const e = await project();
     await e.branchCreate(req({ txId: U(10), name: "feature", from: "main" }));
     await e.commit(tx(U(11), 2, [insert(10)], tag.id("br1")));
     await e.drop(req({ txId: U(12), into: "main", from: "feature", drops: [U(11)] }));
     const c = at(byTx(await commits(j), U(12)), 0);
-    expect(c.kv).toBe(2);
+    expect(c.kv).toBe(3);
     expect(c.payload).toMatchObject({ record: "drop", outcome: "accepted" });
   });
 
@@ -443,8 +443,8 @@ describe("intents (training)", () => {
     expect(c.payload.baseRev).toBe(1);
     // The asset path is a keyed path token, never the path.
     const first = at(await commits(j), 0);
-    expect(first.payload.intent[0].ops[0].path).toMatch(/^<other>\/k1:[0-9a-f]{32}\.mov$/);
-    expect(JSON.stringify(await entries(j))).not.toContain("/media/a.mov");
+    expect(first.payload.intent[0].ops[0].location).toEqual({ root: { kind: "project" }, path: expect.stringMatching(/^<project>\/k1:[0-9a-f]{32}\.mov$/) });
+    expect(JSON.stringify(await entries(j))).not.toContain("media/a.mov");
     // A history call's intent is its records.
     await e.undo(req({ txId: U(4), branch: "main" }));
     const undo = (await commits(j)).at(-1)!;
@@ -469,12 +469,41 @@ describe("intents (training)", () => {
     const c = (await commits(j)).at(-1)!;
     expect(c.payload.outcome).toBe("conflict");
     expect(c.payload.intent).toEqual([expect.objectContaining({ txId: U(4), baseRev: 2, ops: [{ op: "item.delete", item: tag.id("c1"), mode: "ripple" }] })]);
+    // A refused write keeps the `seenRev` it was sent with (#645): here, one without its generation.
+    const seen = JSON.stringify({ ...JSON.parse(tx(U(5), 3, [insert(20)])), seenRev: 2 });
+    expect((await rejection(e.commit(seen))).code).toBe("INVALID_OP");
+    const r = (await commits(j)).at(-1)!;
+    expect(r.payload).toMatchObject({ outcome: "refused", code: "INVALID_OP" });
+    expect(r.payload.intent).toEqual([expect.objectContaining({ txId: U(5), seenRev: 2 })]);
+    expect(r.payload.intent[0].stack).toBeUndefined();
+  });
+
+  test("intent_keeps_seen_rev_and_a_keyed_stack", async () => {
+    const j = open(training);
+    const e = await project();
+    const snap = JSON.parse(await e.snapshot("main")) as { rev: number; generation: unknown };
+    // An accepted write's `seenRev`, as stamped (#645).
+    const seen = JSON.stringify({ ...JSON.parse(tx(U(3), snap.rev, [insert(20)])), seenRev: snap.rev });
+    await e.commit(seen, undefined, JSON.stringify({ seenGeneration: snap.generation }));
+    const c = (await commits(j)).at(-1)!;
+    expect(c.payload.outcome).toBe("accepted");
+    expect(c.payload.intent[0]).toMatchObject({ txId: U(3), seenRev: snap.rev });
+    // An agent session's record, then the owner's rollback of it on the session's stack: the
+    // stack is keyed, as that session's author is.
+    await e.commit(tx(U(4), snap.rev + 1, [insert(30)], "main", "agent:editor:s1"));
+    await e.undo(req({ txId: U(5), branch: "main", author: "Someone Real", stack: "agent:editor:s1" }));
+    const [agent, undo] = rows((await commits(j)).slice(-2), 2);
+    expect(undo.payload).toMatchObject({ record: "undo", outcome: "accepted" });
+    expect(undo.payload.intent[0].stack).toMatch(KEYED);
+    expect(undo.payload.intent[0].stack).toBe(agent.payload.intent[0].author);
+    expect(undo.payload.intent[0].seenRev).toBeUndefined();
+    expect(JSON.stringify(await entries(j))).not.toContain("agent:editor");
   });
 
   test("oversized_intent_is_omitted", async () => {
     const j = open(training);
     const e = await create();
-    const ops = Array.from({ length: 300 }, (_, i) => ({ ...addAsset, id: `$a${i}`, fingerprint: `fingerprint-${i}`.padEnd(40, "x") }));
+    const ops = Array.from({ length: 300 }, (_, i) => ({ ...addAsset, id: `$a${i}`, fingerprint: `fp2:${i.toString(16).padStart(64, "0")}` }));
     await e.commit(tx(U(1), 0, ops));
     const [c] = rows(await commits(j), 1);
     expect(c.payload.outcome).toBe("accepted");

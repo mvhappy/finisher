@@ -19,7 +19,7 @@ import {
   type Snapshot,
   WRITE_RPCS,
 } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewPlan } from "@finisher/core-types";
+import { type BranchView, type CommittedTx, type ReviewPlan, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -85,7 +85,8 @@ function engineOf(e: Engine): ReviewEngine {
   };
 }
 
-const asset = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+/** An `asset.add` of its own file below the project folder, with a made-up `fp2` fingerprint named by `txId` (arch D40). */
+const asset = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: `fp2:${Buffer.from(txId).toString("hex").padEnd(64, "0").slice(0, 64)}` });
 
 interface Fixture {
   readonly e: Engine;
@@ -110,11 +111,11 @@ async function fixture(txIds: ReadonlyArray<string> = ["f1", "f2"], wrap: (e: Re
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [asset("m0")] }));
-  const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }))) as { branch: BranchView };
-  const feature = created.branch.id;
+  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [asset("m0")] }));
+  const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }))) as { branchInfo: BranchView };
+  const feature = created.branchInfo.id;
   const commitOn = async (branch: string, txId: string) => {
-    await e.commit(JSON.stringify({ txId, author: AGENT_AUTHOR, branch, baseRev: await e.head(branch), schemaVersion: 2, ops: [asset(txId)] }));
+    await e.commit(JSON.stringify({ txId, author: AGENT_AUTHOR, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   };
   for (const t of txIds) await commitOn(feature, t);
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
@@ -733,20 +734,22 @@ describe("no_rpc_reaches_auto_merge", () => {
     try {
       const local = await connectProved({ info, serverData }, "local");
       clients.push(local);
-      // A project, an agent's branch and an open review of it.
+      // A project, a branch and an open review of it. A person's principal may not write as an
+      // agent (`reservedAuthor`, arch D44), so `local` writes the branch under a person's name;
+      // the auto-merge checks never read the author.
       const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
       ok(await commit(local, projectId, tx("m0", 0, [asset("m0")])));
-      const made = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }));
+      const made = ok<{ branchInfo: BranchView }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" }));
       const headOf = async (id: string) => ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId, all: true })).branches.find((b) => b.id === id)!.head;
-      for (const t of ["f1", "f2"]) ok(await commit(local, projectId, { ...tx(t, await headOf(made.branch.id), [asset(t)]), branch: made.branch.id, author: AGENT_AUTHOR }));
-      const { item } = ok<{ item: ReviewItem }>(await local.call("review.request", { projectId, source: "feature", title: "Please look" }));
+      for (const t of ["f1", "f2"]) ok(await commit(local, projectId, { ...tx(t, await headOf(made.branchInfo.id), [asset(t)]), branch: made.branchInfo.id, author: "ann" }));
+      const { review: item } = ok<{ review: ReviewItem }>(await local.call("review.request", { projectId, source: "feature", title: "Please look" }));
       const callers: ReadonlyArray<[string, NdjsonClient]> = [["local", local]];
       // Closing the item would leave `review.merge` nothing to merge: it goes after the merge.
       const LAST = new Set(["review.close", "server.stop", "auth.revokeSelf"]);
       const tags = RPC_TAGS.filter((t) => !LAST.has(t));
       const sweep = async (c: NdjsonClient, tag: string) => {
         const now = await Promise.race([local.call("review.get", { itemId: item.id }), new Promise<undefined>((r) => setTimeout(r, 2_000))]);
-        const snapshot = now?.ok === true ? (now.value as { item: ReviewItem }).item.snapshot! : item.snapshot!;
+        const snapshot = now?.ok === true ? (now.value as { review: ReviewItem }).review.snapshot! : item.snapshot!;
         const payload = permissive(tag, { projectId, itemId: item.id, branch: "feature", snapshot, origins: ["f1", "f2"] });
         if (STREAM_RPCS.includes(tag)) {
           const s = c.stream(tag, payload, () => undefined);
@@ -758,7 +761,7 @@ describe("no_rpc_reaches_auto_merge", () => {
       };
       for (const [, c] of callers) for (const tag of tags) await sweep(c, tag);
       // The sweep reached the review handlers: `local` merged the item by hand.
-      expect(ok<{ item: ReviewItem }>(await local.call("review.get", { itemId: item.id })).item.state).toBe("merged");
+      expect(ok<{ review: ReviewItem }>(await local.call("review.get", { itemId: item.id })).review.state).toBe("merged");
       for (const [, c] of callers) for (const tag of LAST) await sweep(c, tag).catch(() => undefined);
       expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
     } finally {

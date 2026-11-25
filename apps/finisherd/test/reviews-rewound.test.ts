@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, ReviewItem } from "@finisher/contracts";
-import type { BranchView, CommittedTx, Generation, ReviewPlan } from "@finisher/core-types";
+import { type BranchView, type CommittedTx, type Generation, type ReviewPlan, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -44,7 +44,8 @@ const fail = (e: Effect.Effect<unknown, FinError>) => Effect.runPromise(Effect.f
 const json = <A>(f: () => Promise<string>): Effect.Effect<A, FinError> => Effect.tryPromise({ try: async () => JSON.parse(await f()) as A, catch: toFinError });
 
 const person = callerOf(LOCAL, { actor: { kind: "user" } }, "socket");
-const asset = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+/** An `asset.add` of its own file below the project folder, with a made-up `fp2` fingerprint named by `txId` (arch D40). */
+const asset = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: `fp2:${Buffer.from(txId).toString("hex").padEnd(64, "0").slice(0, 64)}` });
 
 interface Fixture {
   readonly e: Engine;
@@ -67,9 +68,9 @@ async function fixture(): Promise<Fixture> {
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }));
-  const side = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-side", author: "u", name: "side", from: "main" }))) as { branch: BranchView }).branch.id;
-  for (const txId of ["s1", "s2"]) await e.commit(JSON.stringify({ txId, author: "u", branch: side, baseRev: await e.head(side), schemaVersion: 2, ops: [asset(txId)] }));
+  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }));
+  const side = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-side", author: "u", name: "side", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
+  for (const txId of ["s1", "s2"]) await e.commit(JSON.stringify({ txId, author: "u", branch: side, baseRev: await e.head(side), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
   const sent: Fixture["sent"] = [];
@@ -96,7 +97,7 @@ const decide = (f: Fixture, item: ReviewItem, decision: "accept" | "reject") =>
   f.reviews.workflow.decide(person, { itemId: item.id, expect: current(f, item).snapshot!, decisions: ["s1", "s2"].map((txId) => ({ txId, decision })) });
 const merge = (f: Fixture, item: ReviewItem, idemKey: string) => mergeReview(f.reviews.workflow, person, { itemId: item.id, expect: current(f, item).snapshot!, idemKey });
 /** The source's generation now, as a fresh review plan reports it. */
-const generation = async (f: Fixture) => (JSON.parse(await f.e.reviewPlan(JSON.stringify({ from: f.side, into: "main" }))) as ReviewPlan).source.generation;
+const generation = async (f: Fixture) => (JSON.parse(await f.e.reviewPlan(JSON.stringify({ from: f.side, into: "main" }))) as ReviewPlan).sourceHead.branchGeneration;
 const dropsOnMain = async (f: Fixture) => (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "drop").length;
 
 const rewound = (item: ReviewItem) => ({

@@ -86,14 +86,34 @@ export function makeRoot(tasks: readonly EvalTask[]): { root: string; cache: str
 
 export const loaded = (tasksDir: string, tasks: readonly EvalTask[]): LoadedTask[] => tasks.map((task) => ({ task, dir: join(tasksDir, task.id) }));
 
-/** Sessions the run's server holds (all projects), read-only. */
+/**
+ * Sessions the run's server holds (all projects). Opened read-write, though it only reads: the
+ * first reader after a stopped server recovers its WAL, which a read-only connection cannot. On Windows a server that was just
+ * stopped (or killed) keeps its files for a moment after its pid is gone, and the first reader's
+ * WAL recovery fails `SQLITE_IOERR_TRUNCATE` (#488, 1546): an I/O error is retried for 10 s.
+ */
 export function sessionCount(runDir: string): number {
-  const db = new DatabaseSync(join(runDir, "server", "control.db"), { readOnly: true });
-  try {
-    return (db.prepare("SELECT count(*) AS n FROM sessions").get() as { n: number }).n;
-  } finally {
-    db.close();
+  const until = Date.now() + 10_000;
+  for (;;) {
+    const db = new DatabaseSync(join(runDir, "server", "control.db"));
+    try {
+      return (db.prepare("SELECT count(*) AS n FROM sessions").get() as { n: number }).n;
+    } catch (e) {
+      // SQLITE_IOERR and its extended codes (low byte 10).
+      if (((e as { errcode?: number }).errcode ?? 0) % 256 !== 10 || Date.now() > until) throw e;
+    } finally {
+      db.close();
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
+}
+
+/**
+ * Whether a runner process killed itself (`crashPoint`'s `process.kill(pid, "SIGKILL")`): on POSIX
+ * it ends by that signal; Windows has no signals, so it ends with none and a non-zero exit code.
+ */
+export function killedItself(r: { readonly status: number | null; readonly signal: string | null }, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32" ? r.signal === null && r.status !== null && r.status !== 0 : r.signal === "SIGKILL";
 }
 
 /** What a scripted runner process takes: a drive's plain options and the fake's scripts. */

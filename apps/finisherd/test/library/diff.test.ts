@@ -224,21 +224,21 @@ describe("renames, hard links and moves", () => {
   test("rename_keeps_id_and_fp", async () => {
     await apply("s1", batch([dirEntry([], "A"), dirEntry([], "B"), ...tree("A", "a.mov")], [done([], 2), done(["A"], 1), done(["B"], 0)]));
     const old = rows()["A/a.mov"]!;
-    await run(probe(old.id as number, "fp1:a"));
+    await run(probe(old.id as number, "fp2:a"));
     // B listed before A: the new row waits on `renameOf`, then A's listing resolves it.
     await apply("s2", batch(tree("B", "z.mov"), [done(["B"], 1)]));
     expect(rows()["B/z.mov"]).toMatchObject({ renameOf: old.id, hardlink: 1 });
     expect(await apply("s2", batch([], [done(["A"], 0)]))).toMatchObject({ suspect: 1 });
     now += 61_000;
     expect(await apply("s3", batch([entry(["A"], "other.mov")], [done(["A"], 1)]))).toMatchObject({ renamed: 1 });
-    expect(rows()["B/z.mov"]).toMatchObject({ id: old.id, fp: "fp1:a", firstSeen: old.firstSeen, state: "present", hardlink: 0, renameOf: null });
+    expect(rows()["B/z.mov"]).toMatchObject({ id: old.id, fp: "fp2:a", firstSeen: old.firstSeen, state: "present", hardlink: 0, renameOf: null });
     expect(rows()["A/a.mov"]).toBeUndefined();
     // Back to A, with B closed first this time: the missing row is taken over at once.
     await apply("s4", batch([], [done(["B"], 0)]));
     now += 61_000;
     expect(await apply("s5", batch([], [done(["B"], 0)]))).toMatchObject({ missing: 1 });
     expect(await apply("s6", batch([entry(["A"], "other.mov"), ...tree("A", "a.mov")], [done(["A"], 2)]))).toMatchObject({ renamed: 1, added: 0 });
-    expect(rows()["A/a.mov"]).toMatchObject({ id: old.id, fp: "fp1:a", state: "present" });
+    expect(rows()["A/a.mov"]).toMatchObject({ id: old.id, fp: "fp2:a", state: "present" });
     const hits = await run(c.reader.search(lib, { query: "a.mov", limit: 10 }));
     expect(hits.hits.map((h) => h.id)).toContain(old.id);
     expect((await run(c.reader.search(lib, { query: "z", limit: 10 }))).hits).toEqual([]);
@@ -272,28 +272,28 @@ describe("renames, hard links and moves", () => {
   test("move_by_fingerprint_merges", async () => {
     await apply("s1", batch([dirEntry([], "A"), dirEntry([], "B"), entry(["A"], "a.mov")], [done([], 2), done(["A"], 1), done(["B"], 0)]));
     const old = rows()["A/a.mov"]!;
-    await run(probe(old.id as number, "fp1:same"));
+    await run(probe(old.id as number, "fp2:same"));
     await apply("s2", batch([entry(["A"], "x.mov"), entry(["B"], "copy.mov")], [done(["A"], 1), done(["B"], 1)]));
     const fresh = rows()["B/copy.mov"]!;
     expect(rows()["A/a.mov"]).toMatchObject({ state: "missing" });
-    expect(await run(probe(fresh.id as number, "fp1:same"))).toEqual({ updated: 1, stale: 0, moved: [{ from: fresh.id, to: old.id }], probed: [{ fileId: old.id, fp: "fp1:same" }] });
-    expect(rows()["B/copy.mov"]).toMatchObject({ id: old.id, firstSeen: old.firstSeen, state: "present", fp: "fp1:same" });
+    expect(await run(probe(fresh.id as number, "fp2:same"))).toEqual({ updated: 1, stale: 0, moved: [{ from: fresh.id, to: old.id }], probed: [{ fileId: old.id, fp: "fp2:same" }] });
+    expect(rows()["B/copy.mov"]).toMatchObject({ id: old.id, firstSeen: old.firstSeen, state: "present", fp: "fp2:same" });
     expect(rows()["A/a.mov"]).toBeUndefined();
     // A second fingerprint of a row is no move.
     const x = rows()["A/x.mov"]!;
-    await run(probe(x.id as number, "fp1:x"));
+    await run(probe(x.id as number, "fp2:x"));
     await apply("s3", batch([entry(["A"], "x2.mov")], [done(["A"], 1)]));
-    expect(await run(probe(rows()["A/x2.mov"]!.id as number, "fp1:other"))).toMatchObject({ moved: [] });
+    expect(await run(probe(rows()["A/x2.mov"]!.id as number, "fp2:other"))).toMatchObject({ moved: [] });
   });
 
   test("missing_reappears_present", async () => {
     await seed();
     const b = rows()["A/b.mov"]!;
-    await run(probe(b.id as number, "fp1:b"));
+    await run(probe(b.id as number, "fp2:b"));
     await apply("s2", batch([entry(["A"], "a.mov")], [done(["A"], 1)]));
     expect(rows()["A/b.mov"]).toMatchObject({ state: "missing" });
     expect(await apply("s3", batch([entry(["A"], "a.mov"), entry(["A"], "b.mov")], [done(["A"], 2)]))).toMatchObject({ reappeared: 1 });
-    expect(rows()["A/b.mov"]).toMatchObject({ id: b.id, state: "present", fp: "fp1:b", missingSince: null });
+    expect(rows()["A/b.mov"]).toMatchObject({ id: b.id, state: "present", fp: "fp2:b", missingSince: null });
     // Back with another size: a change, the fingerprint is gone.
     await apply("s4", batch([entry(["A"], "a.mov")], [done(["A"], 1)]));
     expect(await apply("s5", batch([entry(["A"], "a.mov"), entry(["A"], "b.mov", { size: 5 })], [done(["A"], 2)]))).toMatchObject({ changed: 1 });

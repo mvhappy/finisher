@@ -18,6 +18,9 @@ fn record(branch: &str, seq: u64, link: Link) -> Record {
         ops: vec![],
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
     };
     let mut r = Record::new_edit(
         intent.tx_id.clone(),

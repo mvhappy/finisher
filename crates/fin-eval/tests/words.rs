@@ -23,6 +23,9 @@ fn apply(p: &Project, ops: Vec<Value>) -> Project {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     let mut ids = MemIds::after(p);
@@ -31,8 +34,8 @@ fn apply(p: &Project, ops: Vec<Value>) -> Project {
 
 fn media(id: &str, video: bool, audio: bool) -> Value {
     let mut v = json!({
-        "op": "asset.add", "id": id, "kind": "media", "path": format!("media/{id}.mov"),
-        "fingerprint": "fp", "duration": "60",
+        "op": "asset.add", "id": id, "kind": "media", "location": {"root": {"kind": "project"}, "path": format!("media/{id}.mov")},
+        "fingerprint": "fp2:0000000000000000000000000000000000000000000000000000000000000000", "duration": "60",
     });
     if video {
         v["video"] = json!({"width": 1920, "height": 1080, "rate": "30"});
@@ -205,6 +208,26 @@ fn words_under_a_silent_gain_are_not_kept() {
         vec![json!({"op": "item.split", "item": c, "offset": "4", "id": "$r"})],
     );
     assert_eq!(kept(&gain(&split, &c, -80.0), &w), [false, true]);
+}
+
+/// Audit RENDER-9: a range's plan keeps a keyframed gain's whole piece (here −80 dB at 0 s
+/// rising to 0 dB at 10 s), so `gainBelow` reads only the part inside its range: −64 dB at most
+/// over 1–2 s is below the floor, though the piece reaches 0 dB later.
+#[test]
+fn gain_below_reads_only_its_range_of_a_piece() {
+    let p = apply(&base(), vec![clip("t2", "0", "a1", "0", "10")]);
+    let c = p.timelines[0].tracks[1].items[0].id.clone();
+    let key = |at: &str, db: f64| {
+        json!({"op": "keyframe.set", "item": c, "path": "audio.gain", "at": at, "value": db,
+            "interp": {"type": "linear"}})
+    };
+    let ramp = apply(&p, vec![key("0", -80.0), key("10", 0.0)]);
+    assert!(silent_by_gain_below(&ramp));
+    let late = apply(&p, vec![key("0", -80.0), key("5/2", 0.0)]);
+    assert!(
+        !silent_by_gain_below(&late),
+        "−16 dB at 2 s is above the floor"
+    );
 }
 
 #[test]

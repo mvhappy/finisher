@@ -26,7 +26,7 @@ test("the trim keeps the VP9 and AV1 files, drops the other codecs, tests and fe
   assert.match(out.get("src/bitstream_utils.rs"), /BitWriterError/);
   assert.equal(out.get("src/codec/vp9/parser.rs"), "pub struct Parser;\n");
   assert.match(out.get("Cargo.toml"), /^log = "0\.4"$/m);
-  assert.doesNotMatch(out.get("Cargo.toml").replace(/^#.*$/gm, ""), /features|release_max_level|dev-dependencies/);
+  assert.doesNotMatch(out.get("Cargo.toml").replace(/^#.*$/gm, ""), /features|release_max_level|dev-dependencies|\[lints/);
   assert.match(out.get("src/lib.rs"), /pub mod bitstream_utils;\npub mod codec;/);
 });
 

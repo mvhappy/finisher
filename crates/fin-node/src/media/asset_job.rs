@@ -1,12 +1,13 @@
 //! The inputs of a media job about one asset (plan 6B-1 Task 11: `media.probeDeep`): the
-//! manifest of that asset alone, written into the job's `in/` like `prepareMediaJob`'s, from
-//! the branch head's model. Nothing is evaluated and no snapshot is written: the worker needs
-//! only the file and the facts its opener checks.
+//! manifest of that asset alone and its input list, written into the job's `in/` like
+//! `prepareMediaJob`'s, from the branch head's model. Nothing is evaluated and no snapshot is
+//! written: the worker needs only the file, which the materialiser binds (#327).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use fin_core::{AssetKind, CoreError};
-use fin_media::jobs::{MANIFEST_VERSION, ManifestAsset, ManifestFonts, RenderManifest};
+use fin_media::jobs::{JobInputs, MANIFEST_VERSION, ManifestFonts, RenderManifest};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde::Serialize;
@@ -24,15 +25,12 @@ struct Prepared {
     /// The asset's fingerprint in the model at `rev`: the kind compares it with the one the
     /// job was submitted for (`ASSET_CHANGED`).
     fingerprint: String,
-    /// The original the manifest names (none when it is missing), for the worker's grant.
-    sources: Vec<String>,
+    /// The asset's stored string when its location is `legacy`, for the materialiser.
+    legacy: BTreeMap<String, String>,
 }
 
 fn prepare(store: &Shared, branch: &str, asset: &str, dir: PathBuf) -> Result<String> {
-    let (rev, project, project_dir) = with_store(store, |s| {
-        let (rev, project) = s.snapshot(branch).map_err(reject)?;
-        Ok((rev, project, s.project_dir().to_path_buf()))
-    })?;
+    let (rev, project) = with_store(store, |s| s.snapshot(branch).map_err(reject))?;
     let a = project.assets.get(asset).ok_or_else(|| {
         reject(
             CoreError::new("ASSET_NOT_FOUND", format!("no asset {asset} on {branch}"))
@@ -49,35 +47,29 @@ fn prepare(store: &Shared, branch: &str, asset: &str, dir: PathBuf) -> Result<St
             .with_fix("probe a video asset"),
         ));
     }
-    let (original, refused) = inputs::manifest_original(&project_dir, &a.path, &a.fingerprint);
-    let sources = original.iter().map(|o| o.path.clone()).collect();
+    let (m, input, stored) = inputs::asset_input(a).map_err(reject)?;
     let manifest = RenderManifest {
         version: MANIFEST_VERSION,
-        assets: vec![ManifestAsset {
-            asset: asset.to_string(),
-            kind: a.kind,
-            fingerprint: a.fingerprint.clone(),
-            original,
-            proxies: Vec::new(),
-            refused,
-        }],
+        assets: vec![m],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
     inputs::write_json(&dir, "manifest.json", &manifest).map_err(reject)?;
+    inputs::write_json(&dir, "inputs.json", &JobInputs::new(vec![input])).map_err(reject)?;
     encode(&Prepared {
         rev,
         fingerprint: a.fingerprint.clone(),
-        sources,
+        legacy: stored.map(|s| (asset.to_owned(), s)).into_iter().collect(),
     })
 }
 
 #[napi]
 impl Engine {
-    /// Writes `manifest.json` into `inputDir` (the job's `in/` directory, which must exist)
-    /// naming only `asset` of `branch`'s head, and resolves to `{rev, fingerprint, sources}`
-    /// JSON. Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED` for an asset that is not
-    /// `media`.
+    /// Writes `manifest.json` and `inputs.json` into `inputDir` (the job's `in/` directory,
+    /// which must exist) naming only `asset` of `branch`'s head, and resolves to
+    /// `{rev, fingerprint, legacy}` JSON (`legacy`: its stored string when its location is
+    /// `legacy`, for `materialiseMediaInputs`). Rejects `ASSET_NOT_FOUND`, and
+    /// `ASSET_TYPE_UNSUPPORTED` for an asset that is not `media`.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn prepare_asset_job<'e>(
         &self,

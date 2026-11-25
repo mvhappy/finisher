@@ -20,7 +20,7 @@
 // Every write of one server data is serialised (one permit, shared by every transport), and a
 // deferred apply keeps it until it has applied or rolled back: a later write never interleaves
 // with it, so neither the deferred apply's config nor its rollback snapshot can be stale.
-import type { FinError, SettingsPath } from "@finisher/contracts";
+import { type FinError, isDevice, type SettingsPath } from "@finisher/contracts";
 import type { Transport } from "../connections.ts";
 import { resolve } from "node:path";
 import { Effect, Semaphore } from "effect";
@@ -28,10 +28,11 @@ import { chainOf } from "../chain/chain.ts";
 import { readFileSync } from "node:fs";
 import { ServerStartError, settingsPath } from "../config.ts";
 import type { Audit } from "../control/audit.ts";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import { patchSection } from "../settings-write.ts";
 import { filesPair, RemoteListener } from "./remote.ts";
 import { checkSetting, readServerSettings, type RemoteSettings, remoteConfigOf } from "./server-settings.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
@@ -52,7 +53,7 @@ function readSection(serverData: string, key: string): unknown {
 }
 
 const asFinError = (e: unknown): FinError =>
-  e instanceof ServerStartError ? finError(e.code, e.message, e.details, e.fix) : toFinError(e);
+  e instanceof ServerStartError ? finErrorRaw(e.code, e.message, e.details, e.fix) : toFinError(e);
 
 /** Writes `path` (checked) into `settings.json` and audits it; the stored value. */
 export function patchSettings(serverData: string, path: SettingsPath, value: unknown): unknown {
@@ -97,7 +98,8 @@ export function settingsHandlers(d: SettingsDeps) {
       const write = Effect.gen(function* () {
         // A device cannot widen its own reach (review of Task 11): its roots, or TLS files it
         // would have the server read. The owner sets those from the console.
-        if (chainOf(options)?.principal.kind === "device") {
+        const by = chainOf(options)?.principal;
+        if (by !== undefined && isDevice(by)) {
           const files = path === "server.remote" && (value as { tls?: { mode?: unknown } } | null)?.tls?.mode === "files";
           if (path === "server.projectRoots" || files) {
             return yield* Effect.fail(
@@ -108,7 +110,6 @@ export function settingsHandlers(d: SettingsDeps) {
         const before = readSection(d.serverData, KEYS[path]);
         yield* Effect.try({ try: () => patchSettings(d.serverData, path, value), catch: asFinError });
         const env = d.env ?? process.env;
-        const by = chainOf(options)?.principal;
         const principal = { kind: by?.kind ?? "anonymous", id: by?.id ?? "" };
         if (path === "server.remote" && (env.FIN_LISTEN ?? "") === "") {
           const previous = d.remote.config();
@@ -161,3 +162,17 @@ export function settingsHandlers(d: SettingsDeps) {
     },
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) =>
+  settingsHandlers({
+    guard: ctx.guard,
+    serverData: ctx.admin.control.serverData ?? "",
+    remote: ctx.remoteListener,
+    audit: ctx.audit,
+    transport: ctx.connections.transport,
+    afterReply: (clientId, requestId) => {
+      const link = ctx.connections.link(clientId);
+      return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f, requestId);
+    },
+  });

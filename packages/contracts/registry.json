@@ -18,6 +18,7 @@
           "method": "project.create"
         }
       ],
+      "toolName": "project_create",
       "write": true
     },
     {
@@ -28,7 +29,8 @@
       "group": "project",
       "id": "project.open",
       "identity": [
-        "dir"
+        "dir",
+        "projectId"
       ],
       "mutates": true,
       "name": "project.open",
@@ -37,6 +39,23 @@
           "method": "project.open"
         }
       ],
+      "toolName": "project_open",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "project",
+      "id": "project.list",
+      "identity": [],
+      "mutates": false,
+      "name": "project.list",
+      "rpcs": [
+        {
+          "method": "project.list"
+        }
+      ],
+      "toolName": "project_list",
       "write": false
     },
     {
@@ -54,6 +73,7 @@
           "method": "project.status"
         }
       ],
+      "toolName": "project_status",
       "write": false
     },
     {
@@ -71,6 +91,7 @@
           "method": "project.takeover"
         }
       ],
+      "toolName": "project_takeover",
       "write": false
     },
     {
@@ -88,6 +109,7 @@
           "method": "project.verify"
         }
       ],
+      "toolName": "project_verify",
       "write": false
     },
     {
@@ -105,6 +127,7 @@
           "method": "project.rebuild"
         }
       ],
+      "toolName": "project_rebuild",
       "write": false
     },
     {
@@ -122,6 +145,7 @@
           "method": "project.compact"
         }
       ],
+      "toolName": "project_compact",
       "write": false
     },
     {
@@ -144,6 +168,7 @@
           "method": "project.recover"
         }
       ],
+      "toolName": "project_recover",
       "write": true
     },
     {
@@ -164,6 +189,7 @@
           "method": "project.acknowledgeSalvage"
         }
       ],
+      "toolName": "project_acknowledge",
       "write": false
     },
     {
@@ -181,6 +207,7 @@
           "method": "project.status"
         }
       ],
+      "toolName": "status",
       "write": false
     },
     {
@@ -203,6 +230,7 @@
           "method": "media.look"
         }
       ],
+      "toolName": "look",
       "write": false
     },
     {
@@ -224,6 +252,7 @@
           "method": "media.listen"
         }
       ],
+      "toolName": "listen",
       "write": false
     },
     {
@@ -252,6 +281,7 @@
           "method": "media.templates"
         }
       ],
+      "toolName": "render",
       "write": false
     },
     {
@@ -266,6 +296,7 @@
       "mutates": false,
       "name": "view",
       "rpcs": [],
+      "toolName": "view",
       "write": false
     },
     {
@@ -285,6 +316,7 @@
           "method": "branch.create"
         }
       ],
+      "toolName": "branch_new",
       "write": true
     },
     {
@@ -303,6 +335,7 @@
           "method": "branch.list"
         }
       ],
+      "toolName": "branch_ls",
       "write": false
     },
     {
@@ -327,6 +360,7 @@
           "method": "branch.set"
         }
       ],
+      "toolName": "branch_rename",
       "write": true
     },
     {
@@ -351,6 +385,7 @@
           "method": "branch.set"
         }
       ],
+      "toolName": "branch_archive",
       "write": true
     },
     {
@@ -362,6 +397,7 @@
       "mutates": true,
       "name": "branch.default",
       "rpcs": [],
+      "toolName": "branch_default",
       "write": false
     },
     {
@@ -381,6 +417,7 @@
           "method": "history.checkpoint"
         }
       ],
+      "toolName": "checkpoint",
       "write": true
     },
     {
@@ -400,6 +437,7 @@
           "method": "history.undo"
         }
       ],
+      "toolName": "undo",
       "write": true
     },
     {
@@ -418,6 +456,7 @@
           "method": "history.redo"
         }
       ],
+      "toolName": "redo",
       "write": true
     },
     {
@@ -437,6 +476,7 @@
           "method": "history.merge"
         }
       ],
+      "toolName": "merge",
       "write": true
     },
     {
@@ -456,6 +496,7 @@
           "method": "history.cherryPick"
         }
       ],
+      "toolName": "cherry-pick",
       "write": true
     },
     {
@@ -477,6 +518,7 @@
           "method": "history.drop"
         }
       ],
+      "toolName": "drop",
       "write": true
     },
     {
@@ -496,6 +538,7 @@
           "method": "review.request"
         }
       ],
+      "toolName": "review_request",
       "write": true
     },
     {
@@ -515,6 +558,7 @@
           "method": "review.list"
         }
       ],
+      "toolName": "review_ls",
       "write": false
     },
     {
@@ -532,6 +576,7 @@
           "method": "review.get"
         }
       ],
+      "toolName": "review_show",
       "write": false
     },
     {
@@ -549,6 +594,7 @@
           "method": "review.refresh"
         }
       ],
+      "toolName": "review_refresh",
       "write": true
     },
     {
@@ -567,6 +613,7 @@
           "method": "review.comment"
         }
       ],
+      "toolName": "review_comment",
       "write": true
     },
     {
@@ -586,6 +633,7 @@
           "method": "review.decide"
         }
       ],
+      "toolName": "review_decide",
       "write": true
     },
     {
@@ -604,6 +652,7 @@
           "method": "review.merge"
         }
       ],
+      "toolName": "review_merge",
       "write": true
     },
     {
@@ -622,6 +671,7 @@
           "method": "review.close"
         }
       ],
+      "toolName": "review_close",
       "write": true
     },
     {
@@ -641,6 +691,7 @@
           "method": "history.revert"
         }
       ],
+      "toolName": "revert",
       "write": true
     },
     {
@@ -660,6 +711,7 @@
           "method": "branch.create"
         }
       ],
+      "toolName": "try",
       "write": true
     },
     {
@@ -679,6 +731,7 @@
           "method": "history.merge"
         }
       ],
+      "toolName": "try_keep",
       "write": true
     },
     {
@@ -701,6 +754,7 @@
           "method": "branch.set"
         }
       ],
+      "toolName": "try_drop",
       "write": true
     },
     {
@@ -725,6 +779,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "asset_add",
       "write": true
     },
     {
@@ -754,6 +809,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "clip_insert",
       "write": true
     },
     {
@@ -782,6 +838,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "clip_trim",
       "write": true
     },
     {
@@ -810,6 +867,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "clip_delete",
       "write": true
     },
     {
@@ -833,6 +891,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "image_insert",
       "write": true
     },
     {
@@ -856,6 +915,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "graphic_insert",
       "write": true
     },
     {
@@ -879,6 +939,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_insert",
       "write": true
     },
     {
@@ -901,6 +962,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_move",
       "write": true
     },
     {
@@ -923,6 +985,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_split",
       "write": true
     },
     {
@@ -951,6 +1014,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_delete",
       "write": true
     },
     {
@@ -979,6 +1043,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_trim",
       "write": true
     },
     {
@@ -1001,6 +1066,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_slip",
       "write": true
     },
     {
@@ -1023,6 +1089,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_slide",
       "write": true
     },
     {
@@ -1045,6 +1112,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_link",
       "write": true
     },
     {
@@ -1067,6 +1135,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "item_unlink",
       "write": true
     },
     {
@@ -1089,6 +1158,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "transition_set",
       "write": true
     },
     {
@@ -1111,6 +1181,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "transition_remove",
       "write": true
     },
     {
@@ -1133,6 +1204,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "track_add",
       "write": true
     },
     {
@@ -1155,6 +1227,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "track_remove",
       "write": true
     },
     {
@@ -1177,6 +1250,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "track_move",
       "write": true
     },
     {
@@ -1199,6 +1273,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "track_set",
       "write": true
     },
     {
@@ -1221,6 +1296,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "timeline_add",
       "write": true
     },
     {
@@ -1243,6 +1319,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "timeline_set",
       "write": true
     },
     {
@@ -1265,6 +1342,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "timeline_remove",
       "write": true
     },
     {
@@ -1287,6 +1365,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "marker_add",
       "write": true
     },
     {
@@ -1309,6 +1388,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "marker_set",
       "write": true
     },
     {
@@ -1331,6 +1411,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "marker_remove",
       "write": true
     },
     {
@@ -1353,6 +1434,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "bin_add",
       "write": true
     },
     {
@@ -1375,6 +1457,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "bin_move",
       "write": true
     },
     {
@@ -1397,6 +1480,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "bin_remove",
       "write": true
     },
     {
@@ -1419,6 +1503,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "asset_move",
       "write": true
     },
     {
@@ -1441,6 +1526,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "asset_remove",
       "write": true
     },
     {
@@ -1466,7 +1552,48 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "asset_reprobe",
       "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "id": "asset.hash",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.hash",
+      "rpcs": [
+        {
+          "method": "asset.hash"
+        }
+      ],
+      "toolName": "asset_hash",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "id": "asset.relink",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.relink",
+      "rpcs": [
+        {
+          "method": "asset.relink"
+        }
+      ],
+      "toolName": "asset_relink",
+      "write": false
     },
     {
       "argKinds": {},
@@ -1488,6 +1615,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "param_set",
       "write": true
     },
     {
@@ -1510,6 +1638,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "keyframe_set",
       "write": true
     },
     {
@@ -1532,6 +1661,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "keyframe_remove",
       "write": true
     },
     {
@@ -1554,6 +1684,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "effect_add",
       "write": true
     },
     {
@@ -1576,6 +1707,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "effect_remove",
       "write": true
     },
     {
@@ -1598,6 +1730,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "effect_move",
       "write": true
     },
     {
@@ -1620,6 +1753,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "mask_set",
       "write": true
     },
     {
@@ -1642,6 +1776,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "mask_remove",
       "write": true
     },
     {
@@ -1668,6 +1803,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "caption_import",
       "write": true
     },
     {
@@ -1690,6 +1826,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "caption_set-text",
       "write": true
     },
     {
@@ -1712,6 +1849,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "caption_split",
       "write": true
     },
     {
@@ -1734,6 +1872,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "caption_merge",
       "write": true
     },
     {
@@ -1756,6 +1895,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "caption_style",
       "write": true
     },
     {
@@ -1778,6 +1918,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "style_add",
       "write": true
     },
     {
@@ -1798,8 +1939,15 @@
             "tx.ops.*.op": "style.set"
           },
           "method": "tx.commit"
+        },
+        {
+          "match": {
+            "tx.ops.*.op": "style.setSafeArea"
+          },
+          "method": "tx.commit"
         }
       ],
+      "toolName": "style_set",
       "write": true
     },
     {
@@ -1822,6 +1970,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "style_remove",
       "write": true
     },
     {
@@ -1833,6 +1982,7 @@
       "mutates": false,
       "name": "style.ls",
       "rpcs": [],
+      "toolName": "style_ls",
       "write": false
     },
     {
@@ -1853,6 +2003,7 @@
           "method": "eval.frame"
         }
       ],
+      "toolName": "eval_frame",
       "write": false
     },
     {
@@ -1874,6 +2025,7 @@
           "method": "eval.audio"
         }
       ],
+      "toolName": "eval_audio",
       "write": false
     },
     {
@@ -1889,6 +2041,7 @@
           "method": "media.capabilities"
         }
       ],
+      "toolName": "media_caps",
       "write": false
     },
     {
@@ -1904,6 +2057,7 @@
           "method": "media.cache.status"
         }
       ],
+      "toolName": "cache_status",
       "write": false
     },
     {
@@ -1921,6 +2075,7 @@
           "method": "media.cache.gc"
         }
       ],
+      "toolName": "cache_gc",
       "write": false
     },
     {
@@ -1940,6 +2095,7 @@
           "method": "media.probeDeep"
         }
       ],
+      "toolName": "media_probe",
       "write": false
     },
     {
@@ -1961,6 +2117,7 @@
           "method": "media.proxy"
         }
       ],
+      "toolName": "media_proxy",
       "write": false
     },
     {
@@ -1980,6 +2137,7 @@
           "method": "media.proxy.status"
         }
       ],
+      "toolName": "media_status",
       "write": false
     },
     {
@@ -2003,6 +2161,7 @@
           "method": "media.thumbs"
         }
       ],
+      "toolName": "media_thumbs",
       "write": false
     },
     {
@@ -2023,6 +2182,7 @@
           "method": "media.pcm"
         }
       ],
+      "toolName": "media_pcm",
       "write": false
     },
     {
@@ -2042,6 +2202,7 @@
           "method": "media.waveform"
         }
       ],
+      "toolName": "media_wave",
       "write": false
     },
     {
@@ -2057,6 +2218,7 @@
           "method": "fonts.catalog"
         }
       ],
+      "toolName": "fonts_ls",
       "write": false
     },
     {
@@ -2077,6 +2239,7 @@
           "method": "fonts.fetch"
         }
       ],
+      "toolName": "fonts_fetch",
       "write": false
     },
     {
@@ -2092,6 +2255,7 @@
           "method": "fonts.status"
         }
       ],
+      "toolName": "fonts_status",
       "write": false
     },
     {
@@ -2114,6 +2278,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "fonts_pin",
       "write": true
     },
     {
@@ -2136,6 +2301,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "fonts_repin",
       "write": true
     },
     {
@@ -2158,6 +2324,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "fonts_unpin",
       "write": true
     },
     {
@@ -2173,6 +2340,7 @@
           "method": "diagnostics.status"
         }
       ],
+      "toolName": "diagnostics_show",
       "write": false
     },
     {
@@ -2188,6 +2356,7 @@
           "method": "diagnostics.export"
         }
       ],
+      "toolName": "diagnostics_export",
       "write": false
     },
     {
@@ -2205,6 +2374,7 @@
           "method": "diagnostics.purge"
         }
       ],
+      "toolName": "diagnostics_purge",
       "write": false
     },
     {
@@ -2222,6 +2392,7 @@
           "method": "diagnostics.project"
         }
       ],
+      "toolName": "diagnostics_project",
       "write": false
     },
     {
@@ -2237,6 +2408,7 @@
           "method": "diagnostics.consent"
         }
       ],
+      "toolName": "diagnostics_consent",
       "write": false
     },
     {
@@ -2251,6 +2423,7 @@
       "mutates": false,
       "name": "track.ls",
       "rpcs": [],
+      "toolName": "track_ls",
       "write": false
     },
     {
@@ -2265,6 +2438,7 @@
       "mutates": false,
       "name": "asset.ls",
       "rpcs": [],
+      "toolName": "asset_ls",
       "write": false
     },
     {
@@ -2279,6 +2453,7 @@
       "mutates": false,
       "name": "bin.ls",
       "rpcs": [],
+      "toolName": "bin_ls",
       "write": false
     },
     {
@@ -2293,6 +2468,7 @@
       "mutates": false,
       "name": "effect.ls",
       "rpcs": [],
+      "toolName": "effect_ls",
       "write": false
     },
     {
@@ -2311,6 +2487,7 @@
           "method": "history.log"
         }
       ],
+      "toolName": "log",
       "write": false
     },
     {
@@ -2330,6 +2507,7 @@
           "method": "plugin.search"
         }
       ],
+      "toolName": "plugin_search",
       "write": false
     },
     {
@@ -2347,6 +2525,7 @@
           "method": "plugin.info"
         }
       ],
+      "toolName": "plugin_info",
       "write": false
     },
     {
@@ -2362,6 +2541,7 @@
           "method": "plugin.list"
         }
       ],
+      "toolName": "plugin_ls",
       "write": false
     },
     {
@@ -2379,6 +2559,7 @@
           "method": "plugin.suggest"
         }
       ],
+      "toolName": "plugin_suggest",
       "write": false
     },
     {
@@ -2414,6 +2595,7 @@
           "method": "plugin.install"
         }
       ],
+      "toolName": "plugin_install",
       "write": false
     },
     {
@@ -2436,6 +2618,7 @@
           "method": "plugin.plan"
         }
       ],
+      "toolName": "plugin_update",
       "write": false
     },
     {
@@ -2453,6 +2636,7 @@
           "method": "plugin.remove"
         }
       ],
+      "toolName": "plugin_rm",
       "write": false
     },
     {
@@ -2470,6 +2654,7 @@
           "method": "plugin.enable"
         }
       ],
+      "toolName": "plugin_enable",
       "write": false
     },
     {
@@ -2487,6 +2672,7 @@
           "method": "plugin.disable"
         }
       ],
+      "toolName": "plugin_disable",
       "write": false
     },
     {
@@ -2502,6 +2688,7 @@
           "method": "plugin.commands"
         }
       ],
+      "toolName": "plugin_commands",
       "write": false
     },
     {
@@ -2517,6 +2704,7 @@
           "method": "registry.list"
         }
       ],
+      "toolName": "registry_ls",
       "write": false
     },
     {
@@ -2534,6 +2722,7 @@
           "method": "registry.status"
         }
       ],
+      "toolName": "registry_status",
       "write": false
     },
     {
@@ -2551,6 +2740,7 @@
           "method": "registry.refresh"
         }
       ],
+      "toolName": "registry_refresh",
       "write": false
     },
     {
@@ -2572,6 +2762,7 @@
           "method": "registry.add"
         }
       ],
+      "toolName": "registry_add",
       "write": false
     },
     {
@@ -2589,6 +2780,7 @@
           "method": "registry.remove"
         }
       ],
+      "toolName": "registry_rm",
       "write": false
     },
     {
@@ -2606,6 +2798,7 @@
           "method": "registry.forget"
         }
       ],
+      "toolName": "registry_forget",
       "write": false
     },
     {
@@ -2626,6 +2819,7 @@
           "method": "jobs.list"
         }
       ],
+      "toolName": "job_ls",
       "write": false
     },
     {
@@ -2643,6 +2837,7 @@
           "method": "jobs.get"
         }
       ],
+      "toolName": "job_show",
       "write": false
     },
     {
@@ -2660,6 +2855,7 @@
           "method": "jobs.cancel"
         }
       ],
+      "toolName": "job_cancel",
       "write": false
     },
     {
@@ -2677,6 +2873,7 @@
           "method": "jobs.pause"
         }
       ],
+      "toolName": "job_pause",
       "write": false
     },
     {
@@ -2694,6 +2891,7 @@
           "method": "jobs.resume"
         }
       ],
+      "toolName": "job_resume",
       "write": false
     },
     {
@@ -2712,6 +2910,7 @@
           "method": "jobs.wait"
         }
       ],
+      "toolName": "wait",
       "write": false
     },
     {
@@ -2727,6 +2926,7 @@
           "method": "library.list"
         }
       ],
+      "toolName": "library_ls",
       "write": false
     },
     {
@@ -2744,6 +2944,7 @@
           "method": "library.status"
         }
       ],
+      "toolName": "library_status",
       "write": false
     },
     {
@@ -2763,6 +2964,7 @@
           "method": "library.scan"
         }
       ],
+      "toolName": "library_scan",
       "write": false
     },
     {
@@ -2783,6 +2985,7 @@
           "method": "library.files"
         }
       ],
+      "toolName": "library_files",
       "write": false
     },
     {
@@ -2802,6 +3005,7 @@
           "method": "library.file"
         }
       ],
+      "toolName": "library_show",
       "write": false
     },
     {
@@ -2820,6 +3024,7 @@
           "method": "library.search"
         }
       ],
+      "toolName": "library_search",
       "write": false
     },
     {
@@ -2837,6 +3042,7 @@
           "method": "library.set"
         }
       ],
+      "toolName": "library_set",
       "write": false
     },
     {
@@ -2855,6 +3061,7 @@
           "method": "library.search"
         }
       ],
+      "toolName": "search",
       "write": false
     },
     {
@@ -2872,6 +3079,7 @@
           "method": "agent.approval.wait"
         }
       ],
+      "toolName": "approval_wait",
       "write": false
     },
     {
@@ -2890,6 +3098,7 @@
           "method": "agent.approval.list"
         }
       ],
+      "toolName": "approval_ls",
       "write": false
     },
     {
@@ -2907,6 +3116,7 @@
           "method": "agent.session.start"
         }
       ],
+      "toolName": "agent_spawn",
       "write": false
     },
     {
@@ -2924,6 +3134,7 @@
           "method": "agent.session.wait"
         }
       ],
+      "toolName": "agent_wait",
       "write": false
     },
     {
@@ -2939,6 +3150,7 @@
           "method": "agent.session.list"
         }
       ],
+      "toolName": "agent_ls",
       "write": false
     },
     {
@@ -2956,6 +3168,7 @@
           "method": "agent.session.steer"
         }
       ],
+      "toolName": "agent_send",
       "write": false
     },
     {
@@ -2973,6 +3186,7 @@
           "method": "agent.session.end"
         }
       ],
+      "toolName": "agent_stop",
       "write": false
     },
     {
@@ -2990,6 +3204,7 @@
           "method": "agent.session.rollback"
         }
       ],
+      "toolName": "agent_rollback",
       "write": false
     },
     {
@@ -3007,6 +3222,7 @@
           "method": "agent.session.resume"
         }
       ],
+      "toolName": "agent_resume",
       "write": false
     },
     {
@@ -3024,6 +3240,7 @@
           "method": "agent.session.interrupt"
         }
       ],
+      "toolName": "agent_interrupt",
       "write": false
     },
     {
@@ -3050,6 +3267,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "apply",
       "write": true
     },
     {
@@ -3074,7 +3292,45 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "asset_update",
       "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.ls",
+      "identity": [
+        "projectId"
+      ],
+      "mutates": false,
+      "name": "workspace.ls",
+      "rpcs": [
+        {
+          "method": "workspace.list"
+        }
+      ],
+      "toolName": "workspace_ls",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.gc",
+      "identity": [
+        "projectId",
+        "list"
+      ],
+      "mutates": true,
+      "name": "workspace.gc",
+      "rpcs": [
+        {
+          "method": "workspace.gc"
+        }
+      ],
+      "toolName": "workspace_gc",
+      "write": false
     },
     {
       "argKinds": {},
@@ -3094,6 +3350,7 @@
           "method": "agent.context"
         }
       ],
+      "toolName": "context",
       "write": false
     },
     {
@@ -3112,6 +3369,7 @@
           "method": "agent.context"
         }
       ],
+      "toolName": "budget",
       "write": false
     },
     {
@@ -3127,6 +3385,7 @@
           "method": "agent.note"
         }
       ],
+      "toolName": "note",
       "write": false
     },
     {
@@ -3144,6 +3403,7 @@
           "method": "agent.guide"
         }
       ],
+      "toolName": "guide",
       "write": false
     },
     {
@@ -3163,6 +3423,7 @@
           "method": "tx.commit"
         }
       ],
+      "toolName": "batch",
       "write": true
     },
     {
@@ -3174,6 +3435,7 @@
       "mutates": false,
       "name": "help",
       "rpcs": [],
+      "toolName": "help",
       "write": false
     },
     {
@@ -3185,6 +3447,7 @@
       "mutates": false,
       "name": "whoami",
       "rpcs": [],
+      "toolName": "whoami",
       "write": false
     },
     {
@@ -3196,6 +3459,7 @@
       "mutates": false,
       "name": "schema",
       "rpcs": [],
+      "toolName": "schema",
       "write": false
     },
     {
@@ -3207,6 +3471,7 @@
       "mutates": false,
       "name": "schema.param",
       "rpcs": [],
+      "toolName": "schema_param",
       "write": false
     },
     {

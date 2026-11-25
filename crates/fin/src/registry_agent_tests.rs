@@ -1,8 +1,7 @@
-//! `registry_agent.rs`'s unit tests: the flag contract of the 7G commands (plan 7G Decisions 1
-//! and 2). Every later 7G task adds its command to `AGENT7G_COMMANDS` and its row to `TABLE`
-//! below; a row the table does not list fails here, however the registry file builds it.
+//! The flag contract of the 7G commands (plan 7G Decisions 1 and 2): what each one's registry row
+//! (in its feature module, `registry/<feature>.rs`) and the flag guard must say.
 
-use super::*;
+use super::Command;
 use crate::{flag_guard, registry};
 
 /// One 7G command: what its registry row must say and what the flag guard must do with it.
@@ -12,7 +11,7 @@ struct Row {
     write: bool,
     /// Changes anything at all.
     mutates: bool,
-    /// Listed in `flag_guard::PLANS_DRY_RUN` (a non-write that plans its own dry run).
+    /// Marked `Mark::PlansDryRun` (a non-write that plans its own dry run).
     plans_dry_run: bool,
     /// `flag_guard::honours_idem_key`: `--idem-key`/`FIN_CALL` is sent on.
     honours_idem_key: bool,
@@ -53,9 +52,9 @@ fn check(c: &Command, r: &Row) {
     assert_eq!(c.write, r.write, "{}: write", c.name);
     assert_eq!(c.mutates, r.mutates, "{}: mutates", c.name);
     assert_eq!(
-        flag_guard::PLANS_DRY_RUN.contains(&c.name),
+        c.has(crate::registry::Mark::PlansDryRun),
         r.plans_dry_run,
-        "{}: PLANS_DRY_RUN",
+        "{}: Mark::PlansDryRun",
         c.name
     );
     assert_eq!(
@@ -66,24 +65,13 @@ fn check(c: &Command, r: &Row) {
     );
 }
 
-/// Each row of `AGENT7G_COMMANDS` is in the table and says what the table says; and each table
-/// row, wherever its command is registered (`asset.update` may sit beside `asset.add` in
-/// `registry.rs`), is checked once its task adds it. Rows not built yet are skipped.
+/// Each table row's command is registered once and says what the table says.
 #[test]
 fn new_7g_rows_flags() {
-    for c in AGENT7G_COMMANDS {
-        let r = TABLE.iter().find(|r| r.name == c.name).unwrap_or_else(|| {
-            panic!(
-                "{} is in AGENT7G_COMMANDS but not in registry_agent_tests.rs TABLE: add its row",
-                c.name
-            )
-        });
-        check(c, r);
-    }
     for r in TABLE {
-        if let Some(c) = registry::commands().find(|c| c.name == r.name) {
-            check(c, r);
-        }
+        let rows: Vec<&Command> = registry::commands().filter(|c| c.name == r.name).collect();
+        assert_eq!(rows.len(), 1, "{}: in registry::commands() once", r.name);
+        check(rows[0], r);
     }
 }
 
@@ -108,14 +96,5 @@ fn the_table_makes_sense() {
             "{}: listed twice",
             r.name
         );
-    }
-}
-
-/// The 7G rows are chained into the registry (`commands()`), once each.
-#[test]
-fn rows_are_in_the_registry_once() {
-    for c in AGENT7G_COMMANDS {
-        let n = registry::commands().filter(|r| r.name == c.name).count();
-        assert_eq!(n, 1, "{}: in registry::commands() {n} times", c.name);
     }
 }

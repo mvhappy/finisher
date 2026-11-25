@@ -158,10 +158,10 @@ fn commit_is_rename_then_insert() {
     assert!(!out.join(&key).join("proxy.mp4").exists());
     assert_eq!(c.lookup(&key).unwrap(), Some(meta));
     let st = c.status().unwrap();
-    assert_eq!(st.entries, 1);
+    assert_eq!(st.entries_total, 1);
     let meta_len = fs::metadata(dir.join("meta.json")).unwrap().len();
     assert_eq!(st.bytes, 14 + meta_len);
-    assert_eq!(st.by_recipe["proxy-1080"].entries, 1);
+    assert_eq!(st.by_recipe["proxy-1080"].entries_total, 1);
 
     // The order: with the hook stopping after the rename, the directory is in place and the
     // index has no row yet.
@@ -175,7 +175,7 @@ fn commit_is_rename_then_insert() {
             .is_file()
     );
     assert_eq!(c.lookup(&key2).unwrap(), None);
-    assert_eq!(c.status().unwrap().entries, 1);
+    assert_eq!(c.status().unwrap().entries_total, 1);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn foreign_dir_not_adopted() {
             "never followed"
         );
     }
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -282,11 +282,11 @@ fn row_without_dir_dropped() {
     let (mut c, adopted) = fx.open(None);
     assert_eq!(adopted.dropped, 1, "{adopted:?}");
     assert_eq!(c.lookup(&key).unwrap(), None);
-    assert_eq!(c.status().unwrap().entries, 1);
+    assert_eq!(c.status().unwrap().entries_total, 1);
     // While open: a lookup that finds the directory gone drops the row.
     fs::remove_dir_all(entry_dir(&fx.root(), &key_of(&key2))).unwrap();
     assert_eq!(c.lookup(&key2).unwrap(), None);
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 /// Three committed entries a, b, c (in that order of use); their keys.
@@ -319,7 +319,7 @@ fn pinned_not_evicted() {
             .unwrap()
     );
     assert!(c.pin(&a, "bad holder").is_err());
-    assert_eq!(c.status().unwrap().pinned, 2);
+    assert_eq!(c.status().unwrap().pinned_total, 2);
     let r = c.gc(Some(0)).unwrap();
     assert_eq!(r.evicted, 1);
     assert!(present(&mut c, &a) && present(&mut c, &b) && !present(&mut c, &k3));
@@ -334,7 +334,7 @@ fn pinned_not_evicted() {
     assert_eq!(c.pins_of(&key).unwrap(), ["project:p1"]);
     assert_eq!(c.unpin_project("p1").unwrap(), 2);
     assert_eq!(c.gc(Some(0)).unwrap().evicted, 2);
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -404,7 +404,7 @@ fn concurrent_commit_same_key_first_wins() {
     let (m1, m2) = (t1.join().unwrap(), t2.join().unwrap());
     assert_eq!(m1, m2, "both answer the winner's entry");
     let mut c = c.lock().unwrap();
-    assert_eq!(c.status().unwrap().entries, 1);
+    assert_eq!(c.status().unwrap().entries_total, 1);
     let kept = fs::read(entry_dir(&fx.root(), &key_of(&key)).join("proxy.mp4")).unwrap();
     let winner_first = kept == b"first";
     assert!(winner_first || kept == b"second");
@@ -431,7 +431,7 @@ fn cache_io_on_full_volume() {
     // Nothing moved, nothing indexed.
     assert!(out.join(&key).join("proxy.mp4").is_file());
     assert!(!entry_dir(&fx.root(), &key_of(&key)).exists());
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
     // With room, the same output commits.
     c.faults.free_bytes = None;
     c.commit(&out, &key, &[]).unwrap();
@@ -460,7 +460,7 @@ fn cache_io_on_full_volume_real_enospc() {
     let e = c.commit(&out, &key, &[]).unwrap_err();
     assert_eq!(e.code, "CACHE_IO", "{e:?}");
     assert_eq!(e.details["reason"], "full");
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -526,7 +526,7 @@ fn bad_outputs_are_refused_and_nothing_is_placed() {
     let (mut c, _) = fx.open(None);
     let none_placed = |c: &Cache, key: &str| {
         assert!(!entry_dir(&fx.root(), &key_of(key)).exists());
-        assert_eq!(c.status().unwrap().entries, 0);
+        assert_eq!(c.status().unwrap().entries_total, 0);
     };
     // The committed key is not the one meta.json computes.
     let (out, key) = fx.job("j1", &input("fp1"), FILES);
@@ -762,7 +762,7 @@ fn byte_counts_that_overflow_are_plan_mismatch() {
     let e = c.commit(&out, &meta.key, &[]).unwrap_err();
     assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
     assert_eq!(e.details["reason"], "cacheEntry");
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -912,4 +912,90 @@ fn an_http_pin_holds_an_entry_against_eviction() {
     c.gc(Some(0)).unwrap();
     assert!(!present(&mut c, &key));
     assert!(c.pin(&key, "http:bad id").is_err());
+}
+
+/// Plan arch-schema9 Task 14.1 (#302): nothing is re-keyed at schema 9. A `legacy` asset's
+/// entries (keyed by its `fp1`) and a converted asset's (by its `fp2`) live side by side and both
+/// read; once no asset names the `fp1` value nothing asks for its entries, and eviction takes
+/// them first.
+#[test]
+fn an_unreferenced_fp1_entry_is_evicted_first() {
+    let fx = Fx::new();
+    let (mut c, _) = fx.open(None);
+    let fp1 = format!("fp1:{}", "1".repeat(64));
+    let fp2 = format!("fp2:{}", "2".repeat(64));
+    let (out, old) = fx.job("j1", &input(&fp1), FILES);
+    c.commit(&out, &old, &["p1".into()]).unwrap();
+    fx.tick();
+    let (out, new) = fx.job("j2", &input(&fp2), FILES);
+    c.commit(&out, &new, &["p1".into()]).unwrap();
+    fx.tick();
+    // Both read, each under its own identity.
+    for (fp, key) in [(&fp1, &old), (&fp2, &new)] {
+        assert!(c.lookup(key).unwrap().is_some(), "{fp}");
+        let found: Vec<String> = c
+            .entries_for(fp)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.key)
+            .collect();
+        assert_eq!(found, std::slice::from_ref(key));
+        fx.tick();
+    }
+    // The asset now names `fp2` (Task 15's conversion): its reads go to the new entry only.
+    for _ in 0..3 {
+        assert!(c.lookup(&new).unwrap().is_some());
+        fx.tick();
+    }
+    let one = c.status().unwrap().bytes / 2;
+    let r = c.gc(Some(one)).unwrap();
+    assert_eq!(r.evicted, 1);
+    assert!(!present(&mut c, &old) && present(&mut c, &new));
+    assert!(c.entries_for(&fp1).unwrap().is_empty());
+}
+
+/// #548: an index row never stands over another commit's directory after a power loss. The
+/// index is SQLite WAL with `synchronous=NORMAL`: a power loss keeps a prefix of its
+/// transactions, so a lost gc delete takes the later commit's insert with it, and the adoption
+/// trusts an indexed directory. A recommit of a key need not be byte-identical (the encoder,
+/// the files' sizes and BLAKE3, `createdAt` are outside the key), so the old row would answer
+/// another entry's meta. The test takes the main database file alone (every unsynced WAL frame
+/// lost) just before the rename, as the worst state a power loss there can leave.
+#[test]
+fn a_lost_gc_delete_cannot_stand_over_a_recommit() {
+    let fx = Fx::new();
+    let (out, key) = fx.job("j1", &input("fp1"), FILES);
+    {
+        let (mut c, _) = fx.open(None);
+        c.commit(&out, &key, &["p1".into()]).unwrap();
+    }
+    // The gc's delete sits in the WAL; the next commit of the key writes other bytes.
+    let other: &[(&str, &[u8])] = &[("proxy.mp4", b"other mp4 bytes"), ("table.bin", b"t2")];
+    let (out2, key2) = fx.job("j2", &input("fp1"), other);
+    assert_eq!(key2, key);
+    let db = fx.root().join("index.db");
+    let copy = fx.data.join("index.db.at-place");
+    {
+        let (mut c, _) = fx.open(None);
+        assert_eq!(c.gc(Some(0)).unwrap().evicted, 1);
+        c.faults.copy_index_before_place = Some(copy.clone());
+        c.commit(&out2, &key, &["p2".into()]).unwrap();
+    }
+    // The power loss: the main file as it was when the directory was placed, no WAL.
+    fs::copy(&copy, &db).unwrap();
+    for ext in ["-wal", "-shm"] {
+        let _ = fs::remove_file(fx.root().join(format!("index.db{ext}")));
+    }
+    let (mut c, adopted) = fx.open(None);
+    assert_eq!((adopted.adopted, adopted.dropped), (1, 0), "{adopted:?}");
+    let meta = c.lookup(&key).unwrap().expect("adopted");
+    assert_eq!(meta, meta_for(&input("fp1"), other));
+    assert_eq!(
+        c.read_file(&key, "proxy.mp4", 0, 1 << 20).unwrap().unwrap(),
+        b"other mp4 bytes"
+    );
+    assert!(c.projects_of(&key).unwrap().is_empty());
+    // A recommit of the old bytes answers the entry the directory holds (first wins).
+    let (out3, _) = fx.job("j3", &input("fp1"), FILES);
+    assert_eq!(c.commit(&out3, &key, &[]).unwrap(), meta);
 }

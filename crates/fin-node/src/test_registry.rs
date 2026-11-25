@@ -85,6 +85,10 @@ struct Spec {
     /// Sign everything as of this many days ago (so the metadata is that stale now).
     #[serde(default)]
     age_days: u32,
+    /// Publish without the command-name gate (#727): a registry that skips it, for tests of the
+    /// host's own check.
+    #[serde(default)]
+    ungated: bool,
 }
 
 fn fail(what: &str, e: impl std::fmt::Display) -> Error {
@@ -179,7 +183,7 @@ fn font_catalog(ids: &[String]) -> Result<Vec<u8>> {
 
 /// A caption style file: the built-in `clean` style named after the style and the version.
 fn style_file(name: &str, version: &str) -> Result<Vec<u8>> {
-    let clean = fin_core::captions::preset("preset:clean")
+    let clean = fin_core::captions::presets::preset("preset:clean")
         .ok_or_else(|| fail("the clean preset", "missing"))?;
     let mut v = serde_json::to_value(clean).map_err(|e| fail("a caption style", e))?;
     if let Some(o) = v.as_object_mut() {
@@ -287,6 +291,7 @@ fn publisher_key(
 }
 
 fn apply(b: &mut RepoBuilder, keys_dir: &Path, spec: &Spec) -> Result<()> {
+    b.skip_name_gate = spec.ungated;
     let scratch = keys_dir.join("pkgs");
     let mut keys = BTreeMap::new();
     for p in &spec.packages {
@@ -343,22 +348,27 @@ fn clock(age_days: u32) -> Arc<FixedClock> {
 /// to `{rootSha256, rootFile}` of its `1.root.json`.
 #[napi(catch_unwind)]
 pub fn build_registry_for_test(dir: String, keys_dir: String, spec_json: String) -> Result<String> {
-    let spec: Spec = serde_json::from_str(&spec_json).map_err(|e| fail("the spec", e))?;
+    // A fixture: built without syncs (#556).
+    fin_registry::without_sync(|| build(&dir, &keys_dir, &spec_json))
+}
+
+fn build(dir: &str, keys_dir: &str, spec_json: &str) -> Result<String> {
+    let spec: Spec = serde_json::from_str(spec_json).map_err(|e| fail("the spec", e))?;
     let root_key = SigningKey::generate();
     let mut b = RepoBuilder::init_with(
-        Path::new(&dir),
-        Path::new(&keys_dir),
+        Path::new(dir),
+        Path::new(keys_dir),
         std::slice::from_ref(&root_key),
         1,
         spec.max_stale_days,
         clock(spec.age_days),
     )
     .map_err(|e| fail("the registry", e))?;
-    apply(&mut b, Path::new(&keys_dir), &spec)?;
+    apply(&mut b, Path::new(keys_dir), &spec)?;
     let root = b.first_root_bytes().map_err(|e| fail("the root", e))?;
     encode(&json!({
         "rootSha256": sha256_hex(&root),
-        "rootFile": Path::new(&dir).join("metadata/1.root.json").to_string_lossy(),
+        "rootFile": Path::new(dir).join("metadata/1.root.json").to_string_lossy(),
     }))
 }
 
@@ -371,10 +381,13 @@ pub fn publish_to_registry_for_test(
     spec_json: String,
 ) -> Result<()> {
     let spec: Spec = serde_json::from_str(&spec_json).map_err(|e| fail("the spec", e))?;
-    let mut b = RepoBuilder::open(Path::new(&dir), Path::new(&keys_dir))
-        .map_err(|e| fail("the registry", e))?
-        .with_clock(clock(spec.age_days));
-    apply(&mut b, Path::new(&keys_dir), &spec)
+    // A fixture: published without syncs (#556).
+    fin_registry::without_sync(|| {
+        let mut b = RepoBuilder::open(Path::new(&dir), Path::new(&keys_dir))
+            .map_err(|e| fail("the registry", e))?
+            .with_clock(clock(spec.age_days));
+        apply(&mut b, Path::new(&keys_dir), &spec)
+    })
 }
 
 /// The tree hash of the files under `dir` (`fin_registry::package::tree_hash`), the function

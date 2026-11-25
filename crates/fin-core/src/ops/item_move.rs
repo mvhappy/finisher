@@ -107,6 +107,11 @@ fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>
         .with_details(json!({ "item": id, "track": to.get(project).id }))
         .with_fix("move it to a track of its own timeline"));
     }
+    // The named item's locks first, as `item.insert`: a locked track is the conflict a person
+    // resolves, which a body's refusal (a generator's `notYet`) must not mask (#706). Policy
+    // only: replay skips them. Each member's are checked again below.
+    check_unlocked(from.get(project), Some(&id), bindings)?;
+    check_unlocked(to.get(project), Some(&id), bindings)?;
     let named = &from.get(project).items[ci];
     check_body(
         project,

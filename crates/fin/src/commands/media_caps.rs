@@ -1,7 +1,7 @@
 //! `fin media caps` (plan 6A Task 13; v2, 6B-1 Task 8): what the server's media worker can do
 //! on this machine, from `media.capabilities` v2 (the capability probe's report): `{codecs:
 //! [{codec, profile, bitDepth, decode, encode, backends: [{name, class, direction, hw}],
-//! guidance?}], audio: [...], encoders: [{backend, class, codec, hw, intraOnly, intraFps?,
+//! guidance?}], audioCodecs: [...], encoders: [{backend, class, codec, hw, intraOnly, intraFps?,
 //! sessionLimit?, adapter?}], excluded?: [{backend, class, codec, reason, code}], dropped?:
 //! [{backend, class, codec, reason}], provisional?, gpu, worker}`, plus `guidance`: one line
 //! per gap (`"<codec> <profile> <depth>-bit: <code>[ <batch>]: <fix>"`) and per encoder and
@@ -76,6 +76,10 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &MediaCmd) -> Result<V
             let lines = guidance_lines(&doc);
             if let Value::Object(m) = &mut doc {
                 m.insert("guidance".into(), json!(lines));
+                // #571: `worker` is a sandbox profile's state elsewhere (`server.status`).
+                if let Some(w) = m.remove("worker") {
+                    m.insert("workerInfo".into(), w);
+                }
             }
             Ok(doc)
         }
@@ -94,7 +98,7 @@ pub fn guidance_lines(doc: &Value) -> Vec<String> {
     for (kind, row) in rows("codecs")
         .into_iter()
         .map(|r| ("video", r))
-        .chain(rows("audio").into_iter().map(|r| ("audio", r)))
+        .chain(rows("audioCodecs").into_iter().map(|r| ("audio", r)))
     {
         let name = match (kind, row["profile"].as_str(), row["bitDepth"].as_u64()) {
             ("video", Some(p), Some(d)) => format!("{} {p} {d}-bit", text(&row["codec"])),
@@ -159,7 +163,7 @@ mod tests {
                                { "code": "codecPlugin", "fix": "the plugin exports it" }] },
                 { "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw" }
             ],
-            "audio": [{ "codec": "aac", "guidance": [{ "code": "laterBatch", "batch": "6C", "fix": "OS AAC" }] }],
+            "audioCodecs": [{ "codec": "aac", "guidance": [{ "code": "laterBatch", "batch": "6C", "fix": "OS AAC" }] }],
             "excluded": [{ "backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG" }],
             "dropped": [{ "backend": "videotoolbox", "class": "os", "codec": "av1", "reason": "failed" }]
         });
@@ -195,3 +199,7 @@ mod tests {
         );
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "media_out.rs"]
+pub mod out;

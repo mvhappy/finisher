@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ProjectStatus, StoreEvent};
+use crate::{ProjectStatus, ServedTx, StoreEvent};
 
 /// One engine event (`Engine.onEvent`), tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -22,9 +22,14 @@ use crate::{ProjectStatus, StoreEvent};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
+)]
 pub enum EngineEvent {
-    /// A record imported from the folder.
-    Applied { tx: CommittedTx },
+    /// A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a
+    /// newer record's stored JSON, arch D39).
+    Applied { tx: ServedTx },
     /// The status changed: [`ProjectStatusView`] (without `busy`).
     Status {
         #[schemars(with = "ProjectStatusView")]
@@ -85,6 +90,27 @@ impl EngineEvent {
             StoreEvent::Collect(collect) => EngineEvent::Collect { collect: *collect },
         }
     }
+}
+
+/// `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
+/// true`) whose txId is already committed `deduped: true`: the answer is that commit, not a
+/// plan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).
+/// Absent otherwise, so a commit's answer is the bare `CommittedTx`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitAnswer {
+    #[serde(flatten)]
+    pub committed: CommittedTx,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deduped: bool,
+    /// A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
+    /// in `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's
+    /// cursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below
+    /// the first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the
+    /// next write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId
+    /// and a tx without `seenRev`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_through: Option<u64>,
 }
 
 /// A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
@@ -178,7 +204,8 @@ pub struct SetAside {
 /// A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):
 /// `display` is the reference that names it (its name, or `<name>#<id>` for an archived
 /// branch or the second holder of a duplicate name); `head` its head seq (its fork seq until
-/// its first record).
+/// its first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent
+/// session's creator object) is the author of the record that made it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchView {
@@ -189,15 +216,18 @@ pub struct BranchView {
     pub fork_seq: u64,
     pub head: u64,
     pub state: BranchState,
+    #[serde(rename = "author")]
     pub created_by: String,
 }
 
 /// The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
 /// its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
-/// retry of a committed create answers with that create, `dry_run` false).
+/// retry of a committed create answers with that create, `dry_run` false). The new branch is
+/// `branchInfo` on the wire (#571: `branch` names a branch by reference).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchCreated {
+    #[serde(rename = "branchInfo")]
     pub branch: BranchView,
     pub record: CommittedTx,
     pub dry_run: bool,
@@ -271,7 +301,9 @@ pub struct MergeReport {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryLog {
     pub head: u64,
-    pub records: Vec<CommittedTx>,
+    // As the log serves them ([`ServedTx`]: a newer record's stored JSON, arch D39); the
+    // schema is `CommittedTx`'s.
+    pub records: Vec<ServedTx>,
 }
 
 /// A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the
@@ -286,7 +318,12 @@ pub struct ReviewHead {
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `branchGeneration` on the wire (#571: `generation` is a policy generation, a number).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "branchGeneration"
+    )]
     pub generation: Option<crate::Generation>,
 }
 
@@ -299,7 +336,10 @@ pub struct ReviewHead {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewPlan {
+    /// `sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches).
+    #[serde(rename = "sourceHead")]
     pub source: ReviewHead,
+    #[serde(rename = "targetHead")]
     pub target: ReviewHead,
     pub entries: Vec<fin_core::history::ReviewEntry>,
     pub conflicts: Vec<Conflict>,
@@ -314,8 +354,10 @@ pub struct ReviewPlan {
 ///   and its record; or, with `fork_group`, the branch that group makes (`branch` its name,
 ///   `fork_hash` absent: its record is written then); none for a group that cannot be made
 ///   for want of a fork (`NO_COMMON_HISTORY`);
-/// - `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;
-/// - `server`: the writer's server id (`unknown` when it cannot be told);
+/// - `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;
+///   `origin`: the first row's;
+/// - `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be
+///   told);
 /// - `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group
 ///   that makes none: it has neither records with ops nor checkpoints, and its child groups
 ///   fork where it does);
@@ -333,10 +375,14 @@ pub struct RecoverGroup {
     pub fork_seq: u64,
     pub fork_hash: Option<String>,
     pub fork_group: Option<String>,
+    #[serde(rename = "recordsTotal")]
     pub records: usize,
     pub reasons: BTreeMap<String, usize>,
     pub origin: String,
+    #[serde(rename = "serverId")]
     pub server: String,
+    /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+    #[schemars(extend("format" = "unix-ms"))]
     pub first_committed_at: i64,
     pub name: String,
     pub children: Vec<String>,

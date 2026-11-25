@@ -12,6 +12,7 @@
 // under way then).
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { CommandNaming } from "../agent/command-of.ts";
 import type { ChainHooks } from "../chain/hooks.ts";
 import type { PolicyRule } from "../chain/policy.ts";
 import type { Session } from "@finisher/contracts";
@@ -86,6 +87,8 @@ export interface BuildHooksDeps extends Omit<HookEngineDeps, "process" | "creden
   readonly credentials?: Omit<HookCredentialDeps, "serverData" | "log">;
   /** The agent sessions (a chain event's session: an agent principal's id is its session's). */
   readonly sessions?: { get(id: string): Session | undefined };
+  /** How calls are named for `match` (#550: the server's knows plugin commands' old names). */
+  readonly naming?: CommandNaming;
 }
 
 /** Removes the private temps of hook runs a crash left (`<server-data>/hooks/run/*`). */
@@ -113,7 +116,7 @@ export function buildHooks(d: BuildHooksDeps): HooksWiring {
     credentials?.close();
   };
   let reviews: ReviewItems | undefined;
-  const chain = chainHooks({ engine, sessions: sessions ?? { get: () => undefined }, notices: session, reviews: () => reviews, ...(d.log === undefined ? {} : { log: d.log }) });
+  const chain = chainHooks({ engine, sessions: sessions ?? { get: () => undefined }, notices: session, reviews: () => reviews, ...(d.log === undefined ? {} : { log: d.log }), ...(d.naming === undefined ? {} : { naming: d.naming }) });
   return {
     engine,
     policies: [chain.preCommand, chain.preMerge],

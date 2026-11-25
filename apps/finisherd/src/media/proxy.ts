@@ -23,13 +23,12 @@
 //   before the service started), the assets a commit adds otherwise. An asset counts as asked
 //   for once its proxy was submitted or found, or it failed for good; a transient failure is
 //   tried again at the next open or commit.
-import { isAbsolute, join } from "node:path";
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -38,6 +37,10 @@ import { isMaking, joinedView, systemJobs } from "./join.ts";
 import type { PcmService } from "./pcm.ts";
 import type { ThumbsService } from "./thumbs.ts";
 import type { WaveService } from "./wave.ts";
+import { assetFile } from "./roots.ts";
+
+/** The stored `ProxyResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
+type ProxyResultWire = WireKeys<ProxyResult, { readonly decoder: "decoderName"; readonly size: "dimensions" }>;
 
 /** How long `media.proxy` waits for its job. */
 export const PROXY_WAIT_MS = 10 * 60_000;
@@ -66,13 +69,15 @@ export interface ProxyAnswer {
   readonly key: string;
   /** `ready`: in the cache (`cached`: it was before this call); `making`: `job` makes it. */
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
-  readonly result?: ProxyResult;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
+  readonly result?: ProxyResultWire;
 }
 
 export interface ProxyServiceDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
@@ -115,7 +120,7 @@ export interface ProxyService {
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly video?: { readonly width?: number; readonly height?: number; readonly display?: { readonly width?: number; readonly height?: number } } | null;
 }
@@ -165,14 +170,14 @@ export function proxyUnavailable(asset: string, tier: ProxyTier, job?: string): 
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the proxy job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the proxy job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 /** The item's `ProxyResult` of a succeeded job. */
-function resultOf(job: JobView, fingerprint: string): ProxyResult | undefined {
+function resultOf(job: JobView, fingerprint: string): ProxyResultWire | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (r as unknown as ProxyResult) : undefined;
+  return isObj(r) ? (itemResultToWire(MEDIA_PROXY, r) as ProxyResultWire) : undefined;
 }
 
 const MAKING = new Set(["queued", "running", "paused"]);
@@ -194,7 +199,7 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
 const endedWithout = (job: JobView): boolean => !MAKING.has(job.state) && job.state !== "succeeded";
 
 /** The server's capability cache and proxy service, for the handlers (absent in handler tests built without them). */
-export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly frames?: import("./frames.ts").FramesService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService; readonly fontUrls?: import("./font-url.ts").FontUrlService; readonly previewFrames?: import("./preview-frames.ts").PreviewFramesService; readonly vetted?: import("./vetted.ts").VettedOriginals }>()("finisherd/MediaProxy") {}
+export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly frames?: import("./frames.ts").FramesService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService; readonly fontUrls?: import("./font-url.ts").FontUrlService; readonly previewFrames?: import("./preview-frames.ts").PreviewFramesService; readonly vetted?: import("./vetted.ts").VettedOriginals; readonly folders?: import("./linked-folders.ts").LinkedFolders; readonly rootDirs?: () => import("./roots.ts").RootDirs; readonly hashFill?: import("./hash-fill.ts").HashFill; readonly legacyRelink?: import("./legacy-relink.ts").LegacyRelink }>()("finisherd/MediaProxy") {}
 
 /**
  * `e` with the absolute `path` of asset `asset`'s file kept out of it (Task 15's review): fin-node's
@@ -203,7 +208,7 @@ export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly cap
 export function scrubPath(e: FinError, path: string, asset: string): FinError {
   const hide = (v: string): string => v.split(path).join(`asset ${asset}'s file`);
   const details = isObj(e.details) ? Object.fromEntries(Object.entries(e.details).filter(([k]) => k !== "path").map(([k, v]) => [k, typeof v === "string" ? hide(v) : v])) : {};
-  return finError(e.code, hide(e.message), { ...details, asset }, e.fix === undefined ? undefined : hide(e.fix));
+  return finErrorRaw(e.code, hide(e.message), { ...details, asset }, e.fix === undefined ? undefined : hide(e.fix));
 }
 
 export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
@@ -258,14 +263,13 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
 
   /** Asset `asset` of a snapshot of `branch` (its JSON `a`), with its file's path: nothing is read. */
   const factsOf = (projectId: string, branch: string, asset: string, a: AssetJson): Effect.Effect<AssetFacts & { readonly path: string }, FinError> => {
-    if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.path !== "string" || !isObj(a.video)) {
+    if (a.kind !== "media" || typeof a.fingerprint !== "string" || !isObj(a.video)) {
       return Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a video asset`, { asset, kind: a.kind ?? null }, "make proxies of video assets"));
     }
-    const dir = deps.registry.dirOf(projectId);
-    const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+    const fingerprint = a.fingerprint;
     const d = a.video.display ?? a.video;
     const display = typeof d.width === "number" && typeof d.height === "number" ? { width: d.width, height: d.height } : undefined;
-    return Effect.succeed({ projectId, branch, asset, fingerprint: a.fingerprint, path, ...(display === undefined ? {} : { display }) });
+    return Effect.map(assetFile(deps.registry, projectId, asset, a), (path) => ({ projectId, branch, asset, fingerprint, path, ...(display === undefined ? {} : { display }) }));
   };
 
   /** The planner's view of asset `asset` (its JSON `a`, from a snapshot of `branch`). */
@@ -363,23 +367,23 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       const refused = req.codec === undefined ? undefined : encodeRefusal(report, req.codec);
       if (refused !== undefined) return yield* Effect.fail(refused);
       const base = { asset: req.asset, tier, codec: planned.codec, key: planned.key };
-      if ((yield* hit(planned.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true };
+      if ((yield* hit(planned.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(planned.key, { wait: req.wait !== false, timeoutMs: PROXY_WAIT_MS, fix: "the proxy is still being made: fin media status <asset>", inCache: inCache(planned.key, req.projectId) });
-      if (isMaking(joined)) return { ...base, state: "making" };
+      if (isMaking(joined)) return { ...base, state: "making", cached: false, job: null };
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, src.fingerprint);
-        return { ...base, state: "ready", ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
       const job = yield* submit(owner, planned, "normal");
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROXY_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the proxy is still being made: fin media status <asset>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(remember(planned.key, errorOf(view)));
       const result = resultOf(view, src.fingerprint);
-      return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
   /** One tier's state: an entry in either codec, else the job of the preferred codec. */

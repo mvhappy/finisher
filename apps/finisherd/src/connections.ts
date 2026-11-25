@@ -18,9 +18,9 @@
 //   interrupts fibers; closing the socket ends the protocol's per-socket scope, so the link
 //   `protocol.ts` registers here closes it.
 import type { AgentMatch, Lineage, UnverifiedPeer } from "./agent/cli-lineage.ts";
-import type { FinError, ProtocolRange } from "@finisher/contracts";
+import { type FinError, isDevice, isProved, isRevocable, type ProtocolRange } from "@finisher/contracts";
 import { Context } from "effect";
-import { ANONYMOUS, isProved, type Principal } from "./principal.ts";
+import { ANONYMOUS, type Principal } from "./principal.ts";
 
 /** `agentTcp`: the Linux agent listener on loopback TCP (plan 7C Task 6, `agent/listener.ts`). */
 export type Transport = "socket" | "pipe" | "ws" | "wss" | "agentTcp";
@@ -121,6 +121,8 @@ export class Connections {
   #revoked: (p: Principal) => boolean = () => false;
   /** Which sessions' CLI processes a peer descends from (AM-Q6). */
   #lineage: Lineage | undefined;
+  /** Who hears a connection close (`onClose`). */
+  readonly #onClose = new Set<(clientId: number) => void>();
 
   /** `initial`: the principal a new connection carries unless `attach` names one (`anonymous`). */
   readonly transport: Transport;
@@ -241,8 +243,17 @@ export class Connections {
     return c !== undefined && this.#revoked(c.principal);
   }
 
+  /**
+   * Calls `f` with each connection's id as it closes (the protocol's finaliser, which a revoked
+   * credential's ending reaches too): the presence hub drops its states (arch D50).
+   */
+  onClose(f: (clientId: number) => void): void {
+    this.#onClose.add(f);
+  }
+
   /** Drops the connection (on disconnect). */
   close(clientId: number): void {
+    for (const f of this.#onClose) f(clientId);
     this.#byId.delete(clientId);
     this.#links.delete(clientId);
     const t = this.#timers.get(clientId);
@@ -303,8 +314,7 @@ export class ConnectionRegistry {
     c.useLineage(this.#lineage);
     c.useRevocations(
       (p) =>
-        (p.kind === "agent" || p.kind === "mcp" || p.kind === "device") &&
-        (this.#revoked.has(credentialKey(p)) || (p.kind !== "device" && !this.#live(p))),
+        isRevocable(p) && (this.#revoked.has(credentialKey(p)) || (!isDevice(p) && !this.#live(p))),
     );
     this.#all.push(c);
     return c;

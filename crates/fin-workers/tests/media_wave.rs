@@ -19,12 +19,15 @@ use fin_jobs::HostMsg;
 use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PEAKS_FILE, PcmLayout, PcmParams,
-    PcmRecipe, RenderManifest, WaveFrom, WaveParams, WaveResult, pcm_key, wave_key,
+    Bound, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, PEAKS_FILE, PcmLayout,
+    PcmParams, PcmRecipe, RenderManifest, WaveFrom, WaveParams, WaveResult, pcm_key, wave_key,
 };
 use media_support::worker_env;
 use serde_json::{Value, json};
-use support::{End, Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{
+    End, Job, Proc, Run, add_input, binding, bound_dir, bound_file, no_calls, spawn_with,
+    write_manifest,
+};
 
 struct Source {
     _dir: tempfile::TempDir,
@@ -47,16 +50,6 @@ fn source(frames: usize, rate: u32, channels: u16) -> Source {
     Source { _dir: dir, path }
 }
 
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
-
 /// A job whose manifest names asset `a1` (fingerprint `fp`) at `path` (`None`: missing here).
 fn job_for(fp: &str, path: Option<&Path>) -> Job {
     let job = Job::new();
@@ -66,18 +59,15 @@ fn job_for(fp: &str, path: Option<&Path>) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: path.map(original),
+            input: InputName::asset("a1").unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let a1 = InputName::asset("a1").unwrap();
+    let b = binding([(a1, path.map_or(Bound::absent(None), bound_file))]);
+    write_manifest(&job, &m, &b);
     job
 }
 
@@ -118,12 +108,15 @@ fn start(job: &Job, kind: &str, params: Value, grants: &[&str]) -> Run {
 fn run_wave(job: &Job, p: &WaveParams, pcm: Option<&Path>) -> Run {
     let mut grants = vec!["in/manifest.json", "out/"];
     if let (Some(dir), Some(key)) = (pcm, &p.pcm_key) {
+        let input = InputName::cache(key).unwrap();
         std::fs::write(
             job.path("in/pcm.json"),
-            // The host writes the canonical directory: the checked open refuses any link.
-            serde_json::to_vec(&json!({ "key": key, "dir": canonical_dir(dir) })).unwrap(),
+            serde_json::to_vec(&json!({ "key": key, "input": input })).unwrap(),
         )
         .unwrap();
+        // The host binds the canonical directory: the checked open refuses any link.
+        let dir = canonical_dir(dir);
+        add_input(job, input, bound_dir(Path::new(&dir)));
         grants.push("in/pcm.json");
     }
     start(

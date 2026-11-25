@@ -169,7 +169,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
         )?
     };
     if a.no_wait {
-        let mut out = json!({ "timeline": tl.id, "job": answer["job"].take() });
+        // The job by its id (#571 item 4).
+        let mut out = json!({ "kind": "queued", "timeline": tl.id, "job": answer["job"].take() });
         for k in ["from", "to"] {
             if let Some(v) = req.get(k) {
                 out[k] = v.clone();
@@ -178,9 +179,13 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
         return Ok(out);
     }
     if a.json {
+        if let Some(m) = answer.as_object_mut() {
+            m.insert("kind".into(), json!("result"));
+        }
         return Ok(answer);
     }
     Ok(json!({
+        "kind": "lines",
         "timeline": answer["timeline"].take(),
         "from": answer["from"].take(),
         "to": answer["to"].take(),

@@ -1,5 +1,8 @@
 // Thumbnails and filmstrips of project assets (6B-1 plan Task 15, Decision 17; sub-project 6 spec
 // §3.2 item 6): the `media.thumbs` RPC.
+// - **Refusals first:** a request field of a bad shape or out of range (`ThumbsParams::check`'s
+//   bounds; `at`'s times canonical rationals, `mediaThumbsCheck`) is `INVALID_REQUEST {field}`
+//   before anything is read (cp §4.3; #254), never the submit's `JOB_PARAMS_INVALID`.
 // - **The cache first** (spec §7.2: a cached answer needs no original). The asset's content comes
 //   from the branch's snapshot (nothing read), then its current `1080` proxy entry (`currentProxy`,
 //   the one the job's manifest will list). With one, the key (Decision 11) is planned from what the
@@ -14,9 +17,9 @@
 //   pins it for the job's life (`attachProxies`, Decision 12).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ThumbsParams, ThumbsPlan, VideoCodec } from "@finisher/core-types";
-import { type MediaCache, mediaThumbsPlan } from "@finisher/fin-node";
+import { type MediaCache, mediaThumbsCheck, mediaThumbsPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
@@ -28,6 +31,13 @@ export const MAX_THUMBS = 64;
 /** The defaults: a thumbnail's longest side, a tile's height. */
 export const DEFAULT_MAX_SIDE = 256;
 export const DEFAULT_TILE_HEIGHT = 90;
+/** A thumbnail's longest side and a tile's height, bounded as `ThumbsParams::check` bounds them
+ * (fin-media's `MIN_THUMB_SIDE`…`MAX_THUMB_SIDE`, `MIN_TILE_HEIGHT`…`MAX_TILE_HEIGHT`; a test
+ * holds them to the params' check). */
+export const MIN_THUMB_SIDE = 2;
+export const MAX_THUMB_SIDE = 512;
+export const MIN_TILE_HEIGHT = 16;
+export const MAX_TILE_HEIGHT = 360;
 
 export interface ThumbsRequest {
   readonly projectId: string;
@@ -50,10 +60,13 @@ export interface ThumbsAnswer {
   readonly key: string;
   /** `ready`: in the cache (`cached`: it was before this call); `making`: `job` makes it. */
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
-  /** The entry's files, when it is ready (`media.url` makes a URL of one). */
-  readonly files?: ReadonlyArray<{ readonly name: string; readonly bytes: number }>;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
+  /** The entry's files, when it is ready (`media.url` makes a URL of one): `result`, as proxy,
+   * pcm and wave answer theirs (#571 item 20). */
+  readonly result?: { readonly files: ReadonlyArray<{ readonly name: string; readonly bytes: number }> };
 }
 
 export interface ThumbsServiceDeps {
@@ -69,11 +82,14 @@ export interface ThumbsService {
 
 const MAKING = new Set(["queued", "running", "paused"]);
 
+const within = (v: number, min: number, max: number): boolean => Number.isInteger(v) && v >= min && v <= max;
+
+/** A refusal of a request field, shape or range alike (control-plane spec §4.3; #254). */
 const bad = (field: string, why: string): FinError => finError("INVALID_REQUEST", `media.thumbs: ${field}: ${why}`, { field }, "fin media thumbs <asset> --at <t>[,<t>…] | --strip");
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the thumbnails job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the thumbnails job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
@@ -83,9 +99,14 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
     Effect.gen(function* () {
       const strip = req.strip === true;
       if (strip === (req.at !== undefined)) return yield* Effect.fail(bad("at", "give `at` (times) or `strip`, not both and not neither"));
+      if (req.at !== undefined) yield* attempt(async () => mediaThumbsCheck({ at: req.at }));
       if (strip && req.maxSide !== undefined) return yield* Effect.fail(bad("maxSide", "goes with `at`"));
       if (!strip && req.tileHeight !== undefined) return yield* Effect.fail(bad("tileHeight", "goes with `strip`"));
       if (req.at !== undefined && (req.at.length === 0 || req.at.length > MAX_THUMBS)) return yield* Effect.fail(bad("at", `1 to ${MAX_THUMBS} times`));
+      // Canonical rationals (checked above) carry a sign only when negative.
+      if (req.at?.some((t) => t.startsWith("-")) === true) return yield* Effect.fail(bad("at", "a time is not before 0"));
+      if (req.maxSide !== undefined && !within(req.maxSide, MIN_THUMB_SIDE, MAX_THUMB_SIDE)) return yield* Effect.fail(bad("maxSide", `a whole number from ${MIN_THUMB_SIDE} to ${MAX_THUMB_SIDE}, not ${req.maxSide}`));
+      if (req.tileHeight !== undefined && !within(req.tileHeight, MIN_TILE_HEIGHT, MAX_TILE_HEIGHT)) return yield* Effect.fail(bad("tileHeight", `a whole number from ${MIN_TILE_HEIGHT} to ${MAX_TILE_HEIGHT}, not ${req.tileHeight}`));
       const src = yield* deps.proxies.asset(req.projectId, req.asset, req.branch);
       const mode = strip ? { strip: { tileHeight: req.tileHeight ?? DEFAULT_TILE_HEIGHT } } : { thumbs: { times: [...(req.at ?? [])], maxSide: req.maxSide ?? DEFAULT_MAX_SIDE } };
       const cache = deps.cache();
@@ -105,7 +126,7 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
         const meta = yield* attempt(() => cache.lookup(planned.key));
         if (meta !== null) {
           yield* attempt(() => cache.serve(planned.key, [req.projectId]));
-          return { ...base, state: "ready", cached: true, files: filesOf(meta) };
+          return { ...base, state: "ready", cached: true, job: null, result: { files: filesOf(meta) } };
         }
       }
       const params: ThumbsParams = {
@@ -122,14 +143,14 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
       yield* beforeGpuJob(deps.capabilities, owner);
       const job = yield* deps.engine.submit(owner, { kind: MEDIA_THUMBS, params, project: req.projectId, priority: "normal" });
       if (!MAKING.has(job.state) && job.state !== "succeeded") return yield* Effect.fail(errorOf(job));
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROXY_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the thumbnails are still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const meta = cache === undefined ? null : yield* attempt(() => cache.lookup(planned.key));
-      return { ...base, state: "ready", job: job.id, ...(meta === null ? {} : { files: filesOf(meta) }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(meta === null ? {} : { result: { files: filesOf(meta) } }) };
     });
 
   return { request };

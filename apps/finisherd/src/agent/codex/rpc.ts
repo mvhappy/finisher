@@ -63,7 +63,7 @@
 import type { Readable, Writable } from "node:stream";
 import { FinError } from "@finisher/contracts";
 import { Cause, Effect, Exit, type Fiber, Queue, Schema, Stream } from "effect";
-import { finError } from "../../errors.ts";
+import { finError, finErrorRaw } from "../../errors.ts";
 import { lineFramer, MAX_LINE_BYTES } from "../claude/protocol.ts";
 import * as P from "./generated/protocol.ts";
 
@@ -250,7 +250,7 @@ export function decodeIncoming(line: string): Incoming | FinError {
       if (!isId(msg.id)) return protocol("a Codex request has an id that is not a string or an integer", { method: name64(msg.method) });
       const r = decodeServerRequest(msg.id, msg.method, msg.params);
       // the id stays with the error, so the client can refuse the request before it stops
-      return r instanceof FinError ? finError(r.code, r.message, { ...(r.details as object), requestId: msg.id }) : { kind: "request", request: r };
+      return r instanceof FinError ? finErrorRaw(r.code, r.message, { ...(r.details as object), requestId: msg.id }) : { kind: "request", request: r };
     }
     const n = decodeNotification(msg.method, msg.params);
     return n instanceof FinError ? n : { kind: "notification", notification: n };

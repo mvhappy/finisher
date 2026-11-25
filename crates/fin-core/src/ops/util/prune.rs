@@ -150,6 +150,8 @@ fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
         assets: project.assets.clone(),
         styles: project.styles.clone(),
         fonts: project.fonts.clone(),
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe: project.skew_probe,
     }
 }
 
@@ -178,8 +180,9 @@ pub(crate) fn sort_transitions(track: &mut Track) {
 }
 
 /// The structural invariant of a track's transitions (replay's post-op check): each is at a
-/// cut between two touching items, with a positive duration, one per cut
-/// (`TRANSITION_INVALID`).
+/// cut between two touching items, with a positive duration, one per cut, and parameters within
+/// the structural bounds (at most 256, name bounds, finite floats; arch D47; a built-in may
+/// hold some) (`TRANSITION_INVALID`).
 pub(crate) fn check_transitions(track: &Track) -> Result<(), CoreError> {
     for (i, t) in track.transitions.iter().enumerate() {
         let dup = track.transitions[..i]
@@ -191,6 +194,8 @@ pub(crate) fn check_transitions(track: &Track) -> Result<(), CoreError> {
             Some("its duration is not positive")
         } else if dup {
             Some("its cut has another transition")
+        } else if crate::ops::transition_set::params_error(&t.params).is_some() {
+            Some("its parameters break the structural bounds")
         } else {
             None
         };

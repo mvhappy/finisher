@@ -42,6 +42,17 @@ fn skip(what: &str) {
     eprintln!("notice: {what}; skipped");
 }
 
+/// A listed hardware H.264 encoder MFT that does not open (AMD's on a hybrid host outside an
+/// interactive session, #493): the probe leaves it out, as designed, and the test accepts that
+/// with a notice; `FIN_REQUIRE_HW_ENCODER=1` (a reference host) makes it a failure.
+fn hw_encoder_did_not_open(what: &str) {
+    assert!(
+        std::env::var("FIN_REQUIRE_HW_ENCODER").as_deref() != Ok("1"),
+        "FIN_REQUIRE_HW_ENCODER=1 but {what}"
+    );
+    eprintln!("notice: {what}; accepted (FIN_REQUIRE_HW_ENCODER=1 fails instead)");
+}
+
 fn cfg(size: Size, gop: Gop, rc: RateControl, purpose: EncodePurpose) -> EncoderConfig {
     EncoderConfig {
         codec: VideoCodec::H264,
@@ -274,10 +285,12 @@ fn hardware_mft_round_trip_t5() {
     }
 }
 
-/// The adapter's hardware MFT is listed first and is the proxy's; an export, a QA render and a
-/// matte skip it for Microsoft's MFT (Task 3's filter over the real backends).
+/// The adapter's hardware MFT is listed first and is the proxy's; a matte skips it for Microsoft's
+/// MFT (Task 3's filter over the real backends). An export and a QA render may open it since the
+/// owner's amendment of 2026-11-17 (arch D13: a hardware encoder that passed the machine's quality
+/// check, which `fin-workers`' encoder quality step decides; this registry only applies the policy).
 #[test]
-fn hardware_mft_never_export() {
+fn hardware_mft_never_matte() {
     let _h = hooks();
     let p = platform();
     let names: Vec<_> = p.encoders().iter().map(|e| e.entry().name).collect();
@@ -288,13 +301,19 @@ fn hardware_mft_never_export() {
     );
     assert_eq!(MfEncoderBackend::microsoft().entry().class, VendorClass::Os);
     let size = Size::new(640, 360);
-    for purpose in [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-    ] {
+    let s = open_encoder(
+        &cfg(size, gop(15), RateControl::Crf(30), EncodePurpose::Matte),
+        &p,
+    )
+    .unwrap();
+    assert_eq!((s.entry().name, s.hw()), ("mf-ms", false), "Matte");
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         let s = open_encoder(&cfg(size, gop(15), RateControl::Crf(30), purpose), &p).unwrap();
-        assert_eq!((s.entry().name, s.hw()), ("mf-ms", false), "{purpose:?}");
+        assert!(
+            ["mf-hw", "mf-ms"].contains(&s.entry().name),
+            "{purpose:?}: {}",
+            s.entry().name
+        );
     }
     let Some(s) = open(&cfg(
         size,
@@ -537,7 +556,17 @@ fn config_before_the_first_frame_on_every_adapter() {
             eprintln!("notice: adapter {luid:#x} has no hardware H.264 encoder MFT");
             continue;
         }
-        // Its hardware MFT is there, so it must open (no fallback to Microsoft's).
+        // Its hardware MFT is there, so it must open (no fallback to Microsoft's), unless it
+        // cannot open at all here, which the probe would leave out (#493).
+        let unopened = s.fell_back().iter().any(|n| {
+            n.from == "mf-hw" && n.to == "mf-ms" && n.reason == FallbackReason::OpenFailed
+        });
+        if unopened {
+            hw_encoder_did_not_open(&format!(
+                "adapter {luid:#x}'s hardware H.264 encoder MFT did not open"
+            ));
+            continue;
+        }
         assert_eq!(s.entry().name, "mf-hw", "{luid:#x}: {:?}", s.fell_back());
         let before = s.config().unwrap();
         let (packets, _) = encode(&mut s, &nv12_frames(size, 20));

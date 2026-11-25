@@ -1,4 +1,4 @@
-// fin-core's event registry and the journal's `privacy` check (the diagnostics journal is `Journal` in index.js).
+// fin-core's event registry and the journal's `privacy` check (the diagnostics journal is `Journal` in journal.js).
 import { native } from "./native.js";
 
 /** Every kind name of fin-core's event registry. */

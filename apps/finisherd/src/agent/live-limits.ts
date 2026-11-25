@@ -19,14 +19,17 @@
 //   hands them back in its run, as a provider does (plan 7D Decision 13, owner decision
 //   2026-11-13): `notice {steerReturned: {harness, steers: [{text, nodeId, at}]}}`, so
 //   `agent.session.resume {resendReturned}` sends them again (hook context among them is held
-//   again as the notice is written, `hook-context.ts`).
+//   again as the notice is written, `hook-context.ts`). A held steer keeps its `ClientContext`
+//   (#319): steered in with its block (`providerText`), handed back with its typed `text` and
+//   its `clientContext`.
 // - In memory only: a restart interrupts every running session, queued ones too.
 // - **The turn** (`enter`, `begin`): an admitted run's provider turn starts here, its budget's
 //   run clock with it; a turn that cannot start fails the run (an `error` node, the session
 //   `interrupted`).
-import type { FinError, Harness, Session } from "@finisher/contracts";
+import type { ClientContext, FinError, Harness, Session } from "@finisher/contracts";
 import { toFinError } from "../errors.ts";
 import type { UserInput } from "./adapter.ts";
+import { providerText, type Said, saidPayload } from "./client-context.ts";
 import { call, type Live } from "./runtime-live.ts";
 import type { NewNode } from "./store.ts";
 
@@ -41,8 +44,8 @@ export interface QueuedRun {
   readonly harness: string;
   /** The first turn's text. */
   readonly text: string;
-  /** The steers held for it, with their `userMessage` nodes. */
-  readonly steers: UserInput[];
+  /** The steers held for it (typed text, context and the head read when each was taken), with their `userMessage` nodes. */
+  readonly steers: Array<UserInput & { readonly context?: ClientContext; readonly head?: number }>;
 }
 
 export interface LiveLimitDeps {
@@ -136,9 +139,10 @@ export class LiveLimits {
       await this.#fail(sessionId, runId, err);
       throw err;
     }
-    for (const t of q.steers) {
-      if (!live.caps.steer) live.held.push(t.text);
-      else if (await call(live.provider.steer(t))) live.held.push(t.text);
+    for (const { context, head, ...t } of q.steers) {
+      const said: Said = context === undefined ? { text: t.text } : { text: t.text, context, ...(head === undefined ? {} : { head }) };
+      if (!live.caps.steer) live.held.push(said);
+      else if (await call(live.provider.steer({ ...t, text: providerText(said) }))) live.held.push(said);
     }
   }
 
@@ -148,7 +152,7 @@ export class LiveLimits {
    */
   async handBack(q: QueuedRun): Promise<void> {
     if (q.steers.length === 0) return;
-    const steers = q.steers.splice(0).map((t) => ({ text: t.text, ...(t.nodeId === undefined ? {} : { nodeId: t.nodeId }), ...(t.at === undefined ? {} : { at: t.at }) }));
+    const steers = q.steers.splice(0).map((t) => ({ text: t.text, ...(t.nodeId === undefined ? {} : { nodeId: t.nodeId }), ...(t.at === undefined ? {} : { at: t.at }), ...(t.context === undefined ? {} : { clientContext: t.context }) }));
     await this.#d.turns.append({ sessionId: q.sessionId, runId: q.runId, kind: "notice", payload: { steerReturned: { harness: q.harness, steers } } });
   }
 
@@ -164,11 +168,12 @@ export class LiveLimits {
   }
 
   /** A steer to the session's queued run: recorded (its `userMessage`, `payload`) and held, its node's id answered; undefined when it has none. */
-  async hold(sessionId: string, text: string, payload: Readonly<Record<string, unknown>> = { text, trigger: "steer" }): Promise<{ readonly nodeId?: string; readonly runId: string } | undefined> {
+  async hold(sessionId: string, said: Said, payload: Readonly<Record<string, unknown>> = { ...saidPayload(said), trigger: "steer" }): Promise<{ readonly nodeId?: string; readonly runId: string } | undefined> {
     const q = this.#queue.find((x) => x.sessionId === sessionId);
     if (q === undefined || !this.#d.current(sessionId, q.runId)) return undefined;
     const node = await this.#d.turns.append({ sessionId, runId: q.runId, kind: "userMessage", payload });
-    q.steers.push({ text, ...(node === undefined ? {} : { nodeId: node.id, at: node.createdAt }) });
+    const { clientContext, clientContextHead: head } = saidPayload(said);
+    q.steers.push({ text: said.text, ...(clientContext === undefined ? {} : { context: clientContext }), ...(head === undefined ? {} : { head }), ...(node === undefined ? {} : { nodeId: node.id, at: node.createdAt }) });
     return { runId: q.runId, ...(node === undefined ? {} : { nodeId: node.id }) };
   }
 

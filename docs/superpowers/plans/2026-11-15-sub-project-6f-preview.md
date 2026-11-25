@@ -299,7 +299,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** `smoke.spec.ts` `cross_origin_isolated` (Chromium and Electron), `smoke_modules_load_relative` (the server serves only the harness's own smoke fixtures, `harness/smoke/{worker.js, worklet.js}` plus Task 3's main and worklet `.wasm`: a module worker and a worklet load them by relative URL, Decision 30; the production modules do not exist yet and are covered by Task 23's `dist_loads_without_node_modules`), `webgpu_adapter_reported` (SwiftShader on Linux CI), `webcodecs_av1_decodes` (a real decode of a generated AV1 clip, not only `isConfigSupported`), `audio_worklet_loads`, `electron_open_codecs_swapped` (build evidence only: the loaded ffmpeg library's SHA-256 equals the open-codecs asset recorded by Task 2; `isConfigSupported` answers for `avc1` are recorded as hints, not asserted, since browsers may ignore the hardware preference; the decode proof is a host row, Tasks 24–25).
 
-- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview harness -- smoke` → PASS on Linux. **Commit** `test(preview): the harness page and the Playwright runner for Chromium and Electron`.
+- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview harness smoke` → PASS on Linux. **Commit** `test(preview): the harness page and the Playwright runner for Chromium and Electron`.
 
 ## Batch C: the compositor in the browser (after 6D Task 20)
 
@@ -323,7 +323,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** native `texture_picture_equals_rgba_picture` (the same RGBA bytes uploaded as `Rgba` and as a pre-made texture give identical output on lavapipe), `bgra_surface_equals_rgba_output_swizzled`; harness `external_copy_t1` (Chromium: a generated AV1 frame-id clip decoded by WebCodecs; `copyExternalImageToTexture` ingest vs `VideoFrame.copyTo` planes ingest within T1; the result picks `ingest` in the report), `planes_ingest_equals_native_ingest` (the planes path against the CPU reference of the same planes, T1).
 
-- [ ] Tests → FAIL; implement; native tests; `rtk pnpm --filter @finisher/preview harness -- ingest` → PASS (Linux SwiftShader). **Commit** `feat(compositor): canvas output and texture pictures for the browser`.
+- [ ] Tests → FAIL; implement; native tests; `rtk pnpm --filter @finisher/preview harness ingest` → PASS (Linux SwiftShader). **Commit** `feat(compositor): canvas output and texture pictures for the browser`.
 
 ### Task 10: Rasters in `fin-wasm`: captions, images, SVG behind the verdict — tier: opus — C (parallel with 8–9: new files only)
 
@@ -359,7 +359,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** TS (fake decoder) `ring_keyed_by_original_index`, `ring_closes_behind_playhead_first`, `ring_bound_8_per_decoder`, `seek_cancels_older_decodes`, `fast_drag_uses_540`, `last_good_frame_kept`, `preferred_codec_rule` (the table of Decision 8, including the Electron open-codecs row), `h264_configure_or_decode_failure_falls_back_to_av1` (the pool re-requests `codec: av1` and reports `codecFallback`), `decoder_idle_close_5s`; harness `t3_av1_decode_bit_exact` (generated AV1 fixtures: `VideoFrame.copyTo` I420 equals dav1d's planes, frame by frame), `frame_ids_through_proxy_midpoints` (ids read back at exact midpoints, just before and after, equal `frame_at`'s).
 
-- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness -- decode` → PASS. **Commit** `feat(preview): WebCodecs decoder pool, GOP fetching and the frame ring`.
+- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness decode` → PASS. **Commit** `feat(preview): WebCodecs decoder pool, GOP fetching and the frame ring`.
 
 ### Task 14: Audio: Opus into PCM rings, the worklet, mix-ahead — tier: opus — D
 
@@ -371,7 +371,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** TS `ring_seqlock_writer_reader` (Atomics, two workers in vitest's browser-free mode via `node:worker_threads` and a `SharedArrayBuffer`), `feeder_window_follows_playhead`, `feeder_one_ring_span_per_cursor` (two cursors 60 s apart on one asset keep two spans filled), `edit_list_trims_priming_exactly` (the decoded proxy's first sample is the source's sample 0, length equal to the source's to the sample), `audio_only_asset_reads_pcm48`, `underrun_counts_and_stalls`; finisherd `pcm48_files_via_media_url` (the entry's chunk files are reachable through `media.url` for a principal reaching the project, `NOT_FOUND` otherwise); harness `feeder_to_worklet_to_rust` (a real feeder → `SharedArrayBuffer` ring → worklet copy → Rust mixer path renders a generated tone to the expected samples), `plays_audio_only_timeline` (a WAV voice-over alone on a timeline: audible, sample-exact against the native mix of the same `pcm48`), `worklet_a0_equal_native_on_pcm48` (the worklet fed `pcm48` bytes renders the A0 corpus bit-identically), `decoded_opus_informational` (Decision 25's row, recorded), `quantum_budget_and_mix_ahead_switch` (8 items with effects ≤ 0.5 ms p99 on the CI machine or `audioPath: mixAhead` is reported; 0–8 stretched items measured and recorded in the test output).
 
-- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness -- audio` → PASS. **Commit** `feat(preview): Opus proxy audio into rings and the worklet mixer`.
+- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness audio` → PASS. **Commit** `feat(preview): Opus proxy audio into rings and the worklet mixer`.
 
 ### Task 15: The scheduler — tier: opus — D (parallel with 13–14: pure TS)
 
@@ -395,7 +395,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** TS `skips_match_look_codes` (a plan with an unavailable proxy, an unchecked SVG and an unmeasured caption yields the codes `fin look` yields for it), `device_lost_remounts_once_then_fallback`, `unsupported_lists_every_missing_api`, `fallback_reports_absent_layers`, `server_frames_scrub_last_good_kept` (fake RPC); harness `plays_reel_60s_no_errors` (the e2e reel project on SwiftShader: plays to the end, frame ids in order, notices only the expected ones), `scrub_keeps_last_good_frame`, `server_frames_fallback_end_to_end` (after Task 19 merges; skipped with a notice before).
 
-- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness -- player` → PASS. **Commit** `feat(preview): the player core, providers and fallbacks`.
+- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness player` → PASS. **Commit** `feat(preview): the player core, providers and fallbacks`.
 
 ## Batch E: Lottie and T2 (after 6D Tasks 22–23)
 
@@ -407,7 +407,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** `lottie_frame_rule_one_definition` (fin-wasm's frame index equals `fin-graphics::lottie`'s on 1,000 random rational times, including ties and the clamps), `slot_json_equals_native` (the slot JSON the worker applies equals the JSON 6D's `slots.rs` builds for the same plan), `text_slot_image_from_fin_captions` (the injected image's bytes equal `fin-captions`' raster), `render_size_from_ladder_not_rect`; harness `lottie_worker_renders_frames` (a generated template, three frames, non-empty, sizes exact).
 
-- [ ] Tests → FAIL; implement; `rtk cargo test -p fin-wasm`, `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness -- lottie` → PASS. **Commit** `feat(preview): Lottie layers through dotlottie-web, frame rule shared with native`.
+- [ ] Tests → FAIL; implement; `rtk cargo test -p fin-wasm`, `rtk pnpm --filter @finisher/preview test`, `rtk pnpm --filter @finisher/preview harness lottie` → PASS. **Commit** `feat(preview): Lottie layers through dotlottie-web, frame rule shared with native`.
 
 ### Task 18: The T2 measurement and the pair lock — tier: opus — E
 
@@ -422,7 +422,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** `t2_corpus_version_matches_json` (`T2_CORPUS_VERSION` equals `crates/fin-graphics/src/lottie/t2-corpus.json` `{"version": n}`, the file the pair-lock gate reads; as built in Task 1's review, the gate never reads Rust), `t2_corpus_covers_features` (every feature of Decision 20 (1) appears; every slot type with a non-default value), `t2_corpus_generated_not_downloaded` (no file read), `psnr_rgba8_hand_computed`, `premultiply_rounding_defined`; harness `t2_parity` (the gate), `pair_lock_matches_pins` (`check-lottie-pair.mjs` against the real files).
 
-- [ ] Tests → FAIL; implement; `rtk cargo run -p fin-graphics --example t2_native --features testing,lottie`, `rtk pnpm --filter @finisher/preview harness -- t2`, `rtk node scripts/gates.mjs` → PASS (or the stop of step 3, reported). **Commit** `test(preview): T2 parity of native thorvg and dotlottie-web, and the pair lock`.
+- [ ] Tests → FAIL; implement; `rtk cargo run -p fin-graphics --example t2_native --features testing,lottie`, `rtk pnpm --filter @finisher/preview harness t2`, `rtk node scripts/gates.mjs` → PASS (or the stop of step 3, reported). **Commit** `test(preview): T2 parity of native thorvg and dotlottie-web, and the pair lock`.
 
 ## Batch F: server-rendered scrub
 
@@ -448,7 +448,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** `t1_corpus_in_browser` (every 6A case and every 6D layer case: GPU vs in-page reference within T1, planes ingest), `t0_reference_in_browser_equals_committed` (the in-page reference's BLAKE3 equals the committed T0 hashes), `sampling_rule_frame_ids` (the reel and the VFR rotated fixture at midpoints and neighbours), `transitions_bit_exact_ends` (`s = 0` and `s = 1` equal the single sides).
 
-- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview harness -- t1 sampling` → PASS (SwiftShader). **Commit** `test(preview): T1, T0 and sampling-rule parity in the browser`.
+- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview harness t1 sampling` → PASS (SwiftShader). **Commit** `test(preview): T1, T0 and sampling-rule parity in the browser`.
 
 ### Task 22: Latency and budget instrumentation — tier: opus — G
 
@@ -460,7 +460,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Failing tests first:** `drops_recorded_and_within_ci_bound`, `scrub_latency_p95_recorded`, `av_offset_in_page_within_one_frame`, `quantum_cost_recorded`, `strict_timing_gates_on_hosts_only`.
 
-- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview harness -- budgets av-sync` → PASS. **Commit** `test(preview): latency and budget instrumentation`.
+- [ ] Tests → FAIL; implement; `rtk pnpm --filter @finisher/preview harness budgets av-sync` → PASS. **Commit** `test(preview): latency and budget instrumentation`.
 
 ### Task 23: The e2e `preview` scenario and CI — tier: sonnet — G
 

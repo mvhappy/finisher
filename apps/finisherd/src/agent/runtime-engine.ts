@@ -15,18 +15,18 @@
 // - **Budgets:** charged from `usage` and `toolCompleted` (a non-local call that reports no cost
 //   and has no price is charged its projection, never 0); a stop waits for the calls in flight
 //   (the safe point) for at most `stopGraceMs` (30 s), then aborts them, interrupts the session
-//   with `BUDGET_EXCEEDED` and opens a `budget` approval.
+//   with `BUDGET_EXCEEDED` and opens a `budget` approval, in one transaction.
 // - **The hooks' tap** (7F Decision 18): every published item and 80 % notice, watched or not.
 import type { Approval, BudgetState, FinError, Harness, ProviderEvent, Run, Session, WatchItem } from "@finisher/contracts";
-import { Effect } from "effect";
-import { finError, toFinError } from "../errors.ts";
-import type { BoundEvent, CallGate, Capabilities, ProviderAdapter } from "./adapter.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
+import type { BoundEvent, ProviderAdapter } from "./adapter.ts";
 import { Budget, type Crossings, DEFAULT_BUDGET, type Reading } from "./budget.ts";
+import { joinSaid, type Said } from "./client-context.ts";
 import type { Clock, Ids } from "./clock.ts";
 import type { AgentCore } from "./core.ts";
 import { credentialPath } from "./credentials.ts";
 import { budgetError, errorShape, harnessUnknown, limitsOf, NO_JOURNAL, parseRef, type Pricing, REPORTED_PRICING, type RuntimeDeps, type RuntimeJournal, runFacts, type ToolExecutor, toolsOf } from "./runtime-deps.ts";
-import { call, closeLive, closeScope, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
+import { call, CapsCache, closeLive, closeScope, instanceGate, type Live, openLive, unconfinedEnded, unconfinedSeen } from "./runtime-live.ts";
 import { OutboxDrainer } from "./runtime-outbox.ts";
 import { UsageAccounting } from "./runtime-usage.ts";
 import { harnessDecisionNode, requestContext } from "./engine-harness.ts";
@@ -36,6 +36,7 @@ import type { SessionEvent } from "./session.ts";
 import type { AgentStore, Appended, Applied, NewNode } from "./store.ts";
 import { sessionNotFound } from "./store-rows.ts";
 import { WatchHub } from "./watch-hub.ts";
+import { approvalNode } from "./runtime-nodes.ts";
 
 /** What the engine is built from (`runtime-deps.ts`). */
 export type { RuntimeDeps } from "./runtime-deps.ts";
@@ -59,13 +60,15 @@ export abstract class RuntimeEngine {
   protected readonly hub = new WatchHub();
   protected readonly lives = new Map<string, Live>();
   readonly #adapters = new Map<Harness, ProviderAdapter>();
-  readonly #caps = new Map<Harness, Promise<Capabilities>>();
+  readonly #caps = new CapsCache();
   readonly #budgets = new Map<string, Budget>();
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #outbox: OutboxDrainer;
   readonly #usage: UsageAccounting;
   protected dead = false;
   protected dropped = 0;
+  /** Each published status's session and active run (null: none), for presence (`agent/presence.ts`, #321). */
+  #runs: ((s: Session, runId: string | null) => void) | undefined;
 
   constructor(deps: RuntimeDeps) {
     this.deps = deps;
@@ -178,6 +181,15 @@ export abstract class RuntimeEngine {
 
   // Writes, then the watchers ---------------------------------------------------------------
 
+  /** A chain call a remembered allow let through (#747): its decision record, an `approval` node in the active run. */
+  async approvalLifted(sessionId: string, payload: Record<string, unknown>): Promise<void> {
+    const runId = this.store.activeRun(sessionId);
+    if (runId === null) return;
+    await this.store.appendNode(approvalNode(sessionId, runId, payload));
+    // Recorded: a publish that fails is the watchers' (the next flush catches up), not the record's (#758).
+    try { this.flush(sessionId); } catch (e) { this.log("agent runtime: a lifted call's decision was recorded but not published", { sessionId, error: String(e) }); }
+  }
+
   protected async append(n: NewNode): Promise<Appended> {
     const a = await this.store.appendNode(n);
     this.flush(n.sessionId);
@@ -204,6 +216,8 @@ export abstract class RuntimeEngine {
   }
 
   protected publishStatus(s: Session, runId?: string | null): void {
+    // Every transition is published here, a run's start included (`store.startRun`).
+    this.#runs?.(s, s.status === "running" || s.status === "waitingApproval" ? this.store.activeRun(s.id) : null);
     this.publish(s.id, {
       type: "statusChanged",
       status: s.status,
@@ -220,6 +234,9 @@ export abstract class RuntimeEngine {
   }
 
   protected async after(sessionId: string, applied: Applied): Promise<void> {
+    // The credential's end (or refresh) first, synchronously (#560): an `ended` session whose
+    // credential still answers while its provider stops would be visible otherwise.
+    this.core.credentials.drain(sessionId);
     for (const effect of applied.effects) {
       if (effect.kind === "closeRun") this.#budgets.get(sessionId)?.endRun();
       // Its provider requests leave with the run (an interrupt, an exit, an end: `provider-requests.ts`).
@@ -231,6 +248,11 @@ export abstract class RuntimeEngine {
     await this.drain();
   }
 
+  /** `f` hears every session transition with the active run after it (one observer: the server's presence). */
+  observeRuns(f: (s: Session, runId: string | null) => void): void {
+    this.#runs = f;
+  }
+
   // The outbox ------------------------------------------------------------------------------
 
   /** Delivers every queued effect, oldest first; one that fails holds its session's later ones. */
@@ -240,16 +262,6 @@ export abstract class RuntimeEngine {
 
   // Live instances --------------------------------------------------------------------------
 
-  #capsOf(adapter: ProviderAdapter): Promise<Capabilities> {
-    let c = this.#caps.get(adapter.harness);
-    if (c === undefined) {
-      c = Effect.runPromise(adapter.detect()).then((d) => d.capabilities);
-      this.#caps.set(adapter.harness, c);
-      c.catch(() => this.#caps.delete(adapter.harness));
-    }
-    return c;
-  }
-
   /** The session's open instance, opened (with its resume reference) when there is none. */
   protected async ensureLive(s: Session): Promise<Live> {
     const open = this.lives.get(s.id);
@@ -258,7 +270,7 @@ export abstract class RuntimeEngine {
     const env = await this.deps.environment.prepare(s);
     // The session's own credential, never the starter's (Decision 14b).
     const liveEnv = { ...env, env: { ...env.env, FIN_CREDENTIAL: credentialPath(this.store.root, s.id) } };
-    const caps = await this.#capsOf(adapter);
+    const caps = await this.#caps.of(adapter);
     const holder: { live?: Live } = {};
     const live = await openLive(
       adapter,
@@ -274,7 +286,13 @@ export abstract class RuntimeEngine {
         env: liveEnv.env,
         providerRef: parseRef(this.store.providerRef(s.id)),
         ...toolsOf(this.store.tools(s.id)),
-        gate: this.#gate(s.id, holder),
+        gate: instanceGate({
+          sessionId: s.id,
+          current: () => (holder.live !== undefined && this.lives.get(s.id) === holder.live ? holder.live : undefined),
+          session: () => this.store.get(s.id),
+          budget: (x) => this.budget(x),
+          stop: (l, r) => this.background(s.id, "a budget stop", () => this.requestStop(l, r)),
+        }),
       },
       liveEnv,
       caps,
@@ -319,33 +337,6 @@ export abstract class RuntimeEngine {
       if (this.lives.get(live.sessionId) === live) await this.#exited(live, { code: null, signal: null });
       if (!live.closed) await closeScope(live);
     });
-  }
-
-  /** The gate of one instance: a replaced instance's late calls are refused, never charged. */
-  #gate(sessionId: string, holder: { live?: Live }): CallGate {
-    const current = () => (holder.live !== undefined && this.lives.get(sessionId) === holder.live ? holder.live : undefined);
-    return {
-      beforeCall: (projected) => {
-        const live = current();
-        const s = this.store.get(sessionId);
-        if (live === undefined || s === undefined) {
-          return { ok: false, error: finError("SESSION_INTERRUPTED", "this provider instance is no longer the session's", { sessionId }) };
-        }
-        const a = this.budget(s).canCall(projected);
-        if (a.ok) {
-          live.reservations.push(a.reservation);
-          return { ok: true };
-        }
-        // A per-run cap ends the run only; anything else stops the session.
-        if (a.kind !== "modelCalls") this.background(sessionId, "a budget stop", () => this.requestStop(live, a));
-        return { ok: false, error: budgetError(a) };
-      },
-      release: () => {
-        const live = current();
-        const s = this.store.get(sessionId);
-        if (live && s) this.budget(s).release(live.reservations.shift());
-      },
-    };
   }
 
   // Events ----------------------------------------------------------------------------------
@@ -403,7 +394,7 @@ export abstract class RuntimeEngine {
       case "turnCompleted":
         return this.runEnded(live, runId, e.stopReason);
       case "turnFailed":
-        return this.#turnFailed(live, runId, finError(e.error.code, e.error.message, e.error.details, e.error.fix));
+        return this.#turnFailed(live, runId, finErrorRaw(e.error.code, e.error.message, e.error.details, e.error.fix));
       case "capture":
         return this.record("a capture", () => this.journal.capture({ session: this.session(sessionId), runId, request: e.request, response: e.response }));
       case "notice":
@@ -422,12 +413,13 @@ export abstract class RuntimeEngine {
       return;
     }
     const callId = this.ids.ulid();
-    // The call is announced (its node and id stored) before anything runs it.
-    const { inserted } = await this.append({ sessionId, runId, kind: "toolCall", providerId: e.providerId, callId, payload: { tool: e.tool, input: e.input } });
+    const s = this.session(sessionId);
+    // The call is announced (its node and id stored) before anything runs it, in the neutral form (#322).
+    const neutral = this.store.toolCalls.neutral(s.harness, e.tool, e.input);
+    const { inserted } = await this.append({ sessionId, runId, kind: "toolCall", providerId: e.providerId, callId, payload: neutral });
     if (!inserted) return;
     live.calls.set(e.providerId, { callId, runId });
-    const s = this.session(sessionId);
-    this.record("a tool call", () => this.journal.toolCall({ session: s, runId, callId, providerId: e.providerId, tool: e.tool, input: e.input }));
+    this.record("a tool call", () => this.journal.toolCall({ session: s, runId, callId, providerId: e.providerId, call: neutral }));
     const exec = this.deps.tools?.[s.harness];
     if (exec === undefined) return; // the provider runs its own tools (a CLI)
     const cap = this.budget(s).canTool();
@@ -523,15 +515,12 @@ export abstract class RuntimeEngine {
     if (runId !== null) await this.append({ sessionId, runId, kind: "error", payload: errorShape(budgetError(r)) });
     live.runId = null;
     await call(live.provider.interrupt());
-    await this.apply(sessionId, { kind: "interrupted", reason: "BUDGET_EXCEEDED" });
     const ttl = this.deps.approvalTtlMs ?? 7 * DAY_MS;
-    const opened = this.store.openApproval({
-      sessionId,
-      kind: "budget",
-      subject: { kind: r.kind, used: r.used, limit: r.limit },
-      argsHash: `budget:${r.kind}`,
-      expiresAt: this.clock.now() + ttl,
-    });
+    const card = { sessionId, kind: "budget" as const, subject: { kind: r.kind, used: r.used, limit: r.limit }, argsHash: `budget:${r.kind}`, expiresAt: this.clock.now() + ttl };
+    // The stop and its card are one transaction, written before the stop's effects run (#560):
+    // no reader sees a session interrupted with `BUDGET_EXCEEDED` and no card to answer.
+    const [applied, opened] = this.store.ledger().tx(() => [this.store.apply(sessionId, { kind: "interrupted", reason: "BUDGET_EXCEEDED" }), this.store.openApproval(card)] as const);
+    await this.after(sessionId, applied);
     this.#approvalOpened(opened.session, opened.approval);
   }
 
@@ -545,7 +534,7 @@ export abstract class RuntimeEngine {
     live.runId = null;
     await this.apply(live.sessionId, { kind: "runEnded", runId, stop });
     if (live.held.length > 0 && this.lives.get(live.sessionId) === live && this.session(live.sessionId).status === "idle") {
-      await this.promptIn(live.sessionId, live.held.splice(0).join("\n\n"), "steer");
+      await this.promptIn(live.sessionId, joinSaid(live.held.splice(0)), "steer");
     }
   }
 
@@ -571,5 +560,5 @@ export abstract class RuntimeEngine {
   }
 
   /** Starts a run in the session's queue (the caller holds it). */
-  protected abstract promptIn(sessionId: string, text: string, trigger: "prompt" | "steer", attachments?: ReadonlyArray<unknown>): Promise<Run>;
+  protected abstract promptIn(sessionId: string, said: Said, trigger: "prompt" | "steer", attachments?: ReadonlyArray<unknown>): Promise<Run>;
 }

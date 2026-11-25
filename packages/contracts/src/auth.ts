@@ -4,19 +4,40 @@ import { Schema } from "effect";
 import { AuditEntrySchema, AuditKindSchema } from "./audit.ts";
 import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
-import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scopes.ts";
+import { SubjectIdSchema } from "./principal-is.ts";
+import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scope-names.ts";
+import { wildcardList } from "./wire-shapes.ts";
 
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);
 export type PrincipalKind = typeof PrincipalKind.Type;
 
-export const PrincipalSchema = Schema.Struct({
+/** The kinds that may carry a `subject` (arch D53): a person's. */
+const SUBJECT_KINDS: ReadonlySet<PrincipalKind> = new Set<PrincipalKind>(["local", "console", "device"]);
+
+const PrincipalFields = Schema.Struct({
   kind: PrincipalKind,
   id: Schema.String,
   scopes: Schema.Array(ScopeSchema),
-  projects: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
-  branches: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
+  /** `"*"` (every one) or a list of ids; on the wire always a list, `["*"]` for every one (#571). */
+  projects: wildcardList("*"),
+  branches: wildcardList("*"),
   human: Schema.Boolean,
+  /**
+   * The person this principal is (arch D53): set on person principals only (`local`, `console`,
+   * `device`), never on an agent, MCP or plugin one. Ask `principal-is.ts`, not `kind`.
+   */
+  subject: Schema.optionalKey(SubjectIdSchema),
 });
+
+/**
+ * A principal; a `subject` on a kind that is no person's is refused, so `isPerson` cannot be
+ * fooled. On the wire it is `subjectId` (#571: `subject` is what a review or approval is about).
+ */
+export const PrincipalSchema = PrincipalFields.check(
+  Schema.makeFilter((p: typeof PrincipalFields.Type) => p.subject === undefined || SUBJECT_KINDS.has(p.kind), { // kind-check: the schema rule of who carries a subject
+    expected: "a subject on a person's principal only (local, console, device)",
+  }),
+).pipe(Schema.encodeKeys({ subject: "subjectId" }));
 export type Principal = typeof PrincipalSchema.Type;
 
 /**
@@ -131,7 +152,9 @@ export const ConsoleChallengeSuccess = Schema.Struct({ code: Schema.String, expi
  * environment, its listeners, live connections per principal kind, whether the journal
  * records, audit writes that failed since start, what the job host enforces (5C-2: `jobs.caps`,
  * `JobEngine.workers().caps`) and standing warnings (`{code, …}`; `SANDBOX_DISABLED` while job
- * workers run unconfined).
+ * workers run unconfined). On the wire (#571: one type per key) the protocol is
+ * `protocolVersion`, the environment `envInfo`, the job host `jobHost`, the hook counts
+ * `hookStats` (per event `byEvent`, counts `<name>Total`).
  */
 export const JobHostProfileState = Schema.Literals(["enforced", "disabled", "unavailable"]);
 export const JobHostCapsSchema = Schema.Struct({
@@ -170,13 +193,26 @@ export const ServerStatusSuccess = Schema.Struct({
   /** 7F: hook runs per event since start, events dropped from the full observe queue, layers that cannot be read. */
   hooks: Schema.optional(
     Schema.Struct({
-      events: Schema.Record(HookEvent, Schema.Struct({ runs: Schema.Number, blocks: Schema.Number, timeouts: Schema.Number, failures: Schema.Number })),
+      events: Schema.Record(
+        HookEvent,
+        Schema.Struct({ runs: Schema.Number, blocks: Schema.Number, timeouts: Schema.Number, failures: Schema.Number }).pipe(
+          Schema.encodeKeys({ runs: "runsTotal", blocks: "blocksTotal", timeouts: "timeoutsTotal", failures: "failuresTotal" }),
+        ),
+      ),
       dropped: Schema.Number,
       unreadable: Schema.Array(HookLayer),
+    }).pipe(Schema.encodeKeys({ events: "byEvent", dropped: "droppedTotal" })),
+  ),
+  /** Standing warnings, the one warning shape (#571). */
+  warnings: Schema.Array(
+    Schema.Struct({
+      code: Schema.String,
+      message: Schema.String,
+      details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      fix: Schema.optionalKey(Schema.String),
     }),
   ),
-  warnings: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-});
+}).pipe(Schema.encodeKeys({ protocol: "protocolVersion", env: "envInfo", jobs: "jobHost", hooks: "hookStats" }));
 
 /**
  * `server.stop {challenge?}` (`auth.admin`; a service command, spec §4.7): answers, then stops
@@ -210,7 +246,8 @@ export const AuditPurgePayload = Schema.Struct({
   before: Schema.optional(Schema.Number),
   challenge: ChallengeField,
 });
-export const AuditPurgeSuccess = Schema.Struct({ removed: Schema.Number });
+/** How many entries were removed (#571: a count is `<list>Total`). */
+export const AuditPurgeSuccess = Schema.Struct({ removedTotal: Schema.Number });
 
 /**
  * The WebSocket subprotocols (spec §4.3): a client offers one `finisher.v<n>` per version of its

@@ -8,16 +8,13 @@
 //! test, and so does an entry that no longer exists, so the #327 tasks delete entries as they go.
 //! [`every_media_job_type_is_walked`] keeps the roots in step with `fin_media::jobs`.
 //!
-//! Not reachable from here: the waveform's `in/pcm.json {key, dir}` (a private `PcmRef` in
-//! `fin-workers` `media/wave.rs`, inventory row 6a), `start.job.extra.reads` (TypeScript, row 7)
-//! and `fin-jobs`' `FileGrant`/`Dirs` (placement, row 9). Task 2 gives `in/pcm.json` a
-//! `fin-media` type, which then belongs among the roots.
+//! Not reachable from here: `start.job.extra` and `start.job.params` (TypeScript, rows 7 and 8:
+//! the projected `start` is checked by finisherd's `jobs-materialiser.test.ts`) and `fin-jobs`'
+//! `FileGrant`/`Dirs` (placement, row 9). The binding (`in/inputs.local.json`: [`InputBinding`])
+//! is the one document that holds host paths: it is in [`NOT_WALKED`].
 //!
-//! Lists that later branches must update: Tasks 2–5 empty [`WORKER_KNOWN`]; schema 9
-//! (`arch-d40-schema9`) changes `Asset.path` into a location and must update
-//! [`SCHEMA_REPLACED`]. Plan Task 2 keeps `ManifestFonts.cache` as `Option<InputName>` (the
-//! `fonts` input): a name, not a path, which this walk still flags by its name, so Task 2 decides
-//! whether it moves to a list of its own or is renamed.
+//! #327's batch B emptied the list of host paths a worker document held (`WORKER_KNOWN`): media
+//! documents name inputs ([`InputName`]), and `ManifestFonts.cache` became `cacheInput`.
 
 use std::collections::BTreeSet;
 
@@ -25,27 +22,12 @@ use fin_media::jobs::*;
 use schemars::{JsonSchema, Schema, schema_for};
 use serde_json::{Map, Value};
 
-/// Host paths a worker document still holds until #327's batch B (inventory rows 1–6b): what
-/// Tasks 2–5 must empty.
-const WORKER_KNOWN: &[&str] = &[
-    // #327 input: the original's absolute path (rows 1 and 5).
-    "OriginalFile.path",
-    // #327 input: a media-cache proxy entry's directory (row 2).
-    "ManifestProxy.dir",
-    // #327 input: a `pcm48` entry's directory (row 3).
-    "ManifestPcm.dir",
-    // #327 input: `<server-data>/fonts` (row 4).
-    "ManifestFonts.cache",
-    // #327 input: a library's canonical root, in `ProxyParams.file` and `PcmParams.file`
-    // (rows 6 and 6b).
-    "ProxyLibraryFile.root",
-];
-
-/// The model's stored path in `in/snapshot.json`: Tasks 2–5 blank its absolute (`legacy`) values
-/// in the worker's projection and keep the field, which is value-checked by
-/// `no_worker_document_holds_a_host_path` (Task 4). Schema 9 replaces it by a location whose
-/// relative path is legitimate, and updates this entry.
-const SCHEMA_REPLACED: &[&str] = &["Asset.path"];
+/// The model's stored path in `in/snapshot.json` and an asset input's source in
+/// `in/inputs.json`: relative to its root. A `legacy` location's path is schema 8's (often
+/// absolute): the worker's snapshot blanks it (`JobSnapshot::for_worker`) and an input source
+/// carries no `legacy` location, which fin-node's `no_worker_document_holds_a_host_path` checks
+/// by value.
+const SCHEMA_REPLACED: &[&str] = &["AssetLocation.path"];
 
 /// Answers a worker or the host gives that name a file: not job inputs (media spec §3.2), allowed
 /// for good.
@@ -64,13 +46,16 @@ const ANSWERS: &[&str] = &[
     "ThumbItem.file",
 ];
 
-/// Destinations the host commits to (inventory row 8): allowed in the submitted params for
-/// good; the projected `start` is checked by #327 Task 5.
+/// Host-only fields of the submitted params (inventory row 8 and a library file's root): allowed
+/// there for good; the kinds' `workerParams` leave them out of `start` (#327 Task 5).
 const HOST_ONLY: &[&str] = &[
     // #327 destination: where `media.look`'s `onSucceeded` moves the frames.
     "LookParams.outDir",
     // #327 destination: where `media.render`'s `onSucceeded` commits the export.
     "RenderParams.out",
+    // #327 host only: a library file's root, which the materialiser binds (stripped from the
+    // worker's `media.proxy` and `media.pcm` params).
+    "ProxyLibraryFile.root",
 ];
 
 /// Words that name a place on a machine: a property is flagged when its name is one of them or
@@ -110,6 +95,8 @@ fn schemas() -> Vec<Schema> {
         // The worker's inputs.
         s::<JobSnapshot>(),
         s::<RenderManifest>(),
+        s::<JobInputs>(),
+        s::<PcmRef>(),
         // Each media kind's params and results, and the documents beside them.
         s::<LookParams>(),
         s::<LookResult>(),
@@ -277,7 +264,7 @@ fn found() -> BTreeSet<String> {
 #[test]
 fn media_job_types_name_no_new_host_path() {
     let found = found();
-    let lists = [WORKER_KNOWN, SCHEMA_REPLACED, ANSWERS, HOST_ONLY];
+    let lists = [SCHEMA_REPLACED, ANSWERS, HOST_ONLY];
     let listed: BTreeSet<String> = lists
         .iter()
         .flat_map(|l| l.iter())
@@ -414,6 +401,7 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("../src/jobs/encoder_quality.rs"),
     ),
     ("frames", include_str!("../src/jobs/frames.rs")),
+    ("inputs", include_str!("../src/jobs/inputs.rs")),
     ("listen", include_str!("../src/jobs/listen.rs")),
     ("look", include_str!("../src/jobs/look.rs")),
     ("manifest", include_str!("../src/jobs/manifest.rs")),
@@ -441,7 +429,13 @@ const MODULES: &[(&str, &str)] = &[
 ];
 
 /// `JsonSchema` types of `fin_media::jobs` that no root reaches, on purpose.
-const NOT_WALKED: &[&str] = &[];
+const NOT_WALKED: &[&str] = &[
+    // `in/inputs.local.json`: made where the worker runs, the one file of a job directory that
+    // may hold a host path (#327, design point 3).
+    "InputBinding",
+    "Bound",
+    "BoundFile",
+];
 
 /// The public `JsonSchema` types each module defines (a derive line, then `pub struct|enum`).
 fn schema_types(src: &str) -> Vec<String> {

@@ -22,6 +22,9 @@ import { sourceOf } from "../src/diagnostics.ts";
 import { childEnv } from "../src/env.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
 import { addAsset, commit, confirmed, connectProved, type Exit, generationOf, hello, insert, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
 const DAY = 86_400_000;
@@ -83,7 +86,7 @@ describe("Credentials (units)", () => {
         expect.objectContaining({ code: "SCOPE_DENIED", details: expect.objectContaining({ scopes: [s] }) }),
       );
     }
-    for (const by of [LOCAL, { ...LOCAL, kind: "agent" as const, id: "01a" }]) {
+    for (const by of [LOCAL, { ...NOT_A_PERSON, kind: "agent" as const, id: "01a" }]) {
       expect(() => creds.mint(by, { kind: "agent", label: "x" })).toThrow(expect.objectContaining({ code: "HUMAN_ONLY" }));
     }
     for (const req of [
@@ -312,7 +315,7 @@ describe("credentials on a server", () => {
       expect(file.env).toBe(running!.info.envId);
       const c = await agentClient(file);
       const p = ok<{ principal: Principal }>(await c.call("auth.whoami", {})).principal;
-      expect(p).toEqual({ kind, id: credential.id, scopes: ["server.read", "project.read"], projects: ["01aaaaaaaaaaaaaaaaaaaaaaaa"], branches: "*", human: false });
+      expect(p).toEqual({ kind, id: credential.id, scopes: ["server.read", "project.read"], projects: ["01aaaaaaaaaaaaaaaaaaaaaaaa"], branches: ["*"], human: false });
     }
     // An unknown id, or a key for another id, gets no proof and cannot prove.
     const { file } = await mint({});
@@ -365,9 +368,9 @@ describe("credentials on a server", () => {
     const a = await agentClient(file);
     expect(code(await commit(a, projectId, tx("t1", 1, [insert(0, 1, asset)])))).toBe("BRANCH_NOT_ALLOWED");
     ok(await a.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "someone", from: "main", name: "mine" }));
-    const branches = ok<{ branches: Array<{ id: string; name: string; createdBy: string }> }>(await a.call("branch.list", { projectId })).branches;
+    const branches = ok<{ branches: Array<{ id: string; name: string; author: string }> }>(await a.call("branch.list", { projectId })).branches;
     const mine = branches.find((b) => b.name === "mine");
-    expect(mine?.createdBy, JSON.stringify(branches)).toBe(`agent:${file.id}`);
+    expect(mine?.author, JSON.stringify(branches)).toBe(`agent:${file.id}`);
     expect(code(await commit(a, projectId, { ...tx("t2", 1, [insert(0, 1, asset)]), branch: mine!.id }))).toBeUndefined();
   });
 

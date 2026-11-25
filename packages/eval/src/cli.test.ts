@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writePlan } from "./attempts.ts";
 import { catchesOf, main } from "./cli.ts";
 import { appendResult, ResultError } from "./results.ts";
 import { resultOf, runA, runB, skippedOf } from "./report.fixtures.ts";
@@ -50,7 +51,19 @@ describe("pnpm eval run and resume", () => {
       [["run", "--cli", "codex"], "not built yet (plan 7H Task 10)"],
       [["run", "--cli", "local"], "local:<model>"],
       [["run", "--cli", "fake:maybe"], "oracle or null"],
+      // The variant is checked before a run starts, not by each session's INVALID_REQUEST (#581).
+      [["run", "--cli", "local:bad model"], "--cli local:bad model: variant"],
+      [["plan", "--cli", "local:bad model"], "--cli local:bad model: variant"],
+      [["run", "--cli", `local:${"m".repeat(300)}`], "eval tag"],
+      // `nowhere/fin` does not exist: the variant check runs before any binary is looked for.
+      // `builtin:` and 240 characters fit the tag's 256; with `+fin=<12 hex>` they do not.
+      [["run", "--cli", `local:${"m".repeat(240)}`, "--fin", "nowhere/fin"], "+fin="],
+      [["plan", "--cli", `local:${"m".repeat(240)}`, "--fin", "nowhere/fin"], "+fin="],
       [["run", "--cli", "fake", "--frob"], "unknown option --frob"],
+      // Any `-`-prefixed token is refused as an option's value, as `report` refuses it (#587).
+      [["run", "--cli", "-x"], "--cli needs a value"],
+      [["plan", "--cli", "fake", "--root", "-x"], "--root needs a value"],
+      [["resume", "r1", "--root", "--bogus"], "--root needs a value"],
       [["run", "--cli", "fake", "--repeat", "r1"], "not built yet"],
       [["resume"], "name one run id"],
       [["clean"], "name one run id"],
@@ -58,6 +71,21 @@ describe("pnpm eval run and resume", () => {
       const r = run(...args);
       expect(r.status, `${args.join(" ")}: ${r.stderr}`).toBe(2);
       expect(r.stderr).toContain(want);
+    }
+  });
+
+  it("resume refuses a run whose variant cannot run, without the usage", () => {
+    const root = mkdtempSync(join(tmpdir(), "eval-cli-resume-"));
+    try {
+      writePlan(join(root, "archive/evals/2026-11-24/r1"), { v: 1, runId: "r1", date: "2026-11-24", createdAt: 0, clis: ["local:bad model"], tasksDir: "evals/tasks", tasks: [] });
+      const r = run("resume", "r1", "--root", root);
+      expect(r.status, r.stderr).toBe(1);
+      expect(r.stderr).toContain("run r1's variant");
+      expect(r.stderr).toContain("start a new run");
+      expect(r.stderr).not.toContain("--cli");
+      expect(r.stderr).not.toContain("usage:");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -130,10 +158,13 @@ describe("pnpm eval report", () => {
       expect(main(["report", "run-b", "--root"], bare, { root: elsewhere })).toBe(1);
       expect(bare.errs.join("\n")).toContain("--root needs a checkout");
       expect(bare.errs.join("\n")).toContain("[--root <checkout>]");
-      // An option is not a value: `--root --bogus` (and `--against --bogus`) is refused, not a path.
+      // An option is not a value: `--root --bogus` or `--root -x` (and `--against`'s) is refused, not a path.
       for (const [args, msg] of [
         [["report", "run-b", "--root", "--bogus"], "--root needs a checkout"],
         [["report", "--root", root, "run-b", "--against", "--bogus"], "--against needs a run id"],
+        // A single-dash value is an option too, never a path or a run id.
+        [["report", "run-b", "--root", "-x"], "--root needs a checkout"],
+        [["report", "--root", root, "run-b", "--against", "-x"], "--against needs a run id"],
       ] as const) {
         const o2 = out();
         expect(main([...args], o2, { root: elsewhere }), args.join(" ")).toBe(1);

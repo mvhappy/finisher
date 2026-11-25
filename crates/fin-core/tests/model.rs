@@ -1,3 +1,9 @@
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 use std::collections::BTreeMap;
 
 use fin_core::{
@@ -16,6 +22,7 @@ fn r(s: &str) -> Rational {
     s.parse().unwrap()
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn new_project_has_default_timeline_and_tracks() {
     let p = new_project("p1".into(), "Demo".into(), rate()).unwrap();
@@ -49,18 +56,19 @@ fn new_project_has_default_timeline_and_tracks() {
     assert!(tl.markers.is_empty());
     assert_eq!(p.rate, rate());
     assert_eq!(p.schema_version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 8);
+    assert_eq!(SCHEMA_VERSION, 10);
     assert!(p.bins.is_empty() && p.assets.is_empty() && p.styles.is_empty());
     assert!(p.fonts.is_empty());
 }
 
 /// A rev-0 project encodes to exactly these bytes: no bins, styles or fonts, no track flags,
 /// no markers (plan 4C Decision 11).
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn defaults_are_omitted() {
     let p = new_project("p1".into(), "Demo".into(), rate()).unwrap();
     let golden = concat!(
-        r#"{"id":"p1","name":"Demo","schemaVersion":8,"rate":"30000/1001","timelines":["#,
+        r#"{"id":"p1","name":"Demo","schemaVersion":10,"rate":"30000/1001","timelines":["#,
         r#"{"id":"tl1","name":"Timeline 1","rate":"30000/1001","#,
         r#""resolution":{"width":1080,"height":1920},"tracks":["#,
         r#"{"id":"t1","kind":"video","name":"V1","items":[]},"#,
@@ -74,6 +82,7 @@ fn defaults_are_omitted() {
     );
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn project_json_round_trips_byte_identically() {
     let mut p = new_project("p1".into(), "Demo".into(), rate()).unwrap();
@@ -88,7 +97,7 @@ fn project_json_round_trips_byte_identically() {
     let back: Project = serde_json::from_str(&json).unwrap();
     assert_eq!(back, p);
     assert_eq!(serde_json::to_string(&back).unwrap(), json);
-    assert!(json.contains("\"schemaVersion\":8") && json.contains("\"sourceIn\":\"1/2\""));
+    assert!(json.contains("\"schemaVersion\":10") && json.contains("\"sourceIn\":\"1/2\""));
 }
 
 /// Common fields away from every default, so each one is written.
@@ -223,6 +232,16 @@ fn every_kind() -> Vec<Item> {
                 source_in: r("0"),
             },
             Common::default(),
+        ),
+        item(
+            "gen1",
+            ItemBody::Generator {
+                generator: fin_core::KindName::parse("@acme/fx:noise").unwrap(),
+                params: BTreeMap::from([("scale".into(), ParamValue::Number(2.5))]),
+                source_in: r("1/2"),
+                seed: 7,
+            },
+            busy_common(),
         ),
     ]
 }
@@ -409,7 +428,7 @@ fn ids_after_counts_every_kind() {
     let mut items = every_kind();
     for (it, id) in items
         .iter_mut()
-        .zip(["c3", "cap6", "g2", "img8", "adj4", "nst7"])
+        .zip(["c3", "cap6", "g2", "img8", "adj4", "nst7", "gen9"])
     {
         it.id = id.into();
     }
@@ -419,9 +438,10 @@ fn ids_after_counts_every_kind() {
     tl2.tracks[0].transitions.push(Transition {
         id: "tr13".into(),
         between: ["c3".into(), "cap6".into()],
-        kind: TransitionKind::Crossfade,
+        kind: TransitionKind::Crossfade.into(),
         duration: r("1"),
         curve: Default::default(),
+        params: Default::default(),
     });
     p.timelines.push(tl2);
     p.bins.insert(
@@ -439,7 +459,7 @@ fn ids_after_counts_every_kind() {
         next,
         [
             "a1", "t10", "c4", "tl5", "br1", "cap7", "g3", "img9", "adj5", "nst8", "m6", "tr14",
-            "b15", "fx12", "lk13", "st16", "kf4"
+            "b15", "fx12", "lk13", "st16", "kf4", "gen10"
         ]
     );
 }
@@ -452,7 +472,7 @@ fn new_id_prefixes_are_unambiguous() {
         prefixes,
         [
             "a", "t", "c", "tl", "br", "cap", "g", "img", "adj", "nst", "m", "tr", "b", "fx", "lk",
-            "st", "kf"
+            "st", "kf", "gen"
         ]
     );
     for (i, a) in prefixes.iter().enumerate() {
@@ -485,6 +505,7 @@ fn new_id_prefixes_are_unambiguous() {
         IdKind::Image,
         IdKind::Adjustment,
         IdKind::Nested,
+        IdKind::Generator,
     ]) {
         assert_eq!(IdKind::of_item(body), kind);
         assert!(kind.is_item());
@@ -533,4 +554,31 @@ fn schema_requires_details_and_keeps_rational_refs() {
         let f = &schema["$defs"][def]["properties"][field];
         assert_eq!(f["$ref"], "#/$defs/Rational", "{def}.{field}");
     }
+}
+
+#[test]
+fn effect_record_takes_a_qualified_kind_and_an_asset_param() {
+    // Arch D48, #315: a pack effect needs no model change. `kind` is a string, so a qualified
+    // `@publisher/name:kind` fits; an asset input is an asset-typed parameter, found by `ids`
+    // (so `asset.remove` guards and id remaps see it) with no `Effect.inputs` field.
+    let mut i = item("c1", every_kind()[0].body.clone(), Common::default());
+    i.common.effects = vec![Effect {
+        id: "fx1".into(),
+        kind: "@acme/looks:glow".into(),
+        enabled: true,
+        params: BTreeMap::from([
+            ("field".into(), ParamValue::Asset { asset: "a3".into() }),
+            ("radius".into(), ParamValue::Number(2.0)),
+        ]),
+    }];
+    let json = serde_json::to_string(&i).unwrap();
+    assert!(
+        json.contains(r#"{"id":"fx1","kind":"@acme/looks:glow","params":{"field":{"asset":"a3"},"radius":2.0}}"#),
+        "{json}"
+    );
+    let back: Item = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, i);
+    assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    assert!(back.ids().contains(&"a3"), "{:?}", back.ids());
+    assert!(back.ids().contains(&"fx1"));
 }

@@ -14,7 +14,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
+import { type CredentialFile, type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -27,11 +27,11 @@ import { sessionPlanner } from "../src/agent/planner.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { claudeWiring } from "../src/agent/wiring.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
-import { AgentServer } from "./support/agent-server.ts";
+import { AgentServer, open } from "./support/agent-server.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
 import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
@@ -140,6 +140,8 @@ function sandboxDeps(data: string): SessionSandboxDeps {
 // On Windows a stand-in Git Bash, which an empty `pathEnv` would leave missing (#486).
 const detectDeps = (data: string, bin: string): ClaudeDetectDeps => ({ sandbox: sandboxDeps(data), settings: () => ({ enabled: true, path: bin }), pathEnv: "", env: { ...process.env, ...gitBashEnv() } });
 const line = (d: ClaudeDetectDeps): Promise<ProviderInfo> => Effect.runPromise(claudeProviderInfo(d));
+/** A provider line as `agent.providers` sends it (#571: `problem` is `error` on the wire). */
+type WireProvider = (typeof ProviderInfo)["Encoded"];
 
 const NOT_A_TERMINAL: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
 
@@ -218,7 +220,7 @@ describe("the account hash", () => {
     await server.start();
     try {
       const local = await server.local();
-      const answer = ok<{ providers: ProviderInfo[] }>(await local.call("agent.providers", {}));
+      const answer = ok<{ providers: WireProvider[] }>(await local.call("agent.providers", {}));
       const claude = answer.providers.find((p) => p.harness === "claudeCode")!;
       expect(claude).toMatchObject({ detected: true, signedIn: true, authMethod: "claude.ai" });
       expect(claude.accountHash).toMatch(/^[0-9a-f]{8}$/);
@@ -228,8 +230,8 @@ describe("the account hash", () => {
       expect(claude.accountHash).toBe(accountCheck(SIGNED_IN(LABEL_A), accountKey(serverData), null).hash);
       // Another account: the line says so, the label still nowhere.
       setAccount(join(tmp, "cli"), LABEL_B);
-      const changed = ok<{ providers: ProviderInfo[] }>(await local.call("agent.providers", {})).providers.find((p) => p.harness === "claudeCode")!;
-      expect(changed.problem?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
+      const changed = ok<{ providers: WireProvider[] }>(await local.call("agent.providers", {})).providers.find((p) => p.harness === "claudeCode")!;
+      expect(changed.error?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
       expect(changed.accountHash).not.toBe(claude.accountHash);
       expect(JSON.stringify(changed)).not.toContain("label-7d11");
     } finally {
@@ -248,6 +250,57 @@ describe("the account hash", () => {
       else expect(readFileSync(f).includes(Buffer.from("label-7d11")), f).toBe(false);
     }
     expect(logged.join("")).not.toContain("label-7d11");
+  });
+
+  withFake("providers_fresh_reads_auth_status_again (#474): {fresh: true} asks the CLI again within AUTH_TTL_MS; {} reads the cache", async () => {
+    const { dir, bin } = installFake("cli", { account: LABEL_A });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const line = async (payload: object) => ok<{ providers: WireProvider[] }>(await local.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      expect(await line({})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
+      // The person signs the same account in with a Console key in their own terminal: nothing in this process hears it.
+      writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
+      expect((await line({})).authMethod).toBe("claude.ai");
+      const fresh = await line({ fresh: true });
+      expect(fresh).toMatchObject({ signedIn: true, authMethod: "console" });
+      // The fresh answer is what the cache keeps now (a start right after it reads the same).
+      expect((await line({})).authMethod).toBe("console");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  withFake("providers_fresh_is_a_persons (#474 review): an agent's or an MCP client's {fresh: true} reads the cache; it cannot make the server run the CLIs at will", async () => {
+    const { dir, bin } = installFake("cli", { account: LABEL_A });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
+      const agent = await server.agent((await open(server.core, local, projectId)).credentialPath);
+      const line = async (c: typeof local, payload: object) => ok<{ providers: WireProvider[] }>(await c.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      expect(await line(local, {})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
+      writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
+      // The agent's `fresh` is ignored: it reads detection's cache, as `{}` does. An MCP client's too.
+      expect((await line(agent, { fresh: true })).authMethod).toBe("claude.ai");
+      const minted = ok<{ file: CredentialFile }>(await confirmed(await server.console(), "auth.credential.mint", { kind: "mcp", label: "m" })).file;
+      const mcp = await server.proveAs(minted);
+      ok(mcp.exit);
+      expect((await line(mcp.client, { fresh: true })).authMethod).toBe("claude.ai");
+      expect((await line(local, {})).authMethod).toBe("claude.ai");
+      // A person's still asks again.
+      expect((await line(local, { fresh: true })).authMethod).toBe("console");
+    } finally {
+      await server.stop();
+    }
   });
 });
 
@@ -373,12 +426,12 @@ describe("an account change", () => {
       const local = await server.local();
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-      const status = async (id: string) => ok<{ session: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).session.status;
+      const status = async (id: string) => ok<{ sessionInfo: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).sessionInfo.status;
       const idle = async (id: string) => {
         for (let i = 0; i < 1000 && (await status(id)) !== "idle"; i++) await new Promise((r) => setTimeout(r, 20));
         expect(await status(id)).toBe("idle");
       };
-      const running = ok<{ session: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "first" })).session;
+      const running = ok<{ sessionInfo: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "first" })).sessionInfo;
       await idle(running.id);
       // The person signs the CLI in to another account: new sessions are refused (exit 5) ...
       setAccount(cli.dir, LABEL_B);
@@ -410,7 +463,7 @@ describe("an account change", () => {
       const local = await server.local();
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-      const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
+      const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
       const settled = async (want: string) => {
         for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
           const s = server.core.store.get(session.id)!;
@@ -624,7 +677,7 @@ describe("the account record fails closed", () => {
       const local = await server.local();
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-      const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
+      const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "go" }));
       const settled = async (want: string) => {
         for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
           const s = server.core.store.get(session.id)!;
@@ -701,7 +754,7 @@ describe("confirming a change", () => {
 
   const claudeLine = async () => {
     const local = await server.local();
-    return ok<{ providers: ProviderInfo[] }>(await local.call("agent.providers", {})).providers.find((p) => p.harness === "claudeCode")!;
+    return ok<{ providers: WireProvider[] }>(await local.call("agent.providers", {})).providers.find((p) => p.harness === "claudeCode")!;
   };
 
   withFake("confirm_is_human_only_and_audited: y/N at a terminal, audited, nothing to confirm says so", async () => {
@@ -715,7 +768,7 @@ describe("confirming a change", () => {
     expect(idle.asked).toEqual([]);
     setAccount(cli.dir, LABEL_B);
     const changed = await claudeLine();
-    expect(changed.problem?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
+    expect(changed.error?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
     // Not at a terminal: refused before anything connects.
     expect((await run(["provider", "account", "confirm", "claudeCode"])).code).toBe(7);
     expect((await run(["provider", "account", "confirm", "gemini"], person())).code).toBe(2);
@@ -725,19 +778,19 @@ describe("confirming a change", () => {
     expect(codex.code, codex.err).toBe(0);
     expect(codex.out).toContain("No Codex account change waits");
     expect(other.asked).toEqual([]);
-    expect((await claudeLine()).problem?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
+    expect((await claudeLine()).error?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
     // A person answers no: nothing changes.
     const no = person("n");
     const declined = await run(["provider", "account", "confirm", "claudeCode"], no);
     expect(declined.code).toBe(exitCodeOf("CONFIRMATION_REQUIRED"));
     expect(declined.code).toBe(7);
     expect(no.shown.join("\n")).toContain(changed.accountHash!);
-    expect((await claudeLine()).problem?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
+    expect((await claudeLine()).error?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
     // Yes: the new account is the account, audited.
     const yes = await run(["provider", "account", "confirm", "claudeCode"], person());
     expect(yes.code, yes.err).toBe(0);
     expect(yes.out).toContain(`now run on account ${changed.accountHash} (was ${first})`);
-    expect((await claudeLine()).problem).toBeUndefined();
+    expect((await claudeLine()).error).toBeUndefined();
     const audit = ok<{ entries: Array<{ kind: string; principalKind: string; outcome: string; details: Record<string, unknown> }> }>(await (await server.console()).call("auth.audit.list", { kind: "settings.write" }));
     const rows = audit.entries.filter((e) => e.details.rpc === "agent.account.confirm");
     expect(rows).toHaveLength(1);
@@ -767,13 +820,13 @@ describe("confirming a change", () => {
     expect(p.shown.join("\n")).toContain(shown);
     // Nothing was taken: the third account still waits; it is confirmed only when shown.
     const still = await claudeLine();
-    expect(still).toMatchObject({ accountHash: third, problem: { code: "PROVIDER_ACCOUNT_CHANGED" } });
+    expect(still).toMatchObject({ accountHash: third, error: { code: "PROVIDER_ACCOUNT_CHANGED" } });
     // Over the wire, a confirmation names the account it takes.
     const owner = await server.console();
     const challenge = ok<{ code: string }>(await owner.call("console.challenge", {})).code;
     expect(codeOf2(await owner.call("agent.account.confirm", { harness: "claudeCode", challenge }))).toBe("INVALID_REQUEST");
     expect((await run(["provider", "account", "confirm", "claudeCode"], person())).code).toBe(0);
-    expect((await claudeLine()).problem).toBeUndefined();
+    expect((await claudeLine()).error).toBeUndefined();
   });
 
   withFake("confirm_is_human_only_and_audited: `fin`'s own principal is refused over RPC", async () => {
@@ -793,10 +846,10 @@ describe("confirming a change", () => {
     const h = chainHarness(principals, { projects: { isOpen: () => true, dirOf: () => "/p", resolveBranch: () => undefined } as never }, () => ({
       "agent.account.confirm": (p: unknown) => Effect.sync(() => (reached.push(p), { confirmed: true })),
     }));
-    expect(ruleOf("agent.account.confirm")).toMatchObject({ scopes: ["agent.admin"], kinds: ["console"] });
+    expect(ruleOf("agent.account.confirm")).toMatchObject({ scopes: ["agent.admin"], only: "consoleOnly" });
     for (const client of [2, 3]) {
       const e = errorOf(await h.call(client, "agent.account.confirm", { harness: "claudeCode", challenge: h.challenge(client) }));
-      expect(e, String(client)).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "principalKind" } });
+      expect(e, String(client)).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "principalKind", allowed: ["console"] } });
     }
     expect(h.audited.filter((a) => a.kind === "auth.denied")).toHaveLength(2);
     // The console without the typed code is refused; with it, the call goes through.
@@ -821,11 +874,11 @@ describe("confirming a change", () => {
     // The person signs in to another account: no confirmation needed.
     setAccount(cli.dir, LABEL_B);
     const next = await claudeLine();
-    expect(next.problem).toBeUndefined();
+    expect(next.error).toBeUndefined();
     expect(next.accountHash).not.toBe(first);
     // The expectation is spent: a later change waits for a person again.
     setAccount(cli.dir, LABEL_C);
-    expect((await claudeLine()).problem?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
+    expect((await claudeLine()).error?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
     // Taking the expected change is audited under the person, hashes only.
     const audit = ok<{ entries: Array<{ principalKind: string; details: Record<string, unknown> }> }>(await (await server.console()).call("auth.audit.list", { kind: "settings.write" }));
     const rows = audit.entries.filter((e) => e.details.rpc === "agent.account.confirm");
@@ -835,7 +888,7 @@ describe("confirming a change", () => {
     const refused = await run(["provider", "signin", "claudeCode", "--confirm"], person());
     expect(refused.code).toBe(5);
     expect(refused.err).toContain("PROVIDER_ACCOUNT_CHANGED");
-    expect((await claudeLine()).problem?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
+    expect((await claudeLine()).error?.code).toBe("PROVIDER_ACCOUNT_CHANGED");
   });
 });
 
@@ -913,7 +966,7 @@ describe("the CLI's own home", () => {
       const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
       ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
       spy.touched.length = 0;
-      const status = async (id: string) => ok<{ session: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).session.status;
+      const status = async (id: string) => ok<{ sessionInfo: { status: string } }>(await local.call("agent.session.get", { sessionId: id })).sessionInfo.status;
       const owner = await server.console();
       // Manual mode (7D Task 20, AM-2): every Read the fake makes is a person's card; allowed here.
       const until = async (id: string, want: string) => {
@@ -925,7 +978,7 @@ describe("the CLI's own home", () => {
       };
       // The first turn's permission prompt (`can_use_tool`) is decided by the runtime, with the
       // `cliHome` rule resolving the tool's target (`lstat`/`realpath` only).
-      const id = ok<{ session: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "read the notes" })).session.id;
+      const id = ok<{ sessionInfo: { id: string } }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "read the notes" })).sessionInfo.id;
       await until(id, "idle");
       expect(server.core.store.nodes(id, 1, 100).some((n) => n.kind === "approval")).toBe(true);
       // A second turn interrupted mid-way, then resumed (`--resume=`), then the end.

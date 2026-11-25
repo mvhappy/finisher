@@ -39,7 +39,7 @@ describe("M1: a registry id is not a trust root", () => {
     await swapRegistry(s, other);
     // A person's refresh: no automatic update, and the advisory of a root that never signed the package revokes nothing.
     const refreshed = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revoked: [], updated: [] });
+    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.0.0", state: "active", enabled: true });
     // A manual plan has to name the registry; naming it carries the warning.
     const e = await failure(s.life.plan({ id: "@acme/pack", update: true }, CONSOLE));
@@ -109,7 +109,7 @@ describe("M2: what non-human principals may cost", () => {
     for (let i = 0; i < MAX_OPEN_PLANS; i++) await run(s.life.plan({ id: "@acme/pack" }, CONSOLE));
     expect(await codeOf(s.life.plan({ id: "@acme/pack" }, CONSOLE))).toBe("TOO_MANY_PLANS");
     // Nobody else's plans count against it, and a refused one leaves no staging behind.
-    await run(s.life.plan({ id: "@acme/pack" }, { kind: "device", id: "01device00000000000000000a", human: true }));
+    await run(s.life.plan({ id: "@acme/pack" }, { kind: "device", id: "01device00000000000000000a", human: true, present: true }));
     expect(readdirOrEmpty(join(f.serverData, "plugins", "staging")).length).toBe(MAX_OPEN_PLANS + 1);
     // An agent is capped too, though its plans hold no files.
     for (let i = 0; i < MAX_OPEN_PLANS; i++) await run(s.life.plan({ id: "@acme/pack" }, AGENT));
@@ -128,7 +128,7 @@ describe("M2: what non-human principals may cost", () => {
     for (let i = 0; i < MAX_OPEN_PLANS; i++) plans.push((await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan.planId);
     expect(await codeOf(s.life.plan({ id: "@acme/pack" }, CONSOLE))).toBe("TOO_MANY_PLANS");
     // Anyone else, however privileged, gets the answer a missing plan gets (a plan id is not probed).
-    const other = { kind: "device", id: "01device00000000000000000a", human: true };
+    const other = { kind: "device", id: "01device00000000000000000a", human: true, present: true };
     for (const stranger of [other, AGENT, LOCAL]) {
       expect(await codeOf(s.h["plugin.discard"]({ planId: plans[0]! }, as(stranger)))).toBe("PLAN_EXPIRED");
     }
@@ -146,6 +146,29 @@ describe("M2: what non-human principals may cost", () => {
     const mine = (await run(s.life.plan({ id: "@acme/pack" }, AGENT))).plan.planId;
     expect(await run(s.h["plugin.discard"]({ planId: mine }, as(AGENT)))).toEqual({ discarded: true });
     expect(s.tables.plan(mine)).toBeUndefined();
+  });
+
+  /** #579: the owner's key from an agent's process is not the person, for the cap or a discard. */
+  test("plans_from_an_agents_process_neither_fill_the_persons_cap_nor_discard_the_persons_plans", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const fromAgent = { ...CONSOLE, present: false };
+    const viaAgent = { ...as(CONSOLE), origin: () => ({ session: "01agent000000000000000000a" }) };
+    const person = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan.planId;
+    // The agent's process fills a cap of its own, stored unusable; the person's stays open.
+    const theirs: string[] = [];
+    for (let i = 0; i < MAX_OPEN_PLANS; i++) theirs.push((await run(s.life.plan({ id: "@acme/pack" }, fromAgent))).plan.planId);
+    expect(await codeOf(s.life.plan({ id: "@acme/pack" }, fromAgent))).toBe("TOO_MANY_PLANS");
+    for (const id of theirs) expect(s.tables.plan(id)).toMatchObject({ byKind: "console", human: false, unusable: true });
+    for (let i = 1; i < MAX_OPEN_PLANS; i++) await run(s.life.plan({ id: "@acme/pack" }, CONSOLE));
+    expect(await codeOf(s.life.plan({ id: "@acme/pack" }, CONSOLE))).toBe("TOO_MANY_PLANS");
+    // Through the handler: the same key from an agent's process cannot discard the person's plan,
+    // and gets the answer a missing plan gets; it gives up its own.
+    expect(await codeOf(s.h["plugin.discard"]({ planId: person }, viaAgent))).toBe("PLAN_EXPIRED");
+    expect(s.tables.plan(person)).toBeDefined();
+    expect(await run(s.h["plugin.discard"]({ planId: theirs[0]! }, viaAgent))).toEqual({ discarded: true });
+    // The person may discard either.
+    expect(await run(s.h["plugin.discard"]({ planId: theirs[1]! }, as(CONSOLE)))).toEqual({ discarded: true });
+    expect(await run(s.h["plugin.discard"]({ planId: person }, as(CONSOLE)))).toEqual({ discarded: true });
   });
 
   test("suggestions_are_deduplicated_and_capped", async () => {

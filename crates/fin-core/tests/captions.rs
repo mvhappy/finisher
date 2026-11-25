@@ -4,12 +4,13 @@
 mod common;
 
 use common::*;
+use fin_core::captions::presets::{preset, presets, safe_zones};
 use fin_core::captions::{
-    BlockDraft, align_text, blocks, parse_srt, preset, presets, safe_box, safe_zones,
+    BlockDraft, SafeZone, align_text, area_box, blocks, frozen_v1, parse_srt, safe_box,
 };
 use fin_core::compose::caption_import;
 use fin_core::params::{ScopeOf, check_range, check_shape, find, get_style};
-use fin_core::{CaptionStyle, ItemBody, Op, Rational, Track, TrackKind, Word};
+use fin_core::{CaptionStyle, ItemBody, Op, Rational, Resolution, Track, TrackKind, Word};
 
 fn w(text: &str, start: &str, end: &str) -> Word {
     Word {
@@ -253,9 +254,25 @@ fn align_rounds_shared_times_to_the_millisecond_grid() {
     assert_eq!(align_text(&huge, "b cc").unwrap_err().code, "TIME_OVERFLOW");
 }
 
+/// The catalogue and the frozen v1 tables (arch D48) both hold valid presets and zones.
 #[test]
 fn presets_and_zones_are_valid() {
-    let zones = safe_zones();
+    check_tables(
+        safe_zones(),
+        presets(),
+        &fin_core::captions::presets::default_style(),
+    );
+    check_tables(
+        frozen_v1::zones(),
+        frozen_v1::presets(),
+        &frozen_v1::default_style(),
+    );
+    assert!(preset("preset:bold").is_some() && preset("bold").is_none());
+    assert!(frozen_v1::preset("preset:bold").is_some() && frozen_v1::preset("bold").is_none());
+    assert_eq!(CaptionStyle::default(), frozen_v1::default_style());
+}
+
+fn check_tables(zones: &[SafeZone], presets: &[CaptionStyle], base: &CaptionStyle) {
     let names: Vec<&str> = zones.iter().map(|z| z.name).collect();
     for want in ["tiktok", "reels", "shorts", "generic-9x16", "generic-16x9"] {
         assert!(names.contains(&want), "{names:?}");
@@ -267,10 +284,8 @@ fn presets_and_zones_are_valid() {
         );
         assert!(!z.source.is_empty() && z.checked.len() == 10, "{z:?}");
     }
-    assert!(!presets().is_empty());
-    assert!(preset("preset:bold").is_some() && preset("bold").is_none());
-    let base = CaptionStyle::default();
-    for s in std::iter::once(&base).chain(presets()) {
+    assert!(!presets.is_empty());
+    for s in std::iter::once(base).chain(presets) {
         if !s.id.is_empty() {
             assert!(s.id.starts_with("preset:") && !s.name.is_empty(), "{s:?}");
         }
@@ -315,16 +330,19 @@ fn caption_import_inserts_one_item_per_block() {
     .unwrap()
     .words;
     let c = caption_import(&p, "t3", secs(10), &words, "preset:bold").unwrap();
-    assert_eq!(c.ops.len(), 2);
+    // The preset's copy (#316), then one insert per block, naming the copy.
+    assert_eq!(c.ops.len(), 3);
+    assert_eq!(c.ops[0].name(), "style.add");
     assert_eq!(c.echo["blocks"], 2);
-    let Op::ItemInsert(first) = &c.ops[0] else {
-        panic!("{:?}", c.ops[0]);
+    assert_eq!(c.echo["style"], "$copy");
+    let Op::ItemInsert(first) = &c.ops[1] else {
+        panic!("{:?}", c.ops[1]);
     };
     assert_eq!((first.at, first.duration), (secs(10), secs(1)));
     let ItemBody::Caption { block } = &first.body else {
         panic!();
     };
-    assert_eq!(block.style, "preset:bold");
+    assert_eq!(block.style, "$copy");
     // 2/7 s on the millisecond grid.
     assert_eq!(block.words[1].start, r("143/500"));
     let a = apply(&p, c.ops);
@@ -377,6 +395,25 @@ fn block_time_overflow_fails_the_import() {
             .unwrap()
             .ops
             .len(),
-        1
+        2
     );
+}
+
+/// #316 (arch D48): a zone copied as an area (`SafeZone::area`) lays out bit for bit as the
+/// named zone, for every catalogue zone and three resolutions (one not a multiple of any
+/// reference size), and keeps the name as provenance.
+#[test]
+fn copied_area_equals_the_named_zone_bit_for_bit() {
+    let resolutions = [(1080, 1920), (1920, 1080), (1279, 719)];
+    for z in safe_zones() {
+        let area = z.area();
+        assert_eq!(area.zone.as_deref(), Some(z.name));
+        assert_eq!(area.check(), Ok(()), "{}", z.name);
+        for (width, height) in resolutions {
+            let res = Resolution { width, height };
+            let named = safe_box(z, res).map(f64::to_bits);
+            let copied = area_box(&area, res).map(f64::to_bits);
+            assert_eq!(named, copied, "{} at {width}x{height}", z.name);
+        }
+    }
 }

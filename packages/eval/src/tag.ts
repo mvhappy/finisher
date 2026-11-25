@@ -115,7 +115,7 @@ export async function learnTag(server: ServerRef, projectId: string): Promise<st
 export async function learnTagOn(s: Session, projectId: string): Promise<string> {
   if (!Array.isArray(s.capabilities) || !s.capabilities.includes(DRY_RUN_CAPABILITY)) throw new Error(`the eval server does not announce ${DRY_RUN_CAPABILITY} (an older finisherd): start the run again on a current build`);
   const snap = await s.call<{ rev: number; generation: unknown }>("snapshot.get", { projectId, branch: "main" });
-  const tx = { txId: `eval-tag-${randomUUID()}`, author: "eval", branch: "main", baseRev: snap.rev, schemaVersion: 8, ops: [{ op: "track.add", id: "$x", timeline: "tl1", kind: "audio" }] };
+  const tx = { txId: `eval-tag-${randomUUID()}`, author: "eval", branch: "main", baseRev: snap.rev, schemaVersion: 9, ops: [{ op: "track.add", id: "$x", timeline: "tl1", kind: "audio" }] };
   const planned = await s.call<{ bindings?: Record<string, unknown> }>("tx.commit", { projectId, tx, generation: snap.generation, dryRun: true });
   const tag = tagOf(planned.bindings?.$x);
   if (tag === undefined) throw new Error(`the dry run bound $x to ${JSON.stringify(planned.bindings?.$x)}, not a tagged id`);

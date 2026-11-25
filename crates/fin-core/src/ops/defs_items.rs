@@ -1,10 +1,12 @@
 //! The item ops' payload and helper types (`item.*`, `transition.*`), re-exported by
 //! [`super::defs`].
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Curve, Item, ItemBody, TransitionKind};
+use crate::model::{Curve, Item, ItemBody, ParamValue, TransitionKindName};
 use crate::ops::Op;
 use crate::time::Rational;
 
@@ -149,18 +151,21 @@ pub struct ItemLink {
 /// `transition.set`: the transition at the cut between `between[0]` (outgoing) and
 /// `between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`
 /// placeholder to create one, or the literal id of the one to update (a literal id naming no
-/// transition restores it: internal only).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// transition restores it: internal only). `kind` and `params` as the transition's (schema 9,
+/// arch D47): an update sets them whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionSet {
     pub id: String,
     pub track: String,
     pub between: [String; 2],
-    pub kind: TransitionKind,
+    pub kind: TransitionKindName,
     // Seconds, centred on the cut.
     pub duration: Rational,
     #[serde(default, skip_serializing_if = "is_linear")]
     pub curve: Curve,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,
 }
 
 fn is_linear(c: &Curve) -> bool {

@@ -65,6 +65,9 @@ fn tx(id: &str, base_rev: u64, ops: Vec<fin_core::Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -86,6 +89,7 @@ fn history(tx_id: &str, branch: &str, dry_run: bool) -> HistoryReq {
     HistoryReq {
         tx_id: tx_id.into(),
         author: "test".into(),
+        stack: None,
         branch: branch.into(),
         dry_run,
         args_hash: None,

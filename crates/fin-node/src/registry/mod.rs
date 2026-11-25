@@ -105,6 +105,9 @@ struct PlanReq {
     installed: Option<InstalledPlugin>,
     #[serde(default)]
     known_ids: Vec<String>,
+    /// The host's record of the plugin's command names (`PlanRequest::command_sets`, #727).
+    #[serde(default)]
+    command_sets: Vec<fin_registry::plan::NameSet>,
     #[serde(default)]
     registry_changed: bool,
     /// Mark the plan agent-facing (`PlanRequest::test_agent_facing`).
@@ -226,6 +229,7 @@ impl Registry {
                     allow_downgrade: req.allow_downgrade,
                     installed: req.installed,
                     known_ids: req.known_ids,
+                    command_sets: req.command_sets,
                     registry_changed: req.registry_changed,
                     // What the job host's spawner reports for `plugin` (plan 7C Task 7).
                     plugin_confined: fin_sandbox::spawner::plugin_confined(),
@@ -414,7 +418,15 @@ fn resolve(
                 )
             })?;
             let out = inner.store.fetch_path();
-            match reg.verified_target(&id, version.as_ref(), &out, &SystemClock) {
+            // What this host announces, as search marks it and plan validation checks it: a
+            // version it cannot use is refused before the download (#742).
+            let caps = fin_registry::search::HostCaps {
+                features: fin_plugin_api::host_features(),
+                host_api: fin_plugin_api::host_api(),
+                platform: host::platform(),
+                node: inner.node.clone(),
+            };
+            match reg.verified_target(&id, version.as_ref(), &out, &SystemClock, &caps) {
                 Ok(t) => Ok((PlanInput::Registry(Box::new(t)), Some(out))),
                 Err(e) => {
                     let _ = std::fs::remove_file(&out);

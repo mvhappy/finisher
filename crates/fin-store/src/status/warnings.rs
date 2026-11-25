@@ -169,19 +169,83 @@ impl Store {
         if let Ok(seeds) = crate::diffs::seeds_differ(&self.conn)
             && !seeds.is_empty()
         {
+            let failed = crate::db::meta(&self.conn, crate::diffs::SEED_REBUILD_FAILED)
+                .ok()
+                .flatten();
+            let when = match &failed {
+                Some(code) => format!("its rebuild from the log alone failed ({code})"),
+                None => "it is rebuilt from the log alone while the project stays open (once the server is quiet and every record is exported), or at the next open".to_string(),
+            };
+            // Those branches and their descendants are read-only, `CATCHING_UP` (#578).
+            let read_only: Vec<String> = crate::db::branches(&self.conn)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|b| matches!(crate::diffs::catching_up(&self.conn, b), Ok(Some(_))))
+                .collect();
             warnings.push(Warning {
                 code: "SEED_DIFFERS".into(),
                 message: format!(
-                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): reads of the history it covers may disagree",
+                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot; those branches and their descendants ({}) are read-only (CATCHING_UP), and their compaction, and every seed supersede, waits (reason seed) until the rebuild; {when}",
                     seeds
                         .iter()
                         .map(|(b, s)| format!("{b} at seq {s}"))
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    read_only.join(", ")
                 ),
-                details: Some(serde_json::json!({ "seqs": seeds })),
+                details: Some(match &failed {
+                    Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code, "compactionWaits": true, "readOnly": read_only }),
+                    None => {
+                        let (waits, discarded) = self.seed_rebuild_waits();
+                        let rebuild = if waits { "waiting" } else { "due" };
+                        serde_json::json!({ "seqs": seeds, "rebuild": rebuild, "discarded": discarded, "compactionWaits": true, "readOnly": read_only })
+                    }
+                }),
                 fix: Some(
-                    "move that snapshot out of .finisher/snapshots/<branch>/ and run fin project rebuild; fin project verify shows the difference"
+                    match failed {
+                        Some(_) => "run fin project rebuild (it takes no snapshot); fin project verify shows the difference",
+                        None => "wait for the rebuild (or run fin project rebuild); fin project verify shows the difference",
+                    }
+                    .into(),
+                ),
+            });
+        }
+        // A background replay that keeps failing leaves the diffs pending: compaction waits
+        // on it with no end of its own (#577).
+        if let (Some((failed, code)), Ok(pending)) = (
+            self.phase.replay_failed.as_ref(),
+            crate::diffs::pending_all(&self.conn),
+        ) && !pending.is_empty()
+        {
+            warnings.push(Warning {
+                code: "SEED_UNCOMPARED".into(),
+                message: format!(
+                    "the replay that compares the folder snapshots this database was rebuilt from with the log is pending ({}), and its last step, on {failed}, failed ({code}): until it runs, compaction of those branches and their descendants, and every seed supersede, waits (reason seed)",
+                    seqs(&pending)
+                ),
+                details: Some(serde_json::json!({
+                    "seqs": pending, "branch": failed, "replayFailed": code,
+                    "compactionWaits": true,
+                })),
+                fix: Some(
+                    "run fin project rebuild (it takes no snapshot while a seed is uncompared, and replays the log); the replay is tried again at every poll"
+                        .into(),
+                ),
+            });
+        }
+        // A seed a partial replay could not compare: the supersede waits on it (#577).
+        if let Ok(partial) = crate::diffs::seeds_partial(&self.conn)
+            && !partial.is_empty()
+        {
+            warnings.push(Warning {
+                code: "SEED_PARTIAL".into(),
+                message: format!(
+                    "the folder snapshots this database was rebuilt from could not be compared with the log, which holds records this Finisher reads only in part ({}): the seed supersede of those branches and their descendants waits (reason seed)",
+                    seqs(&partial)
+                ),
+                details: Some(serde_json::json!({ "seqs": partial, "supersedeWaits": true })),
+                fix: Some(
+                    "update Finisher, then run fin project rebuild: it replays the log in full and compares the snapshot"
                         .into(),
                 ),
             });
@@ -192,6 +256,18 @@ impl Store {
             &self.server_id,
             crate::devices_now(),
         ));
+        // A branch this Finisher reads only in part is read-only here (arch D39).
+        for branch in db::branches(&self.conn).unwrap_or_default() {
+            if let Some(mark) = self.partial_of(&branch) {
+                let e = fin_core::CoreError::from(mark.refusal(&branch));
+                warnings.push(Warning {
+                    code: e.code,
+                    message: e.message,
+                    details: Some(e.details),
+                    fix: e.fix,
+                });
+            }
+        }
         warnings
     }
 }
@@ -396,4 +472,12 @@ fn ignored_records(conn: &rusqlite::Connection) -> Result<Option<String>, crate:
             String::new()
         }
     )))
+}
+
+/// `branch at seq S, …` of a `meta` map by branch.
+fn seqs(m: &std::collections::BTreeMap<String, u64>) -> String {
+    m.iter()
+        .map(|(b, s)| format!("{b} at seq {s}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkEvalFixtures, checkManifest } from "./check-eval-fixtures.mjs";
-import { fixtureRoot, runGate } from "./gate-helpers.mjs";
+import { fixtureRoot, runGate, NO_LINKS } from "./gate-helpers.mjs";
 
 const H = (c) => c.repeat(64);
 
@@ -319,7 +319,7 @@ function gitTree(root, force = false) {
   return root;
 }
 
-test("conformance_vector_symlink_refused: a vector or the manifest that is a link, not a regular file", () => {
+test("conformance_vector_symlink_refused: a vector or the manifest that is a link, not a regular file", { skip: NO_LINKS }, () => {
   const root = vectorTree({ "a.webm": clip });
   // The link's target is local scratch (ignored): a clean checkout has a dangling link.
   mkdirSync(join(root, "archive"));

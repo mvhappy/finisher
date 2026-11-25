@@ -26,7 +26,7 @@ import { HookConfig } from "../src/hooks/config.ts";
 import { type HookProcessDeps, HookSlots, isCommandHook, runCommandHook } from "../src/hooks/process.ts";
 import { ulid } from "../src/control/ulid.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
-import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER, HOOK_SCOPES } from "../src/hooks/credential.ts";
+import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER, HOOK_MINTER, HOOK_SCOPES } from "../src/hooks/credential.ts";
 import { MODE_SCOPES } from "../src/agent/credentials.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { probeLauncher } from "../src/sandbox/status.ts";
@@ -38,6 +38,7 @@ import { ok } from "./support/ndjson-client.ts";
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const WIN = process.platform === "win32";
 const LINUX = process.platform === "linux";
+const MAC = process.platform === "darwin";
 const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
 const saved = process.env.FIN_TEST_SANDBOX_READY;
@@ -139,7 +140,7 @@ function revokes(serverData: string, id: string): string[] {
 }
 
 /** The hooks' maker as `credentials.mintWithId` takes it. */
-const HOOKS_MAKER: Principal = { ...LOCAL, id: "hooks" };
+const HOOKS_MAKER: Principal = HOOK_MINTER;
 
 /** P's `finisher.hooks.json` holds `hooks`, trusted as it is now. */
 function trustProjectHooks(r: Running, hooks: readonly unknown[]): void {
@@ -377,8 +378,8 @@ describe("the recursion guard (Review Focus 4)", () => {
   });
 });
 
-describe("under the real launcher (Linux)", () => {
-  test.skipIf(!LINUX || NO_FIN)("fin_hook_reaches_only_listener_port: the listener answers, another loopback port is refused", { timeout: 60_000 }, async () => {
+describe("under the real launcher (Linux, macOS Seatbelt)", () => {
+  test.skipIf(!(LINUX || MAC) || NO_FIN)("fin_hook_reaches_only_listener_port: the listener answers, another loopback port is refused", { timeout: 60_000 }, async () => {
     const m = sandboxStatus().hook;
     if (m.kind !== "enforced") {
       expect(require, `FIN_REQUIRE_LANDLOCK=1 but the hook profile is ${JSON.stringify(m)}`).toBe(false);
@@ -390,15 +391,17 @@ describe("under the real launcher (Linux)", () => {
       const port = String((other.address() as { port: number }).port);
       const r = await started([hook("net", "UserPrompt", ["--report", "env", ...fin("view"), "--connects", port, "--report", "net"], { fin: true })], sandboxStatus);
       const s = await seen(r);
-      expect(s.env.FIN_SERVER).toMatch(/^tcp:127\.0\.0\.1:\d+$/);
-      // `fin view` reached the agent listener with the hook's credential.
+      // Linux: the agent listener; macOS: `fin.sock` (the hook's context spells paths `<path>`).
+      expect(s.env.FIN_SERVER).toMatch(LINUX ? /^tcp:127\.0\.0\.1:\d+$/ : /^(<path>|.*fin\.sock)$/);
+      // `fin view` reached the server with the hook's credential.
       expect(s.fin).toEqual({ code: 0 });
       expect(s.connects[port]).not.toBe("ok");
       // No address at all where the launcher has its namespaces; elsewhere (no user or network
       // namespace: an AppArmor host) Landlock's TCP rules refuse other ports (Task 13 runs it
       // on a host with namespaces).
       // The seccomp filter refuses netlink for hooks: a refused list has no address either.
-      if (probeLauncher().kind === "available") expect(typeof s.net === "string" ? [] : s.net).toEqual([]);
+      // Seatbelt has no namespaces: its profile allows the listener port alone, as Landlock does.
+      if (LINUX && probeLauncher().kind === "available") expect(typeof s.net === "string" ? [] : s.net).toEqual([]);
     } finally {
       other.close();
     }

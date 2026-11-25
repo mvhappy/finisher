@@ -20,8 +20,12 @@
 // never the payload; a missing confirmation is `console.refused`) and counted in `rpc.stats`
 // (`timed`), never journalled.
 import {
+  actsForAgent,
   type FinError,
   type FinRpcTag,
+  isConsole,
+  isDevice,
+  isProved,
   needsConfirmation,
   PUBLIC_RPCS,
   type Principal,
@@ -38,13 +42,14 @@ import { credentialRevoked, deviceRevoked } from "../auth/revoke.ts";
 import type { Connections, Transport } from "../connections.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
-import { authorize } from "./authorize.ts";
-import { withoutClientVia } from "./client-via.ts";
+import { type AgentProcess, authorize, once } from "./authorize.ts";
+import { isReservedAuthor, withoutClientVia } from "./client-via.ts";
 import { type HostCommit, hostCommitOf } from "../plugins/host/commit-channel.ts";
 import type { ChainHooks } from "./hooks.ts";
-import { approvalRequired, outOfReach } from "./fixes.ts";
+import { approvalRequired, outOfReach, reservedAuthor } from "./fixes.ts";
 import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
-import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, resolve } from "./resolve.ts";
+import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, actsOnBranch, resolve } from "./resolve.ts";
+import { dropSeenRev, type SeenDeps, type SeenStamp, stampSeen } from "./seen.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 
 export type { Ask, Outcome, PolicyRule } from "./policy.ts";
@@ -77,7 +82,7 @@ export function writeGuardOf(options: object): Effect.Effect<WriteGuard> {
  * Task 7, M3). `undefined` for every other principal.
  */
 export function credentialOf(p: Principal): string | undefined {
-  return p.kind === "agent" || p.kind === "mcp" ? `${p.kind}:${p.id}` : undefined;
+  return actsForAgent(p) ? `${p.kind}:${p.id}` : undefined;
 }
 
 /**
@@ -92,6 +97,14 @@ export function stampAuthor(tag: FinRpcTag, rule: RpcRule, payload: unknown, aut
   }
   if (rule.writes === undefined && rule.author === undefined) return p;
   return { ...p, [rule.author ?? "author"]: author };
+}
+
+/** The author `payload` sends for what it writes, where [`stampAuthor`] would put one; else `undefined`. */
+export function sentAuthor(tag: FinRpcTag, rule: RpcRule, payload: unknown): unknown {
+  if (payload === null || typeof payload !== "object") return undefined;
+  const p = payload as Record<string, unknown>;
+  if (tag === "tx.commit") return p.tx !== null && typeof p.tx === "object" ? (p.tx as Record<string, unknown>).author : undefined;
+  return rule.writes === undefined && rule.author === undefined ? undefined : p[rule.author ?? "author"];
 }
 
 /** Approvals kept in memory at most, and for how long (review of Task 5, L6). */
@@ -135,9 +148,10 @@ export interface ChainDeps {
   /** The reviews store's reads, for the `review` resolver and protected branches (5E). */
   readonly reviews?: ChainReviews;
   /**
-   * The per-project policy gate (5E Decision 18): every write (a rule with `writes` or
-   * `targets`) holds it shared from the policy stage to its answer, so a policy write (which
-   * holds it exclusive) never lands between a write's check and its commit. None: no gate.
+   * The per-project policy gate (5E Decision 18): every write (a rule with `writes`, or a call
+   * naming one of its rule's `targets`: `actsOnBranch`) holds it shared from the policy stage to
+   * its answer, so a policy write (which holds it exclusive) never lands between a write's check
+   * and its commit. None: no gate.
    */
   readonly gate?: PolicyGate;
   /** Whether a plugin command writes, for `plugin.command.run` (8B Task 9). */
@@ -164,6 +178,8 @@ export interface ChainDeps {
    * server data is moved, `ENV_MOVED`); `undefined` lets it through.
    */
   readonly refuse?: (p: Principal) => FinError | undefined;
+  /** The read cursors an `agent` or `mcp` write's `seenRev` is stamped from (arch D41, `seen.ts`); none: no stamp. */
+  readonly seen?: SeenDeps;
 }
 
 /** What a handler sees in its options beside Effect's: the policy stage's guard and what was resolved. */
@@ -173,13 +189,17 @@ export interface ChainOptions {
   readonly facts: RuleFacts;
   /** `project.open`: the project its folder named when it was checked. */
   readonly openedProject?: string;
+  /** Where the connection's peer process comes from, asked once per request (`personPresent`, #242). */
+  readonly origin?: AgentProcess;
+  /** `tx.commit` of an `agent` or `mcp` principal: the `seenRev` stamped and its generation (arch D41, `seen.ts`). */
+  readonly seen?: SeenStamp;
 }
 
 /** The chain's options of a handler call; `undefined` outside the chain (a write then refuses). */
 export function chainOf(options: object): ChainOptions | undefined {
   const o = options as Partial<ChainOptions>;
   if (o.guard === undefined || o.principal === undefined) return undefined;
-  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }) };
+  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }), ...(o.origin === undefined ? {} : { origin: o.origin }), ...(o.seen === undefined ? {} : { seen: o.seen }) };
 }
 
 type Handler = (payload: unknown, options: { readonly client: { readonly id: number }; readonly [k: string]: unknown }) => unknown;
@@ -246,22 +266,28 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     const payload = withoutClientVia(tag, sent);
     const principal = deps.connections.principalOf(clientId);
     const rule = ruleOf(tag);
+    const origin = once(() => deps.connections.agentOriginOf(clientId))!;
     const stages = Effect.gen(function* () {
       // A credential revoked after this connection proved it (or took its ticket) runs nothing (M3).
       // (`principalOf` reads a revoked one as anonymous: the connection's own record says what it was.)
       if (deps.connections.revoked(clientId)) {
-        return yield* Effect.fail(deps.connections.get(clientId)?.principal.kind === "device" ? deviceRevoked() : credentialRevoked());
+        const was = deps.connections.get(clientId)?.principal;
+        return yield* Effect.fail(was !== undefined && isDevice(was) ? deviceRevoked() : credentialRevoked());
       }
-      if (!PUBLIC_RPCS.has(tag) && principal.kind === "anonymous") return yield* Effect.fail(unauthenticated("unproved"));
+      if (!PUBLIC_RPCS.has(tag) && !isProved(principal)) return yield* Effect.fail(unauthenticated("unproved"));
       const refused = deps.refuse?.(principal);
       if (refused !== undefined) return yield* Effect.fail(refused);
       if (credentialOf(principal) !== undefined) deps.touch?.(principal);
+      // A person's principal keeps the author it sends, so it may not send a non-person's (arch
+      // D44, design point 6): such an author is its own undo stack, a session's included.
+      const sent = stampedAuthor(principal, hooks) === undefined ? sentAuthor(tag, rule, payload) : undefined;
+      if (typeof sent === "string" && isReservedAuthor(sent)) return yield* Effect.fail(reservedAuthor(tag, sent, principal));
       const resolved = yield* resolve(rule, payload, deps.projects, { principal, jobs: deps.jobs, reviews: deps.reviews, pluginCommands: deps.pluginCommands });
       // A person's principal from an agent's own process is refused human-only scopes (AM-Q6).
-      yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, () => deps.connections.agentOriginOf(clientId));
+      yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, origin);
       // The policy gate, held until the call is answered (the scope `withChain` closes).
       const gated = (resolved.payload as { projectId?: unknown } | null)?.projectId;
-      if (deps.gate !== undefined && (rule.writes !== undefined || rule.targets !== undefined) && typeof gated === "string") {
+      if (deps.gate !== undefined && actsOnBranch(rule, resolved.payload) && typeof gated === "string") {
         const gate = deps.gate;
         // Interruptible while queued (a client gone, a shutdown): the waiter leaves the queue.
         yield* Effect.acquireRelease(gate.acquireShared(gated), (release) => Effect.sync(release), { interruptible: true });
@@ -273,6 +299,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         payload: resolved.payload,
         projects: deps.projects,
         projectIds: resolved.projects,
+        facts: resolved.facts,
         headers,
         reviews: deps.reviews,
         ...(host === undefined || tag !== "tx.commit" ? {} : { host }),
@@ -291,19 +318,22 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       // A connection taking back a credential it minted needs no second code (M2 of the review of Tasks 8–9).
       const conn = deps.connections.get(clientId);
       // A device confirms only `server.stop` (5B, owner decision of 2026-11-08): `needsConfirmation`.
-      const mintUndo = principal.kind === "console" && undoesOwnMint(conn, tag, payload);
+      const mintUndo = isConsole(principal) && undoesOwnMint(conn, tag, payload);
       if (needsConfirmation(tag, payload, resolved.facts, principal) && !mintUndo) {
         const refusal = answerChallenge(conn, (payload as { challenge?: unknown } | null)?.challenge);
-        if (refusal !== undefined) return yield* Effect.fail(confirmationRequired(tag, refusal, principal.kind === "device" ? "app" : "console"));
+        if (refusal !== undefined) return yield* Effect.fail(confirmationRequired(tag, refusal, isDevice(principal) ? "app" : "console"));
       }
       // A credential's writes carry its own author, whatever it sent (M4; review of Tasks 8–9,
       // M1: whatever its branch limits, or it could plant an `own` branch for another; 7A
       // Decision 14d: its records too, so `FIN_AUTHOR` cannot speak for someone else).
       const author = stampedAuthor(principal, hooks);
       const stamped = author === undefined ? resolved.payload : stampAuthor(tag, rule, resolved.payload, author);
+      // And the `seenRev` the server keeps for that author on the branch (arch D41, `seen.ts`);
+      // without cursors, none of a kept principal's own (fail closed, #634).
+      const seen: { readonly payload: unknown; readonly seen?: SeenStamp } | undefined = tag !== "tx.commit" ? undefined : deps.seen === undefined ? { payload: dropSeenRev(principal, stamped) } : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
-      return { payload: stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo };
+      return { payload: seen?.payload ?? (tag === "tx.commit" ? dropSeenRev(principal, stamped) : stamped), guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };
     });
     return Effect.tapError(stages, deny(tag, principal, deps.connections.transport));
   };
@@ -326,6 +356,8 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     principal: c.principal,
     facts: c.facts,
     ...(c.openedProject === undefined ? {} : { openedProject: c.openedProject }),
+    origin: c.origin,
+    ...(c.seen === undefined ? {} : { seen: c.seen }),
   });
   /** A refusal counted in `rpc.stats` (streams too: only their refusals, review M5). */
   const counted = (tag: FinRpcTag, payload: unknown, clientId: number, headers: unknown, host?: HostCommit) =>

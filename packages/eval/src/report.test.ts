@@ -152,6 +152,16 @@ describe("ambiguous results", () => {
     expect(repeatCommands("r", [], clis)).toEqual([]);
   });
 
+  it("a variant renders literally: markdown in it is escaped (#621)", () => {
+    const md = renderReport({ runId: "r", results: [{ ...resultOf({ cli: "claude", task: "t" }), variant: "claudeCode:sonnet[1m]*x*_y_" }], catches: CATCHES });
+    expect(md).toContain("Variants: claude = claudeCode:sonnet\\[1m\\]\\*x\\*\\_y\\_\n");
+  });
+
+  it("a variant's entity or address text renders literally (#621 review)", () => {
+    const md = renderReport({ runId: "r", results: [{ ...resultOf({ cli: "claude", task: "t" }), variant: "builtin:a&amp;b@c.io" }], catches: CATCHES });
+    expect(md).toContain("Variants: claude = builtin:a&amp;amp;b&#64;c.io\n");
+  });
+
   it("an all-clear report has no ambiguous command", () => {
     const md = renderReport({ runId: "r", results: [resultOf({ cli: "claude", task: "t" })], catches: CATCHES });
     expect(md).toContain("## Ambiguous\n\nNone.");
@@ -179,7 +189,7 @@ describe("content", () => {
     db.close();
     return recordOf(
       {
-        session: { id: "s1", harness: "fake", provider: "fake", status: "idle", createdAt: 1, endedAt: 9, usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0, costBasis: "free" } },
+        sessionInfo: { id: "s1", harness: "fake", provider: "fake", status: "idle", createdAt: 1, endedAt: 9, usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0, costBasis: "free" } },
         runs: [{ seq: 1, trigger: "prompt", status: "completed", startedAt: 1, endedAt: 9, stopReason: "endTurn" }],
       },
       dir,

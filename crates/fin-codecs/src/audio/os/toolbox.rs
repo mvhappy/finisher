@@ -6,8 +6,8 @@
 //! reader found) is checked (`MEDIA_CORRUPT` when it does not parse), rewritten as the MPEG-4
 //! ES_Descriptor AudioToolbox takes as its magic cookie, and the format the OS plays from it
 //! (the highest layer: HE-AAC v2, HE-AAC, AAC-LC) is converted packet by packet to interleaved
-//! `f32` at its output rate (48 kHz for HE-AAC over a 24 kHz core), in the channel order of
-//! its channel layout tag. Encoding: AAC-LC, 1 or 2 channels, a rate of the AAC table up to
+//! `f32` at its output rate (48 kHz for HE-AAC over a 24 kHz core), labelled by the output
+//! layout the converter reports. Encoding: AAC-LC, 1 or 2 channels, a rate of the AAC table up to
 //! 48 kHz, the requested bitrate exactly (one the encoder would change is refused); its
 //! `kAudioConverterPrimeInfo` leading frames are the `priming`, and `finish` keeps exactly the
 //! packets that hold the input past the priming, so `padding < 1024`. Errors carry the
@@ -106,22 +106,51 @@ fn layout_of_tag(tag: u32) -> Option<ChannelLayout> {
     Some(ChannelLayout(p.to_vec()))
 }
 
-/// The decoder's output order: the converter's output layout tag, else the format list's, else
-/// mono/stereo by count; more channels without a known tag are `Unknown` (refused downstream).
-fn output_layout(conv: &Converter, list_tag: u32, channels: usize) -> ChannelLayout {
-    let tag = conv
-        .get::<12>(kAudioConverterOutputChannelLayout)
-        .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
-        .unwrap_or(0);
-    [tag, list_tag]
-        .into_iter()
-        .filter_map(layout_of_tag)
-        .find(|l| l.channels() == channels)
+/// The decoder's output order, from what the converter reports as its output layout
+/// (`report`, an `AudioChannelLayout`; `None` when it reports none): its tag's positions when
+/// the tag has a rule here for `channels` channels, else mono/stereo by count, else `Unknown`
+/// (refused downstream). Never the compressed format's tag: that names the stream's order, not
+/// the PCM's, and an output layout of descriptions or a tag without a rule must not be
+/// labelled by it.
+fn output_layout(report: Option<&[u8]>, channels: usize) -> ChannelLayout {
+    report
+        .and_then(|b| b.first_chunk::<4>())
+        .and_then(|t| layout_of_tag(u32::from_ne_bytes(*t)))
+        .filter(|l| l.channels() == channels)
         .unwrap_or_else(|| match channels {
             1 => ChannelLayout(vec![ChannelPos::C]),
             2 => ChannelLayout(vec![ChannelPos::L, ChannelPos::R]),
             n => ChannelLayout::unknown(n),
         })
+}
+
+/// `CODEC_UNAVAILABLE {reason: channels, outputLayout}` when `output_layout` gives `channels`
+/// (3 or more) no order: the converter reported none (`outputLayout: null`), or a tag without a
+/// rule here for that count (the raw tag: 0 is channel descriptions, 65536 a bitmap). Multichannel AAC needs the converter's
+/// report; its order is never guessed (#468: a wrong guess swaps speakers silently).
+fn layout_refusal(report: Option<&[u8]>, layout: &ChannelLayout) -> Option<CoreError> {
+    if !layout.0.contains(&ChannelPos::Unknown) {
+        return None;
+    }
+    let channels = layout.channels();
+    let tag = report
+        .and_then(|b| b.first_chunk::<4>())
+        .map(|t| u32::from_ne_bytes(*t));
+    Some(
+        CoreError::new(
+            "CODEC_UNAVAILABLE",
+            format!(
+                "AudioToolbox did not report the order of this AAC track's {channels} channels"
+            ),
+        )
+        .with_details(json!({
+            "reason": "channels", "backend": BACKEND.0, "codec": "aac", "direction": "decode",
+            "channels": channels, "outputLayout": tag,
+        }))
+        .with_fix(
+            "convert the audio to stereo, or to a multichannel codec other than AAC (FLAC or PCM)",
+        ),
+    )
 }
 
 /// A decoder for an AAC track (LC, HE-AAC, HE-AAC v2): `MEDIA_CORRUPT` for a configuration
@@ -161,6 +190,9 @@ struct ToolboxDecoder {
     /// Output frames a packet decodes to (1,024; 2,048 for HE-AAC).
     frames: u32,
     layout: ChannelLayout,
+    /// Set when `layout` has no order (`layout_refusal`): every decode fails with it, so the
+    /// track opens (and probes) but never yields unplaced channels.
+    refusal: Option<CoreError>,
     buf: Vec<u8>,
     out: VecDeque<DecodedAudio>,
     next_pts: Option<i64>,
@@ -186,7 +218,10 @@ impl ToolboxDecoder {
         } else {
             FRAME
         };
-        let layout = output_layout(&conv, item.mChannelLayoutTag, channels as usize);
+        // The whole property: a layout of channel descriptions is longer than its header.
+        let report = conv.get_bytes(kAudioConverterOutputChannelLayout).ok();
+        let layout = output_layout(report.as_deref(), channels as usize);
+        let refusal = layout_refusal(report.as_deref(), &layout);
         Ok(ToolboxDecoder {
             conv,
             input: Input::new(0, channels),
@@ -194,6 +229,7 @@ impl ToolboxDecoder {
             channels,
             frames,
             layout,
+            refusal,
             buf: vec![0; (frames * 2 * channels * 4) as usize],
             out: VecDeque::new(),
             next_pts: None,
@@ -202,6 +238,9 @@ impl ToolboxDecoder {
 
     /// Converts until the input runs dry (or, at the end, until nothing is left).
     fn drain(&mut self) -> Result<(), CoreError> {
+        if let Some(e) = &self.refusal {
+            return Err(e.clone());
+        }
         let cap = self.frames * 2;
         loop {
             let (n, bytes, status) =
@@ -547,39 +586,5 @@ impl AudioEncoderBackend for AudioToolbox {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cookie_forms() {
-        let asc = [0x11, 0x90];
-        let cookie = esds(&asc, 0, 0).split_off(4);
-        assert_eq!(asc_of_cookie(&cookie).unwrap(), asc);
-        assert_eq!(asc_of_cookie(&asc).unwrap(), asc);
-        assert!(asc_of_cookie(&[0x03, 0x01]).is_none());
-    }
-
-    #[test]
-    fn tags_map_to_aac_orders() {
-        use ChannelPos::*;
-        assert_eq!(
-            layout_of_tag(kAudioChannelLayoutTag_Stereo).unwrap().0,
-            [L, R]
-        );
-        assert_eq!(
-            layout_of_tag(kAudioChannelLayoutTag_MPEG_5_1_D).unwrap().0,
-            [C, L, R, Ls, Rs, Lfe]
-        );
-        assert_eq!(
-            layout_of_tag(kAudioChannelLayoutTag_AAC_7_1_B).unwrap().0,
-            [C, L, R, Ls, Rs, Lb, Rb, Lfe]
-        );
-        assert_eq!(
-            layout_of_tag(kAudioChannelLayoutTag_AAC_6_0)
-                .unwrap()
-                .channels(),
-            6
-        );
-        assert!(layout_of_tag(0).is_none());
-    }
-}
+#[path = "toolbox_tests.rs"]
+mod tests;

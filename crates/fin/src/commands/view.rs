@@ -39,9 +39,9 @@ pub struct StatusOutput {
     #[serde(default)]
     pub server: Option<bool>,
     #[serde(default)]
-    pub lease: Option<Value>,
+    pub lease: Option<crate::registry_output::Object>,
     #[serde(default)]
-    pub read_only: Option<Value>,
+    pub read_only: Option<crate::registry_output::Object>,
     /// Unix ms of the last export, when one ran.
     #[serde(default)]
     pub last_export: Option<i64>,
@@ -86,8 +86,8 @@ pub struct TimelineSummary {
     pub id: String,
     pub name: String,
     pub rate: Rational,
-    /// `<width>x<height>`.
-    pub resolution: String,
+    /// `<width>x<height>`: the frame size (the resolution in pixels).
+    pub frame_size: String,
     pub end: Rational,
     /// How many markers.
     pub markers: usize,
@@ -99,13 +99,13 @@ pub struct TimelineSummary {
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackSummary {
     pub id: String,
     pub name: String,
     pub kind: TrackKind,
     /// How many items.
-    pub items: usize,
+    pub items_total: usize,
     pub end: Rational,
 }
 
@@ -151,7 +151,7 @@ pub struct StatusWarning {
     pub code: String,
     pub message: String,
     #[serde(default)]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub fix: Option<String>,
 }
@@ -216,12 +216,12 @@ fn timelines(p: &Project) -> Result<Vec<Value>, CoreError> {
                 .iter()
                 .map(|t| {
                     Ok(json!({ "id": t.id, "name": t.name, "kind": kind(t),
-                               "items": t.items.len(), "end": addr::track_end(p, &t.id)? }))
+                               "itemsTotal": t.items.len(), "end": addr::track_end(p, &t.id)? }))
                 })
                 .collect::<Result<Vec<_>, CoreError>>()?;
             let mut doc = json!({
                 "id": tl.id, "name": tl.name, "rate": tl.rate,
-                "resolution": format!("{}x{}", tl.resolution.width, tl.resolution.height),
+                "frameSize": format!("{}x{}", tl.resolution.width, tl.resolution.height),
                 "end": view::timeline_end(tl)?, "markers": tl.markers.len(), "tracks": tracks,
             });
             let next = format!(
@@ -293,7 +293,7 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "warnings": st["warnings"].as_array().cloned().unwrap_or_default(),
     });
     summarise(&mut doc);
-    Ok(doc)
+    Ok(crate::seen::saw(backend, &reference, &snap, doc))
 }
 
 /// `fin status` is a summary (review batch L): its project-sized lists keep
@@ -366,7 +366,8 @@ fn respond(base: &Value, resolved: &Value, lines: &[String], elided: &[Value]) -
 /// `details.reason: MIXED_RATES`, fix: name a timeline or use seconds); seconds, clock times
 /// and rationals resolve whatever the rates.
 pub fn view(backend: &dyn Backend, g: &Globals, a: &ViewArgs) -> Result<Value, CoreError> {
-    let snap = backend.snapshot(&target_branch(backend, g)?)?;
+    let reference = target_branch(backend, g)?;
+    let snap = backend.snapshot(&reference)?;
     let p = &snap.project;
     let tls = shown(p, g, a)?;
     let (from, to) = match &a.range {
@@ -409,7 +410,7 @@ pub fn view(backend: &dyn Backend, g: &Globals, a: &ViewArgs) -> Result<Value, C
         resolved["range"] = json!({ "from": from, "to": to });
     }
     if let Some(b) = a.budget {
-        resolved["budget"] = json!(b);
+        resolved["tokenBudget"] = json!(b);
     }
     if a.detail {
         resolved["detail"] = json!(true);
@@ -435,7 +436,7 @@ pub fn view(backend: &dyn Backend, g: &Globals, a: &ViewArgs) -> Result<Value, C
         b => budget::fit(sections, b, &size),
     };
     let (out, _) = doc(&lines, &elided);
-    Ok(out)
+    Ok(crate::seen::saw(backend, &reference, &snap, out))
 }
 
 /// What a `tail` entry's `next` repeats: the command's own flags.

@@ -9,7 +9,7 @@
 //   `remember` on it is refused `notRememberable`.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Approval, FinError, Node, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -22,7 +22,10 @@ import { HARNESS_POLICY, ProviderRequests, type RequestContext, type RequestEven
 import type { RuleSource } from "../src/agent/rules.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { cardPath } from "./support/card-path.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+import { useProbeClock } from "../src/agent/path-probe.ts";
+import { manualProbeClock } from "./support/probe-clock.ts";
 
 const KEY = Buffer.alloc(32, 7);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -33,8 +36,13 @@ let control: ControlStore;
 let clock: ReturnType<typeof manualClock>;
 let store: AgentStore;
 const cleanups: (() => Promise<void>)[] = [];
+// The request probes' clock stands still (`useProbeClock`), as in agent-harness-ask (#508): under
+// load their 100 ms wait passed before a path resolved, and a card that offers a remember came
+// back as the late probe's fail-closed card (`remember: false`).
+let restoreClock: () => void;
 
 beforeEach(() => {
+  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "harness-runtime-"));
   control = openControlStore(dir, { serverId: "sid", checkpoint: false });
   clock = manualClock(1_794_571_200_000);
@@ -42,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  restoreClock();
   for (const c of cleanups.splice(0)) await c();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
@@ -159,7 +168,7 @@ describe("the harness policy (AM-0 carriers)", () => {
       const { c, answers } = ctx(harness);
       await r.handle(c, req("Read", { file_path: "/data/x" }));
       expect(answers, harness).toEqual([]);
-      expect(subjects, harness).toEqual([expect.objectContaining({ command: "tool:Read(/data/x)", rule: "harness.ask", layer: "local" })]);
+      expect(subjects, harness).toEqual([expect.objectContaining({ command: `tool:Read(${cardPath(resolve("/data/x"))})`, rule: "harness.ask", layer: "local" })]);
       expect(r.waiting, harness).toBe(1);
     }
   });

@@ -15,6 +15,14 @@
 //!   against the database and each delete take it briefly (fin-store's `compact` module docs,
 //!   "Locking"). A long call that takes the store meanwhile ends the step there.
 //!
+//! - **Seed rebuild** (#578, spec 4 §3.8): a database whose seed differs from the log is
+//!   rebuilt off the store on a thread of its own (`fin-node-seed-rebuild`,
+//!   `fin_store::SeedRebuild`) and swapped in under the store mutex by
+//!   `Store::finish_seed_rebuild` (local work only), so no call meets `ENGINE_BUSY`; until
+//!   then the affected branches answer `CATCHING_UP`. Never beside the backup (one waits for
+//!   the other), and no compaction step starts while it runs. A long call (`close` too)
+//!   cancels it and waits for it to stop; what it built is dropped, and it is due again.
+//!
 //! A compaction failure is a non-fatal `error` event; a panic, in a step under the mutex or in
 //! its folder I/O between steps, a fatal one (the engine is dead and the maintenance thread
 //! ends). A failed backup is retried after the store's retry
@@ -26,7 +34,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fin_store::{BackupCancel, BackupOutcome, DailyBackup};
+use fin_store::{
+    BackupCancel, BackupOutcome, DailyBackup, RebuildCancel, SeedRebuild, SeedRebuildOutcome,
+};
 
 use crate::engine::{Shared, State, lock};
 
@@ -44,6 +54,14 @@ struct Running {
     thread: JoinHandle<Unreported>,
 }
 
+/// What a seed rebuild thread hands back when it could not report to the store itself.
+type UnreportedRebuild = Option<(SeedRebuild, SeedRebuildOutcome)>;
+
+struct RunningRebuild {
+    cancel: Arc<RebuildCancel>,
+    thread: JoinHandle<UnreportedRebuild>,
+}
+
 /// An engine's automatic-work state.
 pub(crate) struct Auto {
     base: Instant,
@@ -52,10 +70,13 @@ pub(crate) struct Auto {
     backup_since: Mutex<Option<Instant>>,
     compaction_since: Mutex<Option<Instant>>,
     backup: Mutex<Option<Running>>,
-    /// Test hooks: the quiet time required (`u64::MAX`: [`AUTO_IDLE`]) and the pause inside
-    /// each backup.
+    rebuild_since: Mutex<Option<Instant>>,
+    rebuild: Mutex<Option<RunningRebuild>>,
+    /// Test hooks: the quiet time required (`u64::MAX`: [`AUTO_IDLE`]), the pause inside
+    /// each backup and at the end of each seed rebuild's build.
     idle_ms: AtomicU64,
     pause_ms: AtomicU64,
+    rebuild_pause_ms: AtomicU64,
 }
 
 impl Default for Auto {
@@ -66,8 +87,11 @@ impl Default for Auto {
             backup_since: Mutex::new(None),
             compaction_since: Mutex::new(None),
             backup: Mutex::new(None),
+            rebuild_since: Mutex::new(None),
+            rebuild: Mutex::new(None),
             idle_ms: AtomicU64::new(u64::MAX),
             pause_ms: AtomicU64::new(0),
+            rebuild_pause_ms: AtomicU64::new(0),
         }
     }
 }
@@ -113,6 +137,18 @@ impl Auto {
     }
 
     #[cfg(feature = "test-hooks")]
+    pub(crate) fn set_rebuild_pause_for_test(&self, ms: u64) {
+        self.rebuild_pause_ms.store(ms, Ordering::SeqCst);
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn rebuild_running(&self) -> bool {
+        lock(&self.rebuild)
+            .as_ref()
+            .is_some_and(|r| !r.thread.is_finished())
+    }
+
+    #[cfg(feature = "test-hooks")]
     pub(crate) fn backup_running(&self) -> bool {
         lock(&self.backup)
             .as_ref()
@@ -128,16 +164,24 @@ fn ready(quiet: Duration, idle: Duration, due_for: Duration) -> bool {
 /// After each tick: starts the due backup, runs a due compaction step. `false` once the
 /// engine is dead (a compaction panicked).
 pub(crate) fn after_tick(inner: &Shared) -> bool {
-    let due = match &*lock(&inner.state) {
-        State::Open(s) => s.due_work(),
+    let (due, rebuild_due) = match &*lock(&inner.state) {
+        State::Open(s) => (s.due_work(), s.seed_rebuild_due()),
         _ => return true,
     };
     let auto = &inner.auto;
     let idle_backup = !backup_running(inner);
-    if auto.may_start(&auto.backup_since, due.backup && idle_backup) {
+    let idle_rebuild = !rebuild_running(inner);
+    // Never beside each other: whichever runs, the other waits for it.
+    if auto.may_start(&auto.rebuild_since, rebuild_due && idle_rebuild) && idle_backup {
+        start_rebuild(inner);
+    }
+    let idle_rebuild = !rebuild_running(inner);
+    if auto.may_start(&auto.backup_since, due.backup && idle_backup) && idle_rebuild {
         start_backup(inner);
     }
-    if auto.may_start(&auto.compaction_since, due.compaction) {
+    // Not while a seed rebuild builds: its swap must not land between a step's checks and
+    // its deletes (a step runs to its end before the next tick starts anything).
+    if auto.may_start(&auto.compaction_since, due.compaction) && !rebuild_running(inner) {
         return compaction_step(inner);
     }
     true
@@ -195,6 +239,79 @@ pub(crate) fn stop_backup(inner: &Shared) -> Unreported {
     let running = lock(&inner.auto.backup).take()?;
     running.cancel.cancel();
     running.thread.join().ok().flatten()
+}
+
+fn rebuild_running(inner: &Shared) -> bool {
+    let mut slot = lock(&inner.auto.rebuild);
+    if slot.as_ref().is_some_and(|r| r.thread.is_finished()) {
+        // It reported to the store itself (the store was there when it finished), or a long
+        // call had the store: what it built is dropped (it is due again).
+        if let Some(r) = slot.take()
+            && let Ok(Some((_, outcome))) = r.thread.join()
+        {
+            outcome.discard();
+        }
+    }
+    slot.is_some()
+}
+
+fn start_rebuild(inner: &Shared) {
+    // Held until the thread is recorded, so a long call that takes the store meanwhile either
+    // finds no rebuild to hand out or this one to cancel (`stop_seed_rebuild`).
+    let mut slot = lock(&inner.auto.rebuild);
+    let job = match &mut *lock(&inner.state) {
+        State::Open(s) => s.take_due_seed_rebuild(),
+        _ => None,
+    };
+    let Some(job) = job else { return };
+    let cancel = Arc::new(RebuildCancel::default());
+    cancel.pause_for_test(inner.auto.rebuild_pause_ms.load(Ordering::SeqCst));
+    let (shared, c) = (inner.clone(), cancel.clone());
+    let spawned = std::thread::Builder::new()
+        .name("fin-node-seed-rebuild".to_string())
+        .spawn(move || {
+            let outcome = catch_unwind(AssertUnwindSafe(|| job.run(&c))).unwrap_or_else(|_| {
+                SeedRebuildOutcome::Failed(
+                    fin_core::CoreError::new("INTERNAL", "the seed rebuild panicked").into(),
+                )
+            });
+            let mut guard = lock(&shared.state);
+            let State::Open(s) = &mut *guard else {
+                return Some((job, outcome));
+            };
+            // A swap is local work under the mutex, never a long call (spec 4 §3.10). Its
+            // `rebuilt` event reaches the fonts and JS with the next tick's events.
+            if let Err(payload) =
+                catch_unwind(AssertUnwindSafe(|| s.finish_seed_rebuild(&job, outcome)))
+            {
+                // The store may be half swapped: the engine is dead, as after a tick's panic.
+                let store = std::mem::replace(&mut *guard, State::Panicked);
+                drop(guard);
+                let _ = catch_unwind(AssertUnwindSafe(move || drop(store)));
+                let e = crate::panic_error(payload.as_ref());
+                shared
+                    .events
+                    .emit(crate::maintenance::error_json(&serde_json::json!(e), true));
+            }
+            None
+        });
+    // Not started: due again at the next poll.
+    if let Ok(thread) = spawned {
+        *slot = Some(RunningRebuild { cancel, thread });
+        *lock(&inner.auto.rebuild_since) = None;
+    }
+}
+
+/// Cancels a running seed rebuild and waits for it to stop (a long call, `close`); what it
+/// built and could not hand to the store is dropped (it is due again).
+pub(crate) fn stop_seed_rebuild(inner: &Shared) {
+    let Some(running) = lock(&inner.auto.rebuild).take() else {
+        return;
+    };
+    running.cancel.cancel();
+    if let Ok(Some((_, outcome))) = running.thread.join() {
+        outcome.discard();
+    }
 }
 
 fn compaction_step(inner: &Shared) -> bool {

@@ -1,8 +1,8 @@
 //! `style.remove`: takes a project style off the project (plan 4C Task 18). A style a caption
 //! uses is `STYLE_IN_USE {items}` (structural: nothing may name a missing style); presets
 //! cannot go (`INVALID_OP`). The diff records it (`removed`); the inverse is `style.add` with
-//! its literal id, no `from`, and every path that differs from the default style, so it comes
-//! back exactly.
+//! its literal id, no `from`, every path that differs from the default style, and its copied
+//! area and origin (#316), so it comes back exactly.
 
 use std::collections::BTreeMap;
 
@@ -38,7 +38,7 @@ impl From<StyleRemove> for Op {
 pub(crate) fn rebuild(
     style: &CaptionStyle,
 ) -> Result<BTreeMap<String, crate::model::ParamValue>, CoreError> {
-    let base = CaptionStyle::default();
+    let base = crate::captions::frozen_v1::default_style();
     let mut set = BTreeMap::new();
     for spec in specs()
         .iter()
@@ -88,6 +88,8 @@ pub(crate) fn apply(
             name: style.name.clone(),
             from: None,
             set: rebuild(&style)?,
+            safe_area: style.safe_area.clone(),
+            origin: style.origin.clone(),
         }
         .into(),
     ])

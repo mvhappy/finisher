@@ -19,6 +19,7 @@ import { finRuns } from "../src/agent/cli/shell-words.ts";
 import { agentChainHooks, type AgentHookDeps } from "../src/agent/reach.ts";
 import { NO_JOURNAL, type RuntimeJournal } from "../src/agent/runtime-deps.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import type { SessionTx } from "../src/agent/store-tables.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -454,7 +455,7 @@ async function claudeServer(script: Record<string, unknown>, status: () => Sandb
   return { local, owner, projectId };
 }
 
-const start = async (r: Running) => ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" })).session;
+const start = async (r: Running) => ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" })).sessionInfo;
 
 async function until<T>(f: () => T | undefined, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;
@@ -671,7 +672,7 @@ describe("announced windows (AM-5)", () => {
     const a = await ready();
     const j = a.journal(NO_JOURNAL);
     a.announced("S1", "p1", "Bash", { command: "fin undo" });
-    j.toolCall({ session: { id: "S1" } as Session, runId: "R1", callId: "C1", providerId: "p1", tool: "Bash", input: { command: "fin undo" } });
+    j.toolCall({ session: { id: "S1" } as Session, runId: "R1", callId: "C1", providerId: "p1", call: neutralOf("Bash", { command: "fin undo" }, contextOf("claudeCode")) });
     expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: "C1", attribution: "inferred" });
     result(j, "C1");
     expect(a.isOpen("S1", "C1")).toBe(false);

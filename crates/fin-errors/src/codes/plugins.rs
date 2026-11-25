@@ -1,8 +1,11 @@
 //! The plugins feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "plugins";
 
@@ -43,6 +46,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PLUGIN_HOST_API", Validation),
     Entry::open(F, "PLUGIN_PLATFORM", Validation),
     Entry::open(F, "PLUGIN_NODE_VERSION", Validation),
+    Entry::typed::<PluginHostTooOld>(F, Validation),
+    Entry::typed::<PluginCommandRepointed>(F, Validation),
+    Entry::typed::<PluginCommandRenamed>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).
@@ -79,3 +85,101 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "TOO_MANY_PLANS", Unavailable),
     Entry::open(F, "TOO_MANY_SUGGESTIONS", Unavailable),
 ];
+
+/// `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host
+/// cannot use, refused before the download; the fix is to update Finisher.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginHostTooOld {
+    /// The plugin's id.
+    pub id: String,
+    /// The version refused.
+    pub version: String,
+    /// The signed keys this host does not understand (`kind` or `platforms` for a value it does
+    /// not know).
+    pub keys: Vec<String>,
+}
+
+impl Details for PluginHostTooOld {
+    const CODE: &'static str = "PLUGIN_HOST_TOO_OLD";
+}
+
+/// `PLUGIN_COMMAND_REPOINTED` (#727, owner decision (b) on #550): a version offers a command
+/// spelling that names another command of the plugin (a name set split or joined), refused by
+/// the registry's publish gate against every published version and by the host's install plan
+/// and commit against its record of names. Sets never merge.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginCommandRepointed {
+    /// The plugin's id.
+    pub id: String,
+    /// The version refused; absent when the host's commit refuses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub names: Vec<RepointedName>,
+}
+
+/// One spelling offered for another command's set.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RepointedName {
+    /// The spelling, bare (`tidy`).
+    pub name: String,
+    /// The command the version offers it for.
+    pub command: String,
+    /// The command its set names.
+    pub was: String,
+}
+
+impl Details for PluginCommandRepointed {
+    const CODE: &'static str = "PLUGIN_COMMAND_REPOINTED";
+}
+
+/// `PLUGIN_COMMAND_RENAMED` (#727, owner decision (a) on #550): a version breaks the alias
+/// window against the version before it, refused by the publish gate and by an update's plan.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginCommandRenamed {
+    /// The plugin's id.
+    pub id: String,
+    /// The version refused.
+    pub version: String,
+    /// The version it was compared with.
+    pub from: String,
+    pub changes: Vec<NameChange>,
+}
+
+/// One change the window refuses.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NameChange {
+    pub reason: NameChangeReason,
+    /// The spelling (for `noAlias` and `removedEarly`, the removed command's name; for
+    /// `notRemoved`, the declared name).
+    pub name: String,
+    /// The command of the version that names it (for `noAlias`, the new command; for
+    /// `removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the
+    /// declared name).
+    pub command: String,
+}
+
+/// `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
+/// alias turned retired without a higher major version (0.x: minor); `revived`: a retired
+/// alias runs again; `noAlias`: a command went with all its names while a new one came, and
+/// its removal was not declared; `removedEarly`: a command went with all its names without a
+/// higher major version (0.x: minor; #747); `notRemoved`: a command declared removed
+/// (`--removes`) did not go.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum NameChangeReason {
+    Dropped,
+    RetiredEarly,
+    Revived,
+    NoAlias,
+    RemovedEarly,
+    NotRemoved,
+}
+
+impl Details for PluginCommandRenamed {
+    const CODE: &'static str = "PLUGIN_COMMAND_RENAMED";
+}

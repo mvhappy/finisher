@@ -54,7 +54,7 @@ export const testOnCall: OnCall = (ctx, method, params) => {
 // Test kinds may be submitted by RPC (5C-2's tests drive `jobs.submit` with them); their params
 // name no paths, so every params object agrees with any project.
 const noPaths = (): ReadonlyArray<string> => [];
-const base = { family: "test", version: 1, scopes: [], rpc: true, paramsReach: noPaths, resources: ["cpu"], defaultPriority: "normal", qos: "normal", timeoutS: 600 } as const;
+const base = { family: "test", version: 1, scopes: [], rpc: true, paramsReach: noPaths, branchFields: [], resources: ["cpu"], defaultPriority: "normal", qos: "normal", timeoutS: 600 } as const;
 
 function kind<P>(k: Partial<KindSpec<P>> & { readonly kind: string }): KindSpec<P> {
   return { ...base, ...k } as KindSpec<P>;

@@ -2,14 +2,17 @@
 //! transaction. Every edit is parsed as its command line is (`lines.rs`) and planned into one
 //! [`Builder`] before anything is sent; the first failure is `APPLY_INVALID {index, error}`
 //! (exit 3; a denial such as `PATH_NOT_ALLOWED` keeps its code, with `index`) and nothing is
-//! committed. The answer is the commit's delta plus `resolved: [{index,
+//! committed. The answer is the commit's delta plus `steps: [{index,
 //! cmd, resolved}]`; edit `i` binds the ids it creates as `$clip<i>`, `$track<i>`, ….
 //!
 //! `expect.rev` is the branch head the spec was written against: the commit is sent with
 //! `expectRev`, and the server refuses another head with `CONFLICT {reason: headMoved,
-//! expected, head}` (exit 4) instead of rebasing; a head the snapshot shows moved is refused the
-//! same way before any edit is planned (a `--dry-run` compares the snapshot's head with `!=`). It is part of the args hash, so a keyed retry with another
-//! `expect` is `IDEM_KEY_REUSED`; a keyed retry of a commit that landed answers that commit.
+//! expected, head}` (exit 4) instead of rebasing; a head the snapshot shows moved is refused
+//! the same way before any edit is planned (a `--dry-run` compares the snapshot's head with
+//! `!=`), and so is an edit that fails locally, before anything is sent, against a snapshot
+//! behind `expect.rev` (a server's rejection of a commit it took with `expectRev` is the edit's
+//! `APPLY_INVALID`). It is part of the args hash, so a keyed retry with another `expect` is
+//! `IDEM_KEY_REUSED`; a keyed retry of a commit that landed answers that commit.
 //! `fin apply` and `fin batch` share the planner: they differ in input, `expect` and (Task 5)
 //! paper edits.
 
@@ -38,7 +41,13 @@ pub struct ApplyArgs {
 /// `fin apply`.
 pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Value, CoreError> {
     let text = apply_spec::read(&a.spec)?;
-    let spec = apply_spec::parse(&text)?.map_err(|(index, e)| at_edit(index, e))?;
+    // Read once: a refusal only the caller's own records caused is planned again (arch D41).
+    crate::seen::write::replanned(backend, || planned(backend, globals, &text))
+}
+
+/// The spec `text` planned from a fresh snapshot and sent as one transaction.
+fn planned(backend: &dyn Backend, globals: &Globals, text: &str) -> Result<Value, CoreError> {
+    let spec = apply_spec::parse(text)?.map_err(|(index, e)| at_edit(index, e))?;
     let project = globals.project.as_deref();
     let mut parsed = Vec::with_capacity(spec.edits.len());
     for (index, edit) in spec.edits.iter().enumerate() {
@@ -61,15 +70,20 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Va
     b.look_up(globals, &hashed)?;
     // A moved head is the answer before an edit it may have broken is planned (Decision 6).
     b.expect_head(globals, spec.expect_rev)?;
+    // A snapshot behind `expect.rev`: an edit failing against it before anything is sent is
+    // answered as the dry run answers, `headMoved` (#477); the builder maps a held failure.
+    b.refuse_behind(globals, spec.expect_rev);
     let mut resolved = Vec::with_capacity(parsed.len());
     for (index, line) in &parsed {
         // An edit's failure names its edit (`line`); one without (the key's verdict) is not
         // an edit's.
-        let r = lines::plan(&mut b, line, Some(*index)).map_err(by_edit)?;
+        let r =
+            lines::plan(&mut b, line, Some(*index)).map_err(|e| by_edit(b.moved_or(globals, e)))?;
         resolved.push(lines::result("index", *index, line, r));
     }
     let opts = CommitOpts {
         expect_rev: spec.expect_rev,
+        ..CommitOpts::default()
     };
     b.finish_with(globals, Value::Array(resolved), opts)
         .map_err(by_edit)

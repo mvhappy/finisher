@@ -58,8 +58,8 @@ fn look_renders_times_and_reports_what_it_skipped() {
     let doc = ok(looked);
     // Times are echoed resolved, canonical.
     assert_eq!(doc["timeline"], "tl1");
-    assert_eq!(doc["at"], json!(["0", "1/2", "1"]), "{doc}");
-    let frames = doc["frames"].as_array().unwrap();
+    assert_eq!(doc["times"], json!(["0", "1/2", "1"]), "{doc}");
+    let frames = doc["stills"].as_array().unwrap();
     assert_eq!(frames.len(), 3, "{doc}");
     let look_dir = dir.join("workspace").join("shared").join("look");
     for (f, at) in frames.iter().zip(["0", "1/2", "1"]) {
@@ -73,13 +73,21 @@ fn look_renders_times_and_reports_what_it_skipped() {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     }
-    // Information, not a failure: exit 0 with the H.264 clip left out of every frame.
+    // Information, not a failure: exit 0 with the H.264 clip left out of every frame: no
+    // decoder here (Linux), or the OS decoder's refusal of the stub (Windows, #493).
     let skipped = doc["skipped"].as_array().unwrap();
     assert_eq!(skipped.len(), 3, "{doc}");
+    // (A Windows N edition without the Media Feature Pack has no H.264 decoder either.)
+    let n_edition = skipped
+        .iter()
+        .all(|s| s["details"]["guidance"] == "mediaFeaturePack");
+    let why = if cfg!(windows) && !n_edition {
+        "MEDIA_CORRUPT"
+    } else {
+        "CODEC_UNAVAILABLE"
+    };
     assert!(
-        skipped
-            .iter()
-            .all(|s| s["code"] == "CODEC_UNAVAILABLE" && s["item"] == c1),
+        skipped.iter().all(|s| s["code"] == why && s["item"] == c1),
         "{doc}"
     );
     assert!(doc["adapter"]["software"].is_boolean());
@@ -87,7 +95,7 @@ fn look_renders_times_and_reports_what_it_skipped() {
     // `--out`: a folder of the caller's choosing (relative to where `fin` runs).
     let out = run(&["look", "--at", "0", "--size", "8x8", "--out", "shots"]);
     assert_eq!(
-        std::path::Path::new(out["frames"][0]["file"].as_str().unwrap())
+        std::path::Path::new(out["stills"][0]["file"].as_str().unwrap())
             .parent()
             .unwrap(),
         dir.join("shots")
@@ -118,9 +126,12 @@ fn look_renders_times_and_reports_what_it_skipped() {
 
     // `--no-wait`: the job at once.
     let job = run(&["look", "--at", "0", "--size", "12x12", "--no-wait"]);
-    assert_eq!(job["job"]["kind"], "media.look", "{job}");
-    assert_eq!(job["at"], json!(["0"]));
-    assert!(job.get("frames").is_none());
+    // `job` is the job's id (#571 item 4); `fin job show` has its view.
+    assert_eq!(job["kind"], "queued", "{job}");
+    let shown = run(&["job", "show", job["job"].as_str().expect("a job id")]);
+    assert_eq!(shown["kind"], "media.look", "{shown}");
+    assert_eq!(job["times"], json!(["0"]));
+    assert!(job.get("stills").is_none());
 }
 
 #[test]
@@ -158,7 +169,7 @@ fn media_caps_reports_codecs_gpu_and_versions() {
             "{doc}"
         );
     }
-    assert_eq!(doc["worker"]["renderVersion"], 4);
+    assert_eq!(doc["workerInfo"]["renderVersion"], 4);
     assert!(
         doc["gpu"].is_null() || doc["gpu"]["vendor"].is_number(),
         "{doc}"
@@ -192,13 +203,19 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
             "{doc}"
         );
         assert!(doc["firstFrame"]["width"].is_number(), "{doc}");
-    } else if cfg!(target_os = "macos") {
-        // VideoToolbox reads the stub's one-sample H.264 (6B-1 Task 8) and refuses its record.
+    } else if cfg!(windows) && doc["failure"]["details"]["guidance"] == "mediaFeaturePack" {
+        // An N edition without the Media Feature Pack: no H.264 decoder at all.
+        assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
+    } else if cfg!(any(target_os = "macos", windows)) {
+        // The OS decoder reads the stub's one-sample H.264 and refuses it: VideoToolbox its
+        // record (6B-1 Task 8), Media Foundation its sample of zero-length NALs (#493).
         assert_eq!(doc["failure"]["code"], "MEDIA_CORRUPT", "{doc}");
-        assert_eq!(
-            doc["failure"]["details"]["backend"], "videotoolbox",
-            "{doc}"
-        );
+        let backend = if cfg!(windows) {
+            "mf-ms"
+        } else {
+            "videotoolbox"
+        };
+        assert_eq!(doc["failure"]["details"]["backend"], backend, "{doc}");
     } else {
         // No H.264 decoder here (Linux: the codec plugin only, 6B-2 OD1): an answer, not an error.
         assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
@@ -430,7 +447,7 @@ fn media_proxy_waits_past_the_call_timeout() {
     let code = r.json["error"]["code"].as_str().unwrap_or("");
     assert_ne!(code, "SERVER_TIMEOUT", "{}", r.stdout);
     // The server's own answer: a proxy, none to plan (Linux), or the stub refused by the OS
-    // decoder that reads it (VideoToolbox: `MEDIA_CORRUPT`, 6B-1 Task 8).
+    // decoder that reads it (VideoToolbox and Media Foundation: `MEDIA_CORRUPT`, 6B-1 Task 8, #493).
     assert!(
         r.code == 0 || code == "CODEC_UNAVAILABLE" || code == "MEDIA_CORRUPT",
         "{}",

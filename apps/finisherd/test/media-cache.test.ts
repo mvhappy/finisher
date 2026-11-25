@@ -11,7 +11,7 @@ import { blake3Hex, MediaCache } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { readMediaSettings } from "../src/config.ts";
-import { MEDIA_UNAVAILABLE_CODES } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { runConsole } from "../src/console/main.ts";
 import { capFromSettings, GIB, makeMediaCache, type MediaCacheService } from "../src/media/cache.ts";
 import { connectProved, type Exit as RpcExit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -124,7 +124,7 @@ describe("MediaCache over napi", () => {
     expect(await cache.projectsOf(key)).toEqual(["p1"]);
     expect((await cache.entriesFor({ fingerprint: "fp1" })).map((m) => m.key)).toEqual([key]);
     const s = await cache.status();
-    expect(s).toMatchObject({ entries: 1, pinned: 0, byRecipe: { "proxy-1080": { entries: 1 } } });
+    expect(s).toMatchObject({ entriesTotal: 1, pinnedTotal: 0, byRecipe: { "proxy-1080": { entriesTotal: 1 } } });
     expect(s.capBytes).toBeGreaterThan(0);
     expect(s.capBytes).toBeLessThanOrEqual(50 * GIB);
     // A tampered output is refused, typed.
@@ -147,9 +147,9 @@ describe("MediaCache over napi", () => {
     await cache.setFaultsForTest({ freeBytes: 4096 });
     const e = await cache.commit(out, key, []).catch((x: unknown) => x as { code: string; details: Record<string, unknown> });
     expect(e).toMatchObject({ code: "CACHE_IO", details: { reason: "full", freeBytes: 4096 } });
-    expect(MEDIA_UNAVAILABLE_CODES).toContain("CACHE_IO");
+    expect(exitCodeOf("CACHE_IO")).toBe(5);
     expect(readFileSync(join(out, key, "proxy.mp4"), "utf8")).toBe("mp4");
-    expect((await cache.status()).entries).toBe(0);
+    expect((await cache.status()).entriesTotal).toBe(0);
   });
 
   test("a crash between the rename and the insert: the next open adopts the entry", async () => {
@@ -178,7 +178,7 @@ describe("MediaCache over napi", () => {
     await cache.close();
     // Nothing holds the index (Windows refuses to delete an open SQLite file), and it reopens.
     rmSync(join(serverData, "cache"), { recursive: true });
-    expect((await (await open()).status()).entries).toBe(0);
+    expect((await (await open()).status()).entriesTotal).toBe(0);
   });
 });
 
@@ -216,7 +216,7 @@ describe("the service", () => {
     const before = (await cache.status()).capBytes;
     settingsFile({ media: { cacheMaxGiB: 1 / GIB } });
     await svc.tick();
-    expect(await cache.status()).toMatchObject({ capBytes: 1, entries: 0 });
+    expect(await cache.status()).toMatchObject({ capBytes: 1, entriesTotal: 0 });
     writeFileSync(join(serverData, "settings.json"), "{");
     await svc.tick();
     expect((await cache.status()).capBytes).toBe(1);
@@ -228,7 +228,7 @@ describe("the service", () => {
 
   test("closing the scope closes the cache", async () => {
     const { cache, scope } = await service();
-    expect((await cache.status()).entries).toBe(0);
+    expect((await cache.status()).entriesTotal).toBe(0);
     await Effect.runPromise(Scope.close(scope, Exit.void));
     await expect(cache.status()).rejects.toMatchObject({ code: "CACHE_IO", details: { reason: "io" } });
   });
@@ -268,7 +268,7 @@ describe("the RPCs on a running server", () => {
     const local = await connectProved(server);
     const projectDir = join(tmp, "P");
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
-    expect(ok(await local.call("media.cache.status", {}))).toMatchObject({ bytes: 0, entries: 0, pinned: 0 });
+    expect(ok(await local.call("media.cache.status", {}))).toMatchObject({ bytes: 0, entriesTotal: 0, pinnedTotal: 0 });
     // `fin` (a `local` principal) never holds `settings.admin`.
     expect(code(await local.call("media.cache.gc", {}))).toBe("HUMAN_ONLY");
     await local.close();
@@ -284,23 +284,23 @@ describe("the RPCs on a running server", () => {
 
     server = await startServer(serverData);
     const again = await connectProved(server);
-    let s = ok<{ entries: number; pinned: number; capBytes: number }>(await again.call("media.cache.status", {}));
-    expect(s).toMatchObject({ entries: 2, pinned: 0, capBytes: 3 * GIB });
+    let s = ok<{ entriesTotal: number; pinnedTotal: number; capBytes: number }>(await again.call("media.cache.status", {}));
+    expect(s).toMatchObject({ entriesTotal: 2, pinnedTotal: 0, capBytes: 3 * GIB });
     ok(await again.call("project.open", { dir: projectDir }));
-    for (let i = 0; i < 200 && s.pinned === 0; i++) {
+    for (let i = 0; i < 200 && s.pinnedTotal === 0; i++) {
       await new Promise((r) => setTimeout(r, 25));
       s = ok(await again.call("media.cache.status", {}));
     }
-    expect(s.pinned).toBe(1);
+    expect(s.pinnedTotal).toBe(1);
 
     // The owner's console: `cache status`, then `cache gc --to 0` spares the open project's entry.
     const st = await consoleRun(["cache", "status", "--json"]);
     expect(st.code, st.err).toBe(0);
-    expect(JSON.parse(st.out)).toMatchObject({ entries: 2, pinned: 1 });
+    expect(JSON.parse(st.out)).toMatchObject({ entriesTotal: 2, pinnedTotal: 1 });
     const gc = await consoleRun(["cache", "gc", "--to", "0", "--json"]);
     expect(gc.code, gc.err).toBe(0);
     expect(JSON.parse(gc.out)).toMatchObject({ evicted: 1 });
-    expect(ok(await again.call("media.cache.status", {}))).toMatchObject({ entries: 1, pinned: 1 });
+    expect(ok(await again.call("media.cache.status", {}))).toMatchObject({ entriesTotal: 1, pinnedTotal: 1 });
     expect((await consoleRun(["cache", "gc", "--to", "-1"])).code).toBe(2);
     await again.close();
     expect(key2).not.toBe(key);

@@ -40,6 +40,9 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -47,7 +50,7 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
 fn asset(id: &str) -> Op {
     fin_core::AssetAdd::media(
         id,
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(60),
         Some(VideoInfo {
             width: 1920,
@@ -58,7 +61,7 @@ fn asset(id: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -268,6 +271,8 @@ fn newer_project_file_opens_read_only() {
     let mut file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     file["schemaVersion"] = (SCHEMA_VERSION + 1).into();
+    // Breaking: no floor this code meets (it writes its own, 9, since #316).
+    file.as_object_mut().unwrap().remove("minSchemaVersion");
     std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
     let written = std::fs::read(&path).unwrap();
 
@@ -446,6 +451,8 @@ fn conflict_details_list_conflicts() {
             "reason": "SAME_EDGE",
             "againstTx": "tx-trim",
             "fix": "the same edit was made since; read the project at the current head and decide",
+            // The record it names, with its author (arch D41, #303).
+            "details": { "since": { "rev": 3, "author": "test" } },
         }])
     );
     assert_eq!(s.head(MAIN), 3);

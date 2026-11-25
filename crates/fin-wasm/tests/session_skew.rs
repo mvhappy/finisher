@@ -1,0 +1,255 @@
+//! The client's copy of a branch one model step behind its server (#317, arch D39, D49): the
+//! session reads what it can of a newer snapshot or record whose floor it meets, keeps
+//! following, and is read-only (`Session::writable`) once it left anything out. A value whose
+//! floor is above it is `NEWER_FORMAT` `class: "breaking"`, never damage.
+//!
+//! Synthetic future values, as fin-core's own tolerant tests make them: `schemaVersion` one past
+//! this build's, the floor (`minSchemaVersion` on an item, `minModelSchemaVersion` on a
+//! snapshot) this build's.
+#![cfg(not(target_arch = "wasm32"))]
+
+mod pending_support;
+
+use fin_core::upgrade::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY};
+use fin_core::{CoreError, MarkerAdd, Op, SCHEMA_VERSION};
+use fin_wasm::core::session::Session;
+use pending_support::{GENERATION, Server, proposal, secs, server};
+use serde_json::{Value, json};
+
+const NEXT: u32 = SCHEMA_VERSION + 1;
+
+fn timeline(s: &Server) -> String {
+    s.head().timelines[0].id.clone()
+}
+
+fn marker(s: &Server, placeholder: &str, at: i64) -> Op {
+    MarkerAdd {
+        id: placeholder.into(),
+        timeline: timeline(s),
+        at: secs(at),
+        duration: None,
+        label: format!("m{at}"),
+        color: None,
+    }
+    .into()
+}
+
+/// The head's snapshot as `snapshot.get` would carry it at the next version: `floor`, when
+/// given, is stamped beside it.
+fn next_snapshot(s: &Server, floor: Option<u32>) -> Value {
+    let mut p = serde_json::to_value(s.head()).unwrap();
+    p["schemaVersion"] = json!(NEXT);
+    if let Some(f) = floor {
+        p[SNAPSHOT_FLOOR_KEY] = json!(f);
+    }
+    p
+}
+
+fn open(s: &Server, project: &Value) -> Result<Session, CoreError> {
+    Session::from_snapshot(&project.to_string(), s.rev(), Some(GENERATION))
+}
+
+/// The server commits `ops`; its item as a newer writer would serve it (#637): `tx.schemaVersion`
+/// the next version, the floor in the served `CommittedTx` field (`None`: absent, so the
+/// version), and `extra` ops (unknown to this build) appended to the intent.
+fn next_item(
+    s: &mut Server,
+    tx_id: &str,
+    ops: Vec<Op>,
+    floor: Option<u32>,
+    extra: &[Value],
+) -> String {
+    let mut c = s.foreign(tx_id, ops);
+    c.min_schema_version = floor;
+    let mut v = serde_json::to_value(&c).unwrap();
+    v["tx"]["schemaVersion"] = json!(NEXT);
+    for op in extra {
+        v["tx"]["ops"].as_array_mut().unwrap().push(op.clone());
+    }
+    v.to_string()
+}
+
+fn probe() -> Value {
+    json!({"op": "skew.probe", "value": "seen"})
+}
+
+fn assert_newer(e: &CoreError, class: &str) {
+    assert_eq!(e.code, "NEWER_FORMAT", "{e:?}");
+    let d = &e.details;
+    assert_eq!(d["class"], class, "{e:?}");
+    assert_eq!(d["schemaVersion"], NEXT, "{e:?}");
+    assert_eq!(d["supported"], SCHEMA_VERSION, "{e:?}");
+}
+
+#[test]
+fn breaking_snapshot_is_newer_format_naming_both() {
+    let s = server();
+    let e = open(&s, &next_snapshot(&s, None)).unwrap_err();
+    assert_newer(&e, "breaking");
+}
+
+#[test]
+fn additive_snapshot_with_nothing_unknown_is_writable() {
+    let s = server();
+    let sess = open(&s, &next_snapshot(&s, Some(SCHEMA_VERSION))).unwrap();
+    assert_eq!(sess.rev(), s.rev());
+    sess.writable().unwrap();
+}
+
+#[test]
+fn additive_snapshot_with_an_unknown_member_is_read_only() {
+    let s = server();
+    let mut p = next_snapshot(&s, Some(SCHEMA_VERSION));
+    p["skewProbe"] = json!("new in the next model");
+    let sess = open(&s, &p).unwrap();
+    let e = sess.writable().unwrap_err();
+    assert_newer(&e, "additive");
+    assert_eq!(e.details["sinceRev"], s.rev());
+}
+
+#[test]
+fn additive_record_of_known_ops_applies_in_full_and_stays_writable() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[]);
+    assert_eq!(sess.apply(&item).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+}
+
+#[test]
+fn additive_record_with_an_unknown_op_applies_the_rest_and_is_read_only() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[probe()]);
+    let at = s.rev();
+    assert_eq!(sess.apply(&item).unwrap(), at);
+    // The known op applied: the server's state (which never saw the probe) is the session's.
+    assert_eq!(sess.project(), &s.head());
+    let e = sess.writable().unwrap_err();
+    assert_newer(&e, "additive");
+    assert_eq!(e.details["sinceRev"], at);
+    // Proposing is refused the same way, and queues nothing.
+    let refused = sess
+        .propose(&proposal(
+            "p1",
+            &[serde_json::to_value(marker(&s, "$q", 2)).unwrap()],
+        ))
+        .unwrap_err();
+    assert_eq!(refused.code, "NEWER_FORMAT");
+    assert!(sess.pending().is_empty());
+    // It keeps following: a later record (at this build's version) applies, still read-only.
+    let op = marker(&s, "$n", 3);
+    let later = s.foreign("n2", vec![op]);
+    assert_eq!(
+        sess.apply(&serde_json::to_string(&later).unwrap()).unwrap(),
+        s.rev()
+    );
+    assert_eq!(sess.project(), &s.head());
+    assert_eq!(sess.writable().unwrap_err().details["sinceRev"], at);
+}
+
+#[test]
+fn additive_record_with_an_unknown_member_is_read_only() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let c = s.foreign("n1", vec![op]);
+    let mut v = serde_json::to_value(&c).unwrap();
+    v["tx"]["schemaVersion"] = json!(NEXT);
+    v[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+    v["tx"]["ops"][0]["skewProbe"] = json!(true);
+    sess.apply(&v.to_string()).unwrap();
+    assert_eq!(sess.project(), &s.head());
+    assert_newer(&sess.writable().unwrap_err(), "additive");
+}
+
+#[test]
+fn breaking_record_is_newer_format_and_changes_nothing() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let before = sess.project().clone();
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], None, &[]);
+    let e = sess.apply(&item).unwrap_err();
+    assert_newer(&e, "breaking");
+    assert_eq!(sess.rev(), s.rev() - 1);
+    assert_eq!(sess.project(), &before);
+}
+
+/// The served shape (#637): the floor is the top-level `minSchemaVersion` beside `rev`, absent
+/// when it equals `tx.schemaVersion`; this build reads exactly that key.
+#[test]
+fn served_record_floor_is_the_key_the_client_reads() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item: Value = serde_json::from_str(&next_item(
+        &mut s,
+        "n1",
+        vec![op],
+        Some(SCHEMA_VERSION),
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(item[RECORD_FLOOR_KEY], json!(SCHEMA_VERSION));
+    assert!(item.get("rev").is_some());
+    sess.apply(&item.to_string()).unwrap();
+    sess.writable().unwrap();
+    // A record at this build's version as served now: its floor, when present, read strictly.
+    let op = marker(&s, "$n", 2);
+    let own = serde_json::to_value(s.foreign("n2", vec![op])).unwrap();
+    assert_eq!(own["tx"]["schemaVersion"], json!(SCHEMA_VERSION));
+    assert!(
+        own.get(RECORD_FLOOR_KEY)
+            .is_none_or(|f| f.as_u64() <= Some(u64::from(SCHEMA_VERSION)))
+    );
+    assert_eq!(sess.apply(&own.to_string()).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+}
+
+/// A tx queued while the copy was writable is not sent once it goes partial (the plan: the next
+/// commit is refused by the client's own core before anything is sent): `mark_sent` and
+/// `send_form` refuse as [`Session::writable`] does. The tx stays queued; a reconnect onto a
+/// branch the copy reads in full, or the user, decides its fate.
+#[test]
+fn queued_tx_is_not_sent_once_the_copy_is_partial() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let q = serde_json::to_value(marker(&s, "$q", 2)).unwrap();
+    sess.propose(&proposal("p1", &[q])).unwrap();
+    sess.send_form("p1").unwrap();
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[probe()]);
+    let at = s.rev();
+    sess.apply(&item).unwrap();
+    let e = sess.mark_sent("p1").unwrap_err();
+    assert_newer(&e, "additive");
+    assert_eq!(e.details["sinceRev"], at);
+    assert_newer(&sess.send_form("p1").unwrap_err(), "additive");
+    let rows = sess.pending();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tx_id, "p1");
+}
+
+/// The client's key check differs from fin-core's `count_unread` (which probes every key the
+/// decode lacks): a key the decode lacks whose value is `null` counts as read here, as an
+/// optional member a newer writer left empty, so the copy stays writable. Any other value of
+/// such a key is unread ([`additive_record_with_an_unknown_member_is_read_only`]).
+#[test]
+fn additive_record_with_an_unknown_null_member_stays_writable() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let c = s.foreign("n1", vec![op]);
+    let mut v = serde_json::to_value(&c).unwrap();
+    v["tx"]["schemaVersion"] = json!(NEXT);
+    v[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+    v["tx"]["ops"][0]["skewProbe"] = Value::Null;
+    v["tx"]["skewProbe"] = Value::Null;
+    sess.apply(&v.to_string()).unwrap();
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+}

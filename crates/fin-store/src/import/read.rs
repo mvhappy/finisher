@@ -13,6 +13,7 @@ use serde_json::json;
 use super::{ImportReport, hydrate, rewind};
 use crate::chain::SegRef;
 use crate::export::Fence;
+use crate::folder::{FolderKey, SegmentStore};
 use crate::lease::MonoClock;
 use crate::project_file::ProjectFile;
 use crate::scan::{Entry, ForeignContent, NotArrivedWhy, Scanner};
@@ -26,6 +27,7 @@ pub(super) type LeaseSeen = (BTreeSet<String>, Option<u64>);
 /// What an import pass takes out of the store to read the folder with.
 pub(crate) struct ImportPlan {
     project_dir: PathBuf,
+    folder: Arc<dyn SegmentStore>,
     kind: StorageKind,
     scanner: Scanner,
     segrefs: HashMap<String, SegRef>,
@@ -38,6 +40,8 @@ pub(crate) struct ImportPlan {
     clock: Arc<dyn MonoClock>,
     /// [`crate::tick::Phase::io_gen`] when planned.
     pub(super) io_gen: u64,
+    /// `ImportState::cancel`: the scan stops between segment files once it is raised.
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: crate::tick::hooks::TickHooks,
 }
@@ -88,6 +92,7 @@ impl Store {
         let genesis = crate::project_file::db_genesis_hash(&self.conn)?;
         Ok(ImportPlan {
             project_dir: self.project_dir.clone(),
+            folder: self.folder.clone(),
             kind: self.import.kind,
             scanner: std::mem::take(&mut self.import.scanner),
             // Cloned (shared segments): status and compaction read it meanwhile.
@@ -100,6 +105,7 @@ impl Store {
             lease_top: self.import.lease_top,
             clock: self.ctl.params.clock.clone(),
             io_gen: self.phase.io_gen,
+            cancel: self.import.cancel.clone(),
             #[cfg(any(test, feature = "test-hooks"))]
             hooks: self.phase.hooks.clone(),
         })
@@ -109,8 +115,8 @@ impl Store {
 impl ImportPlan {
     /// Reads the folder (no store, no database).
     pub(crate) fn read(mut self) -> ImportRead {
-        let project_file = crate::project_file::read_project_file_once(&self.project_dir).ok();
-        let project_file_copies = crate::status::project_file_copies(&self.project_dir);
+        let project_file = crate::project_file::read_once_in(self.folder.as_ref()).ok();
+        let project_file_copies = crate::status::project_file_copies(self.folder.as_ref());
         let folder = self.folder();
         #[cfg(any(test, feature = "test-hooks"))]
         self.hooks.at(crate::tick::hooks::TickPoint::ImportRead);
@@ -129,8 +135,11 @@ impl ImportPlan {
     fn folder(&mut self) -> Result<Folder, CoreError> {
         let mut report = ImportReport::default();
         let dot = self.project_dir.join(".finisher");
-        let listed = if dot.is_dir() {
-            self.scanner.scan_for(&self.project_dir, self.kind)
+        let folder = self.folder.clone();
+        let folder = folder.as_ref();
+        self.scanner.cancel = self.cancel.clone();
+        let listed = if folder.is_dir(&FolderKey::dot()) {
+            self.scanner.scan_folder_for(folder, self.kind)
         } else {
             // The folder vanished (unmounted, renamed): never read that as "empty".
             Err(std::io::Error::new(
@@ -145,7 +154,7 @@ impl ImportPlan {
             )
             .with_details(json!({ "path": self.project_dir.to_string_lossy() }))
         })?;
-        report.hydrated = hydrate::run(&self.project_dir, &entries, &mut self.hydrate_from);
+        report.hydrated = hydrate::run(folder, &entries, &mut self.hydrate_from);
 
         // Classify. A segment written under another genesis (`genesisHash`) is another
         // project's history under this id (a hand-made copy, an edited project): it is not
@@ -206,7 +215,7 @@ impl ImportPlan {
                     path,
                     why: NotArrivedWhy::Incomplete | NotArrivedWhy::Locked,
                 } => {
-                    let (len, mtime) = crate::scan::stat_now(path);
+                    let (len, mtime) = crate::scan::stat_now(folder, path);
                     Some((path.clone(), len, mtime))
                 }
                 _ => None,

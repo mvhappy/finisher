@@ -250,15 +250,15 @@ export async function run() {
     step("5b", "jobs: fin look --no-wait then fin wait and fin job; an agent sees and controls only its own jobs");
     const jobber = await mint("jobber", { scopes: ["server.read", "project.read", "jobs.read", "jobs.submit"], projects: [projectId] });
     {
-      const id = local(["look", "--at", "0", "--size", "16x16", "--no-wait"]).job.id;
+      const id = local(["look", "--at", "0", "--size", "16x16", "--no-wait"]).job;
       const waited = finRaw(sd, project, ["wait", id, "--timeout", "120"], tempEnv);
       // Without a GPU adapter the look fails GPU_UNAVAILABLE, which is still a job that ended.
       if (waited.status !== 0) {
         assertEqual([waited.status, waited.json?.error?.code, waited.json?.error?.details?.failed?.[0]?.code], [4, "JOB_FAILED", "GPU_UNAVAILABLE"], `fin wait: ${waited.text}`);
       }
       assertEqual(local(["job", "show", id]).state, waited.status === 0 ? "succeeded" : "failed", "fin job show agrees with fin wait");
-      assertEqual(local(["job", "pause", "--all"]), {}, "local pauses dispatch");
-      const queued = local(["look", "--at", "0", "--size", "17x17", "--no-wait"]).job.id;
+      assertEqual(local(["job", "pause", "--all"]), { jobs: [], dispatch: "paused" }, "local pauses dispatch");
+      const queued = local(["look", "--at", "0", "--size", "17x17", "--no-wait"]).job;
       assertEqual(local(["job", "ls", "--state", "queued"]).jobs.map((j) => j.id), [queued], "the queued look");
       // D4: a wait that runs out names the re-run (unlike a refusal's fix).
       const timedOut = finRaw(sd, project, ["wait", queued, "--timeout", "1"], tempEnv);
@@ -271,11 +271,11 @@ export async function run() {
       assertEqual(as(jobber.path, ["job", "ls"]).json.jobs, [], "an agent lists none of local's jobs");
       const own = as(jobber.path, ["look", "--at", "0", "--size", "18x18", "--no-wait"]);
       assertEqual(own.status, 0, `the agent's own look: ${own.text}`);
-      assertEqual(as(jobber.path, ["job", "show", own.json.job.id]).json.owner.kind, "agent", "the agent's job is its own");
-      assertEqual(as(jobber.path, ["job", "cancel", own.json.job.id]).json.state, "cancelled", "the agent cancels its own job");
+      assertEqual(as(jobber.path, ["job", "show", own.json.job]).json.owner.kind, "agent", "the agent's job is its own");
+      assertEqual(as(jobber.path, ["job", "cancel", own.json.job]).json.state, "cancelled", "the agent cancels its own job");
       assertEqual(local(["job", "cancel", queued]).state, "cancelled", "local cancels its job");
       refused(finRaw(sd, project, ["wait", queued], tempEnv), "JOB_FAILED", "waiting on a cancelled job", 4);
-      assertEqual(local(["job", "resume", "--all"]), {}, "local resumes dispatch");
+      assertEqual(local(["job", "resume", "--all"]), { jobs: [], dispatch: "running" }, "local resumes dispatch");
       const status = await consoleRpc(server, "server.status", {}, { confirm: false });
       // The job host follows this host's mechanism: the worker profile is enforced where Landlock
       // and seccomp are (Linux, #424) and warns elsewhere; sandboxed needs plugin enforced too.
@@ -283,7 +283,7 @@ export async function run() {
       const enforced = (p) => host[p].kind === "enforced";
       const workerWarns = status.warnings.some((w) => ["SANDBOX_DISABLED", "SANDBOX_UNAVAILABLE"].includes(w.code) && w.details?.profile === "worker");
       assertEqual(
-        [status.jobs.caps.sandboxed, status.jobs.caps.profiles.worker === "enforced", workerWarns],
+        [status.jobHost.caps.sandboxed, status.jobHost.caps.profiles.worker === "enforced", workerWarns],
         [enforced("worker") && enforced("plugin"), enforced("worker"), !enforced("worker")],
         `server.status: job caps and the worker sandbox warning (host status ${JSON.stringify(host)})`,
       );

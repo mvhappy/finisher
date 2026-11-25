@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Globals, target_branch};
-use crate::backend::Backend;
+use crate::backend::{Backend, Snapshot};
 use crate::output::usage;
 use crate::{addr, follow};
 
@@ -131,15 +131,17 @@ fn page(key: &str, rows: Vec<Value>, p: &Paging, cmd: &str) -> Result<Value, Cor
     Ok(json!({ key: shown, "total": total, "offset": offset, "next": next }))
 }
 
-fn snapshot(backend: &dyn Backend, g: &Globals) -> Result<(u64, Project), CoreError> {
-    let snap = backend.snapshot(&target_branch(backend, g)?)?;
-    Ok((snap.rev, snap.project))
+/// The snapshot of the branch the command reads, with the reference it was read by.
+fn snapshot(backend: &dyn Backend, g: &Globals) -> Result<(String, Snapshot), CoreError> {
+    let reference = target_branch(backend, g)?;
+    let snap = backend.snapshot(&reference)?;
+    Ok((reference, snap))
 }
 
-/// `with_rev`: the page plus the snapshot's `rev`.
-fn with_rev(mut doc: Value, rev: u64) -> Value {
-    doc["rev"] = json!(rev);
-    doc
+/// `with_rev`: the page plus the snapshot's `rev`, reported as read (`seen::saw`, arch D41).
+fn with_rev(backend: &dyn Backend, read: &(String, Snapshot), mut doc: Value) -> Value {
+    doc["rev"] = json!(read.1.rev);
+    crate::seen::saw(backend, &read.0, &read.1, doc)
 }
 
 /// The global `--timeline`'s timelines (all of them without it).
@@ -152,9 +154,10 @@ fn timelines<'p>(p: &'p Project, g: &Globals) -> Result<Vec<&'p Timeline>, CoreE
 
 /// `fin track ls`: the tracks of `--timeline` (default every timeline), in compositing order.
 pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Value, CoreError> {
-    let (rev, p) = snapshot(backend, g)?;
+    let read = snapshot(backend, g)?;
+    let p = &read.1.project;
     let mut rows = Vec::new();
-    for tl in timelines(&p, g)? {
+    for tl in timelines(p, g)? {
         for (index, t) in tl.tracks.iter().enumerate() {
             let kind = match t.kind {
                 TrackKind::Video => "video",
@@ -163,7 +166,7 @@ pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Val
             };
             rows.push(json!({
                 "id": t.id, "name": t.name, "kind": kind, "timeline": tl.id, "index": index,
-                "items": t.items.len(), "end": addr::track_end(&p, &t.id)?,
+                "itemsTotal": t.items.len(), "end": addr::track_end(p, &t.id)?,
                 "mute": t.mute, "solo": t.solo, "lock": t.lock, "gain": t.gain,
             }));
         }
@@ -172,12 +175,18 @@ pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Val
         Some(tl) => format!("track ls --timeline {tl}"),
         None => "track ls".to_string(),
     };
-    Ok(with_rev(page("tracks", rows, &a.page, &cmd)?, rev))
+    Ok(with_rev(
+        backend,
+        &read,
+        page("tracks", rows, &a.page, &cmd)?,
+    ))
 }
 
-/// `fin asset ls`: assets by id, with the path, bin and length each holds.
+/// `fin asset ls`: assets by id, with the location (schema 9: a root and a path below it;
+/// `path` is that path), bin and length each holds.
 pub fn assets(backend: &dyn Backend, g: &Globals, a: &AssetLsArgs) -> Result<Value, CoreError> {
-    let (rev, p) = snapshot(backend, g)?;
+    let read = snapshot(backend, g)?;
+    let p = &read.1.project;
     if let Some(b) = &a.bin
         && !p.bins.contains_key(b)
     {
@@ -191,15 +200,19 @@ pub fn assets(backend: &dyn Backend, g: &Globals, a: &AssetLsArgs) -> Result<Val
         .filter(|x| a.bin.is_none() || x.bin == a.bin)
         .map(|x| {
             let kind = serde_json::to_value(x.kind).unwrap_or(Value::Null);
-            json!({ "id": x.id, "kind": kind, "path": x.path, "bin": x.bin,
-                    "duration": x.duration })
+            json!({ "id": x.id, "kind": kind, "path": x.location.path, "location": x.location,
+                    "bin": x.bin, "duration": x.duration })
         })
         .collect();
     let cmd = match &a.bin {
         Some(b) => format!("asset ls --bin {b}"),
         None => "asset ls".to_string(),
     };
-    Ok(with_rev(page("assets", rows, &a.page, &cmd)?, rev))
+    Ok(with_rev(
+        backend,
+        &read,
+        page("assets", rows, &a.page, &cmd)?,
+    ))
 }
 
 /// The ids of `p`'s bins in tree order: each top-level bin (by id), then its children.
@@ -217,7 +230,8 @@ fn tree_order(p: &Project) -> Vec<(String, usize)> {
 
 /// `fin bin ls`: every bin in tree order with its `path` of names (`Originals/Stills`).
 pub fn bins(backend: &dyn Backend, g: &Globals, a: &BinLsArgs) -> Result<Value, CoreError> {
-    let (rev, p) = snapshot(backend, g)?;
+    let read = snapshot(backend, g)?;
+    let p = &read.1.project;
     let path = |id: &str| {
         let mut names = Vec::new();
         let mut at = p.bins.get(id);
@@ -228,29 +242,30 @@ pub fn bins(backend: &dyn Backend, g: &Globals, a: &BinLsArgs) -> Result<Value, 
         names.reverse();
         names.join("/")
     };
-    let rows: Vec<Value> = tree_order(&p)
+    let rows: Vec<Value> = tree_order(p)
         .into_iter()
         .map(|(id, depth)| {
             let b = &p.bins[&id];
             let bins = p.bins.values().filter(|c| c.parent.as_deref() == Some(&id));
             let assets = p.assets.values().filter(|x| x.bin.as_deref() == Some(&id));
             json!({ "id": id, "name": b.name, "parent": b.parent, "path": path(&id),
-                    "depth": depth, "bins": bins.count(), "assets": assets.count() })
+                    "depth": depth, "binsTotal": bins.count(), "assetsTotal": assets.count() })
         })
         .collect();
     let top = p.assets.values().filter(|x| x.bin.is_none()).count();
     let mut doc = page("bins", rows, &a.page, "bin ls")?;
     doc["topLevelAssets"] = json!(top);
-    Ok(with_rev(doc, rev))
+    Ok(with_rev(backend, &read, doc))
 }
 
 /// `fin effect ls [<i>]`: stored effects of `--timeline`'s items (default every timeline's), in
 /// timeline, track and item order, then list order.
 pub fn effects(backend: &dyn Backend, g: &Globals, a: &EffectLsArgs) -> Result<Value, CoreError> {
-    let (rev, p) = snapshot(backend, g)?;
-    let only = a.item.as_deref().map(|i| addr::item(&p, i)).transpose()?;
+    let read = snapshot(backend, g)?;
+    let p = &read.1.project;
+    let only = a.item.as_deref().map(|i| addr::item(p, i)).transpose()?;
     let mut rows = Vec::new();
-    for tl in timelines(&p, g)? {
+    for tl in timelines(p, g)? {
         for t in &tl.tracks {
             for it in &t.items {
                 if only.is_some_and(|(_, _, o)| o.id != it.id) {
@@ -279,5 +294,13 @@ pub fn effects(backend: &dyn Backend, g: &Globals, a: &EffectLsArgs) -> Result<V
     if let Some(tl) = &g.timeline {
         cmd.push_str(&format!(" --timeline {}", follow::quote(tl)));
     }
-    Ok(with_rev(page("effects", rows, &a.page, &cmd)?, rev))
+    Ok(with_rev(
+        backend,
+        &read,
+        page("effects", rows, &a.page, &cmd)?,
+    ))
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "inspect_out.rs"]
+pub mod out;

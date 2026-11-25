@@ -1,8 +1,45 @@
 {
   "$defs": {
+    "AssetHashMissing": {
+      "additionalProperties": false,
+      "description": "`ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.",
+      "properties": {
+        "assets": {
+          "description": "The assets without a hash.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assets"
+      ],
+      "type": "object"
+    },
+    "AssetRootUnmapped": {
+      "additionalProperties": false,
+      "description": "`ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,\nby id) has no folder on this server: offline here until it is mapped or relinked.",
+      "properties": {
+        "asset": {
+          "description": "The asset, when one is named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "description": "The location's root as the record holds it (`fin_core`'s `AssetRoot`)."
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
     "CommandRetired": {
       "additionalProperties": false,
-      "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`).",
+      "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`), or a retired alias of a\nplugin command in `plugin.command.run` (#727; `command` and `use` its full\n`plugin:<id>/<command>` names).",
       "properties": {
         "command": {
           "description": "The retired alias as written.",
@@ -25,6 +62,349 @@
       "required": [
         "command",
         "use"
+      ],
+      "type": "object"
+    },
+    "FontMissing": {
+      "additionalProperties": false,
+      "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
+      "properties": {
+        "key": {
+          "description": "The face key.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it is missing.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The pinned file's SHA-256.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "sha256",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "JobEnded": {
+      "additionalProperties": false,
+      "description": "`JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended\n(or `running` past its last cancellable phase, the hooks).",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job",
+        "state"
+      ],
+      "type": "object"
+    },
+    "LibraryIdTaken": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
+      "properties": {
+        "id": {
+          "description": "The id asked for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "NameChange": {
+      "additionalProperties": false,
+      "description": "One change the window refuses.",
+      "properties": {
+        "command": {
+          "description": "The command of the version that names it (for `noAlias`, the new command; for\n`removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the\ndeclared name).",
+          "type": "string"
+        },
+        "name": {
+          "description": "The spelling (for `noAlias` and `removedEarly`, the removed command's name; for\n`notRemoved`, the declared name).",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/NameChangeReason"
+        }
+      },
+      "required": [
+        "reason",
+        "name",
+        "command"
+      ],
+      "type": "object"
+    },
+    "NameChangeReason": {
+      "description": "`dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live\nalias turned retired without a higher major version (0.x: minor); `revived`: a retired\nalias runs again; `noAlias`: a command went with all its names while a new one came, and\nits removal was not declared; `removedEarly`: a command went with all its names without a\nhigher major version (0.x: minor; #747); `notRemoved`: a command declared removed\n(`--removes`) did not go.",
+      "enum": [
+        "dropped",
+        "retiredEarly",
+        "revived",
+        "noAlias",
+        "removedEarly",
+        "notRemoved"
+      ],
+      "type": "string"
+    },
+    "NetworkUnfilteredReason": {
+      "description": "Why `SANDBOX_NETWORK_UNFILTERED` was raised.",
+      "enum": [
+        "filterMissing",
+        "statusUnreadable"
+      ],
+      "type": "string"
+    },
+    "PendingFull": {
+      "additionalProperties": false,
+      "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586).",
+      "properties": {
+        "have": {
+          "description": "What the queue would hold with the proposal.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The bound.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "what": {
+          "$ref": "#/$defs/PendingFullWhat",
+          "description": "What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied\nsince the frame of a held queue."
+        }
+      },
+      "required": [
+        "limit",
+        "have",
+        "what"
+      ],
+      "type": "object"
+    },
+    "PendingFullWhat": {
+      "description": "What [`PendingFull`] counts.",
+      "enum": [
+        "transactions",
+        "bytes",
+        "records"
+      ],
+      "type": "string"
+    },
+    "PluginCommandRenamed": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_COMMAND_RENAMED` (#727, owner decision (a) on #550): a version breaks the alias\nwindow against the version before it, refused by the publish gate and by an update's plan.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/NameChange"
+          },
+          "type": "array"
+        },
+        "from": {
+          "description": "The version it was compared with.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "from",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "PluginCommandRepointed": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_COMMAND_REPOINTED` (#727, owner decision (b) on #550): a version offers a command\nspelling that names another command of the plugin (a name set split or joined), refused by\nthe registry's publish gate against every published version and by the host's install plan\nand commit against its record of names. Sets never merge.",
+      "properties": {
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "names": {
+          "items": {
+            "$ref": "#/$defs/RepointedName"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version refused; absent when the host's commit refuses it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "names"
+      ],
+      "type": "object"
+    },
+    "PluginHostTooOld": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host\ncannot use, refused before the download; the fix is to update Finisher.",
+      "properties": {
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "The signed keys this host does not understand (`kind` or `platforms` for a value it does\nnot know).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "RepointedName": {
+      "additionalProperties": false,
+      "description": "One spelling offered for another command's set.",
+      "properties": {
+        "command": {
+          "description": "The command the version offers it for.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The spelling, bare (`tidy`).",
+          "type": "string"
+        },
+        "was": {
+          "description": "The command its set names.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command",
+        "was"
+      ],
+      "type": "object"
+    },
+    "RevGap": {
+      "additionalProperties": false,
+      "description": "`REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,\nso nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from\nits rev; `packages/preview` does that by itself.",
+      "properties": {
+        "got": {
+          "description": "The item's rev.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "have": {
+          "description": "The session's rev.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "have",
+        "got"
+      ],
+      "type": "object"
+    },
+    "RollbackIncomplete": {
+      "additionalProperties": false,
+      "description": "`ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but\nwhat follows them failed after a retry; a warning in the rollback's answer.",
+      "properties": {
+        "failed": {
+          "description": "Each write that failed, with its error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "The session rolled back.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "SandboxEnv": {
+      "additionalProperties": false,
+      "description": "`SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong\n(a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused\nbefore the process starts.",
+      "properties": {
+        "name": {
+          "description": "The variable.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "What is wrong with it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "description": "The session, when one is starting.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SandboxNetworkUnfiltered": {
+      "additionalProperties": false,
+      "description": "`SANDBOX_NETWORK_UNFILTERED` (#441): on Windows the no-network firewall filter is missing (or\nits state cannot be read), so a sandboxed container without network can tell an open port of\nthe host from a closed one. A warning; the fix is `finisherd sandbox network install`.",
+      "properties": {
+        "error": {
+          "description": "The engine's error, for `statusUnreadable`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "description": "The host's OS (`windows`).",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/NetworkUnfilteredReason"
+        }
+      },
+      "required": [
+        "os",
+        "reason"
       ],
       "type": "object"
     }
@@ -140,6 +520,14 @@
     },
     {
       "class": "validation",
+      "code": "ASSET_HASH_MISSING",
+      "details": {
+        "$ref": "#/$defs/AssetHashMissing"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
       "code": "ASSET_IN_USE",
       "details": {
         "additionalProperties": true,
@@ -155,6 +543,14 @@
         "type": "object"
       },
       "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_ROOT_UNMAPPED",
+      "details": {
+        "$ref": "#/$defs/AssetRootUnmapped"
+      },
+      "feature": "media"
     },
     {
       "class": "validation",
@@ -894,6 +1290,14 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "FONT_MISSING",
+      "details": {
+        "$ref": "#/$defs/FontMissing"
+      },
+      "feature": "media"
+    },
+    {
       "class": "validation",
       "code": "FONT_NOT_IN_CATALOG",
       "details": {
@@ -910,6 +1314,15 @@
         "type": "object"
       },
       "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "FONT_UNPINNED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
     },
     {
       "class": "validation",
@@ -1146,6 +1559,15 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "IO_ERROR",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
       "class": "validation",
       "code": "JOBHOST_STATE",
       "details": {
@@ -1165,7 +1587,24 @@
     },
     {
       "class": "conflict",
+      "code": "JOB_ENDED",
+      "details": {
+        "$ref": "#/$defs/JobEnded"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
       "code": "JOB_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "internal",
+      "code": "JOB_INPUT_INVALID",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1279,6 +1718,14 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_ID_TAKEN",
+      "details": {
+        "$ref": "#/$defs/LibraryIdTaken"
+      },
+      "feature": "library"
     },
     {
       "class": "validation",
@@ -1749,6 +2196,14 @@
       "feature": "auth"
     },
     {
+      "class": "unavailable",
+      "code": "PENDING_FULL",
+      "details": {
+        "$ref": "#/$defs/PendingFull"
+      },
+      "feature": "core"
+    },
+    {
       "class": "validation",
       "code": "PLAN_EXPIRED",
       "details": {
@@ -1831,6 +2286,22 @@
     },
     {
       "class": "validation",
+      "code": "PLUGIN_COMMAND_RENAMED",
+      "details": {
+        "$ref": "#/$defs/PluginCommandRenamed"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_COMMAND_REPOINTED",
+      "details": {
+        "$ref": "#/$defs/PluginCommandRepointed"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
       "code": "PLUGIN_CONTRIBUTION_UNSUPPORTED",
       "details": {
         "additionalProperties": true,
@@ -1880,6 +2351,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_HOST_TOO_OLD",
+      "details": {
+        "$ref": "#/$defs/PluginHostTooOld"
       },
       "feature": "plugins"
     },
@@ -2107,6 +2586,15 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "PROTOCOL_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
     },
     {
       "class": "unavailable",
@@ -2352,6 +2840,14 @@
       "feature": "review"
     },
     {
+      "class": "conflict",
+      "code": "REV_GAP",
+      "details": {
+        "$ref": "#/$defs/RevGap"
+      },
+      "feature": "core"
+    },
+    {
       "class": "validation",
       "code": "REV_UNAVAILABLE",
       "details": {
@@ -2375,6 +2871,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROLLBACK_INCOMPLETE",
+      "details": {
+        "$ref": "#/$defs/RollbackIncomplete"
       },
       "feature": "agent"
     },
@@ -2438,6 +2942,22 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "internal",
+      "code": "SANDBOX_ENV",
+      "details": {
+        "$ref": "#/$defs/SandboxEnv"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SANDBOX_NETWORK_UNFILTERED",
+      "details": {
+        "$ref": "#/$defs/SandboxNetworkUnfiltered"
       },
       "feature": "agent"
     },

@@ -9,7 +9,8 @@
 //! - changes its shown words' text (`caption.setText`, a trim or a start-edge move that shows
 //!   other words), its style reference, its overrides on a layout path, or its track or
 //!   timeline;
-//! - changes its style on a layout path;
+//! - changes its style on a layout path, or its style's effective safe zone (a copied area set
+//!   or cleared, #316);
 //! - changes a font pin it is measured with (`font/<key>`, [`key_users`]);
 //! - adds its timeline or track (not by a restore op), or changes the timeline's resolution.
 //!
@@ -20,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::captions::shown_words;
 use crate::layout::{TextStyle, key_users};
-use crate::model::{CaptionBlock, CaptionStyle, ItemBody, ParamValue, Project};
+use crate::model::{CaptionBlock, CaptionStyle, ItemBody, ParamValue, Project, SafeArea};
 use crate::ops::Op;
 use crate::tx::{ChangeKind, Diff, EntityKind};
 
@@ -39,21 +40,34 @@ pub fn is_restore(op: &Op) -> bool {
     )
 }
 
-/// What layout reads of a style.
+/// What layout reads of a style. `zone` is the effective safe zone's inputs: the copied
+/// area's reference size and insets (#316), else the frozen v1 zone's its name means, else the
+/// unknown name; so an area-only change (`style.setSafeArea`, a cleared area) re-measures the
+/// style's captions while a provenance-only change does not.
 #[derive(Debug, Clone, PartialEq)]
 struct StyleLayout {
     text: TextStyle,
     padding: f64,
-    safe_zone: String,
+    zone: Result<[u32; 6], String>,
     max_lines: u32,
 }
 
 impl StyleLayout {
     fn of(style: &CaptionStyle) -> StyleLayout {
+        let six = |a: &SafeArea| [a.width, a.height, a.top, a.bottom, a.left, a.right];
+        let zone = match &style.safe_area {
+            Some(a) => Ok(six(a)),
+            None => super::frozen_v1::zone(&style.safe_zone)
+                .map(|z| six(&z.area()))
+                .ok_or_else(|| style.safe_zone.clone()),
+        };
         StyleLayout {
             text: style.text.clone(),
-            padding: style.background.as_ref().map_or(0.0, |b| b.padding),
-            safe_zone: style.safe_zone.clone(),
+            padding: style
+                .background
+                .as_ref()
+                .map_or(super::frozen_v1::NO_BOX_PADDING, |b| b.padding),
+            zone,
             max_lines: style.max_lines,
         }
     }

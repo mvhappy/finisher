@@ -290,11 +290,12 @@ fn render_no_wait_prints_job() {
         dir,
         &["render", "--template", "av1-web", "--no-wait"],
     ));
-    let id = doc["job"]["id"]
+    let id = doc["job"]
         .as_str()
         .unwrap_or_else(|| panic!("{doc}"))
         .to_string();
-    assert_eq!(doc["job"]["kind"], "media.render", "{doc}");
+    // `job` is the job's id (#571 item 4).
+    assert_eq!(doc["kind"], "queued", "{doc}");
     assert!(
         doc["next"]
             .as_str()
@@ -344,7 +345,7 @@ fn render_json_is_report_only() {
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     // The report alone: no job, no lines, no envelope.
     assert_eq!(doc["frames"], 15, "{doc}");
-    assert_eq!(doc["template"]["name"], "av1-web", "{doc}");
+    assert_eq!(doc["templateRef"]["name"], "av1-web", "{doc}");
     assert!(
         doc["video"]["encoder"].is_string() && doc["digests"].is_object(),
         "{doc}"
@@ -492,7 +493,7 @@ fn render_without_jobs_read_prints_job() {
         cmd.env(k, v);
     }
     let doc = ok_any(cmd);
-    let id = doc["job"]["id"]
+    let id = doc["job"]
         .as_str()
         .unwrap_or_else(|| panic!("{doc}"))
         .to_string();
@@ -560,10 +561,20 @@ fn view(state: &str, result: Option<Value>) -> Value {
     v
 }
 
+/// A whole `ExportReport` (fin-media), as `fin render --json` prints it (arch D54).
 fn report() -> Value {
     json!({ "report": { "file": { "external": false, "path": "workspace/shared/exports/tl1-av1-web.mp4" },
         "bytes": 1000, "frames": 15, "duration": "1/2", "rate": "30", "size": { "width": 160, "height": 90 },
-        "template": { "name": "av1-web", "version": 1 }, "warnings": [] } })
+        "template": { "name": "av1-web", "version": 1 }, "warnings": [],
+        "blake3": "0".repeat(64), "range": { "from": "0", "to": "1/2" }, "purpose": "export",
+        "video": { "codec": "av1", "profile": "main", "encoder": "svt-av1", "class": "software", "hw": false, "bitrate": 2000000 },
+        "audio": { "codec": "opus", "encoder": "libopus", "bitrate": 160000, "rate": 48000, "channels": 2, "priming": 312,
+            "loudness": { "before": { "range": 0 }, "after": { "range": 0 }, "target": { "integrated": -14, "truePeak": -1 },
+                "ceiling": -1, "gainDb": 0, "limited": false } },
+        "avOffsetSamples": 0, "fellBack": [],
+        "verify": { "frames": 15, "samples": 24000, "first": { "psnr": 50.0, "ssim": 0.99 }, "last": { "psnr": 50.0, "ssim": 0.99 } },
+        "digests": { "plan": "0".repeat(64), "render": "0".repeat(64), "mix": "0".repeat(64) },
+        "renderVersion": 4, "audioVersion": 5, "planSamples": [], "rev": 3, "branch": "main" } })
 }
 
 impl Fake {
@@ -619,9 +630,10 @@ impl Fake {
                                 "project.open" => out.push(exit(
                                     json!({ "projectId": "01fakeproject0000000000000" }),
                                 )),
-                                "media.render" => {
-                                    out.push(exit(json!({ "job": view("queued", None) })))
-                                }
+                                // The job by its id, with its state (#571 item 4).
+                                "media.render" => out.push(exit(json!({
+                                    "job": "01fakejob00000000000000000", "state": "queued",
+                                }))),
                                 "media.templates" => out.push(exit(templates.clone())),
                                 "jobs.get" => match &answers.get {
                                     Some((pause, v)) => {
@@ -707,10 +719,10 @@ impl Fake {
 
 #[test]
 fn render_watch_lagging_rewatches() {
-    let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
+    let ev = |kind: &str, v: Value| json!({ "type": kind, "jobView": v });
     let mut progress = view("running", None);
     progress["progress"] =
-        json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "at": 1 });
+        json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "updatedAt": 1 });
     let fake = Fake::start(
         vec![
             Watch::FailWith(
@@ -749,7 +761,7 @@ fn render_watch_lagging_rewatches() {
 /// change: an unknown event carrying a failed view neither ends the follow nor is shown.
 #[test]
 fn render_watch_skips_unknown_event_types() {
-    let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
+    let ev = |kind: &str, v: Value| json!({ "type": kind, "jobView": v });
     let fake = Fake::start(
         vec![Watch::Hold(vec![
             ev("state", view("running", None)),
@@ -782,7 +794,7 @@ fn render_watch_skips_unknown_event_types() {
 #[cfg(unix)]
 #[test]
 fn render_second_interrupt_exits() {
-    let ev = json!({ "type": "state", "job": view("running", None) });
+    let ev = json!({ "type": "state", "jobView": view("running", None) });
     let fake = Fake::start(vec![Watch::Hold(vec![ev])], json!({}));
     let mut running = Running::spawn(fake.cmd(&["render", "--template", "av1-web"]));
     running.wait_for("\"render\"", Duration::from_secs(30));
@@ -805,11 +817,11 @@ fn render_second_interrupt_exits() {
 #[test]
 fn render_pack_template_reference() {
     let templates = json!({ "templates": [
-        { "name": "av1-web", "title": "AV1 for the web", "version": 1, "video": "av1", "audio": "opus", "supported": true },
-        { "name": "@acme/pack:reel", "title": "Reel", "version": 2, "video": "av1", "audio": "opus",
+        { "name": "av1-web", "title": "AV1 for the web", "templateVersion": 1, "videoCodec": "av1", "audioCodec": "opus", "supported": true },
+        { "name": "@acme/pack:reel", "title": "Reel", "templateVersion": 2, "videoCodec": "av1", "audioCodec": "opus",
           "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
     ] });
-    let ev = json!({ "type": "state", "job": view("succeeded", Some(report())) });
+    let ev = json!({ "type": "state", "jobView": view("succeeded", Some(report())) });
     let fake = Fake::start(vec![Watch::Hold(vec![ev])], templates);
     let out = fake
         .cmd(&["render", "--template", "@acme/pack:reel", "--json"])
@@ -925,7 +937,7 @@ fn render_interrupt_says_when_the_cancel_fails() {
 #[cfg(unix)]
 #[test]
 fn render_interrupt_after_success_prints_report_and_exits_130() {
-    let ev = json!({ "type": "state", "job": view("succeeded", None) });
+    let ev = json!({ "type": "state", "jobView": view("succeeded", None) });
     let answers = Answers {
         get: Some((
             Duration::from_millis(1500),
@@ -959,7 +971,7 @@ fn render_interrupt_after_success_prints_report_and_exits_130() {
 /// cancelled.
 #[test]
 fn render_follow_ends_with_wait_timeout_and_leaves_the_export_running() {
-    let ev = json!({ "type": "state", "job": view("running", None) });
+    let ev = json!({ "type": "state", "jobView": view("running", None) });
     let fake = Fake::start(vec![Watch::Hold(vec![ev])], json!({}));
     let out = fake
         .cmd(&["render", "--template", "av1-web"])

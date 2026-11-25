@@ -10,6 +10,15 @@
 //   run never leaves the machine for a font, and a caption's layout never depends on what a
 //   fetch brought; until a task pins its fonts in a cache, its captions are unmeasured), and no
 //   provider key: no key is ever stored (OpenRouter is not a variant, Decision 17).
+// - **No child sessions** (Decision 17, #464): `managed-settings.json` holds one rule,
+//   `deny rpc:agent.session.start` (`EVAL_NO_CHILDREN`). Rules bind only `agent` principals, so it
+//   refuses every spawn (`fin agent spawn`, `RULE_DENIED`) whatever the session's role, while the
+//   runner (the console) and setup (`local`) start as before. No RPC lifts a managed deny
+//   (`apps/finisherd/src/agent/rules.ts`), but the file is in server data, read at every decision:
+//   a process that can write there (an unconfined session) could take it away, so the driver writes
+//   it again before every start and on attach (`armNoChildren`). A deny taken away mid-session is
+//   caught only after it: the driver stops the run on any child the server reports
+//   (`EVAL_CHILD_SESSION`, `drive.ts`), once the child has run.
 // - **The environment** is the runner's and the harness's without any API-key variable
 //   (`API_KEY_VARS`, any `FIN_*_KEY`; Decision 17), so neither the server nor a child of it
 //   (`fin`, a CLI) sees one.
@@ -42,7 +51,7 @@
 //   checkout relative to it, one under the home folder as `~/…` (`portablePath`), and resolve it
 //   on read (`resolvePortable`).
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -149,6 +158,26 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
     privacy: { diagnostics: "off", training: "off" },
     fonts: { autoFetch: false },
   };
+}
+
+/** The managed rule of every eval server: no agent starts a session (a spawn); people still do. */
+export const EVAL_NO_CHILDREN = { id: "eval.no-children", effect: "deny", command: "rpc:agent.session.start" } as const;
+
+/** The eval server's `managed-settings.json` (the managed rule layer): written before every start. */
+export const evalManagedSettings = (): Record<string, unknown> => ({ agents: { rules: [EVAL_NO_CHILDREN] } });
+
+/**
+ * Writes the eval server's managed layer (`EVAL_NO_CHILDREN`). The file is in server data and the
+ * server reads it at every decision, so a process that can write there could take the deny away:
+ * the driver writes it again before every session start and when it attaches to a running server.
+ */
+export function armNoChildren(dataDir: string): void {
+  // Written beside it and renamed over it: a decision never reads a half-written file, and a link a
+  // session put in its place is replaced, not followed.
+  const file = join(dataDir, "managed-settings.json");
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
+  renameSync(tmp, file);
 }
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */
@@ -258,7 +287,8 @@ export function resolvePortable(p: string, base: string): string {
 /** `p` for a message: `~/…` under the home folder. */
 export const shownPath = (p: string): string => (inside(resolve(p), homedir()) ? `~/${relative(homedir(), resolve(p)).split(sep).join("/")}` : p);
 
-const socketFits = (serverData: string): boolean => process.platform === "win32" || Buffer.byteLength(join(serverData, "run", "fin.sock")) <= SOCKET_MAX;
+/** Whether `<serverData>/run/fin.sock` can be a socket path: always on Windows (a named pipe, no path limit). */
+export const socketFits = (serverData: string, platform: NodeJS.Platform = process.platform): boolean => platform === "win32" || Buffer.byteLength(join(serverData, "run", "fin.sock")) <= SOCKET_MAX;
 
 /**
  * The real folder the server's data lives in for `dataDir` (`<run>/server`): `dataDir` itself
@@ -323,6 +353,25 @@ export function checkServerLink(runDir: string): void {
 }
 
 /**
+ * Stops the server a run's runner left running on `<run>/server` (killed, or stopped before its
+ * cleanup), whether that is a link to a short folder or the real folder (always so on Windows,
+ * where every socket fits): the server `server.json` names, proved by `attachServer`. Answers its
+ * pid, or undefined when none runs. A live pid that does not prove itself is refused
+ * (`EVAL_SERVER`), never signalled: it may be another process by now.
+ */
+export async function stopRunServer(runDir: string): Promise<number | undefined> {
+  const dataDir = join(runDir, "server");
+  const live = await attachServer(dataDir);
+  if (live !== undefined) {
+    await stopServer(live);
+    return live.pid;
+  }
+  const pid = liveServerPid(dataDir);
+  if (pid !== undefined) throw new ServerError("EVAL_SERVER", `a server (pid ${pid}) still runs on ${shownPath(dataDir)} and does not answer as the run's: not stopped`);
+  return undefined;
+}
+
+/**
  * Removes the server data a run keeps outside `archive/` (`shortServerData`'s `fin-eval-*`
  * folder: the sessions' prompts and model output) and the run folder's link to it, after
  * stopping a server still running on it. `serverData` is `run.json`'s, for a link already gone.
@@ -342,11 +391,7 @@ export async function removeServerData(runDir: string, serverData?: string): Pro
   else if (serverData !== undefined) target = resolvePortable(serverData, runDir);
   if (target === undefined || inside(target, runDir) || target === resolve(link)) return undefined;
   if (!/^fin-eval-[A-Za-z0-9]{6}$/.test(basename(target))) throw new ServerError("EVAL_SERVER", `${shownPath(target)} is not a folder this runner made (fin-eval-XXXXXX): not removed`);
-  if (isLink && existsSync(target)) {
-    const live = await attachServer(link);
-    if (live !== undefined) await stopServer(live);
-    else if (liveServerPid(link) !== undefined) throw new ServerError("EVAL_SERVER", `a server (pid ${liveServerPid(link)}) still runs on ${shownPath(target)}: not removed`);
-  }
+  if (isLink && existsSync(target)) await stopRunServer(runDir);
   const had = existsSync(target);
   rmSync(target, { recursive: true, force: true });
   if (isLink) rmSync(link, { force: true });
@@ -386,10 +431,15 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
+  armNoChildren(o.dataDir);
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");
-  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }) });
+  // Windows (#488): libuv puts a child that is not detached in a job killed when the runner exits,
+  // so a killed runner would take its server with it and a resume would find none to attach to.
+  // Detached there (no console window); POSIX keeps the child in the runner's process group.
+  const win = process.platform === "win32";
+  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }), detached: win, windowsHide: true });
   closeSync(logFd);
   // A spawn that fails (no such command) emits `error` and never `exit`.
   const exited = new Promise<number | string>((done) => {

@@ -41,9 +41,11 @@ pub enum PurgeSelector {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PurgeReport {
-    /// Entries.
+    /// Entries (`removedTotal`).
+    #[serde(rename = "removedTotal")]
     pub removed: u64,
-    /// Files deleted or rewritten.
+    /// Files deleted or rewritten (`filesTotal`).
+    #[serde(rename = "filesTotal")]
     pub files: u64,
     pub blobs: u64,
 }

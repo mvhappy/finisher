@@ -3,7 +3,7 @@
 // and the session environment (Task 12 and 8b fill them from the catalogue, the roles and the
 // `fin` map), the journal (Task 10's `AgentJournal`, `journal.ts`), the tool executors (8b's built-in tools; tests' fakes) and
 // pricing (the catalogue). The journal and pricing have defaults here.
-import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, Usage, Weights } from "@finisher/contracts";
+import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { ProviderAdapter, ProviderRef } from "./adapter.ts";
 import type { AgentCore } from "./core.ts";
@@ -41,9 +41,12 @@ export interface SessionPlanner {
    * endpoint checked. Fails `ROLE_UNKNOWN`, `MODE_INVALID`, `MODEL_UNKNOWN`, `PROVIDER_AUTH`,
    * `PROVIDER_UNAVAILABLE` as a `FinError`. With `parent` (a child, 7B Decision 17): the role
    * must be one the parent's role may spawn (`ROLE_UNKNOWN`), the mode at most the parent's
-   * (`MODE_INVALID`), the harness and preset the parent's unless given.
+   * (`MODE_INVALID`), the harness and preset the parent's unless given, and its harness and
+   * provider the parent's (`childReach`) unless `personPresent` (#624): a person present at the
+   * call, which the caller decides from the chain's origin (`personPresent`, #242), never the
+   * principal's kind alone. Only an agent session spawns a child today, so no caller sets it.
    */
-  plan(req: StartRequest, by: Principal, parent?: Session): Promise<SessionPlan>;
+  plan(req: StartRequest, by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan>;
 }
 
 /** What a provider instance is opened with (spec §4.1, §8.5). */
@@ -72,6 +75,8 @@ export interface ToolCall {
   readonly input: unknown;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
+  /** A built-in workspace tool's: what the rules decided on, the entry it must open (`builtin/workspace-rules.ts`, `path-identity.ts`). */
+  readonly opened?: import("./path-identity.ts").Decided;
 }
 
 export interface ToolOutcome {
@@ -99,8 +104,11 @@ export interface RuntimeJournal {
    * which the turn's metadata takes (`agent/journal-content.ts` `captureMeta`).
    */
   capture(r: { session: Session; runId: string; request: unknown; response: unknown }): void;
-  /** A call announced; its turn is the run's last recorded one (its model call's `usage` came first). */
-  toolCall(r: { session: Session; runId: string; callId: string; providerId: string; tool: string; input: unknown }): void;
+  /**
+   * A call announced, as its node's neutral payload (`call`, #322); its turn is the run's last
+   * recorded one (its model call's `usage` came first).
+   */
+  toolCall(r: { session: Session; runId: string; callId: string; providerId: string; call: ToolCallPayload }): void;
   /**
    * A result; `synthetic` for one recovery or an interrupt wrote. `ambiguous`: txIds matched to
    * this call among others (a CLI shell's, `cli/attribution.ts`), listed beside its own.

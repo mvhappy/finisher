@@ -135,7 +135,7 @@ fn record_value_sync_is_on_disk_when_it_returns() {
         Source::Fin,
         &session,
         "log.commit",
-        2,
+        3,
         None,
         json!({}),
         Duration::from_millis(250),
@@ -158,7 +158,7 @@ fn report_counts_kinds_and_projects() {
     let v = serde_json::to_value(&r).unwrap();
     assert_eq!(v["state"], "on");
     assert_eq!(v["consent"]["diagnostics"], "on");
-    assert_eq!(v["projects"][P1], "default");
+    assert_eq!(v["byProject"][P1], "default");
     j.close();
 }
 

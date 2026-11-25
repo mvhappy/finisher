@@ -106,6 +106,8 @@ fn base(pinned: bool) -> Project {
             name: "Mine".into(),
             from: None,
             set: BTreeMap::new(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
     ];
@@ -395,7 +397,7 @@ fn merge_rechecks_overflow() {
 fn undo_rechecks_overflow() {
     let mut log = log();
     log.commit("main", "t1", "a", vec![set_text("cap2", "ok")]);
-    log.commit("main", "t2", "b", vec![size(200.0)]);
+    log.commit("main", "t2", BOB, vec![size(200.0)]);
     // Undoing t1 brings back cap2's long word, which no longer fits.
     let e = log.undo("main", "a", "u1").unwrap_err();
     assert_eq!(conflict_reason(&e), "CAPTION_OVERFLOW", "{e:?}");
@@ -491,6 +493,8 @@ fn edits_that_can_change_layout_are_measured() {
             name: "Big".into(),
             from: Some("st1".into()),
             set: [("text.size".to_string(), ParamValue::Number(200.0))].into(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         restyle("cap2", "$st", &[]),
@@ -507,4 +511,73 @@ fn edits_that_can_change_layout_are_measured() {
     let q = apply(&p, vec![set_text("cap2", &format!("{LONG} {LONG} {LONG}"))]).project;
     let e = measured(&q, vec![set("maxLines", ParamValue::Number(1.0))], &m).unwrap_err();
     assert_eq!(e.details["item"], "cap2");
+}
+
+/// #316: an area-only change re-measures the style's captions. `cap2` (`LONG`, 12 chars at
+/// 32 px = 384 px) fits the generic zone (972 px); an area 280 px wide does not, so the
+/// `style.setSafeArea` alone fails the transaction's overflow check, as a narrower named zone
+/// would. Clearing the area again fits.
+#[test]
+fn narrower_area_overflows_an_existing_caption() {
+    use fin_core::{SafeArea, StyleSetSafeArea};
+    let p = captioned();
+    let narrow = |area: Option<SafeArea>| -> Op {
+        StyleSetSafeArea {
+            style: "st1".into(),
+            area,
+        }
+        .into()
+    };
+    let area = SafeArea {
+        zone: None,
+        width: 1080,
+        height: 1920,
+        top: 96,
+        bottom: 96,
+        left: 400,
+        right: 400,
+    };
+    let m = FakeMeasurer::default();
+    let e = measured(&p, vec![narrow(Some(area.clone()))], &m).unwrap_err();
+    assert_eq!(e.code, "CAPTION_OVERFLOW");
+    assert_eq!(e.details["item"], "cap2");
+    assert_eq!(e.details["maxWidth"].as_f64(), Some(280.0));
+    // A `style.add` with the area, used by a new caption, is measured too.
+    let add: Op = StyleAdd {
+        id: "$n".into(),
+        name: "Narrow".into(),
+        from: None,
+        set: BTreeMap::new(),
+        safe_area: Some(area.clone()),
+        origin: None,
+    }
+    .into();
+    let mut cap = caption("$c", 6, LONG);
+    if let Op::ItemInsert(i) = &mut cap
+        && let ItemBody::Caption { block } = &mut i.body
+    {
+        block.style = "$n".into();
+    }
+    let e = measured(&p, vec![add, cap], &m).unwrap_err();
+    assert_eq!(e.code, "CAPTION_OVERFLOW");
+    // An area wide enough, and clearing it, both fit.
+    // 60 px a side, not the generic zone's 54: an effective zone other than the frozen one.
+    let wide = SafeArea {
+        left: 60,
+        right: 60,
+        ..area.clone()
+    };
+    let a = measured(&p, vec![narrow(Some(wide))], &m).unwrap();
+    measured(&a.project, vec![narrow(None)], &m).unwrap();
+    // The check sees the change: a counting measurer is asked again. An area equal to the
+    // zone its name means is no change of what layout reads, so it measures nothing.
+    let counting = CountingMeasurer::default();
+    measured(&a.project, vec![narrow(None)], &counting).unwrap();
+    assert!(counting.calls() > 0);
+    let generic = fin_core::captions::frozen_v1::zone("generic-9x16")
+        .unwrap()
+        .area();
+    let counting = CountingMeasurer::default();
+    measured(&p, vec![narrow(Some(generic))], &counting).unwrap();
+    assert_eq!(counting.calls(), 0);
 }

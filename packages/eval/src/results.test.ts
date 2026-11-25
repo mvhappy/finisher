@@ -40,6 +40,17 @@ describe("runs.jsonl", () => {
     expect(readResults(file)).toHaveLength(3);
   });
 
+  it("stores any variant the eval tag takes, and refuses one it refuses (#621)", () => {
+    const wide = ["claudeCode:sonnet[1m]", `builtin:${"m".repeat(160)}`, "builtin:modèle"];
+    wide.forEach((variant, i) => appendResult(file, { ...resultOf({ cli: "claude", task: `t${i}` }), variant }));
+    expect(readResults(file).map((r) => r.variant)).toEqual(wide);
+    const before = readFileSync(file, "utf8");
+    for (const variant of ["builtin:bad model", "builtin:zero\u200bwidth", `b${"m".repeat(256)}`]) {
+      expect(() => appendResult(file, { ...resultOf({ cli: "claude", task: "t9" }), variant }), variant).toThrowError(/variant is not an eval tag variant$/);
+    }
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
   it("refuses an entry whose key is not its own fields, or whose score is another task's", () => {
     const a = resultOf({ cli: "claude", task: "t1" });
     expect(() => appendResult(file, { ...a, key: "claude:t2:1" })).toThrowError(/key/);

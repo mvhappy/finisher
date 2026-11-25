@@ -9,6 +9,9 @@
 //   with another root by `rootKey` prefix in either direction (`LIBRARY_OVERLAP`);
 // - names are unique case-insensitively (`LIBRARY_NAME_TAKEN`); a name left out is the root's
 //   folder name, numbered when taken;
+// - an `id` given (arch D40, plan arch-schema9 Task 7: records name a library by id, so a second
+//   server adds the same library under it) is a ULID in either case, kept lower-case, refused
+//   when another library has it (`LIBRARY_ID_TAKEN`); left out, one is minted;
 // - audit rows (`library.add|remove|set`) carry `{libraryId, storage, fields}`, never a name,
 //   root, alias or path; `set` audits only the human-only fields (Decision 47, 49).
 import { FinError } from "@finisher/contracts";
@@ -20,8 +23,9 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { libraries0001 } from "../control/migrations/libraries/0001.ts";
-import { ulid } from "../control/ulid.ts";
+import { isUlid, ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
+import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
 
 registerChain("libraries", [libraries0001], { formatVersion: 1, minReaderVersion: 1 });
 
@@ -92,6 +96,8 @@ export interface LibraryRow {
 
 export interface NewLibrary {
   readonly root: string;
+  /** The id records name the library by (another server's); minted when left out. */
+  readonly id?: string;
   readonly name?: string;
   readonly storage?: LibraryStorage;
   readonly include?: ReadonlyArray<string>;
@@ -131,32 +137,6 @@ export interface RegistryOptions {
   readonly clock?: () => number;
 }
 
-interface DbRow {
-  id: string;
-  name: string;
-  nameKey: string;
-  root: string;
-  rootKey: string;
-  aliases: string;
-  volume: string;
-  storage: string;
-  storageOverride: string | null;
-  state: LibraryState;
-  offlineReason: string | null;
-  include: string | null;
-  exclude: string;
-  kinds: string;
-  scan: string;
-  hydrate: number;
-  bandwidthMiBs: number | null;
-  stages: string;
-  gen: number;
-  createdBy: string;
-  createdAt: number;
-  lastPollAt: number | null;
-  lastFullAt: number | null;
-}
-
 const MAX_NAME = 64;
 export const STAGE_NAME = /^[a-z][a-zA-Z0-9.:-]{0,63}$/;
 
@@ -188,16 +168,19 @@ function textList(field: string, v: unknown, max: number, each: number): string[
 }
 
 function cleanKinds(v: unknown): string[] | "all" {
-  if (v === "all") return "all";
+  // `["*"]` is every kind, as answers show it (#571); `"all"` stays accepted.
+  if (v === "all" || (Array.isArray(v) && v.length === 1 && v[0] === "*")) return "all";
   const list = textList("kinds", v, KIND_GROUPS.length, 32);
   const unknown = list.find((k) => !(KIND_GROUPS as ReadonlyArray<string>).includes(k));
-  if (unknown !== undefined || list.length === 0) throw invalid("kinds", `must be "all" or some of ${KIND_GROUPS.join(", ")}`);
+  if (unknown !== undefined || list.length === 0) throw invalid("kinds", `must be ["*"] (or "all") or some of ${KIND_GROUPS.join(", ")}`);
   return list;
 }
 
 function cleanScan(v: unknown, base: LibraryScan): LibraryScan {
   if (typeof v !== "object" || v === null) throw invalid("scan", "must be an object");
-  const { poll = base.poll, full = base.full } = v as Partial<LibraryScan>;
+  // `fullScan` is the answers' name for `full` (#571); either is taken, `fullScan` first.
+  const { poll = base.poll, full: given, fullScan } = v as Partial<LibraryScan> & { readonly fullScan?: LibraryScan["full"] };
+  const full = fullScan ?? given ?? base.full;
   if (poll !== "demand" && !(Number.isInteger(poll) && (poll as number) >= 30 && (poll as number) <= 604_800)) {
     throw invalid("scan.poll", 'must be "demand" or 30–604800 seconds');
   }
@@ -233,12 +216,6 @@ export function defaultScan(storage: LibraryStorage): LibraryScan {
   return { poll: "demand", full: "weekly" };
 }
 
-function effectiveStorage(detected: string, override: LibraryStorage | undefined): { storage: LibraryStorage; provider?: string } {
-  const [kind, provider] = detected.split(":") as [string, string | undefined];
-  const storage = override ?? (kind === "network" || kind === "sync" ? kind : "local");
-  return storage === "sync" && provider !== undefined && kind === "sync" ? { storage, provider } : { storage };
-}
-
 /**
  * Decision 14: a Linux FUSE sync root without a provider marker (the detected provider is
  * `unknown`) is catalogued from metadata only (`skipped`, `METADATA_ONLY`) unless the owner
@@ -263,42 +240,13 @@ export function keyContains(outer: string, inner: string): boolean {
   return inner === outer || (inner.startsWith(outer) && (outer.endsWith("/") || inner[outer.length] === "/"));
 }
 
-function parseRow(r: DbRow): LibraryRow {
-  const override = r.storageOverride === null ? undefined : (r.storageOverride as LibraryStorage);
-  const { storage, provider } = effectiveStorage(r.storage, override);
-  return {
-    id: r.id,
-    name: r.name,
-    root: r.root,
-    rootKey: r.rootKey,
-    aliases: JSON.parse(r.aliases) as string[],
-    volume: JSON.parse(r.volume) as VolumeIdentity,
-    storage,
-    ...(provider === undefined ? {} : { provider }),
-    storageDetected: r.storage,
-    ...(override === undefined ? {} : { storageOverride: override }),
-    state: r.state,
-    ...(r.offlineReason === null ? {} : { offlineReason: r.offlineReason }),
-    ...(r.include === null ? {} : { include: JSON.parse(r.include) as string[] }),
-    exclude: JSON.parse(r.exclude) as string[],
-    kinds: JSON.parse(r.kinds) as string[] | "all",
-    scan: JSON.parse(r.scan) as LibraryScan,
-    hydrate: r.hydrate !== 0,
-    ...(r.bandwidthMiBs === null ? {} : { bandwidthMiBs: r.bandwidthMiBs }),
-    stages: JSON.parse(r.stages) as string[],
-    gen: r.gen,
-    createdBy: r.createdBy,
-    createdAt: r.createdAt,
-    ...(r.lastPollAt === null ? {} : { lastPollAt: r.lastPollAt }),
-    ...(r.lastFullAt === null ? {} : { lastFullAt: r.lastFullAt }),
-  };
+function cleanId(v: unknown): string {
+  if (typeof v !== "string" || !isUlid(v)) throw invalid("id", "must be a ULID");
+  return v.toLowerCase();
 }
 
-const COLUMNS =
-  "id, name, nameKey, root, rootKey, aliases, volume, storage, storageOverride, state, offlineReason, include, exclude, kinds, scan, " +
-  "hydrate, bandwidthMiBs, stages, gen, createdBy, createdAt, lastPollAt, lastFullAt";
-
 function validateNew(input: NewLibrary) {
+  const id = input.id === undefined ? undefined : cleanId(input.id);
   const override = input.storage === undefined ? undefined : cleanOverride(input.storage);
   const name = input.name === undefined ? undefined : cleanName(input.name);
   const exclude = input.exclude === undefined ? [] : textList("exclude", input.exclude, 256, 512);
@@ -308,7 +256,7 @@ function validateNew(input: NewLibrary) {
   const bandwidth = input.bandwidthMiBs === undefined ? undefined : cleanBandwidth(input.bandwidthMiBs);
   const hydrate = input.hydrate === undefined ? false : cleanFlag("hydrate", input.hydrate);
   if (input.scan !== undefined) cleanScan(input.scan, defaultScan("local"));
-  return { override, name, exclude, include, kinds, aliases, bandwidth, hydrate };
+  return { id, override, name, exclude, include, kinds, aliases, bandwidth, hydrate };
 }
 
 export class Registry {
@@ -322,6 +270,7 @@ export class Registry {
   readonly #tools: RootTools;
   readonly #clock: () => number;
   readonly #stmts = new Map<string, StatementSync>();
+  readonly #rootsChanged = new Set<() => void>();
 
   constructor(store: ControlStore, opts: RegistryOptions) {
     this.#store = store;
@@ -338,6 +287,16 @@ export class Registry {
       this.#stmts.set(sql, s);
     }
     return s;
+  }
+
+  /** Arch D40: `listener` runs after a library is added or removed (the roots asset locations resolve under). */
+  onRootsChanged(listener: () => void): () => void {
+    this.#rootsChanged.add(listener);
+    return () => this.#rootsChanged.delete(listener);
+  }
+
+  #changed(): void {
+    for (const l of this.#rootsChanged) l();
   }
 
   get(id: string): LibraryRow | undefined {
@@ -381,8 +340,9 @@ export class Registry {
     const { storage } = effectiveStorage(canon.storage, f.override);
     const scan = cleanScan(input.scan ?? {}, defaultScan(storage));
     const now = this.#clock();
-    const id = ulid(now);
+    const id = f.id ?? ulid(now);
     const row = this.#store.tx(() => {
+      if (f.id !== undefined && this.get(id) !== undefined) throw finError("LIBRARY_ID_TAKEN", "a library with this id exists", { id });
       for (const other of this.list()) {
         if (keyContains(other.rootKey, canon.rootKey) || keyContains(canon.rootKey, other.rootKey)) {
           throw finError("LIBRARY_OVERLAP", "the folder overlaps another library", { libraryId: other.id });
@@ -415,6 +375,7 @@ export class Registry {
       return this.#require(id);
     });
     this.#audit?.append({ kind: "library.add", principal: actor, outcome: "ok", details: { libraryId: id, storage: row.storage } });
+    this.#changed();
     return row;
   }
 
@@ -493,6 +454,7 @@ export class Registry {
         const row = this.#require(id);
         this.#stmt("DELETE FROM libraries WHERE id = ?").run(id);
         this.#audit?.append({ kind: "library.remove", principal: actor, outcome: "ok", details: { libraryId: id, storage: row.storage } });
+        this.#changed();
       },
       catch: toFinError,
     });

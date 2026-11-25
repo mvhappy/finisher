@@ -19,6 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::inputs::InputName;
 use super::invalid;
 use crate::AUDIO_VERSION;
 use crate::backend::VendorClass;
@@ -64,7 +65,7 @@ pub struct WaveParams {
     pub key: String,
     /// A project asset, through the job's `in/manifest.json`.
     pub asset: String,
-    /// The source's `pcm48` entry the host found (its directory is in `in/pcm.json`).
+    /// The source's `pcm48` entry the host found (its input is in `in/pcm.json`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pcm_key: Option<String>,
     /// The project that asked (host only).
@@ -93,6 +94,19 @@ impl WaveParams {
     }
 }
 
+/// `in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding
+/// places. Written when the host found the entry when the job was asked for; an entry gone since
+/// is bound absent (the worker decodes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PcmRef {
+    pub key: String,
+    pub input: InputName,
+}
+
+/// `in/pcm.json`, relative to the job directory.
+pub const PCM_REF_FILE: &str = "in/pcm.json";
+
 /// Where the peaks were made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum WaveFrom {
@@ -104,7 +118,9 @@ pub enum WaveFrom {
     Decode,
 }
 
-/// What `media.waveform` v1 answers for its item (the fingerprint).
+/// What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The
+/// stored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a
+/// media answer leaves the server (the answer's `levels` lists them).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaveResult {

@@ -29,6 +29,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
+import { bindInputs, INPUT_FILES, libraryRequest, workerLibraryFile } from "../materialiser.ts";
 
 export const MEDIA_PCM = "media.pcm";
 
@@ -52,23 +53,7 @@ export function pcmDedupe(p: PcmParams): string {
 const invalid = (field: string, why: string): FinError =>
   finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for a PCM feed through media.pcm or the pcm16m stage");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out: string[] = [];
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.push(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker reports it).
-    }
-  }
-  return out.sort();
-}
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /** `media.pcm` v1. */
 export function mediaPcmKind(deps: PcmKindDeps): KindSpec<PcmParams, unknown> {
@@ -91,28 +76,33 @@ export function mediaPcmKind(deps: PcmKindDeps): KindSpec<PcmParams, unknown> {
     rememberPoison: true,
     crashRestarts: true,
     memory: BATCH_MEMORY,
-    files: (p) => [...(p.asset == null ? [] : [{ name: "in/manifest.json", mode: "read" as const }]), { name: "out/", mode: "write" as const }],
+    files: (p) => [...(p.asset == null ? [] : [{ name: "in/manifest.json", mode: "read" as const }]), ...INPUT_FILES, { name: "out/", mode: "write" as const }],
+    // A library file's root and catalogue facts are the host's (the materialiser binds them):
+    // never the worker's (#327, #654).
+    workerParams: (p) => (p.file == null ? p : { ...p, file: workerLibraryFile(p.file) }),
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
         if (p.file != null) {
-          const reads = yield* Effect.promise(() => canonical([p.file!.root]));
-          return { extra: { reads } };
+          // The grant is the library's root (5D: the `pcm16m` stage reads below it).
+          yield* bindInputs(ctx, libraryRequest(p.file));
+          return {};
         }
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required for an asset"));
         if (p.asset == null) return yield* Effect.fail(invalid("asset", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareAssetJob(branch, p.asset!, join(dirs.job, "in")),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; legacy: Readonly<Record<string, string>> }>(p.projectId, p.branch ?? "main", (engine, branch, r) =>
+          ((roots = r), engine.prepareAssetJob(branch, p.asset!, join(dirs.job, "in"))),
         );
         if (done.fingerprint !== p.fingerprint) {
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${p.asset} changed since its PCM feed was asked for`, { asset: p.asset, reason: "fingerprint" }, "ask for the feed again"));
         }
-        const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads } };
+        yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
+        return { extra: { rev: done.rev } };
       }),
-    reads: readsOf,
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

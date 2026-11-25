@@ -13,10 +13,12 @@
 //! `wasm32-unknown-unknown`.
 
 pub mod approval;
+pub mod command_history;
 pub mod content_ref;
 pub mod contribution;
 pub mod effect_kinds;
 pub mod features;
+pub mod lenient;
 pub mod licence;
 pub mod manifest;
 pub mod model_info;
@@ -24,6 +26,7 @@ pub mod permission;
 pub mod protocol;
 pub mod risk;
 pub mod schema;
+pub mod stage_abi;
 /// The argument and slot schema subset, from its leaf crate (audit PLUG-8).
 pub use fin_schema_subset as schema_subset;
 pub mod validate;
@@ -31,11 +34,13 @@ pub mod validate;
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};
 pub use contribution::{ContributionKind, HOST_API, consumable, host_api};
 pub use features::{FeatureId, host_features};
+pub use lenient::Lenient;
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
-    AnalyzerContribution, CaptionStyleContribution, CommandContribution, Contributes,
-    FontCatalogContribution, HookContribution, IdError, MANIFEST_FILE, Manifest, ModelFile,
-    ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
+    AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
+    CommandContribution, Contributes, FontCatalogContribution, HookContribution, IdError,
+    MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginId,
+    PluginKind, Publisher, Runtime,
 };
 pub use model_info::{ModelEvent, ModelInfo, ModelState};
 pub use permission::{
@@ -43,7 +48,10 @@ pub use permission::{
 };
 pub use risk::{Risk, overall, risks};
 pub use schema_subset::{ArgProblem, SchemaSubset, validate_args};
-pub use validate::compat::{Incompatible, PlatformExcluded, incompatible, platform_excluded};
+pub use validate::compat::{
+    Incompatible, NodeExcluded, PlatformExcluded, incompatible, node_excluded, platform_excluded,
+    platform_excluded_signed,
+};
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, PackageFiles, SourceClass, StructuralChecks,
     ValidateCtx, validate,

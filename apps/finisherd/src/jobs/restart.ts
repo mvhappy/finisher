@@ -12,6 +12,7 @@ import { Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { data, type Engine } from "./engine.ts";
 import { sweep, sweepLeftovers } from "./files.ts";
+import { releaseInputs } from "./materialiser.ts";
 import { awaitFiber } from "./hooks.ts";
 import type { KindSpec } from "./kinds.ts";
 import { memoOf } from "./retry.ts";
@@ -74,6 +75,8 @@ export async function recover(e: Engine): Promise<void> {
   const keep = new Set(store.inHooks().map((j) => j.id));
   const removed = await sweep(root, keep);
   if (removed.length > 0) log("debug", `job engine: swept ${removed.length} leftover job directories`);
+  // What a materialiser made for those jobs beyond their directories (#327; local: nothing).
+  for (const id of removed) await releaseInputs(e.kinds, store.row(id)?.kind, id, log);
   for (const row of store.unannounced()) e.reannounce(row);
   for (const row of store.rowsIn("running")) {
     const kind = e.kinds.kind(row.kind);

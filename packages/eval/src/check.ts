@@ -154,7 +154,7 @@ function parseArgs(argv: readonly string[]): { only: string[]; root: string } | 
     const a = argv[i]!;
     const v = argv[i + 1];
     if (a !== "--task" && a !== "--root") return `unknown argument ${a}`;
-    if (v === undefined || v.startsWith("--")) return `${a} needs a value`;
+    if (v === undefined || v.startsWith("-")) return `${a} needs a value`; // any `-` token is an option (#587)
     if (a === "--task") only.push(v);
     else root = resolve(v);
     i++;

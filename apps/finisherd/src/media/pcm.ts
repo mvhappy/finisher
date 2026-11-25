@@ -19,19 +19,19 @@
 // - **The `pcm16m` stage** (after `probe`): every library media file with an audio track this
 //   build decodes; its version is `<recipe version>.<RENDER_VERSION>.<AUDIO_VERSION>`, so either
 //   version moving makes every feed again (their keys move too).
-import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PCM } from "../jobs/kinds/media.pcm.ts";
 import type { StageFile, StageSpec } from "../library/api.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { isMaking, isSuperseded, joinedView, systemJobs } from "./join.ts";
 import { CONTENT_FAILURES, MEDIA_SYSTEM_OWNER, scrubPath } from "./proxy.ts";
+import { assetFile } from "./roots.ts";
 
 /** How long `media.pcm` waits for its job. */
 export const PCM_WAIT_MS = 10 * 60_000;
@@ -54,13 +54,15 @@ export interface PcmAnswer {
   readonly recipe: PcmRecipe;
   readonly key: string;
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
   readonly result?: PcmResult;
 }
 
 export interface PcmServiceDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
   readonly cache: () => MediaCache | undefined;
   /** fin-node's `probe` (JSON); tests replace it. */
@@ -87,7 +89,7 @@ export interface PcmService {
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly duration?: string;
   readonly audio?: { readonly channels?: number } | null;
@@ -127,7 +129,7 @@ export function audioAssetsOf(project: ProjectJson, only?: ReadonlySet<string>):
 
 export function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the PCM job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the PCM job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 const MAKING = new Set(["queued", "running", "paused"]);
@@ -177,11 +179,10 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
     Effect.gen(function* () {
       if (a === undefined) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset"));
       const channels = isObj(a.audio) && typeof a.audio.channels === "number" ? a.audio.channels : 0;
-      if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.path !== "string" || channels < 1) {
+      if (a.kind !== "media" || typeof a.fingerprint !== "string" || channels < 1) {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} has no audio`, { asset, kind: a.kind ?? null }, "make PCM feeds of assets with an audio track"));
       }
-      const dir = deps.registry.dirOf(projectId);
-      const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+      const path = yield* assetFile(deps.registry, projectId, asset, a);
       const codec = yield* sourceCodec(path, a.fingerprint, asset);
       const fingerprint = a.fingerprint;
       const duration = typeof a.duration === "string" ? a.duration : undefined;
@@ -215,30 +216,30 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       const recipe = req.recipe ?? "pcm48";
       const p = yield* plan(req.projectId, branch, req.asset, Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined, recipe);
       const base = { asset: req.asset, recipe, key: p.key };
-      if ((yield* hit(p.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true };
+      if ((yield* hit(p.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(p.key, {
         wait: req.wait !== false,
         timeoutMs: PCM_WAIT_MS,
         fix: "the feed is still being made: ask for it again",
         inCache: Effect.map(hit(p.key, req.projectId), (m) => m !== undefined),
       });
-      if (isMaking(joined)) return { ...base, state: "making" };
+      if (isMaking(joined)) return { ...base, state: "making", cached: false, job: null };
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, p.fingerprint);
-        return { ...base, state: "ready", ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
       const job = yield* submit(owner, p, "normal");
       // The first use's job was taken over: its waveform follows the caller's.
       if (isSuperseded(joined)) deps.afterPcm48?.(p, job.id);
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PCM_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the feed is still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const result = resultOf(view, p.fingerprint);
-      return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
   const usedHere = (projectId: string, items?: ReadonlyArray<string>, branch = "main"): Promise<void> =>
@@ -299,7 +300,9 @@ function stageParams(f: StageFile): PcmParams {
     layout: p.layout,
     decoderClass: p.decoderClass,
     key: p.key,
-    file: { library: f.library, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
+    // The worker names the library's root (#327); the root itself is the host's, which the
+    // materialiser binds and the worker's params leave out.
+    file: { library: f.library, input: `library:${f.library}`, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
   };
 }
 

@@ -28,6 +28,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { bindInputs, INPUT_FILES, rootsJsonOf } from "../materialiser.ts";
 
 export const MEDIA_PREVIEW_FRAMES = "media.previewFrames";
 
@@ -36,7 +37,7 @@ export const PREVIEW_TIMEOUT_S = 10;
 
 export interface PreviewFramesKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob">;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob"> & Partial<Pick<ProjectRegistryShape, "rootsOf">>;
   /** The media cache (`undefined` when it did not open: the commit is then `CACHE_IO`). */
   readonly cache: () => MediaCache | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
@@ -44,7 +45,7 @@ export interface PreviewFramesKindDeps {
   /** The cached `media.capabilities` answer: what it left out goes to the worker as `extra.avoid`. */
   readonly report?: () => unknown;
   /** The passing `media.svgCheck`s a frame may draw (none without). */
-  readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** The passing `media.templateCheck`s a frame may load (none without; 6D Decision 17). */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** Notes each project a frame was prepared for (`retireClosedLooks`: it opens sources warm, as a look). */
@@ -58,23 +59,7 @@ export function previewFramesDedupe(p: PreviewFramesParams): string {
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for preview frames through media.previewFrames");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out = new Set<string>();
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.add(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker reports it).
-    }
-  }
-  return [...out].sort();
-}
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /** `media.previewFrames` v1. */
 export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<PreviewFramesParams, PreviewFramesResult> {
@@ -94,6 +79,7 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
+      ...INPUT_FILES,
       { name: "in/svg-checks.json", mode: "read" },
       { name: "in/template-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
@@ -111,14 +97,22 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         deps.looked?.note(projectId);
         const done = yield* deps.projects.prepareMediaJob(projectId, p.branch, p.timeline, p.at.map(String), inDir, join(deps.serverData, "fonts"), undefined);
+        const cache = deps.cache();
+        if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachProxies(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
+        // Under the roots the prepare resolved under (#654); a registry without them: its current ones.
+        const roots = done.roots ?? rootsJsonOf(deps.projects.rootsOf?.(projectId));
+        yield* bindInputs(ctx, {
+          projectId,
+          ...(roots === undefined ? {} : { roots }),
+          legacy: done.legacy ?? {},
+          fontCache: join(deps.serverData, "fonts"),
+          ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }),
+        });
+        // The SVG and template checks read their originals through the binding.
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(inDir, deps.svgChecks), catch: toFinError });
         yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(inDir, deps.templateChecks), catch: toFinError });
-        const cache = deps.cache();
-        const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
-        const reads = yield* Effect.promise(() => canonical([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads, ...avoidExtra(deps.report?.()) } };
+        return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.report?.()) } };
       }),
-    reads: readsOf,
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

@@ -1,11 +1,28 @@
 //! `output.rs`'s unit tests (kept apart so the module stays under the size limit).
 use super::*;
 
-/// 7G Task 1 reserves two validation codes (exit 3); `output_codes_agent.rs` holds them.
+/// Every row of the catalogue exits with its class's code (#323 Task 2: `exit_code` reads it).
+#[test]
+fn exit_code_is_the_catalogue_class() {
+    for e in fin_errors::entries() {
+        assert_eq!(exit_code(e.code), e.class.exit(), "{}", e.code);
+    }
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER"), Class::Internal.exit());
+}
+
+/// 7G Task 1 reserves two validation codes (exit 3); their rows are in `fin-errors`.
 #[test]
 fn reserved_7g_codes_exit_3() {
     assert_eq!(exit_code("ASSET_UPDATE_INVALID"), 3);
     assert_eq!(exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
+}
+
+/// Arch-schema9 Task 7: a library id taken, a root not mapped here.
+#[test]
+fn root_codes_exit_3() {
+    assert_eq!(exit_code("LIBRARY_ID_TAKEN"), 3);
+    assert_eq!(exit_code("ASSET_ROOT_UNMAPPED"), 3);
+    assert_eq!(exit_code("ASSET_HASH_MISSING"), 3);
 }
 
 #[test]
@@ -129,6 +146,7 @@ fn exit_codes_follow_the_contract() {
         ("PLUGIN_HOST_API", 3),
         ("PLUGIN_PLATFORM", 3),
         ("PLUGIN_NODE_VERSION", 3),
+        ("PLUGIN_HOST_TOO_OLD", 3),
         ("PLAN_EXPIRED", 3),
         ("PLAN_MISMATCH", 3),
         ("PLUGIN_NOT_INSTALLED", 3),
@@ -231,9 +249,6 @@ fn exit_codes_follow_the_contract() {
     ] {
         assert_eq!(exit_code(code), 3, "{code}");
     }
-    for code in VALIDATION_CODES.iter().chain(AGENT_VALIDATION_CODES) {
-        assert_eq!(exit_code(code), 3, "{code}");
-    }
 }
 
 /// 5E Decision 26: the review codes and the protected-branch refusal.
@@ -266,7 +281,23 @@ fn job_codes_follow_decision_41() {
     ] {
         assert_eq!(exit_code(code), 3, "{code}");
     }
-    for code in JOB_RESULT_CODES {
+    // A job that ended without succeeding (the old `JOB_RESULT_CODES`).
+    for code in [
+        "JOB_FAILED",
+        "JOB_CANCELLED",
+        "JOB_INTERRUPTED",
+        "WORKER_CRASHED",
+        "WORKER_HUNG",
+        "JOB_STALLED",
+        "JOB_TIMEOUT",
+        "POISON_ITEM",
+        "HELPER_FAILED",
+        "PLUGIN_CRASHED",
+        "PLUGIN_TIMEOUT",
+        "PLUGIN_PROTOCOL",
+        "PLUGIN_OUTPUT_INVALID",
+        "PLUGIN_COMMAND_FAILED",
+    ] {
         assert_eq!(exit_code(code), 4, "{code}");
     }
     for code in [

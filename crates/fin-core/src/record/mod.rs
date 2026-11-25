@@ -90,7 +90,7 @@ impl RecordKind {
 /// - `inverse`: the ops that undo it, with bound ids.
 /// - `parent_hash`: the previous record's hash on the branch, `None` for the first.
 /// - `undoes` … `undrops`: the kind's fields, read as a [`Link`] ([`Record::link`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub tx_id: String,
@@ -158,6 +158,11 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placements: Vec<crate::rebase::placement::Placement>,
     pub schema_version: u32,
+    /// The oldest model schema that reads this record (arch D39): absent while it equals
+    /// `schema_version`, so every record written up to the first additive step keeps its bytes
+    /// ([`crate::upgrade::floor_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_schema_version: Option<u32>,
     pub parent_hash: Option<String>,
     pub author: String,
     pub committed_at: i64,
@@ -165,6 +170,81 @@ pub struct Record {
     pub resolved: Vec<Op>,
     pub inverse: Vec<Op>,
     pub bindings: BTreeMap<String, String>,
+    /// The `schemaVersion` the record was stored at when a read upcast it from an older model
+    /// ([`crate::upcast_record`]); `None` for one stored at this model, read tolerantly from a
+    /// newer one, or built in memory. Never serialized (the stored bytes say it). A merge or
+    /// pick judges the file a copied edit names by it (`history::rerun::rerun_mode`). Not
+    /// part of a record's equality: the same record read back or built in memory is equal.
+    #[serde(skip)]
+    pub upcast_from: Option<u32>,
+}
+
+/// Every field but [`Record::upcast_from`], which says how the record was read, not what it
+/// is. Destructured, so a new field cannot be left out.
+impl PartialEq for Record {
+    fn eq(&self, o: &Record) -> bool {
+        let Record {
+            tx_id,
+            seq,
+            kind,
+            undoes,
+            redoes,
+            merge_id,
+            from,
+            origin,
+            origin_hash,
+            reverts,
+            name,
+            branch_id,
+            fork_seq,
+            fork_hash,
+            epoch,
+            archived,
+            recovers,
+            drops,
+            undrops,
+            placements,
+            schema_version,
+            min_schema_version,
+            parent_hash,
+            author,
+            committed_at,
+            intent,
+            resolved,
+            inverse,
+            bindings,
+            upcast_from: _,
+        } = self;
+        *tx_id == o.tx_id
+            && *seq == o.seq
+            && *kind == o.kind
+            && *undoes == o.undoes
+            && *redoes == o.redoes
+            && *merge_id == o.merge_id
+            && *from == o.from
+            && *origin == o.origin
+            && *origin_hash == o.origin_hash
+            && *reverts == o.reverts
+            && *name == o.name
+            && *branch_id == o.branch_id
+            && *fork_seq == o.fork_seq
+            && *fork_hash == o.fork_hash
+            && *epoch == o.epoch
+            && *archived == o.archived
+            && *recovers == o.recovers
+            && *drops == o.drops
+            && *undrops == o.undrops
+            && *placements == o.placements
+            && *schema_version == o.schema_version
+            && *min_schema_version == o.min_schema_version
+            && *parent_hash == o.parent_hash
+            && *author == o.author
+            && *committed_at == o.committed_at
+            && *intent == o.intent
+            && *resolved == o.resolved
+            && *inverse == o.inverse
+            && *bindings == o.bindings
+    }
 }
 
 impl Record {
@@ -204,6 +284,7 @@ impl Record {
             undrops: None,
             placements: Vec::new(),
             schema_version,
+            min_schema_version: crate::upgrade::floor_for(schema_version),
             parent_hash,
             author,
             committed_at,
@@ -211,6 +292,7 @@ impl Record {
             resolved,
             inverse,
             bindings,
+            upcast_from: None,
         }
     }
 }

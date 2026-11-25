@@ -1,5 +1,6 @@
 //! What a decoder or an encoder is opened with (plan 6B-1 Task 3).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use fin_container::VideoTrack;
@@ -41,9 +42,13 @@ impl StreamDesc {
 }
 
 /// Opening a decoder for `track` (its `config` record is the decoder's input).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct DecoderConfig<'a> {
     pub track: &'a VideoTrack,
+    /// `track` itself when it is shared ([`DecoderConfig::shared`]): a decoder session holds
+    /// it instead of copying the track, sample table included (#602). Always the `Arc` of
+    /// `track` when set.
+    pub shared: Option<&'a Arc<VideoTrack>>,
     pub threads: DecodeThreads,
     /// Pictures of more pixels are `DECODE_FAILED` before the decoder allocates for them.
     pub max_pixels: u32,
@@ -51,14 +56,37 @@ pub struct DecoderConfig<'a> {
     pub adapter: Option<AdapterBinding>,
 }
 
+/// `shared` prints as whether it is set: it is `track` itself, which would print twice (#627).
+impl std::fmt::Debug for DecoderConfig<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecoderConfig")
+            .field("track", &self.track)
+            .field("shared", &self.shared.is_some())
+            .field("threads", &self.threads)
+            .field("max_pixels", &self.max_pixels)
+            .field("adapter", &self.adapter)
+            .finish()
+    }
+}
+
 impl<'a> DecoderConfig<'a> {
     /// Default threading, 6A's pixel limit, no adapter.
     pub fn new(track: &'a VideoTrack) -> DecoderConfig<'a> {
         DecoderConfig {
             track,
+            shared: None,
             threads: DecodeThreads::default(),
             max_pixels: crate::av1::MAX_PIXELS,
             adapter: None,
+        }
+    }
+
+    /// [`DecoderConfig::new`] for a shared track, which a decoder session holds rather than
+    /// copies.
+    pub fn shared(track: &'a Arc<VideoTrack>) -> DecoderConfig<'a> {
+        DecoderConfig {
+            shared: Some(track),
+            ..DecoderConfig::new(track)
         }
     }
 

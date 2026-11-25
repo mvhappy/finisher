@@ -9,7 +9,7 @@ import type { Audit } from "../src/control/audit.ts";
 import { canSee } from "../src/jobs/access.ts";
 import { watchJobs } from "../src/jobs/watch.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
-import { currentSandboxStatus, sandboxWarnings } from "../src/sandbox/status.ts";
+import { currentSandboxStatus, networkWarning, sandboxWarnings } from "../src/sandbox/status.ts";
 import { sandboxWarning, serverStatus } from "../src/server-admin.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 import { A, agent, B, code, err, normalised, rpc } from "./support/jobs-rpc.ts";
@@ -79,14 +79,19 @@ describe("jobs RPCs", () => {
   test("pause_and_resume_one_job_and_all", async () => {
     const t = await testEngine();
     const local = rpc(t).as(LOCAL);
-    expect(await local.ok("jobs.pause", { all: true })).toEqual({});
+    // One shape for both forms (#571 item 23): the jobs it touched and whether dispatch is held.
+    expect(await local.ok("jobs.pause", { all: true })).toEqual({ jobs: [], dispatch: "paused" });
     const q = await local.ok("jobs.submit", { kind: "test.echo", params: { value: 2 } });
     expect(q.state).toBe("queued");
-    const paused = await local.ok<{ job: JobView }>("jobs.pause", { job: q.id });
-    expect(paused.job.state).toBe("paused");
-    expect((await local.ok<{ job: JobView }>("jobs.resume", { job: q.id })).job.state).toBe("queued");
-    expect(await local.ok("jobs.resume", { all: true })).toEqual({});
+    const paused = await local.ok<{ jobs: JobView[]; dispatch: string }>("jobs.pause", { job: q.id });
+    expect(paused.jobs.map((j) => [j.id, j.state])).toEqual([[q.id, "paused"]]);
+    expect(paused.dispatch).toBe("paused");
+    const resumed = await local.ok<{ jobs: JobView[]; dispatch: string }>("jobs.resume", { job: q.id });
+    expect(resumed.jobs.map((j) => j.state)).toEqual(["queued"]);
+    expect(await local.ok("jobs.resume", { all: true })).toEqual({ jobs: [], dispatch: "running" });
     expect((await t.wait(q.id)).state).toBe("succeeded");
+    // A cancel after the run ended cancels nothing: an error, not a success (#571 item 23).
+    expect(err(await local.call("jobs.cancel", { job: q.id }))).toMatchObject({ code: "JOB_ENDED", details: { job: q.id, state: "succeeded" } });
   }, 60_000);
 
   test("library_jobs_need_library_read", async () => {
@@ -186,13 +191,15 @@ describe("server.status", () => {
     expect(s.jobs.caps).toEqual(caps);
     // The job host's warning, then plugins', hooks' and the agent runtime's (plan 7C Decision 23).
     const status = currentSandboxStatus();
-    expect(s.warnings).toEqual([sandboxWarning(caps as never, status), ...sandboxWarnings(status, ["plugin", "hook"]), ...agentWarnings(status)]);
-    expect(s.warnings[0]).toMatchObject({ code: "SANDBOX_DISABLED", sandbox: "none", details: { profile: "worker" } });
+    // Windows without the no-network filter adds its warning after the hooks' (#441).
+    const network = (st: typeof status) => ((w) => (w === undefined ? [] : [w]))(networkWarning(st));
+    expect(s.warnings).toEqual([sandboxWarning(caps as never, status), ...sandboxWarnings(status, ["plugin", "hook"]), ...network(status), ...agentWarnings(status)]);
+    expect(s.warnings[0]).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "worker", sandbox: "none" } });
     // A spawner that confines and an enforced worker profile: no worker warning.
     const enforced = { kind: "enforced", detail: "test" } as const;
     const boxed = await Effect.runPromise(
       serverStatus({ ...deps({ ...caps, sandboxed: true, sandbox: "fin-sandbox", profiles: { worker: "enforced", plugin: "enforced" } }), sandbox: () => ({ ...status, worker: enforced }) }),
     );
-    expect(boxed.warnings).toEqual([...sandboxWarnings(status, ["plugin", "hook"]), ...agentWarnings(status)]);
+    expect(boxed.warnings).toEqual([...sandboxWarnings(status, ["plugin", "hook"]), ...network({ ...status, worker: enforced }), ...agentWarnings(status)]);
   });
 });

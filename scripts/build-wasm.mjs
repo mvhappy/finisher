@@ -10,7 +10,7 @@
 // found through `WASM_BINDGEN` or `<FIN_TOOLS_ROOT or target/tools>/bin/wasm-bindgen` and is
 // never installed behind your back: a missing or mismatching CLI fails with the install command.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -106,7 +106,9 @@ export function build({ root = repoRoot(), env = process.env } = {}) {
   return { out, main: statSync(join(out, MAIN_WASM)).size, worklet: statSync(join(out, WORKLET_WASM)).size };
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node runs the main module by its real path, so a script reached through a link (macOS `/tmp`,
+// `/var` → `/private/…`) compares its real path, or it would exit 0 having done nothing.
+if (process.argv[1] !== undefined && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const { out, main, worklet } = build();
     console.log(`build-wasm: ${out}: main ${main} B (budget ${BUDGETS.main}), worklet ${worklet} B (budget ${BUDGETS.worklet})`);

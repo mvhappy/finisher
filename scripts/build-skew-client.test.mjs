@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
+import { seamMissing } from "./build-skew-client.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./build-skew-client.mjs", import.meta.url));
 const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
@@ -93,6 +94,10 @@ function repo({ wasmJs = WASM_FULL, nullPin = false } = {}) {
   return { root, old };
 }
 
+const WIN = process.platform === "win32";
+/** The environment's own spelling of PATH (`Path` on Windows), so the stub's dir is not a second key. */
+const PATH_KEY = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+
 /** A fresh target dir and a PATH whose `pnpm` only logs its arguments. */
 function env(extra = {}) {
   const dir = fixtureRoot({});
@@ -100,15 +105,18 @@ function env(extra = {}) {
   const log = join(dir, "log.txt");
   writeFileSync(log, "");
   mkdirSync(bin);
-  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "${log}"\n`);
-  chmodSync(join(bin, "pnpm"), 0o755);
+  // The script runs `pnpm` through the shell on Windows, which finds `pnpm.cmd` (#719).
+  if (WIN) writeFileSync(join(bin, "pnpm.cmd"), `@>>"${log}" echo pnpm %*\r\n`); // redirect first: a final digit argument is not a handle
+  else writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "${log}"\n`);
+  if (!WIN) chmodSync(join(bin, "pnpm"), 0o755);
   const target = join(dir, "target");
   return {
     target,
     log,
+    bin,
     vars: {
       ...process.env,
-      PATH: `${bin}:${process.env.PATH}`,
+      [PATH_KEY]: `${bin}${delimiter}${process.env[PATH_KEY]}`,
       CARGO_TARGET_DIR: target,
       FIN_WASM_DIR: join(dir, "elsewhere"),
       FIN_SKEW_MIN_FREE_GB: "0",
@@ -124,7 +132,7 @@ function run(root, e, ...args) {
 }
 
 const worktrees = (root) => git(root, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree "));
-const logLines = (e) => readFileSync(e.log, "utf8").split("\n").filter(Boolean);
+const logLines = (e) => readFileSync(e.log, "utf8").split(/\r?\n/).filter(Boolean); // `pnpm.cmd` echoes CRLF
 
 test("null_pin_builds_nothing", () => {
   const { root } = repo({ nullPin: true });
@@ -153,7 +161,8 @@ test("builds_into_target_subdir_only", () => {
   const e = env();
   const r = run(root, e);
   assert.equal(r.code, 0, r.out);
-  const out = join(e.target, "skew-client", old);
+  // The script works under the target dir's real path (macOS `/tmp` and `/var` are links).
+  const out = join(realpathSync.native(e.target), "skew-client", old);
   const dist = join(out, "src/packages/preview/dist");
   assert.match(r.out, new RegExp(dist.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.ok(existsSync(join(dist, "wasm/fin_wasm.js")));
@@ -166,6 +175,37 @@ test("builds_into_target_subdir_only", () => {
     `build-preview ${join(out, "target")} -`,
   ]);
   assert.equal(git(root, "status", "--porcelain"), "");
+});
+
+test("a node under a path with spaces runs the node build steps (#738)", () => {
+  const { root } = repo();
+  const e = env();
+  // As the default Windows install (`C:\\Program Files\\nodejs`): the steps run this node.
+  const spaced = join(dirname(e.target), "node with spaces");
+  mkdirSync(spaced);
+  const node = join(spaced, basename(process.execPath));
+  try {
+    linkSync(process.execPath, node);
+  } catch {
+    copyFileSync(process.execPath, node);
+  }
+  const r = spawnSync(node, [SCRIPT, "--root", root], { encoding: "utf8", env: e.vars });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(logLines(e).map((l) => l.split(" ")[0]), ["pnpm", "build-wasm", "build-preview"]);
+});
+
+test("a hook's GIT_DIR / GIT_INDEX_FILE do not redirect the parent's git calls", () => {
+  const { root, old } = repo();
+  const other = repo().root;
+  const e = env({ GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git/index"), GIT_WORK_TREE: other });
+  const r = run(root, e);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(worktrees(root).length, 2);
+  assert.equal(worktrees(other).length, 1);
+  assert.ok(existsSync(join(e.target, "skew-client", old, "built.json")));
+  const clean = run(root, e, "--clean");
+  assert.equal(clean.code, 0, clean.out);
+  assert.equal(worktrees(root).length, 1);
 });
 
 test("the default profile dirs and a target inside the checkout are refused", () => {
@@ -234,10 +274,11 @@ test("failed_build_leaves_no_worktree", () => {
   assert.equal(again.code, 0, again.out);
 });
 
-test("a build step killed by a signal drops the worktree and exits 128 + the signal", () => {
+// POSIX signals only: Windows has no SIGTERM to kill a step with.
+test("a build step killed by a signal drops the worktree and exits 128 + the signal", { skip: WIN }, () => {
   const { root, old } = repo();
   const e = env();
-  writeFileSync(join(e.vars.PATH.split(":")[0], "pnpm"), "#!/bin/sh\nkill -TERM $$\n");
+  writeFileSync(join(e.bin, "pnpm"), "#!/bin/sh\nkill -TERM $$\n");
   const r = run(root, e);
   assert.equal(r.code, 143, r.out);
   assert.match(r.out, /SKEW_BUILD_INTERRUPTED: .*SIGTERM/);
@@ -285,4 +326,42 @@ test("too little free disk refuses before building", () => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /SKEW_BUILD_DISK: /);
   assert.deepEqual(logLines(e), []);
+});
+
+test("a .js seam is checked by import: a comment, an alias or a call line is not an export", async () => {
+  const seam = { "w.js": ["Session", "Session.fromSnapshot", "Session.stateHash"] };
+  const cases = {
+    // The class only inside a comment and a template string.
+    comment: "// export class Session { static fromSnapshot() {} stateHash() {} }\nexport const t = `export class Session { stateHash() {} }`;\n",
+    // `Session` exported under another class's name.
+    alias: "class Session {\n  static fromSnapshot() {}\n  stateHash() {}\n}\nclass Other {}\nexport { Other as Session };\n",
+    // `stateHash(` only as a call line inside another method.
+    call: "export class Session {\n  static fromSnapshot() {}\n  apply(tx) {\n    stateHash(tx);\n  }\n}\nfunction stateHash() {}\n",
+  };
+  const want = {
+    comment: ["w.js: Session", "w.js: Session.fromSnapshot", "w.js: Session.stateHash"],
+    alias: ["w.js: Session.fromSnapshot", "w.js: Session.stateHash"],
+    call: ["w.js: Session.stateHash"],
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    const src = fixtureRoot({ "w.js": text });
+    assert.deepEqual(await seamMissing(src, seam), want[name], name);
+  }
+});
+
+test("a .js seam finds getters and statics without running them; a .ts seam keeps the text check", async () => {
+  const src = fixtureRoot({
+    // A wasm-bindgen getter that would throw on the bare prototype, and a module that throws on
+    // import is reported, not crashed on.
+    "w.js": "export class Session {\n  static fromSnapshot() {}\n  get rev() { throw new Error('no init'); }\n  stateHash() {}\n}\n",
+    "bad.js": "throw new Error('boom');\n",
+    "i.ts": "export interface PreviewRpc {\n  call(): void;\n}\n",
+  });
+  const missing = await seamMissing(src, {
+    "w.js": ["Session", "Session.fromSnapshot", "Session.rev", "Session.stateHash"],
+    "bad.js": ["X"],
+    "i.ts": ["PreviewRpc", "Missing"],
+    "gone.js": ["Y"],
+  });
+  assert.deepEqual(missing, ["bad.js: X (import failed: boom)", "i.ts: Missing", "gone.js: Y (file missing)"]);
 });

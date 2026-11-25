@@ -32,9 +32,9 @@ export const READ_COLUMNS = {
 /** The node kinds the metrics count: model calls, tool calls and results, errors, and the plan-limit notice. */
 export const READ_NODE_KINDS = ["usage", "toolCall", "toolResult", "error", "notice"] as const;
 
-/** The parts of `agent.session.get`'s answer the record reads. */
+/** The parts of `agent.session.get`'s answer the record reads (its session is `sessionInfo` on the wire, #571). */
 export interface SessionView {
-  readonly session: {
+  readonly sessionInfo: {
     readonly id: string;
     readonly harness: string;
     readonly provider: string;
@@ -103,12 +103,12 @@ export async function readRecord(get: (sessionId: string) => Promise<SessionView
 export function recordOf(view: SessionView, serverData: string, options: RecordOptions = {}): RunRecord {
   const missing = missingColumns(serverData);
   if (missing.length > 0) throw new Error(`control.db lacks what the run record reads: ${missing.join(", ")}`);
-  const id = view.session.id;
+  const id = view.sessionInfo.id;
   if (!SESSION_ID.test(id)) throw new Error("a session id is a plain name");
   const key = options.hashKey ?? randomBytes(32);
   return withDb(serverData, (db) => ({
     v: RECORD_VERSION,
-    session: sessionOf(view.session),
+    session: sessionOf(view.sessionInfo),
     runs: [...view.runs].sort((a, b) => a.seq - b.seq).map(runOf),
     nodes: (db.prepare(`SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? AND kind IN (${READ_NODE_KINDS.map(() => "?").join(", ")}) ORDER BY seq`).all(id, ...READ_NODE_KINDS) as unknown as NodeRow[]).flatMap((n) =>
       nodeOf(n, () => payloadOf(serverData, id, n), key) ?? [],
@@ -141,7 +141,7 @@ function withDb<T>(serverData: string, f: (db: DatabaseSync) => T): T {
   }
 }
 
-function sessionOf(s: SessionView["session"]): RecordSession {
+function sessionOf(s: SessionView["sessionInfo"]): RecordSession {
   const u = s.usage;
   return {
     id: s.id,
@@ -189,12 +189,17 @@ interface NodeRow {
   blobRef: string | null;
 }
 
-/** A node's payload, inline or from its blob beside the session; undefined when unreadable. */
+/**
+ * A node's payload, inline or from its blob beside the session; undefined when unreadable. A large
+ * v2 `toolCall` (#322) keeps its neutral part inline and `raw.input` alone in the blob: merged back.
+ */
 function payloadOf(serverData: string, sessionId: string, n: NodeRow): unknown {
   try {
-    if (n.payload !== null) return JSON.parse(n.payload);
-    if (n.blobRef === null || !BLOB_REF.test(n.blobRef)) return undefined;
-    return JSON.parse(readFileSync(join(serverData, "agents", sessionId, "blobs", n.blobRef), "utf8"));
+    const blob = () => (n.blobRef === null || !BLOB_REF.test(n.blobRef) ? undefined : JSON.parse(readFileSync(join(serverData, "agents", sessionId, "blobs", n.blobRef), "utf8")));
+    if (n.payload === null) return blob();
+    const p = JSON.parse(n.payload);
+    const raw = obj(obj(p)?.raw);
+    return n.blobRef !== null && raw !== undefined ? { ...p, raw: { ...raw, input: blob() } } : p;
   } catch {
     return undefined;
   }
@@ -203,7 +208,9 @@ function payloadOf(serverData: string, sessionId: string, n: NodeRow): unknown {
 function nodeOf(n: NodeRow, payload: () => unknown, key: Uint8Array): RecordNode | undefined {
   const base: RecordNode = { seq: count(n.seq), kind: name(n.kind) ?? "other", ...opt("callId", n.callId === null ? undefined : name(n.callId)) };
   if (n.kind === "toolCall") {
-    const p = obj(payload());
+    // The provider's form: a v2 payload's `raw` (#322), or the whole of a v1 `{tool, input}`.
+    const stored = obj(payload());
+    const p = stored?.v === 2 ? obj(stored.raw) : stored;
     const tool = typeof p?.tool === "string" ? p.tool : undefined;
     const argv = tool === undefined ? undefined : finArgv(tool, p?.input);
     return {

@@ -227,6 +227,16 @@ pub static PARAMS: &[KindParams] = &[
         validate: validate_as::<LibraryHashParams>,
         schema: schema_as::<LibraryHashParams>,
     },
+    // Arch D40 (plan arch-schema9 Task 11): the whole-file hash of a project asset that no
+    // library catalogues, run by this family's `library.hash` worker over a one-line
+    // `in/files.ndjson` the host writes (its root: the asset's project folder, library or
+    // linked folder).
+    KindParams {
+        kind: "media.hash",
+        version: 1,
+        validate: validate_as::<LibraryHashParams>,
+        schema: schema_as::<LibraryHashParams>,
+    },
 ];
 
 /// Adds every library params, result and call type to `g` (`export_schema`).

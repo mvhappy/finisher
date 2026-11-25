@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, four fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, five fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -182,12 +182,22 @@ fn the_host_announces_the_built_rows() {
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
             "field:analyzers[].artifactSchema",
+            "field:commands[].aliases",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
             "call:net.read",
             "call:log",
             "model:asset.update",
+            "model:asset.location",
+            "model:asset.contentHash",
+            "model:asset.hash",
+            "model:item.generator",
+            "model:transition.params",
+            "model:transition.kind.qualified",
+            "model:captionstyle.safeArea",
+            "model:captionstyle.origin",
+            "model:style.setSafeArea",
         ])
     );
 }
@@ -241,6 +251,7 @@ fn host_features_equal_the_legacy_baseline() {
     let post_freeze = ids(&[
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
+        "field:commands[].aliases",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
@@ -434,7 +445,7 @@ fn a_required_feature_the_host_lacks_is_host_api() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     let e = &errs[0];
     assert_eq!(e.code, "PLUGIN_HOST_API");
-    assert_eq!(e.details["range"], json!("^1.0"));
+    assert_eq!(e.details["wanted"], json!("^1.0"));
     assert_eq!(
         e.details["host"],
         json!(fin_plugin_api::host_api().to_string())
@@ -471,7 +482,7 @@ fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
     assert_eq!(errs[0].code, "PLUGIN_HOST_API");
     assert_eq!(
         errs[0].details,
-        json!({ "range": "^2.0", "host": fin_plugin_api::host_api().to_string() })
+        json!({ "wanted": "^2.0", "host": fin_plugin_api::host_api().to_string() })
             .as_object()
             .unwrap()
             .clone()
@@ -493,7 +504,7 @@ fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
     );
     let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
-    assert_eq!(errs[0].details["range"], json!("^2.0"));
+    assert_eq!(errs[0].details["wanted"], json!("^2.0"));
     assert_eq!(errs[0].details["missing"], json!(["call:media.frames"]));
 }
 
@@ -725,7 +736,7 @@ fn legacy_host_api_outcomes() {
         if let Some(e) = host.first() {
             // `{range, host}` only: a legacy manifest requires no ids.
             assert_eq!(e.details.len(), 2, "{range}: {e:?}");
-            assert_eq!(e.details["range"], json!(range));
+            assert_eq!(e.details["wanted"], json!(range));
         }
     }
 }

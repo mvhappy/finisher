@@ -502,6 +502,7 @@ fn committed_echo_finds_the_clip_by_placeholder() {
         insert("$clip", "7", "1"),
     ];
     let committed = |ops: &[Op]| CommittedTx {
+        min_schema_version: None,
         rev: 2,
         tx: Tx {
             tx_id: "K".into(),
@@ -509,9 +510,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
             branch: "main".into(),
             base_rev: 1,
             schema_version: fin_core::SCHEMA_VERSION,
-            args_hash: None,
-            via: None,
             ops: ops.to_vec(),
+            ..landed("K").tx
         },
         diff: Default::default(),
         bindings: Default::default(),

@@ -1,16 +1,19 @@
 // Branch and history RPCs through the ProjectRegistry (plan 4B Task 18): hubs are keyed by
 // branch id, every record of a result reaches its own branch's hub in rev order, dry runs
-// publish nothing.
+// publish nothing. Undo per person (arch D44, #309): a device undoes the local `fin`'s edit, and
+// through the chain a person's principal neither stores a client `stack` nor writes as a session.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FinError } from "@finisher/contracts";
+import { type FinError, type Principal, SCOPES } from "@finisher/contracts";
 import type { BranchCreated, CommittedTx, HistoryResult, MergeReport, RecoverReport } from "@finisher/core-types";
 import { Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { publishResult } from "../src/history.ts";
 import { Hubs } from "../src/hubs.ts";
+import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
+import { chainHarness } from "./support/chain-harness.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
@@ -75,9 +78,9 @@ describe("branch and history RPCs", () => {
   test("branch.create then branch.list (all)", async () => {
     await project();
     const made = await create("b1", "feature");
-    const br = made.branch.id;
+    const br = made.branchInfo.id;
     expect(br).toMatch(/^br1_[0-9a-hjkmnp-tv-z]{4}$/);
-    expect(made.branch).toMatchObject({ name: "feature", parent: "main", forkSeq: 2 });
+    expect(made.branchInfo).toMatchObject({ name: "feature", parent: "main", forkSeq: 2 });
     expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main", br]);
     await run(r.history(projectId, "branchSet", { projectId, txId: "s1", author, branch: "feature", archived: true }));
     expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main"]);
@@ -90,7 +93,7 @@ describe("branch and history RPCs", () => {
 
   test("commit on a branch publishes only to that branch", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     const onMain = watch("main", 3);
     const onBranch = watch(br, 2);
     await settle();
@@ -106,7 +109,7 @@ describe("branch and history RPCs", () => {
 
   test("merge publishes each record to the target hub in rev order", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
     const onMain = watch("main", 3);
@@ -126,13 +129,14 @@ describe("branch and history RPCs", () => {
 
   test("undo conflict is CONFLICT with details.conflicts", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [{ op: "clip.delete", clip }])));
-    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: "bob" }));
+    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: SESSION }));
     const err = await failure(r.history(projectId, "merge", { projectId, txId: "m1", author, from: br, into: "main" }));
     expect(err.code).toBe("CONFLICT");
     expect(Array.isArray((err.details as { conflicts?: unknown }).conflicts)).toBe(true);
-    // Undoing an insert whose clip another author removed meanwhile: refused, nothing published.
+    // Undoing an insert whose clip an agent session removed meanwhile (not a unit of the
+    // person's, arch D44): refused, nothing published.
     const onMain = watch("main", 4);
     await settle();
     const undo = await failure(r.history(projectId, "undo", { projectId, txId: "u1", author: "test", branch: "main" }));
@@ -145,7 +149,7 @@ describe("branch and history RPCs", () => {
 
   test("dryRun publishes nothing", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     const onMain = watch("main", 3);
     await settle();
@@ -171,7 +175,7 @@ describe("branch and history RPCs", () => {
 
   test("ops.subscribe by branch name resolves to the id", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     const byName = watch("feature", 2);
     const byId = watch(br, 2);
     await settle();
@@ -188,7 +192,7 @@ describe("branch and history RPCs", () => {
 
   test("a cascaded branch's rewind ends its subscribers", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     const sub = watch("feature", 0);
     const main = watch("main", 0);
@@ -206,7 +210,7 @@ describe("branch and history RPCs", () => {
 
   test("undo, redo and revert publish their records", async () => {
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
     const onMain = watch("main", 3);
@@ -257,7 +261,7 @@ describe("branch and history RPCs", () => {
     const hooked: CommittedTx[] = [];
     r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), { onCommitted: (_p, c) => void hooked.push(c) })));
     await project();
-    const br = (await create("b1", "feature")).branch.id;
+    const br = (await create("b1", "feature")).branchInfo.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
@@ -269,5 +273,108 @@ describe("branch and history RPCs", () => {
     // A dry run reaches nobody.
     await run(r.history(projectId, "merge", { projectId, txId: "m2", author, from: "feature", into: "main", dryRun: true }));
     expect(hooked).toHaveLength(seen.length);
+  });
+});
+
+/** An agent session's author (agent/reach.ts `sessionAuthor`). */
+const SESSION = "agent:editor:01sess000000000000000000000";
+const DEVICE: Principal = { kind: "device", id: "01dev00000000000000000000a", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
+
+/** The chain over the real registry: client 1 is the local `fin`, client 2 a paired device. */
+function chained() {
+  const projects = {
+    isOpen: r.isOpen,
+    dirOf: r.dirOf,
+    resolveBranch: r.resolveBranch,
+    branches: (id: string) => Effect.map(r.branches(id, true), (b) => b.branches),
+  };
+  const h = chainHarness({ 1: LOCAL, 2: DEVICE }, { projects }, () => ({
+    "tx.commit": (p: { projectId: string; tx: unknown }) => r.commit(p.projectId, p.tx),
+    "history.undo": (p: { projectId: string }) => r.history(p.projectId, "undo", p),
+  }));
+  const answer = async (client: number, tag: string, payload: unknown) => {
+    const exit = await h.call(client, tag, payload);
+    return Exit.isSuccess(exit) ? { ok: exit.value as never } : { err: (Exit.findErrorOption(exit) as { value: FinError }).value };
+  };
+  return { answer };
+}
+
+describe("undo per person through the chain (arch D44, #309)", () => {
+  test("a device's history.undo takes the local fin's edit", async () => {
+    await project();
+    const c = chained();
+    const e1 = (await c.answer(1, "tx.commit", { projectId, tx: { ...tx("e1", 2, [edit(10)]), author: "fin" } })).ok as unknown as CommittedTx;
+    expect(e1.tx.author).toBe("fin");
+    const u = (await c.answer(2, "history.undo", { projectId, txId: "u1", author: "fin", branch: "main" })).ok as unknown as HistoryResult;
+    expect(u.undone).toEqual(["e1"]);
+    // The chain stamps the device's own author; the record names no stack.
+    expect(u.committed[0]!.tx.author).toBe(`device:${DEVICE.id}`);
+    expect("stack" in u.committed[0]!.tx).toBe(false);
+  });
+
+  test("a client stack (or subject) in the payload is not stored", async () => {
+    await project();
+    const c = chained();
+    const sent = { ...tx("e1", 2, [edit(10)]), author: "fin", stack: SESSION, subject: "owner" };
+    const got = await c.answer(1, "tx.commit", { projectId, tx: sent });
+    expect(got.err).toBeUndefined();
+    const stored = (await run(r.txGet(projectId, "e1"))) as unknown as CommittedTx;
+    expect("stack" in stored.tx || "subject" in stored.tx).toBe(false);
+    // An undo naming a session's stack acts on the caller's own (the owner's).
+    await run(r.commit(projectId, { ...tx("s1", 3, [edit(20)]), author: SESSION }));
+    const u = (await c.answer(1, "history.undo", { projectId, txId: "u1", author: "fin", branch: "main", stack: SESSION })).ok as unknown as HistoryResult;
+    expect(u.undone).toEqual(["e1"]);
+    expect("stack" in u.committed[0]!.tx).toBe(false);
+  });
+
+  test("the native boundary refuses a tx naming stack or subject (fin-node parse_tx)", async () => {
+    await project();
+    for (const [key, value] of [["stack", SESSION], ["stack", "owner"], ["subject", "owner"]] as const) {
+      const err = await failure(r.commit(projectId, { ...tx("n1", 2, [edit(10)]), [key]: value }));
+      expect(err, key).toMatchObject({ code: "INVALID_OP", details: { path: key } });
+    }
+    expect((await run(r.snapshot(projectId, "main"))).rev).toBe(2);
+  });
+
+  test("a local caller sending a live session's exact author is refused reservedAuthor, and the session's stack is unchanged", async () => {
+    await project();
+    const c = chained();
+    await run(r.commit(projectId, { ...tx("s1", 2, [edit(10)]), author: SESSION }));
+    // Every write that takes an author refuses the session's, before anything is planned.
+    const writes: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ["tx.commit", { projectId, tx: { ...tx("x1", 3, [edit(20)]), author: SESSION } }],
+      ["history.undo", { projectId, txId: "x2", author: SESSION, branch: "main" }],
+      ["history.redo", { projectId, txId: "x4", author: SESSION, branch: "main" }],
+      ["history.merge", { projectId, txId: "x5", author: SESSION, from: "main", into: "main" }],
+      ["history.cherryPick", { projectId, txId: "x6", author: SESSION, origin: "s1", into: "main" }],
+      ["history.revert", { projectId, txId: "x7", author: SESSION, mergeId: "m1", branch: "main" }],
+    ];
+    for (const [rpc, payload] of writes) {
+      const refused = await c.answer(1, rpc, payload);
+      expect(refused.err, rpc).toMatchObject({ code: "INVALID_REQUEST", details: { field: "author", reason: "reservedAuthor", author: SESSION } });
+    }
+    for (const author of ["mcp:01m", "plugin:p", "policy:autoMerge", "system:x"]) {
+      const refused = await c.answer(1, "tx.commit", { projectId, tx: { ...tx("x3", 3, [edit(20)]), author } });
+      expect(refused.err?.code, author).toBe("INVALID_REQUEST");
+    }
+    expect((await run(r.snapshot(projectId, "main"))).rev).toBe(3);
+    // The session's own undo still finds its edit on top of its stack.
+    const own = (await run(r.history(projectId, "undo", { projectId, txId: "su", author: SESSION, branch: "main" }))) as HistoryResult;
+    expect(own.undone).toEqual(["s1"]);
+    // A device's author is stamped, whatever it sends: not refused.
+    const device = await c.answer(2, "tx.commit", { projectId, tx: { ...tx("d1", 4, [edit(30)]), author: SESSION } });
+    expect((device.ok as unknown as CommittedTx).tx.author).toBe(`device:${DEVICE.id}`);
+  });
+
+  test("a local caller's own retry under its plain author still answers its record", async () => {
+    await project();
+    const c = chained();
+    const body = { projectId, tx: { ...tx("e1", 2, [edit(10)]), author: "alice" } };
+    const first = (await c.answer(1, "tx.commit", body)).ok as unknown as CommittedTx;
+    const again = (await c.answer(1, "tx.commit", body)).ok as unknown as CommittedTx;
+    expect([again.rev, again.tx.txId, again.tx.author]).toEqual([first.rev, "e1", "alice"]);
+    const u = (await c.answer(1, "history.undo", { projectId, txId: "u1", author: "alice", branch: "main" })).ok as unknown as HistoryResult;
+    const retry = (await c.answer(1, "history.undo", { projectId, txId: "u1", author: "alice", branch: "main" })).ok as unknown as HistoryResult;
+    expect(retry.committed[0]!.rev).toBe(u.committed[0]!.rev);
   });
 });

@@ -1,9 +1,12 @@
 //! The preview's copy of a branch (6F Task 4): the project `snapshot.get` returned, kept current
 //! by the committed transactions `ops.subscribe` streams, and evaluated for frames and audio.
 //!
-//! - **Replay, never commit.** Each item goes through [`fin_core::apply_committed`], the replay the
+//! - **The committed half.** Each item goes through [`fin_core::apply_committed`], the replay the
 //!   server itself runs over stored history (structural checks only, recorded bindings fixing
-//!   every id), so the session's project is the server's state at that rev, byte for byte.
+//!   every id), so the session's project is the server's state at that rev, byte for byte. The
+//!   client's own edits are pending transactions over it ([`crate::core::pending`], #321, arch
+//!   D50): frames and audio show both, [`state_hash`] of [`Session::project`] the committed state
+//!   only, and an own record replaces its prediction.
 //! - **Revisions in order.** An item applies only at `rev + 1`; anything else is
 //!   `REV_GAP {have, got}` and changes nothing, and the client re-snapshots.
 //! - **Revisions a JS number holds.** Every rev the session takes or reaches is at most
@@ -12,15 +15,26 @@
 //! - **Client-side fixes.** A replay failure keeps fin-core's code and details, but its fix is
 //!   the client's (re-snapshot), not the server's (restore a backup).
 //! - **The snapshot's `generation`** is kept as read, for the subscription that follows it.
+//! - **One model step behind** (arch D39, #317). A snapshot or item newer than this build whose
+//!   floor it meets is read, not refused ([`fin_core::upgrade::read_snapshot`],
+//!   [`crate::core::tolerant`]): what this build does not know is skipped, and from the first
+//!   value that left anything out the copy is *partial*, following but read-only
+//!   ([`Session::writable`]). A floor above this build is `NEWER_FORMAT` `class: "breaking"`.
 //! - **Plans are `fin look`'s plans:** [`fin_core::eval::eval_frame`] and
 //!   [`fin_core::eval::eval_audio`], hashed by [`plan_hash`] exactly as the look and render
 //!   pipelines and the 4C corpus hash them. Without a measurer captions are unmeasured
 //!   (`noMeasurer`), as natively; fonts arrive through `Session::set_fonts` (the main build).
 
+use std::collections::BTreeMap;
+
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
-use fin_core::{CommittedTx, CoreError, Project, Rational, TextMeasurer, upcast_snapshot};
+use fin_core::upgrade::read_snapshot;
+use fin_core::{Applied, CommittedTx, CoreError, Project, Rational, SCHEMA_VERSION, TextMeasurer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::core::pending::{Event, Pending, Proposed, Row, SendForm, SentPrediction};
+use crate::core::tolerant;
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
@@ -37,6 +51,16 @@ pub struct Session {
     rev: u64,
     generation: Option<Generation>,
     measurer: Option<Box<dyn TextMeasurer>>,
+    pending: Pending,
+    partial: Option<PartialMark>,
+}
+
+/// Where the copy became partial: the rev of the first value that left anything out, and that
+/// value's schema version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PartialMark {
+    since_rev: u64,
+    schema_version: u32,
 }
 
 impl std::fmt::Debug for Session {
@@ -46,6 +70,8 @@ impl std::fmt::Debug for Session {
             .field("rev", &self.rev)
             .field("generation", &self.generation)
             .field("measured", &self.measurer.is_some())
+            .field("pending", &self.pending.rows().len())
+            .field("partial", &self.partial)
             .finish()
     }
 }
@@ -85,10 +111,10 @@ fn invalid(what: &str, e: impl std::fmt::Display) -> CoreError {
 }
 
 impl Session {
-    /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read through the
-    /// snapshot upcaster as the store reads its own), `rev`, and `generation_json` when the
-    /// answer had one. Errors: `INVALID_FORMAT` (either document, or `rev` above [`MAX_REV`]), and
-    /// the upcaster's own.
+    /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read as the store
+    /// reads its own: upcast, or one step newer read leniently, [`read_snapshot`]), `rev`, and
+    /// `generation_json` when the answer had one. Errors: `INVALID_FORMAT` (either document, or
+    /// `rev` above [`MAX_REV`]), and the reader's own (`NEWER_FORMAT` past this build's reach).
     pub fn from_snapshot(
         project_json: &str,
         rev: u64,
@@ -97,7 +123,15 @@ impl Session {
         let rev = safe_rev(rev)?;
         let value: Value =
             serde_json::from_str(project_json).map_err(|e| invalid("snapshot", e))?;
-        let project = upcast_snapshot(value)?;
+        let version = value
+            .get("schemaVersion")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let (project, dropped) = read_snapshot(value)?;
+        let partial = dropped.then(|| PartialMark {
+            since_rev: rev,
+            schema_version: version.unwrap_or(SCHEMA_VERSION),
+        });
         let generation = generation_json
             .map(|g| serde_json::from_str(g).map_err(|e| invalid("generation", e)))
             .transpose()?;
@@ -106,6 +140,8 @@ impl Session {
             rev,
             generation,
             measurer: None,
+            pending: Pending::default(),
+            partial,
         })
     }
 
@@ -114,40 +150,234 @@ impl Session {
     /// Errors, each leaving the session as it was: `INVALID_FORMAT` (including a rev above
     /// [`MAX_REV`], checked first); `REV_GAP {have, got}` when the item is not at `rev + 1`
     /// (re-snapshot); `REPLAY_FAILED` from [`fin_core::apply_committed`], with its code and
-    /// details and the client's fix (re-snapshot).
+    /// details and the client's fix (re-snapshot); `NEWER_FORMAT` for an item one step newer
+    /// whose floor is above this build (an item whose floor it meets is read tolerantly and may
+    /// make the copy partial, module docs). A record of a pending tx resolves it; every record
+    /// recomputes the pending ones ([`Session::take_events`] says what happened).
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<u64, CoreError> {
-        let c: CommittedTx =
+        let value: Value =
             serde_json::from_str(committed_tx_json).map_err(|e| invalid("committed tx", e))?;
-        let got = safe_rev(c.rev)?;
+        if let Some(version) = tolerant::newer(&value)? {
+            return self.apply_newer(value, version);
+        }
+        let c: CommittedTx =
+            serde_json::from_value(value).map_err(|e| invalid("committed tx", e))?;
+        self.next_rev(c.rev)?;
+        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
+            .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        Ok(self.advance(&c, applied))
+    }
+
+    /// `rev` if it is the one after the session's, else `INVALID_FORMAT` or `REV_GAP`.
+    fn next_rev(&self, rev: u64) -> Result<u64, CoreError> {
+        let got = safe_rev(rev)?;
         if Some(got) != self.rev.checked_add(1) {
             return Err(rev_gap(self.rev, got));
         }
-        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
-            .map_err(|e| e.with_fix(REPLAY_FIX))?;
-        self.project = applied.project;
+        Ok(got)
+    }
+
+    /// An item one step newer whose floor this build meets ([`tolerant::read`]), replayed with
+    /// [`fin_core::apply_committed_tolerant`]; the copy is partial from it when anything was
+    /// left out.
+    fn apply_newer(&mut self, value: Value, version: u32) -> Result<u64, CoreError> {
+        let read = tolerant::read(value, version)?;
+        let rev = self.next_rev(read.committed.rev)?;
+        let c = &read.committed;
+        let (applied, skipped) =
+            fin_core::apply_committed_tolerant(&self.project, &c.tx, &c.bindings, &read.dropped)
+                .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        if self.partial.is_none()
+            && (read.unread || !read.dropped.is_empty() || !skipped.is_empty())
+        {
+            self.partial = Some(PartialMark {
+                since_rev: rev,
+                schema_version: read.version,
+            });
+        }
+        Ok(self.advance(c, applied))
+    }
+
+    /// Takes `applied.project` as the state at `c.rev` and recomputes the pending txs over it;
+    /// `applied.inverse` is what the seen-rev judgment (#599) reads of the record.
+    fn advance(&mut self, c: &CommittedTx, applied: Applied) -> u64 {
+        let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
-        Ok(self.rev)
+        let m = self.measurer.as_deref();
+        self.pending
+            .committed(c, &applied.inverse, &before, &self.project, self.rev, m);
+        self.rev
     }
 
-    /// The frame plan of `timeline` at `t` (`eval_frame` with the session's measurer).
+    /// Whether this copy may write (gates plan Task 6, arch D39): yes unless it is partial,
+    /// then `NEWER_FORMAT {kind: "branch", class: "additive", sinceRev, schemaVersion,
+    /// supported}`: it skipped something a newer Finisher wrote at `sinceRev` and its checks
+    /// know nothing of it. Owner decision (2026-11-23, #298): a copy that understood every
+    /// record in full sends at its own version (the server stores at its own). `commitGuarded`
+    /// (`@finisher/preview`), [`Session::propose`], [`Session::send_form`] and
+    /// [`Session::mark_sent`] ask it before anything is sent: a tx queued while the copy was
+    /// writable stays queued, unsent, until a reconnect onto a branch the copy reads in full (or
+    /// the user, withdrawing it) decides.
+    pub fn writable(&self) -> Result<(), CoreError> {
+        let Some(m) = self.partial else {
+            return Ok(());
+        };
+        Err(CoreError::new(
+            "NEWER_FORMAT",
+            format!(
+                "this copy of the branch skipped what Finisher model {} wrote at rev {}: it can follow but not edit",
+                m.schema_version, m.since_rev
+            ),
+        )
+        .with_details(json!({
+            "kind": "branch", "class": "additive", "sinceRev": m.since_rev,
+            "schemaVersion": m.schema_version, "supported": SCHEMA_VERSION,
+        }))
+        .with_fix("update Finisher to edit this project"))
+    }
+
+    /// Applies a client transaction (`{txId, author, branch, schemaVersion, ops}`) over the
+    /// speculative state and queues it; returns its txId and speculative bindings. Errors are
+    /// [`Session::writable`]'s, `INVALID_FORMAT`, `IDEM_KEY_REUSED` (the txId is pending with
+    /// other ops, or resolved this session), `INVALID_REQUEST` (a bare speculative id: name it as
+    /// `{pending, placeholder}`), `NOT_FOUND` (a `{pending, placeholder}` naming nothing drawn) and
+    /// the apply's own; nothing is queued then. The same txId and ops as a pending tx (a retry)
+    /// return that one.
+    pub fn propose(&mut self, tx_json: &str) -> Result<Proposed, CoreError> {
+        self.writable()?;
+        let m = self.measurer.as_deref();
+        self.pending.propose(tx_json, &self.project, self.rev, m)
+    }
+
+    /// Removes a queued tx (undone before it was sent) and recomputes the ones after it.
+    pub fn withdraw(&mut self, tx_id: &str) -> Result<(), CoreError> {
+        let m = self.measurer.as_deref();
+        self.pending.withdraw(tx_id, &self.project, self.rev, m)
+    }
+
+    /// The author the server stamps on this session's writes (the embedder's, from
+    /// `auth.whoami`); `None` or empty: unstamped, the default. A stamped session sends each
+    /// tx's proposing rev as `seenRev` with the snapshot's generation, and drops a pending tx
+    /// the server would refuse for what another author changed since (arch D41, #599;
+    /// [`crate::core::pending`]). `INVALID_REQUEST` without a generation: the server takes no
+    /// `seenRev` without one.
+    pub fn set_author(&mut self, author: Option<&str>) -> Result<(), CoreError> {
+        let author = author.filter(|a| !a.is_empty());
+        if author.is_some() && self.generation.is_none() {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                "a stamped session needs the snapshot's generation to send seenRev",
+            )
+            .with_details(json!({ "field": "generation" }))
+            .with_fix("read the branch with snapshot.get and pass its generation"));
+        }
+        self.pending.set_stamp(author.map(str::to_owned), self.rev);
+        Ok(())
+    }
+
+    /// Whether a stamped session judges its pending txs (it does unless turned off: then it
+    /// still sends `seenRev` and the server decides); for tests.
+    #[doc(hidden)]
+    pub fn set_seen_judgment(&mut self, on: bool) {
+        self.pending.set_judging(on);
+    }
+
+    /// The pending txs in queue order.
+    pub fn pending(&self) -> Vec<Row> {
+        self.pending.rows()
+    }
+
+    /// The speculative ids of a pending tx while it is drawn.
+    pub fn pending_bindings(&self, tx_id: &str) -> Option<&BTreeMap<String, String>> {
+        self.pending.bindings(tx_id)
+    }
+
+    /// What the sender transmits for `tx_id` (frozen once [`Session::mark_sent`]). Errors are
+    /// [`Session::writable`]'s first.
+    pub fn send_form(&self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.writable()?;
+        self.pending
+            .send_form(tx_id, self.rev, self.generation.as_ref())
+    }
+
+    /// Freezes the send form of the head of the queue and returns it: the sender sends what this
+    /// returned, and every retry sends those bytes ([`Session::send_form`] returns them too).
+    /// Errors are [`Session::writable`]'s first: nothing is frozen then.
+    pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.writable()?;
+        let m = self.measurer.as_deref();
+        let g = self.generation.as_ref();
+        self.pending.mark_sent(tx_id, &self.project, self.rev, g, m)
+    }
+
+    /// The server definitively refused the sent tx `tx_id` with `error`: it is dropped with what
+    /// names its entities, and the rest are rebased without it. Errors: `NOT_FOUND` (not
+    /// pending), `INVALID_REQUEST` (not sent).
+    pub fn reject(&mut self, tx_id: &str, error: CoreError) -> Result<(), CoreError> {
+        let m = self.measurer.as_deref();
+        self.pending
+            .reject(tx_id, error, &self.project, self.rev, m)
+    }
+
+    /// The sent tx as the server's own rebase predicts it at the head (state and its own
+    /// bindings to the client's ids), while it is predicted so.
+    pub fn sent_prediction(&self) -> Option<SentPrediction<'_>> {
+        self.pending.sent_prediction()
+    }
+
+    /// How many records since its `baseRev` the sent tx is predicted over
+    /// ([`crate::core::pending::PREDICTION_WINDOW`] by default); for tests.
+    #[doc(hidden)]
+    pub fn set_prediction_window(&mut self, n: usize) {
+        self.pending.set_window(n);
+    }
+
+    /// Every name a pending tx's form holds of another one's without a reference to it (#623):
+    /// always empty; for tests.
+    #[doc(hidden)]
+    pub fn pending_untracked(&self) -> Vec<String> {
+        self.pending.untracked()
+    }
+
+    /// What happened to pending txs since the last call: `resolved`, `rebased`, `dropped`.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        self.pending.take_events()
+    }
+
+    /// The state frames show: the committed one with the drawn pending txs applied (the
+    /// committed one itself while none is drawn).
+    pub fn speculative(&self) -> &Project {
+        self.pending.speculative().unwrap_or(&self.project)
+    }
+
+    /// [`state_hash`] of [`Session::speculative`].
+    pub fn speculative_hash(&self) -> String {
+        state_hash(self.speculative())
+    }
+
+    /// The frame plan of `timeline` at `t` (`eval_frame` with the session's measurer), pending
+    /// txs included.
     pub fn frame(&self, timeline: &str, t: Rational) -> Result<FramePlan, CoreError> {
-        eval_frame(&self.project, timeline, t, self.measurer.as_deref())
+        eval_frame(self.speculative(), timeline, t, self.measurer.as_deref())
     }
 
-    /// The audio plan of `timeline` over `[from, to)` (`eval_audio`).
+    /// The audio plan of `timeline` over `[from, to)` (`eval_audio`), pending txs included.
     pub fn audio(
         &self,
         timeline: &str,
         from: Rational,
         to: Rational,
     ) -> Result<AudioPlan, CoreError> {
-        eval_audio(&self.project, timeline, from, to)
+        eval_audio(self.speculative(), timeline, from, to)
     }
 
     /// The measurer captions are laid out with from now on; `None` leaves them unmeasured
-    /// (`noMeasurer`). Task 5's fetched fonts arrive through [`Session::set_fonts`].
+    /// (`noMeasurer`). Task 5's fetched fonts arrive through [`Session::set_fonts`]. The pending
+    /// txs are recomputed under it ([`Session::take_events`] says what changed).
     pub fn set_measurer(&mut self, m: Option<Box<dyn TextMeasurer>>) {
         self.measurer = m;
+        let m = self.measurer.as_deref();
+        self.pending.remeasure(&self.project, self.rev, m);
     }
 
     /// Captions are measured from now on by `fin_text::Measurer` over `fonts` (the pinned files
@@ -160,6 +390,7 @@ impl Session {
         ))));
     }
 
+    /// The committed state at [`Session::rev`].
     pub fn project(&self) -> &Project {
         &self.project
     }

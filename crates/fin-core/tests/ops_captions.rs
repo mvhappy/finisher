@@ -1,4 +1,5 @@
-//! Caption item edits (plan 4C Task 19): `caption.setText`, internal `caption.setWords`,
+//! Caption item edits (plan 4C Task 19): `caption.setText`, `caption.setWords` (internal until
+//! plan 8C),
 //! `caption.split`, `caption.merge`, `caption.setStyle`; and which captions a transaction
 //! asks the end-of-transaction overflow check to measure (`captions::to_check`; Task 20 wires
 //! the measurer).
@@ -192,7 +193,7 @@ fn set_text_golden() {
 }
 
 #[test]
-fn set_words_is_internal_and_checked() {
+fn set_words_is_a_client_op_and_checked() {
     let p = captioned();
     let words = vec![w("a", "0", "1"), w("b", "1", "3")];
     let op: Op = CaptionSetWords {
@@ -201,7 +202,9 @@ fn set_words_is_internal_and_checked() {
         source: None,
     }
     .into();
-    assert_eq!(code(try_apply(&p, vec![op.clone()])), "INVALID_OP");
+    // A client op since plan 8C (Decision 22).
+    let a = try_apply(&p, vec![op.clone()]).unwrap();
+    assert_eq!(block(&a.project, "cap1").words, words);
     let a = fin_core::apply_internal(&p, &tx(vec![op]), &mut MemIds::after(&p)).unwrap();
     assert_eq!(block(&a.project, "cap1").words, words);
     // Ordered, not overlapping, at least one (structural, replay included).
@@ -218,14 +221,16 @@ fn set_words_is_internal_and_checked() {
         .into();
         assert_eq!(code(replay(&p, vec![op])), "INVALID_OP");
     }
-    // Out-of-range times are kept (an undo restores what a start trim moved out, Decision 13).
+    // Out-of-range times are kept by internal applies (an undo restores what a start trim
+    // moved out, Decision 13); a client's are refused.
     let op: Op = CaptionSetWords {
         item: "cap1".into(),
         words: vec![w("a", "-1", "1")],
         source: None,
     }
     .into();
-    assert!(fin_core::apply_internal(&p, &tx(vec![op]), &mut MemIds::after(&p)).is_ok());
+    assert!(fin_core::apply_internal(&p, &tx(vec![op.clone()]), &mut MemIds::after(&p)).is_ok());
+    assert_eq!(code(try_apply(&p, vec![op])), "INVALID_RANGE");
 }
 
 #[test]
@@ -338,6 +343,8 @@ fn set_style_golden() {
                 name: "Mine".into(),
                 from: None,
                 set: BTreeMap::new(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
         ],
@@ -492,6 +499,8 @@ fn overflow_is_checked_for_what_the_tx_changed() {
                 name: "Mine".into(),
                 from: None,
                 set: BTreeMap::new(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
             set_style("cap2", "$st", None),

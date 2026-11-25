@@ -1,6 +1,12 @@
 //! `Tx.via` (plan 8B Task 3, spec §3.8): optional and absent by default, with no upcaster. A
 //! record without it keeps its bytes and hash; apply and replay ignore it. Rebase, pick,
 //! export and import carrying it are `fin-store`'s `tests/tx_via.rs`.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -11,19 +17,22 @@ use fin_core::tx::Via;
 use fin_core::{MemIds, Op};
 use fin_core::{Record, Tx, apply_committed, apply_tx, encode_record};
 
-/// The bytes of [`record`] before `via` existed (and its hash): a record without `via` must
-/// keep them exactly, or every stored chain would re-hash.
+/// The bytes of [`record`] before `via` existed (and its hash), re-pinned at schema 9 (the
+/// `asset.add` names its file by location, arch D40): a record without `via` must keep them
+/// exactly, or every stored chain would re-hash.
 const PINNED: &str = concat!(
-    r#"{"txId":"tx-test","seq":1,"kind":"edit","schemaVersion":8,"parentHash":"blake3:00","#,
+    r#"{"txId":"tx-test","seq":1,"kind":"edit","schemaVersion":10,"minSchemaVersion":9,"parentHash":"blake3:00","#,
     r#""author":"test","committedAt":1700000000000,"intent":{"txId":"tx-test","author":"test","#,
-    r#""branch":"main","baseRev":0,"schemaVersion":8,"ops":[{"op":"asset.add","id":"$a","#,
-    r#""kind":"media","path":"/media/a.mov","fingerprint":"fp","duration":"60","#,
+    r#""branch":"main","baseRev":0,"schemaVersion":10,"ops":[{"op":"asset.add","id":"$a","#,
+    r#""kind":"media","location":{"root":{"kind":"project"},"path":"media/a.mov"},"#,
+    r#""fingerprint":"fp2:0000000000000000000000000000000000000000000000000000000000000000","duration":"60","#,
     r#""video":{"width":1920,"height":1080,"rate":"30"},"audio":{"sampleRate":48000,"channels":2}}]},"#,
-    r#""resolved":[{"op":"asset.add","id":"$a","kind":"media","path":"/media/a.mov","#,
-    r#""fingerprint":"fp","duration":"60","video":{"width":1920,"height":1080,"rate":"30"},"#,
+    r#""resolved":[{"op":"asset.add","id":"$a","kind":"media","#,
+    r#""location":{"root":{"kind":"project"},"path":"media/a.mov"},"#,
+    r#""fingerprint":"fp2:0000000000000000000000000000000000000000000000000000000000000000","duration":"60","video":{"width":1920,"height":1080,"rate":"30"},"#,
     r#""audio":{"sampleRate":48000,"channels":2}}],"inverse":[],"bindings":{"$a":"a1"}}"#,
 );
-const PINNED_HASH: &str = "0eaf23b2d8c9e6d0b1f8f000ce911452913035bb44bb7169f06a59cb87c7567e";
+const PINNED_HASH: &str = "03ab7fce26d142ff39b6457e53f2caa2445ae242aad8825c91414cdac4a031cf";
 
 fn via() -> Via {
     Via {
@@ -47,6 +56,7 @@ fn record(intent: Tx) -> Record {
     )
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn via_absent_is_unchanged_bytes() {
     let t = tx(vec![av_asset("$a", secs(60))]);

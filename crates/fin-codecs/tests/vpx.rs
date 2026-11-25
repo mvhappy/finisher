@@ -6,8 +6,11 @@
 //! picture over `max_pixels` in any frame of a packet (an inter frame's too, written out or a
 //! reference's), a 12-bit or 4:4:4 frame anywhere in a superframe, a corrupt superframe index, a
 //! frame after the first with no index, and a flush that must forget the references.
-//! libvpx is built for Linux x86_64 only (aarch64 is gated off until it can be built and tested).
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+//! libvpx is built for Linux x86_64 and aarch64 (#376).
+#![cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 
 use std::io::Cursor;
 use std::path::PathBuf;

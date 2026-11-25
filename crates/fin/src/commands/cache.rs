@@ -1,6 +1,6 @@
 //! `fin cache status` and `fin cache gc [--to <GiB>]` (6B-1 plan Task 13, Decision 12): the
-//! server's media cache. `status` answers `media.cache.status`: `{bytes, entries, capBytes,
-//! pinned, byRecipe: {<recipe>: {bytes, entries}}}`. `gc` asks `media.cache.gc` to evict
+//! server's media cache. `status` answers `media.cache.status`: `{bytes, entriesTotal, capBytes,
+//! pinnedTotal, byRecipe: {<recipe>: {bytes, entriesTotal}}}`. `gc` asks `media.cache.gc` to evict
 //! unpinned entries, least recently used first, down to the cap (`media.cacheMaxGiB` in the
 //! server's `settings.json`, default `min(50 GiB, 15 % of the volume)`) or to `--to` when lower,
 //! and answers `{evicted, freedBytes, bytes}`. Evicting is the owner's (`settings.admin`,
@@ -57,3 +57,7 @@ pub fn run(backend: &dyn Backend, cmd: &CacheCmd) -> Result<Value, CoreError> {
     }
     backend.server_call(method, payload)
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "cache_out.rs"]
+pub mod out;

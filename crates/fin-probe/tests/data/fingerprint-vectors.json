@@ -1,0 +1,59 @@
+{
+  "about": "fin-probe fingerprint golden vectors (crates/fin-probe/tests/fingerprint.rs): byte i of a vector is (i*131 + floor(i/512)*7 + seed) mod 256",
+  "vectors": [
+    {
+      "blake3": "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "fp1": "fp1:e572dff82304700b856a555ac3a4558d0df3646a3727816500270a93c66aac1e",
+      "fp2": "fp2:71e0a99173564931c0b8acc52d2685a8e39c64dc52e3d02390fdac2a12b155cb",
+      "mtimeNs": "0",
+      "name": "empty",
+      "seed": 0,
+      "size": 0
+    },
+    {
+      "blake3": "blake3:448bd8dd9624154a690f8e84dc52d6f633ba7cd545c4d3c9b4e0f6a2f6fa71f4",
+      "fp1": "fp1:7780e109a2fb1e71335cba797988d22f5560770a04e3a53f49a5c5372e1b449e",
+      "fp2": "fp2:56c9e78a485c380ddeff74fabc4c4766889cc251d8b4738b03274c92ec28e50d",
+      "mtimeNs": "1700000000123456789",
+      "name": "one byte",
+      "seed": 7,
+      "size": 1
+    },
+    {
+      "blake3": "blake3:eff248e680ac9c68d7ed760f6534a955b08a99ff2e0d291a6cc45b763802a42b",
+      "fp1": "fp1:c807c74a4db5e0cfdb5fb9d4985f5ff061d007ca9912080e638f23be404b7951",
+      "fp2": "fp2:374ab803845a1c61e4945d1f1ed6837dbaa7f93ef736e63223a005706a7788f2",
+      "mtimeNs": "-1",
+      "name": "192 KiB - 1",
+      "seed": 1,
+      "size": 196607
+    },
+    {
+      "blake3": "blake3:228d7a6ee06845b91606e74e214324f495bc767505e24766dde686cde274a970",
+      "fp1": "fp1:285fb2eb5ba91b65539dd56241a3c5f3080755744cdadaee74af3b2fd92aa1be",
+      "fp2": "fp2:1abbdad84a32a5cf6e59ff799b76c585a814cdda5df889fc66d48e3d4c1779d0",
+      "mtimeNs": "1700000000000000001",
+      "name": "192 KiB",
+      "seed": 2,
+      "size": 196608
+    },
+    {
+      "blake3": "blake3:37e7927ca915eb6512e32fb4ade7cec9861ae994593a82bf4b2f14d78e4e4aa5",
+      "fp1": "fp1:9e1ffb39fb7f3f385645610ef868a95b4e128a0a6725a2259b4a330df99149a6",
+      "fp2": "fp2:6cdecfbee07512d9d173c1f08a81e5051fa6e0b65f67d4eff1517455572bd230",
+      "mtimeNs": "9007199254740993",
+      "name": "1 MiB",
+      "seed": 3,
+      "size": 1048576
+    },
+    {
+      "blake3": "blake3:29ecefdbd3982112c006ab747fd1342103e51c7a128995ae894b744a64ea415e",
+      "fp1": "fp1:56695c6e2b4bc067c06e64f9377bccccdeecac9cee59a76aaf56f1ff780002ac",
+      "fp2": "fp2:1734c18454d4196bb3115860b8100c11ffd9de62e5e46c91527de6362c684dcf",
+      "mtimeNs": "-9223372036854775808",
+      "name": "1 MiB + 1",
+      "seed": 4,
+      "size": 1048577
+    }
+  ]
+}

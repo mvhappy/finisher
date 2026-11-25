@@ -455,6 +455,7 @@ fn concurrent_nesting_cannot_rebase_into_a_cycle() {
     let theirs = fin_core::canonicalize(&base, &theirs).unwrap();
     let a = apply_tx(&base, &theirs, &mut MemIds::after(&base)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: theirs,
         diff: a.diff,
@@ -489,6 +490,7 @@ fn concurrent_remove_of_a_nested_timeline_conflicts() {
     let theirs = fin_core::canonicalize(&base, &theirs).unwrap();
     let a = apply_tx(&base, &theirs, &mut MemIds::after(&base)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: theirs,
         diff: a.diff,

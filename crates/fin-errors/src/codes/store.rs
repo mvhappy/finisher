@@ -8,7 +8,6 @@ const F: &str = "store";
 
 pub const CODES: &[Entry] = &[
     Entry::open(F, "SCHEMA_VERSION", Validation),
-    // The media engine's (sub-project 6) are `MEDIA_VALIDATION_CODES`, `output_codes_media.rs`.
     Entry::open(F, "PROJECT_NOT_FOUND", Validation),
     Entry::open(F, "PROJECT_EXISTS", Validation),
     Entry::open(F, "PROJECT_INVALID", Validation),

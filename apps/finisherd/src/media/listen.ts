@@ -10,7 +10,7 @@
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { ListenParams } from "@finisher/core-types";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, show } from "./look.ts";
 
@@ -33,7 +33,7 @@ const rangeError = (message: string, details: Record<string, unknown>, fix: stri
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
   const e = job.error;
-  return Effect.fail(e == null ? finError("JOB_FAILED", `the listen ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+  return Effect.fail(e == null ? finError("JOB_FAILED", `the listen ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
 
 /**
@@ -77,7 +77,8 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
     }
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
-    if (req.wait === false) return { job };
+    // The job by its id (#571 item 4).
+    if (req.wait === false) return { job: job.id };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: LISTEN_WAIT_MS }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the listen keeps running: fin wait <job>") : e)),
     );

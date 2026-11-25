@@ -78,8 +78,10 @@ mod pipe_server;
 #[cfg(windows)]
 mod pipe_win;
 mod plugin_calls;
+mod plugin_outcome;
 mod private_dir;
 mod private_file;
+mod proc_env;
 mod qr;
 mod read_beneath;
 mod registry;
@@ -93,14 +95,18 @@ mod test_hooks;
 #[cfg(feature = "test-hooks")]
 mod test_registry;
 mod tls;
+mod tx_input;
 mod vault;
 mod worker;
+mod workspace_tree;
 
 pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
 #[cfg(feature = "test-hooks")]
 pub use asset_place::asset_stage_rewrite_for_test;
 pub use asset_place::{AssetPlaceTask, asset_check, asset_place, asset_stage};
-pub use create_beneath::{CreateBeneathTask, create_beneath};
+pub use create_beneath::{
+    CreateBeneathTask, MkdirBeneathTask, RootIdentity, create_beneath, mkdir_beneath,
+};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
@@ -115,13 +121,14 @@ pub use library::{
 #[cfg(feature = "test-hooks")]
 pub use library::{library_probe_hang_for_test, library_probe_started_for_test};
 pub use media::cache::{MediaCache, media_cache_open};
-pub use media::commit_job_output;
-pub use media::frames::{media_feed_gpu, media_feed_size, media_frames_plan};
+pub use media::frames::{media_feed_gpu, media_feed_size, media_frames_check, media_frames_plan};
 pub use media::matte_job::place_content_once;
+pub use media::original_match::original_matches;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::preview::media_preview_frames_plan;
 pub use media::proxy::{media_proxy_plan, media_versions};
-pub use media::thumbs::media_thumbs_plan;
+pub use media::thumbs::{media_thumbs_check, media_thumbs_plan};
+pub use media::{commit_job_output, materialise_media_inputs};
 pub use models::ModelStore;
 pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
@@ -135,6 +142,9 @@ pub use server_lock::{
 pub use tasks::StoreTask;
 pub use tls::{qr_svg, qr_text, self_signed_cert};
 pub use vault::{IdentityKey, Vault, VaultBackend, generate_identity_key, identity_key, spki_pin};
+pub use workspace_tree::{
+    ScanOptions, WorkspaceTreeTask, workspace_remove, workspace_remove_folders, workspace_scan,
+};
 
 /// Marks a napi error message as a serialized `CoreError`. Must match `index.js`.
 const ERROR_PREFIX: &str = "FIN_CORE_ERROR:";
@@ -274,7 +284,12 @@ impl Task for ProbeTask {
                     .map(svg_stage::Staging::open)
                     .transpose()
                     .map_err(reject)?;
-                let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
+                let probed = fin_probe::probe_svg(
+                    root,
+                    path,
+                    staging.as_mut().map(|s| s.writer()),
+                    Some(fin_probe::CONTENT_HASH_MAX_BYTES),
+                );
                 let probed = probed.map_err(reject)?;
                 if let Some(s) = staging {
                     s.keep(svg_stage::stages(probed.kind)).map_err(reject)?;
@@ -325,5 +340,39 @@ pub fn process_info(pid: u32) -> Option<ProcessFacts> {
     peer::process_info(pid).map(|p| ProcessFacts {
         ppid: p.ppid,
         start: p.start.to_string(),
+    })
+}
+
+/// The environment of process `pid`, its entries only, never its arguments (`proc_env`, issue
+/// #527: the marked sweep on macOS); `null` for a process that is not ours to read (another
+/// user's, gone, a zombie). macOS only: an error elsewhere, and for any other failure.
+#[napi]
+pub fn process_environment(pid: u32) -> Result<Option<Vec<String>>> {
+    proc_env::process_environment(pid)
+        .map(|env| {
+            env.map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| String::from_utf8_lossy(e).into_owned())
+                    .collect()
+            })
+        })
+        .map_err(|e| {
+            Error::new(
+                Status::GenericFailure,
+                format!("the process environment cannot be read: {e}"),
+            )
+        })
+}
+
+/// Every process's pid (`proc_env::process_ids`, `proc_listallpids`); macOS only: an error
+/// elsewhere.
+#[napi]
+pub fn process_ids() -> Result<Vec<u32>> {
+    proc_env::process_ids().map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the processes cannot be listed: {e}"),
+        )
     })
 }

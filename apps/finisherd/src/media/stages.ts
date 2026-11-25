@@ -54,7 +54,9 @@ function paramsOf(report: unknown, f: StageFile): ProxyParams {
     decoderClass: plan.decoderClass,
     audio: plan.audio,
     key: plan.key,
-    file: { library: f.library, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
+    // The worker names the library's root (#327); the root itself is the host's, which the
+    // materialiser binds and the worker's params leave out.
+    file: { library: f.library, input: `library:${f.library}`, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
     ...(video.display === undefined ? {} : { display: video.display }),
     ...(intraOk(report, codec) ? { intraOk: true } : {}),
   };

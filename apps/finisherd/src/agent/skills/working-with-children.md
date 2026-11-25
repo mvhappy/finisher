@@ -17,10 +17,11 @@ own branch, a child of yours, so nothing it does reaches your branch until you m
   and answers `{session, branch}` at once. `--budget` caps it in tokens (`50000`) or money (`2usd`); `--mode` may be
   `plan`, `draft` or `auto`, never more than your own. A long brief can come from a file with
   `@path`.
-- `fin agent wait s7`: waits up to 90 s for children to finish and returns status, branch and
-  summary. A timeout (exit 5) is normal for long jobs: wait again.
+- `fin agent wait s7`: waits up to 90 s for children to finish and returns `sessions`, each
+  with its `session` id, status, branch and summary. A timeout (exit 5) is normal for long
+  jobs: wait again.
 - `fin agent send s7 "Only the first two minutes"`: steers a running child or prompts an idle one.
-- `fin agent ls` lists them; `fin agent stop s7` ends one (its branch stays), `fin agent interrupt s7`
+- `fin agent ls` lists them (`sessions`, each by its `session` id); `fin agent stop s7` ends one (its branch stays), `fin agent interrupt s7`
   pauses one and `fin agent resume s7` continues it.
 - `fin merge agent.editor-1.clip-finder-1`: brings a child's branch into yours when the result earns it.
 

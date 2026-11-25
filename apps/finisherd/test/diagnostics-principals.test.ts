@@ -16,6 +16,9 @@ import { settingsPath } from "../src/config.ts";
 import { Connections } from "../src/connections.ts";
 import { actorFor, LOCAL_RECORD_RATE, makeDiagnostics, RECORD_RATE, sourceOf } from "../src/diagnostics.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
 import { confirmed, connectProved, type Exit as RpcExit, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { connectWs } from "./support/ws-client.ts";
 
@@ -94,7 +97,7 @@ function inProcess<A>(f: (d: Effect.Success<ReturnType<typeof makeDiagnostics>>)
 describe("sources and actors", () => {
   test("source_follows_principal", async () => {
     expect([LOCAL, agent(), mcp(), CONSOLE, device].map(sourceOf)).toEqual(["fin", "fin", "mcp", "console", "ui"]);
-    expect(sourceOf({ ...LOCAL, kind: "anonymous" })).toBeUndefined();
+    expect(sourceOf({ ...NOT_A_PERSON, kind: "anonymous" })).toBeUndefined();
     await start();
     const c = await client();
     ok(await c.call("diagnostics.record", { kind: "cli.command", kv: 1, payload: cli("socket") }));
@@ -277,7 +280,7 @@ describe("human-only diagnostics", () => {
     }
     expect(errorCode(await c.call("diagnostics.export", { content: true }))).toBe("HUMAN_ONLY");
     // Setting `never` stays open to writers; clearing it is a person's.
-    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ project: projectId, collect: "never" });
+    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ projectId, collect: "never" });
     expect(errorCode(await c.call("diagnostics.project", { projectId, collect: "default" }))).toBe("HUMAN_ONLY");
     expect(JSON.parse(readFileSync(join(tmp, "P", "finisher.project.json"), "utf8")).collect).toBe("never");
     const person = await client("console");
@@ -287,7 +290,7 @@ describe("human-only diagnostics", () => {
     // Exporting is not a change: the console needs no code for content.
     expect((await exported(person, {}, { content: true })).redacted).toBeUndefined();
     expect(errorCode(await person.call("diagnostics.purge", { selector: "all" }))).toBe("CONFIRMATION_REQUIRED");
-    expect(ok<{ removed: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" })).removed).toBeGreaterThan(0);
+    expect(ok<{ removedTotal: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" })).removedTotal).toBeGreaterThan(0);
   });
 
   test("non_human_export_is_redacted", async () => {

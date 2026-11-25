@@ -8,16 +8,26 @@
 //! contributes: the server's `plugin.content.get` answers the style (without `id`), and the
 //! copy is a `style.add` from the default style whose `set` holds every style path of the
 //! registry (`params::specs()`, scope `Style`) the pack's style has a value for, read with
-//! `get_style`; `--set` paths apply on top. The project keeps a copy, so it renders the same
-//! after the pack is disabled or removed.
+//! `get_style`, with the pack's own `safeArea` (else its zone's in the catalogue) and the
+//! `origin` it came from; `--set` paths apply on top. The project keeps a copy, so it renders
+//! the same after the pack is disabled or removed. `--from preset:<name>` copies the built-in
+//! the same way (arch D48, #316: `fin_core::compose::copy_of`), so a later release that
+//! retunes it changes nothing here; `add` always makes a new style.
+//!
+//! `set <st> safeZone <name>` sets the catalogue's zone: its v1 name, then its area
+//! (`compose::apply_zone`); `set <st> safeArea <w>x<h>:<top>,<right>,<bottom>,<left>` sets a
+//! custom area (`style.setSafeArea`), and `set <st> safeArea --reset` clears it.
 
 use clap::{Args, Subcommand};
-use fin_core::captions::presets;
+use fin_core::captions::presets::presets;
 use fin_core::layout::style_key;
-use std::collections::BTreeMap;
 
-use fin_core::params::{Scope, ScopeOf, get_style, specs};
-use fin_core::{CaptionStyle, CoreError, Op, ParamValue, Project, StyleAdd, StyleRemove, StyleSet};
+use fin_core::compose::{apply_zone, copy_of, copy_of_style};
+use fin_core::params::ScopeOf;
+use fin_core::{
+    CaptionStyle, CoreError, Op, Project, SafeArea, StyleAdd, StyleRemove, StyleSet,
+    StyleSetSafeArea,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -76,38 +86,53 @@ pub fn plan(b: &mut Builder<'_>, cmd: &StyleCmd, suffix: &str) -> Result<Value, 
     match cmd {
         StyleCmd::Add(a) => {
             let own = parse_sets(&ScopeOf::Style, &a.set, rate)?;
-            let (from, mut set, pack) = match a.from.as_deref() {
-                Some(f) if f.starts_with('@') => {
-                    let (set, pack) = pack_style(b.backend, f)?;
-                    (None, set, Some(pack))
-                }
-                other => (other.map(|f| b.id(f)), BTreeMap::new(), None),
-            };
-            set.extend(own);
             let id = super::builder::suffixed("$style", suffix);
-            b.push(Op::StyleAdd(StyleAdd {
-                id: id.clone(),
-                name: a.name.clone(),
-                from,
-                set: set.clone(),
-            }))?;
+            let (op, pack) = match a.from.as_deref() {
+                Some(f) if f.starts_with('@') => {
+                    let (style, pack) = pack_style(b.backend, f)?;
+                    (copy_of_style(&style, f)?.add(&id, &a.name, own), Some(pack))
+                }
+                Some(f) if f.starts_with(fin_core::captions::PRESET_PREFIX) => {
+                    (copy_of(f)?.add(&id, &a.name, own), None)
+                }
+                other => {
+                    let add = StyleAdd {
+                        id: id.clone(),
+                        name: a.name.clone(),
+                        from: other.map(|f| b.id(f)),
+                        set: own,
+                        safe_area: None,
+                        origin: None,
+                    };
+                    (add, None)
+                }
+            };
+            let (set, area, origin) = (op.set.clone(), op.safe_area.clone(), op.origin.clone());
+            b.push(Op::StyleAdd(op))?;
             let font = fin_core::captions::style_of(&b.work, &b.id(&id)).map(style_key);
-            let mut echo =
-                json!({ "style": id, "name": a.name, "from": a.from, "set": set, "font": font });
+            let mut echo = json!({ "style": id, "name": a.name, "from": a.from, "set": set,
+                                   "safeArea": area, "origin": origin, "font": font });
             if let Some(pack) = pack {
                 echo["pack"] = pack;
             }
             Ok(echo)
         }
         StyleCmd::Set(a) => {
-            let value = set_value(ScopeOf::Style, a, rate)?;
-            b.push(Op::StyleSet(StyleSet {
-                style: a.target.clone(),
-                path: a.path.clone(),
-                value: value.clone(),
-            }))?;
-            let font = fin_core::captions::style_of(&b.work, &b.id(&a.target)).map(style_key);
-            Ok(json!({ "style": a.target, "path": a.path, "value": value, "font": font }))
+            let ops = set_ops(a, rate)?;
+            for op in ops {
+                b.push(op)?;
+            }
+            let style = fin_core::captions::style_of(&b.work, &b.id(&a.target));
+            let area = style.and_then(|s| s.safe_area.clone());
+            let font = style.map(style_key);
+            let value = match a.path.as_str() {
+                SAFE_AREA => a.value.as_ref().map(|v| json!(v)),
+                _ => set_value(ScopeOf::Style, a, rate)?.map(|v| json!(v)),
+            };
+            Ok(
+                json!({ "style": a.target, "path": a.path, "value": value, "safeArea": area,
+                       "font": font }),
+            )
         }
         StyleCmd::Remove(a) => {
             b.push(Op::StyleRemove(StyleRemove {
@@ -123,12 +148,75 @@ pub fn plan(b: &mut Builder<'_>, cmd: &StyleCmd, suffix: &str) -> Result<Value, 
     }
 }
 
-/// The `set` paths that make the default style into the caption style `from`
-/// (`@pub/pack:<name>`) names, and `{id, version, name}` of what was copied.
-fn pack_style(
-    backend: &dyn Backend,
-    from: &str,
-) -> Result<(BTreeMap<String, ParamValue>, Value), CoreError> {
+/// The path `fin style set` takes for a custom area; not a registry path.
+const SAFE_AREA: &str = "safeArea";
+
+/// The ops of `fin style set`: a zone through `compose::apply_zone` (its v1 name, then its
+/// catalogue area), an area as `style.setSafeArea`, any other path as one `style.set`.
+fn set_ops(a: &SetArgs, rate: fin_core::Rational) -> Result<Vec<Op>, CoreError> {
+    match (a.path.as_str(), &a.value, a.reset) {
+        (SAFE_AREA, Some(v), false) => Ok(vec![
+            StyleSetSafeArea {
+                style: a.target.clone(),
+                area: Some(parse_area(v)?),
+            }
+            .into(),
+        ]),
+        (SAFE_AREA, None, true) => Ok(vec![
+            StyleSetSafeArea {
+                style: a.target.clone(),
+                area: None,
+            }
+            .into(),
+        ]),
+        (SAFE_AREA, _, _) => Err(super::track::value_or_reset(&a.path)),
+        ("safeZone", Some(name), false)
+            if fin_core::captions::presets::safe_zone(name).is_some() =>
+        {
+            apply_zone(&a.target, name)
+        }
+        _ => Ok(vec![Op::StyleSet(StyleSet {
+            style: a.target.clone(),
+            path: a.path.clone(),
+            value: set_value(ScopeOf::Style, a, rate)?,
+        })]),
+    }
+}
+
+/// `<width>x<height>:<top>,<right>,<bottom>,<left>` (px, whole numbers) as an area; its bounds
+/// are the op's to judge.
+fn parse_area(text: &str) -> Result<SafeArea, CoreError> {
+    let bad = || {
+        usage(
+            format!("safeArea {text:?} is not <width>x<height>:<top>,<right>,<bottom>,<left>"),
+            json!({ "path": SAFE_AREA, "value": text }),
+            "write the reference size and the insets in px, e.g. 1080x1920:200,100,400,100",
+        )
+    };
+    let (size, insets) = text.split_once(':').ok_or_else(bad)?;
+    let (w, h) = size.split_once('x').ok_or_else(bad)?;
+    let n: Vec<u32> = [w, h]
+        .into_iter()
+        .chain(insets.split(','))
+        .map(|x| x.trim().parse::<u32>().map_err(|_| bad()))
+        .collect::<Result<_, _>>()?;
+    let [width, height, top, right, bottom, left] = n[..] else {
+        return Err(bad());
+    };
+    Ok(SafeArea {
+        zone: None,
+        width,
+        height,
+        top,
+        bottom,
+        left,
+        right,
+    })
+}
+
+/// The caption style `from` (`@pub/pack:<name>`) names, as the server answers it, and
+/// `{id, version, name}` of what was copied.
+fn pack_style(backend: &dyn Backend, from: &str) -> Result<(CaptionStyle, Value), CoreError> {
     // The one `@pub/pack:name` grammar (`fin_plugin_api::ContentRef`), shared with the server.
     let r = fin_plugin_api::content_ref::ContentRef::parse(from).map_err(|e| {
         usage(
@@ -150,26 +238,19 @@ fn pack_style(
         )
         .with_fix("update fin and finisherd to the same version")
     };
-    let bytes = serde_json::to_vec(&answer["style"]).map_err(|e| unexpected(e.to_string()))?;
+    let bytes =
+        serde_json::to_vec(&answer["captionStyle"]).map_err(|e| unexpected(e.to_string()))?;
     // The server checked the file; this is the same check, so nothing outside the model or
     // the registry's ranges reaches the op.
     let style = fin_core::captions::parse_style_file(&bytes).map_err(unexpected)?;
-    let mut set = BTreeMap::new();
-    for spec in specs().iter().filter(|s| s.scope == Scope::Style) {
-        // The copy is named by `--name`; the pack's own name stays in `pack`.
-        if spec.path == "name" {
-            continue;
-        }
-        if let Some(value) = get_style(&style, spec.path)? {
-            set.insert(spec.path.to_string(), value);
-        }
-    }
+    // The copy is named by `--name`; the pack's own name stays in `pack`.
     let pack = json!({ "id": answer["id"], "version": answer["version"], "name": answer["name"] });
-    Ok((set, pack))
+    Ok((style, pack))
 }
 
 /// One style, compactly: id, name, font key (and whether the project pins it), size, safe
-/// zone, line limits; `users` for a project style.
+/// zone (and a copied area), line limits, where it was copied from; `users` for a project
+/// style.
 fn line(project: &Project, s: &CaptionStyle, users: bool) -> Value {
     let key = style_key(s);
     let mut v = json!({
@@ -178,6 +259,12 @@ fn line(project: &Project, s: &CaptionStyle, users: bool) -> Value {
         "size": s.text.size, "safeZone": s.safe_zone,
         "maxChars": s.max_chars, "maxLines": s.max_lines,
     });
+    if let Some(area) = &s.safe_area {
+        v["safeArea"] = json!(area);
+    }
+    if let Some(origin) = &s.origin {
+        v["origin"] = json!(origin);
+    }
     if users {
         let captions: Vec<String> = project
             .timelines
@@ -200,5 +287,6 @@ pub fn ls(backend: &dyn Backend, globals: &Globals) -> Result<Value, CoreError> 
     let p = &snap.project;
     let presets: Vec<Value> = presets().iter().map(|s| line(p, s, false)).collect();
     let styles: Vec<Value> = p.styles.values().map(|s| line(p, s, true)).collect();
-    Ok(json!({ "rev": snap.rev, "presets": presets, "styles": styles }))
+    let doc = json!({ "rev": snap.rev, "presets": presets, "styles": styles });
+    Ok(crate::seen::saw(backend, &branch, &snap, doc))
 }

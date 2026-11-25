@@ -12,21 +12,27 @@
 mod facts;
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+mod inputs_view;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[allow(dead_code)]
+#[path = "../src/media/materialise.rs"]
+mod materialise;
 #[path = "../src/media/render_inputs.rs"]
 mod render_inputs;
+#[path = "../src/media/roots.rs"]
+mod roots;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use facts::{Read, read};
+use facts::Read;
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    Asset, AssetKind, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION, Timeline, Track,
-    TrackKind, Tx, VideoInfo,
+    Asset, AssetKind, AssetLocation, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION,
+    Timeline, Track, TrackKind, Tx, VideoInfo,
 };
 use fin_media::export::template;
 use fin_media::jobs::{
@@ -35,8 +41,14 @@ use fin_media::jobs::{
 };
 use fin_store::{MAIN, Store};
 use render_inputs::{Prepared, agrees, plan_of, prepare};
+use roots::Roots;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+/// [`facts::read`] with the store's project folder alone mapped.
+fn read(s: &Store, branch: &str, rev: Option<u64>) -> Result<Read, fin_core::CoreError> {
+    facts::read(s, branch, rev, Roots::project_only(s.project_dir()))
+}
 
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
@@ -90,8 +102,10 @@ fn media(id: &str, path: &str, fp: &str) -> Asset {
     Asset {
         id: id.into(),
         kind: AssetKind::Media,
-        path: path.into(),
+        // Schema 8's stored path: a `legacy` location, resolved as schema 8 resolved it.
+        location: AssetLocation::legacy(path),
         fingerprint: fp.into(),
+        content_hash: None,
         bin: None,
         duration: Some(secs(7200)),
         video: Some(VideoInfo::coded(1920, 1080, secs(30))),
@@ -144,7 +158,7 @@ fn one_clip(dir: &Path, rate: Rational, len: Rational) -> Read {
         rev: 7,
         tx_hash: None,
         project: p,
-        project_dir: dir.to_path_buf(),
+        roots: Roots::project_only(dir),
     }
 }
 
@@ -193,7 +207,7 @@ fn job_in(tmp: &TempDir) -> PathBuf {
 }
 
 fn run(r: &Read, p: &RenderParams, dir: &Path) -> Result<Prepared, fin_core::CoreError> {
-    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()), true)
+    prepare(r, p, dir, false, None, Some(&FakeMeasurer::default()), true)
 }
 
 fn json_of(dir: &Path, name: &str) -> Value {
@@ -425,7 +439,16 @@ fn render_manifest_has_no_proxies() {
     assert_eq!(m.assets.len(), 1);
     assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
     assert!(m.pcm.is_empty(), "export reads no cache entry");
-    assert!(got.sources.iter().all(|s| !s.contains("cache")));
+    // Nor does its input list name a cache entry (#327).
+    let listed: fin_media::jobs::JobInputs =
+        serde_json::from_value(json_of(&dir, "inputs.json")).unwrap();
+    assert!(
+        listed
+            .inputs
+            .iter()
+            .all(|i| i.name.scheme() != fin_media::jobs::Scheme::Cache)
+    );
+    let _ = got;
     // The render path never asks the cache for a proxy (owner answer 4; A4's opt-in is a look's).
     for file in ["render.rs", "render_inputs.rs"] {
         let src = fs::read_to_string(
@@ -475,7 +498,7 @@ fn manifest_covers_the_whole_range() {
         rev: 3,
         tx_hash: None,
         project: p,
-        project_dir: tmp.path().to_path_buf(),
+        roots: Roots::project_only(tmp.path()),
     };
     let dir = job_in(&tmp);
     run(&rd, &params(&rd, secs(0), secs(25)), &dir).unwrap();
@@ -497,18 +520,19 @@ fn missing_original_in_manifest_as_null() {
         Vec::new(),
     );
     let ids = BTreeSet::from(["a1".to_string(), "a2".to_string(), "nope".to_string()]);
-    let m = inputs::build_manifest_for(&p, tmp.path(), &ids, &BTreeSet::new(), None);
+    let built = inputs::build_manifest_for(&p, &ids, &BTreeSet::new(), false).unwrap();
+    let m = inputs_view::view(&built, &Roots::project_only(tmp.path()), None);
     let got: Vec<(&str, bool)> = m
         .assets
         .iter()
         .map(|a| (a.asset.as_str(), a.original.is_some()))
         .collect();
-    // Listed with no original, never dropped; an id the project lacks has nothing to list; an
-    // asset outside the set is not listed.
+    // Listed (and bound absent) with no original, never dropped; an id the project lacks has
+    // nothing to list; an asset outside the set is not listed.
     assert_eq!(got, [("a1", true), ("a2", false)]);
     assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
-    let wire = serde_json::to_value(&m).unwrap();
-    assert_eq!(wire["assets"][1]["original"], Value::Null);
+    let wire = serde_json::to_value(&built.manifest).unwrap();
+    assert_eq!(wire["assets"][1]["input"], "asset:a2");
 }
 
 #[test]
@@ -517,26 +541,44 @@ fn sources_are_originals_and_fonts_only() {
     let rd = one_clip(tmp.path(), secs(30), secs(25));
     let p = params(&rd, secs(0), secs(25));
     let dir = job_in(&tmp);
-    let cache = tmp.path().join("server-data").join("fonts");
     let got = prepare(
         &rd,
         &p,
         &dir,
-        Some(&cache),
+        true,
         None,
         Some(&FakeMeasurer::default()),
         true,
     )
     .unwrap();
     let original = tmp.path().join("media").join("a1.mov");
-    assert_eq!(got.sources, [original.to_str().unwrap()]);
-    // The font cache is the manifest's to name, never a source to grant.
+    // The manifest names the font cache and the original; neither document places them.
     let m = manifest(&dir);
-    assert_eq!(m.fonts.cache.as_deref(), cache.to_str());
     assert_eq!(
-        m.assets[0].original.as_ref().unwrap().path,
-        original.to_str().unwrap()
+        m.fonts.cache_input,
+        Some(fin_media::jobs::InputName::fonts())
     );
+    assert_eq!(m.assets[0].input.as_str(), "asset:a1");
+    // Bound by the materialiser without a font cache (an export draws no caption yet, as its
+    // kind binds it): the grants are the original alone, never a cache entry.
+    let req = materialise::LocalRequest {
+        roots: Some(Roots::project_only(tmp.path())),
+        legacy: got.legacy.clone(),
+        ..Default::default()
+    };
+    let answer: Value =
+        serde_json::from_str(&materialise::materialise_dir(&dir, req).unwrap()).unwrap();
+    assert_eq!(answer["reads"], json!([original.to_str().unwrap()]));
+    assert_eq!(
+        answer["absent"],
+        json!([{ "input": "fonts", "reason": null }])
+    );
+    let binding: fin_media::jobs::InputBinding =
+        serde_json::from_value(json_of(&dir, "inputs.local.json")).unwrap();
+    let Some(fin_media::jobs::Bound::Present(f)) = binding.inputs.get(&m.assets[0].input) else {
+        panic!("{binding:?}")
+    };
+    assert_eq!(f.path, original.to_str().unwrap());
 }
 
 // ---- the facts at the checked rev -----------------------------------------------------------
@@ -567,14 +609,18 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
 
-fn add(id: &str, path: &Path, fp: &str) -> Op {
+/// An `asset.add` of the project folder's file `rel` (a client's: a `project` location).
+fn add(id: &str, rel: &str, fp: &str) -> Op {
     fin_core::AssetAdd::media(
         id,
-        path.to_str().unwrap(),
+        AssetLocation::project(rel),
         secs(60),
         Some(VideoInfo::coded(1920, 1080, secs(30))),
         None,
@@ -603,9 +649,10 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
 /// carries the device tag, spec 4 §4.9.1).
 fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Render", secs(30), None).unwrap();
-    let file = e.dir.join("media").join("a.mov");
     let fp = write(&e.dir, "media/a.mov", 1);
-    let added = s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
+    let added = s
+        .commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)]))
+        .unwrap();
     let a1 = added.bindings["$a"].clone();
     s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
     (s, a1)
@@ -628,9 +675,10 @@ fn prepare_snapshots_at_checked_rev() {
     assert_eq!(p.rev, 2);
     let at_r = read(&s, MAIN, Some(2)).unwrap();
     // A commit lands between the preflight at 2 and prepare: a second original under the clip.
-    let file = e.dir.join("media").join("b.mov");
     let fp = write(&e.dir, "media/b.mov", 2);
-    let added = s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
+    let added = s
+        .commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)]))
+        .unwrap();
     let a2 = &added.bindings["$b"];
     s.commit(tx("m4", 3, vec![insert("$d", a2, 0)])).unwrap();
     let dir = job_in(&e.jobs);
@@ -794,8 +842,9 @@ fn font_asset(id: &str, path: &str, sha256: &str) -> Asset {
     Asset {
         id: id.into(),
         kind: AssetKind::Font,
-        path: path.into(),
+        location: AssetLocation::legacy(path),
         fingerprint: format!("fp1:{id}"),
+        content_hash: None,
         bin: None,
         duration: None,
         video: None,
@@ -837,7 +886,8 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
         p.assets.insert(a.id.clone(), a);
     }
     let used = BTreeSet::from([sha(b"good"), sha(b"outs"), sha(b"cached face")]);
-    let m = inputs::build_manifest_for(&p, &dir, &BTreeSet::new(), &used, None);
+    let built = inputs::build_manifest_for(&p, &BTreeSet::new(), &used, false).unwrap();
+    let m = inputs_view::view(&built, &Roots::project_only(&dir), None);
     let good = dir.join("fonts").join("good.ttf");
     let files: Vec<(&str, &str)> = m
         .fonts
@@ -846,7 +896,7 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
         .map(|f| (f.sha256.as_str(), f.original.path.as_str()))
         .collect();
     assert_eq!(files, [(sha(b"good").as_str(), good.to_str().unwrap())]);
-    assert_eq!(inputs::source_files(&m), [good.to_str().unwrap()]);
+    assert_eq!(inputs_view::source_files(&m), [good.to_str().unwrap()]);
 }
 
 /// An answer where AV1 is encoded by SVT-AV1 and by a GPU encoder whose export check `pass`ed
@@ -951,7 +1001,7 @@ fn prepare_lists_the_qualified_encoders() {
     let caps = av1_caps_with_gpu(true);
     let tmp2 = TempDir::new().unwrap();
     let dir = job_in(&tmp2);
-    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), true).unwrap();
+    let got = prepare(&rd, &p, &dir, false, Some(&caps), Some(&m), true).unwrap();
     let names: Vec<_> = got.qualified.iter().map(|q| q.backend.as_str()).collect();
     assert_eq!(names, ["mf-hw"]);
     let q = &got.qualified[0];
@@ -973,7 +1023,7 @@ fn prepare_lists_the_qualified_encoders() {
     // A failed check: nothing qualified, software only.
     let caps = av1_caps_with_gpu(false);
     let tmp3 = TempDir::new().unwrap();
-    let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m), true).unwrap();
+    let got = prepare(&rd, &p, &job_in(&tmp3), false, Some(&caps), Some(&m), true).unwrap();
     assert!(got.qualified.is_empty());
     assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
 }
@@ -990,7 +1040,7 @@ fn prepare_without_an_hwenc_slot_plans_no_hardware() {
     let caps = av1_caps_with_gpu(true);
     let tmp2 = TempDir::new().unwrap();
     let dir = job_in(&tmp2);
-    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), false).unwrap();
+    let got = prepare(&rd, &p, &dir, false, Some(&caps), Some(&m), false).unwrap();
     assert!(got.qualified.is_empty(), "no hwenc slot, no hardware");
     assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
     assert!(json_of(&dir, "params.json").get("qualified").is_none());
@@ -1003,7 +1053,7 @@ fn prepare_without_an_hwenc_slot_plans_no_hardware() {
         &rd,
         &p,
         &job_in(&tmp3),
-        None,
+        false,
         Some(&gpu_only),
         Some(&m),
         false,
@@ -1018,7 +1068,7 @@ fn prepare_without_an_hwenc_slot_plans_no_hardware() {
         &rd,
         &p,
         &job_in(&tmp4),
-        None,
+        false,
         Some(&gpu_only),
         Some(&m),
         true,

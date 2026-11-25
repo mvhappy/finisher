@@ -16,15 +16,18 @@ import {
   Node,
   Run,
   Session,
+  KnownWatchItem,
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
+import { AgentProjectTrustPayload, AgentProjectTrustSuccess, EXPECTED_ADOPT_MAX, AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess, ListedRule } from "./rules.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
-import { defaultScopes } from "./auth.ts";
+import { defaultScopes, PrincipalKind } from "./auth.ts";
+import { RULE_WHO, type RuleWho } from "./principal-is.ts";
 import { MINT_DEFAULT_SCOPES } from "./credentials.ts";
 import { HistoryUndoPayload } from "./history.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
 import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY, SCOPES } from "./scopes.ts";
@@ -86,7 +89,9 @@ describe("schemas", () => {
   it("round-trip every WatchItem variant", () => {
     for (const w of watchSamples) roundTrip(WatchItem, w);
     expect([...new Set(watchSamples.map((w) => w.type))].sort()).toEqual([...WATCH_ITEM_TYPES].sort());
-    expect(WatchItem.members.length).toBe(WATCH_ITEM_TYPES.length);
+    expect(KnownWatchItem.members.length).toBe(WATCH_ITEM_TYPES.length);
+    // Results also keep an item of a newer type whole (D39, #322).
+    expect(WatchItem.members.length).toBe(WATCH_ITEM_TYPES.length + 1);
   });
 
   it("round-trip Session, Run, Node and Approval", () => {
@@ -105,8 +110,9 @@ describe("schemas", () => {
 
   it("refuse what the contract forbids", () => {
     const decode = (schema: Schema.Codec<unknown, unknown, never, never>, v: unknown) => () => Schema.decodeUnknownSync(schema)(v);
-    expect(decode(WatchItem as never, { type: "fork" })).toThrow();
-    expect(decode(WatchItem as never, { type: "delta", runId: "r", kind: "plan", text: "x" })).toThrow();
+    expect(decode(KnownWatchItem as never, { type: "fork" })).toThrow();
+    // What the server writes stays closed; results take an unknown delta kind (#611, agent-nodes.test.ts).
+    expect(decode(KnownWatchItem as never, { type: "delta", runId: "r", kind: "plan", text: "x" })).toThrow();
     expect(decode(Session as never, { ...session, weights: "secret" })).toThrow();
     expect(decode(Session as never, { ...session, createdAt: -1 })).toThrow();
     expect(decode(Run as never, { ...run, status: "paused" })).toThrow();
@@ -159,6 +165,7 @@ const AGENT_RPCS = [
   "agent.rules.list",
   "agent.rules.add",
   "agent.rules.remove",
+  "agent.rules.localize",
   "agent.project.trust",
   "agent.savedPrompt.list",
   "agent.savedPrompt.run",
@@ -208,34 +215,40 @@ describe("the group", () => {
     const success = FinRpcs.requests.get("agent.watch")!.successSchema;
     const item = RpcSchema.isStreamSchema(success) ? success.success : success;
     const encode = (v: unknown) => Effect.runPromise(Schema.encodeUnknownEffect(item as Schema.Codec<unknown, unknown, never, never>)(v));
-    for (const w of watchSamples) expect(await encode(w)).toEqual(JSON.parse(JSON.stringify(w)));
+    // The wire's names (#571): a node is `nodeInfo` with its session as `session`, the session's
+    // usage `sessionUsage`; the rest is as stored.
+    for (const w of watchSamples) expect(await encode(w)).toEqual(JSON.parse(JSON.stringify(Schema.encodeSync(WatchItem as Schema.Codec<unknown, unknown, never, never>)(w))));
+    const added = (await encode(watchSamples[0])) as { nodeInfo: { session: string } };
+    expect(added.nodeInfo.session).toBe("s1");
   });
 });
 
+const KINDS = PrincipalKind.literals;
+
 /** Every agent RPC: its own scopes and who may call it (spec §3.5; plan 7A Task 2). */
-const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: boolean }> = {
-  "agent.session.start": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.prompt": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.steer": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.interrupt": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+const TABLE: Record<AgentTag, { scopes: string[]; only?: RuleWho; kinds?: string[]; confirmed?: boolean }> = {
+  "agent.session.start": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.prompt": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.steer": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.interrupt": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   // 7B Decision 16 as amended (2026-11-13): a parent resumes a child it interrupted (stage 4).
-  "agent.session.resume": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.end": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+  "agent.session.resume": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.end": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   // 7B Decision 16: a parent drives its own children (the stage-4 check); waits on them too.
-  "agent.session.wait": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+  "agent.session.wait": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   // 7B Decision 23: a parent rolls back its own direct children (the stage-4 check).
-  "agent.session.rollback": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+  "agent.session.rollback": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   "agent.session.list": { scopes: ["agent.read"] },
   "agent.session.get": { scopes: ["agent.read"] },
-  "agent.session.delete": { scopes: ["agent.admin"], kinds: ["local", "console", "device"], confirmed: true },
+  "agent.session.delete": { scopes: ["agent.admin"], only: "sessionDrivers", kinds: ["local", "console", "device"], confirmed: true },
   "agent.watch": { scopes: ["agent.read"] },
   "agent.approval.list": { scopes: ["agent.read"] },
   "agent.approval.answer": { scopes: ["agent.approve"], confirmed: true },
   // A session waits on its own cards (7B Task 5); people on any in reach.
-  "agent.approval.wait": { scopes: ["agent.read"], kinds: ["local", "console", "device", "agent"] },
+  "agent.approval.wait": { scopes: ["agent.read"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   "agent.providers": { scopes: ["server.read"] },
-  "agent.self": { scopes: ["project.read"], kinds: ["agent"] },
-  "agent.self.try": { scopes: ["project.write"], kinds: ["agent"] },
+  "agent.self": { scopes: ["project.read"], only: "sessionOwn", kinds: ["agent"] },
+  "agent.self.try": { scopes: ["project.write"], only: "sessionOwn", kinds: ["agent"] },
   // 7G Task 6: any principal; a session sees its own (the handler's).
   "agent.context": { scopes: ["project.read"] },
   // 7G Task 7: a session's own; a person is the handler's `noSession`.
@@ -243,12 +256,13 @@ const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: 
   // 7G Task 8: anyone with the project's read reads the topics.
   "agent.guide": { scopes: ["project.read"] },
   "agent.rules.list": { scopes: ["agent.read"] },
-  "agent.rules.add": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
-  "agent.rules.remove": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
-  "agent.project.trust": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
+  "agent.rules.add": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
+  "agent.rules.remove": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
+  "agent.rules.localize": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
+  "agent.project.trust": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
   // Saved prompts (7B Task 10): anyone reads the list; a run is a person's (`SESSION_DRIVERS`).
   "agent.savedPrompt.list": { scopes: ["agent.read"] },
-  "agent.savedPrompt.run": { scopes: ["agent.run", "project.read", "project.write"], kinds: ["local", "console", "device"] },
+  "agent.savedPrompt.run": { scopes: ["agent.run", "project.read", "project.write"], only: "sessionDrivers", kinds: ["local", "console", "device"] },
 };
 
 describe("scopes", () => {
@@ -257,7 +271,10 @@ describe("scopes", () => {
       const rule = ruleOf(tag);
       const want = TABLE[tag];
       expect(rule.scopes, tag).toEqual(want.scopes);
-      expect(rule.kinds, tag).toEqual(want.kinds);
+      // Arch D53: a named rule predicate, admitting exactly the kinds the rule listed before it.
+      expect(rule.only, tag).toEqual(want.only);
+      expect(KINDS.filter((k) => rule.only === undefined || RULE_WHO[rule.only].test({ kind: k })), tag).toEqual(want.kinds ?? KINDS);
+      if (rule.only !== undefined) expect(RULE_WHO[rule.only].kinds, tag).toEqual(want.kinds);
       // None writes through the store's guard: a session's branch is made by `branch.create`.
       expect(WRITE_RPCS.has(tag), tag).toBe(false);
       expect(rule.targets, tag).toBeUndefined();
@@ -364,5 +381,115 @@ describe("saved prompts (7B Task 10)", () => {
     expect(run({ projectId: "p", name: "make-shorts", params: { count: 5, tone: "calm" } })._tag).toBe("Success");
     expect(run({ projectId: "p", name: "make-shorts", params: { count: 1.5 } })._tag).toBe("Failure");
     expect(run({ name: "make-shorts" })._tag).toBe("Failure");
+  });
+});
+
+describe("host-path rules and agent.rules.localize (#672)", () => {
+  const rule = { id: "r1", effect: "allow", command: "tool:Read(/data/a.txt)", layer: "project", source: "finisher.rules.json", createdAt: 0, applies: true };
+  it("a listed rule may flag a host path as own or foreign, nothing else", () => {
+    const decode = Schema.decodeUnknownExit(ListedRule);
+    for (const hostPath of ["own", "foreign"]) expect(decode({ ...rule, hostPath })._tag, hostPath).toBe("Success");
+    expect(decode(rule)._tag).toBe("Success");
+    expect(decode({ ...rule, hostPath: "mine" })._tag).toBe("Failure");
+    expect(Schema.decodeUnknownExit(AgentRulesListSuccess)({ rules: [{ ...rule, hostPath: "foreign" }] })._tag).toBe("Success");
+  });
+  it("a localize names its project, may be a dry run, and answers what moved, what stays foreign and the file's hash", () => {
+    const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
+    expect(payload({ projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", dryRun: true })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
+    for (const bad of [{}, { projectId: "p", dryRun: "yes" }, { projectId: "p", expectedHash: "abc" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
+    const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
+    const none = { untrusted: [], relocated: [] };
+    expect(success({ movedRules: [{ ...rule, hostPath: "own" }], foreign: [], ...none, rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
+    expect(success({ movedRules: [], untrusted: [{ ...rule, applies: false, hostPath: "own" }], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ movedRules: [], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Failure");
+    expect(success({ movedRules: [], foreign: [], ...none, rulesHash: "abc" })._tag).toBe("Failure");
+  });
+  it("a localize answers the remembered allows it relocated to finisher.remembered.json (#678)", () => {
+    const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
+    const relocated = [{ ...rule, command: "checkpoint", remembered: true }];
+    expect(success({ movedRules: [], untrusted: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ movedRules: [], untrusted: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
+  });
+  it("a localize may name its conflicts; a remove may name the project whose remembered file holds the rule (#678 review)", () => {
+    const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
+    expect(success({ movedRules: [], untrusted: [], foreign: [], relocated: [], conflicted: [{ ...rule, command: "checkpoint" }], rulesHash: "none" })._tag).toBe("Success");
+    const remove = Schema.decodeUnknownExit(AgentRulesRemovePayload);
+    expect(remove({ id: "r1" })._tag).toBe("Success");
+    expect(remove({ id: "r1", projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
+    expect(remove({ id: "r1", projectId: 3 })._tag).toBe("Failure");
+    const removed = Schema.decodeUnknownExit(AgentRulesRemoveSuccess);
+    expect(removed({ removed: false, forgotten: true })._tag).toBe("Success");
+    expect(removed({ removed: true })._tag).toBe("Success");
+    const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedRememberedHash: "abc" })._tag).toBe("Failure");
+    expect(success({ movedRules: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none", rememberedHash: "none" })._tag).toBe("Success");
+  });
+  it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
+    const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
+    expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "notExact" }, { id: "#3", reason: "invalid" }, { reason: "unknownVersion" }] })._tag).toBe("Success");
+    for (const reason of ["unreadable", "notRules", "conflicted"]) expect(list({ rules: [], rememberedSkipped: [{ reason }] })._tag, reason).toBe("Success");
+    expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "glob" }] })._tag).toBe("Failure");
+  });
+  it("a refusedSegment entry carries its effect (allow or deny) and its portable-shaped command (#751)", () => {
+    const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
+    for (const effect of ["allow", "deny"]) {
+      for (const command of ["tool:Read(${project}/a:b)", "tool:Read(${project}/docs/NUL.txt)"]) {
+        expect(list({ rules: [], rememberedSkipped: [{ id: "x", reason: "refusedSegment", effect, command }] })._tag, `${effect} ${command}`).toBe("Success");
+      }
+    }
+    for (const bad of [
+      { id: "x", reason: "refusedSegment" },
+      { id: "x", reason: "refusedSegment", effect: "ask", command: "tool:Read(${project}/a:b)" },
+      { id: "x", reason: "refusedSegment", effect: "deny", command: "tool:Read(/data/a:b)" },
+      { id: "x", reason: "refusedSegment", effect: "deny", command: `tool:Read(\${project}/${"a".repeat(200)})` },
+      { reason: "refusedSegment", effect: "deny", command: "tool:Read(${project}/a:b)" },
+    ]) {
+      expect(list({ rules: [], rememberedSkipped: [bad] })._tag, JSON.stringify(bad)).toBe("Failure");
+    }
+  });
+  it("a localize is confirmed, except a dry run (it changes nothing)", () => {
+    expect(needsConfirmation("agent.rules.localize", { projectId: "p" })).toBe(true);
+    expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: false })).toBe(true);
+    expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: true })).toBe(false);
+    expect(requiredScopes("agent.rules.localize", { projectId: "p", dryRun: true })).toEqual(["agent.admin"]);
+  });
+});
+
+describe("adoption at trust (#687 P2)", () => {
+  const rule = { id: "r1", effect: "allow", command: "checkpoint", layer: "project", source: "finisher.remembered.json", createdAt: 0, applies: true };
+  const H = `sha256:${"0".repeat(64)}`;
+  it("a listed rule may be adoptable, adopted (with remembered) or declined; the listing gives the remembered file's hash", () => {
+    const decode = Schema.decodeUnknownExit(ListedRule);
+    for (const extra of [{ adoptable: true }, { remembered: true, origin: "adopt" }, { declined: true }, { command: "tool:Read(${project}/a.md)", adoptable: true }]) expect(decode({ ...rule, ...extra })._tag, JSON.stringify(extra)).toBe("Success");
+    for (const bad of [{ adoptable: false }, { origin: "remember" }, { origin: "other" }, { declined: false }]) expect(decode({ ...rule, ...bad })._tag, JSON.stringify(bad)).toBe("Failure");
+    const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
+    for (const rememberedHash of [H, "none"]) expect(list({ rules: [], rememberedHash })._tag).toBe("Success");
+    expect(list({ rules: [], rememberedHash: "abc" })._tag).toBe("Failure");
+  });
+  it("a trust may bind the remembered file; an old client's payload (no hash) still decodes; the answer counts what it adopted", () => {
+    const payload = Schema.decodeUnknownExit(AgentProjectTrustPayload);
+    expect(payload({ projectId: "p", expectedHash: "none", challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: "abc" })._tag).toBe("Failure");
+    // The ids shown as adopted: each a rule id, at most EXPECTED_ADOPT_MAX of them.
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ["a", "b"], challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: [""], challenge: "ABC123" })._tag).toBe("Failure");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ["x".repeat(129)], challenge: "ABC123" })._tag).toBe("Failure");
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX), challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX + 1), challenge: "ABC123" })._tag).toBe("Failure");
+    const success = Schema.decodeUnknownExit(AgentProjectTrustSuccess);
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1, adoptedTotal: 2, rememberedHash: H })._tag).toBe("Success");
+    // An older server's answer: neither.
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1 })._tag).toBe("Success");
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1, adoptedTotal: -1 })._tag).toBe("Failure");
+  });
+  it("removing an adopted rule without its project declines it on this server", () => {
+    const removed = Schema.decodeUnknownExit(AgentRulesRemoveSuccess);
+    expect(removed({ removed: false, declined: true })._tag).toBe("Success");
+    expect(removed({ removed: false, declined: false })._tag).toBe("Failure");
   });
 });

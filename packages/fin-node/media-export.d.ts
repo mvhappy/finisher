@@ -30,7 +30,7 @@ export declare function templateFind(name: string): FormatTemplate | null;
 export declare function checkExportOutput(path: string, report: ExportReport, maxBytes: number): Promise<void>;
 
 /** Whether `path` is a regular file (not a link) of `bytes` bytes with BLAKE3 `blake3`: the commit's idempotence check. */
-export declare function exportFileMatches(path: string, bytes: number, blake3: string, cancel?: import("./index.js").CommitCancel | null): Promise<boolean>;
+export declare function exportFileMatches(path: string, bytes: number, blake3: string, cancel?: import("./probe.js").CommitCancel | null): Promise<boolean>;
 
 /**
  * An upper bound of the size cap (Decision 16) of an export of `[from, to)` with `template`, from

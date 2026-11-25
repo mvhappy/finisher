@@ -9,7 +9,7 @@ use sha2::Digest;
 use super::types::{PlanAction, PlanLicence, PlanWarning};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
-use crate::target::{TargetCustom, permissions_digest, signed_requires};
+use crate::target::{TargetCustom, node_range, permissions_digest, signed_requires};
 
 /// Validation's violations as one error: the first one's code and details, with every one
 /// under `details.errors` when there are several.
@@ -46,18 +46,24 @@ pub(super) fn custom_matches(
     bytes: u64,
 ) -> Result<(), RegistryError> {
     let host_api_same = VersionReq::parse(&c.host_api).is_ok_and(|r| r == m.host_api);
-    let mut want_platforms = c.platforms.clone();
-    let mut have_platforms = m.platforms.clone();
+    let mut want_platforms: Vec<&str> = c.platforms.iter().map(|p| p.as_str()).collect();
+    let mut have_platforms: Vec<&str> = m.platforms.iter().map(|p| p.as_str()).collect();
     want_platforms.sort();
     have_platforms.sort();
     let sha = crate::package::hex(&sha2::Sha256::digest(manifest_bytes));
+    // Strict (#535): a node manifest must have its range signed, and only a node manifest may.
+    let node_same = match (c.node.as_deref(), node_range(m)) {
+        (None, None) => true,
+        (Some(signed), Some(r)) => VersionReq::parse(signed).is_ok_and(|s| &s == r),
+        _ => false,
+    };
     let fields = [
         ("id", c.id == m.id.to_string()),
         (
             "version",
             Version::parse(&c.version).is_ok_and(|v| v == m.version),
         ),
-        ("kind", c.kind == m.kind),
+        ("kind", c.kind == fin_plugin_api::Lenient::Known(m.kind)),
         ("hostApi", host_api_same),
         ("platforms", want_platforms == have_platforms),
         ("license", c.license == m.license),
@@ -70,6 +76,7 @@ pub(super) fn custom_matches(
         // `None` and `Some([])` differ: a registry cannot sign "legacy" for a package with
         // `requires`, nor a smaller set (#428).
         ("requires", c.requires == signed_requires(m)),
+        ("node", node_same),
     ];
     match fields.iter().find(|(_, ok)| !ok) {
         None => Ok(()),
@@ -180,6 +187,51 @@ pub(super) fn action(
         .with_fix("name the exact version and allow a downgrade"));
     }
     Ok((PlanAction::Downgrade, from, old))
+}
+
+/// The command warnings of an update or downgrade (#550), against `installed`, the installed
+/// version's running spellings (its current names and live aliases, from the host's record):
+/// `commandsRemoved {names}` for those the planned manifest `m` neither names nor lists as an
+/// alias, and `commandsRetired {names}` for those it lists as a retired alias (they stop running;
+/// a rule on them still holds). Each sorted, absent when empty. A rename that keeps the old name
+/// as a live alias warns nothing.
+pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWarning> {
+    use fin_plugin_api::CommandAliasState;
+    use std::collections::BTreeSet;
+    let names: BTreeSet<&str> = m
+        .contributes
+        .commands
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    let aliases: Vec<(&str, CommandAliasState)> = m
+        .contributes
+        .commands
+        .iter()
+        .flat_map(|c| c.aliases.iter().map(|a| (a.name.as_str(), a.state)))
+        .collect();
+    let state = |n: &str| aliases.iter().find(|(a, _)| *a == n).map(|(_, s)| *s);
+    let mut removed = BTreeSet::new();
+    let mut retired = BTreeSet::new();
+    for n in installed.iter().map(String::as_str) {
+        if names.contains(n) {
+            continue;
+        }
+        match state(n) {
+            None => {
+                removed.insert(n);
+            }
+            Some(CommandAliasState::Retired) => {
+                retired.insert(n);
+            }
+            Some(CommandAliasState::Live) => {}
+        }
+    }
+    [("commandsRemoved", removed), ("commandsRetired", retired)]
+        .into_iter()
+        .filter(|(_, n)| !n.is_empty())
+        .map(|(code, n)| PlanWarning::new(code, json!({ "names": n })))
+        .collect()
 }
 
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {

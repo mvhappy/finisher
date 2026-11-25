@@ -43,7 +43,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use fin_core::CommittedTx;
 use rusqlite::params;
 
 use super::Verdict;
@@ -56,10 +55,10 @@ use crate::chain::{QuarantineReason, Resolution, SegRef};
 use crate::counters::rewind_scan;
 use crate::db::{self, hash_bytes, to_i64, to_u64};
 use crate::history::{self, RewindInfo};
-use crate::{Head, Rewind, StoreError, refresh};
+use crate::{Head, Rewind, ServedTx, StoreError, refresh};
 
 pub(super) struct Outcome {
-    pub(super) applied: Vec<CommittedTx>,
+    pub(super) applied: Vec<ServedTx>,
     /// The branch head after this branch's changes.
     pub(super) head: Option<Head>,
     /// `txs` rows of this branch changed.
@@ -206,6 +205,7 @@ pub(super) fn branch(
         };
         'slices: for slice in &res.apply {
             for (bytes, meta) in slice.records().zip(slice.txs()) {
+                ctx.check_cancel()?;
                 if h.rev.checked_add(1) != Some(meta.seq) || meta.parent_hash != tip_hash {
                     return Err(broken(
                         branch,
@@ -230,24 +230,26 @@ pub(super) fn branch(
                         )?;
                         db::insert_snapshot(txn, branch, seed.seq, &h.project)?;
                         crate::diffs::set_pending(txn, branch, seed.seq)?;
+                        // The records stored unreplayed may have left something out: the
+                        // head (its mark, its basis) as a cold read builds it now.
+                        let seen = crate::heads::data_version(txn)?;
+                        h = crate::heads::build(txn, branch, None)?;
+                        h.seen = Some(seen);
                         ctx.seeded = Some(seed.seq);
                     }
                     changed = true;
                     continue;
                 }
                 match one(ctx, branch, &h, slice, bytes, meta) {
-                    Ok((project, tx)) => {
-                        h = Head {
-                            rev: meta.seq,
-                            tip: Some(meta.tx_hash.clone()),
-                            project,
-                        };
+                    Ok((next, tx)) => {
+                        h = next;
                         tip_hash = Some(meta.tx_hash.clone());
                         applied.push(tx);
                         changed = true;
                     }
-                    Err(Stop::Newer) => {
+                    Err(Stop::Newer(why)) => {
                         verdict.newer = true;
+                        verdict.newer_error = Some(why);
                         break 'slices;
                     }
                     Err(Stop::Failed(e)) => {

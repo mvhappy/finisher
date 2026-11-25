@@ -244,7 +244,7 @@ fn guide_lists_and_serves_topics() {
     // One topic's text.
     let one = ok(host.agent(&s, &ws, &["guide", "trim-and-ripple"]));
     assert_eq!(one["topic"]["slug"], "trim-and-ripple");
-    assert_eq!(one["topic"]["version"], 1);
+    assert_eq!(one["topic"]["revision"], 1);
     assert!(
         one["topic"]["text"]
             .as_str()

@@ -97,7 +97,7 @@ fn counter(c: &Connection, s: &Store, kind: &str) -> Option<i64> {
 fn asset(path: &str) -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        path,
+        fin_core::AssetLocation::project(path.trim_start_matches('/')),
         Rational::from_int(600),
         Some(VideoInfo {
             width: 1920,
@@ -108,7 +108,7 @@ fn asset(path: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -138,6 +138,9 @@ fn tx(s: &Store, id: &str, ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -591,6 +594,35 @@ fn a_record_with_a_newer_schema_is_newer_format_and_stops_there() {
     let r = b.import().unwrap();
     assert!(r.newer, "{r:?}");
     assert_eq!(r.applied.len(), 1);
+    assert_eq!(b.head(MAIN), 1);
+    assert_eq!(b.read_only(), Some(ReadOnlyReason::NewerFormat));
+}
+
+/// Arch D39 (plan arch-schema9 Task 2): a record one version up whose floor is above this
+/// reader is "update needed", never damage: the branch stops before it `NEWER_FORMAT`, no
+/// error is reported, and nothing is set aside.
+#[test]
+fn a_newer_record_with_a_floor_above_the_reader_stops_the_branch_and_quarantines_nothing() {
+    let e = env();
+    let mut a = create(&e);
+    let mut b = server(&e, &a, "b");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    export(&mut a);
+    let prev = segments(&e.dir)[0].1.hash.clone();
+    let tip = rows(&a)[0].3.clone();
+    let rec = format!(
+        r#"{{"txId":"future","seq":2,"kind":"edit","schemaVersion":{},"minSchemaVersion":{},"parentHash":"{tip}","novel":[1]}}"#,
+        SCHEMA_VERSION + 1,
+        SCHEMA_VERSION + 1
+    );
+    plant(&e.dir, &header(&a, 0, 2, 2, Some(prev)), &[rec.as_bytes()]);
+    for _ in 0..2 {
+        let r = b.import().unwrap();
+        assert!(r.newer, "{r:?}");
+        assert_eq!(r.error, None, "skew is not damage");
+        assert_eq!(r.quarantined, 0);
+    }
+    assert!(quarantine(&b).is_empty());
     assert_eq!(b.head(MAIN), 1);
     assert_eq!(b.read_only(), Some(ReadOnlyReason::NewerFormat));
 }

@@ -1,11 +1,8 @@
-// The model manager's RPCs (plan 8C Task 13, Decision 10), spread into `FinRpcs` (`rpc.ts`)
-// and their rules into `RPC_SCOPES` (`scopes.ts`), so those files stay small. Rows and events
+// The model manager's payloads (plan 8C Task 13, Decision 10); its RPCs, rules and streams are
+// the models feature module's (`rpc/models.ts`, #230). Rows and events
 // are fin-plugin-api's generated `ModelInfo` and `ModelEvent`.
 import type { ModelEvent, ModelInfo } from "@finisher/core-types";
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
-import { FinError } from "./errors.ts";
-import type { RuleOf } from "./scopes.ts";
 
 /** At most this many models named in one `models.fetch` or `models.rm`. */
 export const MODELS_MAX = 64;
@@ -37,24 +34,5 @@ export type ModelWatchEvent = Omit<ModelEvent, "verified">;
  */
 // `auth.ts`'s `ChallengeField`, spelled out: `scopes.ts` imports this file, and `auth.ts` it.
 export const ModelsRmPayload = Schema.Struct({ models: Models, challenge: Schema.optional(Schema.String) });
-export const ModelsRmSuccess = Schema.Struct({ removed: Schema.Array(Schema.String) });
-
-export const MODEL_RPCS = [
-  Rpc.make("models.list", { payload: Schema.Struct({}), success: ModelsListSuccess, error: FinError }),
-  Rpc.make("models.fetch", { payload: ModelsFetchPayload, success: ModelsListSuccess, error: FinError }),
-  Rpc.make("models.watch", { payload: ModelsWatchPayload, success: ModelEventSchema, error: FinError, stream: true }),
-  Rpc.make("models.rm", { payload: ModelsRmPayload, success: ModelsRmSuccess, error: FinError }),
-] as const;
-
-/** Their rules (`RPC_SCOPES`). */
-export const MODEL_RULES: {
-  readonly "models.list": RuleOf<"models.list">;
-  readonly "models.fetch": RuleOf<"models.fetch">;
-  readonly "models.watch": RuleOf<"models.watch">;
-  readonly "models.rm": RuleOf<"models.rm">;
-} = {
-  "models.list": { scopes: ["server.read"] },
-  "models.fetch": { scopes: ["jobs.submit"] },
-  "models.watch": { scopes: ["server.read"] },
-  "models.rm": { scopes: ["plugin.admin"] },
-};
+/** `removedModels`: the ids removed (#571: `removed` is a yes/no elsewhere). */
+export const ModelsRmSuccess = Schema.Struct({ removedModels: Schema.Array(Schema.String) });

@@ -1,5 +1,9 @@
 //! Finisher edit domain: model, operations, evaluation, branches.
 
+// The two synthetic steps (#317) are one version each: a build is at most one step newer.
+#[cfg(all(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+compile_error!("the features `test-skew-additive` and `test-skew-breaking` exclude each other");
+
 pub mod analysis;
 pub mod apply;
 pub mod branch;
@@ -35,15 +39,16 @@ pub use ids::{ID_KINDS, IdAlloc, IdKind, MemIds};
 pub use layout::{FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextStyle};
 pub use model::*;
 pub use ops::{
-    AssetAdd, AssetMove, AssetReprobe, AssetUpdate, BinAdd, BinMove, BinRemove, DeleteMode, Edge,
-    InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide,
-    ItemSlip, ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove, MarkerSet, Op, ParamSet,
-    SlideSides, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove,
-    TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode, normalize,
+    AssetAdd, AssetHash, AssetMove, AssetReprobe, AssetUpdate, BinAdd, BinMove, BinRemove,
+    DeleteMode, Edge, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove,
+    ItemRestore, ItemSlide, ItemSlip, ItemSplit, ItemTrim, ItemUnlink, MarkerAdd, MarkerRemove,
+    MarkerSet, Op, ParamSet, SlideSides, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet,
+    TrackAdd, TrackMove, TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet,
+    TrimMode, normalize,
 };
 pub use ops::{
     CaptionMerge, CaptionSetStyle, CaptionSetText, CaptionSetWords, CaptionSplit, FontPinOp,
-    FontRepin, FontUnpin, StyleAdd, StyleRemove, StyleSet,
+    FontRepin, FontUnpin, StyleAdd, StyleRemove, StyleSet, StyleSetSafeArea,
 };
 pub use ops::{
     EffectAdd, EffectMove, EffectRemove, EffectRestore, KeyframeRemove, KeyframeRestore,
@@ -54,7 +59,7 @@ pub use record::{
     Link, MAX_DROP_IDS, MIN_READER, RECORD_FORMAT, Record, RecordKind, encode_record, kind_name,
     record_format, resolve_ops,
 };
-pub use replay::{BoundIds, apply_committed};
+pub use replay::{BoundIds, apply_committed, apply_committed_tolerant};
 pub use schema::{json_schema, json_schema_with};
 pub use strict::{check_op_fields, check_ops_fields, check_tx_fields};
 pub use time::{Rational, check_canonical_times, frame_duration, ntsc_rate, parse_time};

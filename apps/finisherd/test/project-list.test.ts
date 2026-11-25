@@ -9,7 +9,7 @@ import { runConsole } from "../src/console/main.ts";
 import { confirmed, connectProved, hello, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { Effect, Exit } from "effect";
 import type { FinError } from "@finisher/contracts";
-import { finError } from "../src/errors.ts";
+import { finError, finErrorRaw } from "../src/errors.ts";
 import { byIdAnswer } from "../src/project-list.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 
@@ -239,7 +239,7 @@ describe("a by-id open's late refusals", () => {
     const gone = run(finError("PROJECT_NOT_FOUND", "no project file at /x/A", { path: "/x/A/finisher.project.json" }), "A");
     expect(gone._tag === "Some" && gone.value).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { projectId: "A", reason: "changed" } });
     expect(JSON.stringify(gone)).not.toContain("/x/A");
-    const busy = run(finError("LEASE_HELD", "held", {}), "A");
+    const busy = run(finErrorRaw("LEASE_HELD", "held", {}), "A");
     expect(busy._tag === "Some" && busy.value.code).toBe("LEASE_HELD");
     // By folder the caller named the path itself: the answer is unchanged.
     expect(run(late, undefined)).toMatchObject({ value: { details: { dir: "/x/B" } } });

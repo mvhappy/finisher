@@ -1,6 +1,6 @@
 // The agent session store (plan 7A Task 3b; Decisions 1, 3, 4).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +12,7 @@ import { Budget, DEFAULT_BUDGET } from "../src/agent/budget.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { MemoryLedger } from "../src/agent/ledger.ts";
 import { AgentStore, type NewSession, SERVER_RESTART } from "../src/agent/store.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { makeDiagnostics } from "../src/diagnostics.ts";
@@ -73,8 +74,8 @@ const count = (table: string, where = "1 = 1", ...args: string[]): number =>
 
 describe("agent store", () => {
   test("agent_chain_is_registered", () => {
-    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "13" });
-    for (const t of ["sessions", "runs", "nodes", "session_txs", "session_state", "approvals", "budgets", "budget_days", "session_outbox", "asset_placements"]) {
+    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "19" });
+    for (const t of ["sessions", "runs", "nodes", "session_txs", "session_state", "approvals", "budgets", "budget_days", "session_outbox", "asset_placements", "read_cursors", "workspace_tombstones"]) {
       expect(count(t)).toBe(0);
     }
   });
@@ -113,6 +114,15 @@ describe("agent store", () => {
     const plan = await store.createSession({ ...rest, mode: "plan" });
     expect(plan).not.toHaveProperty("rootBranch");
     expect(store.state(plan.id)).toEqual({ defaultBranch: "main", tries: [] });
+  });
+
+  test("tool_call_split_keeps_the_neutral_part_inline (#322): a 1 MiB input alone goes to the blob", async () => {
+    const { s, run } = await running();
+    const input = { argv: ["caption", "set-text", "g1", "--text", "y".repeat(1024 * 1024)] };
+    const { node } = await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", providerId: "p", callId: "c", payload: neutralOf("fin", input, contextOf("builtin")) });
+    expect(node.payload).toEqual({ v: 2, kind: "fin", commands: [{ id: "caption.set-text", name: "caption.set-text", argv: ["caption", "set-text", "g1", "--text"], argvMore: 1 }], raw: { tool: "fin" } });
+    expect(JSON.parse(readFileSync(join(dir, "agents", s.id, "blobs", node.blobRef!), "utf8"))).toEqual(input);
+    expect(await store.toolCall(node)).toEqual(neutralOf("fin", input, contextOf("builtin")));
   });
 
   test("node_blob_threshold", async () => {
@@ -223,7 +233,7 @@ describe("agent store", () => {
        const s = await store.createSession(JSON.parse(process.argv[3]));
        store.apply(s.id, { kind: "ready" });
        const { run } = store.startRun(s.id);
-       await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", callId: "K1", payload: { big: "z".repeat(9000) } });
+       await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", callId: "K1", payload: { tool: "fin", input: { big: "z".repeat(9000) } } });
        process.kill(process.pid, "SIGKILL");`,
     );
     await control.close();
@@ -241,7 +251,7 @@ describe("agent store", () => {
       ["toolCall", "K1"],
       ["toolResult", "K1"],
     ]);
-    expect(await store.payload(store.nodes(id!)[0]!)).toEqual({ big: "z".repeat(9000) });
+    expect((await store.toolCall(store.nodes(id!)[0]!)).raw).toEqual({ tool: "fin", input: { big: "z".repeat(9000) } });
   });
 
   test("session_txs_records_every_agent_commit", async () => {
@@ -315,6 +325,26 @@ describe("agent store", () => {
     const idle = await store.createSession(session());
     store.apply(idle.id, { kind: "ready" });
     expect(store.openApproval({ sessionId: idle.id, kind: "rule", subject: {}, argsHash: "h", expiresAt: 1 }).approval.status).toBe("expired");
+  });
+
+  test("cards_served_carry_their_remember_scopes: one stored without them gets them from what the server wrote (#592 review O3)", async () => {
+    const idle = await store.createSession(session());
+    store.apply(idle.id, { kind: "ready" });
+    const open = (kind: "rule" | "provider" | "budget", subject: unknown) => store.openApproval({ sessionId: idle.id, kind, subject, argsHash: "h", expiresAt: 1 }).approval.id;
+    const plain = open("provider", { command: "tool:Read(a.txt)" });
+    const ws = open("provider", { command: "tool:workspace_read(./a.txt)", workspace: "real" });
+    const never = open("rule", { command: "x", remember: false });
+    const kept = open("provider", { command: "tool:Read(/p/b.txt)", rememberScopes: ["session"] });
+    const budget = open("budget", { kind: "money" });
+    expect(store.approval(plain)!.subject).toMatchObject({ rememberScopes: ["session", "projectLocal", "project"] });
+    expect(store.approval(ws)!.subject).toMatchObject({ rememberScopes: ["session"] });
+    expect(store.approval(never)!.subject).toMatchObject({ rememberScopes: [] });
+    // What the server wrote stays as written (only narrowed to what it offers, #672); a budget card has no remember.
+    expect(store.approval(kept)!.subject).toMatchObject({ rememberScopes: ["session"] });
+    expect(store.approval(budget)!.subject).toEqual({ kind: "money" });
+    // A listing serves them too.
+    const listed = new Map(store.approvals(idle.id).map((a) => [a.id, (a.subject as { rememberScopes?: unknown }).rememberScopes]));
+    expect([plain, ws, never, kept, budget].map((id) => listed.get(id))).toEqual([["session", "projectLocal", "project"], ["session"], [], ["session"], undefined]);
   });
 
   test("ledger_matches_the_memory_ledger", async () => {

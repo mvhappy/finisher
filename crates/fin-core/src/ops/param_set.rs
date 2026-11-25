@@ -7,6 +7,10 @@
 //!   `NOT_FOUND`; replay fails on them too); a range (`INVALID_RANGE`), a path animated by
 //!   keyframes (`PARAM_ANIMATED`), a locked track and a speed whose source extent leaves the
 //!   asset are policy.
+//! - `params.<name>` of a generator item has no spec until 8H: a client edit is `INVALID_OP
+//!   {reason: notYet}`, while replay and internal applies store any value within the
+//!   structural bounds of [`crate::ops::util::kind_params`]. So are the params of an effect of
+//!   a kind with no spec (a pack's): `PARAM_UNKNOWN` from a client, the same bounds otherwise.
 //! - The change is the item's with `path` set, or, for `effects.<fx>.<param>`, the effect's
 //!   (`kind: effect`, id `<item>/<fx>`, Decision 20), so the footprint touches `Param(path)`
 //!   of that entity: two sets of one parameter conflict (`SAME_PARAM`), others merge.
@@ -18,6 +22,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{ItemBody, ParamValue, Project};
+use crate::ops::util::kind_params::{self, kind_gate};
 use crate::ops::util::param_check::{about_item, check_value};
 use crate::ops::util::paths::resolve_path;
 use crate::ops::util::{
@@ -103,17 +108,33 @@ pub(crate) fn apply(
             ItemBody::Graphic { asset: a, .. } => asset(project, a)?.lottie.as_ref(),
             _ => None,
         };
-        let scope = ScopeOf::Item { item: it, template };
-        let spec = params::find(&scope, &path).map_err(|e| about_item(e, &id))?;
-        if let Some(v) = &mut value {
-            check_value(project, spec, &path, v, bindings).map_err(|e| about_item(e, &id))?;
+        // The lock first, as `effect.add`: a locked track is the conflict a person resolves,
+        // which a kind's `notYet` (an update to wait for) must not mask (#607).
+        check_unlocked(track, Some(&id), bindings)?;
+        let kind_param = kind_gate(it, &path, bindings)?;
+        if kind_param {
+            // No spec until 8H: the structural bounds of `kind_params` only. A new name counts
+            // against the cap with the entity's params and keyframed names.
+            if let Some(v) = &mut value {
+                kind_params::check_value(project, bindings, &path, v)?;
+                kind_params::check_new_name(it, &path)?;
+            }
+        } else {
+            let scope = ScopeOf::Item { item: it, template };
+            let spec = params::find(&scope, &path).map_err(|e| about_item(e, &id))?;
+            if let Some(v) = &mut value {
+                check_value(project, spec, &path, v, bindings).map_err(|e| about_item(e, &id))?;
+            }
         }
         if path == "speed" {
             check_speed_value(project, ti, ci, value.as_ref(), bindings)?;
         }
-        check_unlocked(track, Some(&id), bindings)?;
+        // `PARAM_ANIMATED` is the client's rule: no client sets a kind param, and its inverse
+        // re-sets the stored value under keys added since.
         let animated = it.common.keyframes.get(&path).map_or(0, Vec::len);
-        check_static(animated, &id, &path, bindings)?;
+        if !kind_param {
+            check_static(animated, &id, &path, bindings)?;
+        }
     }
     let track = ti.get_mut(project);
     let track_id = track.id.clone();

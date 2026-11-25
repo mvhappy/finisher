@@ -31,7 +31,9 @@ use fin_core::{
     Rational, SCHEMA_VERSION, TrackAdd, TrackKind, Tx, Word, apply_tx,
 };
 use fin_jobs::HostMsg;
-use fin_media::jobs::{LookParams, LookResult, ManifestFonts, PlanSample, RenderManifest};
+use fin_media::jobs::{
+    InputName, LookParams, LookResult, ManifestFonts, PlanSample, RenderManifest,
+};
 use fin_media::{Size, frame_at};
 use fin_text::{FontBytes, Measurer};
 use media_support::{Fixture, OUT, gpu_or_skip, plan_hash, r, read_png, worker_env};
@@ -146,6 +148,9 @@ impl CaptionFixture {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
         fx.project = apply_tx(&fx.project, &tx, &mut MemIds::after(&fx.project))
@@ -164,9 +169,11 @@ impl CaptionFixture {
     fn manifest(&self) -> RenderManifest {
         let mut m = self.fx.manifest();
         m.fonts = ManifestFonts {
-            cache: Some(self.fonts.to_str().unwrap().into()),
+            cache_input: Some(InputName::fonts()),
             files: Vec::new(),
         };
+        self.fx
+            .bind(InputName::fonts(), support::bound_dir(&self.fonts));
         m
     }
 

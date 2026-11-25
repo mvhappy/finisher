@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::Manager;
+use crate::engine::Engine;
 use crate::{encode, guarded, reject};
 
 /// `fonts.fetch`: what to fetch. Every list may be empty; `pinned` names an open project
@@ -160,6 +161,26 @@ impl FontManager {
             let shas = m.targets(&req).map_err(reject)?;
             m.fetch_now(&shas).map_err(reject)?;
             encode(&m.status())
+        })
+    }
+}
+
+#[napi]
+impl Engine {
+    /// Sets where the project's font assets' locations lead (the `Roots` JSON,
+    /// `media/roots.ts` `rootsOf`; arch D40) and reads what every branch pins again with them.
+    /// Until it is called the project folder alone is mapped, so a font asset below a library or
+    /// linked folder has no file to measure with. Call it after open and whenever a library or
+    /// linked folder is added, mapped or removed. Rejects `INVALID_REQUEST {field: roots}`.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn set_roots<'e>(&self, env: &'e Env, roots: String) -> Result<Object<'e>> {
+        let shared = self.inner.clone();
+        self.offload(env, move || {
+            let roots = crate::media::roots::parse(&roots).map_err(reject)?;
+            crate::engine::with_store(&shared, |s| {
+                shared.fonts.set_roots(s, roots);
+                Ok("null".to_owned())
+            })
         })
     }
 }

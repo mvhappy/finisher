@@ -12,20 +12,8 @@ import { answerChallenge, issueChallenge } from "../src/auth/challenges.ts";
 import { authDir } from "../src/auth/keys.ts";
 import { connectConsole } from "../src/console/client.ts";
 import { CONFIRM_TRIES } from "../src/console/confirm.ts";
-import {
-  ANALYSIS_CONFLICT_CODES,
-  ANALYSIS_UNAVAILABLE_CODES,
-  CONFLICT_CODES,
-  DENIED_CODES,
-  exitCodeOf,
-  JOB_RESULT_CODES,
-  MEDIA_UNAVAILABLE_CODES,
-  MEDIA_VALIDATION_CODES,
-  PENDING_CODES,
-  UNAVAILABLE_CODES,
-  USAGE_CODES,
-  VALIDATION_CODES,
-} from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
+import { printFailure } from "../src/console/format.ts";
 import { isServeCommand, runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { person } from "./support/person.ts";
@@ -33,7 +21,6 @@ import type { Connection } from "../src/connections.ts";
 import { connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
 let tmp: string;
 let serverData: string;
@@ -155,25 +142,14 @@ describe("dispatch and connection", () => {
     expect((await run(["help"])).out).toContain("needs an interactive terminal");
   });
 
-  test("exit codes mirror fin's (crates/fin/src/output_codes.rs)", () => {
-    const rs = ["output_codes.rs", "output_codes_agent.rs", "output_codes_media.rs", "output_codes_analysis.rs"].map((f) => readFileSync(join(REPO, "crates/fin/src", f), "utf8")).join("\n");
-    const list = (name: string) => {
-      const body = new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`).exec(rs)![1]!.replace(/\/\/.*$/gm, "");
-      return [...body.matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]);
-    };
-    // The Rust tables of one exit are split across files (`output_codes_agent.rs`, 7G Task 1): compare as sets of codes.
-    const same = (ts: ReadonlyArray<string>, ...names: string[]) => expect([...ts].sort()).toEqual(names.flatMap(list).sort());
-    same(DENIED_CODES, "DENIED_CODES", "AGENT_DENIED_CODES");
-    same(PENDING_CODES, "PENDING_CODES");
-    same(USAGE_CODES, "USAGE_CODES", "AGENT_USAGE_CODES");
-    same(CONFLICT_CODES, "CONFLICT_CODES", "AGENT_CONFLICT_CODES");
-    same(JOB_RESULT_CODES, "JOB_RESULT_CODES");
-    same(UNAVAILABLE_CODES, "UNAVAILABLE_CODES", "AGENT_UNAVAILABLE_CODES");
-    same(VALIDATION_CODES, "VALIDATION_CODES", "AGENT_VALIDATION_CODES");
-    same(MEDIA_VALIDATION_CODES, "MEDIA_VALIDATION_CODES");
-    same(MEDIA_UNAVAILABLE_CODES, "MEDIA_UNAVAILABLE_CODES");
-    same(ANALYSIS_CONFLICT_CODES, "ANALYSIS_CONFLICT_CODES");
-    same(ANALYSIS_UNAVAILABLE_CODES, "ANALYSIS_UNAVAILABLE_CODES");
+  test("exit codes come from the catalogue (#323)", () => {
+    const o = { out: () => {}, err: () => {} };
+    const exit = (code: string) => printFailure(o, { code, message: "m" });
+    expect(exit("SCOPE_DENIED")).toBe(7);
+    expect(exit("APPROVAL_PENDING")).toBe(8);
+    expect(exit("MEDIA_BUSY")).toBe(5);
+    expect(exit("NO_SUCH_CODE_EVER")).toBe(6);
+    for (const code of ["SCOPE_DENIED", "APPROVAL_PENDING", "MEDIA_BUSY", "NO_SUCH_CODE_EVER"]) expect(exit(code), code).toBe(exitCodeOf(code));
   });
 
   test("8C's model codes exit as the plan says (Task 13)", () => {
@@ -194,12 +170,6 @@ describe("dispatch and connection", () => {
 
   test("6D's SVG refusals are validation (Task 14)", () => {
     for (const code of ["SVG_UNSAFE", "SVG_INVALID"]) expect(exitCodeOf(code), code).toBe(3);
-  });
-
-  test("exit_code_parity: 6E's export codes exit as the plan says (Task 14)", () => {
-    const validation = ["ORIGINALS_MISSING", "ASSET_CHANGED", "CAPTIONS_UNMEASURED", "MATTE_MISSING", "LUT_INVALID", "TEMPLATE_INVALID", "LAYER_UNAVAILABLE", "REV_UNAVAILABLE", "EXPORT_DESTINATION", "FORMAT_TEMPLATE_INVALID", "AUDIO_EFFECT_UNAVAILABLE"];
-    for (const code of validation) expect(exitCodeOf(code), code).toBe(3);
-    for (const code of ["EXPORT_TEMPLATE_UNSUPPORTED", "ENCODE_FAILED", "CODEC_UNAVAILABLE"]) expect(exitCodeOf(code), code).toBe(5);
   });
 });
 
@@ -357,7 +327,7 @@ describe("read-only, service and confirmed commands", () => {
     await start();
     const [status, plain, audit, nonsense] = await spawnedAll([["status", "--json"], ["status"], ["audit", "--json", "--limit", "5"], ["audit", "--kind", "nonsense"]]);
     expect(status!.code).toBe(0);
-    expect(JSON.parse(status!.out)).toMatchObject({ protocol: 2, envId: server!.info.envId, pid: server!.info.pid, journal: { enabled: expect.any(Boolean) } });
+    expect(JSON.parse(status!.out)).toMatchObject({ protocolVersion: 2, envId: server!.info.envId, pid: server!.info.pid, journal: { enabled: expect.any(Boolean) } });
     expect(plain!.out).toContain("Finisher server");
     expect(audit!.code).toBe(0);
     expect(Array.isArray(JSON.parse(audit!.out).entries)).toBe(true);
@@ -519,7 +489,7 @@ describe("library commands (plan 5D Task 14)", () => {
     const c = await connectProved(server!, "console");
     try {
       for (let i = 0; i < 1500; i++) {
-        const { library: l } = ok<{ library: { lastScan?: { outcome: string } } }>(await c.call("library.status", { id }));
+        const { libraryView: l } = ok<{ libraryView: { lastScan?: { outcome: string } } }>(await c.call("library.status", { id }));
         if (l.lastScan !== undefined) return void expect(l.lastScan.outcome).toBe("succeeded");
         await new Promise((r) => setTimeout(r, 20));
       }

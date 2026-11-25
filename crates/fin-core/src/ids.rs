@@ -47,6 +47,8 @@ pub enum IdKind {
     /// Keyframes, from one project-wide counter, addressed as `(item, path, key)` (spec
     /// §5.12): a split copies keys with their ids.
     Keyframe,
+    /// Generator items (schema 9, arch D47).
+    Generator,
 }
 
 impl IdKind {
@@ -69,6 +71,7 @@ impl IdKind {
             IdKind::Link => "lk",
             IdKind::Style => "st",
             IdKind::Keyframe => "kf",
+            IdKind::Generator => "gen",
         }
     }
 
@@ -81,6 +84,7 @@ impl IdKind {
             ItemBody::Image { .. } => IdKind::Image,
             ItemBody::Adjustment {} => IdKind::Adjustment,
             ItemBody::Nested { .. } => IdKind::Nested,
+            ItemBody::Generator { .. } => IdKind::Generator,
         }
     }
 
@@ -94,6 +98,7 @@ impl IdKind {
                 | IdKind::Image
                 | IdKind::Adjustment
                 | IdKind::Nested
+                | IdKind::Generator
         )
     }
 
@@ -107,7 +112,7 @@ pub trait IdAlloc {
 }
 
 /// Every kind, in declaration order.
-pub const ID_KINDS: [IdKind; 17] = [
+pub const ID_KINDS: [IdKind; 18] = [
     IdKind::Asset,
     IdKind::Track,
     IdKind::Clip,
@@ -125,6 +130,7 @@ pub const ID_KINDS: [IdKind; 17] = [
     IdKind::Link,
     IdKind::Style,
     IdKind::Keyframe,
+    IdKind::Generator,
 ];
 
 /// In-memory counters, one per kind; the next id is one past the last allocated.

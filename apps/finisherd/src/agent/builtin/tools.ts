@@ -2,6 +2,7 @@
 // tool (argv, no shell) and three workspace file tools confined to `workspace/<sessionId>/`.
 // The definitions are static JSON, so `toolsHash` is identical across sessions; the executor
 // is what the runtime runs each announced call with (`RuntimeDeps.tools.builtin`).
+import type { KnownToolKind } from "@finisher/contracts";
 import { blake3Hex } from "@finisher/fin-node";
 import { finError } from "../../errors.ts";
 import type { ToolCall, ToolExecutor, ToolOutcome } from "../runtime-deps.ts";
@@ -9,6 +10,9 @@ import { type FinIndex, finIndex, PROJECT_DIR_ENV, runFinTool } from "./fin-tool
 import { causeOf, pathFree } from "./path-free.ts";
 import type { ToolDef } from "./request.ts";
 import { WORKSPACE_TOOLS, type WorkspaceToolName, workspaceTool } from "./workspace-tools.ts";
+
+/** The kind of each of the built-in agent's tools (a `toolCall` node's, #322; `tool-call.ts`). */
+export const TOOL_KINDS: Readonly<Record<string, KnownToolKind>> = { fin: "fin", workspace_read: "workspace", workspace_write: "workspace", workspace_list: "workspace" };
 
 export const FIN_TOOL = "fin";
 
@@ -169,7 +173,7 @@ async function runOne(deps: BuiltinToolsDeps, call: ToolCall, signal: AbortSigna
     );
   }
   if ((WORKSPACE_TOOLS as ReadonlyArray<string>).includes(call.tool)) {
-    return workspaceTool(call.tool as WorkspaceToolName, call.input, call.cwd);
+    return workspaceTool(call.tool as WorkspaceToolName, call.input, call.cwd, call.opened === undefined ? {} : { opened: call.opened });
   }
   throw finError("USAGE", `no tool named ${call.tool}`, { tool: call.tool, tools: [...TOOL_NAMES] });
 }

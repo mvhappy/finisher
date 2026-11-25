@@ -284,14 +284,14 @@ export class RemoteListener {
             delete running.warning;
           } catch (e) {
             // The old context stays; `server.status` says why.
-            running.warning = { code: "TLS_FILES_INVALID", reason: (e as ServerStartError).details?.reason ?? "unreadable", message: "the new certificate files cannot be used; the listener keeps the old ones" };
+            running.warning = { code: "TLS_FILES_INVALID", message: "the new certificate files cannot be used; the listener keeps the old ones", details: { reason: (e as ServerStartError).details?.reason ?? "unreadable" } };
           }
         };
         const timer = setInterval(() => {
           running.reload?.();
           // An owner's certificate that ends while it runs (an unrenewed `tailscale cert`) warns.
           if (running.warning === undefined && Date.now() > running.notAfter) {
-            running.warning = { code: "TLS_FILES_INVALID", reason: "expired", message: "the certificate files expired; renew them" };
+            running.warning = { code: "TLS_FILES_INVALID", message: "the certificate files expired; renew them", details: { reason: "expired" } };
           }
         }, FILES_POLL_MS);
         timer.unref();

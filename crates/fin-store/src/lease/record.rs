@@ -123,13 +123,22 @@ pub(crate) enum Seen {
 /// transient errors ([`fsio::is_transient`]) for up to [`fsio::RETRIES`] × [`fsio::RETRY_DELAY`].
 /// `Err` is "unreadable": held when acquiring; when fencing, that look cannot tell (`fence`).
 pub(crate) fn read(path: &Path) -> io::Result<Seen> {
+    read_with(path, &|| fsio::read_uncached_once(path))
+}
+
+/// [`read`], the bytes read by `bytes` (the release reads through the folder's handle,
+/// `super::folder`). `path` names the record, for test faults.
+pub(crate) fn read_with(path: &Path, bytes: &dyn Fn() -> io::Result<Vec<u8>>) -> io::Result<Seen> {
+    // Read only by the test faults: a build without them still takes it (#649).
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = path;
     let mut attempt = 0;
     loop {
         #[cfg(any(test, feature = "test-hooks"))]
         if let Some(seen) = injected(path) {
             return seen;
         }
-        match fsio::read_uncached_once(path) {
+        match bytes() {
             Ok(bytes) => {
                 return Ok(match decode(&bytes) {
                     Some(r) => Seen::Valid(r),
@@ -157,6 +166,15 @@ const SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 /// after that is returned as such; the holder then cannot tell, and retries (the self-fence
 /// deadline bounds it).
 pub(crate) fn read_settled(path: &Path) -> io::Result<Seen> {
+    read_settled_with(path, &|| fsio::read_uncached_once(path))
+}
+
+/// [`read_settled`] through [`read_with`].
+pub(crate) fn read_settled_with(
+    path: &Path,
+    bytes: &dyn Fn() -> io::Result<Vec<u8>>,
+) -> io::Result<Seen> {
+    let read = |path: &Path| read_with(path, bytes);
     let mut seen = read(path);
     for _ in 0..SETTLE_READS {
         if !matches!(seen, Ok(Seen::Corrupt(_))) {

@@ -25,6 +25,7 @@ import { jobs0005 } from "../control/migrations/jobs/0005.ts";
 import { jobs0006 } from "../control/migrations/jobs/0006.ts";
 import { ulid } from "../control/ulid.ts";
 import { EngineStateStore } from "./engine-state.ts";
+import { withObjects } from "./view-objects.ts";
 import type { ItemOutcome } from "./kinds.ts";
 
 // 0002 only adds a column an older reader ignores and 0003 only indexes. 0004's `host` must not be
@@ -216,10 +217,10 @@ function toRow(r: Row, itemErrors: ReadonlyArray<JobItemError>): JobRow {
   return v as JobRow;
 }
 
-/** The public view of a row (the engine's own columns removed). */
+/** The public view of a row (the engine's own columns removed; open values objects, `view-objects.ts`). */
 export function viewOf(row: JobRow): JobView {
   const { phase: _p, checkpoint: _c, extra: _e, host: _h, isolation: _i, stats: _s, pausedFrom: _f, idemScope: _k, ...view } = row;
-  return view;
+  return withObjects(view);
 }
 
 const COLUMNS =

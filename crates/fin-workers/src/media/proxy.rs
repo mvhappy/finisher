@@ -37,12 +37,11 @@ use fin_core::CoreError;
 use fin_core::events::payloads::{JobMedia, RenderPhase};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, ProgressUnit, StartJob};
-use fin_library::{Expect, OpenError, RawRel, open_for_read};
 use fin_media::backend::{EncodePurpose, backend};
 use fin_media::cache::{EntryEncoder, EntryFile, EntryMeta, META_FILE};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ProxyAudioSkipped, ProxyCodec, ProxyParams, ProxyResult,
-    ProxySourceAudio, RenderManifest, audio_unavailable_code, gop, proxy_key, source_audio,
+    ProxyAudioSkipped, ProxyCodec, ProxyParams, ProxyResult, ProxySourceAudio,
+    audio_unavailable_code, gop, proxy_key, source_audio,
 };
 use fin_media::table_bin::{self, TABLE_FILE};
 use fin_media::{ColourTags, MediaInfo, VideoTrackInfo};
@@ -51,8 +50,9 @@ use serde_json::{Value, json};
 
 use super::diag::{self, RunFacts};
 use super::encode_pipeline::{self, Frames, Track};
-use super::inputs::{self, MANIFEST_CAP};
-use super::open_cache::{WORKER_MAX_PIXELS, absent, open_original_in};
+use super::inputs;
+pub(super) use super::job_sources::{manifest_asset, open_asset, open_library};
+use super::open_cache::WORKER_MAX_PIXELS;
 use super::sources::micros_since;
 use super::{Warm, job_error, look, proxy_audio, scale};
 
@@ -113,35 +113,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
 /// The original, opened: the file and how to name it in errors.
 fn open_source(p: &ProxyParams, ctx: &JobCtx<'_>, dir: &JobDir, warm: &Warm) -> Result<File, Fail> {
     if let Some(f) = &p.file {
-        let invalid = |what: &str| {
-            item(
-                "JOB_PARAMS_INVALID",
-                format!("params.file.{what}: not fin-library's wire form"),
-                json!({ "field": format!("file.{what}") }),
-            )
-        };
-        let rel: RawRel = serde_json::from_value(f.rel.clone()).map_err(|_| invalid("rel"))?;
-        let expect: Expect =
-            serde_json::from_value(f.expect.clone()).map_err(|_| invalid("expect"))?;
-        let root = Path::new(&f.root);
-        if !root.is_absolute() {
-            return Err(item(
-                "JOB_PARAMS_INVALID",
-                "params.file.root: not absolute".into(),
-                json!({ "field": "file.root" }),
-            ));
-        }
-        return open_for_read(root, &rel, &expect, f.hydrate).map_err(|e| {
-            let code = match &e {
-                OpenError::CloudOnly => "FILE_CLOUD_ONLY",
-                OpenError::Changed => "FILE_CHANGED",
-                OpenError::NotFound => "FILE_NOT_FOUND",
-                OpenError::Escapes | OpenError::NameSurrogate => "INVALID_PATH",
-                OpenError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => "FILE_NOT_FOUND",
-                OpenError::Io(_) => "ASSET_UNREADABLE",
-            };
-            item(code, e.to_string(), json!({ "library": f.library }))
-        });
+        return open_library(ctx, dir, warm, f);
     }
     open_asset(
         ctx,
@@ -152,71 +124,11 @@ fn open_source(p: &ProxyParams, ctx: &JobCtx<'_>, dir: &JobDir, warm: &Warm) -> 
     )
 }
 
-/// The manifest's entry for `asset`; its fingerprint must be `fingerprint` (else `ASSET_CHANGED`).
-pub(super) fn manifest_asset(
-    ctx: &JobCtx<'_>,
-    dir: &JobDir,
-    asset: &str,
-    fingerprint: &str,
-) -> Result<ManifestAsset, Fail> {
-    let manifest: RenderManifest =
-        inputs::read_json(ctx, dir, "in/manifest.json", MANIFEST_CAP).map_err(Fail::Job)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(Fail::Job(JobError::new(
-            "JOB_INPUT_INVALID",
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-        )));
-    }
-    let a = manifest.asset(asset).ok_or_else(|| {
-        Fail::Job(
-            JobError::new(
-                "JOB_INPUT_INVALID",
-                format!("the manifest does not name asset {asset}"),
-            )
-            .with_details(json!({ "file": "in/manifest.json", "asset": asset })),
-        )
-    })?;
-    if a.fingerprint != fingerprint {
-        return Err(item(
-            "ASSET_CHANGED",
-            format!("asset {asset} is not the content the job was asked for"),
-            json!({ "asset": asset, "reason": "fingerprint" }),
-        ));
-    }
-    Ok(a.clone())
-}
-
-/// A project asset's original, opened through the manifest and 6A's no-follow opener.
-pub(super) fn open_asset(
-    ctx: &JobCtx<'_>,
-    dir: &JobDir,
-    warm: &Warm,
-    asset: &str,
-    fingerprint: &str,
-) -> Result<File, Fail> {
-    let a = manifest_asset(ctx, dir, asset, fingerprint)?;
-    let missing = |reason: &str, message: String| {
-        item(
-            "ORIGINALS_MISSING",
-            message,
-            json!({ "asset": asset, "reason": reason }),
-        )
-    };
-    let original = a.original.as_ref().ok_or_else(|| {
-        let (message, details) = absent(&a);
-        item("ORIGINALS_MISSING", message, details)
-    })?;
-    open_original_in(original, warm.sources.confined()).map_err(|r| missing(r.reason, r.message))
-}
-
-/// Test builds only: a fingerprint starting `test-crash-` aborts the worker (the engine's
-/// isolation then poisons the item: `rememberPoison`).
+/// Test builds only: a fingerprint naming `Crash` (`fp_faults`) aborts the worker (the
+/// engine's isolation then poisons the item: `rememberPoison`).
 #[cfg(feature = "test-hooks")]
 fn test_crash(fp: &str) {
-    if fp.starts_with("test-crash-") {
+    if super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::Crash) {
         std::process::abort();
     }
 }
@@ -241,6 +153,7 @@ fn make(
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;
+    reader.set_cancel(warm.sources.cancel());
     let decoder = reader.backend().0;
     let decoder_class = backend(decoder)
         .map(|b| b.class)
@@ -595,5 +508,25 @@ impl Frames for Source<'_, '_> {
 
     fn output(&mut self) -> Result<File, CoreError> {
         fin_shm::create_output(&self.path).map_err(|e| inputs::relative(self.dir, e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #555: a decode a cancel cut short fails the job (`proxy`, `thumbs`, `frames`: their
+    /// decodes reach `Fail` through this), never the item it was making.
+    #[test]
+    fn a_cancelled_decode_is_the_jobs_failure_not_the_items() {
+        let e = CoreError::new("JOB_CANCELLED", "the decoder's wait was cancelled");
+        let Fail::Job(e) = Fail::from(e) else {
+            panic!("an item failure")
+        };
+        assert_eq!(e.code, "JOB_CANCELLED");
+        assert!(matches!(
+            Fail::from(CoreError::new("DECODE_FAILED", "x")),
+            Fail::Item(_)
+        ));
     }
 }

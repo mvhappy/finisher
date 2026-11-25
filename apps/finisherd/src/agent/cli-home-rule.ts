@@ -350,7 +350,11 @@ export interface CliHomeRule {
    * inventory source may lie there, nor in any session's workspace, at any check (`cli-overlap.ts`).
    */
   readonly writable?: readonly string[];
-  /** As `writable`, read afresh at each check (the sandbox's: the server's known projects can change; review 7D codexo-14). */
+  /**
+   * As `writable`, read afresh at each check (the sandbox's: the server's known projects can change;
+   * review 7D codexo-14). The permission engine reads it on the main thread and the path worker
+   * spells it (`path-job.ts`, #288), so it should name the roots as given and resolve nothing.
+   */
   readonly writableNow?: () => readonly string[];
 }
 

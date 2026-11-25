@@ -7,16 +7,17 @@
 // `checking` forever (review S2).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants, copyFileSync, lstatSync, mkdtempSync, openSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
-import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
-import { makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { type CheckEngine, type EnsureOutcome, makeSvgChecks } from "../src/media/svg-check.ts";
+import type { SvgVerdict } from "../src/media/svg-check-verdict.ts";
+import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_OBSERVATIONS_KEPT, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type FileId, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
 
 let dir: string;
@@ -36,7 +37,22 @@ function pass(blake3: string, fingerprint = "fp1:a"): SvgVerdict {
 }
 
 /** A registry over `assets` of `main`, the project's folder `dir`, and checks over `verdicts` (by the bytes' hash). */
-function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true, outcome: EnsureOutcome = { kind: "verdict" }) {
+/**
+ * Schema 9 (arch D40): a fixture asset's `path` as the location the record holds, below the
+ * project folder when relative, schema 8's string (a `legacy` root) when absolute.
+ */
+function located(assets: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(assets).map(([id, a]) => {
+      const { path, ...rest } = a as { path?: unknown };
+      if (typeof path !== "string") return [id, a];
+      return [id, { ...rest, location: { root: { kind: isAbsolute(path) ? "legacy" : "project" }, path } }];
+    }),
+  );
+}
+
+function fixture(given: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true, outcome: EnsureOutcome = { kind: "verdict" }) {
+  const assets = located(given);
   const ensured: Array<[string, string, string | undefined]> = [];
   const digested: number[] = [];
   const deps: SvgVerdictDeps = {
@@ -213,15 +229,154 @@ describe("media.svgVerdict", () => {
     const path = join(dir, "h.svg");
     writeFileSync(path, svg("#abc"));
     const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#abc")), pass(hashOf(svg("#abc")), "fp1:h")]]);
-    const { deps, digested } = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    const fixed = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    const digested = fixed.digested;
+    // The file settled long ago (a hash of a file stamped this lately is not kept: the racy rule),
+    // and its identity is kept once it has been seen unchanged past the granularity (#600).
+    let mono = 0;
+    const deps: SvgVerdictDeps = { ...fixed.deps, now: () => Date.now() + 60_000, monotonic: () => mono };
+    expect((await ok(deps, "h")).state).toBe("pass");
+    mono += SVG_STAMP_GRANULARITY_MS + 1;
     expect((await ok(deps, "h")).state).toBe("pass");
     expect((await ok(deps, "h")).state).toBe("pass");
-    expect(digested).toHaveLength(1);
+    expect((await ok(deps, "h")).state).toBe("pass");
+    expect(digested).toHaveLength(2);
     // New bytes (another size and mtime): hashed again, and checked.
     writeFileSync(path, svg("#abcdef"));
     utimesSync(path, new Date(), new Date(Date.now() + 5_000));
     expect(await ok(deps, "h")).toEqual({ state: "checking", blake3: hashOf(svg("#abcdef")) });
+    expect(digested).toHaveLength(3);
+  });
+
+  test("svg_verdict_racy_stamp_is_hashed_again", async () => {
+    // A file system with coarse stamps (FAT's 2 s, exFAT's 10 ms, a kernel tick): a same-size
+    // rewrite in the tick of the stamp keeps the file's identity. Its hash is trusted only once the
+    // stamp is older than [`SVG_STAMP_GRANULARITY_MS`] when the read starts (git's racy-index rule;
+    // #277), so the rewrite's bytes are hashed, never the old bytes' BLAKE3 answered.
+    let clock = 1_700_000_000_000;
+    const stamp = BigInt(clock) * 1_000_000n;
+    const id = { dev: 1n, ino: 77n, size: BigInt(svg("#aaaaaa").length), mtimeNs: stamp, ctimeNs: stamp };
+    let bytes = svg("#aaaaaa");
+    const { deps, digested } = fixture({ r: { id: "r", kind: "svg", path: "racy.svg", fingerprint: "fp1:r" } }, new Map());
+    let mono = 0;
+    const hooked: SvgVerdictDeps = { ...deps, now: () => clock, monotonic: () => mono, fs: { stat: async () => id, read: async () => new TextEncoder().encode(bytes) } };
+    expect(await ok(hooked, "r")).toEqual({ state: "checking", blake3: hashOf(svg("#aaaaaa")) });
+    bytes = svg("#bbbbbb");
+    expect(await ok(hooked, "r")).toEqual({ state: "checking", blake3: hashOf(svg("#bbbbbb")) });
     expect(digested).toHaveLength(2);
+    // Past the granularity the stamp would have moved with any rewrite: the hash is kept and trusted.
+    clock += SVG_STAMP_GRANULARITY_MS + 1;
+    mono += SVG_STAMP_GRANULARITY_MS + 1;
+    expect((await ok(hooked, "r")).blake3).toBe(hashOf(svg("#bbbbbb")));
+    expect((await ok(hooked, "r")).blake3).toBe(hashOf(svg("#bbbbbb")));
+    expect(digested).toHaveLength(3);
+  });
+
+  /** A fake file `stamped.svg` with the stamp `stampNs` (both mtime and ctime), on clocks the test moves (#600). */
+  function stampedFile(stampNs: bigint, wall: number) {
+    const clocks = { wall, mono: 0 };
+    let bytes = svg("#c0c0c0");
+    const { deps, digested } = fixture({ st: { id: "st", kind: "svg", path: "stamped.svg", fingerprint: "fp1:st" } }, new Map());
+    const hooked: SvgVerdictDeps = {
+      ...deps,
+      now: () => clocks.wall,
+      monotonic: () => clocks.mono,
+      fs: {
+        stat: async () => ({ dev: 1n, ino: 900n, size: BigInt(bytes.length), mtimeNs: stampNs, ctimeNs: stampNs }),
+        read: async () => new TextEncoder().encode(bytes),
+      },
+    };
+    return {
+      clocks,
+      deps: hooked,
+      digested,
+      rewrite: (b: string) => (bytes = b),
+      poll: async () => (await ok(hooked, "st")).blake3,
+    };
+  }
+  const G = SVG_STAMP_GRANULARITY_MS;
+  const WALL = 1_700_000_000_000;
+
+  test("svg_verdict_racy_rule_exact_boundary", async () => {
+    // The wall-clock rule: a stamp exactly the granularity old is still racy; a nanosecond older is not.
+    const at = stampedFile(BigInt(WALL - G) * 1_000_000n, WALL);
+    await at.poll();
+    at.clocks.mono = G + 1;
+    await at.poll();
+    await at.poll();
+    expect(at.digested).toHaveLength(3);
+    const past = stampedFile(BigInt(WALL - G) * 1_000_000n - 1n, WALL);
+    await past.poll();
+    past.clocks.mono = G + 1;
+    await past.poll();
+    await past.poll();
+    expect(past.digested).toHaveLength(2);
+    // The monotonic rule: seen unchanged for just under the granularity, not kept; just over, kept.
+    const mono = stampedFile(BigInt(WALL - 60_000) * 1_000_000n, WALL);
+    await mono.poll();
+    mono.clocks.mono = G - 0.001;
+    await mono.poll();
+    expect(mono.digested).toHaveLength(2);
+    mono.clocks.mono = G + 0.001;
+    await mono.poll();
+    await mono.poll();
+    expect(mono.digested).toHaveLength(3);
+  });
+
+  test("svg_verdict_clock_step_does_not_settle_a_racy_file", async () => {
+    // A forward step of the host's clock (NTP) makes a stamp look old; the file was seen for less
+    // than the granularity, so a rewrite in its stamp's tick can still be on the way: not kept.
+    const f = stampedFile(BigInt(WALL) * 1_000_000n, WALL);
+    expect(await f.poll()).toBe(hashOf(svg("#c0c0c0")));
+    f.clocks.wall += 3_600_000;
+    f.clocks.mono += 100;
+    expect(await f.poll()).toBe(hashOf(svg("#c0c0c0")));
+    // A same-size rewrite in the stamp's tick (same identity): its bytes are answered, not the old hash.
+    f.rewrite(svg("#c1c1c1"));
+    f.clocks.mono += 100;
+    expect(await f.poll()).toBe(hashOf(svg("#c1c1c1")));
+    expect(f.digested).toHaveLength(3);
+    // Seen unchanged past the granularity: kept.
+    f.clocks.mono += G;
+    expect(await f.poll()).toBe(hashOf(svg("#c1c1c1")));
+    expect(await f.poll()).toBe(hashOf(svg("#c1c1c1")));
+    expect(f.digested).toHaveLength(4);
+  });
+
+  test("svg_verdict_future_stamp_settles_on_the_monotonic_clock", async () => {
+    // A file stamped ahead of this host's clock (`touch -d`, an extracted archive, a file server
+    // ahead): hashed once more, then served from the cache once seen unchanged past the granularity,
+    // not re-read on every poll until that date.
+    const f = stampedFile(BigInt(WALL + 86_400_000) * 1_000_000n, WALL);
+    await f.poll();
+    f.clocks.mono = G / 2;
+    await f.poll();
+    expect(f.digested).toHaveLength(2);
+    f.clocks.mono = G + 1;
+    await f.poll();
+    for (let i = 0; i < 5; i++) await f.poll();
+    expect(f.digested).toHaveLength(3);
+  });
+
+  test("svg_verdict_observations_are_bounded", async () => {
+    // Identities seen but not yet settled are bounded (oldest out first): one pushed out is seen
+    // afresh, so its hash is not kept on the strength of a forgotten observation.
+    const assets: Record<string, unknown> = { st: { id: "st", kind: "svg", path: "stamped.svg", fingerprint: "fp1:st" } };
+    for (let i = 0; i <= SVG_OBSERVATIONS_KEPT; i++) assets[`o${i}`] = { id: `o${i}`, kind: "svg", path: `o${i}.svg`, fingerprint: `fp1:o${i}` };
+    const f = stampedFile(BigInt(WALL - 60_000) * 1_000_000n, WALL);
+    const { deps } = fixture(assets, new Map());
+    // Each other file's stat is a new identity (one observation per poll).
+    let ino = 1n;
+    const stat = f.deps.fs?.stat as (p: string) => Promise<FileId>;
+    const d: SvgVerdictDeps = { ...f.deps, registry: deps.registry, fs: { ...f.deps.fs, stat: async (p) => ({ ...(await stat(p)), ...(p.endsWith("stamped.svg") ? {} : { ino: ino++ }) }) } };
+    await ok(d, "st");
+    for (let i = 0; i <= SVG_OBSERVATIONS_KEPT; i++) await ok(d, `o${i}`);
+    f.clocks.mono = G + 1;
+    const before = f.digested.length;
+    await ok(d, "st");
+    await ok(d, "st");
+    // Seen afresh at the first poll (not kept), seen past the granularity only later.
+    expect(f.digested.length - before).toBe(2);
   });
 
   test("svg_verdict_default_digest_is_blake3", async () => {
@@ -317,6 +472,34 @@ describe("media.svgVerdict", () => {
     expect(two).toMatchObject({ kind: "unchecked", error: { code: "SVG_UNCHECKED", details: { reason: "workerUnavailable" } } });
   });
 
+  test.skipIf(process.platform === "win32")("svg_check_ensure_with_blake3_stages_a_regular_file_only", async () => {
+    // svg-check's own `ensure` given the caller's BLAKE3 (`media.svgVerdict`): a link or a FIFO
+    // swapped in after the caller's hash is never staged (6D's lstat rule, as the look's hash in
+    // place; #277): the file is not the bytes hashed, `changed`.
+    writeFileSync(join(dir, "real.svg"), svg("#303030"));
+    symlinkSync(join(dir, "real.svg"), join(dir, "linked.svg"));
+    execFileSync("mkfifo", [join(dir, "piped.svg")]);
+    const staged: string[] = [];
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      // The fake never blocks on what it was handed (a FIFO would hang `copyFileSync`, #600): a
+      // non-regular file is recorded as staged (failing the assertions below) and refused.
+      stage: async (from, to) => {
+        staged.push(from);
+        if (!statSync(from).isFile()) throw new Error(`staged a non-regular file: ${from}`);
+        copyFileSync(from, to);
+        return JSON.stringify({ kind: "svg", fingerprint: "fp1:l" });
+      },
+    });
+    const blake3 = hashOf(svg("#303030"));
+    expect(await checks.ensure("fp1:l", join(dir, "linked.svg"), blake3)).toEqual({ kind: "changed" });
+    expect(await checks.ensure("fp1:l", join(dir, "piped.svg"), blake3)).toEqual({ kind: "changed" });
+    expect(staged).toEqual([]);
+    // A regular file is staged as before (no engine here: unchecked).
+    expect((await checks.ensure("fp1:l", join(dir, "real.svg"), blake3)).kind).toBe("unchecked");
+    expect(staged).toEqual([join(dir, "real.svg")]);
+  });
+
   test("svg_verdict_unchecked_keeps_the_cause", async () => {
     writeFileSync(join(dir, "t.svg"), svg("#333"));
     const timeout: EnsureOutcome = { kind: "unchecked", error: finError("SVG_UNCHECKED", "the SVG could not be checked (timeout)", { fingerprint: "fp1:t", reason: "timeout", cause: "WAIT_TIMEOUT" }) };
@@ -373,6 +556,60 @@ describe("media.svgVerdict", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("svg_verdict_swap_between_the_lstat_and_the_open_is_refused", async () => {
+    // The real `lstat` saw a regular file; by the open a link to an outside file, or another
+    // regular file, is there (the lstat-to-open window, #600): `O_NOFOLLOW` refuses the link, the
+    // handle's own stat the other file. Nothing is hashed.
+    const outside = mkdtempSync(join(tmpdir(), "fin-svg-outside-"));
+    writeFileSync(join(outside, "target.svg"), svg("#0b0b0b"));
+    const path = join(dir, "swapped.svg");
+    const { deps, digested } = fixture({ sw: { id: "sw", kind: "svg", path: "swapped.svg", fingerprint: "fp1:sw" } }, new Map());
+    // The swap runs after the read's own lstat (the second: the first is the poll's cache lookup).
+    let swapIn: () => void = () => {};
+    let stats = 0;
+    let swaps = 0;
+    const hooked: SvgVerdictDeps = {
+      ...deps,
+      fs: {
+        stat: async (p: string) => {
+          const st = lstatSync(p, { bigint: true });
+          if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
+          if (++stats === 2) (swapIn(), swaps++);
+          return st;
+        },
+      },
+    };
+    try {
+      writeFileSync(path, svg("#0c0c0c"));
+      swapIn = () => {
+        symlinkSync(join(outside, "target.svg"), `${path}.link`);
+        renameSync(`${path}.link`, path);
+      };
+      expect(reasonOf(await err(hooked, "sw"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      // The swap ran, between the read's lstat and its open (a moved stat order would skip it).
+      expect(swaps).toBe(1);
+      rmSync(path);
+      writeFileSync(path, svg("#0d0d0d"));
+      stats = 0;
+      swapIn = () => {
+        writeFileSync(`${path}.new`, svg("#0e0e0e"));
+        renameSync(`${path}.new`, path);
+      };
+      expect(reasonOf(await err(hooked, "sw"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      expect(swaps).toBe(2);
+      expect(digested).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("svg_verdict_original_open_flags", () => {
+    // The open never follows a link, never waits on a FIFO, and never makes a terminal swapped in
+    // after the lstat the daemon's controlling one (as fin-probe's `open.rs`; #277).
+    for (const flag of [constants.O_NOFOLLOW, constants.O_NONBLOCK, constants.O_NOCTTY]) expect(ORIGINAL_FLAGS & flag).toBe(flag);
+    expect(ORIGINAL_FLAGS & (constants.O_WRONLY | constants.O_RDWR)).toBe(0);
+  });
+
   test("svg_verdict_failure_is_only_the_bytes_own", async () => {
     // A failed check carries no BLAKE3: one that ended with a failure not kept under these bytes'
     // (the file changed while it was staged) is never theirs. Only their own kept failure answers.
@@ -419,5 +656,43 @@ describe("media.svgVerdict", () => {
     expect(next).toEqual({ state: "fail", blake3: first.blake3, code: "ASSET_CHANGED" });
     expect(submitted).not.toBe(first.blake3);
     expect((await checks.verdict(submitted))?.ok).toBe(true);
+  });
+
+  // #275: the client's raster converts with no faces (fin-wasm's `rasterSvg`), so its answer is
+  // the faceless verdict of the bytes: a pass kept only for pinned faces is never answered, and
+  // the check started is the faceless one.
+  test("svg_verdict_answers_the_faceless_verdict_only", async () => {
+    writeFileSync(join(dir, "fc.svg"), svg("#f0c"));
+    const submitted: Array<Record<string, unknown>> = [];
+    const engine = {
+      submit: (_owner: unknown, spec: { params: { blake3: string; faces?: unknown } }) => {
+        submitted.push(spec.params);
+        return Effect.succeed({ id: `j-fc${submitted.length}` });
+      },
+      wait: () => {
+        const p = submitted.at(-1) as { blake3: string; faces?: unknown };
+        const result = { fingerprint: "fp1:fc", blake3: p.blake3, size: { width: 64, height: 32 }, fonts: ["Test Sans"], raster: { width: 4096, height: 2048 }, ...(p.faces === undefined ? {} : { faces: p.faces }), millis: 1 };
+        return Effect.succeed([{ id: `j-fc${submitted.length}`, state: "succeeded", result }]);
+      },
+    } as unknown as CheckEngine;
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      engine: () => engine,
+      stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:fc" })),
+    });
+    const faces = [{ sha256: "a".repeat(64), face: 0, path: "/fonts/a.ttf" }];
+    await Effect.runPromise(checks.check("fp1:fc", join(dir, "fc.svg"), faces));
+    expect(submitted).toHaveLength(1);
+    const { deps } = fixture({ fc: { id: "fc", kind: "svg", path: "fc.svg", fingerprint: "fp1:fc" } }, new Map());
+    const real: SvgVerdictDeps = { registry: deps.registry, checks };
+    const first = await ok(real, "fc");
+    expect(first.state).toBe("checking");
+    let next = first;
+    for (let i = 0; i < 100 && next.state === "checking"; i++) {
+      await settle();
+      next = await ok(real, "fc");
+    }
+    expect(next).toEqual({ state: "pass", blake3: first.blake3, raster: { width: 4096, height: 2048 } });
+    expect(submitted.at(-1)).toEqual({ fingerprint: "fp1:fc", blake3: first.blake3 });
   });
 });

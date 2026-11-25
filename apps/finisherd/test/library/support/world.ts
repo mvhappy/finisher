@@ -219,5 +219,5 @@ export function paths(w: World): Set<string> {
   return out;
 }
 
-/** The fingerprint a probe computes for a file's content (fp1 covers size and mtime). */
-export const fpOf = (inode: Inode): string => `fp1:${inode.content}:${inode.size}:${inode.mtimeNs}`;
+/** The fingerprint a probe computes for a file's content (`fp2`: its bytes and size, no mtime). */
+export const fpOf = (inode: Inode): string => `fp2:${inode.content}:${inode.size}`;

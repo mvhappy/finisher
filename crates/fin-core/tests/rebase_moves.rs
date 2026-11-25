@@ -14,6 +14,7 @@ fn commit(p: &Project, ops: Vec<Op>) -> (Project, CommittedTx) {
     t.tx_id = "tx-a".into();
     let a = apply_tx(p, &t, &mut MemIds::after(p)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,

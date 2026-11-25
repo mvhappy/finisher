@@ -10,6 +10,7 @@ const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
 const PIN = "third_party/skew-client.json";
 const SEAM = { "packages/preview/dist/wasm/fin_wasm.js": ["Session"] };
 const gate = (root) => runGate("./check-skew-pin.mjs", ["--root", root]);
+const mainlineGate = (root) => runGate("./check-skew-pin.mjs", ["--root", root, "--mainline"]);
 
 function git(root, ...args) {
   const r = spawnSync(
@@ -43,6 +44,7 @@ function history(...versions) {
   git(root, "init", "-q", "-b", "main");
   const commits = versions.map((v, i) => {
     schema(root, v);
+    put(root, `c${i}.txt`, `${i}\n`); // so two commits at one schema still differ
     return commit(root, `c${i}`);
   });
   return { root, commits };
@@ -59,6 +61,115 @@ test("a pin one step behind at a commit of that schema passes", () => {
   const { root, commits } = history(8, 9);
   pin(root, { commit: commits[0] });
   const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a mid-range commit at the pinned schema fails: the pin is the last commit at it", () => {
+  const { root, commits } = history(8, 8, 9);
+  pin(root, { commit: commits[0] });
+  assert.equal(gate(root).code, 0, "off the integration branch the last-commit rule is not judged");
+  const r = mainlineGate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`SKEW_PIN_NOT_LAST: .*${commits[1].slice(0, 12)} is`));
+  pin(root, { commit: commits[1] });
+  const last = mainlineGate(root);
+  assert.equal(last.code, 0, last.out);
+});
+
+test("a pin merged in from a side branch is judged by the merge that follows it", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "side");
+  put(root, "side.txt", "s\n");
+  const side = commit(root, "side at 8");
+  git(root, "checkout", "-q", "main");
+  put(root, "main.txt", "m\n");
+  commit(root, "main at 8");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: side", "side");
+  schema(root, 9);
+  commit(root, "step");
+  pin(root, { commit: side });
+  const r = mainlineGate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_NOT_LAST: /);
+  pin(root, { commit: git(root, "rev-parse", "HEAD~1") });
+  const last = mainlineGate(root);
+  assert.equal(last.code, 0, last.out);
+});
+
+test("a branch that merged integration at the pin and later merges the step passes", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "feat");
+  put(root, "f1.txt", "f\n");
+  commit(root, "f1");
+  git(root, "checkout", "-q", "main");
+  put(root, "c.txt", "c\n");
+  const c = commit(root, "C at 8");
+  git(root, "checkout", "-q", "feat");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: main into feat", "main");
+  put(root, "f2.txt", "f\n");
+  commit(root, "f2");
+  git(root, "checkout", "-q", "main");
+  schema(root, 9);
+  pin(root, { commit: c });
+  commit(root, "S: step to 9, pin C");
+  git(root, "checkout", "-q", "feat");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: main into feat", "main");
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a pin inside a side branch with a later side commit at its schema fails", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "side");
+  put(root, "s1.txt", "s\n");
+  const s1 = commit(root, "s1 at 8");
+  put(root, "s2.txt", "s\n");
+  commit(root, "s2 at 8");
+  git(root, "checkout", "-q", "main");
+  put(root, "b.txt", "b\n");
+  commit(root, "b at 8");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: side", "side");
+  schema(root, 9);
+  commit(root, "step");
+  pin(root, { commit: s1 });
+  const r = mainlineGate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_NOT_LAST: /);
+});
+
+test("a bump branch's fork point is not the last commit once integration moved on", () => {
+  const { root } = history(8);
+  const a = git(root, "rev-parse", "HEAD");
+  git(root, "checkout", "-q", "-b", "bump");
+  schema(root, 9);
+  commit(root, "X: step to 9");
+  git(root, "checkout", "-q", "main");
+  put(root, "b.txt", "b\n");
+  commit(root, "B at 8");
+  put(root, "c.txt", "c\n");
+  const c = commit(root, "C at 8");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: bump", "bump");
+  pin(root, { commit: a });
+  const r = mainlineGate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`SKEW_PIN_NOT_LAST: .*${c.slice(0, 12)} is`));
+  pin(root, { commit: c });
+  assert.equal(mainlineGate(root).code, 0);
+});
+
+test("a no-ff bump forked from the last commit whose first commit stays at the schema passes", () => {
+  const { root } = history(8);
+  put(root, "c.txt", "c\n");
+  const c = commit(root, "C at 8");
+  git(root, "checkout", "-q", "-b", "bump");
+  put(root, "x1.txt", "x\n");
+  commit(root, "X1 at 8");
+  schema(root, 9);
+  commit(root, "X2: step to 9");
+  git(root, "checkout", "-q", "main");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: bump", "bump");
+  pin(root, { commit: c });
+  const r = mainlineGate(root);
   assert.equal(r.code, 0, r.out);
 });
 
@@ -146,6 +257,17 @@ test("shallow_history_is_refused_not_passed", () => {
   assert.match(r.out, /SKEW_PIN_HISTORY_UNAVAILABLE: .*shallow/);
 });
 
+test("a hook's GIT_DIR / GIT_INDEX_FILE do not redirect the gate's git calls", () => {
+  const { root, commits } = history(8, 9);
+  pin(root, { commit: commits[0] });
+  const { root: other } = history(8);
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL("./check-skew-pin.mjs", import.meta.url)), "--root", root], {
+    encoding: "utf8",
+    env: { ...process.env, GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git/index"), GIT_WORK_TREE: other },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
 test("a malformed pin fails", () => {
   const { root } = history(8);
   for (const bad of [{ commit: "main" }, { schemaVersion: "8" }, { seam: {} }, { seam: { "../x.js": ["A"] } }]) {
@@ -154,6 +276,27 @@ test("a malformed pin fails", () => {
     assert.equal(r.code, 1, `${JSON.stringify(bad)}: ${r.out}`);
     assert.match(r.out, /SKEW_PIN_INVALID: /);
   }
+});
+
+test("a pin at schema 10 or later must name the tolerant read in the seam", () => {
+  const { root, commits } = history(8, 9, 10, 11);
+  pin(root, { commit: commits[2], schemaVersion: 10 });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_INVALID: .*Session\.writable/);
+  // Another file listing it does not count.
+  pin(root, { commit: commits[2], schemaVersion: 10, seam: { ...SEAM, "packages/preview/dist/session/snapshot.js": ["Session.writable"] } });
+  assert.match(gate(root).out, /SKEW_PIN_INVALID: .*Session\.writable/);
+  pin(root, { commit: commits[2], schemaVersion: 10, seam: { "packages/preview/dist/wasm/fin_wasm.js": ["Session", "Session.writable"] } });
+  const ok = gate(root);
+  assert.equal(ok.code, 0, ok.out);
+});
+
+test("a pin below schema 10 needs no tolerant read", () => {
+  const { root, commits } = history(8, 9, 10);
+  pin(root, { commit: commits[1], schemaVersion: 9 });
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
 });
 
 test("a missing pin fails", () => {

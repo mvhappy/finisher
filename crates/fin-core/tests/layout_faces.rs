@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::*;
-use fin_core::captions::preset;
+use fin_core::captions::presets::preset;
 use fin_core::layout::{faces_for, font_needs, scripts_of};
 use fin_core::{
     CaptionBlock, CaptionStyle, FaceRef, FontFormat, FontPin, FontSource, InsertMode, ItemBody,
@@ -123,6 +123,8 @@ fn font_needs_lists_styles_and_scripts() {
         name: "Light".into(),
         from: None,
         set: [("text.weight".to_string(), ParamValue::Number(300.0))].into(),
+        safe_area: None,
+        origin: None,
     };
     let ops = vec![
         add.into(),

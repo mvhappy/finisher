@@ -1,5 +1,5 @@
-// The audio `media.*` payloads of `FinRpcs` (6C), in `media-rpcs.ts`'s rows; `rpc.ts` stays
-// untouched (it is at its size limit).
+// The audio `media.*` payloads of `FinRpcs` (6C); the RPCs are the media feature module's
+// (`rpc/media.ts`).
 import { Schema } from "effect";
 
 /**

@@ -233,17 +233,29 @@ fn parsed_of(cmd: &Command, matches: &ArgMatches) -> Parsed {
 /// hashed, never sent (the server keys the hash). `cmd` is the built command `matches` came from.
 fn describe(cmd: &Command, matches: &ArgMatches) -> (String, BTreeSet<String>, String) {
     let p = parsed_of(cmd, matches);
-    let name = match p.names.as_slice() {
-        [] => "help".to_string(),
-        [n] if n == "schema" && p.positionals.first().is_some_and(|w| w == "param") => {
-            "schema.param".to_string()
-        }
-        parts => parts.join("."),
-    };
+    let name = registry_name(&p).unwrap_or_else(|| "help".to_string());
     let doc = json!({ "cmd": name, "flags": p.flags, "args": p.positionals });
     let bytes = serde_json::to_vec(&doc).unwrap_or_default();
     let hash = format!("blake3:{}", blake3::hash(&bytes).to_hex());
     (name, p.flags.keys().cloned().collect(), hash)
+}
+
+/// The registry row a parse runs (`fin schema param` is `schema.param`, not `schema` with an
+/// argument); none without a subcommand.
+fn registry_name(p: &Parsed) -> Option<String> {
+    match p.names.as_slice() {
+        [] => None,
+        [n] if n == "schema" && p.positionals.first().is_some_and(|w| w == "param") => {
+            Some("schema.param".to_string())
+        }
+        parts => Some(parts.join(".")),
+    }
+}
+
+/// The registry row the parse `matches` (of the built command `cmd`) runs: what the journal
+/// and the output check (arch D54) name it by.
+pub fn command_row(cmd: &Command, matches: &ArgMatches) -> Option<String> {
+    registry_name(&parsed_of(cmd, matches))
 }
 
 /// The `fin-args-hash` of a parse ([`describe`]'s hash).
@@ -284,6 +296,12 @@ pub fn note_tx(tx_id: &str) {
 /// Keeps the run's connection for [`finish`].
 pub fn park(client: Client) {
     state().conn = Some(client);
+}
+
+/// The parked connection, taken for a request after the answer (`seen::delivered`), which
+/// parks it again.
+pub fn take_parked() -> Option<Client> {
+    state().conn.take()
 }
 
 // ---- `cli.command` ----------------------------------------------------------------------------

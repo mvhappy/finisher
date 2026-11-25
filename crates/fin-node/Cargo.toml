@@ -22,6 +22,7 @@ test-hooks = [
     "fin-jobs/test-hooks",
     "fin-fonts/test-hooks",
     "fin-fetch/test-hooks",
+    "fin-registry/test-hooks",
     "fin-journal/test-hooks",
     "fin-library/test-hooks",
     "fin-sandbox/test-hooks",
@@ -29,6 +30,10 @@ test-hooks = [
     "fin-store/test-hooks",
     "dep:fin-testfonts",
 ]
+# A server one synthetic model step newer (#317): fin-core's skew features, built only by
+# `scripts/build-skew-next.mjs`, never shipped (`scripts/check-skew-features.mjs`).
+test-skew-additive = ["fin-core/test-skew-additive"]
+test-skew-breaking = ["fin-core/test-skew-breaking"]
 
 # `cargo test -p fin-node` builds the examples; this one calls the journal's writer hooks.
 [[example]]
@@ -68,7 +73,8 @@ napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = { version = "3", default-features = false, features = ["strict"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact floats in what plugins and clients read (#511): the feature fin-core enables, declared here too.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # 5B Task 2: the vault's OS keychain (macOS Keychain, Windows Credential Manager, the Secret
 # Service on Linux through the pure-Rust `zbus`; MIT OR Apache-2.0). Pinned exactly; the
 # `dbus` backends (libdbus is AFL-2.1 OR GPL-2.0+) are never enabled.
@@ -139,7 +145,7 @@ rqrr = { version = "0.11", default-features = false }
 dunce = "1"
 
 # `tests/pipe_server.rs` (5A Task 11): restricted tokens, an AppContainer child, the pipe's
-# descriptor read back.
+# descriptor read back; `tests/render_facts.rs` reads a locked database through a mapped view.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
@@ -150,6 +156,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }

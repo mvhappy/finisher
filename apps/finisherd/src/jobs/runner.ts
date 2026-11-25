@@ -22,6 +22,7 @@ import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, typ
 import { helperNames } from "./helpers.ts";
 import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict, refusedBySandbox, sandboxRefusal } from "./host.ts";
 import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
+import { inputReadsOf, materialiseFor, withInputReads } from "./materialiser.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
 
@@ -148,13 +149,16 @@ export async function attemptWith(
     // attempt when the kind asks; bounded and stoppable (9b review M3).
     if (kind.prepare !== undefined && (kind.prepareEachAttempt === true || !(await isPrepared(dirs)))) {
       const prepare = kind.prepare;
-      const ctx = hookCtx(row, dirs, files, row.attempts);
+      // The family's materialiser binds the job's inputs (#327); its grants stay with the job.
+      const bound = materialiseFor(env.registry.family(kind.family)?.materialiser, row, kind, dirs);
+      const ctx = { ...hookCtx(row, dirs, files, row.attempts), materialise: bound.materialise };
       const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params), control);
       if (control.requested !== undefined) return finish({ ok: false, error: stopped(), cause: "stopped" });
       if (!out.ok) return finish({ ok: false, error: out.error, cause: "prepare" });
       const value = out.value as { extra?: unknown } | undefined;
-      if (value?.extra !== undefined && !env.dead()) {
-        extra = value.extra;
+      const prepared = bound.reads() === undefined ? value?.extra : withInputReads(value?.extra, bound.reads()!);
+      if (prepared !== undefined && !env.dead()) {
+        extra = prepared;
         env.store.transition(row.id, "running", { extra });
       }
       await markPrepared(dirs);
@@ -261,7 +265,7 @@ class ColdAttempt extends AttemptBase {
         ...(own?.grants ?? [{ path: dirs.tmp, mode: "readWrite" as const }]),
         ...files.map((f) => ({ path: mappedPath(dirs.job, f.name), mode: f.mode })),
         // What the worker reads outside its directory (sources, caches; plan 7C Task 7).
-        ...[...(kind.reads?.(this.a.extra, this.a.params as never) ?? []), ...extras.reads].map((path) => ({ path, mode: "read" as const })),
+        ...[...new Set([...(kind.reads?.(this.a.extra, this.a.params as never) ?? []), ...inputReadsOf(this.a.extra), ...extras.reads])].map((path) => ({ path, mode: "read" as const })),
       ],
       ...(own?.limits === undefined ? {} : { limits: own.limits }),
       qos: row.priority === "interactive" ? "normal" : kind.qos,

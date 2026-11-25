@@ -11,10 +11,37 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
 const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;
 
+export const ActorKindSchema = Schema.Literals(["user", "agent", "plugin", "system", "unknown"]);
+export const actorKindMatches: Same<typeof ActorKindSchema.Type, T.ActorKind> = true;
+export const IdRefSchema = Schema.String.check(Schema.isPattern(new RegExp("^([0-7][0-9A-HJKMNP-TV-Z]{25}|k1:[0-9a-f]{32})$", "u")));
+export const idRefMatches: Same<typeof IdRefSchema.Type, T.IdRef> = true;
+export const ActorSchema = Schema.Struct({
+  call: Schema.optionalKey(IdRefSchema),
+  kind: ActorKindSchema,
+  session: Schema.optionalKey(IdRefSchema),
+});
+export const actorMatches: Same<typeof ActorSchema.Type, T.Actor> = true;
 export const AgentModeSchema = Schema.Literals(["plan", "draft", "auto"]);
 export const agentModeMatches: Same<typeof AgentModeSchema.Type, T.AgentMode> = true;
 export const AssetKindSchema = Schema.Literals(["media", "image", "svg", "lottieTemplate", "font", "lut", "matte"]);
 export const assetKindMatches: Same<typeof AssetKindSchema.Type, T.AssetKind> = true;
+export const AssetRootSchema = Schema.Union([Schema.Struct({
+  kind: Schema.Literal("project"),
+}), Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("library"),
+}), Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("folder"),
+}), Schema.Struct({
+  kind: Schema.Literal("legacy"),
+})], { mode: "oneOf" });
+export const assetRootMatches: Same<typeof AssetRootSchema.Type, T.AssetRoot> = true;
+export const AssetLocationSchema = Schema.Struct({
+  path: Schema.String,
+  root: AssetRootSchema,
+});
+export const assetLocationMatches: Same<typeof AssetLocationSchema.Type, T.AssetLocation> = true;
 export const AudioCodecSchema = Schema.Union([Schema.Literals(["aac", "opus", "mp3", "flac", "alac", "pcm", "ac3", "eac3"]), Schema.Literal("vorbis"), Schema.Literal("other")], { mode: "oneOf" });
 export const audioCodecMatches: Same<typeof AudioCodecSchema.Type, T.AudioCodec> = true;
 export const AudioInfoSchema = Schema.Struct({
@@ -35,7 +62,7 @@ export const audioTrackInfoMatches: Same<typeof AudioTrackInfoSchema.Type, T.Aud
 export const BranchStateSchema = Schema.Literals(["active", "archived", "merged"]);
 export const branchStateMatches: Same<typeof BranchStateSchema.Type, T.BranchState> = true;
 export const BranchViewSchema = Schema.Struct({
-  createdBy: Schema.String,
+  author: Schema.String,
   display: Schema.String,
   forkSeq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -48,7 +75,7 @@ export const branchViewMatches: Same<typeof BranchViewSchema.Type, T.BranchView>
 export const CommittedTxSchema = opaque<T.CommittedTx>();
 export const committedTxMatches: Same<typeof CommittedTxSchema.Type, T.CommittedTx> = true;
 export const BranchCreatedSchema = Schema.Struct({
-  branch: BranchViewSchema,
+  branchInfo: BranchViewSchema,
   dryRun: Schema.Boolean,
   record: CommittedTxSchema,
 });
@@ -57,10 +84,10 @@ export const BranchStatusSchema = Schema.Struct({
   branch: Schema.String,
   exportedThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   forkSeq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  generation: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   name: Schema.String,
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rewinds: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   state: BranchStateSchema,
 });
 export const branchStatusMatches: Same<typeof BranchStatusSchema.Type, T.BranchStatus> = true;
@@ -79,7 +106,7 @@ export const CauseSchema = Schema.Struct({
 });
 export const causeMatches: Same<typeof CauseSchema.Type, T.Cause> = true;
 export const CheckSchema = Schema.Struct({
-  details: Schema.Unknown,
+  details: Schema.Record(Schema.String, Schema.Unknown),
   name: Schema.String,
   ok: Schema.Boolean,
 });
@@ -104,14 +131,16 @@ export const ColourTagsSchema = Schema.Struct({
   transfer: TransferSchema,
 });
 export const colourTagsMatches: Same<typeof ColourTagsSchema.Type, T.ColourTags> = true;
+export const CommitAnswerSchema = opaque<T.CommitAnswer>();
+export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
   abandoned: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
-  deleted: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  deletedTotal: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   finished: Schema.mutable(Schema.Array(Schema.String)),
   manifests: Schema.mutable(Schema.Array(Schema.String)),
   packsWritten: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   replaced: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  skipped: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  skipReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   waiting: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
 });
 export const compactReportMatches: Same<typeof CompactReportSchema.Type, T.CompactReport> = true;
@@ -132,7 +161,7 @@ export const CompactionStatusSchema = Schema.Struct({
 export const compactionStatusMatches: Same<typeof CompactionStatusSchema.Type, T.CompactionStatus> = true;
 export const ConflictSchema = Schema.Struct({
   againstTx: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  details: Schema.optionalKey(Schema.Unknown),
+  details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   fix: Schema.String,
   opIndex: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   reason: Schema.String,
@@ -148,7 +177,7 @@ export const ContentLightSchema = Schema.Struct({
 export const contentLightMatches: Same<typeof ContentLightSchema.Type, T.ContentLight> = true;
 export const CoreErrorSchema = Schema.Struct({
   code: Schema.String,
-  details: Schema.Unknown,
+  details: Schema.Record(Schema.String, Schema.Unknown),
   fix: Schema.optionalKey(Schema.String),
   message: Schema.String,
 });
@@ -167,6 +196,8 @@ export const DolbyVisionSchema = Schema.Struct({
   rpu: Schema.Boolean,
 });
 export const dolbyVisionMatches: Same<typeof DolbyVisionSchema.Type, T.DolbyVision> = true;
+export const EntryStatusSchema = Schema.Union([Schema.Literal("willMerge"), Schema.Literal("alreadyPresent"), Schema.Literal("dropped"), Schema.Literal("excluded"), Schema.Literal("dependsOnSkipped"), Schema.Literal("conflict")], { mode: "oneOf" });
+export const entryStatusMatches: Same<typeof EntryStatusSchema.Type, T.EntryStatus> = true;
 export const FontFaceSchema = Schema.Struct({
   family: Schema.String,
   index: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -210,6 +241,11 @@ export const FontsSummarySchema = Schema.Struct({
   missing: Schema.mutable(Schema.Array(FontMissingSchema)),
 });
 export const fontsSummaryMatches: Same<typeof FontsSummarySchema.Type, T.FontsSummary> = true;
+export const GenerationSchema = Schema.Struct({
+  incarnation: Schema.String,
+  n: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const generationMatches: Same<typeof GenerationSchema.Type, T.Generation> = true;
 export const HarnessSchema = Schema.Literals(["builtin", "claudeCode", "codex", "fake", "plugin"]);
 export const harnessMatches: Same<typeof HarnessSchema.Type, T.Harness> = true;
 export const MasteringDisplaySchema = Schema.Struct({
@@ -405,6 +441,7 @@ export const VideoInfoSchema = Schema.Struct({
 export const videoInfoMatches: Same<typeof VideoInfoSchema.Type, T.VideoInfo> = true;
 export const ProbeSchema = Schema.Struct({
   audio: Schema.optionalKey(AudioInfoSchema),
+  contentHash: Schema.optionalKey(Schema.String),
   duration: Schema.optionalKey(RationalSchema),
   fingerprint: Schema.String,
   font: Schema.optionalKey(FontFileSchema),
@@ -433,7 +470,7 @@ export const ReadOnlySchema = Schema.Struct({
 export const readOnlyMatches: Same<typeof ReadOnlySchema.Type, T.ReadOnly> = true;
 export const StatusWarningSchema = Schema.Struct({
   code: Schema.String,
-  details: Schema.optionalKey(Schema.Unknown),
+  details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   fix: Schema.optionalKey(Schema.String),
   message: Schema.String,
 });
@@ -498,7 +535,7 @@ export const RebuildReportSchema = Schema.Struct({
   problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   rebuiltThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  records: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  recordsTotal: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   salvageComplete: Schema.Boolean,
   salvageErrors: Schema.mutable(Schema.Array(Schema.String)),
   salvaged: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -507,6 +544,8 @@ export const RebuildReportSchema = Schema.Struct({
   verify: VerifyReportSchema,
 });
 export const rebuildReportMatches: Same<typeof RebuildReportSchema.Type, T.RebuildReport> = true;
+export const RecordKindSchema = Schema.Literals(["edit", "undo", "redo", "merge", "cherryPick", "revert", "checkpoint", "branch", "branchSet", "drop"]);
+export const recordKindMatches: Same<typeof RecordKindSchema.Type, T.RecordKind> = true;
 export const RecoverGroupSchema = Schema.Struct({
   branch: Schema.String,
   children: Schema.mutable(Schema.Array(Schema.String)),
@@ -520,10 +559,10 @@ export const RecoverGroupSchema = Schema.Struct({
   origin: Schema.String,
   problems: Schema.mutable(Schema.Array(ConflictSchema)),
   reasons: Schema.Record(Schema.String, Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
-  records: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   recordsBranch: Schema.String,
+  recordsTotal: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   recoverable: Schema.Boolean,
-  server: Schema.String,
+  serverId: Schema.String,
 });
 export const recoverGroupMatches: Same<typeof RecoverGroupSchema.Type, T.RecoverGroup> = true;
 export const SkippedFileSchema = Schema.Struct({
@@ -542,3 +581,34 @@ export const RecoverReportSchema = Schema.Struct({
   skippedFiles: Schema.mutable(Schema.Array(SkippedFileSchema)),
 });
 export const recoverReportMatches: Same<typeof RecoverReportSchema.Type, T.RecoverReport> = true;
+export const ReviewEntrySchema = Schema.Struct({
+  actor: Schema.optionalKey(ActorSchema),
+  author: Schema.String,
+  blame: Schema.optionalKey(Schema.String),
+  branch: Schema.String,
+  committedAt: Schema.Number.check(Schema.isInt()),
+  kind: RecordKindSchema,
+  opsCount: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  origin: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
+  seq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  stack: Schema.optionalKey(Schema.String),
+  status: EntryStatusSchema,
+  txId: Schema.String,
+});
+export const reviewEntryMatches: Same<typeof ReviewEntrySchema.Type, T.ReviewEntry> = true;
+export const ReviewHeadSchema = Schema.Struct({
+  branch: Schema.String,
+  branchGeneration: Schema.optionalKey(GenerationSchema),
+  hash: Schema.optionalKey(Schema.String),
+  seq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const reviewHeadMatches: Same<typeof ReviewHeadSchema.Type, T.ReviewHead> = true;
+export const ReviewPlanSchema = Schema.Struct({
+  conflicts: Schema.mutable(Schema.Array(ConflictSchema)),
+  entries: Schema.mutable(Schema.Array(ReviewEntrySchema)),
+  sourceHead: ReviewHeadSchema,
+  targetHead: ReviewHeadSchema,
+  truncated: Schema.Boolean,
+});
+export const reviewPlanMatches: Same<typeof ReviewPlanSchema.Type, T.ReviewPlan> = true;

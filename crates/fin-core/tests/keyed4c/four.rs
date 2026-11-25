@@ -27,6 +27,8 @@ pub fn base_4c(lens: &[Vec<i64>], linked: bool, trs: bool, x: (usize, bool, bool
             name: "Big".into(),
             from: None,
             set: BTreeMap::from([("text.size".into(), ParamValue::Number(80.0))]),
+            safe_area: None,
+            origin: None,
         }
         .into(),
     ];

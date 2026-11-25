@@ -1,0 +1,107 @@
+# The manifest fields of the first release (#742, plugins §6.1): the freeze.
+# `tests/manifest_freeze.rs` (run by `pnpm gates`) fails on a schema field, or a value of a field
+# with a closed set (an enum or a tag), that is neither here nor covered by a host-API feature id
+# validation derives (`field:` in fin-plugin-api's DERIVED_FIELDS for a field, `field:<path>.<value>`
+# for a value, each value character outside the id grammar written `.`, so `media:write` is
+# `field:permissions[].perm.media.write`, matched exactly; `kind:` for a new kind), because an older
+# host would refuse a manifest using it as a schema error instead of PLUGIN_HOST_API. Add a line or
+# a value here only for one that ships in the first release, or on purpose for a new platform,
+# which also adds a `runtime.exec.<platform>` key and is read leniently (`needsNewerHost`, #652).
+# `[]` is an array's items, `*` a map's values; `<path>=<v>|<v>` lists a field's frozen values.
+contributes
+contributes.analyzers
+contributes.analyzers[].appliesTo
+contributes.analyzers[].appliesTo.languages
+contributes.analyzers[].appliesTo.media
+contributes.analyzers[].artifact
+contributes.analyzers[].defaults
+contributes.analyzers[].id
+contributes.analyzers[].inputs
+contributes.analyzers[].inputs.channels
+contributes.analyzers[].inputs.kinds
+contributes.analyzers[].inputs.rate
+contributes.analyzers[].inputs.type
+contributes.analyzers[].kv
+contributes.analyzers[].models
+contributes.analyzers[].params
+contributes.analyzers[].resources
+contributes.analyzers[].resources.memoryMiB
+contributes.analyzers[].resources.threads
+contributes.analyzers[].stage
+contributes.analyzers[].stage.default
+contributes.analyzers[].stage.dependsOn
+contributes.analyzers[].stage.library
+contributes.analyzers[].version
+contributes.captionStyles
+contributes.captionStyles[].file
+contributes.captionStyles[].name
+contributes.captionStyles[].title
+contributes.commands
+contributes.commands[].args
+contributes.commands[].name
+contributes.commands[].timeoutS
+contributes.commands[].title
+contributes.commands[].writes
+contributes.fontCatalogs
+contributes.fontCatalogs[].file
+contributes.formatTemplates
+contributes.hooks
+contributes.hooks[].event
+contributes.hooks[].handler
+contributes.hooks[].timeoutS
+hostApi
+id
+kind
+license
+locales
+manifestVersion
+messages
+models
+models[].attribution
+models[].bytes
+models[].files
+models[].files[].bytes
+models[].files[].name
+models[].files[].sha256
+models[].files[].url
+models[].id
+models[].license
+models[].provenance
+models[].purpose
+models[].sha256
+models[].url
+permissions
+permissions[].access
+permissions[].hooks
+permissions[].mode
+permissions[].names
+permissions[].origins
+permissions[].perm
+permissions[].scope
+platforms
+publisher
+publisher.name
+publisher.url
+requires
+runtime
+runtime.exec
+runtime.exec.darwin-arm64
+runtime.exec.darwin-x64
+runtime.exec.linux-arm64
+runtime.exec.linux-x64
+runtime.exec.win32-arm64
+runtime.exec.win32-x64
+runtime.main
+runtime.node
+runtime.type
+version
+contributes.analyzers[].appliesTo.media[]=audio|video
+contributes.analyzers[].inputs.type=artifacts|audio
+contributes.hooks[].event=Approval|BranchReady|JobDone|Notification|PostCommand|PostMerge|PostRender|PreCommand|PreMerge|PreRender|SessionEnd|SessionStart|UserPrompt
+kind=code|content
+permissions[].access=read|readWrite
+permissions[].mode=brokered|raw
+permissions[].perm=fs|gpu|hooks:modify|hooks:observe|jobs:submit|media:file|media:read|net|project:read|project:write|secrets
+permissions[].scope=pluginData
+platforms[]=darwin-arm64|darwin-x64|linux-arm64|linux-x64|win32-arm64|win32-x64
+runtime.type=native|node

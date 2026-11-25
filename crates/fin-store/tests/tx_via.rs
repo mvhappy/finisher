@@ -19,7 +19,7 @@ fn secs(n: i64) -> Rational {
 fn asset(path: &str) -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        path,
+        fin_core::AssetLocation::project(path.trim_start_matches('/')),
         secs(600),
         Some(VideoInfo {
             width: 1920,
@@ -30,7 +30,7 @@ fn asset(path: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -74,6 +74,9 @@ fn commit(
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     })
     .unwrap()
@@ -202,6 +205,9 @@ fn via_survives_merge() {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: Some(Box::new(via())),
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![insert(&a1, 0)],
     })
     .unwrap();

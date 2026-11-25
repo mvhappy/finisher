@@ -74,16 +74,16 @@ export async function run() {
     step(2, "the console adds the library; fin waits for its first scan");
     let before = treeHash(root);
     const added = await consoleLibraryAdd(server, root, { name: "Footage" });
-    if (added.job === undefined) throw new Error(`library.add queued no scan: ${JSON.stringify(added)}`);
-    const lib = added.library.id;
-    const waited = fin(sd, cwd, ["wait", added.job.id, "--timeout", "120"]);
+    if (added.jobView === undefined) throw new Error(`library.add queued no scan: ${JSON.stringify(added)}`);
+    const lib = added.libraryView.id;
+    const waited = fin(sd, cwd, ["wait", added.jobView.id, "--timeout", "120"]);
     assertEqual(waited.jobs[0].state, "succeeded", "the first scan");
     // The probe stage runs after the scan: the real MP4 gets its fingerprint and duration.
     const a = await waitFor("a.mov probed", () => {
       const f = show(sd, cwd, "Footage", "a.mov");
       return f.fp !== null ? f : undefined;
     }, 60_000, () => "", 200);
-    if (!a.fp.startsWith("fp1:") || a.durationMs === null || a.durationMs < 1900) throw new Error(`a.mov probe: ${JSON.stringify(a)}`);
+    if (!a.fp.startsWith("fp2:") || a.durationMs === null || a.durationMs < 1900) throw new Error(`a.mov probe: ${JSON.stringify(a)}`);
     await probePass(sd, cwd);
     assertEqual(treeHash(root), before, "root_is_byte_identical_after_scan (first scan and probes)");
 
@@ -108,7 +108,7 @@ export async function run() {
       assertEqual(twinRows.length, 2, "twin rows");
       if (!twinRows.every((f) => f.collision)) throw new Error(`twins not flagged: ${JSON.stringify(twinRows)}`);
       const err = showFails(sd, cwd, "Footage", NFC, "PATH_AMBIGUOUS");
-      assertEqual([...err.details.fileIds].sort(), twinRows.map((f) => f.id).sort(), "the ambiguity names both rows");
+      assertEqual([...err.details.fileIds].sort(), twinRows.map((f) => f.fileId).sort(), "the ambiguity names both rows");
     }
 
     step(5, "the dataless folder and the stub stay cloudOnly; no placeholder was ever opened");
@@ -125,8 +125,8 @@ export async function run() {
 
     step(6, "rename, move, rewrite and delete; a full scan sees each change");
     const ids = {
-      a: a.id,
-      m: show(sd, cwd, "Footage", "move/m.mov").id,
+      a: a.fileId,
+      m: show(sd, cwd, "Footage", "move/m.mov").fileId,
       r: show(sd, cwd, "Footage", "rewrite/r.mov"),
     };
     renameSync(join(root, "a.mov"), join(root, "a renamed.mov"));
@@ -138,10 +138,10 @@ export async function run() {
     await probePass(sd, cwd);
     assertEqual(treeHash(root), before, "root_is_byte_identical_after_scan (second scan)");
     const renamed = show(sd, cwd, "Footage", "a renamed.mov");
-    assertEqual([renamed.id, renamed.state, renamed.fp], [ids.a, "present", a.fp], "a rename keeps the row, its history and fingerprint");
-    assertEqual(show(sd, cwd, "Footage", "clips/m.mov").id, ids.m, "a move keeps the row");
+    assertEqual([renamed.fileId, renamed.state, renamed.fp], [ids.a, "present", a.fp], "a rename keeps the row, its history and fingerprint");
+    assertEqual(show(sd, cwd, "Footage", "clips/m.mov").fileId, ids.m, "a move keeps the row");
     const r = show(sd, cwd, "Footage", "rewrite/r.mov");
-    assertEqual([r.id, r.size], [ids.r.id, Buffer.byteLength("rewritten, and longer than before")], "a rewrite updates the row");
+    assertEqual([r.fileId, r.size], [ids.r.fileId, Buffer.byteLength("rewritten, and longer than before")], "a rewrite updates the row");
     if (!["present", "probeFailed"].includes(r.state) || r.fp === ids.r.fp) throw new Error(`a rewrite keeps no stale probe: ${JSON.stringify(r)}`);
     if (!(r.lastChange > ids.r.lastChange)) throw new Error(`rewrite lastChange did not move: ${ids.r.lastChange} → ${r.lastChange}`);
     const d = allFiles(sd, cwd, "Footage", "del", "missing").files;
@@ -154,8 +154,8 @@ export async function run() {
     before = treeHash(root);
     scanAndWait(sd, cwd, "Footage");
     assertEqual(treeHash(root), before, "root_is_byte_identical_after_scan (unmounted)");
-    const status = fin(sd, cwd, ["library", "status", "Footage"]).library;
-    if (!status.warnings.some((w) => w.code === "ROOT_UNMOUNTED" && w.dir === "disk")) throw new Error(`no ROOT_UNMOUNTED warning: ${JSON.stringify(status.warnings)}`);
+    const status = fin(sd, cwd, ["library", "status", "Footage"]).libraryView;
+    if (!status.warnings.some((w) => w.code === "ROOT_UNMOUNTED" && w.details?.dir === "disk")) throw new Error(`no ROOT_UNMOUNTED warning: ${JSON.stringify(status.warnings)}`);
     for (const rel of ["disk/x.mov", "disk/sub/y.mov"]) assertEqual(show(sd, cwd, "Footage", rel).state, "offline", rel);
     assertEqual((status.counts.missing ?? 0), 1, "missing files (only del/d.mov)");
 
@@ -166,7 +166,7 @@ export async function run() {
       const f = show(sd, cwd, "Footage", rel);
       if (!["present", "probeFailed"].includes(f.state)) throw new Error(`${rel} not back after the remount: ${JSON.stringify(f)}`);
     }
-    const back = fin(sd, cwd, ["library", "status", "Footage"]).library;
+    const back = fin(sd, cwd, ["library", "status", "Footage"]).libraryView;
     assertEqual(back.counts.missing ?? 0, 1, "missing files after the remount (only del/d.mov)");
     if (back.warnings.some((w) => w.code === "ROOT_UNMOUNTED")) throw new Error(`ROOT_UNMOUNTED kept: ${JSON.stringify(back.warnings)}`);
     assertEqual(placeholderOpens(), [], "open counter of the placeholders after every scan");

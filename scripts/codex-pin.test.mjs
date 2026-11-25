@@ -15,6 +15,7 @@ import {
   extractKept,
   generateArtifacts,
   integrityOf,
+  npmPack,
   throwawayEnv,
   verifyTarball,
 } from "./codex-pin.mjs";
@@ -260,7 +261,7 @@ test("schema_and_features_written_under_throwaway_home: spawn args and env", () 
   assert.equal(readFileSync(join(outDir, "features.txt"), "utf8"), "apps stable true\n");
   assert.ok(existsSync(join(outDir, "schema", "x.json")));
   assert.deepEqual(readdirSync(join(outDir, "schema-experimental")).sort(), [...EXPERIMENTAL_FILES].sort());
-  assert.equal(throwawayEnv("/w", "linux").HOME, "/w/home");
+  assert.equal(throwawayEnv("/w", "linux").HOME, join("/w", "home")); // the host's separator (#689)
 });
 
 test("check_mode_compares_fresh_schema: a fresh generation is compared with the committed snapshot", () => {
@@ -295,4 +296,12 @@ test("check_mode_needs_the_host_target: --check over targets this host cannot ru
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /--check.*host/);
   assert.doesNotMatch(r.stdout, /integrity verified/);
+});
+
+test("npm pack goes to the Windows shell as one quoted line, elsewhere as an argument list (#752)", () => {
+  const dir = "C:\\Users\\First Last\\cache";
+  const [cmd, args, opts] = npmPack("0.1.0", "x86_64-pc-windows-msvc", dir, "win32");
+  assert.equal(cmd, `npm pack @openai/codex@0.1.0-x86_64-pc-windows-msvc --pack-destination "${dir}" --silent`);
+  assert.deepEqual([args, opts], [[], { shell: true }]);
+  assert.deepEqual(npmPack("0.1.0", "x86_64-unknown-linux-musl", "/c d", "linux"), ["npm", ["pack", "@openai/codex@0.1.0-x86_64-unknown-linux-musl", "--pack-destination", "/c d", "--silent"], {}]);
 });

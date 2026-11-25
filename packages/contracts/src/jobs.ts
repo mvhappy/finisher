@@ -3,7 +3,9 @@
 // `Schema.Type` of them. The envelope, the params of each kind, `JobDone` and `WorkerExit`
 // are Rust types (`@finisher/core-types`).
 import type { JobRights as GeneratedJobRights } from "@finisher/core-types";
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
+import { isAgentSession } from "./principal-is.ts";
+import { anyObject } from "./agent-nodes.ts";
 
 export const PRIORITIES = ["interactive", "normal", "background"] as const;
 export const PrioritySchema = Schema.Literals(PRIORITIES);
@@ -27,12 +29,53 @@ export type JobOwner = typeof JobOwnerSchema.Type;
 export const JobViaSchema = Schema.Struct({ plugin: Schema.String });
 export type JobVia = typeof JobViaSchema.Type;
 
+/** A reach on the wire: a list of ids, `["*"]` for every one (#571). */
+const ReachWire = Schema.Array(Schema.String);
+const RightsWire = Schema.Struct({
+  principal: Schema.Struct({ kind: Schema.String, id: Schema.String }),
+  class: Schema.String,
+  scopes: Schema.Array(Schema.String),
+  projects: ReachWire,
+  branchReach: Schema.optionalKey(Schema.Struct({ rootBranch: Schema.String, subtree: Schema.Boolean })),
+  libraries: ReachWire,
+  grants: Schema.Array(Schema.Unknown),
+  rightsHash: Schema.String,
+  policyGeneration: Schema.Number,
+});
+type RightsWire = typeof RightsWire.Type;
+const reachOut = (r: GeneratedJobRights["projects"]): ReadonlyArray<string> => (r === "all" ? ["*"] : r);
+const reachIn = (r: ReadonlyArray<string>): GeneratedJobRights["projects"] => (r.length === 1 && r[0] === "*" ? "all" : [...r]);
+
+/**
+ * `rights` as the wire shows them (#571): `branch` → `branchReach`, a reach always a list, the
+ * class's policy `generation` → `policyGeneration` (`generation` is a branch's read point), the
+ * subtree's `root` → `rootBranch` (`root` is an asset location's root object).
+ */
+export function rightsToWire(r: GeneratedJobRights): RightsWire {
+  const { branch, projects, libraries, generation, ...rest } = r;
+  return { ...rest, projects: reachOut(projects), libraries: reachOut(libraries), policyGeneration: generation, ...(branch == null ? {} : { branchReach: { rootBranch: branch.root, subtree: branch.subtree } }) };
+}
+
+/** The stored shape of rights read from the wire ([`rightsToWire`]'s inverse). */
+export function rightsFromWire(w: RightsWire): GeneratedJobRights {
+  const { branchReach, projects, libraries, policyGeneration, ...rest } = w;
+  return { ...rest, projects: reachIn(projects), libraries: reachIn(libraries), generation: policyGeneration, ...(branchReach === undefined ? {} : { branch: { root: branchReach.rootBranch, subtree: branchReach.subtree } }) } as GeneratedJobRights;
+}
+
 /**
  * A plugin job's rights, invoker ∩ grants (sp8b Decision 8): fin-plugin-api's generated
- * `JobRights`. Only the host builds them (a plugin kind is never submitted by RPC), so the wire
- * carries them as given; `isJobRights` is the shape check the engine applies at submit.
+ * `JobRights`, as the job row stores them and `rightsHash` hashes them. Only the host builds
+ * them (a plugin kind is never submitted by RPC); `isJobRights` is the shape check the engine
+ * applies at submit. The stored shape never changes (#571 review): the wire renames at its
+ * edge, a reach always a list (`"all"` → `["*"]`) and the branch subtree `branch` →
+ * `branchReach` (`branch` names a branch by reference elsewhere).
  */
-export const JobRightsSchema = Schema.Unknown;
+export const JobRightsSchema = RightsWire.pipe(
+  Schema.decodeTo(
+    Schema.declare((u: unknown): u is GeneratedJobRights => isObj(u)),
+    SchemaTransformation.transform({ decode: rightsFromWire, encode: rightsToWire }),
+  ),
+);
 export type JobRights = GeneratedJobRights;
 
 const PLUGIN_SCOPE_NAMES: ReadonlySet<string> = new Set(["project.read", "project.write", "library.read", "jobs.submit"]);
@@ -61,7 +104,7 @@ export function isJobRights(v: unknown): v is GeneratedJobRights {
   const b = v.branch;
   if (b !== undefined && b !== null && !(isObj(b) && isStr(b.root) && typeof b.subtree === "boolean" && Object.keys(b).length === 2)) return false;
   // An agent session's rights always carry its branch reach: without it reads would be unbounded.
-  if (p.kind === "agent" && !isObj(b)) return false;
+  if (isAgentSession(p as { kind: string }) && !isObj(b)) return false;
   // The authority the job runs under: its rights hash and the class's policy generation.
   if (!isStr(v.rightsHash) || !RIGHTS_HASH.test(v.rightsHash)) return false;
   if (typeof v.generation !== "number" || !Number.isSafeInteger(v.generation) || v.generation < 0) return false;
@@ -76,7 +119,8 @@ export const ProgressSchema = Schema.Struct({
   total: Schema.optionalKey(Schema.Number),
   unit: ProgressUnitSchema,
   phase: Schema.optionalKey(Schema.String),
-  at: Schema.Number,
+  /** When it was reported, ms since the epoch. */
+  updatedAt: Schema.Number,
 });
 export type Progress = typeof ProgressSchema.Type;
 /** The same as `Progress` (whose name the envelope's `Progress` also has). */
@@ -115,7 +159,8 @@ export type HelperSpec = typeof HelperSpecSchema.Type;
 export const FinErrorDataSchema = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
-  details: Schema.Unknown,
+  /** An object (spec §19; #571: a key has one type). */
+  details: anyObject,
   fix: Schema.optionalKey(Schema.String),
 });
 export type FinErrorData = typeof FinErrorDataSchema.Type;
@@ -123,13 +168,62 @@ export type FinErrorData = typeof FinErrorDataSchema.Type;
 export const JobItemErrorSchema = Schema.Struct({ item: Schema.String, error: FinErrorDataSchema });
 export type JobItemError = typeof JobItemErrorSchema.Type;
 
-/** A job as the engine and (5C-2) the RPCs show it. */
-export const JobViewSchema = Schema.Struct({
+/**
+ * Keys of a kind's stored item results as the wire names them (#571 item 18), `{stored: wire}`.
+ * A job row keeps the shape its worker stored (stored shapes never change): `media.proxy`'s
+ * `ProxyResult` and `media.waveform`'s `WaveResult` (fin-media) are renamed only as a job view
+ * or a media answer leaves the server.
+ */
+const ITEM_RESULT_WIRE_KEYS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "media.proxy": { decoder: "decoderName", size: "dimensions" },
+  "media.waveform": { levels: "levelsTotal" },
+};
+
+/** `r` with `renames` (`{from: to}`) applied where `to` is absent (a key already renamed stays). */
+function renamedKeys(r: Readonly<Record<string, unknown>>, renames: Readonly<Record<string, string>>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  for (const [from, to] of Object.entries(renames)) {
+    if (from in out && !(to in out)) {
+      out[to] = out[from];
+      delete out[from];
+    }
+  }
+  return out;
+}
+
+const invert = (m: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k]));
+
+/** `T` with its keys renamed by `M` (`{stored: wire}`): a stored item result's wire type. */
+export type WireKeys<T, M extends Readonly<Record<string, string>>> = { readonly [K in keyof T as K extends keyof M ? M[K] : K]: T[K] };
+
+/** One stored item result of a `kind` job with its keys as the wire names them (a media answer's `result`). */
+export function itemResultToWire(kind: string, item: unknown): unknown {
+  const renames = ITEM_RESULT_WIRE_KEYS[kind];
+  return renames === undefined || !isObj(item) ? item : renamedKeys(item, renames);
+}
+
+/** A `kind` job's stored `result` (`{items: {<item>: <result>}}` for a batch kind) as the wire shows it, or back (`toWire: false`). */
+function jobResultAs(kind: string, result: unknown, toWire: boolean): unknown {
+  const renames = ITEM_RESULT_WIRE_KEYS[kind];
+  if (renames === undefined || !isObj(result) || !isObj(result.items)) return result;
+  const map = toWire ? renames : invert(renames);
+  const items = Object.fromEntries(Object.entries(result.items).map(([k, v]) => [k, isObj(v) ? renamedKeys(v, map) : v]));
+  return { ...result, items };
+}
+
+const viewResultAs = (toWire: boolean) => (v: JobView): JobView => (v.result === undefined ? v : { ...v, result: jobResultAs(v.kind, v.result, toWire) });
+
+/**
+ * A job as the engine and (5C-2) the RPCs show it. On the wire its project and library are
+ * `projectId` and `libraryId` (#571: `project` and `library` are their views), and its `result`
+ * has its kind's wire keys (`ITEM_RESULT_WIRE_KEYS`).
+ */
+const JobViewStruct = Schema.Struct({
   id: Schema.String,
   kind: Schema.String,
   kindVersion: Schema.Number,
   family: Schema.String,
-  params: Schema.Unknown,
+  params: anyObject,
   owner: JobOwnerSchema,
   via: Schema.optionalKey(JobViaSchema),
   /** Kept for hooks, host calls and the bus (sub-project 8); checked by 8B. */
@@ -144,7 +238,7 @@ export const JobViewSchema = Schema.Struct({
   idemKey: Schema.optionalKey(Schema.String),
   dedupeKey: Schema.optionalKey(Schema.String),
   progress: Schema.optionalKey(ProgressSchema),
-  result: Schema.optionalKey(Schema.Unknown),
+  result: Schema.optionalKey(anyObject),
   error: Schema.optionalKey(FinErrorDataSchema),
   itemErrors: Schema.optionalKey(Schema.Array(JobItemErrorSchema)),
   warm: Schema.Boolean,
@@ -152,17 +246,21 @@ export const JobViewSchema = Schema.Struct({
   startedAt: Schema.optionalKey(Schema.Number),
   finishedAt: Schema.optionalKey(Schema.Number),
   nextRunAt: Schema.optionalKey(Schema.Number),
-});
-export type JobView = typeof JobViewSchema.Type;
+}).pipe(Schema.encodeKeys({ project: "projectId", library: "libraryId" }));
+export type JobView = typeof JobViewStruct.Type;
+export const JobViewSchema = JobViewStruct.pipe(
+  Schema.decodeTo(Schema.toType(JobViewStruct), SchemaTransformation.transform({ decode: viewResultAs(false), encode: viewResultAs(true) })),
+);
 
 /**
  * The job engine's error codes and their `fin` exit class (5C-1 plan, Decision 41; the classes
- * live in `crates/fin/src/output.rs`): 3 the request (`JOBHOST_STATE`: a job host call on a
+ * are the error catalogue's, `crates/fin-errors`, and `jobs.test.ts` pins them): 3 the request (`JOBHOST_STATE`: a job host call on a
  * group or host the caller should know is gone), 4 a job that did not succeed and the
  * result codes it carries, 5 unavailable for now (`WATCH_LAGGING`: a `jobs.watch` reader fell
  * `WATCH_BUFFER` events behind; list again, then watch again. `TOO_MANY_WATCHES`: the principal
  * already has `JOB_CALLS_MAX` `jobs.wait`/`jobs.watch` calls open; end one, then retry), 6 internal (`UNKNOWN_MESSAGE` and
- * `CALL_LIMIT` appear only in `reply` errors to a worker).
+ * `CALL_LIMIT` appear only in `reply` errors to a worker; `JOB_INPUT_INVALID`: a job's inputs fail
+ * the worker's own check, a bug of the server that wrote them).
  */
 export const JOB_ERROR_CODES = {
   INVALID_REQUEST: 3,
@@ -172,6 +270,7 @@ export const JOB_ERROR_CODES = {
   JOBHOST_STATE: 3,
   JOB_FAILED: 4,
   JOB_CANCELLED: 4,
+  JOB_ENDED: 4,
   JOB_INTERRUPTED: 4,
   WORKER_CRASHED: 4,
   WORKER_HUNG: 4,
@@ -194,5 +293,6 @@ export const JOB_ERROR_CODES = {
   TOO_MANY_WATCHES: 5,
   UNKNOWN_MESSAGE: 6,
   CALL_LIMIT: 6,
+  JOB_INPUT_INVALID: 6,
 } as const satisfies Record<string, 3 | 4 | 5 | 6>;
 export type JobErrorCode = keyof typeof JOB_ERROR_CODES;

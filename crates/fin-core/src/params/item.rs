@@ -14,6 +14,7 @@ const ALL: &[&str] = &[
     "image",
     "adjustment",
     "nested",
+    "generator",
 ];
 const SOURCED: &[&str] = &["clip", "nested"];
 /// The kinds with a picture of their own to fit into the frame (plan 6D Decision 21).
@@ -367,6 +368,22 @@ pub fn slot_spec(
     Ok(&SLOTS[i])
 }
 
+/// `INVALID_OP {reason: notYet}`: `path` (`params.<name>`) of generator `item` has no spec
+/// until 8H pins its pack, so a client may not edit it.
+pub(crate) fn generator_not_yet(item: &Item, path: &str) -> CoreError {
+    let generator = match &item.body {
+        ItemBody::Generator { generator, .. } => generator.as_str(),
+        _ => "",
+    };
+    CoreError::new(
+        "INVALID_OP",
+        format!("generator parameters cannot be edited yet ({generator})"),
+    )
+    .with_details(json!({ "reason": "notYet", "item": item.id, "path": path,
+                          "generator": generator }))
+    .with_fix("generator parameters become editable with plugin packs")
+}
+
 /// The spec `path` names on `item` (see the module docs of [`crate::params`]).
 pub(super) fn find(
     item: &Item,
@@ -400,6 +417,13 @@ pub(super) fn find(
             fonts: Vec::new(),
         };
         return slot_spec(template.unwrap_or(&empty), asset, slot);
+    }
+    // A generator's params have no spec until 8H pins its pack (arch D47, #314): a lookup of
+    // one is refused here (`reason: notYet`), path by path, so a describer of the item's other
+    // paths is not (no CLI or host command lists an item's paths; `fin schema param` lists the
+    // registry). The writing ops store them without a spec (`ops::util::kind_params`).
+    if path.starts_with("params.") && matches!(item.body, ItemBody::Generator { .. }) {
+        return Err(generator_not_yet(item, path));
     }
     if path.starts_with("mask.") && item.common.mask.is_none() {
         return Err(

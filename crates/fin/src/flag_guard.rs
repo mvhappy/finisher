@@ -5,37 +5,31 @@
 //! - A project write (`Command::write`) honours both.
 //! - A command that changes something else (`Command::mutates`: a job, a session, the server,
 //!   a lease, settings) refuses `--dry-run`, unless it plans a dry run itself
-//!   ([`PLANS_DRY_RUN`]); a read honours `--dry-run` trivially (it changes nothing).
+//!   ([`Mark::PlansDryRun`]); a read honours `--dry-run` trivially (it changes nothing).
 //! - `--idem-key` is honoured only where the key reaches the server's dedupe end to end
 //!   ([`honours_idem_key`]): a project write, except the review writes whose RPCs take no key
-//!   ([`NO_IDEM_KEY`]). Everything else refuses it: nothing would deduplicate a repeat.
+//!   ([`Mark::NoIdemKey`]). Everything else refuses it: nothing would deduplicate a repeat.
 
 use fin_core::CoreError;
 use serde_json::json;
 
 use crate::commands::Globals;
 use crate::output::usage;
-use crate::registry;
+use crate::registry::{self, Mark};
 
-/// Non-write commands that honour `--dry-run` themselves: `fin render` sends it on and answers
-/// the server's preflight (nothing fired); `fin branch default` shows the default it would set.
-pub const PLANS_DRY_RUN: &[&str] = &["render", "branch.default"];
-
-/// Project writes whose server RPC takes no idempotency key (`review.request|refresh|comment|
-/// decide|close`: only `review.merge` carries one, as its `idemKey`), so a key would go unheard
-/// and a repeat would act twice (two comments). They refuse `--idem-key` (D3, CLI-1).
-pub const NO_IDEM_KEY: &[&str] = &[
-    "review.request",
-    "review.refresh",
-    "review.comment",
-    "review.decide",
-    "review.close",
-];
+// Non-write commands that honour `--dry-run` themselves carry `Mark::PlansDryRun`: `fin render`
+// sends it on and answers the server's preflight (nothing fired); `fin branch default` shows the
+// default it would set; `fin workspace gc` lists what it would delete (plan 7G Decision 2).
+//
+// Project writes whose server RPC takes no idempotency key carry `Mark::NoIdemKey`
+// (`review.request|refresh|comment|decide|close`: only `review.merge` carries one, as its
+// `idemKey`), so a key would go unheard and a repeat would act twice (two comments). They refuse
+// `--idem-key` (D3, CLI-1).
 
 /// Whether `cmd` sends `--idem-key` (or `FIN_CALL`'s default) on to a server that
 /// deduplicates by it.
 pub fn honours_idem_key(cmd: &registry::Command) -> bool {
-    cmd.write && !NO_IDEM_KEY.contains(&cmd.name)
+    cmd.write && !cmd.has(Mark::NoIdemKey)
 }
 
 /// `USAGE` when `globals` carry a flag the command named `name` cannot honour. An unknown
@@ -45,7 +39,7 @@ pub fn check(globals: &Globals, name: Option<&str>) -> Result<(), CoreError> {
         return Ok(());
     };
     let words = cmd.name.replace('.', " ");
-    if globals.dry_run && !cmd.write && cmd.mutates && !PLANS_DRY_RUN.contains(&cmd.name) {
+    if globals.dry_run && !cmd.write && cmd.mutates && !cmd.has(Mark::PlansDryRun) {
         return Err(usage(
             format!(
                 "fin {words} is not a project write and takes no --dry-run: it would act for real"

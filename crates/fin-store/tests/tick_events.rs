@@ -160,7 +160,7 @@ fn a_light_tick_leaves_compaction_to_the_caller() {
     assert_eq!(done.deleted, 3, "{done:?}");
     assert!(!a.due_work().compaction);
     let json = serde_json::to_value(&done).unwrap();
-    assert_eq!(json["deleted"], 3);
+    assert_eq!(json["deletedTotal"], 3);
     assert!(json["packsWritten"].is_number());
 }
 
@@ -199,6 +199,9 @@ fn a_due_compaction_runs_one_step_at_a_time() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![asset(&format!("/m/{}.mov", i + 1))],
         };
         a.commit(tx).unwrap();

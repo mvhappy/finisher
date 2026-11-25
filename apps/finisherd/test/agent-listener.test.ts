@@ -9,11 +9,14 @@ import { join } from "node:path";
 import type { Credential, CredentialFile } from "@finisher/contracts";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AGENT_LISTENER_KINDS, type AgentListener, agentConnections, agentEndpoint, makeAgentListener, rateLimited } from "../src/agent/listener.ts";
+import { type AgentListener, agentConnections, agentEndpoint, makeAgentListener, rateLimited } from "../src/agent/listener.ts";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import type { Link } from "../src/connections.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { ANONYMOUS, LOCAL } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
 import { confirmed, connectProved, type Exit, hello, keyOf, NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";
 
 const code = (e: Exit) => (e.ok ? undefined : e.error.code);
@@ -41,10 +44,9 @@ describe("listener rules (units)", () => {
 
   test("admits_agent_and_mcp_only", () => {
     const c = agentConnections(() => "tcp:127.0.0.1:1");
-    expect([...AGENT_LISTENER_KINDS].sort()).toEqual(["agent", "mcp"]);
     expect(c.transport).toBe("agentTcp");
-    for (const kind of ["agent", "mcp"]) expect(c.admits({ ...LOCAL, kind } as typeof LOCAL)).toBe(true);
-    for (const p of [LOCAL, { ...LOCAL, kind: "console" }, { ...LOCAL, kind: "device" }, ANONYMOUS]) expect(c.admits(p as typeof LOCAL)).toBe(false);
+    for (const kind of ["agent", "mcp"]) expect(c.admits({ ...NOT_A_PERSON, kind } as typeof LOCAL)).toBe(true);
+    for (const p of [LOCAL, { ...LOCAL, kind: "console" }, { ...LOCAL, kind: "device" }, { ...LOCAL, kind: "plugin" }, ANONYMOUS]) expect(c.admits(p as typeof LOCAL)).toBe(false);
   });
 
   test("unproved_connection_is_cut_after_the_timeout", () => {
@@ -54,7 +56,7 @@ describe("listener rules (units)", () => {
     const proved = link();
     const gone = link();
     c.attach(1, silent);
-    c.attach(2, proved).principal = { ...LOCAL, kind: "agent", id: "a1" } as typeof LOCAL;
+    c.attach(2, proved).principal = { ...NOT_A_PERSON, kind: "agent", id: "a1" } as typeof LOCAL;
     c.attach(3, gone);
     c.close(3);
     t.fire();
@@ -65,7 +67,7 @@ describe("listener rules (units)", () => {
   test("unproved_cap_keeps_slots_for_proved_agents", () => {
     const refused: string[] = [];
     const c = agentConnections(() => "e", { maxConnections: 4, maxUnproved: 2, timers: timers(), onRefused: (cap) => refused.push(cap) });
-    const agent = { ...LOCAL, kind: "agent", id: "a1" } as typeof LOCAL;
+    const agent = { ...NOT_A_PERSON, kind: "agent", id: "a1" } as typeof LOCAL;
     const ls = [link(), link(), link()];
     ls.forEach((l, i) => c.attach(i + 1, l));
     // The third unproved one is refused; a connection that arrives proved is not.

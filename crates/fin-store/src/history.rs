@@ -28,7 +28,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::db::{find_tx, meta, set_meta};
+use crate::db::{find_served, meta, set_meta};
 use crate::{StoreError, TxStatus};
 
 /// How many rewinds per branch `meta` keeps.
@@ -257,6 +257,51 @@ pub(crate) fn record(
     Ok(generation)
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+impl crate::Store {
+    /// Test hook: records a rewind of the branch id `branch` from `from_rev`, as an import of an
+    /// applied line records one (the generation moves on; no record is taken out and no event
+    /// is sent). Answers the new generation's `n`.
+    #[doc(hidden)]
+    pub fn record_rewind_for_test(&self, branch: &str, from_rev: u64) -> Result<u64, StoreError> {
+        let info = RewindInfo {
+            generation: 0,
+            from_rev,
+            kind: "appliedLine".into(),
+            count: 0,
+            own: 0,
+            writers: vec![],
+            epochs: vec![],
+            winner_epoch: 0,
+            segments: 1,
+            span_ms: 0,
+            at: 0,
+            acknowledged: true,
+            retired: false,
+        };
+        record(&self.conn, branch, info)
+    }
+}
+
+/// The first rev rewound since generation `expected` (the least `from_rev` of the rewinds after
+/// it), or `None` when `expected` is the current generation. For a generation [`check`] passed:
+/// every rev below it still holds what it held when `expected` was read (#634: what caps a
+/// cursor's own-records advance, `seenThrough`).
+pub(crate) fn rewound_from(
+    conn: &Connection,
+    branch: &str,
+    expected: &Generation,
+) -> Result<Option<u64>, StoreError> {
+    if expected.n >= current(conn, branch)? {
+        return Ok(None);
+    }
+    Ok(rewinds(conn, branch)?
+        .into_iter()
+        .filter(|r| r.generation > expected.n)
+        .map(|r| r.from_rev)
+        .min())
+}
+
 /// `HISTORY_REWOUND` unless a commit read at generation `expected` with `base_rev` is still
 /// valid: `expected` belongs to this database (else `details.reason` `REBUILT`, rev 0), and no
 /// rewind since `expected.n` starts at or below `base_rev`. A generation that is not the
@@ -319,7 +364,7 @@ pub(crate) fn check(
 /// What became of `tx_id`: committed (on the resolved chain), set aside in quarantine (the
 /// newest such row: `SUPERSEDED`, `DIVERGED_TAIL`, `STALE_EPOCH`, …), or unknown.
 pub(crate) fn tx_status(conn: &Connection, tx_id: &str) -> Result<TxStatus, StoreError> {
-    if let Some(c) = find_tx(conn, tx_id)? {
+    if let Some(c) = find_served(conn, tx_id)? {
         return Ok(TxStatus::Committed(c));
     }
     let row: Option<(String, String, String)> = conn

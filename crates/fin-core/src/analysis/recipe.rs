@@ -4,6 +4,10 @@
 //! `dedupeKey`); the recipe names everything that can change a result: the analyzer and its
 //! version, the model SHA-256s, the resolved params (defaults included), the input fingerprint
 //! and stream, the feed's recipe and versions with the decoder class, and the runtime class.
+//! The input fingerprint is the asset record's `fingerprint` string (arch D40, #302): content
+//! identity, never a path, a root or an mtime, so an id named by a committed op stays valid
+//! wherever the file is; it changes only when the record's fingerprint does (a `blake3:` value
+//! after a sampled collision, or a `legacy` asset's `fp1` converted to `fp2`).
 //!
 //! **Canonical JSON:** object keys sorted by the byte order of their UTF-8 (which is code
 //! point order, **not** JCS's UTF-16 order) at every level, no whitespace, strings escaped as

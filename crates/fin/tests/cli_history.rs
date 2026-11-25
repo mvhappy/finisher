@@ -11,6 +11,43 @@ use minted::Tag;
 use serde_json::{Value, json};
 use support::{Run, Server, assert_error, fin, fin_env, media_av, ok};
 
+/// An MCP credential's file (default scopes) in the server's root: another writer than the
+/// person, with an undo stack of its own (arch D44; a person's `$FIN_AUTHOR` no longer is one).
+/// It cannot write the protected `main`.
+fn mcp(server: &Server) -> PathBuf {
+    let minted = support::console::Console::open(server).confirmed_ok(
+        "auth.credential.mint",
+        json!({ "kind": "mcp", "label": "other" }),
+    );
+    let file = server.root.join("mcp.json");
+    std::fs::write(&file, minted["file"].to_string()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    file
+}
+
+/// `fin <args>` in `dir` under the credential `file`.
+fn as_credential(
+    server: &Server,
+    dir: &std::path::Path,
+    file: &std::path::Path,
+    args: &[&str],
+) -> Run {
+    let socket = PathBuf::from(&server.socket);
+    fin_env(
+        &server.sd,
+        dir,
+        args,
+        &[
+            ("FIN_CREDENTIAL", file.as_os_str()),
+            ("FIN_SERVER", socket.as_os_str()),
+        ],
+    )
+}
+
 /// A server and a project `film` holding asset a1 (rev 1), with the project's device tag.
 fn project(test: &str) -> Option<(Server, PathBuf, Tag)> {
     let server = Server::start(test)?;
@@ -22,7 +59,8 @@ fn project(test: &str) -> Option<(Server, PathBuf, Tag)> {
     ));
     // Video and audio (clips go on both tracks); inserts pass --no-audio to stay one item each.
     media_av(&dir.join("clip.mp4"), 10);
-    // Added by another author, so `fin`'s undo stack starts empty.
+    // The asset add is the person's first unit on main (arch D44: `$FIN_AUTHOR` labels it, the
+    // stack is the person's): a test that needs an empty stack works on a fresh branch.
     let added = ok(fin_env(
         &server.sd,
         &dir,
@@ -48,6 +86,12 @@ impl T<'_> {
     }
     fn run(&self, args: &[&str]) -> Value {
         ok(self.raw(args))
+    }
+    /// `fin <args>` under an MCP credential (minted on first use).
+    fn as_other(&self, args: &[&str]) -> Run {
+        let file = self.0.root.join("mcp.json");
+        let file = if file.exists() { file } else { mcp(self.0) };
+        as_credential(self.0, self.1, &file, args)
     }
     fn as_author(&self, author: &str, args: &[&str]) -> Run {
         fin_env(
@@ -146,9 +190,9 @@ fn branch_new_ls_rename_archive() {
     let (server, dir, tag) = setup!("branch_new_ls_rename_archive");
     let t = T(&server, &dir, &tag);
     let made = t.run(&["branch", "new", "b1"]);
-    assert_eq!(made["branch"]["id"], t.id("br1"), "{made}");
-    assert_eq!(made["branch"]["name"], "b1");
-    assert_eq!(made["branch"]["parent"], "main");
+    assert_eq!(made["branchInfo"]["id"], t.id("br1"), "{made}");
+    assert_eq!(made["branchInfo"]["name"], "b1");
+    assert_eq!(made["branchInfo"]["parent"], "main");
     assert!(made["rev"].is_u64() && made["txId"].is_string(), "{made}");
     assert_eq!(t.names(false), ["main", "b1"]);
 
@@ -283,10 +327,13 @@ fn global_branch_flag_targets_writes_and_views() {
     assert_eq!(t.clips(&["--branch", "side"]), t.ids(&["c1"]));
     assert_eq!(t.clips(&[]), Vec::<String>::new());
     assert_eq!(
-        t.run(&["--branch", &t.id("br1"), "status"])["timelines"][0]["tracks"][0]["items"],
+        t.run(&["--branch", &t.id("br1"), "status"])["timelines"][0]["tracks"][0]["itemsTotal"],
         1
     );
-    assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["items"], 0);
+    assert_eq!(
+        t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"],
+        0
+    );
     assert_error(&t.raw(&["--branch", "nope", "view"]), 3, "BRANCH_NOT_FOUND");
     // `project acknowledge` takes the global flag now.
     let ack = t.raw(&[
@@ -314,6 +361,9 @@ fn undo_redo_roundtrip() {
     assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     assert_error(&t.raw(&["redo"]), 3, "NOTHING_TO_REDO");
     t.run(&["undo"]);
+    // The setup's asset add (`FIN_AUTHOR=setup`) is the same person's unit (arch D44).
+    let asset = t.run(&["undo"]);
+    assert_eq!(asset["undone"].as_array().map(Vec::len), Some(1), "{asset}");
     assert_error(&t.raw(&["undo"]), 3, "NOTHING_TO_UNDO");
 }
 
@@ -395,7 +445,7 @@ fn merge_skip_conflicting() {
     let m = t.run(&["merge", "side", "--into", "main", "--skip-conflicting"]);
     assert_eq!(m["merge"]["skipped"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(m["merge"]["merged"].as_array().unwrap().len(), 1, "{m}");
-    assert_eq!(m["merge"]["records"], 1);
+    assert_eq!(m["merge"]["recordsTotal"], 1);
     assert!(m["merge"]["rev"].is_u64() && m["merge"]["mergeId"].is_string());
     assert!(m["merge"].get("committed").is_none());
     assert_eq!(t.clips(&[]), t.ids(&["c2"]));
@@ -460,7 +510,7 @@ fn try_without_name_then_keep() {
     let (server, dir, tag) = setup!("try_without_name_then_keep");
     let t = T(&server, &dir, &tag);
     let started = t.run(&["try"]);
-    assert_eq!(started["branch"]["name"], t.id("try-1"), "{started}");
+    assert_eq!(started["branchInfo"]["name"], t.id("try-1"), "{started}");
     let cfg = t.config();
     assert_eq!(t.tries(), json!({ t.id("br1"): "main" }), "{cfg}");
     assert!(
@@ -482,7 +532,10 @@ fn try_without_name_then_keep() {
     );
     assert_eq!(kept["switchedTo"], "main");
     assert_eq!(t.clips(&["--branch", "main"]), t.ids(&["c1"]));
-    assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["items"], 1);
+    assert_eq!(
+        t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"],
+        1
+    );
     let cfg = t.config();
     assert_eq!(t.tries(), json!({}), "{cfg}");
     assert_eq!(cfg["defaultBranch"], json!({}), "{cfg}");
@@ -498,7 +551,7 @@ fn try_drop_archives() {
     t.run(&["try", "scratch"]);
     t.insert(&[], "t1");
     let dropped = t.run(&["try", "drop"]);
-    assert_eq!(dropped["branch"]["state"], "archived", "{dropped}");
+    assert_eq!(dropped["branchInfo"]["state"], "archived", "{dropped}");
     assert_eq!(t.names(false), ["main"]);
     assert_eq!(t.tries(), json!({}));
     assert_eq!(t.clips(&[]), Vec::<String>::new());
@@ -521,33 +574,38 @@ fn try_keep_outside_try_is_usage() {
     assert_eq!(t.names(false), ["main", "plain"]);
 }
 
+/// Arch D44 (#309): `$FIN_AUTHOR` labels a person's records and no longer separates their undo
+/// stack: `fin undo` takes alice's edit. A reserved author (`agent:…`) is refused from a person's
+/// `fin`, so a label never reaches a session's stack.
 #[test]
-fn fin_author_env_scopes_undo() {
-    let (server, dir, tag) = setup!("fin_author_env_scopes_undo");
+fn fin_author_labels_records_and_undo_spans_them() {
+    let (server, dir, tag) = setup!("fin_author_labels_records_and_undo_spans_them");
     let t = T(&server, &dir, &tag);
-    let by_alice = ok(t.as_author(
-        "alice",
-        &[
-            "clip",
-            "insert",
-            "--track",
-            "t1",
-            "--at",
-            "0",
-            "--asset",
-            &t.id("a1"),
-            "--no-audio",
-            "--dur",
-            "1s",
-        ],
-    ));
+    let insert = [
+        "clip",
+        "insert",
+        "--track",
+        "t1",
+        "--at",
+        "0",
+        "--asset",
+        &t.id("a1"),
+        "--no-audio",
+        "--dur",
+        "1s",
+    ];
+    let by_alice = ok(t.as_author("alice", &insert));
     assert_eq!(by_alice["bindings"]["$clip"], t.id("c1"));
-    assert_error(&t.raw(&["undo"]), 3, "NOTHING_TO_UNDO");
-    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
-    ok(t.as_author("alice", &["undo"]));
+    let undone = t.run(&["undo"]);
+    assert_eq!(undone["undone"], json!([by_alice["txId"]]), "{undone}");
     assert_eq!(t.clips(&[]), Vec::<String>::new());
-    // Empty means the default author.
-    assert_error(&t.as_author("", &["undo"]), 3, "NOTHING_TO_UNDO");
+    // Empty means the default author; the redo is the same person's.
+    ok(t.as_author("", &["redo"]));
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
+    let refused = t.as_author("agent:editor:s1", &["undo"]);
+    assert_error(&refused, 3, "INVALID_REQUEST");
+    assert_eq!(refused.json["error"]["details"]["reason"], "reservedAuthor");
+    assert_eq!(t.clips(&[]), t.ids(&["c1"]));
 }
 
 #[test]
@@ -648,7 +706,25 @@ fn dry_run_each_history_command_writes_nothing() {
     t.run(&["undo"]);
     t.run(&["branch", "new", "arch"]);
     t.run(&["branch", "archive", "arch"]);
-    let snapshot = |t: &T| (t.branches(true), t.config(), state(&t.run(&["status"])));
+    // The person's read cursor (`seen`) is moved by the snapshot's own reads (arch D41: a
+    // server announcing `tx.seenRev`), so the snapshot leaves it out; `dry` compares the raw
+    // config right before and after each dry run, which must leave the cursor alone too.
+    let dry = |t: &T, args: &[&str]| {
+        let raw = t.config();
+        let run = t.raw(args);
+        assert_eq!(t.config(), raw, "{args:?} changed fin-config.json");
+        run
+    };
+    let config = |t: &T| {
+        let mut c = t.config();
+        if let Some(o) = c.as_object_mut() {
+            o.remove("seen");
+        }
+        c
+    };
+    let snapshot = |t: &T| (t.branches(true), config(t), state(&t.run(&["status"])));
+    // A first read writes `fin-config.json` (its cursor); the baseline is taken after it.
+    snapshot(&t);
     let before = snapshot(&t);
     let pick = picked["txId"].as_str().unwrap();
     let arch = format!("arch#{}", t.id("br2"));
@@ -670,7 +746,7 @@ fn dry_run_each_history_command_writes_nothing() {
     for case in cases {
         let mut args = case.clone();
         args.push("--dry-run");
-        let run = t.raw(&args);
+        let run = dry(&t, &args);
         // A planned operation or a reported no-op, never an unrelated failure.
         if run.code == 0 {
             let doc = &run.json;
@@ -682,13 +758,13 @@ fn dry_run_each_history_command_writes_nothing() {
         assert_eq!(snapshot(&t), before, "{args:?} changed something");
     }
     // undo on a dry run; then keep and drop on a try branch.
-    let undo = t.run(&["undo", "--dry-run"]);
+    let undo = ok(dry(&t, &["undo", "--dry-run"]));
     assert_eq!(undo["dryRun"], true, "{undo}");
     assert_eq!(snapshot(&t), before);
     t.run(&["try", "tr"]);
     let before = snapshot(&t);
     for sub in ["keep", "drop"] {
-        let run = t.run(&["try", sub, "--dry-run"]);
+        let run = ok(dry(&t, &["try", sub, "--dry-run"]));
         assert!(
             run["dryRun"] == true || run["merge"]["dryRun"] == true,
             "{run}"
@@ -844,15 +920,18 @@ fn acknowledge_rewind_resolves_branch_names() {
 fn undo_refusals_name_the_author_and_seqs_are_refused() {
     let (server, dir, tag) = setup!("undo_refusals_name_the_author");
     let t = T(&server, &dir, &tag);
-    let nothing = t.raw(&["undo"]);
+    // A fresh branch: none of main's units are its own.
+    t.run(&["branch", "new", "side"]);
+    let nothing = t.raw(&["undo", "--branch", "side"]);
     assert_error(&nothing, 3, "NOTHING_TO_UNDO");
     assert_eq!(nothing.json["error"]["details"]["author"], "fin");
+    assert_eq!(nothing.json["error"]["details"]["stack"], "owner");
+    let fix = nothing.json["error"]["fix"].as_str().unwrap();
     assert!(
-        nothing.json["error"]["fix"]
-            .as_str()
-            .unwrap()
-            .contains("FIN_AUTHOR")
+        fix.contains("your edits on this branch (every device)"),
+        "{fix}"
     );
+    assert!(!fix.contains("FIN_AUTHOR"), "{fix}");
     let digits = t.raw(&["undo", "--to", "12"]);
     assert_error(&digits, 2, "USAGE");
     assert!(
@@ -911,7 +990,7 @@ fn cli_merge_include_and_up_to() {
     ]);
     assert_eq!(m["merge"]["merged"], json!([a]), "{m}");
     assert_eq!(m["merge"]["notIncluded"], json!([b, c]), "{m}");
-    assert_eq!(m["merge"]["records"], 1);
+    assert_eq!(m["merge"]["recordsTotal"], 1);
     assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     // --include takes one id per flag, so the positional after it stays the source;
     // --up-to bounds the source branch: b merges, c stays.
@@ -926,15 +1005,22 @@ fn cli_merge_include_and_up_to() {
 }
 
 /// Owner decisions of 2026-11-09 (SP4 §4.3 *Placement of restored items*), as `fin` shows
-/// them. c1 c2 c3; the author deletes c2, bob deletes c1 and c3. Under an agent session
+/// them. On branch `side`, c1 c2 c3; the author deletes c2, an MCP credential (another writer,
+/// arch D44) deletes c1 and c3. Under an agent session
 /// (`FIN_SESSION`) the undo is exit 4 `CONFLICT` with reason `NEIGHBOURS_GONE` and changes
 /// nothing; run by the user it goes back at the nearest boundary with a `notice`.
 #[test]
 fn undo_with_both_neighbours_gone_by_agent_and_by_user() {
     let (server, dir, tag) = setup!("undo_with_both_neighbours_gone_by_agent_and_by_user");
     let t = T(&server, &dir, &tag);
+    // On a branch the other writer (a credential: main is protected for it) may write.
+    t.run(&["branch", "new", "side"]);
+    let side = ["--branch", "side"];
+    fn on_side<'a>(args: &[&'a str]) -> Vec<&'a str> {
+        [&["--branch", "side"][..], args].concat()
+    }
     for _ in 0..3 {
-        t.insert(&[], "t1");
+        t.insert(&side, "t1");
     }
     let session = [
         ("FIN_SESSION", OsStr::new("sess-1")),
@@ -943,22 +1029,20 @@ fn undo_with_both_neighbours_gone_by_agent_and_by_user() {
     ok(fin_env(
         &server.sd,
         &dir,
-        &["clip", "delete", &t.id("c2")],
+        &on_side(&["clip", "delete", &t.id("c2")]),
         &session,
     ));
-    ok(t.as_author("bob", &["clip", "delete", &t.id("c1")]));
-    ok(t.as_author("bob", &["clip", "delete", &t.id("c3")]));
-    let refused = fin_env(&server.sd, &dir, &["undo"], &session);
+    ok(t.as_other(&on_side(&["clip", "delete", &t.id("c1")])));
+    ok(t.as_other(&on_side(&["clip", "delete", &t.id("c3")])));
+    let refused = fin_env(&server.sd, &dir, &on_side(&["undo"]), &session);
     assert_error(&refused, 4, "CONFLICT");
     let e = &refused.json["error"];
     assert_eq!(e["details"]["reason"], "NEIGHBOURS_GONE", "{e}");
-    assert_eq!(
-        e["details"]["conflicts"][0]["details"]["placement"]["causes"][0]["author"], "bob",
-        "{e}"
-    );
+    let cause = &e["details"]["conflicts"][0]["details"]["placement"]["causes"][0]["author"];
+    assert!(cause.as_str().unwrap().starts_with("mcp:"), "{e}");
     assert!(e["fix"].as_str().unwrap().contains("decide"), "{e}");
-    assert_eq!(t.clips(&[]), Vec::<String>::new());
-    let done = ok(t.as_author("agent", &["undo"]));
+    assert_eq!(t.clips(&side), Vec::<String>::new());
+    let done = ok(t.as_author("agent", &on_side(&["undo"])));
     assert_eq!(done["placements"][0]["outcome"], "relocated", "{done}");
     assert!(
         done["notice"]
@@ -967,11 +1051,11 @@ fn undo_with_both_neighbours_gone_by_agent_and_by_user() {
             .starts_with(&format!("relocated: {}", t.id("c2"))),
         "{done}"
     );
-    assert_eq!(t.clips(&[]), t.ids(&["c2"]));
+    assert_eq!(t.clips(&side), t.ids(&["c2"]));
     // A clean undo carries the placements and no notice.
-    t.insert(&[], "t1");
-    ok(t.as_author("agent", &["clip", "delete", &t.id("c2")]));
-    let clean = ok(t.as_author("agent", &["undo"]));
+    t.insert(&side, "t1");
+    ok(t.as_author("agent", &on_side(&["clip", "delete", &t.id("c2")])));
+    let clean = ok(t.as_author("agent", &on_side(&["undo"])));
     assert_eq!(clean["placements"][0]["outcome"], "clean", "{clean}");
     assert!(clean.get("notice").is_none(), "{clean}");
 }

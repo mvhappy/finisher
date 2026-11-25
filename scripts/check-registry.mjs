@@ -1,10 +1,17 @@
-// Drift gate: regenerates the exported command registry with `fin schema --registry` and the
-// declared outputs with `fin schema --outputs` (built by `cargo run --locked`) and fails if the
-// committed packages/contracts/registry.json or packages/contracts/fin-outputs.json differs
-// (REGISTRY_DRIFT). Before the first public release a rename is a plain rename (arch D54, owner
+// Drift gate: regenerates the exported command registry with `fin schema --registry`, the
+// declared outputs with `fin schema --outputs` and the command line's long flags with
+// `fin schema --flags` (built by `cargo run --locked`) and fails if the committed
+// packages/contracts/registry.json, fin-outputs.json or fin-flags.json differs (REGISTRY_DRIFT).
+// None of the three reads fin-core's CLI_COMMANDS/CLI_FLAGS, which `pnpm regen` mirrors from
+// registry.json and fin-flags.json (scripts/registries/fin-commands.mjs, arch D54 Task 6). Before the first public release a rename is a plain rename (arch D54, owner
 // Q12), so a row of the fresh export with `aliases` fails (ALIAS_BEFORE_FIRST_RELEASE; the
 // export is built without `test-hooks`, so the fixture never appears); #541 replaces this check
 // with the release-tag rename gate.
+//
+// The bundled plugins carry no command aliases before the first public release either (#727,
+// owner decision (c) on #550): a command of a `resources/plugins/bundled/*/finisher-plugin.json`
+// with `aliases` fails (ALIAS_BEFORE_FIRST_RELEASE); test fixtures live elsewhere and are exempt.
+// #541 removes both alias checks together.
 //
 // The untyped outputs only shrink (arch D54, #325 Task 3): an id in
 // crates/fin/tests/data/untyped-outputs.txt that the merge base of the range did not list
@@ -13,19 +20,26 @@
 // the file passes. The history of the output schemas themselves (which changes are breaking)
 // is #541's, with the rename gate (owner, Q12).
 //
-// `--write` rewrites both files instead. `--generator <script.mjs>` runs that script (with
-// `registry` or `outputs` as its argument) instead of cargo, and `--no-history` skips the
+// The declared outputs keep the output conventions (#571; `output-conventions.mjs`: timestamps,
+// warnings, union tags, one type per key, `session`), less the exceptions in
+// scripts/output-conventions-allow.json, which only shrink like the untyped list
+// (OUTPUT_CONVENTION_EXCEPTION_ADDED against the merge base).
+//
+// `--write` rewrites the three files instead. `--generator <script.mjs>` runs that script (with
+// `registry`, `outputs` or `flags` as its argument) instead of cargo, and `--no-history` skips the
 // merge-base check (the gate's own tests). `--locked` refuses a Cargo.lock that needs updating
 // (a fresh machine may still fetch the locked crates).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { range } from "./check-commit-messages.mjs";
+import { conventions, exceptionsAdded } from "./output-conventions.mjs";
 import { report, rootArg } from "./walk.mjs";
 
-const FILES = { registry: "packages/contracts/registry.json", outputs: "packages/contracts/fin-outputs.json" };
+const FILES = { registry: "packages/contracts/registry.json", outputs: "packages/contracts/fin-outputs.json", flags: "packages/contracts/fin-flags.json" };
 export const UNTYPED = "crates/fin/tests/data/untyped-outputs.txt";
+export const CONVENTION_EXCEPTIONS = "scripts/output-conventions-allow.json";
 
 const ids = (text) =>
   new Set(
@@ -84,6 +98,25 @@ function drift(root) {
   return out;
 }
 
+export const BUNDLED = "resources/plugins/bundled";
+
+/** A finding for each bundled plugin command with aliases (#727; removed with the one above under #541). */
+export function bundledAliases(root) {
+  const dir = join(root, BUNDLED);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, "finisher-plugin.json")))
+    .flatMap((d) => {
+      const m = JSON.parse(readFileSync(join(dir, d.name, "finisher-plugin.json"), "utf8"));
+      return (m.contributes?.commands ?? [])
+        .filter((c) => Array.isArray(c.aliases) && c.aliases.length > 0)
+        .map(
+          (c) =>
+            `ALIAS_BEFORE_FIRST_RELEASE: bundled plugin ${m.id ?? d.name} command ${c.name} has aliases (${c.aliases.map((a) => a.name).join(", ")}); before the first public release a rename is a plain rename with no alias (#541)`,
+        );
+    });
+}
+
 function history(root) {
   const r = range(root);
   if (r.error !== undefined) return [`UNTYPED_OUTPUT_BASE_UNAVAILABLE: ${r.error}`];
@@ -92,14 +125,31 @@ function history(root) {
   const base = spawnSync("git", ["show", `${mb.stdout.trim()}:${UNTYPED}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
   const before = base.status === 0 ? base.stdout : undefined;
   const after = existsSync(join(root, UNTYPED)) ? readFileSync(join(root, UNTYPED), "utf8") : undefined;
-  return untypedAdded(before, after).map(
+  const out = untypedAdded(before, after).map(
     (id) => `UNTYPED_OUTPUT_ADDED: ${id} is in ${UNTYPED} but was not at the merge base; a command declares its output (registry_output::output_of), the list only shrinks`,
   );
+  const was = spawnSync("git", ["show", `${mb.stdout.trim()}:${CONVENTION_EXCEPTIONS}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+  const now = existsSync(join(root, CONVENTION_EXCEPTIONS)) ? readFileSync(join(root, CONVENTION_EXCEPTIONS), "utf8") : undefined;
+  for (const e of exceptionsAdded(was.status === 0 ? was.stdout : undefined, now)) {
+    out.push(`OUTPUT_CONVENTION_EXCEPTION_ADDED: ${e} is in ${CONVENTION_EXCEPTIONS} but was not at the merge base; keep the convention (agent spec §11.2), the list only shrinks`);
+  }
+  return out;
+}
+
+/** The committed outputs' convention findings (after `drift`, so they are the fresh export's). */
+function kept(root) {
+  const file = join(root, FILES.outputs);
+  if (!existsSync(file)) return [];
+  const exceptions = existsSync(join(root, CONVENTION_EXCEPTIONS)) ? JSON.parse(readFileSync(join(root, CONVENTION_EXCEPTIONS), "utf8")) : [];
+  // fin's `registry_output::Object` values stay outside OUTPUT_OPEN_OBJECT until typed (#740, agent spec §11.2).
+  return conventions(JSON.parse(readFileSync(file, "utf8")).outputs ?? {}, { fin: true, exceptions, openObjects: false });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
-  const findings = drift(root);
+  const drifted = drift(root);
+  const findings = [...bundledAliases(root), ...drifted];
+  if (drifted.length === 0) findings.push(...kept(root));
   if (!process.argv.includes("--no-history")) findings.push(...history(root));
   report(findings);
 }

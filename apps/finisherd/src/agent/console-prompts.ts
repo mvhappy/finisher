@@ -2,7 +2,7 @@
 // (sub-project 7B Task 10, spec §6.4): saved prompts from the console. Running one is
 // `agent.run` and needs no terminal; trusting a project's prompt files is `project trust`
 // (`console-rules.ts`), which lists them first. `fin` has no command for either.
-import type { ListedSavedPrompt, Run, Session } from "@finisher/contracts";
+import type { WireRun as Run, WireSavedPrompt as ListedSavedPrompt, WireSession as Session } from "./console-wire.ts";
 import { type ConsoleConnection, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
 import { all, has, one, onlyFlags, usage } from "../console/format.ts";
@@ -13,7 +13,7 @@ const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => v
 
 /** A prompt as a line: name, source, role/mode, parameters. */
 export function promptLine(p: ListedSavedPrompt): string {
-  const params = p.params.map((q) => `${q.name}:${q.type === "enum" ? (q.values ?? []).join("|") : q.type}${q.default === undefined ? "" : `=${q.default}`}`).join(" ");
+  const params = p.parameters.map((q) => `${q.name}:${q.type === "enum" ? (q.values ?? []).join("|") : q.type}${(q.defaultInt ?? q.defaultText) === undefined ? "" : `=${q.defaultInt ?? q.defaultText}`}`).join(" ");
   return `${p.name}  ${p.source}  ${p.role}/${p.mode}  ${safe(p.title)}${params === "" ? "" : `  [${safe(params)}]`}`;
 }
 
@@ -39,11 +39,11 @@ export async function agentRun(ctx: CommandContext, rest: ReadonlyArray<string>)
   const opt = (flag: string, key: string) => (one(ctx.args, flag) === undefined ? {} : { [key]: one(ctx.args, flag) });
   const params = paramsOf(all(ctx.args, "param"));
   const payload = { projectId: await projectArg(project), name, ...(Object.keys(params).length === 0 ? {} : { params }), ...opt("harness", "harness"), ...opt("provider", "provider"), ...opt("model", "model"), ...opt("title", "title") };
-  const r = await withConnection(ctx, (c) => call<{ session: Session; run?: Run }>(c, "agent.savedPrompt.run", payload));
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run }>(c, "agent.savedPrompt.run", payload));
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else {
-    ctx.output.out(`Started agent session ${r.session.id}: ${sessionLine(r.session)}`);
-    if (r.run !== undefined) ctx.output.out(`Run ${r.run.id} started. Follow it with: finisherd agent watch ${r.session.id}`);
+    ctx.output.out(`Started agent session ${r.sessionInfo.id}: ${sessionLine(r.sessionInfo)}`);
+    if (r.runInfo !== undefined) ctx.output.out(`Run ${r.runInfo.id} started. Follow it with: finisherd agent watch ${r.sessionInfo.id}`);
   }
   return 0;
 }

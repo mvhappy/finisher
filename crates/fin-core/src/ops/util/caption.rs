@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use crate::captions::{MAX_CAPTION_WORDS, PRESET_PREFIX, find_style};
+use crate::captions::{MAX_CAPTION_WORDS, PRESET_PREFIX, find_style, frozen_v1};
 use crate::error::CoreError;
 use crate::layout::check_words;
 use crate::model::{
@@ -27,6 +27,18 @@ pub(crate) fn check_style_value(
 ) -> Result<(), CoreError> {
     let spec = params::find(&ScopeOf::Style, path)?;
     check_value(project, spec, path, value, bindings)
+}
+
+/// `INVALID_RANGE {path}` for a copied area or an origin out of its structural bounds
+/// ([`crate::model::SafeArea::check`]); the message is the check's, so a pack's style file
+/// (`captions::parse_style_file`) reports the same words.
+pub(crate) fn bounds_error(e: crate::model::BoundsError) -> CoreError {
+    invalid_range(
+        e.message,
+        json!({ "path": e.path }),
+        "keep the insets inside the reference size (at most 16384 px each), a zone name of at \
+         most 64 bytes and an origin of 1 to 170 bytes",
+    )
 }
 
 /// A style's name: 1 to 64 characters (policy).
@@ -166,10 +178,12 @@ pub(crate) fn check_caption(
 }
 
 /// The style a project style was made from, for `style.add`: `from`'s fields, or the default.
+/// A preset and the default are the frozen v1 values ([`frozen_v1`], arch D48), so a replayed
+/// `style.add` builds the writer's style on every release.
 pub(crate) fn base_style(project: &Project, from: Option<&str>) -> Result<CaptionStyle, CoreError> {
     match from {
         Some(f) => Ok(find_style(project, f)?.clone()),
-        None => Ok(CaptionStyle::default()),
+        None => Ok(frozen_v1::default_style()),
     }
 }
 

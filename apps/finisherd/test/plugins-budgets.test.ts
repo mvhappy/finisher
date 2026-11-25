@@ -45,7 +45,7 @@ beforeAll(async () => {
 
 /** A project with one clip inside a `silence` marker, so `trim-silence` has work once. */
 const SETUP = [
-  (rev: number) => tx("t-assets", rev, [{ op: "asset.add", id: "$a", path: "/media/a.mov", duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp" }]),
+  (rev: number) => tx("t-assets", rev, [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "media/a.mov" }, duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: { sampleRate: 48000, channels: 2 }, fingerprint: `fp2:${"0".repeat(64)}` }]),
   (rev: number, ids: Readonly<Record<string, string>>) =>
     tx("t-clips", rev, [
       { op: "clip.insert", id: "$v0", track: "t1", at: "0", asset: ids["$a"], sourceIn: "0", duration: "1" },

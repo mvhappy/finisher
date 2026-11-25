@@ -17,20 +17,6 @@ export type {
   PurgeSelector,
 } from "@finisher/core-types";
 
-/** The RPCs whose success is a stream: never timed into `rpc.stats` (a call's lifetime is not a latency). */
-export const STREAM_RPCS: ReadonlyArray<string> = [
-  "ops.subscribe",
-  "patches.subscribe",
-  "project.events",
-  "jobs.watch",
-  "library.watch",
-  "agent.watch",
-  "auth.pair.pending",
-  "auth.devices.watch",
-  "review.watch",
-  "models.watch",
-];
-
 export const DiagnosticsStatusPayload = Schema.Struct({});
 /** `DiagnosticsReport`: the consent, the journal's state and counts per kind and project. */
 export const DiagnosticsStatusSuccess = Schema.Unknown;
@@ -50,8 +36,11 @@ export const DiagnosticsExportPayload = Schema.Struct({
   limit: Schema.optional(Schema.Number),
   asUpload: Schema.optional(Schema.Literals(["diagnostics", "training"])),
   content: Schema.optional(Schema.Boolean),
-  /** The diagnostics journal (default) or the agent-trace store (agent content; sp7 §12.1). */
-  store: Schema.optional(Schema.Literals(["diagnostics", "agentTraces"])),
+  /**
+   * The diagnostics journal (default) or the agent-trace store (agent content; sp7 §12.1). The
+   * journal is also `journal`, as `diagnostics.purge`'s answer names it (#571).
+   */
+  store: Schema.optional(Schema.Literals(["diagnostics", "journal", "agentTraces"])),
 });
 export const DiagnosticsExportSuccess = Schema.Unknown;
 
@@ -73,7 +62,7 @@ export const DiagnosticsProjectPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export const DiagnosticsProjectSuccess = Schema.Struct({
-  project: Schema.String,
+  projectId: Schema.String,
   collect: Schema.Literals(["default", "never"]),
 });
 

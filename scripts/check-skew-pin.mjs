@@ -6,10 +6,18 @@
 //
 // It fails when the tree's `SCHEMA_VERSION` (the generated schema's `x-schemaVersion`) is not
 // exactly one above `schemaVersion`, or equal to it with a null `commit` at `firstClientSchema`
-// (no client existed below it); when `commit` is not an ancestor of HEAD; or when the schema file
-// at `commit` does not say `schemaVersion`. So a model bump cannot merge without moving the pin to
-// the last commit before it. A non-null pin needs the whole history: a shallow clone fails
-// (SKEW_PIN_HISTORY_UNAVAILABLE) instead of passing. CI checks out with `fetch-depth: 0`.
+// (no client existed below it); when `commit` is not an ancestor of HEAD; when the schema file
+// at `commit` does not say `schemaVersion`. So a model bump cannot merge without moving the pin.
+// A pin at schema 10 or later must also list `Session.writable` (the tolerant client read) in
+// its wasm seam.
+// With `--mainline` (or FIN_SKEW_PIN_MAINLINE=1: CI on the integration branch itself), `commit`
+// must also be the last commit at `schemaVersion` on HEAD's first-parent chain, the one directly
+// below the first commit at the next schema. Only there is the chain the integration branch: on
+// a feature branch git cannot tell which parent of a merge is integration, so it is not judged.
+// The rule holds while integration merges are `--no-ff` with integration as the first parent (the
+// `merge:` convention); a fast-forward onto a branch that synced integration would mislead it.
+// A non-null pin needs the whole history: a shallow clone fails (SKEW_PIN_HISTORY_UNAVAILABLE)
+// instead of passing. CI checks out with `fetch-depth: 0`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,9 +29,21 @@ export const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
 /** The first model schema a client existed at (6F, `7b9cdfade`). A constant here, not trusted from
  * the pin: raising the pin's own `firstClientSchema` must not turn a null commit into a waiver. */
 export const FIRST_CLIENT_SCHEMA = 8;
+/** The first model schema whose clients have the tolerant read (`Session.writable` in the wasm
+ * bindings, #317): a pin at or above it must name it in the seam, so that build-skew-client.mjs
+ * refuses a build without it and S1 cannot fall back to the strict reader's expectations. */
+export const TOLERANT_READ_SCHEMA = 10;
+export const WASM_SEAM = "packages/preview/dist/wasm/fin_wasm.js";
+export const TOLERANT_READ_EXPORT = "Session.writable";
+
+/** `env` without GIT_* (GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, … set by a git hook), so a git
+ * call works on the repository its cwd names and nothing else. */
+export function withoutGitVars(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("GIT_")));
+}
 
 function git(root, args) {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, env: withoutGitVars() });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 
@@ -61,6 +81,11 @@ export function pinProblems(pin) {
       if (!Array.isArray(names) || names.length === 0 || !names.every((n) => typeof n === "string" && /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)?$/.test(n)))
         out.push(`seam ${JSON.stringify(path)} must list export names (Name or Class.member)`);
     }
+  if (Number.isInteger(pin.schemaVersion) && pin.schemaVersion >= TOLERANT_READ_SCHEMA && !(Array.isArray(seam?.[WASM_SEAM]) && seam[WASM_SEAM].includes(TOLERANT_READ_EXPORT)))
+    out.push(
+      `a pin at schema ${pin.schemaVersion} (>= ${TOLERANT_READ_SCHEMA}) must list ${TOLERANT_READ_EXPORT} under seam ${JSON.stringify(WASM_SEAM)}: ` +
+        "every client from there on has the tolerant read",
+    );
   return out;
 }
 
@@ -78,8 +103,8 @@ export function readPin(root) {
   return problems.length ? { error: `SKEW_PIN_INVALID: ${PIN}: ${problems.join("; ")}` } : { pin };
 }
 
-/** The findings for `root`'s pin against its tree and history. */
-export function check(root) {
+/** The findings for `root`'s pin; `mainline` when HEAD is the integration branch itself. */
+export function check(root, { mainline = false } = {}) {
   const { pin, error } = readPin(root);
   if (error) return [error];
   const schemaFile = join(root, SCHEMA);
@@ -115,7 +140,24 @@ export function check(root) {
   const then = at.ok ? schemaVersionOf(at.out) : null;
   if (then !== pinned)
     return [`SKEW_PIN_SCHEMA_AT_COMMIT: ${SCHEMA} at ${commit.slice(0, 12)} says ${then ?? "nothing"} but the pin says ${pinned}`];
-  return [];
+  if (!mainline) return [];
+  // The last commit at `schemaVersion` on the integration branch: walking HEAD's first-parent
+  // chain back from HEAD, the first commit at `schemaVersion`.
+  const chain = git(root, ["rev-list", "--first-parent", "HEAD"]);
+  if (!chain.ok) return [`SKEW_PIN_HISTORY_UNAVAILABLE: git rev-list --first-parent HEAD failed: ${chain.err}`];
+  for (const c of chain.out.split("\n").filter(Boolean)) {
+    const at = git(root, ["show", `${c}:${SCHEMA}`]);
+    const v = at.ok ? schemaVersionOf(at.out) : null;
+    if (v === pinned + 1) continue;
+    if (v === pinned && c === commit) return [];
+    return [
+      `SKEW_PIN_NOT_LAST: ${commit.slice(0, 12)} is not the last commit at schema ${pinned} on the integration branch: ` +
+        (v === pinned ? `${c.slice(0, 12)} is` : `the first-parent commit below the step, ${c.slice(0, 12)}, is at ${v ?? "no schema"}`) +
+        `; pin the last commit at schema ${pinned}`,
+    ];
+  }
+  return [`SKEW_PIN_NOT_LAST: no commit at schema ${pinned} on HEAD's first-parent chain`];
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) report(check(rootArg()));
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  report(check(rootArg(), { mainline: process.argv.includes("--mainline") || process.env.FIN_SKEW_PIN_MAINLINE === "1" }));

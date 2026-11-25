@@ -36,7 +36,7 @@
 //   shell) what `cli/attribution.ts` infers from the `fin-args-hash` header (7D Task 12).
 import { join } from "node:path";
 import type { FinError, FinRpcTag, Principal, Session } from "@finisher/contracts";
-import { ruleOf } from "@finisher/contracts";
+import { isAgentSession, ruleOf } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { branchNotAllowed } from "../chain/fixes.ts";
@@ -47,6 +47,7 @@ import { finError } from "../errors.ts";
 import { committedOf } from "../history.ts";
 import { ARGS_HASH_HEADER, type Matched } from "./cli/attribution.ts";
 import { resumeDenied } from "./child-resume.ts";
+import { evalTagRefused } from "./eval-tag.ts";
 import type { SessionTx } from "./store-tables.ts";
 import { planRefusal } from "./job-policy.ts";
 
@@ -149,7 +150,7 @@ export class BranchReach {
 
   /** The session an `agent` principal is (its id is the session id); `undefined` for any other. */
   sessionOf(p: Principal): Session | undefined {
-    return p.kind === "agent" ? this.#sessions.get(p.id) : undefined;
+    return isAgentSession(p) ? this.#sessions.get(p.id) : undefined;
   }
 
   covers(p: Principal): boolean {
@@ -235,6 +236,14 @@ export class BranchReach {
     return Effect.flatMap(this.#projects.resolveBranch(session.projectId, branch), (id) => (id === session.base.branch ? Effect.succeed(id) : Effect.fail(branchNotAllowed(tag, id))));
   }
 
+  /**
+   * Whether `session` may read `branchId` (an id): a branch of its project. Reads are not limited
+   * by branch (above); a `ClientContext`'s head is read only inside this (`read-at.ts`, #319).
+   */
+  reads(session: Session, branchId: string): Effect.Effect<boolean, FinError> {
+    return Effect.map(this.#projects.branches(session.projectId), (bs) => bs.some((b) => b.id === branchId));
+  }
+
   /** The policy rule (stage 5): sessions' writes stay in their subtree, in the guard too. */
   readonly policy: PolicyRule = ({ tag, principal, payload }) =>
     Effect.map(this.allowed(principal, projectOf(payload), tag, payload), (allow): Outcome | undefined =>
@@ -261,7 +270,7 @@ export class PathReach {
 
   /** The roots of an `agent` principal that is a session, beyond its project folder: its project's libraries. */
   extra(principal: Principal, only: string | undefined): Effect.Effect<ReadonlyArray<string>> {
-    const s = principal.kind === "agent" ? this.#sessions.get(principal.id) : undefined;
+    const s = isAgentSession(principal) ? this.#sessions.get(principal.id) : undefined;
     if (s === undefined || (only !== undefined && only !== s.projectId)) return Effect.succeed([]);
     return Effect.flatMap(this.#libraries(s.projectId), (roots) => Effect.forEach(roots, (r) => Effect.promise(() => canonicalPath(r))));
   }
@@ -272,7 +281,7 @@ export class PathReach {
    * principal that is not that project's session.
    */
   async roots(principal: Principal, projectId: string): Promise<string[]> {
-    const s = principal.kind === "agent" ? this.#sessions.get(principal.id) : undefined;
+    const s = isAgentSession(principal) ? this.#sessions.get(principal.id) : undefined;
     if (s === undefined || s.projectId !== projectId) return [];
     const folders = (await Effect.runPromise(rootsOf(principal, this.#projects, projectId))) ?? [];
     const libraries = await Effect.runPromise(this.extra(principal, projectId));
@@ -321,9 +330,9 @@ export const CHILD_RPCS: ReadonlySet<string> = new Set(["agent.session.prompt", 
  * drives its own; an `agent` credential that is no session's does neither.
  */
 function childCheck(tag: string, principal: Principal, payload: unknown, deps: AgentHookDeps): Effect.Effect<void, FinError> {
-  if (principal.kind === "agent" && tag === "agent.session.rollback") return rollbackCheck(principal, payload, deps);
-  if (principal.kind === "agent" && tag === "agent.session.resume") return resumeCheck(principal, payload, deps);
-  if (principal.kind !== "agent" || (tag !== "agent.session.start" && !CHILD_RPCS.has(tag))) return Effect.void;
+  if (isAgentSession(principal) && tag === "agent.session.rollback") return rollbackCheck(principal, payload, deps);
+  if (isAgentSession(principal) && tag === "agent.session.resume") return resumeCheck(principal, payload, deps);
+  if (!isAgentSession(principal) || (tag !== "agent.session.start" && !CHILD_RPCS.has(tag))) return Effect.void;
   if (!deps.reach.covers(principal)) {
     return Effect.fail(finError("SCOPE_DENIED", `${tag} is for a session's own children`, { tag, scopes: [], principal: "agent", reason: "noSession" }, "Run it from inside an agent session, or as a person."));
   }
@@ -379,6 +388,8 @@ export interface AgentHookDeps {
   readonly clock?: () => number;
   /** CLI shells' inferred attribution (7D Task 12); without it a commit with no call is `none`. */
   readonly attribution?: { match(sessionId: string, argsHash: string | undefined, txIds: ReadonlyArray<string>): Matched };
+  /** 7G Task 11 review 7: a `workspace.gc` whose list the server does not keep, refused after the scope checks and before any rule asks (`ChainHooks.validate`). */
+  readonly gcList?: (tag: FinRpcTag, payload: unknown) => FinError | undefined;
 }
 
 /** The chain's hooks for agent sessions (`chain/hooks.ts`). */
@@ -386,14 +397,20 @@ export function agentChainHooks(deps: AgentHookDeps): ChainHooks {
   const clock = deps.clock ?? Date.now;
   return {
     extraRoots: (principal, only) => deps.paths.extra(principal, only),
-    authorize: (tag, principal, resolved) =>
-      (SESSION_REFUSED_RPCS.has(tag) || SESSION_PEOPLE_READS.has(tag)) && deps.reach.covers(principal)
+    authorize: (tag, principal, resolved) => {
+      // 7H Decision 12: an `eval` tag only a person at the server sets, refused before the policy
+      // stage, so a rule's `ask` never opens a card carrying it (`eval-tag.ts`).
+      const evalRefused = evalTagRefused(tag, principal, resolved.payload);
+      if (evalRefused !== undefined) return Effect.fail(evalRefused);
+      return (SESSION_REFUSED_RPCS.has(tag) || SESSION_PEOPLE_READS.has(tag)) && deps.reach.covers(principal)
         ? Effect.fail(refusedToSessions(tag))
         : Effect.andThen(childCheck(tag, principal, resolved.payload, deps), () => {
             // 7G Task 13: a plan session's render is the mode's refusal, ahead of the escalations (`job-policy.ts`).
             const refused = planRefusal(tag, principal, resolved.payload, (p) => deps.reach.sessionOf(p));
             return refused === undefined ? Effect.void : Effect.fail(refused);
-          }),
+          });
+    },
+    ...(deps.gcList === undefined ? {} : { validate: deps.gcList }),
     authorOf: (principal) => {
       const s = deps.reach.sessionOf(principal);
       return s === undefined ? undefined : sessionAuthor(s);

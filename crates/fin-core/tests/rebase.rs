@@ -39,6 +39,7 @@ fn commit_with(
     (
         a.project,
         CommittedTx {
+            min_schema_version: None,
             rev,
             tx: t,
             diff: a.diff,

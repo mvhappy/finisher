@@ -26,7 +26,7 @@ use fin_core::{Record, RecordKind};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::StoreError;
-use crate::db::{parse_record, to_u64};
+use crate::db::{parse_record, parse_record_partial, to_u64};
 
 /// One current quarantine row. `record`: `None` when the bytes are no readable record.
 #[derive(Debug, Clone)]
@@ -37,6 +37,9 @@ pub(crate) struct Row {
     pub reason: String,
     pub detail: String,
     pub record: Option<Record>,
+    /// The record is one model version up and its tolerant read left something out (arch
+    /// D39): recovering it would drop what this code does not know.
+    pub partial: bool,
 }
 
 impl Row {
@@ -89,13 +92,18 @@ impl Forest {
         let rows: Vec<Row> = stmt
             .query_map([], |r| {
                 let bytes: Vec<u8> = r.get(5)?;
+                let (record, partial) = match parse_record_partial(None, &bytes) {
+                    Ok((rec, read)) => (Some(rec), read.is_some()),
+                    Err(_) => (None, false),
+                };
                 Ok(Row {
                     hash: r.get(0)?,
                     branch: r.get(1)?,
                     origin: r.get(2)?,
                     reason: r.get(3)?,
                     detail: r.get(4)?,
-                    record: parse_record(None, &bytes).ok(),
+                    record,
+                    partial,
                 })
             })?
             .collect::<Result<_, _>>()?;

@@ -13,7 +13,7 @@ import { authorize } from "../src/chain/authorize.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { committedOf } from "../src/history.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -42,7 +42,7 @@ function fakeProjects(branches: Array<{ id: string; parent: string | null }>, di
     branches: () =>
       Effect.sync(() => {
         reads++;
-        return branches.map((b) => ({ ...b, createdBy: "x" }));
+        return branches.map((b) => ({ ...b, author: "x" }));
       }),
   };
   return { projects, reads: () => reads, branches };
@@ -133,8 +133,8 @@ describe("reach on a server", () => {
     const root = s1.rootBranch!;
     const sibling = s2.rootBranch!;
     // A branch beneath its root, made by the session itself.
-    const child = ok<{ branch: { id: string; createdBy: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branch;
-    expect(child.createdBy).toBe(sessionAuthor(s1));
+    const child = ok<{ branchInfo: { id: string; author: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo;
+    expect(child.author).toBe(sessionAuthor(s1));
     expect(code(await write(a, "branch.create", { projectId, from: "main", name: "escape" }))).toBe("BRANCH_NOT_ALLOWED");
     expect(code(await write(a, "branch.create", { projectId, from: sibling, name: "escape" }))).toBe("BRANCH_NOT_ALLOWED");
     const at = async (branch: string) => commit(a, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch });
@@ -174,9 +174,9 @@ describe("reach on a server", () => {
     const forked = await open(server.core, local, projectId, { base: root, parent: s1.id });
     const fork = forked.session.rootBranch!;
     expect(ok<{ branches: Array<{ id: string; parent?: string }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === fork)?.parent).toBe(root);
-    const at = async (c: NdjsonClient, branch: string) => code(await commit(c, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch }));
+    const at = async (c: NdjsonClient, branch: string) => code(await commitAtHead(c, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch }));
     // Each one's try, beneath the shared root.
-    const tryOf = async (c: NdjsonClient, name: string) => ok<{ branch: { id: string } }>(await write(c, "branch.create", { projectId, from: root, name })).branch.id;
+    const tryOf = async (c: NdjsonClient, name: string) => ok<{ branchInfo: { id: string } }>(await write(c, "branch.create", { projectId, from: root, name })).branchInfo.id;
     const ta = await tryOf(a, "try-a");
     const tb = await tryOf(b, "try-b");
     for (const [who, c] of [["the parent", a], ["the co-writer", b]] as const) {
@@ -186,8 +186,8 @@ describe("reach on a server", () => {
     }
     // Each one's commits are its own author's.
     const mine = id();
-    ok(await commit(b, projectId, { ...tx(mine, 1, [insert(0, 1, asset)]), branch: root }));
-    expect(ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId: mine })).tx.author).toBe(sessionAuthor(co.session));
+    ok(await commitAtHead(b, projectId, { ...tx(mine, 1, [insert(0, 1, asset)]), branch: root }));
+    expect(ok<{ record: { tx: { author: string } } }>(await a.call("tx.get", { projectId, txId: mine })).record.tx.author).toBe(sessionAuthor(co.session));
     // The fork's session ends: its branch is in both writers' reach again.
     server.core.store.apply(forked.session.id, { kind: "ended", reason: "done" });
     expect(await at(a, fork)).toBeUndefined();
@@ -210,8 +210,8 @@ describe("reach on a server", () => {
     const { projectId, s1, a } = await setUp();
     const txId = id();
     ok(await commit(a, projectId, { ...tx(txId, 1, [insert(0, 1, asset)]), branch: s1.rootBranch!, author: "someone-else" }));
-    const got = ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId }, [["fin-author", "someone-else"]]));
-    expect(got.tx.author).toBe(`agent:editor:${s1.id}`);
+    const got = ok<{ kind: string; record: { tx: { author: string } } }>(await a.call("tx.get", { projectId, txId }, [["fin-author", "someone-else"]]));
+    expect(got.record.tx.author).toBe(`agent:editor:${s1.id}`);
   });
 
   test("session_txs_written_after_every_agent_write: with and without a call, undo, merge into its root; never another's", async () => {
@@ -242,9 +242,9 @@ describe("reach on a server", () => {
   test("agent.self and agent.self.try: the session's own default and tries, inside its subtree only", async () => {
     const { local, projectId, s1, s2, a } = await setUp();
     const root = s1.rootBranch!;
-    const child = ok<{ branch: { id: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branch.id;
-    type Self = { sessionId: string; projectId: string; rootBranch?: string; defaultBranch: string; tries: Array<{ branch: string; previousDefault: string }> };
-    expect(ok<Self>(await a.call("agent.self", {}))).toEqual({ sessionId: s1.id, projectId, rootBranch: root, defaultBranch: root, tries: [] });
+    const child = ok<{ branchInfo: { id: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo.id;
+    type Self = { session: string; projectId: string; rootBranch?: string; defaultBranch: string; tries: Array<{ branch: string; previousDefault: string }> };
+    expect(ok<Self>(await a.call("agent.self", {}))).toEqual({ session: s1.id, projectId, rootBranch: root, defaultBranch: root, tries: [] });
     expect(ok<Self>(await a.call("agent.self.try", { action: "record", branch: "try-1" })).tries).toEqual([{ branch: child, previousDefault: root }]);
     expect(ok<Self>(await a.call("agent.self.try", { action: "setDefault", branch: child })).defaultBranch).toBe(child);
     expect(ok<{ defaultBranch?: string }>(await a.call("auth.whoami", {})).defaultBranch).toBe(child);

@@ -6,8 +6,7 @@
 import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it (NODE-3).
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { runMain } from "@effect/platform-node/NodeRuntime";
-import { Cause, Context, Deferred, Effect, Exit, Layer, Logger, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
   type CliArgs,
   ensureServerData,
@@ -35,6 +34,7 @@ import { checkMoved } from "./env/moved.ts";
 import { CAPABILITIES } from "./handlers.ts";
 // Registers the `agent` control chain before the store opens (7A-2 Task 3b; 6b wires the runtime).
 import { AgentStore } from "./agent/store.ts";
+import { followCredentialsScoped } from "./agent/read-cursors.ts";
 import { systemClock, systemIds } from "./agent/clock.ts";
 import { type AgentCore, AgentCoreTag } from "./agent/core.ts";
 import { journalVerdicts, OutcomeTracker } from "./agent/outcomes.ts";
@@ -55,22 +55,24 @@ import { journalSink } from "./jobs/journal-sink.ts";
 import { JobEngineTag, layerJobEngine } from "./jobs/layer.ts";
 import { LibrariesTag } from "./library/api.ts";
 import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
-import { LibraryServiceTag, librariesHolding, libraryWiring } from "./library/layer.ts";
+import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
 import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
+import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
+import { rootsSignal, serverRootDirs } from "./plugins/host/roots.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { pluginCallDeps } from "./plugins/host/serve.ts";
 import { PluginTables } from "./plugins/tables.ts";
 import { devPluginForRun } from "./plugins/host/dev.ts";
-import { approveDevPlugin, devRefused, devRefusedAtStart } from "./console/dev-plugin.ts";
+import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
-import { LookedProjects, registerMediaKinds, retireClosedLooks } from "./jobs/kinds/media.look.ts";
+import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
 import { claimSocketPath, makeLocalServer, serveRpc } from "./transport.ts";
 import { makeTicketedWebSocketServer, makeUpgradeCheck, WebSocketSlots } from "./upgrade.ts";
@@ -85,11 +87,14 @@ import { Nonces } from "./auth/nonces.ts";
 import { ServerControlTag } from "./server-admin.ts";
 import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
-import { currentSandboxStatus, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
+import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
-import { type AgentListener, agentConnections, agentEndpoint, makeAgentListener, makeAgentTcpServer, rateLimited } from "./agent/listener.ts";
+import type { AgentListener } from "./agent/listener.ts";
+import { serveAgentListener } from "./agent/listener-serve.ts";
+import { start } from "./run-serve.ts";
 import type { ServeOptions } from "./serve-options.ts";
 export type { ServeOptions };
+export { StderrLogger } from "./run-serve.ts";
 
 /**
  * Runs the server until interrupted or `server.stop`; finalizers stop the transports, close
@@ -177,16 +182,18 @@ export const serve = ({
       // job's inputs), and it closes after the job engine. An open project holds the libraries
       // its assets live in (5D): the library service starts after the engine, so the hook is
       // bound once it has; a project opened before that holds none.
-      let libraryHold: ((paths: ReadonlyArray<string>) => { release(): void }) | undefined;
+      let libraryHold: ((ids: ReadonlyArray<string>) => { release(): void }) | undefined;
       // The libraries' roots: sandboxed agent sessions read them (plan 7C Decision 6), and so does a
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
+      const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (paths, projectId) => releaseAll([libraryHold?.(paths), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -195,15 +202,12 @@ export const serve = ({
       const pluginTables = new PluginTables(controlStore);
       // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
       yield* devPluginForRun(pluginTables, dev, (m) => logSink("warning", m), Context.get(control, AuditTag));
-      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
+      // Its texts and log lines lose the projects', libraries' and linked folders whole (#697).
+      const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs), onChange: pluginRootsChanged.subscribe };
+      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
-      const register = (r: Parameters<typeof libraries.register>[0]) => {
-        pluginHost.register(r);
-        r.registerKind(pluginCommands.kind);
-        registerMediaKinds(r, { serverData, projects, credentials, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, templateChecks: media.templateChecks, renderHooks: media.renderHooks, exportsSwept: media.exportsSwept, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
-        jobOptions?.register?.(r);
-        libraries.register(r);
-      };
+      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked };
+      const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).
         layerJobEngine(serverData, { diagnostics: () => diagnostics.enabled(), acl, ...jobOptions, register }).pipe(
@@ -221,7 +225,7 @@ export const serve = ({
         Effect.tryPromise({ try: () => libraries.start(engine), catch: startFailure }),
         (s) => Effect.sync(() => s.close()),
       );
-      libraryHold = (paths) => library.use(librariesHolding(library.registry, paths));
+      libraryHold = (ids) => library.use(ids);
       libraryRoots = () => library.registry.list().map((l) => l.root);
       // The capability cache's pending re-probe of a provisional answer ends with the server.
       const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
@@ -308,6 +312,7 @@ export const serve = ({
         revoke: (ref: { kind: "agent" | "mcp"; id: string }) => credentials.markEnded(ref, "expired"),
         persist: () => credentials.persist(),
       };
+      yield* followCredentialsScoped(Context.get(control, ControlStoreTag), credentials); // arch D41 (#634): ended credentials' read cursors go, now and as each ends
       yield* sweepEvery(revokeDeps, () => credentials.expired(), credentialOptions?.sweepMs ?? 60_000);
       // 5B: routes, the environment, pairing, DPoP, device tokens and their HTTP routes.
       const { routes, environment, pairing, access } = yield* wireRemoteAccess({
@@ -366,6 +371,8 @@ export const serve = ({
       const sandbox = currentSandboxStatus();
       reporterFor(diagnostics.journal, (m) => logSink("warning", m)).report(sandbox);
       for (const w of sandboxWarnings(sandbox)) yield* Effect.logWarning(`finisherd: ${w.code} (${String(w.details.profile)}): ${w.message}`);
+      const unfiltered = networkWarning(sandbox);
+      if (unfiltered !== undefined) yield* Effect.logWarning(`finisherd: ${unfiltered.code}: ${unfiltered.message} ${unfiltered.fix}`);
       // The outcome tracker (Task 11) emits 5E's `review.verdict` into this journal once the kind exists.
       const lineage = new BranchLineage();
       // Plugin host calls (sp8b Task 7) read live invokers, session branch reach and snapshots.
@@ -482,38 +489,8 @@ export const serve = ({
           Layer.provide(Layer.succeedContext(served)),
         ),
       );
-      // The agent listener (plan 7C Task 6): loopback TCP for sandboxed `fin`, started on first
-      // need into this server's scope, so it stops with the server.
-      let agentTcpEndpoint = "";
-      const agentTcp = everyConnection.add(
-        agentConnections(() => agentTcpEndpoint, { ...agentListenerRules, onRefused: rateLimited(60_000, (n) => logSink("warning", `finisherd: agent listener: ${n} connection(s) refused at the cap since the last warning`)) }),
-      );
-      const serverScope = yield* Effect.scope;
-      const runInServer = Effect.runPromiseWith(yield* Effect.context<never>());
-      const agentListener = makeAgentListener(() =>
-        runInServer(
-          Effect.gen(function* () {
-            // A child of the server's scope: a start that fails part-way closes what it opened
-            // (a bound port) instead of leaving it to the server's end.
-            const scope = yield* Scope.fork(serverScope);
-            const started = yield* Effect.exit(
-              Effect.gen(function* () {
-                const { server, port } = yield* Scope.provide(scope)(makeAgentTcpServer());
-                yield* Layer.buildWithScope(serveRpc(server, agentTcp).pipe(Layer.provide(Layer.succeedContext(served))), scope);
-                return agentEndpoint(port);
-              }),
-            );
-            if (Exit.isFailure(started)) {
-              yield* Scope.close(scope, started);
-              return yield* Effect.failCause(started.cause);
-            }
-            agentTcpEndpoint = started.value;
-            listeners.push({ transport: agentTcp.transport, endpoint: agentTcpEndpoint });
-            yield* Effect.logInfo(`finisherd agent listener: ${agentTcpEndpoint}`);
-            return agentTcpEndpoint;
-          }),
-        ),
-      );
+      // The agent listener (plan 7C Task 6): loopback TCP for sandboxed `fin`, started on first need.
+      const agentListener = yield* serveAgentListener({ connections: everyConnection, rules: agentListenerRules, served, listeners, warn: (m) => logSink("warning", m) });
       agentListenerRef = agentListener;
       onAgentListener?.(agentListener);
 
@@ -547,9 +524,6 @@ export const serve = ({
     }),
   );
 
-/** Logs to stderr only (stdout is reserved). */
-export const StderrLogger = Logger.layer([Logger.withConsoleError(Logger.formatSimple)]);
-
 function main(argv: ReadonlyArray<string>): void {
   // Decision 29: no argument, `serve` or only flags serve; any other first word is a console command.
   if (!isServeCommand(argv)) {
@@ -571,30 +545,6 @@ function main(argv: ReadonlyArray<string>): void {
     (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
     (e: unknown) => void (process.exitCode = devRefused(e)),
   );
-}
-
-export function start(server: ReturnType<typeof serve>): void {
-  const program = server.pipe(
-    Effect.catchCause((cause) =>
-      Effect.sync(() => {
-        if (Cause.hasInterruptsOnly(cause)) return;
-        const refused = devRefusedAtStart(Cause.squash(cause)); // developer mode's activation refusal, as the console reports it (#437)
-        if (refused !== undefined) return void (process.exitCode = refused);
-        const error = startFailure(Cause.squash(cause));
-        const details = Object.keys(error.details).length > 0 ? ` ${JSON.stringify(error.details)}` : "";
-        process.stderr.write(`finisherd: ${error.code}: ${error.message}${details}\n`);
-        if (error.fix !== undefined) process.stderr.write(`finisherd: fix: ${error.fix}\n`);
-        process.exitCode = 1;
-      }),
-    ),
-    Effect.provide(StderrLogger),
-  );
-  runMain(program, {
-    disableErrorReporting: true,
-    // SIGINT/SIGTERM interrupt the main fiber: a graceful shutdown exits 0.
-    teardown: (exit, onExit) =>
-      onExit(Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause) ? Number(process.exitCode ?? 0) : 1),
-  });
 }
 
 if (isEntry(import.meta.url, process.argv[1])) main(process.argv.slice(2));

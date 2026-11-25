@@ -72,6 +72,7 @@ use serde_json::Value;
 mod adapter_tests;
 mod audio_src;
 mod backends;
+mod bound;
 mod caps;
 mod captions_src;
 mod diag;
@@ -80,9 +81,12 @@ mod encoder_quality;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+#[cfg(feature = "test-hooks")]
+mod fp_faults;
 mod frames;
 mod images;
 mod inputs;
+mod job_sources;
 mod listen;
 mod look;
 mod lotties;
@@ -179,6 +183,8 @@ pub(crate) struct Warm {
     pub render_stats: diag::RenderBook,
     /// `--replay`: outputs are never replaced (a leftover is refused).
     pub replay: bool,
+    /// How each job's inputs are bound: the host's binding, or `--replay`'s job directory.
+    pub binding: bound::Binding,
     /// `--replay --reference`: a look draws its frames with the CPU reference compositor over
     /// the same pictures, and opens no GPU (the e2e `layers` scenario's oracle, 6D Task 25).
     pub reference: bool,
@@ -252,19 +258,23 @@ impl MediaFamily {
                 jobs: 0,
                 render_stats: diag::RenderBook::default(),
                 replay: false,
+                binding: bound::Binding::Local,
                 reference: false,
             },
         }
     }
 
-    /// The family as `--replay` runs it: outputs are never replaced, and originals open only
-    /// below `confine` (`None`: anywhere, `--originals-anywhere`); with `reference`, a look
-    /// draws with the CPU reference (`--reference`).
-    pub fn replaying(confine: Option<std::path::PathBuf>, reference: bool) -> Self {
+    /// The family as `--replay` runs it: outputs are never replaced, and inputs are bound from
+    /// the job directory (`bound.rs`) unless `anywhere` (`--originals-anywhere`: the directory's
+    /// own `in/inputs.local.json`); with `reference`, a look draws with the CPU reference
+    /// (`--reference`).
+    pub fn replaying(anywhere: bool, reference: bool) -> Self {
         let mut family = Self::new(false);
         family.state.replay = true;
         family.state.reference = reference;
-        family.state.sources.confine(confine);
+        if !anywhere {
+            family.state.binding = bound::Binding::Replay;
+        }
         family
     }
 }
@@ -290,6 +300,13 @@ impl Family for MediaFamily {
 
     fn run(&mut self, job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         self.state.jobs += 1;
+        // A job reaches only its own inputs by name (#327): the last job's are dropped here.
+        self.state.sources.set_inputs(bound::Inputs::default());
+        // Every reader the job decodes with carries its cancel (#555): a cancel ends a wait on
+        // a hardware decoder's session within 2 s rather than at the hang deadline.
+        self.state
+            .sources
+            .set_cancel(ctx.cancel_token().cancel_flag());
         // `media.capabilities` probes the full set and opens no source: it leaves a warm look
         // worker's sources (and their avoid set) as they are.
         let avoid = backends::avoid_of(job)?;
@@ -328,6 +345,7 @@ impl Family for MediaFamily {
         };
         // The timings of a failed job count too (the stages that ran).
         diag::flush(&mut self.state.render_stats, ctx);
+        self.state.sources.end_job();
         out
     }
 }

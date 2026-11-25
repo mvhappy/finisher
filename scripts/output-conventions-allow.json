@@ -1,0 +1,185 @@
+[
+  {
+    "rule": "OUTPUT_OPEN_OBJECT",
+    "key": "project",
+    "at": [
+      "rpc:snapshot.get"
+    ],
+    "reason": "the whole project model (fin-core's Project, ~100 definitions), read tolerantly across client/server skew: a full Effect schema would validate every snapshot on encode and refuse a newer server's model; kept open by coordinator decision (#571 re-check, 2026-11-25)"
+  },
+  {
+    "rule": "OUTPUT_OPEN_OBJECT",
+    "key": "formatTemplate",
+    "at": [
+      "rpc:plugin.content.get"
+    ],
+    "reason": "fin-core's FormatTemplate holds an untagged union (RcRule) the schema generator cannot translate, and tagging it would change the stored template file format; kept open by coordinator decision (#571 re-check, 2026-11-25)"
+  },
+  {
+    "rule": "OUTPUT_OPEN_OBJECT",
+    "key": "captionStyle",
+    "at": [
+      "rpc:plugin.content.get"
+    ],
+    "reason": "fin-core's CaptionStyle (a stored model type): typed, its `text` (a text style object) breaks one type per key against `text` strings elsewhere, and the model's names cannot change; the same object travels inside snapshot.get's open project, so a rename in this one answer would show it under two names; kept open by coordinator decision (#571 re-check, 2026-11-25)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "value",
+    "at": [
+      "apply",
+      "batch",
+      "keyframe.set",
+      "marker.set",
+      "param.set",
+      "style.set",
+      "timeline.set",
+      "track.set"
+    ],
+    "reason": "fin_core's ParamValue (a number, string, bool, colour, \u2026 or null for --reset), echoed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "interp",
+    "at": [
+      "apply",
+      "batch",
+      "keyframe.set"
+    ],
+    "reason": "fin_core's Interp, echoed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "mask",
+    "at": [
+      "apply",
+      "batch",
+      "mask.set"
+    ],
+    "reason": "fin_core's Mask, echoed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "safeArea",
+    "at": [
+      "apply",
+      "batch",
+      "style.add",
+      "style.ls",
+      "style.set"
+    ],
+    "reason": "a style's safe area as written (fin_core's SafeArea), echoed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "deep",
+    "at": [
+      "asset.reprobe"
+    ],
+    "reason": "the media worker's decode probe (--deep), relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "payload",
+    "at": [
+      "diagnostics.export",
+      "stream:agent.watch"
+    ],
+    "reason": "a journal kind's payload (one schema per kind, AnyPayload; diagnostics.export) and an agent node's payload (stream:agent.watch, Schema.Unknown), relayed untyped; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "damaged",
+    "at": [
+      "fonts.fetch",
+      "fonts.status"
+    ],
+    "reason": "FONTS_DAMAGED as fin_core's CoreError (else null), relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "inputSchema",
+    "at": [
+      "help"
+    ],
+    "reason": "a command's input JSON Schema: any schema document; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "probe",
+    "at": [
+      "library.files",
+      "library.show",
+      "rpc:library.file",
+      "rpc:library.files"
+    ],
+    "reason": "fin-probe's Probe as stored (LibraryFileSchema.probe is Schema.Unknown); typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "stats",
+    "at": [
+      "listen",
+      "look"
+    ],
+    "reason": "the media job's run stats (fin-media's LookResult / listen result), relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "mix",
+    "at": [
+      "listen"
+    ],
+    "reason": "the mix's measurement in fin-media's listen result, relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "adapter",
+    "at": [
+      "look"
+    ],
+    "reason": "the GPU adapter that drew the stills (fin-media's GpuAdapter), relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "gpu",
+    "at": [
+      "media.caps"
+    ],
+    "reason": "fin-media's GpuAdapter, relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "unsupported",
+    "at": [
+      "render",
+      "rpc:media.templates"
+    ],
+    "reason": "a template's unsupported report from fin-media, relayed untyped; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "preflight",
+    "at": [
+      "render"
+    ],
+    "reason": "the render preflight ({refusals, warnings}), relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "digests",
+    "at": [
+      "render"
+    ],
+    "reason": "the render report's digests, relayed as serde_json::Value; typed by #740 (no output change)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "record",
+    "at": [
+      "rpc:branch.create",
+      "rpc:tx.get"
+    ],
+    "reason": "a committed op-log record (CommittedTx) served as stored; its contracts schema is untyped; typed by #740 (no output change)"
+  }
+]

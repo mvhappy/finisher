@@ -172,7 +172,10 @@ fn proxy_blends_same_pair() {
     let proxy = make_proxy(&fx);
     let (from_proxy, a) = look_at(&fx, &fx.manifest_with(&proxy), &times());
     let (from_original, b) = look_at(&fx, &fx.manifest(), &times());
-    let (_, plain) = look_at(&Fixture::new(), &fx.manifest_with(&proxy), &times());
+    let plain_fx = Fixture::new();
+    let (name, bound) = proxy.bound();
+    plain_fx.bind(name, bound);
+    let (_, plain) = look_at(&plain_fx, &fx.manifest_with(&proxy), &times());
     for (i, (pf, of)) in from_proxy
         .frames
         .iter()
@@ -217,6 +220,8 @@ fn look_never_shows_past_the_out_point() {
     // 117/60 between frames 58 and 59, inside the clip.
     let at = [r("179/90"), r("119/60"), r("117/60"), r("59/30")];
     let proxy = make_proxy(&fx);
+    let (name, bound) = proxy.bound();
+    plain.bind(name, bound);
     for manifest in [fx.manifest(), fx.manifest_with(&proxy)] {
         let (res, pixels) = look_at(&fx, &manifest, &at);
         let (_, unblended) = look_at(&plain, &manifest, &at);

@@ -23,7 +23,7 @@
 // `diagnostics.record`. Their next request is refused. Step 3 runs on the main thread: a long
 // commit in flight stalls the server until it lands (a known cost).
 // `auth.revokeSelf`, the owner's `auth.credential.revoke` and the expiry sweep all call it.
-import type { FinError } from "@finisher/contracts";
+import { type FinError, isDevice, samePrincipal } from "@finisher/contracts";
 import { endCredential } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { ConnectionRegistry, Transport } from "../connections.ts";
@@ -64,6 +64,25 @@ export interface RevokeReport {
 
 const CREDENTIAL_ID = /^[0-9A-Za-z]{26}$/;
 
+/**
+ * `auth.credential.rotateMaster` (review of Tasks 8–9, M3): `rotate` makes a new
+ * `credential.master`, then every credential it ended goes the one revoke path; one audit row
+ * with the count. A credential that cannot be ended is warned about: the new master already stops
+ * it from proving, and its connections end at their next request.
+ */
+export function rotateMaster(deps: RevokeDeps & { readonly rotate: () => ReadonlyArray<RevocableRef> }, by: Principal, transport: Transport): { readonly ended: number } {
+  let ended = 0;
+  for (const ref of deps.rotate()) {
+    try {
+      if (revokeCredential(deps, ref, { rpc: "auth.credential.rotateMaster", reason: "owner" }).revoked) ended++;
+    } catch (e) {
+      process.stderr.write(`finisherd: warning: cannot end credential ${ref.id}: ${String(e)}\n`);
+    }
+  }
+  deps.audit.append({ kind: "credential.rotateMaster", principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { count: ended, transport } });
+  return { ended };
+}
+
 export function credentialRevoked(): FinError {
   return finError(
     "CREDENTIAL_REVOKED",
@@ -83,7 +102,7 @@ export function credentialExpired(): FinError {
   );
 }
 
-const holds = (p: Principal, ref: RevocableRef) => p.kind === ref.kind && p.id === ref.id;
+const holds = (p: Principal, ref: RevocableRef) => samePrincipal(p, ref);
 
 /** Revokes `ref`: the store, its tickets, its live connections (but `except`), audited once. */
 export function revokeCredential(deps: RevokeDeps, ref: RevocableRef, options: RevokeOptions): RevokeReport {
@@ -209,7 +228,7 @@ export function revokeDevice(deps: DeviceRevokeDeps, id: string, opts: DeviceRev
   const ref = { kind: "device", id };
   deps.connections.revoke(ref);
   deps.tokens?.dropDevice(id);
-  const mine = (p: Principal) => p.kind === "device" && p.id === id;
+  const mine = (p: Principal) => isDevice(p) && p.id === id;
   const tickets = deps.tickets.dropWhere(mine);
   const except = opts.except;
   const connections = deps.connections.closeWhere(

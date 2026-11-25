@@ -203,7 +203,9 @@ impl Registry {
     }
 
     /// Plugins the registries list (`SearchReq` JSON), as `Listing` JSON, ordered by id then
-    /// registry, each marked `incompatible` when this host would refuse it (#428). A registry
+    /// registry, each marked `incompatible`, `platformExcluded` or `nodeExcluded` when this host
+    /// would refuse it (#428, #481, #535), or `needsNewerHost {keys}` when its signed metadata
+    /// needs a newer Finisher (#652; install refuses it `PLUGIN_HOST_TOO_OLD`). A registry
     /// that cannot be opened is skipped (it shows in `registryList`).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn search<'e>(&self, env: &'e Env, query_json: String) -> Result<Object<'e>> {
@@ -215,11 +217,13 @@ impl Registry {
                 text: q.text,
                 kind: q.kind,
             };
-            // What this host announces, as plan validation checks it (#428).
+            // What this host announces, as plan validation checks it (#428): the Node is the
+            // plan's own (`inner.node`, #535).
             let host = HostCaps {
                 features: fin_plugin_api::host_features(),
                 host_api: fin_plugin_api::host_api(),
                 platform: super::host::platform(),
+                node: inner.node.clone(),
             };
             let mut out: Vec<Listing> = Vec::new();
             for id in ids(&inner, q.registry.as_deref()).map_err(tuf)? {
@@ -233,7 +237,8 @@ impl Registry {
     }
 
     /// What each registry signs about plugin `id` (`PluginInfo` JSON array, one per registry
-    /// that lists it; empty when none does).
+    /// that lists it; empty when none does), each version marked `needsNewerHost` as search
+    /// marks it (#652).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn info<'e>(&self, env: &'e Env, id: String) -> Result<Object<'e>> {
         let inner = self.inner.clone();

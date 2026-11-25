@@ -155,9 +155,9 @@ fn sp2_fixture_migrates_to_identical_state() {
     assert_eq!(pragma(&conn, "user_version"), i64::from(DB_VERSION));
     assert_eq!(pragma(&conn, "application_id"), i64::from(APPLICATION_ID));
     assert!(!columns(&conn, "txs").contains(&"json".to_string()));
-    // Migrations 0002 to 0011 run after 0001.
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    // Migrations 0002 to 0012 run after 0001.
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     assert!(
         meta(&conn, "lastOpenedBy")
             .unwrap()
@@ -260,17 +260,20 @@ fn commit_after_migration_is_refused_old_layout() {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![
                 fin_core::AssetAdd::media(
                     "$a",
-                    "media/b.mov",
+                    fin_core::AssetLocation::project("media/b.mov"),
                     Rational::from_int(5),
                     None,
                     Some(fin_core::AudioInfo {
                         sample_rate: 48_000,
                         channels: 2,
                     }),
-                    "fp",
+                    "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
                 )
                 .into(),
             ],
@@ -304,8 +307,8 @@ fn fresh_and_migrated_schemas_match() {
     for table in ["segments", "lease_state", "quarantine"] {
         assert!(!columns(&a, table).is_empty(), "{table}");
     }
-    assert_eq!(meta(&a, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&a, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!(meta(&a, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&a, "minReaderVersion").as_deref(), Some("12"));
     let created_by = meta(&a, "createdBy").unwrap();
     assert_eq!(
         created_by,
@@ -321,7 +324,7 @@ fn migration_backs_up_first() {
     drop(sp2.open().unwrap());
     let names = backup_names(&sp2.backups());
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-11-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-12-"), "{names:?}");
     assert!(names[0].ends_with(".fdb"), "{names:?}");
     // The backup is the database as it was before the first step.
     let conn = read_only(&sp2.backups().join(&names[0]));
@@ -379,13 +382,60 @@ fn refused(sql: &str) -> Vec<fin_core::CoreError> {
         .collect()
 }
 
+/// Arch D39 (plan arch-schema9 Task 4): a newer database whose `minReaderVersion` this code
+/// meets opens as it is (its newer tables are ones this code does not read): never migrated,
+/// backed up or re-stamped.
 #[test]
-fn newer_db_is_refused() {
-    for e in refused("PRAGMA user_version = 99") {
+fn newer_db_with_a_readable_floor_opens_untouched() {
+    for newer in [DB_VERSION + 1, 99] {
+        let (_tmp, data, dir, db) = fresh();
+        // What an additive step adds: a derived table this code does not read, with a row.
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(&format!(
+                "PRAGMA user_version = {newer};
+                 CREATE TABLE future_index (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+                 INSERT INTO future_index VALUES ('sentinel', 'kept');"
+            ))
+            .unwrap();
+        let s = Store::open(&data, &dir).unwrap();
+        drop(s);
+        let c = read_only(&db);
+        assert_eq!(pragma(&c, "user_version"), i64::from(newer));
+        let kept: String = c
+            .query_row("SELECT v FROM future_index WHERE k = 'sentinel'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "kept");
+        assert_eq!(meta(&c, "minReaderVersion"), Some(DB_VERSION.to_string()));
+        assert_eq!(meta(&c, "formatVersion"), Some(DB_VERSION.to_string()));
+        assert!(backup_names(&db.parent().unwrap().join("backups")).is_empty());
+    }
+}
+
+/// A newer database whose floor is above this code is `DB_TOO_NEW` naming both, untouched.
+#[test]
+fn newer_db_with_a_floor_above_is_refused() {
+    let up = DB_VERSION + 1;
+    for e in refused(&format!(
+        "PRAGMA user_version = {up}; UPDATE meta SET value = '{up}' WHERE key = 'minReaderVersion'"
+    )) {
         assert_eq!(e.code, "DB_TOO_NEW");
-        assert_eq!(e.details["dbVersion"], 99);
+        assert_eq!(e.details["dbVersion"], up);
+        assert_eq!(e.details["minReaderVersion"], up);
         assert_eq!(e.details["supported"], DB_VERSION);
         assert!(e.fix.is_some());
+    }
+    // No floor at all: the floor is the version.
+    for e in refused(&format!(
+        "PRAGMA user_version = {up}; DELETE FROM meta WHERE key = 'minReaderVersion'"
+    )) {
+        assert_eq!(e.code, "DB_TOO_NEW");
+        assert_eq!(
+            (&e.details["dbVersion"], &e.details["minReaderVersion"]),
+            (&up.into(), &up.into())
+        );
     }
 }
 
@@ -394,6 +444,8 @@ fn min_reader_too_new_is_refused() {
     for e in refused("UPDATE meta SET value = '99' WHERE key = 'minReaderVersion'") {
         assert_eq!(e.code, "DB_TOO_NEW");
         assert_eq!(e.details["minReaderVersion"], 99);
+        assert_eq!(e.details["dbVersion"], DB_VERSION);
+        assert_eq!(e.details["supported"], DB_VERSION);
     }
 }
 
@@ -450,7 +502,10 @@ fn refusal_sees_uncheckpointed_wal() {
     let (_tmp, data, dir, db) = fresh();
     let holder = Connection::open(&db).unwrap();
     holder
-        .execute_batch("PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = 99;")
+        .execute_batch(
+            "PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = 99;
+             UPDATE meta SET value = '99' WHERE key = 'minReaderVersion';",
+        )
         .unwrap();
     assert!(db.with_file_name("project.fdb-wal").exists());
     assert_eq!(code(Store::open(&data, &dir)), "DB_TOO_NEW");
@@ -678,7 +733,9 @@ fn check_handles_awkward_paths() {
         .to_path_buf();
     Connection::open(&db)
         .unwrap()
-        .execute_batch("PRAGMA user_version = 99")
+        .execute_batch(
+            "PRAGMA user_version = 99; UPDATE meta SET value = '99' WHERE key = 'minReaderVersion'",
+        )
         .unwrap();
     assert_eq!(sidecars(&db), Vec::<String>::new());
     assert_eq!(code(Store::open(&data, &dir)), "DB_TOO_NEW");
@@ -711,8 +768,8 @@ fn rows(conn: &Connection, table: &str) -> Vec<Vec<Option<String>>> {
 }
 
 /// What the frozen migrations from a fixture's database leave (plan 4C Decision 3, plan 5E
-/// Decision 4, spec §5.12.2, §5.13): the fixture opened, migrated from `from` to version 11:
-/// `user_version` 11, the version `meta` keys `"11"`, the tables of before plus `added` only, and
+/// Decision 4, spec §5.12.2, §5.13): the fixture opened, migrated from `from` to version 12:
+/// `user_version` 12, the version `meta` keys `"12"`, the tables of before plus `added` only, and
 /// every stored record, diff, snapshot and branch row as stored.
 fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     let id = fin_store::read_project_file(folder).unwrap().id;
@@ -732,118 +789,189 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     };
     drop(Store::open_with(data, folder, opts).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 11);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!(pragma(&conn, "user_version"), 12);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     let mut want: Vec<String> = schema_before.iter().map(|(n, _)| n.clone()).collect();
     want.extend(added.iter().map(|n| n.to_string()));
     want.sort();
     let have: Vec<String> = schema(&conn).into_iter().map(|(n, _)| n).collect();
     assert_eq!(have, want, "only the drops index is added");
     for (name, sql) in &schema_before {
+        // 0012 adds the kind columns of `snapshots` (as a fresh database has them).
+        let sql = if name == "snapshots" {
+            sql.replace(
+                "json TEXT NOT NULL,",
+                "json TEXT NOT NULL, model_version INTEGER, partial INTEGER,",
+            )
+        } else {
+            sql.clone()
+        };
         assert!(
-            schema(&conn).contains(&(name.clone(), sql.clone())),
+            schema(&conn).contains(&(name.clone(), sql)),
             "{name} unchanged"
         );
     }
     assert_eq!(rows(&conn, "txs"), txs, "records and diffs as stored");
-    assert_eq!(rows(&conn, "snapshots"), snapshots, "snapshots as stored");
+    let stored: Vec<Vec<Option<String>>> = rows(&conn, "snapshots")
+        .into_iter()
+        .map(|mut r| {
+            let kind = r.split_off(3);
+            assert!(kind.iter().all(Option::is_some), "kind columns filled");
+            r
+        })
+        .collect();
+    assert_eq!(stored, snapshots, "snapshots as stored");
     assert_eq!(rows(&conn, "branches"), branches);
     let n: i64 = conn
         .query_row("SELECT COUNT(*) FROM drops", [], |r| r.get(0))
         .unwrap();
     assert_eq!(n, 0, "no drop record before 5E");
     let names = backup_names(&db.parent().unwrap().join("backups"));
-    let prefix = format!("pre-migrate-{from}-11-");
+    let prefix = format!("pre-migrate-{from}-12-");
     assert!(
         names.len() == 1 && names[0].starts_with(&prefix),
         "{names:?}"
     );
 }
 
-/// What 0011 adds (U2 stage 1): the per-namespace counters.
+/// What 0004 and 0011 add (5E's drops, U2 stage 1's per-namespace counters), and 0012 (the
+/// index of records by model version, the index and trigger of the snapshots' kind columns).
 const ADDED: &[&str] = &[
     "drops",
     "drops_at",
     "id_counters",
+    "snapshots_json",
+    "snapshots_kind",
     "sqlite_autoindex_drops_1",
     "sqlite_autoindex_id_counters_1",
+    "txs_newer",
 ];
 
 /// Migrations 0003 (4C's version bump), 0004 (5E's `drops` index), 0005 (the
 /// stable-keyframe-ids bump), 0006 (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the
-/// model-v6 bump), 0009 (the model-v7 bump), 0010 (the model-v8 bump) and 0011 (U2's
-/// namespaces) are frozen: on the 4B fixture (a v2 database) they add the `drops` table and
-/// index and the `id_counters` table, and change nothing else.
+/// model-v6 bump), 0009 (the model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's
+/// namespaces) and 0012 (the model-v9 bump) are frozen: on the 4B fixture (a v2 database)
+/// they add the `drops` table and index, the `id_counters` table and the `txs_newer` index,
+/// and change nothing else.
 #[test]
-fn migrations_0003_to_0011_are_frozen() {
+fn migrations_0003_to_0012_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4b(tmp.path());
     assert_frozen_from(&data, &folder, 2, ADDED);
 }
 
-/// Migrations 0004 to 0011 are frozen: on the 4C fixture (a v3 database) they add the
+/// Migrations 0004 to 0012 are frozen: on the 4C fixture (a v3 database) they add the
 /// `drops` table and index and the `id_counters` table, and change nothing else.
 #[test]
-fn migrations_0004_to_0011_are_frozen() {
+fn migrations_0004_to_0012_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4c(tmp.path());
     assert_frozen_from(&data, &folder, 3, ADDED);
 }
 
-/// Migrations 0005 to 0011: a 5E database (version 4) becomes version 11 with only the
+/// Migrations 0005 to 0012: a 5E database (version 4) becomes version 12 with only the
 /// version keys changed.
 #[test]
 fn migration_0005_from_a_v4_database() {
     bump_only_from(4);
 }
 
-/// Migrations 0006 to 0011 (spec §5.13): a keyframe-ids database (version 5) becomes version
-/// 11 with only the version keys changed.
+/// Migrations 0006 to 0012 (spec §5.13): a keyframe-ids database (version 5) becomes version
+/// 12 with only the version keys changed.
 #[test]
 fn migration_0006_from_a_v5_database() {
     bump_only_from(5);
 }
 
-/// Migrations 0007 to 0011 (plan 6B-1 Task 11): a model-v4 database (version 6) becomes
-/// version 11 with only the version keys changed.
+/// Migrations 0007 to 0012 (plan 6B-1 Task 11): a model-v4 database (version 6) becomes
+/// version 12 with only the version keys changed.
 #[test]
 fn migration_0007_from_a_v6_database() {
     bump_only_from(6);
 }
 
-/// Migrations 0008 to 0011 (plan 6C Task 5): a model-v5 database (version 7) becomes version
-/// 11 with only the version keys changed.
+/// Migrations 0008 to 0012 (plan 6C Task 5): a model-v5 database (version 7) becomes version
+/// 12 with only the version keys changed.
 #[test]
 fn migration_0008_from_a_v7_database() {
     bump_only_from(7);
 }
 
-/// Migrations 0009 to 0011 (plan 6D Task 4): a model-v6 database (version 8) becomes version
-/// 11 with only the version keys changed (a database with `id_counters` already, as a fresh one
+/// Migrations 0009 to 0012 (plan 6D Task 4): a model-v6 database (version 8) becomes version
+/// 12 with only the version keys changed (a database with `id_counters` already, as a fresh one
 /// has it).
 #[test]
 fn migration_0009_from_a_v8_database() {
     bump_only_from(8);
 }
 
-/// Migrations 0010 and 0011 (plan 7G Task 9, version only): a model-v7 database (version 9)
-/// becomes version 11 with only the version keys changed.
+/// Migrations 0010 to 0012 (plan 7G Task 9, version only): a model-v7 database (version 9)
+/// becomes version 12 with only the version keys changed.
 #[test]
 fn migration_0010_from_a_v9_database() {
     bump_only_from(9);
 }
 
-/// Migration 0011 alone (U2 stage 1, spec 4 §4.9.5): an `asset.update` database (version 10)
-/// becomes version 11.
+/// Migrations 0011 and 0012 (U2 stage 1, spec 4 §4.9.5): an `asset.update` database (version
+/// 10) becomes version 12.
 #[test]
-fn db_version_only_migration() {
-    assert_eq!(DB_VERSION, 11);
+fn migration_0011_from_a_v10_database() {
     bump_only_from(10);
 }
 
-/// A fresh database set back to version `from` (header and `meta`) opens at version 11, with
-/// its tables and rows as they were and a `pre-migrate-<from>-11-` backup.
+/// Migration 0012 alone (plan arch-schema9 Task 8, version only): a model-v8 database (version
+/// 11) becomes version 12 with only the version keys changed.
+#[test]
+fn db_version_only_migration() {
+    assert_eq!(DB_VERSION, 12);
+    bump_only_from(11);
+}
+
+/// Fourth review of arch-schema9 batch 1 (P2): a database at version 12 has `txs_newer`,
+/// fresh or migrated from 11, and the probe for a branch's records above this model version
+/// (`branch::lineage::read_mark`) reads it instead of every row of the branch.
+#[test]
+fn a_db_12_database_indexes_records_by_model_version() {
+    let (_tmp, data, dir, db) = fresh();
+    let has = |c: &rusqlite::Connection| -> bool {
+        c.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'txs_newer'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    };
+    assert!(has(&read_only(&db)), "a fresh database");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "DROP INDEX txs_newer; PRAGMA user_version = 11; \
+             UPDATE meta SET value = '11' WHERE key IN ('formatVersion', 'minReaderVersion');",
+        )
+        .unwrap();
+    }
+    drop(Store::open(&data, &dir).unwrap());
+    let conn = read_only(&db);
+    assert!(has(&conn), "migrated from 11");
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT seq, record_bytes FROM txs WHERE branch = ?1
+             AND schema_version > ?4 AND +seq > ?2 AND +seq <= ?3 ORDER BY seq",
+        )
+        .unwrap()
+        .query_map(rusqlite::params!["main", 0, 10, 9], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(plan.iter().any(|p| p.contains("txs_newer")), "{plan:?}");
+}
+
+/// A fresh database set back to version `from` (header and `meta`) opens at version 12, with
+/// its tables and rows as they were and a `pre-migrate-<from>-12-` backup.
 fn bump_only_from(from: u32) {
     let (_tmp, data, dir, db) = fresh();
     {
@@ -863,9 +991,9 @@ fn bump_only_from(from: u32) {
     drop(before);
     drop(Store::open(&data, &dir).unwrap());
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 11);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!(pragma(&conn, "user_version"), 12);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     assert_eq!(schema(&conn), schema_before);
     assert_eq!(rows(&conn, "txs"), txs);
     assert_eq!(rows(&conn, "snapshots"), snapshots);
@@ -873,36 +1001,40 @@ fn bump_only_from(from: u32) {
     assert!(
         names
             .iter()
-            .any(|n| n.starts_with(&format!("pre-migrate-{from}-11-"))),
+            .any(|n| n.starts_with(&format!("pre-migrate-{from}-12-"))),
         "{names:?}"
     );
 }
 
-/// A database with U2's per-namespace counters says `user_version` 11 and `minReaderVersion`
-/// "11"; a reader at version N refuses a database above N on either (`DB_TOO_NEW`, untouched),
-/// so a reader without them (N = 10) refuses it. Shown here one version up, through the
-/// refusal helper: this reader (N = 11) refuses version 12 on either key.
+/// A database at model 9 says `user_version` 12 and `minReaderVersion` "12", so a reader
+/// before it (N = 11) refuses it (`DB_TOO_NEW`, untouched; `migrations::tests` pins it with
+/// the old constant). Shown here one version up, through the refusal helper: this reader
+/// (N = 12) refuses a breaking version 13. Since arch D39 the floor decides, not the version:
+/// a version 13 at floor 12 opens (`newer_db_with_a_readable_floor_opens_untouched`).
 #[test]
-fn db_v11_is_refused_by_a_v10_reader() {
+fn db_v12_is_refused_by_a_v11_reader() {
     let (_tmp, _data, _dir, db) = fresh();
     let conn = read_only(&db);
-    assert_eq!(pragma(&conn, "user_version"), 11);
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!(pragma(&conn, "user_version"), 12);
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     drop(conn);
-    assert_eq!(DB_VERSION, 11);
-    for e in refused("PRAGMA user_version = 12") {
+    assert_eq!(DB_VERSION, 12);
+    for e in refused(
+        "PRAGMA user_version = 13; UPDATE meta SET value = '13' WHERE key = 'minReaderVersion'",
+    ) {
         assert_eq!(e.code, "DB_TOO_NEW");
         assert_eq!(
             (
                 e.details["dbVersion"].clone(),
+                e.details["minReaderVersion"].clone(),
                 e.details["supported"].clone()
             ),
-            (12.into(), 11.into())
+            (13.into(), 13.into(), 12.into())
         );
     }
-    for e in refused("UPDATE meta SET value = '12' WHERE key = 'minReaderVersion'") {
+    for e in refused("UPDATE meta SET value = '13' WHERE key = 'minReaderVersion'") {
         assert_eq!(e.code, "DB_TOO_NEW");
-        assert_eq!(e.details["minReaderVersion"], 12);
+        assert_eq!(e.details["minReaderVersion"], 13);
     }
 }
 

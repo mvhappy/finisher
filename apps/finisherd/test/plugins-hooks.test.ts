@@ -15,9 +15,9 @@
 // - The job's rights are the event's principal ∩ the plugin's grants.
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { HookEvent, JobView, Node, Session } from "@finisher/contracts";
+import type { HookEvent, JobView, JobViewSchema, Node, Session } from "@finisher/contracts";
 import type { HookContribution, HookRequest, Permission, PluginHookRequest } from "@finisher/core-types";
 import { jobKindVersions, sandboxStatus, serverIdentity, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -27,8 +27,10 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
-import { jobFailure } from "../src/plugins/host/hooks.ts";
+import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
+import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
+import { type PluginRootSource, rootsSignal } from "../src/plugins/host/roots.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
@@ -163,7 +165,7 @@ const hookNotices = (sessionId: string) => nodes(sessionId).filter((x) => x.kind
 
 /** A session `local` started on the fake harness, in its first run; its credential's client. */
 async function started(b: Booted, mode?: "plan") {
-  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
   await until(() => status(session.id) === "running", `${session.id} running`);
   return { session, a: await srv().agent(credentialPath(srv().core.store.root, session.id)) };
 }
@@ -173,10 +175,12 @@ const head = async (c: NdjsonClient, projectId: string, branch: string) => (awai
 /** A clip on `on`, as `c`: one `tx.commit` (its history generation read as the person, so the call is the agent's only one). */
 const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => {
   const generation = await generationOf(srvLocal!, projectId, on);
-  return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(at, 1, assetOf.get(projectId))]), branch: on }, generation });
+  // At the head, as `fin` plans a write (an agent's older base is refused, arch D41).
+  return c.call("tx.commit", { projectId, tx: { ...tx(id(), await head(srvLocal!, projectId, on), [insert(at, 1, assetOf.get(projectId))]), branch: on }, generation });
 };
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
-const hookJobs = async (b: Booted) => ok<{ jobs: JobView[] }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
+/** Jobs as `jobs.list` sends them: a job's project is `projectId` (#571). */
+const hookJobs = async (b: Booted) => ok<{ jobs: Array<typeof JobViewSchema.Encoded> }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
 /** What the probe's handlers received (their `plugin.hook` jobs' params), in order. */
 const received = async (b: Booted): Promise<Array<{ handler: string; event: HookEvent; request: PluginHookRequest & { payload: Record<string, any> } }>> => // eslint-disable-line @typescript-eslint/no-explicit-any
   (await hookJobs(b)).map((j) => {
@@ -197,7 +201,7 @@ function auditRows(kind: string): Array<{ principalKind: string; principalId: st
 
 /** A person's merge of a fresh feature branch into `main`. */
 async function merge(b: Booted): Promise<Exit> {
-  const feat = ok<{ branch: { id: string } }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", from: "main", name: `feat-${id()}` })).branch.id;
+  const feat = ok<{ branchInfo: { id: string } }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", from: "main", name: `feat-${id()}` })).branchInfo.id;
   ok(await edit(b.local, b.projectId, feat));
   return b.local.call("history.merge", { projectId: b.projectId, txId: id(), author: "x", from: feat, into: "main" });
 }
@@ -420,9 +424,9 @@ describe("timeouts and rights", () => {
     }, "the hook job");
     expect(job!.owner).toEqual({ kind: "agent", id: session.id });
     expect(job!.via).toEqual({ plugin: `${PLUGIN}@1.0.0` });
-    expect(job!.project).toBe(b.projectId);
-    expect(job!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, scopes: ["project.read"], projects: [b.projectId], branch: { root, subtree: true } });
-    expect((job!.rights as { grants: Permission[] }).grants).toEqual([{ perm: "project:read" }, observe("PreCommand")]);
+    expect(job!.projectId).toBe(b.projectId);
+    expect(job!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, scopes: ["project.read"], projects: [b.projectId], branchReach: { rootBranch: root, subtree: true } });
+    expect(job!.rights?.grants).toEqual([{ perm: "project:read" }, observe("PreCommand")]);
     // Host calls of a hook job pin no branch: no project reads (least privilege).
     const steered = await until(() => nodes(session.id).find((x) => x.kind === "userMessage" && payloadOf(x).trigger === "hook"), "the steer");
     expect(String(payloadOf(steered).text)).toContain('"error":"BRANCH_NOT_ALLOWED"');
@@ -466,7 +470,7 @@ describe("timeouts and rights", () => {
 
 describe("reach of an event (the source alone)", () => {
   /** The host's plugin hook source over a fresh control.db, its job engine a recorder. */
-  async function source(o: { source?: "registry" | "dev" } = {}) {
+  async function source(o: { source?: "registry" | "dev"; prompt?: boolean; roots?: PluginRootSource } = {}) {
     const sd = join(tmp, "unit");
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
@@ -475,17 +479,19 @@ describe("reach of an event (the source alone)", () => {
     mkdirSync(dirname(dir), { recursive: true });
     cpSync(PROBE, dir, { recursive: true });
     const manifest = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;
-    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, hostApi: "^1.2", permissions: [observe("JobDone", "PreCommand")], contributes: { hooks: [{ event: "JobDone", handler: "done" }, { event: "PreCommand", handler: "cmd", timeoutS: 7 }] } }));
+    const events: HookEvent[] = ["JobDone", "PreCommand", ...(o.prompt === true ? (["UserPrompt"] as const) : [])];
+    const hooks = [{ event: "JobDone", handler: "done" }, { event: "PreCommand", handler: "cmd", timeoutS: 7 }, ...(o.prompt === true ? [{ event: "UserPrompt", handler: "prompt" }] : [])];
+    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, hostApi: "^1.2", permissions: [observe(...events)], contributes: { hooks } }));
     tables.addPlugin({ id: PLUGIN, version: "1.0.0", source: o.source ?? "registry", treeHash: "t", dir: o.source === "dev" ? realpathSync(dir) : `store/${PLUGIN}/1.0.0-t`, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
-    tables.setGrants(PLUGIN, "1.0.0", [JSON.stringify(observe("JobDone", "PreCommand"))], "console:console", 0);
-    const host = makePluginHost({ serverData: sd, control, tables });
+    tables.setGrants(PLUGIN, "1.0.0", [JSON.stringify(observe(...events))], "console:console", 0);
+    const host = makePluginHost({ serverData: sd, control, tables, ...(o.roots === undefined ? {} : { roots: o.roots }) });
     const submitted: Array<{ owner: unknown; spec: Record<string, unknown> }> = [];
     host.pluginHooks.bind({
       submit: (owner, spec) => Effect.sync(() => (submitted.push({ owner, spec: spec as unknown as Record<string, unknown> }), { id: `j${submitted.length}` }) as unknown as JobView),
       wait: (ids) => Effect.succeed(ids.map((j) => ({ id: j, state: "succeeded", result: { reply: "allow" } }) as unknown as JobView)),
       cancel: () => Effect.die("not cancelled"),
     });
-    return { host, submitted, close: () => control.close() };
+    return { host, submitted, close: async () => (await Effect.runPromise(host.close()), await control.close()) };
   }
 
   const req = (event: HookEvent, projectId?: string): PluginHookRequest => ({ event, v: 1, ...(projectId === undefined ? {} : { project: { id: projectId } }), payload: {} });
@@ -515,6 +521,102 @@ describe("reach of an event (the source alone)", () => {
     } finally {
       await s.close();
     }
+  });
+
+  test("hook_payload_paths_are_file_names (#511): a plugin handler reads every path string as its file name", async () => {
+    const s = await source();
+    try {
+      const system: HookAt = { principal: systemInvoker("library") };
+      const sent = (i: number) => (s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload;
+      // As sent: project.open's folder, a person's asset.add path, a path that leaves the project.
+      const payload = {
+        rpc: "tx.commit",
+        command: "asset.add",
+        commands: ["asset.add", "rpc:tx.commit"],
+        payload: { projectId: "p1", dir: "/Users/someone/Secret/p", tx: { ops: [{ op: "asset.add", path: "C:\\Secret\\a.mov" }, { op: "asset.add", path: "../Secret/b.mov" }, { op: "asset.add", path: "media/c.mov" }] } },
+      };
+      const event = { ...req("PreCommand"), payload };
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), event, system)).toEqual({ reply: "allow" });
+      expect(sent(0)).toEqual({ ...payload, payload: { projectId: "p1", dir: "p", tx: { ops: [{ op: "asset.add", path: "a.mov" }, { op: "asset.add", path: "b.mov" }, { op: "asset.add", path: "media/c.mov" }] } } });
+      expect(JSON.stringify(s.submitted)).not.toContain("Secret");
+      // The size cap counts what the plugin receives: over it only before redaction, it is sent.
+      const long = { path: `/${"x".repeat(PLUGIN_HOOK_PAYLOAD_BYTES)}/clip.mov` };
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: long }, system)).toEqual({ reply: "allow" });
+      expect(sent(1)).toEqual({ path: "clip.mov" });
+      // A lone surrogate (a cut emoji) is sent as U+FFFD, not refused.
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { text: "a\ud800" } }, system)).toEqual({ reply: "allow" });
+      expect(sent(2)).toEqual({ text: "a\ufffd" });
+      // Null, a primitive and no payload at all.
+      for (const payload of [null, "/Secret/x.mov", "plain"]) await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload }, system);
+      expect([3, 4, 5].map(sent)).toEqual([null, "x.mov", "plain"]);
+      const { payload: _none, ...bare } = req("PreCommand");
+      await s.host.pluginHooks.run(row("PreCommand", "cmd"), bare as PluginHookRequest, system);
+      expect(sent(6)).toBeUndefined();
+      // A payload that cannot be redacted (a BigInt has no JSON) is never sent: the handler fails.
+      const bad = await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { n: 1n } }, system);
+      expect(bad).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(/^payload/) });
+      expect(s.submitted).toHaveLength(7);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("hook_payload_text_paths_are_file_names (#545): a UserPrompt's text reaches the plugin with each path inside it its file name", async () => {
+    const s = await source({ prompt: true });
+    // A server-data folder with spaces: a known root matches whole.
+    const removeRoots = addLogRoots(["/Volumes/Fin Disk/server data"]);
+    try {
+      const system: HookAt = { principal: systemInvoker("library") };
+      const sent = (i: number) => (s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload;
+      const text = `import ${join(homedir(), "Movies", "a.mov")} and /Volumes/Fin Disk/server data/b.mov, then /opt/media/c.mov; keep /cut and/or 16:9 https://example.org/a/b`;
+      const payload = { text, origin: "console" };
+      expect(await s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt"), payload }, system)).toEqual({ reply: "allow" });
+      expect(sent(0)).toEqual({ text: "import a.mov and b.mov, then c.mov; keep /cut and/or 16:9 https://example.org/a/b", origin: "console" });
+      expect(JSON.stringify(s.submitted)).not.toContain(homedir());
+      // The memo follows the roots: once the folder is no root, the same payload is redacted again (by shape only, so the space ends its path).
+      removeRoots();
+      await s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt"), payload }, system);
+      expect((sent(1) as { text: string }).text).toBe("import a.mov and Fin Disk/server data/b.mov, then c.mov; keep /cut and/or 16:9 https://example.org/a/b");
+    } finally {
+      removeRoots();
+      await s.close();
+    }
+  });
+
+  test("hook_payload_server_roots_go_whole (#697): the project's, a library's and a linked folder's paths, spaces and all, reach the plugin as file names", async () => {
+    // Folders with spaces nowhere under the host's: only the server's roots take them out whole.
+    const project = "/Volumes/My Projects/Trip 2024";
+    const library = "/Volumes/Stock Disk/Footage 2023";
+    const folder = "/Volumes/Link Disk/Shared Clips";
+    const libraries: string[] = [];
+    const changed = rootsSignal();
+    const roots: PluginRootSource = { dirOf: (id) => (id === "p1" ? project : undefined), serverDirs: () => [...libraries, folder], onChange: changed.subscribe };
+    const s = await source({ prompt: true, roots });
+    try {
+      const at: HookAt = { projectId: "p1", principal: systemInvoker("library") };
+      const sent = (i: number) => ((s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload as { text: string }).text;
+      const text = `import ${project}/a.mov, ${library}/b.mov and ${folder}/c.mov`;
+      const payload = { text, origin: "console" };
+      const run = () => s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt", "p1"), payload }, at);
+      expect(await run()).toEqual({ reply: "allow" });
+      // The library is not mapped yet: the shape scan alone keeps the tail after its space.
+      expect(sent(0)).toBe("import a.mov, Stock Disk/Footage 2023/b.mov and c.mov");
+      // Mapped while the server runs (the registry tells of it): the same payload is redacted again under the new roots.
+      libraries.push(library);
+      changed.bump();
+      await run();
+      expect(sent(1)).toBe("import a.mov, b.mov and c.mov");
+      for (const part of ["My Projects", "Trip 2024", "Footage 2023", "Shared Clips"]) expect(JSON.stringify(s.submitted[1])).not.toContain(part);
+      // The server log loses them whole too (the open projects' folders come the same way: `serverRootDirs`).
+      expect(scrubLogText(`open ${library}/b.mov and ${folder}/c.mov`)).toBe("open <path> and <path>");
+      // A server-scoped event (no project) still loses the server's roots.
+      await s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt"), payload: { text: `see ${folder}/c.mov` } }, { principal: systemInvoker("library") });
+      expect(sent(2)).toBe("see c.mov");
+    } finally {
+      await s.close();
+    }
+    // A closed host's roots go with it.
+    expect(scrubLogText(`open ${folder}/c.mov`)).not.toBe("open <path>");
   });
 
   test("plugin_hook_params_are_rust_typed: fin-node validates plugin.hook v1 params as HookRun", () => {
@@ -664,7 +766,7 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
   /** The agent's commit whose author is the text that crashes the guard. */
   const crafted = async (c: NdjsonClient, projectId: string, on: string) => {
     const generation = await generationOf(srvLocal!, projectId, on);
-    return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(0, 1, assetOf.get(projectId))]), author: CRAFTED, branch: on }, generation });
+    return c.call("tx.commit", { projectId, tx: { ...tx(id(), await head(srvLocal!, projectId, on), [insert(0, 1, assetOf.get(projectId))]), author: CRAFTED, branch: on }, generation });
   };
   const state = () => withTables((t) => t.installedOne(PLUGIN)?.state);
 
@@ -752,8 +854,8 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
       return js.length > 0 && js.every((j) => j.state === "succeeded") ? js : undefined;
     }, "the guard's job");
     expect((mine[0]!.params as { request: HookRequest }).request.event).toBe("PreCommand");
-    expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branch: { root: session.base.branch, subtree: false } });
-    expect((mine[0]!.rights as { scopes: string[] }).scopes).toEqual(["project.read"]);
+    expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branchReach: { rootBranch: session.base.branch, subtree: false } });
+    expect(mine[0]!.rights?.scopes).toEqual(["project.read"]);
   });
 
   test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {

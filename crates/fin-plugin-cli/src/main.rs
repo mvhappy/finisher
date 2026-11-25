@@ -40,7 +40,10 @@ Private keys live in --keys, a folder outside <dir>, and are never published.
 USAGE:
   registry init <dir> --keys <keys-dir> --root-keys <k.pem>... --threshold <n> [--max-stale-days <d>]
   registry delegate <dir> --keys <kd> --publisher <name> --key <public-or-private.pem>
-  registry publish <dir> <pkg.finpkg> --keys <kd> --key <publisher-key.pem>
+  registry publish <dir> <pkg.finpkg> --keys <kd> --key <publisher-key.pem> [--removes <command>…]
+        (--removes declares the commands this version removes: exactly those of the version
+        before that are gone with all their names, and only in a higher major version, 0.x:
+        minor; a removal declared is not read as a rename without an alias)
         (a publisher's first publish also signs its delegation into `targets`: the targets
         key `registry init` made must be in --keys)
   registry yank <dir> <id>@<version> --keys <kd> --key <publisher-key.pem>

@@ -113,7 +113,8 @@ fn project() -> Value {
     let mut v = serde_json::to_value(&p).unwrap();
     for id in ["a1", "a2"] {
         v["assets"][id] = json!({
-            "id": id, "kind": "media", "path": format!("media/{id}.mp4"),
+            "id": id, "kind": "media",
+            "location": { "root": { "kind": "project" }, "path": format!("media/{id}.mp4") },
             "fingerprint": format!("fp-{id}"),
         });
     }
@@ -252,4 +253,19 @@ fn every_corpus_project_reads_whole() {
         seen += 1;
     }
     assert!(seen >= 20, "the corpus is where it was");
+}
+
+#[test]
+fn the_reader_floor_reads_as_part_of_the_snapshot() {
+    // The host serves `project.snapshot` with the reader floor `snapshot.get` carries (arch D39,
+    // #637, #725): at the SDK's own schema the key is no unknown value, and the project is whole.
+    let mut v = project();
+    v[fin_core::upgrade::SNAPSHOT_FLOOR_KEY] = json!(SCHEMA_VERSION - 1);
+    let got = value(read(&v));
+    assert_eq!(got["unknown"], json!([]));
+    assert_eq!(got["refused"], Value::Null);
+    assert_eq!(
+        got["tracks"][0]["items"],
+        json!(["i0", "i1", "i2", "i3", "i4"])
+    );
 }

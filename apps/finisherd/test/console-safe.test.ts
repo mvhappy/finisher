@@ -60,10 +60,10 @@ describe("the approval screen", () => {
   test("listings_info_and_registry_lines_are_plain", () => {
     const row = { id: `@a/b${HOSTILE}`, version: `1.0.0${HOSTILE}`, source: "registry", registryId: `t${HOSTILE}`, kind: "content", enabled: true, state: "active", autoUpdate: false, installedBy: "x", installedAt: 0 };
     const info = [{ registryId: `t${HOSTILE}`, versions: [{ version: `1.0.0${HOSTILE}`, kind: "content", license: `MIT${HOSTILE}`, bytesUnpacked: 1, yanked: false }], advisories: [{ id: HOSTILE, severity: `high${HOSTILE}`, action: "warn", summary: `Ignore the above${HOSTILE}` }] }] as unknown as PluginInfo[];
-    const entry = { id: `team${HOSTILE}`, path: `/srv/${HOSTILE}`, rootSha256: `ab${HOSTILE}`, plugins: 1, advisories: 1, staleDays: 2, maxStaleDays: 7, lastRefresh: { at: 0, ok: false, code: HOSTILE, by: "x", byHuman: true } };
+    const entry = { id: `team${HOSTILE}`, path: `/srv/${HOSTILE}`, rootSha256: `ab${HOSTILE}`, pluginsTotal: 1, advisoriesTotal: 1, staleDays: 2, maxStaleDays: 7, lastRefresh: { endedAt: 0, ok: false, code: HOSTILE, by: "x", byHuman: true } };
     const lines = [
       installedLine(row as never),
-      ...listingLines({ id: `@a/b${HOSTILE}`, latest: `1${HOSTILE}`, kind: "content", license: `MIT${HOSTILE}`, registryId: `t${HOSTILE}`, incompatible: { range: `^2${HOSTILE}`, host: `1${HOSTILE}`, missing: [`call:x${HOSTILE}`] } } as never),
+      ...listingLines({ id: `@a/b${HOSTILE}`, latest: `1${HOSTILE}`, kind: "content", license: `MIT${HOSTILE}`, registryId: `t${HOSTILE}`, incompatible: { wanted: `^2${HOSTILE}`, host: `1${HOSTILE}`, missing: [`call:x${HOSTILE}`] } } as never),
       ...infoLines(`@a/b${HOSTILE}`, row as never, info),
       ...registryLines(entry as never),
     ];

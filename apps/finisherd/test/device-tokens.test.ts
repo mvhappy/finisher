@@ -91,7 +91,7 @@ describe("over the loopback listener", () => {
     const ws = await device.ws();
     const me = (await ws.call("auth.whoami", {})).exit as { _tag: string; value: { principal: Record<string, unknown> } };
     expect(me._tag).toBe("Success");
-    expect(me.value.principal).toMatchObject({ kind: "device", id: deviceId, projects: "*", branches: "*", human: true });
+    expect(me.value.principal).toMatchObject({ kind: "device", id: deviceId, projects: ["*"], branches: ["*"], human: true });
     // The owner here: a human-only call needs no code, `server.stop` would.
     const list = (await ws.call("auth.device.list", {})).exit as { _tag: string; value: { devices: Array<{ id: string; lastRoute?: string }> } };
     expect(list.value.devices.map((d) => d.id)).toEqual([deviceId]);
