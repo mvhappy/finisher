@@ -613,6 +613,50 @@ fn name_tables_match_pattern() {
     }
 }
 
+/// Kernel raise sites whose codes are untyped (D51 Open rows) still send detail keys; the
+/// journal keeps their names, never `other` (#754). Each row is a code and the top-level
+/// `details` keys its raise site sends.
+#[test]
+fn untyped_kernel_codes_keep_their_detail_keys() {
+    let raise_sites: &[(&str, &[&str])] = &[
+        (
+            "CAPTION_OVERFLOW",
+            &["lines", "width", "maxLines", "maxWidth", "missing"],
+        ),
+        ("ASSET_UPDATE_INVALID", &["missing", "keys"]),
+        ("ASSET_UPDATE_INVALID streamsMissing", &["streams"]),
+        ("CONFLICT", &["againstTx"]),
+        ("ARTIFACT_STALE", &["artifact", "current"]),
+        ("WORD_RANGE_INVALID", &["words", "sourceMs", "current"]),
+        ("ARTIFACT_STALE words", &["artifact", "wordRange", "words"]),
+        ("BRANCH_AMBIGUOUS", &["candidates"]),
+        ("NEWER_FORMAT", &["class", "minSchemaVersion", "sinceSeq"]),
+        (
+            "INVALID_OP",
+            &["count", "maxNameBytes", "generator", "itemKind"],
+        ),
+        ("PARAM_TYPE", &["kinds"]),
+        ("NESTED_CYCLE", &["depth"]),
+        ("KEYFRAME_EXISTS", &["existing"]),
+        ("CLIP_EMPTY", &["duration"]),
+        ("INSERT_INSIDE_CLIP", &["nearest"]),
+        ("INVALID_REQUEST", &["member", "set", "sets"]),
+        ("USAGE", &["rates"]),
+        ("TRANSITION_NO_HANDLES", &["side"]),
+        ("NOTHING_TO_UNDO", &["stack", "checkpointSeq"]),
+        ("EVENT_KIND_UNKNOWN", &["kv"]),
+    ];
+    let mut lost = Vec::new();
+    for (code, keys) in raise_sites {
+        for k in *keys {
+            if names::DETAIL_KEYS.get_or_other(k).as_str() != *k {
+                lost.push(format!("{code}.{k}"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "journalled as `other`: {lost:?}");
+}
+
 #[test]
 fn unknown_table_value_reads_as_other() {
     let spec = kind("cli.command", 1).unwrap();
