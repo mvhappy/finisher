@@ -24,6 +24,7 @@ import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
 import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { frameRules } from "./builtin/frame-rules.ts";
 import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
@@ -356,6 +357,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
     const roots = d.roots === undefined ? {} : { roots: d.roots };
     const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
+    // The provider permissions before the adapters: the built-in frame reader is decided by them too (#570).
+    const permissions = providerPermissions({ rules, dirOf });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
     const toolRules = (sessionId: string) => {
       try {
@@ -371,7 +374,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       "builtin",
       BuiltinAdapter({
         gateway,
-        frames: localFrameReader((projectId) => d.registry.dirOf(projectId)),
+        // In the read path-rule family (#570, `builtin/frame-rules.ts`).
+        frames: localFrameReader((projectId) => d.registry.dirOf(projectId), frameRules({ permissions, session: (id) => core.store.get(id) })),
         sendFrames: (projectId) => framesPolicy(serverData, projectId),
         catalogue,
         finPath,
@@ -421,7 +425,6 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const hookWiring = buildHooks({ config: hooks, plugins, serverData: realData, audit: d.audit, log, credentials: core.credentials.base, sessions: core.store, process: hookProcess, naming, ...(d.options?.hooks === undefined ? {} : { options: d.options.hooks }) });
     yield* Effect.addFinalizer(() => Effect.promise(() => hookWiring.close()));
     const key = approvalKey(serverData);
-    const permissions = providerPermissions({ rules, dirOf });
     // The approvals need the runtime (their nodes, answers): made after it, looked up late.
     let approvals: AgentApprovals | undefined;
     const requests = new ProviderRequests({ permissions, approvals: () => approvals, key, consume: (id) => core.store.consumeApproval(id), attribution });

@@ -68,7 +68,8 @@
 //
 // `builtinExecutor` is the built-in harness's whole executor as `wiring.ts` runs it: the `fin`
 // tool's waits (`waitingOnApprovals`) around these rules around `builtinTools`. The `fin` tool
-// is not decided here: its commands meet the command rules in the chain.
+// is not decided here: its commands meet the command rules in the chain, whatever paths its argv
+// names (#570). The frames a `fin` result names are decided by the read rules (`frame-rules.ts`).
 import { type Approval, type FinError, portableRootOf, type Session } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { exitCodeOf } from "@finisher/contracts/errors";
@@ -204,7 +205,7 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
 }
 
 /** What was late, in words with no host path (§9.1: a rule's id, never its folder). */
-function lateWhat(late: Late): string {
+export function lateWhat(late: Late): string {
   if (late.what === "ruleFolder") return `the folder of rule ${late.rule ?? "?"} did not resolve in time`;
   if (late.what === "pathWorker") return "Finisher's path checks did not finish in time";
   return "a path of this call did not resolve in time";
