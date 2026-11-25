@@ -354,7 +354,13 @@ fn seed_differs_details_are_known_keys() {
             .unwrap()
     };
     let d = details(&s);
-    for k in ["readOnly", "seqs", "rebuild", "discarded", "compactionWaits"] {
+    for k in [
+        "readOnly",
+        "seqs",
+        "rebuild",
+        "discarded",
+        "compactionWaits",
+    ] {
         assert!(d.get(k).is_some(), "{d}");
     }
     known_keys(&d);
