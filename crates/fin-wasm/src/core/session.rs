@@ -62,6 +62,9 @@ pub struct Session {
     /// The served snapshot's `schemaVersion`: the server's own (it serves its head at its
     /// version, `served_project`), kept for [`Session::writable`] (#720).
     server_schema: Option<u32>,
+    /// The server's final refusal of this copy's writes ([`Session::server_refused`], #720): the
+    /// server's version and the version it could not read. [`Session::writable`] refuses with it.
+    refused: Option<(u32, u32)>,
 }
 
 /// Where the copy became partial: the rev of the first value that left anything out, and that
@@ -82,6 +85,7 @@ impl std::fmt::Debug for Session {
             .field("pending", &self.pending.rows().len())
             .field("partial", &self.partial)
             .field("server_schema", &self.server_schema)
+            .field("refused", &self.refused)
             .finish()
     }
 }
@@ -153,6 +157,7 @@ impl Session {
             pending: Pending::default(),
             partial,
             server_schema: version,
+            refused: None,
         })
     }
 
@@ -238,10 +243,14 @@ impl Session {
     /// A server below this build's reader floor ([`fin_core::MIN_READER_SCHEMA`]: a breaking
     /// step ahead, #720) cannot read what this build writes: `SERVER_TOO_OLD {serverSchema,
     /// clientSchema}`, final (the copy follows, read-only, until the server is updated). A
-    /// server at or above the floor judges this build's edits itself.
+    /// server at or above the floor judges this build's edits itself; once it refused them all
+    /// ([`Session::server_refused`]), that `SERVER_TOO_OLD` is this copy's answer too.
     pub fn writable(&self) -> Result<(), CoreError> {
         if let Some(server) = self.server_schema.filter(|&v| v < MIN_READER_SCHEMA) {
-            return Err(server_too_old(server));
+            return Err(server_too_old(server, SCHEMA_VERSION));
+        }
+        if let Some((server, client)) = self.refused {
+            return Err(server_too_old(server, client));
         }
         let Some(m) = self.partial else {
             return Ok(());
@@ -352,10 +361,31 @@ impl Session {
     /// The server definitively refused the sent tx `tx_id` with `error`: it is dropped with what
     /// names its entities, and the rest are rebased without it. Errors: `NOT_FOUND` (not
     /// pending), `INVALID_REQUEST` (not sent).
+    /// A final refusal ([`Session::server_refused`]) makes the copy read-only as well.
     pub fn reject(&mut self, tx_id: &str, error: CoreError) -> Result<(), CoreError> {
+        let refused = self
+            .pending
+            .sent_schema(tx_id)
+            .and_then(|v| final_refusal(&error, v));
         let m = self.measurer.as_deref();
         self.pending
-            .reject(tx_id, error, &self.project, self.rev, m)
+            .reject(tx_id, error, &self.project, self.rev, m)?;
+        self.refused = self.refused.or(refused);
+        Ok(())
+    }
+
+    /// The server refused a write of this copy, a tx at `schema_version`, with `error` (#720).
+    /// Final when the server cannot read this build's edits at all: `SERVER_TOO_OLD`, or the
+    /// `SCHEMA_VERSION {expected}` of a server built before #720's write path, `expected`
+    /// below `schema_version`. Then it returns that `SERVER_TOO_OLD {serverSchema,
+    /// clientSchema}` and [`Session::writable`] refuses with it from now on ([`Session::propose`],
+    /// [`Session::send_form`], [`Session::mark_sent`]: nothing more is sent); a copy read again
+    /// asks the server afresh. Any other refusal (`EDIT_TOO_NEW`: that edit only) is `None` and
+    /// changes nothing.
+    pub fn server_refused(&mut self, error: &CoreError, schema_version: u32) -> Option<CoreError> {
+        let (server, client) = final_refusal(error, schema_version)?;
+        self.refused = Some((server, client));
+        Some(server_too_old(server, client))
     }
 
     /// The sent tx as the server's own rebase predicts it at the head (state and its own
@@ -445,19 +475,39 @@ impl Session {
 }
 
 /// `SERVER_TOO_OLD {serverSchema, clientSchema}` (#720): the server at `server` cannot read what
-/// this build writes. Final: the fix is the server's update, never a retry or a re-snapshot.
-pub fn server_too_old(server: u32) -> CoreError {
+/// a client at `client` writes. Final: the fix is the server's update, never a retry or a
+/// re-snapshot.
+pub fn server_too_old(server: u32, client: u32) -> CoreError {
     CoreError::new(
         "SERVER_TOO_OLD",
         format!(
             "the server runs Finisher model {server}, which cannot read edits of model \
-             {SCHEMA_VERSION}: this copy can follow but not edit"
+             {client}: this copy can follow but not edit"
         ),
     )
-    .with_details(json!({ "serverSchema": server, "clientSchema": SCHEMA_VERSION }))
-    .with_fix(format!(
-        "update the server to model schema {SCHEMA_VERSION}"
-    ))
+    .with_details(json!({ "serverSchema": server, "clientSchema": client }))
+    .with_fix(format!("update the server to model schema {client}"))
+}
+
+/// The server's and the client's versions of a final refusal of a tx at `schema_version`
+/// ([`Session::server_refused`]); `None` for any other.
+fn final_refusal(error: &CoreError, schema_version: u32) -> Option<(u32, u32)> {
+    let int = |k: &str| {
+        error
+            .details
+            .get(k)
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+    };
+    let (server, client) = match error.code.as_str() {
+        "SERVER_TOO_OLD" => (
+            int("serverSchema")?,
+            int("clientSchema").unwrap_or(schema_version),
+        ),
+        "SCHEMA_VERSION" => (int("expected")?, schema_version),
+        _ => return None,
+    };
+    (server < client).then_some((server, client))
 }
 
 /// `REV_GAP {have, got}`: the item is not the next revision.

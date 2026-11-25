@@ -98,6 +98,7 @@ fn a_per_edit_refusal_drops_that_edit_and_the_copy_stays_writable() {
     sess.propose(&proposal("t1", &[marker(&s, "$a")])).unwrap();
     sess.mark_sent("t1").unwrap();
     sess.reject("t1", edit_too_new()).unwrap();
+    assert_eq!(sess.server_refused(&edit_too_new(), SCHEMA_VERSION), None);
     let dropped: Vec<_> = sess
         .take_events()
         .into_iter()
@@ -114,4 +115,77 @@ fn a_per_edit_refusal_drops_that_edit_and_the_copy_stays_writable() {
     assert_eq!(form.floor, Some(floor()));
     let c = commit_form(&mut s, form).unwrap();
     assert_eq!(c.tx.schema_version, SCHEMA_VERSION);
+}
+
+/// The `SCHEMA_VERSION` a server built before #720's write path answers a tx at this build's
+/// version with: `expected` is its own.
+fn older_schema_refusal() -> CoreError {
+    CoreError::new("SCHEMA_VERSION", "ops of a newer model cannot be read")
+        .with_details(json!({ "expected": older(), "actual": SCHEMA_VERSION }))
+}
+
+fn assert_server_too_old(e: &CoreError) {
+    assert_eq!(e.code, "SERVER_TOO_OLD", "{e:?}");
+    assert_eq!(
+        e.details,
+        json!({ "serverSchema": older(), "clientSchema": SCHEMA_VERSION })
+    );
+}
+
+/// A final refusal of a sent tx (the older server cannot read this build's edits at all) makes
+/// the copy read-only in its own core: the queued tx behind it is neither sent nor frozen, and
+/// nothing new is proposed, each refused `SERVER_TOO_OLD`.
+#[test]
+fn a_final_refusal_of_a_sent_tx_refuses_every_later_write() {
+    let s = server();
+    let mut sess = at(&s, older());
+    sess.propose(&proposal("t1", &[marker(&s, "$a")])).unwrap();
+    sess.propose(&proposal("t2", &[marker(&s, "$b")])).unwrap();
+    sess.mark_sent("t1").unwrap();
+    sess.reject("t1", older_schema_refusal()).unwrap();
+    assert_server_too_old(&sess.writable().unwrap_err());
+    assert_server_too_old(&sess.mark_sent("t2").unwrap_err());
+    assert_server_too_old(&sess.send_form("t2").unwrap_err());
+    assert_server_too_old(
+        &sess
+            .propose(&proposal("t3", &[marker(&s, "$c")]))
+            .unwrap_err(),
+    );
+    let left: Vec<_> = sess.pending().into_iter().map(|r| r.tx_id).collect();
+    assert_eq!(left, ["t2"], "t2 stays queued, unsent; t3 was not queued");
+}
+
+/// `server_refused` (what `commitGuarded` calls): a final refusal returns `SERVER_TOO_OLD` and
+/// the copy refuses later writes with it; a per-edit or unrelated refusal changes nothing.
+#[test]
+fn server_refused_is_final_only_for_a_server_that_reads_no_edit() {
+    let s = server();
+    let not_final = [
+        edit_too_new(),
+        CoreError::new("SCHEMA_VERSION", "m")
+            .with_details(json!({ "expected": SCHEMA_VERSION, "actual": SCHEMA_VERSION })),
+        CoreError::new("CONFLICT", "m").with_details(json!({})),
+    ];
+    let mut sess = at(&s, older());
+    for e in &not_final {
+        assert_eq!(sess.server_refused(e, SCHEMA_VERSION), None, "{e:?}");
+        sess.writable().unwrap();
+    }
+    sess.propose(&proposal("t1", &[marker(&s, "$a")])).unwrap();
+    sess.mark_sent("t1").unwrap();
+    let e = sess
+        .server_refused(&older_schema_refusal(), SCHEMA_VERSION)
+        .expect("final");
+    assert_server_too_old(&e);
+    assert_server_too_old(&sess.writable().unwrap_err());
+    assert_server_too_old(
+        &sess
+            .propose(&proposal("t2", &[marker(&s, "$b")]))
+            .unwrap_err(),
+    );
+    // The client-side SERVER_TOO_OLD, passed back, is final the same way.
+    let mut again = at(&s, older());
+    let e = again.server_refused(&e, SCHEMA_VERSION).expect("final");
+    assert_server_too_old(&e);
+    assert_server_too_old(&again.writable().unwrap_err());
 }

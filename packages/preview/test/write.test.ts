@@ -1,9 +1,11 @@
 // `commitGuarded` (#317, arch D39, D49): a client's write goes out only when its copy of the
 // branch may write (`Session.writable()`); a partial copy is refused `NEWER_FORMAT
 // {class: "additive"}` by its own core and nothing is sent. A client one model step ahead (#720):
-// the older server's `SCHEMA_VERSION` refusal of its newer stamp is the final `SERVER_TOO_OLD`;
-// a server that meets its floor (sent as `tx.minSchemaVersion`, owner ruling option 1) refuses an
-// edit it cannot read with `EDIT_TOO_NEW`, for that edit only.
+// every refusal goes to the copy's own core (`serverRefused`), which makes the older server's
+// `SCHEMA_VERSION` refusal of its newer stamp the final `SERVER_TOO_OLD` (fin-wasm's
+// `session_ahead` tests that decision); a server that meets its floor (sent as
+// `tx.minSchemaVersion`, owner ruling option 1) refuses an edit it cannot read with
+// `EDIT_TOO_NEW`, for that edit only. The handles here stand in for that core.
 import { describe, expect, it, vi } from "vitest";
 import type { FinErrorLike, TxCommitParams } from "../src/session/rpc.ts";
 import { commitGuarded, type WritableHandle } from "../src/session/write.ts";
@@ -18,6 +20,28 @@ function handle(refusal?: FinErrorLike): WritableHandle {
     apply: () => 8,
     writable: () => {
       if (refusal !== undefined) throw refusal;
+    },
+    serverRefused: () => undefined,
+  };
+}
+
+/** A handle whose core, as fin-wasm's, keeps a final `SCHEMA_VERSION {expected < own}` refusal. */
+function aheadHandle(): WritableHandle & { refused: Array<[unknown, number]> } {
+  let final: FinErrorLike | undefined;
+  const refused: Array<[unknown, number]> = [];
+  return {
+    ...handle(),
+    refused,
+    writable: () => {
+      if (final !== undefined) throw final;
+    },
+    serverRefused: (json, own) => {
+      const e = JSON.parse(json) as FinErrorLike;
+      refused.push([e, own]);
+      const expected = (e.details as { expected?: number } | undefined)?.expected;
+      if (e.code !== "SCHEMA_VERSION" || expected === undefined || expected >= own) return;
+      final = { code: "SERVER_TOO_OLD", message: "m", details: { serverSchema: expected, clientSchema: own }, fix: `update the server to model schema ${own}` };
+      throw final;
     },
   };
 }
@@ -56,15 +80,17 @@ describe("commitGuarded", () => {
     const txCommit = vi.fn(async () => {
       throw refusal;
     });
-    const h = handle();
+    const h = aheadHandle();
     const session = { current: () => h };
     const want = { code: "SERVER_TOO_OLD", details: { serverSchema: 10, clientSchema: 11 }, fix: "update the server to model schema 11" };
     await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
-    // Final: the next write on the same session is refused before anything is sent.
+    // The core was told the refusal's code and details, and the tx's version.
+    expect(h.refused).toEqual([[{ code: "SCHEMA_VERSION", details: { expected: 10, actual: 11 } }, 11]]);
+    // Final, kept by the core: the next write on the same copy is refused before anything is sent.
     await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
     expect(txCommit).toHaveBeenCalledTimes(1);
     // A copy read again (a new handle) asks the server afresh.
-    await expect(commitGuarded({ current: () => handle() }, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
+    await expect(commitGuarded({ current: () => aheadHandle() }, { txCommit }, { projectId: "p1", tx })).rejects.toMatchObject(want);
     expect(txCommit).toHaveBeenCalledTimes(2);
   });
 
@@ -73,13 +99,23 @@ describe("commitGuarded", () => {
     const txCommit = vi.fn(async () => {
       throw refusal;
     });
-    const h = handle();
+    const h = aheadHandle();
     const session = { current: () => h };
     for (const expected of [9, 10]) {
       refusal = { code: "SCHEMA_VERSION", message: "too old", details: { expected, actual: 9 } };
       await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx: TX })).rejects.toBe(refusal);
     }
     expect(txCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it("a_transport_failure_is_not_a_refusal", async () => {
+    const lost = new Error("the connection to the server closed");
+    const txCommit = vi.fn(async () => {
+      throw lost;
+    });
+    const h = aheadHandle();
+    await expect(commitGuarded({ current: () => h }, { txCommit }, { projectId: "p1", tx: TX })).rejects.toBe(lost);
+    expect(h.refused, "nothing the core judges").toEqual([]);
   });
 
   it("server_too_old_from_the_core_sends_nothing", async () => {
@@ -115,9 +151,10 @@ describe("commitGuarded", () => {
       if (refuse) throw refusal;
       return { rev: 8 } as never;
     });
-    const h = { ...handle(), sendFloor: () => 10 };
+    const h = { ...aheadHandle(), sendFloor: () => 10 };
     const session = { current: () => h };
     await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).rejects.toBe(refusal);
+    expect(h.refused.map(([e]) => (e as FinErrorLike).code), "the core heard it and kept nothing").toEqual(["EDIT_TOO_NEW"]);
     // Not final: the next edit is sent and committed on the same copy.
     refuse = false;
     await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).resolves.toEqual({ rev: 8 });

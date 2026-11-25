@@ -7,6 +7,7 @@ use fin_core::{SCHEMA_VERSION, Tx};
 use serde::Serialize;
 use serde::ser::Error as _;
 
+use crate::core::pending::Pending;
 use crate::core::session::Generation;
 
 /// What the sender transmits (what `mark_sent` returned): the tx and the snapshot's generation.
@@ -60,5 +61,14 @@ impl Serialize for SendForm {
             seen_generation: self.seen_generation.as_ref(),
         }
         .serialize(s)
+    }
+}
+
+impl Pending {
+    /// The schema version `tx_id` was sent at, while it is sent (a refusal of it may be final,
+    /// [`crate::core::session::Session::server_refused`]).
+    pub(super) fn sent_schema(&self, tx_id: &str) -> Option<u32> {
+        let i = self.find(tx_id)?;
+        self.entries[i].frozen.as_ref().map(|tx| tx.schema_version)
     }
 }
