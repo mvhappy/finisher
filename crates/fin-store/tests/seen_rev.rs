@@ -970,3 +970,57 @@ fn the_cursor_does_not_advance_past_a_copy() {
         );
     }
 }
+
+/// Model-owner review of U2 stage 2, change 2 (spec 4 §4.9.2 "Seen-rev"): a branch's
+/// `branch` record (its first) and its `branchSet` records are metadata, frames for every
+/// author: ann creates `b` and later renames it, bob writes on `b` from cursors below each,
+/// and neither record is a seen notice for him nor stops his cursor.
+#[test]
+fn branch_records_are_frames_for_every_author() {
+    let mut p = project();
+    let b =
+        p.s.create_branch(fin_store::BranchCreate {
+            tx_id: "mk".into(),
+            author: "ann".into(),
+            name: Some("b".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    assert_eq!(p.s.head(&b), 3, "the branch record is b's rev 3");
+    let bob_on_b = |p: &mut P, id: &str, seen: u64, v: f64| {
+        let head = p.s.head(&b);
+        let mut t = seen_tx(id, "bob", head, seen, vec![opacity(&p.c[2].clone(), v)]);
+        t.branch = b.clone();
+        let opts = CommitOpts {
+            expect_rev: None,
+            seen_generation: Some(p.s.generation_token(&b)),
+        };
+        let c = p.s.commit_expecting(t, None, &opts).unwrap();
+        (c.rev, p.s.take_seen_through())
+    };
+
+    let sum = p.s.seen_summary(&b, 2, 3, "bob").unwrap();
+    assert_eq!((sum.through, sum.others.len()), (3, 0), "no notice of ann's branch record");
+    assert_eq!(bob_on_b(&mut p, "b1", 2, 0.5), (4, Some(4)), "his cursor passes it");
+
+    p.s.set_branch(fin_store::BranchSet {
+        tx_id: "rn".into(),
+        author: "ann".into(),
+        branch: b.clone(),
+        name: Some("b2".into()),
+        archived: None,
+        dry_run: false,
+        args_hash: None,
+        expect_head: None,
+    })
+    .unwrap();
+    assert_eq!(p.s.head(&b), 5, "the rename is b's rev 5");
+    let sum = p.s.seen_summary(&b, 4, 5, "bob").unwrap();
+    assert_eq!((sum.through, sum.others.len()), (5, 0), "no notice of ann's rename");
+    assert_eq!(bob_on_b(&mut p, "b2", 4, 0.6), (6, Some(6)), "his cursor passes it");
+}
