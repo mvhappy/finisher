@@ -46,9 +46,10 @@
 //   (review S-A blocker). A hit whose `..` walk resolves elsewhere than its normalised path is
 //   named by that walk (the file at risk) and never lifted, and a path that does not normalise
 //   is never lifted. A target of the session's project also has its portable name
-//   (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`, #687 P1), which a portable
+//   (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`, #687 P1; one of the session's own
+//   workspace `tool:<Tool>(${workspace}/<relative>)`, P4), which a portable
 //   remembered allow lifts by exactly as the resolved name; the card carries it. **Portable
-//   denies** are matched on their project folder's real path, resolved with the rule folders in
+//   denies** are matched on their project folder's real path (a `${workspace}` one on the session's workspace), resolved with the rule folders in
 //   one wait (`path-rule-folders.ts`): a folder that fails or does not answer holds the deny for its family, late. `RequestPaths.targets` gives the same names to
 //   a file tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
 //   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
@@ -95,7 +96,7 @@ import { answered } from "./path-probe.ts";
 import { type Decided, decidedOf, type Late } from "./path-identity.ts";
 import { resolveFolders } from "./path-folders.ts";
 import { ruleFolders, UNMAPPED } from "./path-rule-folders.ts";
-import { portableName } from "./portable-names.ts";
+import { portableNameIn } from "./portable-names.ts";
 export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
@@ -400,7 +401,7 @@ export class RequestPaths {
   #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
   #decided: readonly Decided[] | undefined;
   #late: Late | undefined;
-  #projectReal: Promise<string | undefined> | undefined;
+  #roots: Promise<{ readonly project: string | undefined; readonly sessions: string | null | undefined }> | undefined;
 
   constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
     this.class = liftClass(tool, ctx.writeTools);
@@ -452,16 +453,21 @@ export class RequestPaths {
   }
 
   /**
-   * The portable name of a target (its path as `targetOf` spells it) under the session's project
-   * (module docs, "Lifts"): none without a project, or one whose folder does not resolve in time.
+   * The portable name of a target (its path as `targetOf` spells it; module docs, "Lifts";
+   * `portable-names.ts` `portableNameIn`): under the requesting session's workspace
+   * (`${workspace}`, P4), else under the session's project. None without a project, a project or
+   * sessions folder that does not resolve in time, or a workspace that does not resolve.
    */
   async portableOf(path: string): Promise<string | undefined> {
     const env = envOf(this.#ctx.platform);
     const dir = this.#ctx.project;
     if (dir === undefined) return undefined;
-    this.#projectReal ??= resolveFolders(new Set([dir]), env).then((m) => m.get(dir) ?? undefined);
-    const real = await this.#projectReal;
-    return real === undefined ? undefined : portableName(this.#tool, path, real, env.platform);
+    const { cwd, resolved } = await this.spelling();
+    const sessionsDir = env.path.join(dir, "workspace");
+    this.#roots ??= resolveFolders(new Set([dir, sessionsDir]), env).then((m) => ({ project: m.get(dir) ?? undefined, sessions: m.get(sessionsDir) }));
+    const { project, sessions } = await this.#roots;
+    if (cwd === undefined || !resolved || project === undefined || sessions === undefined) return undefined;
+    return portableNameIn(this.#tool, path, { project, workspace: cwd, ...(sessions === null ? {} : { sessions }) }, env.platform);
   }
 
   /** Whether the request is past the lift cap (module docs, "The cap"), decided without touching the file system. */
@@ -513,7 +519,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   // The workspace as given, normalised lexically (never resolved): a search spelled through it is inside it too.
   const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(givenOf(ctx.workspace), cwd, ctx.home ?? "", env) ?? undefined);
   // The project folders and the rule folders, in one wait (`path-rule-folders.ts`, #717).
-  const { texts, lexical, real } = await ruleFolders(applicable, env, spelled === null ? undefined : (t) => lexicalCached(t, cwd, ctx.home, env, given));
+  const { texts, lexical, real } = await ruleFolders(applicable, env, spelled === null ? undefined : (t) => lexicalCached(t, cwd, ctx.home, env, given), { cwd, resolved });
   let ask: PathRuleHit | undefined;
   // A deny held only for want of an answer yields to one that matched (review I2): returned last.
   let unsureDeny: PathRuleHit | undefined;

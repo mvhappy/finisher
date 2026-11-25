@@ -27,7 +27,8 @@ import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { type Explained, providerPermissions } from "../src/agent/permissions.ts";
-import { remember } from "../src/agent/remember.ts";
+import { portableNowOf, remember } from "../src/agent/remember.ts";
+import { NO_FILE } from "../src/agent/trust.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, type RuleSource } from "../src/agent/rules.ts";
 import { cataloguePricing, type ToolCall, type ToolExecutor } from "../src/agent/runtime-deps.ts";
@@ -159,7 +160,8 @@ async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, stri
     clock,
     opened: (s, a, node) => h.runtime.approvalOpened(s, a, node),
     approve: (id, d, by) => h.runtime.approve(id, d, {}, by),
-    remember: (a, d, scope, by) => remember({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, d, scope, by),
+    remember: (a, d, scope, by, now) => remember({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, d, scope, by, now),
+    portableNow: (a, scope) => portableNowOf({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, scope),
   });
   cleanups.push(() => h.runtime.close());
   await h.runtime.boot();
@@ -317,7 +319,7 @@ describe("built-in workspace tools under the path rules", () => {
     const decided = join(realpathSync.native(workspaceOf(h.s)), "f1.txt");
     expect(remembered.command).toBe(`tool:workspace_read(${process.platform === "win32" ? decided.replaceAll("\\", "/") : decided})`);
   });
-  test("a workspace card offers session alone: project and projectLocal are refused workspaceCard, session lifts (#592 item 5)", async () => {
+  test("a workspace card offers session and project, its ${workspace} name, never projectLocal (#687 P4; #592 item 5)", async () => {
     const ruleStore = new RuleStore(control.db);
     ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
     const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
@@ -325,23 +327,46 @@ describe("built-in workspace tools under the path rules", () => {
     const h = await builtinRun(rules, [], [read("c1"), read("c2"), result([])]);
     await until(() => store.approvals(h.s.id).length === 1, "the card");
     const card = store.approvals(h.s.id)[0]!;
-    expect(card.subject).toMatchObject({ workspace: "real", rememberScopes: ["session"] });
-    for (const scope of ["project", "projectLocal"] as const) {
-      const e = await Effect.runPromise(Effect.flip(h.approvals.answer(card.id, "allow", PERSON, scope)));
-      expect(e, scope).toMatchObject({ code: "INVALID_REQUEST", details: { field: "remember", reason: "workspaceCard", scope } });
-      // Refused before anything is written or answered.
-      expect(store.approval(card.id)!.status, scope).toBe("open");
-    }
-    expect(existsSync(join(proj, "finisher.rules.json"))).toBe(false);
-    expect(ruleStore.applicable("P1", h.s.id).filter((r) => r.effect === "allow")).toHaveLength(0);
+    expect(card.subject).toMatchObject({ command: "tool:workspace_read(./f1.txt)", workspace: "real", portable: "tool:workspace_read(${workspace}/f1.txt)", rememberScopes: ["session", "project"] });
+    // No host path, and no session id, in what the session can read of its card.
+    expectNoLeak(JSON.stringify(card.subject));
+    expect(JSON.stringify((card.subject as { portable: string }).portable)).not.toContain(h.s.id);
+    const e = await Effect.runPromise(Effect.flip(h.approvals.answer(card.id, "allow", PERSON, "projectLocal")));
+    expect(e).toMatchObject({ code: "INVALID_REQUEST", message: `approval ${card.id} names a file of this session's workspace: it can be remembered for session or project only, not projectLocal`, details: { field: "remember", reason: "workspaceCard", scope: "projectLocal" } });
+    expect(store.approval(card.id)!.status).toBe("open");
     // `remember` refuses it too when called directly (the answer's check is not the only one).
     const deps = { ruleStore, sessions: store, dirOf: () => proj, audit: { append: () => {} } as unknown as Audit, clock };
-    expect(() => remember(deps, card, "allow", "project", PERSON)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceCard" }) }));
+    expect(() => remember(deps, card, "allow", "projectLocal", PERSON)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceCard" }) }));
     await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "session"));
     await h.done();
     expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
     expect(resultOf(h.s, "c2")).toMatchObject({ ok: true });
     expect(store.approvals(h.s.id)).toHaveLength(1);
+  });
+
+  test("remembered at project, a workspace card's answer lifts the same relative path in another session's workspace; not another tool's (#687 P4)", async () => {
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    ruleStore.trust("P1", NO_FILE, "console:owner", 1);
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const read = (id: string) => result([[id, "workspace_read", { path: "f1.txt" }]]);
+    const h = await builtinRun(rules, [], [read("c1"), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "project"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    const file = JSON.parse(readFileSync(join(proj, "finisher.remembered.json"), "utf8")) as { portable: { command: string }[] };
+    expect(file.portable.map((e) => e.command)).toEqual(["tool:workspace_read(${workspace}/f1.txt)"]);
+    expectNoLeak(readFileSync(join(proj, "finisher.remembered.json"), "utf8"));
+    // Another session of the project: its own f1.txt is lifted; a CLI Read of it is another tool's name.
+    const other = { ...store.get(h.s.id)!, id: "OTHER" } as Session;
+    mkdirSync(join(proj, "workspace", "OTHER"), { recursive: true });
+    writeFileSync(join(proj, "workspace", "OTHER", "f1.txt"), "x");
+    const at = join(proj, "workspace", "OTHER", "f1.txt");
+    expect(await Effect.runPromise(h.permissions.explain(other, { tool: "workspace_read", input: { path: at } }))).toMatchObject({ decision: "allow" });
+    expect(await Effect.runPromise(h.permissions.explain(other, { tool: "Read", input: { file_path: at } }))).toMatchObject({ decision: "ask", rule: "txt" });
+    expect(await Effect.runPromise(h.permissions.explain(other, { tool: "workspace_read", input: { path: join(proj, "workspace", "OTHER", "f2.txt") } }))).toMatchObject({ decision: "ask", rule: "txt" });
   });
 
   test("other cards offer their scopes (a host path no project, #672); a card no rule could lift offers none (#592 item 5)", () => {
@@ -352,6 +377,9 @@ describe("built-in workspace tools under the path rules", () => {
     expect(subjectOf({ ...base, command: "tool:workspace_read(./a.txt)", workspace: "given" })).toMatchObject({ workspace: "given", rememberScopes: ["session"] });
     // An older stored card (no `rememberScopes`) is judged by what the server wrote.
     expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real" } })).toEqual(["session"]);
+    // A workspace card with its ${workspace} name (#687 P4); a `given` card stays session-only whatever it carries.
+    expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real", portable: "tool:workspace_read(${workspace}/a.txt)" } })).toEqual(["session", "project"]);
+    expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "given", portable: "tool:workspace_read(${workspace}/a.txt)" } })).toEqual(["session"]);
     expect(scopesOf({ subject: { command: "tool:Read(/p/a.txt)" } })).toEqual(["session", "projectLocal"]);
   });
 

@@ -160,6 +160,7 @@ export interface RegistryOptions {
   readonly commitGate?: CommitGate;
   /** The libraries' and linked folders' dirs (arch D40), read on each use; absent: none mapped. */
   readonly rootDirs?: () => RootDirs;
+  readonly onRootsChanged?: () => void; // #697: a project opened or closed here, or `rootsChanged` was told (the plugin log scrub's roots)
   /** @internal Tests only (#626): runs after an engine opens a folder, before its root is taken. */
   readonly openedForTest?: (dir: string) => Promise<void>;
 }
@@ -172,7 +173,7 @@ const MAIN = "main";
 
 export function makeProjectRegistry(
   serverData: string,
-  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate, rootDirs, openedForTest }: RegistryOptions = {},
+  { hubCapacity = DEFAULT_HUB_CAPACITY, libraryUse, idleCloseMs = DEFAULT_IDLE_CLOSE_MS, onOpened, onCommitted, commitGate, rootDirs, onRootsChanged, openedForTest }: RegistryOptions = {},
 ): Effect.Effect<ProjectRegistryShape, never, Scope.Scope> {
   return Effect.gen(function* () {
     const index = yield* Effect.acquireRelease(
@@ -248,6 +249,7 @@ export function makeProjectRegistry(
       pushRoots(project, rootDirs);
       if (libraryUse !== undefined) holdLibraries(project, libraryUse, rootDirs);
       if (onOpened !== undefined) queueMicrotask(() => onOpened(engine.projectId));
+      onRootsChanged?.();
       return project;
     };
 
@@ -270,6 +272,7 @@ export function makeProjectRegistry(
       byId.delete(id);
       p.retired = reason !== "evicted";
       if (reason === "closed") closedHere.set(id, p.dir);
+      onRootsChanged?.();
       const dirs = new Set([p.dir]);
       for (const [dir, pid] of byDir) {
         if (pid !== id) continue;
@@ -411,6 +414,7 @@ export function makeProjectRegistry(
       } catch (e) {
         if (!closed && !byId.has(id)) {
           closedHere.set(id, dir);
+          onRootsChanged?.();
           hubs.endAll(id, 0, () => engineEvicted(id, "closed"));
           hubs.endEvents(id, engineEvicted(id, "closed"));
         }
@@ -575,9 +579,7 @@ export function makeProjectRegistry(
         const dir = byId.get(projectId)?.dir ?? closedHere.get(projectId);
         return dir === undefined ? undefined : rootsFor(dir, rootDirs);
       },
-      rootsChanged: () => {
-        for (const p of byId.values()) pushRoots(p, rootDirs);
-      },
+      rootsChanged: () => (byId.forEach((p) => pushRoots(p, rootDirs)), onRootsChanged?.()),
       rootOf: (projectId) => Effect.flatMap(Effect.suspend(() => (roots.has(projectId) ? Effect.void : get(projectId))), () => Effect.sync(() => roots.get(projectId))),
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],

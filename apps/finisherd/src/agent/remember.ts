@@ -23,7 +23,11 @@
 // (`portableNowOf`, `portable-names.ts` `portableAt`; #717); a file moved or linked since
 // (another name, or none), or one whose path or project folder does not answer in time, is
 // refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
-// portable card whose host path no rule can hold offers `project` alone (`portableOnly`).
+// portable card whose host path no rule can hold offers `project` alone (`portableOnly`). **A
+// `${workspace}` card** (#687 P4, #671; a CLI card or a built-in one relative to the real
+// workspace) offers `session` and `project`, never `projectLocal`: `project` writes its
+// `${workspace}/<relative>` name, recomputed under `<project>/workspace/<session>` resolved now,
+// so one answer holds that path in every session's own workspace of the project.
 // These amend the shared-file default below. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
@@ -111,7 +115,8 @@ export async function portableNowOf(d: RememberDeps, a: Approval, scope: Remembe
   const command = scope === "project" ? commandOf(d, a) : undefined;
   const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
-  return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform);
+  // Under the session's workspace resolved now (#687 P4): a `${workspace}` name, or a `${project}` one outside it.
+  return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform, join(dir, "workspace", a.sessionId));
 }
 
 /** `portableNowOf`, then `remember`, then its audit row (`commit`): a test helper (the answer path splits them, `approvals.ts`). */
@@ -177,7 +182,8 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   // A portable card writes its portable name, still the one it was asked with (module docs).
   if (portable !== undefined && portableNow !== portable) {
     // The other scopes only where the card offers them (a portable-only card offers none: its host path no rule can hold).
-    const other = exactlyRememberable(command) ? "session or projectLocal" : undefined;
+    const others = scopesOf(a).filter((x) => x !== "project");
+    const other = others.length === 0 ? undefined : others.join(" or ");
     throw finError(
       "INVALID_REQUEST",
       `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked, or it or the project folder did not answer in time): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,

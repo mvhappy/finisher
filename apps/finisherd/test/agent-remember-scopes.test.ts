@@ -100,6 +100,21 @@ describe("scopesOf", () => {
     // A `;` is outside the rule charset: no rule can hold the command (#756).
     expect(offered("tool:mcp__x__run(a;/etc/x)")).toEqual([]);
   });
+  test("a ${workspace} name (#687 P4): a CLI or built-in workspace card offers session and project, or project alone (portableOnly); never projectLocal", () => {
+    const W = "tool:Read(${workspace}/a.txt)";
+    expect(offered("tool:Read(/p/workspace/S1/a.txt)", { portable: W })).toEqual(["session", "project"]);
+    // Linked elsewhere: still the session's workspace by its name.
+    expect(offered("tool:Read(/elsewhere/S1/a.txt)", { portable: W })).toEqual(["session", "project"]);
+    // A host path no rule can hold.
+    expect(offered("tool:Read(/p~x/workspace/S1/a.txt)", { portable: W })).toEqual(["project"]);
+    // A built-in card relative to the real workspace; the given spelling stays session-only.
+    const B = "tool:workspace_read(${workspace}/a.txt)";
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "real", portable: B })).toEqual(["session", "project"]);
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "given", portable: B })).toEqual(SESSION);
+    expect(offered("tool:workspace_read(./b.txt)", { workspace: "real", portable: B })).toEqual(SESSION);
+    // Without its name, as before.
+    expect(offered("tool:Read(/p/workspace/S1/a.txt)")).toEqual(SESSION);
+  });
   test("a card written with its session lists what it offers (`subjectOf`)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/workspace/S1/a.txt" }, rule: "harness.ask", layer: "local" as const };
     expect(subjectOf({ ...base, command: "tool:Read(/p/workspace/S1/a.txt)", sessionId: "S1" }).rememberScopes).toEqual(SESSION);

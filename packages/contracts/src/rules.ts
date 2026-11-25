@@ -31,8 +31,10 @@ export const RuleCommand = Schema.String.check(
   Schema.isPattern(/^(?:tool:.*|[^A-Z]*)$/, { message: "a command pattern is lowercase (only a tool: rule names a capitalised tool)" }),
 );
 
-/** The one root token of a portable command (#687 P1): the project's folder on whichever server reads it. */
+/** A root token of a portable command (#687 P1): the project's folder on whichever server reads it. */
 export const PORTABLE_PROJECT = "${project}";
+/** A root token of a portable command (#687 P4, #671): the requesting session's own workspace, in every session of the project. */
+export const PORTABLE_WORKSPACE = "${workspace}";
 
 /**
  * The shape of a portable command (#751): `PortableCommand` without its refused segments
@@ -44,8 +46,8 @@ export const PortableShape = Schema.String.check(
   Schema.isMaxLength(200),
   // Each segment named: never only dots and spaces (`.`, `..`, `. `, `...`), never ending in a dot or
   // a space (Windows drops those, and a rule's text is trimmed), none empty, no trailing `/`: an
-  // entry names a path below the project, never it, above it, or another file.
-  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one" }),
+  // entry names a path below its root, never it, above it, or another file.
+  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{(?:project|workspace)\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>) or tool:<Tool>(${workspace}/<path>), each segment named, none only dots or spaces or ending in one" }),
 );
 
 /** A Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`9`, `LPT0`-`9`: Windows 11 reserves the `0`s too; a `$` or a superscript digit is outside the charset), in any case, alone or before spaces or an extension (#751). */
@@ -59,17 +61,21 @@ const DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]) *(?:\.|$)/i;
  */
 export const portableSegmentRefused = (segment: string): boolean => segment.includes(":") || DEVICE.test(segment);
 
-/** The path segments of a portable-shaped command (`tool:<Tool>(${project}/a/b)` → `[a, b]`; a tool name holds no `(`). */
-const segmentsOf = (command: string): string[] => command.slice(command.indexOf("(") + 1 + PORTABLE_PROJECT.length + 1, -1).split("/");
+/** The root of a portable-shaped command (`tool:<Tool>(${workspace}/a)` → `workspace`; a tool name holds no `(`). */
+export const portableRootOf = (command: string): "project" | "workspace" => (command.startsWith(PORTABLE_WORKSPACE, command.indexOf("(") + 1) ? "workspace" : "project");
+
+/** The path segments of a portable-shaped command (`tool:<Tool>(${project}/a/b)` → `[a, b]`): after its root's `}/`. */
+const segmentsOf = (command: string): string[] => command.slice(command.indexOf("}/", command.indexOf("(")) + 2, -1).split("/");
 
 /**
  * A portable path rule (#687 P1), held only by `finisher.remembered.json`'s `portable` list:
  * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
- * `${project}` root token in the path argument, which each server reads as its own folder of the
- * project; every path segment is named (`PortableShape`: none empty, none only dots and spaces,
+ * root token in the path argument: `${project}`, which each server reads as its own folder of the
+ * project, or (P4, #671) `${workspace}`, which each server reads as the requesting session's own
+ * workspace, in every session of the project (`portableRootOf`); every path segment is named (`PortableShape`: none empty, none only dots and spaces,
  * none ending in a dot or a space, no trailing `/`) and none refused (`portableSegmentRefused`: a
  * `:`, a Windows device name), so an entry never names the project folder itself, anything above
- * it, or (on Windows) another file, a stream, a drive or a device. `RuleCommand`,
+ * it, or (on Windows) another file, a stream, a drive or a device; never with a second token. `RuleCommand`,
  * `finisher.rules.json` and `agent.rules.add` never take it.
  */
 export const PortableCommand = PortableShape.check(

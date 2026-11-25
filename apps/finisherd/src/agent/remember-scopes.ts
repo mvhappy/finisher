@@ -1,6 +1,6 @@
 // The scopes a card offers to remember at (`approvals.ts` module docs, owner decisions 2026-11-24,
 // #592 and #672): pure, so the store can fill them in on cards it serves (`store-rows.ts` `toApproval`).
-import type { Approval, FinError, RememberScope } from "@finisher/contracts";
+import { type Approval, type FinError, portableRootOf, type RememberScope } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { hostPathOf, hostPathsIn, inSessionWorkspace } from "./host-paths.ts";
 import { cardPortable } from "./portable-names.ts";
@@ -35,6 +35,7 @@ const NONE: readonly RememberScope[] = [];
 const SESSION_ONLY: readonly RememberScope[] = ["session"];
 const LOCAL_ONLY: readonly RememberScope[] = ["session", "projectLocal"];
 const PROJECT_ONLY: readonly RememberScope[] = ["project"];
+const WORKSPACE_SCOPES: readonly RememberScope[] = ["session", "project"];
 const SHELL_CARD = new RegExp(`^tool:(?:${SHELL_TOOLS.join("|")})\\(`);
 
 /** A card's command as the server wrote it. */
@@ -54,18 +55,26 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * `projectLocal` (#672), unless it names one file of the session's project and carries its
  * portable name (`portable-names.ts` `cardPortable`, #687 P1): every scope, `project` writing the
  * portable name, or `project` alone when no rule can hold the host path itself (a folder named
- * with `~`, `'`, a non-ASCII letter, past 200 characters: `portableOnly`); any other card, every scope.
- * First of all (after a workspace card), a command no rule can hold exactly (`exactlyRememberable`:
- * a bare tool name, a `\`, a `*`, a character outside the rule charset, past 200 characters) offers only what
- * `remember` accepts for it: `project` when it carries a portable name, else nothing (`notExact`),
- * so no writer of a card can offer a scope `remember` then refuses (#756).
+ * with `~`, `'`, a non-ASCII letter, past 200 characters: `portableOnly`); any other card, every
+ * scope. **A `${workspace}` name** (#687 P4, #671) comes first: a built-in card relative to the
+ * real workspace, or a host-path card, naming a file of the session's own workspace by it offers
+ * `session` and `project` (`workspaceCard`), or `project` alone (`portableOnly`); never
+ * `projectLocal`, whose local rules hold only absolute commands. Then (after a workspace card), a
+ * command no rule can hold exactly (`exactlyRememberable`: a bare tool name, a `\`, a `*`, a
+ * character outside the rule charset, past 200 characters) offers only what `remember` accepts
+ * for it: `project` when it carries a portable name, else nothing (`notExact`), so no writer of a
+ * card can offer a scope `remember` then refuses (#756).
  */
 export function limitOf(a: { readonly subject: unknown; readonly sessionId?: string }): { readonly scopes: readonly RememberScope[]; readonly reason?: ScopeLimit } {
-  if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
   const command = commandOf(a);
+  const portable = command === undefined ? undefined : cardPortable(a.subject, command);
+  if (portable !== undefined && portableRootOf(portable) === "workspace" && !SHELL_CARD.test(command!)) {
+    return isWorkspaceCard(a) || exactlyRememberable(command!) ? { scopes: WORKSPACE_SCOPES, reason: "workspaceCard" } : { scopes: PROJECT_ONLY, reason: "portableOnly" };
+  }
+  if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
   if (command === undefined) return { scopes: REMEMBER_SCOPES };
   if (!exactlyRememberable(command)) {
-    return hostPathOf(command) !== undefined && cardPortable(a.subject, command) !== undefined ? { scopes: PROJECT_ONLY, reason: "portableOnly" } : { scopes: NONE, reason: "notExact" };
+    return hostPathOf(command) !== undefined && portable !== undefined ? { scopes: PROJECT_ONLY, reason: "portableOnly" } : { scopes: NONE, reason: "notExact" };
   }
   if (SHELL_CARD.test(command)) return { scopes: LOCAL_ONLY, reason: "shellCard" };
   const whole = hostPathOf(command);
@@ -73,7 +82,7 @@ export function limitOf(a: { readonly subject: unknown; readonly sessionId?: str
   if (paths.length === 0) return { scopes: REMEMBER_SCOPES };
   const sid = a.sessionId;
   if (sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid))) return { scopes: SESSION_ONLY, reason: "hostPath" };
-  if (whole === undefined || cardPortable(a.subject, command) === undefined) return { scopes: LOCAL_ONLY, reason: "hostPath" };
+  if (whole === undefined || portable === undefined) return { scopes: LOCAL_ONLY, reason: "hostPath" };
   return { scopes: REMEMBER_SCOPES };
 }
 
