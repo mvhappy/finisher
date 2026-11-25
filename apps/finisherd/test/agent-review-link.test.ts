@@ -229,7 +229,8 @@ describe("a session's review request", () => {
 
 describe("branchReady listeners", () => {
   // `fin` in its own process: a listener blocking this process (the server's) cannot hold a reply
-  // already written, and `fin` stamps its own end time.
+  // already written. The listener holds the whole event loop until `fin` has exited: had the
+  // reply waited for it, `fin` could not exit and the listener would see no exit (#505).
   test.skipIf((!existsSync(FIN) && !REQUIRE_FIN) || process.platform === "win32")("run after the reply: a slow listener does not delay `fin review request` (review S2)", async () => {
     if (!existsSync(FIN)) throw new Error(`FIN_REQUIRE_SERVER=1 but ${FIN} is missing: run \`cargo build -p fin\``);
     const { local, projectId, ready } = await boot();
@@ -238,21 +239,22 @@ describe("branchReady listeners", () => {
     const projectDir = join(tmp, "P");
     const workspace = join(projectDir, "workspace", s.id);
     mkdirSync(workspace, { recursive: true });
-    let ran = 0;
+    const exited = join(tmp, "fin-exited");
+    let heard: string | undefined;
     server.core.reviewLink.onBranchReady(() => {
-      const until = Date.now() + 1500;
-      while (Date.now() < until) ran++;
+      // Only a guard against a hang: a reply held behind this listener never lets `fin` exit.
+      const guard = Date.now() + 20_000;
+      const nap = new Int32Array(new SharedArrayBuffer(4));
+      while (!existsSync(exited) && Date.now() < guard) Atomics.wait(nap, 0, 0, 10);
+      heard = existsSync(exited) ? readFileSync(exited, "utf8").trim() : undefined;
     });
     const env = { ...childEnv({ FIN_SERVER: server.info.socket, FIN_SESSION: s.id, FIN_PROJECT_DIR: projectDir }), FIN_CREDENTIAL: credentialPath(server.core.store.root, s.id) };
-    const t0 = Date.now();
-    const out = await new Promise<string>((resolve) =>
-      execFile("sh", ["-c", '"$0" review request --title Ready; echo "exit=$? end=$(date +%s%3N)"', FIN], { cwd: workspace, env, encoding: "utf8" }, (_e, stdout) => resolve(stdout)),
+    await new Promise<void>((resolve) =>
+      execFile("sh", ["-c", '"$0" review request --title Ready; echo "$?" > "$1.tmp"; mv "$1.tmp" "$1"', FIN, exited], { cwd: workspace, env, encoding: "utf8" }, () => resolve()),
     );
-    const m = /exit=(\d+) end=(\d+)/.exec(out);
-    expect(m?.[1]).toBe("0");
-    expect(Number(m![2]) - t0).toBeLessThan(1000);
     await server.core.reviewLink.settled();
-    expect(ran).toBeGreaterThan(0);
+    // The listener ran, and `fin` had its reply and exited 0 while the listener held the server.
+    expect(heard).toBe("0");
     expect(ready).toHaveLength(1);
   });
 
