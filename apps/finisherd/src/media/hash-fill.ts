@@ -32,6 +32,7 @@
 //   for here, so the caller needs no access to the server's job (review B2).
 // - `legacy` assets (schema 8's path) are not hashed: `legacy-relink.ts` converts them first.
 import { open, stat } from "node:fs/promises";
+import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type FinError, type FinErrorData, JOB_WAIT_DEFAULT_MS, JOB_WAIT_MAX_MS, type JobOwner, type JobView } from "@finisher/contracts";
 import type { LibraryHashParams, VolumeIdentity } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -147,9 +148,11 @@ type FillResult = "changed" | "noEngine" | "missing" | { readonly job: string };
 /** A file's stat, `undefined` when it is not a regular file now. */
 async function statOf(path: string): Promise<FileStat | undefined> {
   try {
-    const s = await stat(path, { bigint: true });
+    const s = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true }));
     return s.isFile() ? { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: String(s.dev), ino: String(s.ino) } : undefined;
-  } catch {
+  } catch (e) {
+    // A stalled volume (#218) is no missing file: its caller fails retryable.
+    if (isBusy(e)) throw e;
     return undefined;
   }
 }
@@ -157,15 +160,22 @@ async function statOf(path: string): Promise<FileStat | undefined> {
 /** Whether `path` holds the content `fingerprint` names, by its samples (`fp2`/`fp1`); a `blake3:` value is left to the job (`undefined`). */
 async function sampledMatch(path: string, fingerprint: string, s: FileStat): Promise<boolean | undefined> {
   if (fingerprint.startsWith("blake3:")) return undefined;
-  const fh = await open(path, "r").catch(() => undefined);
-  if (fh === undefined) return false;
-  try {
-    return await fingerprintMatches(fingerprint, fh, BigInt(s.size), BigInt(s.mtimeNs), { maxWholeBytes: 0 });
-  } catch {
-    return false;
-  } finally {
-    await fh.close();
-  }
+  // The open and the sampled reads, as one call under the shared limiter (#218): a stalled volume throws `MEDIA_BUSY`.
+  return ORIGINAL_FS.call(
+    path,
+    async () => {
+      const fh = await open(path, "r").catch(() => undefined);
+      if (fh === undefined) return false;
+      try {
+        return await fingerprintMatches(fingerprint, fh, BigInt(s.size), BigInt(s.mtimeNs), { maxWholeBytes: 0 });
+      } catch {
+        return false;
+      } finally {
+        await fh.close();
+      }
+    },
+    { kind: "read" },
+  );
 }
 
 const dataOf = (e: FinError): FinErrorData => ({ code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) });

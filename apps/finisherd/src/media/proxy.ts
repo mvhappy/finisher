@@ -25,7 +25,7 @@
 //   tried again at the next open or commit.
 import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
-import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
+import { type MediaCache, mediaProxyPlan } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
 import { Context, Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
@@ -213,7 +213,7 @@ export function scrubPath(e: FinError, path: string, asset: string): FinError {
 }
 
 export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
-  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }), probeFile);
+  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }));
   const log = deps.log ?? (() => {});
   /** The source codec and duration of a file, by path and fingerprint (a new fingerprint probes again). */
   const codecs = new Map<string, { readonly codec: string; readonly audio?: SourceAudio; readonly duration?: string }>();

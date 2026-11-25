@@ -7,6 +7,7 @@ import { type ChainProjects, inside, libraryReach, rootsOf } from "./chain/resol
 import { attempt, attemptJson, finError } from "./errors.ts";
 import type { CataloguedFile } from "./library/reach.ts";
 import type { Deadline } from "./media/deadline.ts";
+import { ORIGINAL_FS } from "./media/original-fs.ts";
 import { inProcessLimit, type MediaProbeWorker } from "./media/probe-worker.ts";
 import { LIMITS } from "@finisher/contracts/limits";
 
@@ -45,6 +46,9 @@ export function probeFor(
   const probed = probeFile(principal, deps, projectId, path, as === "matte" ? undefined : stage, worker);
   return as === "matte" ? Effect.flatMap(probed, (p) => attemptJson<Probe>(async () => probeAsMatte(JSON.stringify(p), path))) : probed;
 }
+
+/** A native probe of the original at `path`, under the shared limiter (#218): its deadline, the budget, the stuck mounts. */
+const onOriginal = <T>(path: string, f: () => Promise<T>): Promise<T> => ORIGINAL_FS.call(path, f, { kind: "probe" });
 
 /** How `asset.probe` opens a file for a principal: a catalogued library file, a plain open, or beneath a root. */
 type Route = { readonly via: "library"; readonly row: CataloguedFile } | { readonly via: "plain" } | { readonly via: "beneath"; readonly root: string };
@@ -89,11 +93,11 @@ function probeFile(
     const here = ((): Effect.Effect<Probe, FinError> => {
       switch (route.via) {
         case "library":
-          return attemptJson<Probe>(() => libraryProbeFile(route.row.root, route.row.rel, route.row.expect, route.row.hydrate, path, stage));
+          return attemptJson<Probe>(() => onOriginal(path, () => libraryProbeFile(route.row.root, route.row.rel, route.row.expect, route.row.hydrate, path, stage)));
         case "plain":
-          return attemptJson<Probe>(() => probe(path, stage));
+          return attemptJson<Probe>(() => onOriginal(path, () => probe(path, stage)));
         case "beneath":
-          return Effect.mapError(attemptJson<Probe>(() => probeBeneath(route.root, path, stage)), beneathRefused(path));
+          return Effect.mapError(attemptJson<Probe>(() => onOriginal(path, () => probeBeneath(route.root, path, stage))), beneathRefused(path));
       }
     })();
     if (worker === undefined) return here;
@@ -126,7 +130,7 @@ export function assetLimits(principal: Principal | undefined, deps: ChainProject
       return Effect.fail(finError("ASSET_TOO_LARGE", `the file is ${size} bytes; an asset is at most ${max} bytes`, details, `use a smaller file: an asset is at most ${Math.floor(max / 2 ** 20)} MiB`));
     }
     const root = route.via === "beneath" ? route.root : undefined;
-    return Effect.asVoid(Effect.mapError(attempt(() => assetCheck(root, path)), beneathRefused(path)));
+    return Effect.asVoid(Effect.mapError(attempt(() => ORIGINAL_FS.call(path, () => assetCheck(root, path))), beneathRefused(path)));
   });
 }
 

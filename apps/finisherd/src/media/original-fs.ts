@@ -42,15 +42,24 @@ export function budgetFor(env: Record<string, string | undefined> = process.env)
   return Math.max(1, Math.floor((Number.isInteger(size) && size > 0 ? size : 4) / 2));
 }
 
+/** What a call does, which sets its deadline: a metadata call, a whole-file read, a native probe. */
+export type CallKind = "meta" | "read" | "probe";
+
+const DEADLINES: Readonly<Record<CallKind, number>> = { meta: META_DEADLINE_MS, read: READ_DEADLINE_MS, probe: PROBE_DEADLINE_MS };
+
 export interface OriginalFsOptions {
   readonly budget?: number;
+  /** Each kind's deadline (tests); default `META_DEADLINE_MS`, `READ_DEADLINE_MS`, `PROBE_DEADLINE_MS`. */
+  readonly deadlines?: Partial<Record<CallKind, number>>;
   readonly platform?: NodeJS.Platform;
   /** The host's mount points (tests); default its table (`cli-kernel.ts` `hostEnv`). */
   readonly mounts?: () => readonly string[] | undefined;
 }
 
 export interface CallOptions<T = unknown> {
-  /** Past it the call is stuck (default `META_DEADLINE_MS`); also the longest wait for a place in the budget. */
+  /** Sets the deadline (default `meta`). */
+  readonly kind?: CallKind;
+  /** Past it the call is stuck (default its kind's); also the longest wait for a place in the budget. */
   readonly deadlineMs?: number;
   /** What to do with an answer that comes after the deadline (an opened handle: close it). */
   readonly discard?: (v: T) => unknown;
@@ -71,6 +80,7 @@ interface Queued {
 export class OriginalFs {
   readonly budget: number;
   readonly #platform: NodeJS.Platform;
+  readonly #deadlines: Readonly<Record<CallKind, number>>;
   readonly #mounts: () => readonly string[] | undefined;
   readonly #fold: (x: string) => string;
   #running = 0;
@@ -80,13 +90,14 @@ export class OriginalFs {
   constructor(o: OriginalFsOptions = {}) {
     this.budget = o.budget ?? budgetFor();
     this.#platform = o.platform ?? process.platform;
+    this.#deadlines = { ...DEADLINES, ...o.deadlines };
     this.#mounts = o.mounts ?? (() => hostMounts(this.#platform));
     this.#fold = foldFor(this.#platform);
   }
 
   /** `f`, a call on the original at `path`, under the budget, its deadline and the stuck mounts (module docs). */
   call<T>(path: string, f: () => Promise<T>, o: CallOptions<T> = {}): Promise<T> {
-    const deadlineMs = o.deadlineMs ?? META_DEADLINE_MS;
+    const deadlineMs = o.deadlineMs ?? this.#deadlines[o.kind ?? "meta"];
     const stuckAt = this.#stuckUnder(path);
     if (stuckAt !== undefined) return Promise.reject(stalled(path, stuckAt, "a call under it is stuck"));
     return new Promise<T>((resolve, reject) => {
@@ -108,13 +119,13 @@ export class OriginalFs {
     });
   }
 
-  realpath(path: string, o?: Pick<CallOptions, "deadlineMs">): Promise<string> {
+  realpath(path: string, o?: Pick<CallOptions, "kind" | "deadlineMs">): Promise<string> {
     return this.call(path, () => realpath(path), o);
   }
-  lstat(path: string, o?: Pick<CallOptions, "deadlineMs">): ReturnType<typeof lstat> {
+  lstat(path: string, o?: Pick<CallOptions, "kind" | "deadlineMs">): ReturnType<typeof lstat> {
     return this.call(path, () => lstat(path), o);
   }
-  stat(path: string, o?: Pick<CallOptions, "deadlineMs">): ReturnType<typeof stat> {
+  stat(path: string, o?: Pick<CallOptions, "kind" | "deadlineMs">): ReturnType<typeof stat> {
     return this.call(path, () => stat(path), o);
   }
 
@@ -222,6 +233,11 @@ function stalled(path: string, mount: string, why: string): FinError {
 
 function busy(path: string, waitedMs: number, budget: number): FinError {
   return finError("MEDIA_BUSY", `the server is reading other media files: no place freed in ${waitedMs / 1000} s`, { reason: "busy", path, waitedMs, budget }, FIX);
+}
+
+/** Whether `e` is the limiter's (or fin-probe's permit) refusal: a stalled or busy volume, retryable, never "missing". */
+export function isBusy(e: unknown): boolean {
+  return (e as { code?: unknown } | null)?.code === "MEDIA_BUSY";
 }
 
 /** The process's one limiter (module docs). */

@@ -21,6 +21,7 @@
 //   open, a branch catching up on a seed rebuild (#578, `CATCHING_UP`) is skipped; the store's
 //   `rebuilt` event runs the open's conversion again (`wiring.ts`, #762).
 import { open, stat } from "node:fs/promises";
+import { ORIGINAL_FS } from "./original-fs.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { FinError } from "@finisher/contracts";
 import type { AssetLocation } from "@finisher/core-types";
@@ -64,6 +65,11 @@ const run = <A>(e: Effect.Effect<A, FinError>): Promise<A> => Effect.runPromise(
 
 /** The file's sampled `fp2` and, up to 64 MiB, its whole hash, when its `fp1` is still `fp1`; else why not. */
 async function readFile(path: string, fp1: string): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
+  // One call under the shared limiter (#218): a stalled volume throws `MEDIA_BUSY`, never "missing".
+  return ORIGINAL_FS.call(path, () => readOriginal(path, fp1), { kind: "read" });
+}
+
+async function readOriginal(path: string, fp1: string): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
   const s = await stat(path, { bigint: true }).catch(() => undefined);
   if (s === undefined || !s.isFile()) return "missing";
   const fh = await open(path, "r").catch(() => undefined);

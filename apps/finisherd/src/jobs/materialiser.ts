@@ -17,13 +17,14 @@
 //   It moves nothing off the machine, so it never asks for an input's content hash; **a remote
 //   materialiser must** (D40: `identity.contentHash` is required before an asset, a font or a
 //   library file leaves the machine, `ASSET_HASH_MISSING`), and the cell binds its own.
-import { readFile, realpath } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError, MappedFile } from "@finisher/contracts";
 import type { Bound, BoundFile, InputBinding, JobInput, JobInputs } from "@finisher/core-types";
 import { type MediaCache, materialiseMediaInputs } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
+import { ORIGINAL_FS, type OriginalFs } from "../media/original-fs.ts";
 import type { Roots } from "../media/roots.ts";
 
 /** Where a job's worker runs: the open core places every job here. */
@@ -207,18 +208,25 @@ export function materialiseFor(
   };
 }
 
-/** Each path resolved (a missing one is left out: the worker reports it), sorted, once each. */
-async function canonicalPaths(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out = new Set<string>();
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.add(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted.
-    }
-  }
-  return [...out].sort();
+/**
+ * Each path resolved (a missing one is left out: the worker reports it), sorted, once each. The
+ * grants are originals (`media.thumbs`' and every media job's): each `realpath` runs under the
+ * shared limiter (#218), so a path on a stalled mount fails the prepare `MEDIA_BUSY` (retryable)
+ * instead of holding a pool thread with no deadline.
+ */
+export async function canonicalPaths(paths: ReadonlyArray<string>, originals: OriginalFs = ORIGINAL_FS): Promise<string[]> {
+  const resolved = await Promise.all(
+    paths.map((p) =>
+      !isAbsolute(p)
+        ? undefined
+        : originals.realpath(p).catch((e: unknown) => {
+            // Missing or unreadable: not granted. A stalled or busy mount is the job's failure.
+            if (toFinError(e).code === "MEDIA_BUSY") throw e;
+            return undefined;
+          }),
+    ),
+  );
+  return [...new Set(resolved.filter((p): p is string => p !== undefined))].sort();
 }
 
 /** The mapped files every materialising kind grants its worker: the input list and its binding. */
