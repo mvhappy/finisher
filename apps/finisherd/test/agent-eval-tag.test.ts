@@ -179,8 +179,8 @@ describe("the eval tag", () => {
     }
     expect(sessionCount()).toBe(before);
     // An accepted one: the first prompt is the brief as given, and no node carries the tag.
-    const r = ok<{ sessionInfo: Session; run?: { id: string } }>(await start(owner, projectId, { prompt: BRIEF, eval: TAG }));
-    expect(r.run).toBeDefined();
+    const r = ok<{ sessionInfo: Session; runInfo?: { id: string } }>(await start(owner, projectId, { prompt: BRIEF, eval: TAG }));
+    expect(r.runInfo).toBeDefined();
     const nodes = store().nodes(r.sessionInfo.id, 1, 50);
     expect((nodes.find((n) => n.kind === "userMessage")?.payload as { text?: string }).text).toBe(BRIEF);
     const all = JSON.stringify(nodes);

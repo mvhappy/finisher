@@ -108,7 +108,7 @@ describe("sessions on a server", () => {
     const a = await server.agent(credentialPath);
     const who = ok<{ author?: string }>(await a.call("auth.whoami", {}));
     ok(await commit(a, projectId, { ...tx("01aaaaaaaaaaaaaaaaaaaaaaa9", 1, [insert(0, 1, asset)]), author: "agent", branch: session.rootBranch }));
-    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: "01aaaaaaaaaaaaaaaaaaaaaaa9" }));
+    const { record } = ok<{ kind: "committed"; record: { tx: { author: string } } }>(await local.call("tx.get", { projectId, txId: "01aaaaaaaaaaaaaaaaaaaaaaa9" }));
     expect(who.author).toBe(record.tx.author);
     expect(who.author).toBe(`agent:editor:${session.id}`);
     expect(ok<{ author?: string }>(await local.call("auth.whoami", {})).author).toBeUndefined();

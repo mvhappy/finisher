@@ -388,7 +388,7 @@ describe("agent sessions from the console", () => {
     mkdirSync(join(p.dir, "docs"), { recursive: true });
     writeFileSync(join(p.dir, "docs", "a.md"), "a");
     const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
-    const { session } = JSON.parse(started.out) as { session: Session };
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
     await until(local, session.id, "idle");
     server.core.store.startRun(session.id, { trigger: "prompt" });
     const command = `tool:Read(${join(p.dir, "docs", "a.md")})`;

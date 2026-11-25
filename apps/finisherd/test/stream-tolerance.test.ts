@@ -16,12 +16,12 @@ describe("the console's stream readers", () => {
     r.take({ kind: "snapshot", pending: [pending("a")] } as never);
     // A kind this console does not know, even one naming the request, does not end it.
     r.take({ kind: "moved", pendingId: "a" } as never);
-    r.take({ kind: "added", pending: pending("b") } as never);
+    r.take({ kind: "added", pairing: pending("b") } as never);
     expect(r.next()?.view.pendingId).toBe("a");
     expect(r.next()?.view.pendingId).toBe("b");
     expect(r.next()).toBeUndefined();
     // The known end still drops a request.
-    r.take({ kind: "added", pending: pending("c") } as never);
+    r.take({ kind: "added", pairing: pending("c") } as never);
     r.take({ kind: "ended", pendingId: "c", state: "expired" } as never);
     expect(r.next()).toBeUndefined();
   });

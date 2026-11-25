@@ -236,8 +236,8 @@ describe("server.status", () => {
   test("warnings say where secrets are kept", () => {
     expect(secretsWarnings({ kind: "keychain" })).toEqual([]);
     expect(secretsWarnings({ kind: "fileWrapped" })).toEqual([]);
-    expect(secretsWarnings({ kind: "file", reason: "keychainLocked" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", reason: "keychainLocked", wrapped: false });
-    expect(secretsWarnings({ kind: "file" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", reason: "requested" });
+    expect(secretsWarnings({ kind: "file", reason: "keychainLocked" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", details: { reason: "keychainLocked", wrapped: false } });
+    expect(secretsWarnings({ kind: "file" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", details: { reason: "requested" } });
   });
 
   test("a started server reports its file store and keeps the identity", async () => {
@@ -247,7 +247,7 @@ describe("server.status", () => {
     try {
       const c = await connectProved({ info: await info, serverData }, "console");
       const status = ok<{ warnings: Array<Record<string, unknown>> }>(await c.call("server.status", {}));
-      expect(status.warnings.find((w) => w.code === "SECRETS_FILE_STORE")).toMatchObject({ reason: "requested" });
+      expect(status.warnings.find((w) => w.code === "SECRETS_FILE_STORE")).toMatchObject({ details: { reason: "requested" } });
       await c.close();
     } finally {
       await Effect.runPromise(Fiber.interrupt(fiber));

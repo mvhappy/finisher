@@ -83,9 +83,9 @@ const errOf = (e: Exit) => (e.ok ? undefined : e.error);
 describe("saved prompts", () => {
   test("make_shorts_expands: count=5 starts a clip-finder session with the expanded first prompt", async () => {
     const { local, projectId } = await setUp();
-    const r = ok<{ sessionInfo: Session; run?: { id: string } }>(await run(local, projectId, "make-shorts", { count: 5 }));
+    const r = ok<{ sessionInfo: Session; runInfo?: { id: string } }>(await run(local, projectId, "make-shorts", { count: 5 }));
     expect(r.sessionInfo).toMatchObject({ role: "clip-finder", mode: "draft", trigger: "savedPrompt", title: "Make short clips" });
-    expect(r.run).toBeDefined();
+    expect(r.runInfo).toBeDefined();
     expect(firstPrompt(r.sessionInfo.id)).toContain("Find the 5 strongest short clips");
     expect(firstPrompt(r.sessionInfo.id)).not.toContain("{{");
     // The default applies when the parameter is left out; the trigger is the session's, for good.
@@ -95,7 +95,7 @@ describe("saved prompts", () => {
     // A session started any other way has none.
     const plain = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
     expect(plain.sessionInfo.trigger).toBeUndefined();
-    expect((await list(local)).prompts.find((p) => p.name === "make-shorts")).toMatchObject({ source: "bundle", role: "clip-finder", params: [{ name: "count", type: "int", min: 1, max: 20, default: 5 }] });
+    expect((await list(local)).prompts.find((p) => p.name === "make-shorts")).toMatchObject({ source: "bundle", role: "clip-finder", parameters: [{ name: "count", type: "int", min: 1, max: 20, defaultInt: 5 }] });
   });
 
   test("params_validated: a bad value is AGENT_ARGS naming the field", async () => {
