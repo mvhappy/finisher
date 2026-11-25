@@ -480,6 +480,63 @@ fn grain_frame(size: Size, i: u32, amp: u32) -> RawFrame {
     RawFrame::nv12(size, y, uv)
 }
 
+/// 6E Task 34 (OD4): whether this Mac's VideoToolbox gives a software H.264 encoder for an
+/// export, asked with hardware disabled (`EnableHardwareAcceleratedVideoEncoder = false`) and
+/// confirmed by the session's `UsingHardwareAcceleratedVideoEncoder`, and that the capability
+/// answer agrees with it. **Recorded on macOS arm64** (Apple M4, macOS 27, 2026-11-25): it does
+/// not; the software-held session is refused (`ENCODE_FAILED {reason: hardwareSession}`) and the
+/// answer lists VideoToolbox's H.264 encoder as hardware only, so an unqualified or `software`
+/// H.264 export there is refused (`media_render_platform.rs` `software_template_on_macos`;
+/// spec 6 §6.1). Where the OS does give a software session, the answer must list VideoToolbox
+/// H.264 with `hw: false` for a `software` template to take it; a Mac where hardware and a
+/// software hold both work would list only the hardware row today, and this test fails there
+/// rather than pass a refusal off as the finding.
+#[test]
+fn vt_software_encoder_found_or_recorded() {
+    let report = fin_codecs::probe::capabilities();
+    let rows: Vec<bool> = (report.encoders.iter())
+        .filter(|e| e.backend == "videotoolbox" && e.codec == VideoCodec::H264)
+        .map(|e| e.hw)
+        .collect();
+    if rows.is_empty() {
+        return skip("no VideoToolbox H.264 encoder here");
+    }
+    let held = VideoToolboxEncoderBackend
+        .software()
+        .expect("VideoToolbox has a software-held mode");
+    let c = cfg(
+        VideoCodec::H264,
+        Size::new(1920, 1080),
+        gop(30),
+        RateControl::Vbr { bps: 8_000_000 },
+        EncodePurpose::Export,
+    );
+    match open_encoder(&c, &ProbeResult::new(Vec::new(), vec![held])) {
+        Ok(s) => {
+            assert!(!s.hw(), "a software-held session is software");
+            eprintln!("found: VideoToolbox gives a software H.264 session here");
+            assert!(
+                rows.contains(&false),
+                "VideoToolbox gives a software H.264 session here, but the capability answer \
+                 lists it only as hardware ({rows:?}): a `software` template cannot take it \
+                 (6E Task 34's software row for a Mac with both)"
+            );
+        }
+        Err(e) if e.code == "ENCODE_FAILED" && e.details["reason"] == "hardwareSession" => {
+            eprintln!(
+                "recorded: VideoToolbox gives no software H.264 session here (the hold refused \
+                 a hardware one: {e}); the answer lists it as {rows:?} (hw)"
+            );
+            assert_eq!(
+                rows,
+                [true],
+                "no software VideoToolbox H.264 row in the answer"
+            );
+        }
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
 /// 6E Batch J review (VideoToolbox session mode): the software-held backend (an export the
 /// plan takes as software) opens with hardware disabled and either refuses a hardware session
 /// (`ENCODE_FAILED {reason: hardwareSession}`) or its session is software
@@ -511,7 +568,7 @@ fn vt_software_hold_is_software() {
         }
         // Measured on macOS arm64 (2026-11-20): with hardware disabled, VideoToolbox still
         // gives a hardware H.264 session for this export; the hold refuses it, typed, and never
-        // hands it back (OD4 holds; Task 34 adds the real software row, #147).
+        // hands it back (OD4 holds; recorded by `vt_software_encoder_found_or_recorded`).
         Err(e) if e.code == "ENCODE_FAILED" && e.details["reason"] == "hardwareSession" => {
             // The expected outcome there, not a missing feature: no skip under
             // FIN_REQUIRE_PLATFORM_CODECS.
