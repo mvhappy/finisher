@@ -134,8 +134,11 @@ describe("plugin log scrub (#531)", () => {
     const rootsOf = makeProjectRoots((id) => dirs.get(id));
     expect(rootsOf(undefined)).toBe(hostRoots());
     expect(rootsOf("p2")).toBe(hostRoots());
-    // A folder is resolved once: its forms are kept (a hung mount blocks one call, not each refresh).
-    expect(bothForms("/Volumes/My Projects/Trip 2024")).toBe(bothForms("/Volumes/My Projects/Trip 2024"));
+    // A folder that resolves is resolved once (a hung mount blocks a change, never a scrub); one
+    // that does not (not mounted yet) is not kept, so it resolves once it is there.
+    expect(bothForms(tmpdir())).toBe(bothForms(tmpdir()));
+    expect(bothForms("/Volumes/My Projects/Trip 2024")).not.toBe(bothForms("/Volumes/My Projects/Trip 2024"));
+    expect(bothForms("/Volumes/My Projects/Trip 2024")).toEqual(["/Volumes/My Projects/Trip 2024"]);
     const p1 = rootsOf("p1");
     expect(p1).toContain("/Volumes/My Projects/Trip 2024");
     expect(rootsOf("p1")).toBe(p1);

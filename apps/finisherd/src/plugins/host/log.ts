@@ -26,13 +26,17 @@ export type ServerLog = (level: ServerLogLevel, message: string) => void;
 /** C0, DEL, C1, line and paragraph separators and bidi controls. */
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
 
-/** Folders resolved before, by folder: a folder is resolved once (a hung mount blocks one call, not each refresh). */
+/**
+ * Folders resolved before, by folder: a folder is resolved again only when its source signals a
+ * change (a hung mount blocks a change, never a scrub); one that did not resolve is not kept.
+ */
 const resolved = new Map<string, readonly string[]>();
 const MAX_RESOLVED = 4096;
 
 /**
  * A folder as given and as resolved (a link such as macOS's `/var` → `/private/var`), resolved
- * at its first use only (`resolved`); one that does not resolve is kept as given.
+ * at its first use and again after its source's change (`resolved`); one that does not resolve
+ * (not mounted yet) is used as given and resolved again at its next use.
  */
 export const bothForms = (dir: string): readonly string[] => {
   const kept = resolved.get(dir);
@@ -41,7 +45,7 @@ export const bothForms = (dir: string): readonly string[] => {
   try {
     forms = [dir, realpathSync(dir)];
   } catch {
-    forms = [dir];
+    return [dir];
   }
   if (resolved.size >= MAX_RESOLVED) resolved.delete(resolved.keys().next().value as string);
   resolved.set(dir, forms);
@@ -77,9 +81,13 @@ const recompile = (): void => {
 const refresh = (): void => {
   if (!dirty) return;
   dirty = false;
+  let changed = false;
   for (const s of sources) {
     if (!s.stale) continue;
     s.stale = false;
+    changed = true;
+    // A change resolves its folders again: one that became a link, or was remounted.
+    for (const d of s.last) resolved.delete(d);
     try {
       s.last = s.read();
     } catch {
@@ -89,7 +97,7 @@ const refresh = (): void => {
   }
   const dirs = [...sources].flatMap((s) => s.last);
   const key = dirs.join("\0");
-  if (key === sourceKey) return;
+  if (key === sourceKey && !changed) return;
   sourceKey = key;
   sourced = [...new Set(dirs.flatMap(bothForms))];
   recompile();
