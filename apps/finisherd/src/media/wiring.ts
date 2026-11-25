@@ -54,6 +54,8 @@ import type { ProxyKindDeps } from "../jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
 import { evalFrameVia, makePreviewFramesService, type PreviewFramesService } from "./preview-frames.ts";
+import { makePreviewRetry, type PreviewRetry } from "./preview-retry.ts";
+import { type LookTemplateJobs, makeLookTemplateJobs } from "./template-size-wait.ts";
 import type { LibraryService } from "../library/service.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
@@ -107,13 +109,15 @@ export interface MediaWiring {
   readonly onRebuilt: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
-  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string> };
+  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string>; readonly previewRetry?: PreviewRetry };
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly svgChecks: SvgChecks;
   /** For `registerMediaKinds`' `templateChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly templateChecks: TemplateChecks;
+  /** For `registerMediaKinds`' `templateJobs` (each job's listing dropped at its end). */
+  readonly templateJobs: LookTemplateJobs;
   /** The registry's `commitGate` (6D Decision 27). */
   readonly commitGate: CommitGate;
   /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
@@ -185,6 +189,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const looks = makeLookCheckQueue();
   const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
   const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
+  const previewRetry = serverData === undefined ? undefined : makePreviewRetry(serverData, templateChecks, log);
+  const templateJobs = makeLookTemplateJobs();
   const exportsSwept =
     serverData === undefined
       ? undefined
@@ -277,10 +283,11 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else proxyUses.add(id, committed.tx.branch, added);
     },
-    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checking: (codec) => caps?.checking(codec) ?? [] },
+    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checking: (codec) => caps?.checking(codec) ?? [], ...(previewRetry === undefined ? {} : { previewRetry }) },
     shaderCache,
     svgChecks,
     templateChecks,
+    templateJobs,
     commitGate: commitGateOf(vetted, templateGate({ checks: templateChecks })),
     renderHooks: new RenderHooks(),
     exportsSwept,
@@ -318,6 +325,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         hashFill?.jobDone(job);
         if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
+        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_PREVIEW_FRAMES) templateJobs.ended(job.id);
         const missing = adapterMissingOf(job);
         if (missing !== undefined) capabilities.adapterMissing(missing);
       });
@@ -346,7 +354,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         void assetUrls.sweep();
       }
       // 6F Task 19: server-rendered preview frames (Decision 22).
-      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache });
+      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry }) });
       // Arch-schema9 Tasks 11 and 15: the hash fill and the conversion of `legacy` assets.
       hashFill = new HashFill({
         registry: projects,

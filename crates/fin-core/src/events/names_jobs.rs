@@ -50,6 +50,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.shaderCache",
         "media.svgCheck",
         "media.templateCheck",
+        "media.templateSizeCheck",
         "media.matteEncode",
         "media.testMatteProducer",
         "media.render",

@@ -7,7 +7,7 @@ use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
     MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyLibraryFile,
     ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TemplateCheckParams,
-    TestMatteProducerParams, ThumbsParams, WaveParams,
+    TemplateSizeCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -116,6 +116,12 @@ static MEDIA: &[KindParams] = &[
         schema: schema_as::<TemplateCheckParams>,
     },
     KindParams {
+        kind: "media.templateSizeCheck",
+        version: 1,
+        validate: validate_template_size_check,
+        schema: schema_as::<TemplateSizeCheckParams>,
+    },
+    KindParams {
         kind: "media.encoderQuality",
         version: 1,
         validate: validate_as::<EncoderQualityParams>,
@@ -188,6 +194,15 @@ fn validate_listen(params: &Value) -> Result<Value, Vec<String>> {
             "params.planSamples: computed by the kind's prepare; leave it out".to_string(),
         ]);
     }
+    Ok(filled)
+}
+
+/// `TemplateSizeCheckParams`, then a `side` that is one of the size classes (#238).
+fn validate_template_size_check(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<TemplateSizeCheckParams>(params)?;
+    let p: TemplateSizeCheckParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e])?;
     Ok(filled)
 }
 

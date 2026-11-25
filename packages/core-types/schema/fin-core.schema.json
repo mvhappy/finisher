@@ -25631,13 +25631,28 @@
     },
     "TemplateChecked": {
       "additionalProperties": false,
-      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint.",
+      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint, and the size classes its bytes' kept verdicts cover (#238).",
       "properties": {
         "blake3": {
           "type": "string"
         },
         "fingerprint": {
           "type": "string"
+        },
+        "refused": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TemplateSizeRefusal"
+            }
+          ],
+          "description": "The smallest class with a kept refusal, if any."
+        },
+        "side": {
+          "default": 256,
+          "description": "The largest class with a kept pass ([`TEMPLATE_CHECK_SIDE`]: only the base check's; a file\nwritten before #238 lists none other).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -25648,7 +25663,7 @@
     },
     "TemplateChecks": {
       "additionalProperties": false,
-      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A missing file lists nothing.",
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A raster above the classes a listed check covers (#238) is drawn once the host's\ncheck of its class passes (asked and waited for within the look's budget); else it is skipped\n`TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` (retryable), or past a kept refusal\n`TEMPLATE_INVALID {reason, side}`. A missing file lists nothing.",
       "properties": {
         "checks": {
           "items": {
@@ -25706,6 +25721,86 @@
       "required": [
         "name",
         "version"
+      ],
+      "type": "object"
+    },
+    "TemplateSizeCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one\nof [`TEMPLATE_SIZE_CLASSES`]) at [`template_class_raster`].",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "side": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3",
+        "side"
+      ],
+      "type": "object"
+    },
+    "TemplateSizeCheckResult": {
+      "description": "What a passing sized check answers ([`TemplateCheckResult`]'s fields and its class).",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "millis": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peakRssBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "side": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blake3",
+        "side",
+        "frames",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "TemplateSizeRefusal": {
+      "additionalProperties": false,
+      "description": "A kept refusal of a sized check: its class and its `TEMPLATE_INVALID` reason.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "side": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "side",
+        "reason"
       ],
       "type": "object"
     },
