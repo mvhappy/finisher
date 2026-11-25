@@ -6,14 +6,6 @@ use crate::commands::{bin, item, marker, media, timeline, track, transition};
 use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    edit::<i::ImageInsert>(
-        430,
-        "image.insert",
-        "image",
-        "--track <t> --at <time|after:i|end> --asset <aN> --dur <time> [--mode overwrite|ripple]",
-        "place an image/SVG (overwrite by default); binds $image",
-        || schema_of::<media::ImageArgs>("image.insert"),
-    ),
     edit::<i::GraphicInsert>(
         440,
         "graphic.insert",

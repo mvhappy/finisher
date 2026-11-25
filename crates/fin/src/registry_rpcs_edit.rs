@@ -56,10 +56,9 @@ macro_rules! insert {
         )
     };
 }
-pub(crate) use {op, op_or_alias};
+pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
-    row!("image.insert", insert!("image"), TX),
     row!("graphic.insert", insert!("graphic"), TX),
     row!("item.insert", insert!("nested"), TX),
     row!("item.move", op!("item.move"), TX),
