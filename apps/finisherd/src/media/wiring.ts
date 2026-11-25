@@ -35,7 +35,9 @@
 // Arch-schema9 Tasks 11 and 15: at open, a writable project's `legacy` assets are converted
 // (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
 // hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
-// leaves without a hash (an add, an `asset.update`, a relink: review N4).
+// leaves without a hash (an add, an `asset.update`, a relink: review N4). The store's `rebuilt`
+// event runs the open's work again: a seed rebuild's `CATCHING_UP` branches were skipped (#762);
+// one run per project at a time, so an open-time rebuild's event joins the open's run.
 // #363: after each engine load of a project, the orphan matte sweep (`matte-sweep.ts`; a project
 // opened before `start` is swept once it runs).
 import type { DatabaseSync } from "node:sqlite";
@@ -101,6 +103,8 @@ export interface MediaWiring {
   /** A listener's `/media/` route, under its policy. */
   readonly http: (policy: ListenerPolicy) => MediaRequestHandler;
   readonly onOpened: (projectId: string) => void;
+  /** The registry's `onRebuilt`: the open's file work again, for the branches a seed rebuild held (#762). */
+  readonly onRebuilt: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
   readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string> };
@@ -214,6 +218,29 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     const branches = await Effect.runPromise(Effect.orElseSucceed(projects.branches(id, false), () => ({ branches: [] })));
     for (const b of branches.branches) if (b.state !== "archived") await hashFill.used(id, b.id);
   };
+  /**
+   * One file work run per project at a time (#762): a call while one runs joins it. An open that
+   * rebuilt the database queues its own `rebuilt` (fin-store `open.rs`), so the open's run and
+   * that event's would read every file twice. A live seed rebuild's swap comes long after the
+   * open's run (it waits for a quiet engine and every record exported) and starts a run of its own.
+   */
+  const running = new Map<string, Promise<void>>();
+  // A call while a run is in flight (a `rebuilt` during the open's run) is not swallowed: one
+  // more run follows it, which finds what the first hashed already known (#762).
+  const again = new Set<string>();
+  const fileWorkOnce = (id: string): Promise<void> => {
+    const now = running.get(id);
+    if (now !== undefined) {
+      again.add(id);
+      return now;
+    }
+    const run = fileWork(id).finally(() => {
+      running.delete(id);
+      if (again.delete(id)) void fileWorkOnce(id);
+    });
+    running.set(id, run);
+    return run;
+  };
   const pcmUses = coalesced((id, branch, items) => pcm?.used(id, items, branch) ?? Promise.resolve());
   const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
@@ -228,10 +255,11 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
-      void fileWork(id);
+      void fileWorkOnce(id);
       if (matteSweep === undefined) unswept.add(id);
       else void matteSweep.atOpen(id);
     },
+    onRebuilt: (id) => void fileWorkOnce(id),
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
@@ -339,7 +367,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         },
         log,
       });
-      for (const id of opened) void fileWork(id);
+      for (const id of opened) void fileWorkOnce(id);
       opened.clear();
       matteSweep = makeMatteSweep({ projects, log });
       for (const id of unswept) void matteSweep.atOpen(id);

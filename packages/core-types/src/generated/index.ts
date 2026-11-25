@@ -1856,10 +1856,13 @@ export type LeaseState =
  *   resolved every branch with nothing waiting (after waiting out the directory-cache
  *   window when another server wrote before). Until then a commit or an export could extend
  *   a line the folder has already moved past (plan Task 11, ordering rule).
+ * - `Disconnected`: the database was not reopened after a rebuild's swap (#762,
+ *   `Store::reconnect`): nothing is read or written until the project is opened again.
  *
- * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
- * `ImportError` (the folder's content: a person or an update must act, whoever holds the
- * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
+ * Precedence, highest first: `Disconnected` (there is no database to read the rest from),
+ * `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's
+ * content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
+ * nor `OldLayout` ever takes the lease), then
  * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1873,7 +1876,8 @@ export type ReadOnlyReason =
   | "NEWER_FORMAT"
   | "OLD_LAYOUT"
   | "IMPORT_ERROR"
-  | "CATCHING_UP";
+  | "CATCHING_UP"
+  | "DISCONNECTED";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *

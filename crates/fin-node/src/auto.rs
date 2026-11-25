@@ -29,6 +29,8 @@
 //! wait (10 min).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+#[cfg(feature = "test-hooks")]
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -70,6 +72,10 @@ pub(crate) struct Auto {
     backup_since: Mutex<Option<Instant>>,
     compaction_since: Mutex<Option<Instant>>,
     backup: Mutex<Option<Running>>,
+    /// What a finished backup could not tell the store when its slot was reaped (a long call
+    /// had the store): the long call takes it ([`stop_backup`]), or the next reap tells the
+    /// store. Written only under the `backup` lock.
+    backup_unreported: Mutex<Unreported>,
     rebuild_since: Mutex<Option<Instant>>,
     rebuild: Mutex<Option<RunningRebuild>>,
     /// Test hooks: the quiet time required (`u64::MAX`: [`AUTO_IDLE`]), the pause inside
@@ -77,6 +83,16 @@ pub(crate) struct Auto {
     idle_ms: AtomicU64,
     pause_ms: AtomicU64,
     rebuild_pause_ms: AtomicU64,
+    /// Test hooks: the next seed rebuild's reconnect fails; the next reap of a running backup
+    /// is held ([`hold_reap_for_test`]: 0 off, 1 armed, 2 holding, then 3 released in order, 4
+    /// not: the backup had finished before the long call took the store, or the wait timed out).
+    #[cfg(feature = "test-hooks")]
+    fail_reconnect: AtomicBool,
+    #[cfg(feature = "test-hooks")]
+    reap_hold: AtomicU8,
+    /// Test hook: backups started, and outcomes told to the store ([`report_backup`]).
+    #[cfg(feature = "test-hooks")]
+    backup_counts: [AtomicU32; 2],
 }
 
 impl Default for Auto {
@@ -87,11 +103,18 @@ impl Default for Auto {
             backup_since: Mutex::new(None),
             compaction_since: Mutex::new(None),
             backup: Mutex::new(None),
+            backup_unreported: Mutex::new(None),
             rebuild_since: Mutex::new(None),
             rebuild: Mutex::new(None),
             idle_ms: AtomicU64::new(u64::MAX),
             pause_ms: AtomicU64::new(0),
             rebuild_pause_ms: AtomicU64::new(0),
+            #[cfg(feature = "test-hooks")]
+            fail_reconnect: AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            reap_hold: AtomicU8::new(0),
+            #[cfg(feature = "test-hooks")]
+            backup_counts: [AtomicU32::new(0), AtomicU32::new(0)],
         }
     }
 }
@@ -142,6 +165,36 @@ impl Auto {
     }
 
     #[cfg(feature = "test-hooks")]
+    pub(crate) fn fail_next_reconnect_for_test(&self) {
+        self.fail_reconnect.store(true, Ordering::SeqCst);
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn hold_next_reap_for_test(&self) {
+        self.reap_hold.store(1, Ordering::SeqCst);
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn reap_hold_for_test(&self) -> &'static str {
+        match self.reap_hold.load(Ordering::SeqCst) {
+            1 => "armed",
+            2 => "holding",
+            3 => "inOrder",
+            4 => "outOfOrder",
+            _ => "off",
+        }
+    }
+
+    /// Backups started, and outcomes told to the store.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn backup_counts_for_test(&self) -> Vec<u32> {
+        self.backup_counts
+            .iter()
+            .map(|n| n.load(Ordering::SeqCst))
+            .collect()
+    }
+
+    #[cfg(feature = "test-hooks")]
     pub(crate) fn rebuild_running(&self) -> bool {
         lock(&self.rebuild)
             .as_ref()
@@ -189,13 +242,49 @@ pub(crate) fn after_tick(inner: &Shared) -> bool {
 
 fn backup_running(inner: &Shared) -> bool {
     let mut slot = lock(&inner.auto.backup);
-    if slot.as_ref().is_some_and(|r| r.thread.is_finished()) {
-        // It reported to the store itself (the store was there when it finished).
-        if let Some(r) = slot.take() {
-            let _ = r.thread.join();
+    #[cfg(feature = "test-hooks")]
+    hold_reap_for_test(inner, slot.as_ref());
+    let mut done = lock(&inner.auto.backup_unreported).take();
+    if slot.as_ref().is_some_and(|r| r.thread.is_finished())
+        && let Some(r) = slot.take()
+    {
+        // It reported to the store itself (the store was there when it finished), or a long
+        // call had the store: its outcome is told now (#762).
+        done = r.thread.join().ok().flatten().or(done);
+    }
+    if let Some((job, outcome)) = done {
+        match &mut *lock(&inner.state) {
+            State::Open(s) => report_backup(inner, s, &job, &outcome),
+            // Kept for the long call that has the store (`stop_backup`).
+            _ => *lock(&inner.auto.backup_unreported) = Some((job, outcome)),
         }
     }
     slot.is_some()
+}
+
+/// Test hook: an armed reap of a running backup waits here, holding the slot (so a long call's
+/// [`stop_backup`] waits too), until a long call has the store, then until the backup has
+/// finished: the backup could not tell the store, and this reap finds the store `Busy` (#762).
+#[cfg(feature = "test-hooks")]
+fn hold_reap_for_test(inner: &Shared, running: Option<&Running>) {
+    let Some(r) = running else { return };
+    let hold = &inner.auto.reap_hold;
+    if hold
+        .compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let end = Instant::now() + Duration::from_secs(30);
+    let wait = |done: &dyn Fn() -> bool| {
+        while !done() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    };
+    let busy = wait(&|| matches!(*lock(&inner.state), State::Busy { .. }));
+    let in_order = busy && !r.thread.is_finished() && wait(&|| r.thread.is_finished());
+    hold.store(if in_order { 3 } else { 4 }, Ordering::SeqCst);
 }
 
 fn start_backup(inner: &Shared) {
@@ -220,7 +309,7 @@ fn start_backup(inner: &Shared) {
             });
             match &mut *lock(&shared.state) {
                 State::Open(s) => {
-                    s.finish_backup(&job, &outcome);
+                    report_backup(&shared, s, &job, &outcome);
                     None
                 }
                 _ => Some((job, outcome)),
@@ -228,17 +317,38 @@ fn start_backup(inner: &Shared) {
         });
     // Not started: due again at the next poll.
     if let Ok(thread) = spawned {
+        #[cfg(feature = "test-hooks")]
+        inner.auto.backup_counts[0].fetch_add(1, Ordering::SeqCst);
         *slot = Some(Running { cancel, thread });
         *lock(&inner.auto.backup_since) = None;
     }
 }
 
+/// Tells the store what an automatic backup did (every path: the backup's own thread, a reap,
+/// a long call's [`stop_backup`]).
+pub(crate) fn report_backup(
+    inner: &Shared,
+    s: &mut fin_store::Store,
+    job: &DailyBackup,
+    outcome: &BackupOutcome,
+) {
+    #[cfg(feature = "test-hooks")]
+    inner.auto.backup_counts[1].fetch_add(1, Ordering::SeqCst);
+    let _ = inner;
+    s.finish_backup(job, outcome);
+}
+
 /// Cancels a running automatic backup and waits for it to stop (a long call, `close`). What
 /// it did, when it could not tell the store (the caller has the store now).
 pub(crate) fn stop_backup(inner: &Shared) -> Unreported {
-    let running = lock(&inner.auto.backup).take()?;
+    // Under the slot's lock, as a reap keeps an outcome.
+    let (running, kept) = {
+        let mut slot = lock(&inner.auto.backup);
+        (slot.take(), lock(&inner.auto.backup_unreported).take())
+    };
+    let Some(running) = running else { return kept };
     running.cancel.cancel();
-    running.thread.join().ok().flatten()
+    running.thread.join().ok().flatten().or(kept)
 }
 
 fn rebuild_running(inner: &Shared) -> bool {
@@ -279,6 +389,11 @@ fn start_rebuild(inner: &Shared) {
             let State::Open(s) = &mut *guard else {
                 return Some((job, outcome));
             };
+            #[cfg(feature = "test-hooks")]
+            if shared.auto.fail_reconnect.swap(false, Ordering::SeqCst) {
+                // fin-store's hook is per thread: armed on this one, which swaps.
+                fin_store::fail_next_rebuild_reconnect_for_test();
+            }
             // A swap is local work under the mutex, never a long call (spec 4 §3.10). Its
             // `rebuilt` event reaches the fonts and JS with the next tick's events.
             if let Err(payload) =

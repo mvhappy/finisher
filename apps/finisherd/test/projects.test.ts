@@ -280,6 +280,18 @@ describe("ProjectRegistry", () => {
     expect(items[1]).toMatchObject({ type: "rewound", fromRev: 9 });
   });
 
+  // #762: the engine's `rebuilt` event (a manual rebuild here; a seed rebuild's swap too) reaches
+  // `onRebuilt`, which runs the media file work a `CATCHING_UP` branch skipped (media/wiring.ts).
+  test("a rebuild calls onRebuilt with the project", async () => {
+    const rebuilt: string[] = [];
+    const r = await registry({ onRebuilt: (id) => rebuilt.push(id) });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    expect(rebuilt).toEqual([]);
+    await run(r.rebuild(projectId));
+    for (let i = 0; i < 100 && rebuilt.length === 0; i++) await new Promise((res) => setTimeout(res, 50));
+    expect(rebuilt).toEqual([projectId]);
+  });
+
   // #620: `agent.note`'s root. A project opened here, even one closed since (idle or by
   // project.close), answers from the root recorded when it opened: it is not reopened (no
   // engine, lease or onOpened). One never opened here is opened, and a failed open is that
