@@ -1528,7 +1528,9 @@ export interface AssetRootUnmapped {
 }
 /**
  * `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
- * `batch` line or in an `apply` edit (there inside `APPLY_INVALID`).
+ * `batch` line or in an `apply` edit (there inside `APPLY_INVALID`), or a retired alias of a
+ * plugin command in `plugin.command.run` (#727; `command` and `use` its full
+ * `plugin:<id>/<command>` names).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "CommandRetired".
