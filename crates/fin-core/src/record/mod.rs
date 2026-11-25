@@ -22,9 +22,11 @@ pub use format::{FROM_HOME, check_record_format, is_device_hash};
 pub use link::{Link, MAX_DROP_IDS, kind_name};
 
 /// A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a
-/// `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4).
+/// `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve
+/// only by arch D39's floors, so a later additive member is read as an unknown key like any
+/// other (counted by the tolerant read, ignored at this version), never refused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct LogPos {
     pub seq: u64,
     pub hash: String,

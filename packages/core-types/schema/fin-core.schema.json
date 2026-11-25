@@ -14338,8 +14338,7 @@
       "type": "string"
     },
     "LogPos": {
-      "additionalProperties": false,
-      "description": "A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a\n`merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4).",
+      "description": "A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a\n`merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve\nonly by arch D39's floors, so a later additive member is read as an unknown key like any\nother (counted by the tolerant read, ignored at this version), never refused.",
       "properties": {
         "hash": {
           "type": "string"
