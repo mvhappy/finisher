@@ -3,28 +3,12 @@
 
 use crate::commands::caption::out as s;
 use crate::commands::{
-    cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
+    cache, caption, diagnostics, effect, eval, fonts, mask, project, style, track,
 };
 use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
 use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
-    edit::<s::KeyframeSet>(
-        750,
-        "keyframe.set",
-        "keyframe",
-        "<i> <path> (--at <time> | --key <kfN> [--at <time>]) <value> [--interp hold|linear|ease|easeIn|easeOut|easeInOut|bezier:x1,y1,x2,y2]",
-        "set a keyframe by time or id; --key with --at moves it (--at is item-relative; linear by default)",
-        || schema_of::<keyframe::SetArgs>("keyframe.set"),
-    ),
-    edit::<s::KeyframeRemove>(
-        760,
-        "keyframe.remove",
-        "keyframe",
-        "<i> <path> (--at <time> | --key <kfN>)",
-        "remove a keyframe by time or id",
-        || schema_of::<keyframe::RemoveArgs>("keyframe.remove"),
-    ),
     edit::<s::EffectAdd>(
         770,
         "effect.add",

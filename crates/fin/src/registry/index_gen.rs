@@ -20,6 +20,8 @@ pub mod history;
 pub mod image;
 #[path = "item.rs"]
 pub mod item;
+#[path = "keyframe.rs"]
+pub mod keyframe;
 #[path = "marker.rs"]
 pub mod marker;
 #[path = "param.rs"]
@@ -60,6 +62,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (marker::ORDER, marker::COMMANDS),
     (bin::ORDER, bin::COMMANDS),
     (param::ORDER, param::COMMANDS),
+    (keyframe::ORDER, keyframe::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -82,4 +85,5 @@ pub const ROWS: &[&[Row]] = &[
     marker::ROWS,
     bin::ROWS,
     param::ROWS,
+    keyframe::ROWS,
 ];
