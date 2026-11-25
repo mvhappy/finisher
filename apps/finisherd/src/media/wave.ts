@@ -51,7 +51,7 @@ export interface WaveAnswer {
 export interface WaveServiceDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch">;
   readonly pcm: Pick<PcmService, "planFeed">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued"> & Partial<Pick<JobEngine, "promote">>;
   readonly cache: () => MediaCache | undefined;
   readonly log?: (message: string) => void;
   /** How long one wait for the `pcm48` job lasts before it is waited for again (default `WAVE_WAIT_MS`). */

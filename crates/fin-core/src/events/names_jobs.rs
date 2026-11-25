@@ -34,6 +34,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "test.badHello",
         "test.pluginMinor",
         "test.fail",
+        "test.qos",
         "test.stage",
         "library.scan",
         "library.probe",

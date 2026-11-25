@@ -2389,6 +2389,9 @@ export type HostMsg =
       id: number;
       t: "reply";
       value?: unknown;
+    }
+  | {
+      t: "promote";
     };
 /**
  * How the engine may retry after a worker `error` (Decision 31).
@@ -14454,6 +14457,28 @@ export interface TestPluginMinorResult {
 export interface TestProgressFloodParams {
   n: number;
   stderrBytes?: number;
+}
+/**
+ * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
+ * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestQosParams".
+ */
+export interface TestQosParams {
+  waitMs: number;
+}
+/**
+ * `test.qos`: its class at the start and at the end (`default`, `utility`, `background`),
+ * and the encoder-hang deadline a 2 s base gets now (milliseconds).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestQosResult".
+ */
+export interface TestQosResult {
+  before: string;
+  class: string;
+  encoderHangMs: number;
 }
 /**
  * `test.sleep`: sleeps `ms` (checking cancel), with optional progress.

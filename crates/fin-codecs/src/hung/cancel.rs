@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use fin_core::CoreError;
 
-/// How often a session waiting on an encoder looks at its cancel token.
+use super::scale::scaled_hang_deadline;
+
+/// How often a session waiting on an encoder looks at its cancel token and its deadline.
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 
 /// `JOB_CANCELLED`: the session's cancel token was set while it waited.
@@ -19,21 +21,19 @@ pub(crate) fn is_set(cancel: Option<&AtomicBool>) -> bool {
     cancel.is_some_and(|c| c.load(Ordering::SeqCst))
 }
 
-/// Waits up to `deadline` for `rx`, in slices that look at `cancel` (one wait without it).
+/// Waits up to `deadline` (the base: scaled at each slice, so a promotion applies at once) for
+/// `rx`, in slices that look at `cancel`.
 pub(crate) fn wait<T>(
     rx: &Receiver<T>,
     deadline: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<T, Option<RecvTimeoutError>> {
-    let Some(c) = cancel else {
-        return rx.recv_timeout(deadline).map_err(Some);
-    };
-    let until = Instant::now() + deadline;
+    let from = Instant::now();
     loop {
-        if c.load(Ordering::SeqCst) {
+        if is_set(cancel) {
             return Err(None);
         }
-        let left = until.saturating_duration_since(Instant::now());
+        let left = (from + scaled_hang_deadline(deadline)).saturating_duration_since(Instant::now());
         match rx.recv_timeout(left.min(CANCEL_POLL)) {
             Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
             r => return r.map_err(Some),

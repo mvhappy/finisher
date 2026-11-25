@@ -9,7 +9,8 @@
 //   started meanwhile alone: that one is joined) and the caller submits its own job at `normal`;
 //   what followed the server's job follows the caller's (`superseded`).
 // - **Running or paused**: the request waits for that job (`wait: false` answers `making`; the
-//   answer names no job id: the job is the server's, which the caller cannot see).
+//   answer names no job id: the job is the server's, which the caller cannot see), and the job
+//   is promoted (spec 5 §6.2, Gitea #84): a running background one is raised to utility QoS.
 // - **Succeeded** (it ended between the cache lookup and the join) or once the wait ends so: the
 //   entry is looked up again and, when it is there, the answer is made from it.
 // - **Failed, cancelled, gone, or its entry not there**: the caller submits its own job, as it
@@ -62,7 +63,7 @@ export interface SystemJobs {
   readonly join: (key: string, opts: JoinOptions) => Effect.Effect<Joined, FinError>;
 }
 
-export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued">): SystemJobs {
+export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued"> & Partial<Pick<JobEngine, "promote">>): SystemJobs {
   const byKey = new Map<string, string>();
   const forget = (key: string, id: string): void => {
     if (byKey.get(key) === id) byKey.delete(key);
@@ -83,6 +84,7 @@ export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued"
         }
       }
       if (view !== undefined && MAKING.has(view.state)) {
+        engine.promote?.(id);
         if (!opts.wait) return { making: id };
         // A job that ends between the lookup and the wait is answered at once by the wait.
         const [done] = yield* engine.wait([id], { timeoutMs: opts.timeoutMs }).pipe(

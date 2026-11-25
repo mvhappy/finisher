@@ -58,6 +58,7 @@ pub(crate) fn run(job: &StartJob, ctx: &mut JobCtx<'_>, served: u64) -> Result<V
             sleep_or_cancel(&ctx.cancel_token(), 50)?;
         },
         "test.spawn" => spawn(job, ctx),
+        "test.qos" => qos(job, ctx),
         "test.files" => files(job, ctx),
         "test.checkpoint" => checkpoint(job, ctx),
         "test.oom" => oom(job, ctx),
@@ -187,6 +188,24 @@ fn echo(job: &StartJob) -> Result<Value, JobError> {
         }
     }
     out(r)
+}
+
+/// `test.qos`: the class before and after waiting for a `promote` (spec 5 §6.2, #84).
+fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
+    use fin_jobs::qos::{QosClass, current};
+    let p: QosParams = params(job)?;
+    let before = current();
+    ctx.progress(Progress::new(0.0, ProgressUnit::Items));
+    let until = Instant::now() + Duration::from_millis(p.wait_ms);
+    while current() != QosClass::Utility && Instant::now() < until {
+        sleep_or_cancel(&ctx.cancel_token(), 10)?;
+    }
+    let hang = fin_codecs::scaled_hang_deadline(Duration::from_secs(2));
+    out(QosResult {
+        before: before.name().into(),
+        class: current().name().into(),
+        encoder_hang_ms: hang.as_millis() as u64,
+    })
 }
 
 /// The open descriptors, probed with `fcntl(F_GETFD)` (which opens none itself).

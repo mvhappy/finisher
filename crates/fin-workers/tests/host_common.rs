@@ -703,3 +703,82 @@ fn a_missing_waiter_thread_still_reports_the_exit() {
     h.group_empty(g);
     h.host.close_group(g);
 }
+
+/// A `background` worker (spawned at utility with `FIN_QOS=background` on macOS) in a group.
+fn background_worker(h: &TestHost) -> ProcId {
+    let g = h.group_qos(Qos::Background);
+    let mut req = h.req(&["test"]);
+    req.qos = Qos::Background;
+    h.spawn(g, req).expect("the worker spawns")
+}
+
+/// `hung_ms` scales with the worker's QoS class (spec 5 §6.2, Gitea #84): ×20 at macOS
+/// background QoS, ×1 elsewhere.
+#[test]
+fn hung_limit_scales_with_background_qos() {
+    let mut h = host_with(|o| o.timing.hung_ms = 300);
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.hang", json!({}));
+    let exit = h.exit(p);
+    assert_eq!(exit.reason, ExitReason::Hung);
+    let scale = fin_jobs::qos::QosClass::Background.deadline_scale() as u64;
+    assert!(exit.lifetime_ms >= 300 * scale, "{exit:?}");
+    assert!(exit.lifetime_ms < 300 * scale + 5_000, "{exit:?}");
+}
+
+/// `promote` brings a background worker's hung limit back to the utility one at once.
+#[test]
+fn promote_restores_the_utility_hung_limit() {
+    let mut h = host_with(|o| o.timing.hung_ms = 300);
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.hang", json!({}));
+    assert!(matches!(h.message(p), WorkerMsg::Progress(_)));
+    let at = std::time::Instant::now();
+    h.host.send(p, &HostMsg::Promote {}).unwrap();
+    let exit = h.exit(p);
+    assert_eq!(exit.reason, ExitReason::Hung);
+    assert!(at.elapsed() < Duration::from_millis(3_000), "{exit:?}");
+}
+
+/// The worker lowers itself after `hello` and a `promote` raises it to utility: its class and
+/// the encoder's hang deadline (2 s at its base) follow.
+#[test]
+fn promote_raises_a_background_worker_to_utility() {
+    let mut h = host();
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.qos", json!({ "waitMs": 20_000 }));
+    let WorkerMsg::Progress(_) = h.message(p) else { panic!("progress first") };
+    h.host.send(p, &HostMsg::Promote {}).unwrap();
+    let r = h.result(p);
+    assert_eq!(r["before"], if cfg!(target_os = "macos") { "background" } else { "default" });
+    assert_eq!(r["class"], "utility");
+    assert_eq!(r["encoderHangMs"], 2_000);
+}
+
+/// Without a `promote`, a background worker's encoder deadline is the scaled one.
+#[test]
+fn background_worker_encoder_deadline_scales() {
+    let mut h = host();
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.qos", json!({ "waitMs": 0 }));
+    let r = h.result(p);
+    let scale = fin_jobs::qos::QosClass::Background.deadline_scale() as u64;
+    assert_eq!(r["encoderHangMs"], 2_000 * scale);
+}
+
+/// A plugin process takes no `promote` (plugin protocol 1.0): refused before it is queued.
+#[test]
+fn promote_is_refused_for_a_plugin_process() {
+    let h = host();
+    let g = h.group();
+    let mut req = h.req(&["testplugin"]);
+    req.program = Program::Path(BIN.into());
+    req.profile = Profile::Plugin;
+    req.family = fin_jobs::plugin_wire::PLUGIN_FAMILY.into();
+    let p = h.spawn(g, req).expect("spawns");
+    assert!(matches!(h.host.send(p, &HostMsg::Promote {}), Err(SendError::Encode(_))));
+}

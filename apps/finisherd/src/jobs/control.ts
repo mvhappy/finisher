@@ -30,6 +30,17 @@ export async function failQueuedJob(e: Engine, id: string, error: FinError): Pro
   return e.view(id) ?? row;
 }
 
+/**
+ * Promotion on join (spec 5 §6.2, Gitea #84): a running job that runs at background QoS (its
+ * kind's, not raised to `normal` by an interactive priority) is raised to utility.
+ */
+export function promoteJob(e: Engine, id: string): void {
+  const row = e.d.store.row(id);
+  if (row?.state !== "running" || row.priority === "interactive") return;
+  if (e.kinds.kind(row.kind)?.qos !== "background") return;
+  e.runs.get(id)?.promote();
+}
+
 /** Cancels a job; resolves with its view once it ended (or with the view of a finished one). */
 export async function cancelJob(e: Engine, id: string): Promise<JobView> {
   const row = e.d.store.row(id);

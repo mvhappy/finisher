@@ -41,6 +41,8 @@ interface Proc {
   proc?: number;
   attached: boolean;
   exited: boolean;
+  /** Sent `promote`. */
+  promoted?: boolean;
   onExit?: () => void;
 }
 
@@ -55,7 +57,8 @@ export class Helpers {
   readonly #files: ReadonlyArray<MappedFile>;
   readonly #group: () => number;
   readonly #fail: (e: FinError) => void;
-  readonly #qos: "normal" | "utility" | "background";
+  readonly #qos: () => "normal" | "utility" | "background";
+  #promoted = false;
   #answered = false;
   #started = 0;
 
@@ -65,7 +68,7 @@ export class Helpers {
     row: JobRow,
     dirs: JobDirs,
     files: ReadonlyArray<MappedFile>,
-    opts: { readonly group: () => number; readonly qos: "normal" | "utility" | "background"; readonly fail: (e: FinError) => void },
+    opts: { readonly group: () => number; readonly qos: () => "normal" | "utility" | "background"; readonly fail: (e: FinError) => void },
   ) {
     this.#env = env;
     this.#row = row;
@@ -118,6 +121,18 @@ export class Helpers {
     return grants;
   }
 
+  /** The run was promoted (spec 5 §6.2, Gitea #84): each live bundled helper gets `promote`; later ones spawn at utility. */
+  promote(): void {
+    this.#promoted = true;
+    for (const p of this.#procs) this.#promote(p);
+  }
+
+  #promote(p: Proc): void {
+    if (!this.#promoted || p.promoted === true || p.proc === undefined || p.exited || p.spec.profile === "plugin") return;
+    p.promoted = true;
+    this.#env.host.send(p.proc, { t: "promote" });
+  }
+
   #router(p: Proc): CallRouter {
     const env = this.#env;
     const row = this.#row;
@@ -155,7 +170,7 @@ export class Helpers {
         { path: tmp, mode: "readWrite" },
         ...mine.map((f) => ({ path: mappedPath(this.#dirs.job, f.name), mode: f.mode })),
       ],
-      qos: this.#qos,
+      qos: this.#qos(),
       label: `${p.spec.kind}:${p.spec.id} ${this.#row.id}`,
     };
   }
@@ -171,6 +186,7 @@ export class Helpers {
       };
       const listener = (e: ProcEvent, proc: number): void => {
         p.proc ??= proc;
+        this.#promote(p);
         if (e.type === "hello") {
           const h = e.hello;
           // A helper's hello names no family and no worker kinds (9b review L4).
@@ -194,6 +210,7 @@ export class Helpers {
       this.#env.host.spawn(this.#group(), this.#request(p), listener, this.#row.id).then(
         (proc) => {
           p.proc ??= proc;
+          this.#promote(p);
           this.#started++;
         },
         (e) => settle(toFinError(e)),

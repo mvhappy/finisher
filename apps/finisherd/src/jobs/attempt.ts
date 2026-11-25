@@ -121,6 +121,7 @@ export abstract class AttemptBase {
   protected settle: (o: Outcome) => void = () => {};
   protected unbind: () => void = () => {};
   #diagnostics = false;
+  #promoteSent = false;
   readonly #gate: ItemGate;
   /**
    * The job's view, read once at the attempt's first item: item events carry it plus their own
@@ -147,9 +148,26 @@ export abstract class AttemptBase {
       (msg) => (this.proc === undefined ? "gone" : env.host.send(this.proc, msg)),
       env.run,
     );
-    const qos = row.priority === "interactive" ? "normal" : a.kind.qos;
-    this.helpers = new Helpers(env, row, a.dirs, a.files, { group: helperGroup, qos, fail: (e) => this.failWith(e, "helper", "helperFailed") });
+    this.helpers = new Helpers(env, row, a.dirs, a.files, { group: helperGroup, qos: () => this.qos(), fail: (e) => this.failWith(e, "helper", "helperFailed") });
     this.#gate = new ItemGate(a.kind.batch?.items(row.params as never), env.store.itemSizes(row.id));
+  }
+
+  /**
+   * The QoS its processes spawn at: `normal` for an interactive job, else the kind's, a
+   * background one raised to utility once the run was promoted (spec 5 §6.2, Gitea #84).
+   */
+  protected qos(): "normal" | "utility" | "background" {
+    const { row, kind, control } = this.a;
+    if (row.priority === "interactive") return "normal";
+    return kind.qos === "background" && control.promoted ? "utility" : kind.qos;
+  }
+
+  /** The run was promoted: the worker (and the helpers) get `promote`, bundled processes only. */
+  protected promote(): void {
+    if (this.a.family.profile === "plugin" || this.#promoteSent || this.proc === undefined) return;
+    this.#promoteSent = true;
+    this.a.env.host.send(this.proc, { t: "promote" });
+    this.helpers.promote();
   }
 
   /** The warm worker's key (a cold attempt has none). */

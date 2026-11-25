@@ -83,6 +83,7 @@ fn host_msgs() -> Vec<HostMsg> {
             value: None,
             error: Some(JobError::new("INVALID_REQUEST", "no such method")),
         },
+        HostMsg::Promote {},
     ]
 }
 
@@ -198,7 +199,7 @@ fn envelope_round_trips_every_message() {
 
 /// The envelope id of this tree. Changing the envelope changes it: update the golden in the
 /// same commit (a bundled process built from another tree is then refused, Decision 3).
-const ENVELOPE_GOLDEN: &str = "625fae1fa8ae0e0a";
+const ENVELOPE_GOLDEN: &str = "34c8f4ac7af73165";
 
 #[test]
 fn envelope_id_is_stable_and_changes_with_the_schema() {

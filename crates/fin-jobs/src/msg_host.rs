@@ -1,5 +1,5 @@
 //! Host → process messages (Decisions 5, 5a, 8): `start`, `cancel`, `shutdown`, `attach`,
-//! `reply`. On the wire each is `{"v":1,"t":"<type>","seq":n, …}` ([`crate::codec`]).
+//! `reply`, `promote` (Gitea #84). On the wire each is `{"v":1,"t":"<type>","seq":n, …}` ([`crate::codec`]).
 
 use std::path::PathBuf;
 
@@ -31,6 +31,9 @@ pub enum HostMsg {
         #[schemars(with = "JobError")]
         error: Option<JobError>,
     },
+    /// Raise this process to utility QoS (an interactive request joined its background job;
+    /// spec 5 §6.2): [`crate::qos::raise_to_utility`]. Bundled processes only.
+    Promote {},
 }
 
 impl HostMsg {
@@ -42,11 +45,14 @@ impl HostMsg {
             HostMsg::Shutdown {} => "shutdown",
             HostMsg::Attach(_) => "attach",
             HostMsg::Reply { .. } => "reply",
+            HostMsg::Promote {} => "promote",
         }
     }
 
     /// Every wire type, for the codec.
-    pub const TYPES: &'static [&'static str] = &["start", "cancel", "shutdown", "attach", "reply"];
+    pub const TYPES: &'static [&'static str] = &[
+        "start", "cancel", "shutdown", "attach", "reply", "promote",
+    ];
 }
 
 /// Why a `cancel` was sent.

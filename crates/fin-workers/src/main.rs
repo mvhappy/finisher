@@ -21,7 +21,8 @@
 //! registered as the self-sandbox entry before anything else runs: a `FIN_SELF_SANDBOX`
 //! request (the `worker` profile, plan 7C Decision 3) is applied before `hello` (to every
 //! thread from Landlock ABI 8; below it the process must still have one), and any failure
-//! exits 78 (fail closed).
+//! exits 78 (fail closed). The encoder-hang deadline reads this process's QoS class
+//! (`fin_jobs::qos`, registered with `fin_codecs::set_hang_scale_source`).
 
 mod families;
 mod library;
@@ -50,6 +51,8 @@ fn main() {
         std::process::exit(0);
     }
     fin_jobs::sandbox::register(fin_sandbox::self_apply);
+    // `ENCODER_HUNG`'s deadline scales with this process's QoS class (spec 5 §6.2, #84).
+    fin_codecs::set_hang_scale_source(fin_jobs::qos::current_deadline_scale);
     #[cfg(feature = "test-hooks")]
     test_family::capture_start();
     let args: Vec<String> = std::env::args().skip(1).collect();

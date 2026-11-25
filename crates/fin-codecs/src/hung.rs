@@ -4,8 +4,9 @@
 //! per-thread state, COM on Windows, in its `open`). The session counts an encoder as hung
 //! when:
 //! - opening it, or one call into it (`send`, one `receive`, `finish`), runs past the deadline
-//!   (`max(2 s, 4 frame durations × 30)`, [`EncoderConfig::hang_deadline`]); the clock covers
-//!   the call only, so a long flush that keeps producing packets is not a hang;
+//!   (`max(2 s, 4 frame durations × 30)`, [`EncoderConfig::hang_deadline`], times the QoS
+//!   scale, `scale`); the clock covers the call only, so a long flush that keeps producing
+//!   packets is not a hang;
 //! - it holds [`HUNG_FRAMES`] frames without producing a packet (counted on its thread);
 //! - after `finish`, nothing comes out for the deadline.
 //!
@@ -42,7 +43,9 @@ use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
 
 pub(crate) mod cancel;
+pub(crate) mod scale;
 use cancel::{cancelled, is_set, wait};
+use scale::scaled_hang_deadline as scaled;
 
 /// What only the session's thread (`serve`) can make (the field is private to this module):
 /// an encoder backend's `open` takes one, so no code, in this crate or outside it, opens an
@@ -350,7 +353,7 @@ impl EncoderSession {
         let Runner { tx, rx, .. } = self.runner;
         drop(tx);
         // `serve` drops the encoder before its event sender, so the channel disconnects after.
-        let until = Instant::now() + self.deadline;
+        let until = Instant::now() + scaled(self.deadline);
         while let Some(left) = until.checked_duration_since(Instant::now()) {
             if rx.recv_timeout(left).is_err() {
                 return;
@@ -448,8 +451,9 @@ impl EncoderSession {
                 Some(Evt::Opened(_)) => {}
                 None => {
                     self.check_cancel()?;
-                    let stalled = self.finished && self.progress.elapsed() > self.deadline;
-                    if stalled || self.runner.shared.busy_for() > self.deadline {
+                    let deadline = scaled(self.deadline);
+                    let stalled = self.finished && self.progress.elapsed() > deadline;
+                    if stalled || self.runner.shared.busy_for() > deadline {
                         return self.hang().map(|()| Output::Restart);
                     }
                     if !self.finished {
@@ -468,7 +472,7 @@ impl EncoderSession {
                 Ok(()) => return Ok(Fed::Accepted),
                 Err(TrySendError::Full(c)) => {
                     self.check_cancel()?;
-                    if self.runner.shared.busy_for() > self.deadline {
+                    if self.runner.shared.busy_for() > scaled(self.deadline) {
                         return self.hang().map(|()| Fed::Restart);
                     }
                     cmd = c;

@@ -8,7 +8,7 @@
 import type { FinError, FinErrorData, JobOwner, JobProgress, JobState, JobView } from "@finisher/contracts";
 import { Effect, type Fiber, PubSub, Stream } from "effect";
 import { finError, toFinError } from "../errors.ts";
-import { Abandonment, cancelJob, failQueuedJob, pauseJobs, resumeJobs } from "./control.ts";
+import { Abandonment, cancelJob, failQueuedJob, pauseJobs, promoteJob, resumeJobs } from "./control.ts";
 import { runDispatched, type WarmLease } from "./attempt-flow.ts";
 import { removeJobDir, jobDirs } from "./files.ts";
 import { releaseInputs } from "./materialiser.ts";
@@ -502,6 +502,10 @@ export class Engine implements JobEngine {
 
   failQueued(id: string, error: FinError): Effect.Effect<JobView, FinError> {
     return promise(() => failQueuedJob(this, id, error));
+  }
+
+  promote(id: string): void {
+    promoteJob(this, id);
   }
 
   pause(target: { readonly job: string } | { readonly all: true }): Effect.Effect<void, FinError> {
