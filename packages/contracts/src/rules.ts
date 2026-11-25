@@ -166,6 +166,12 @@ export const ListedRule = Schema.Struct({
   /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
   refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
   /**
+   * Its `where` conditions this server cannot evaluate yet (#185): `costOver`, with no per-call cost
+   * estimate. Kept and failing closed: a `deny` or `ask` applies as if each held, an `allow` never
+   * fires. `agent.rules.add` refuses them (`INVALID_REQUEST {field: where.costOver, reason: notSupported}`).
+   */
+  unknownWhere: Schema.optionalKey(Schema.Array(Schema.Literal("costOver"))),
+  /**
    * A project file's rule naming one file by its host-absolute path (owner decision 2026-11-24,
    * #672): `own` when a `remember` on this server wrote it (its record proves it; `agent.rules.localize`
    * moves it to the project's `local` layer), `foreign` otherwise (another machine's, a deny, or
