@@ -19,7 +19,7 @@ use super::footprint::{
 use super::map::{Assoc, Mapping, StepMap, Unmapped, content_of};
 use super::placement::{Ctx, Pending, Placement, WhenLost, item_of, left_first};
 use super::places::{Resolved, Slot, set_index};
-use super::rerun::{Ours, carve_conflict, rerun_conflict};
+use super::rerun::{Ours, carve_conflict, range_conflict, rerun_conflict};
 use super::steps::{Prepared, Step, steps_from};
 
 static NO_IDS: BTreeSet<String> = BTreeSet::new();
@@ -296,6 +296,13 @@ pub fn rebase_prepared(
         if let Some((reason, against)) = carve_conflict(&fp, &rerun, run.bound(), &created, &theirs)
         {
             return Err(Conflict::new(tx_id, k, reason, Some(against)));
+        }
+        // A closed range may do at the head only what it did in its own frame (`range_conflict`).
+        if matches!(op, Op::TrackCloseRange(_))
+            && let Some((reason, against)) =
+                range_conflict(&fp, &rerun, run.bound(), &created, &theirs)
+        {
+            return Err(Conflict::new(tx_id, k, reason, against));
         }
         // An op that re-ran and puts an entity back whole would write its snapshot over a
         // later change of it (`overwrite_conflict`). One that wrote nothing at the head (a pin

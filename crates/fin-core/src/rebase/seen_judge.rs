@@ -141,7 +141,8 @@ impl<'a> Judge<'a> {
                 let mut named: Vec<(String, Rational, Option<Rational>)> = sent
                     .positions_mut()
                     .into_iter()
-                    .map(|(t, p)| (t, *p, leg.span))
+                    .enumerate()
+                    .map(|(j, (t, p))| (t, *p, leg.spans.get(j).copied().flatten()))
                     .chain(leg.members)
                     .collect();
                 for (i, s) in d.shifts.iter().enumerate() {

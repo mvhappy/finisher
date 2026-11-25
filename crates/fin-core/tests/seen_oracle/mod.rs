@@ -5,6 +5,7 @@
 
 mod cases;
 mod cases_723;
+mod closes;
 mod reads;
 
 use crate::common::gen4c::{G, World};
@@ -38,8 +39,13 @@ pub enum Case {
     /// Passed; the two sides differ only on bob's own new entities, copies of what ours
     /// changes.
     Copied,
-    /// Passed; ours ripples, and the window's records, replayed unmapped, do not commute.
+    /// Passed; ours ripples, and the window's records, replayed unmapped, do not commute. Never
+    /// for a write that closes a range, which is checked exactly (`closes`).
     Rippled,
+    /// Passed; ours closes a range and a linked move of bob's onto its track was mapped through
+    /// it: the sides differ only on that move's other members, which one op cannot carry
+    /// (`closes::mapped`).
+    LinkedMapped,
     /// Passed; a record of bob's, replayed after ours, moved an edge of an entity ours made (a
     /// slide moving the edge of its new neighbour), which did not exist when he wrote it: the
     /// sides differ only on the entities so met (#635, #702).
@@ -226,22 +232,24 @@ pub fn unshifted(
         if shifted_linked(frame, op, &shifted) {
             continue;
         }
-        let (track, at) = match op {
-            Op::ItemInsert(i) => (&i.track, &mut i.at),
-            Op::ItemMove(m) => (&m.track, &mut m.at),
+        // A closed range's two ends too (#724).
+        let places = match op {
+            Op::ItemInsert(_) | Op::ItemMove(_) | Op::TrackCloseRange(_) => closes::positions(op),
             _ => continue,
         };
-        for s in shifts.iter().rev().flat_map(|c| read_back(c, track)) {
-            let inverse = fin_core::Shift {
-                track: s.track.clone(),
-                from: s.from.checked_add(s.by).unwrap(),
-                by: s.by.checked_neg().unwrap(),
-                op: s.op,
-            };
-            *at = StepMap::from_shifts(vec![inverse])
-                .map(track, *at, Assoc::After)
-                .unwrap()
-                .pos;
+        for (track, at) in places {
+            for s in shifts.iter().rev().flat_map(|c| read_back(c, &track)) {
+                let inverse = fin_core::Shift {
+                    track: s.track.clone(),
+                    from: s.from.checked_add(s.by).unwrap(),
+                    by: s.by.checked_neg().unwrap(),
+                    op: s.op,
+                };
+                *at = StepMap::from_shifts(vec![inverse])
+                    .map(&track, *at, Assoc::After)
+                    .unwrap()
+                    .pos;
+            }
         }
     }
     t
@@ -448,6 +456,7 @@ thread_local! {
     static GATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HOISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LINKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CLOSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_COMMITTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_CLIENT_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_SLIDES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -476,6 +485,12 @@ pub fn take_gated() -> usize {
 /// How many cases on this thread, since the last call, [`hoisted`] hoisted.
 pub fn take_hoisted() -> usize {
     HOISTED.with(|g| g.replace(0))
+}
+
+/// How many cases on this thread, since the last call, compared a write closing a range,
+/// checked exactly (`closes`), with a record of bob's replayed.
+pub fn take_closed() -> usize {
+    CLOSED.with(|c| c.replace(0))
 }
 
 /// How many cases on this thread, since the last call, sent a linked move the judge and the
@@ -622,6 +637,7 @@ fn check(
     }
     let sent = fin_core::canonicalize(frame, &t).unwrap();
     let names = Names::of(&t, &own);
+    let exact = closes::exact(&sent.ops, &own.diff.shifts);
     let after = &log.records[base..];
     if !after.is_empty() {
         let Ok(rb) = rebase_tx(frame, head, &t, &log.records, &mut MemIds::after(head)) else {
@@ -696,6 +712,9 @@ fn check(
         return Ok(Case::Skipped);
     }
     COMPARED.with(|c| c.borrow_mut().extend(&replayed));
+    if exact {
+        bump(&CLOSED);
+    }
     // Counted only when compared: a skipped one checks nothing (#721).
     if sent.ops.iter().any(|op| linked_move(frame, op)) {
         bump(&LINKED);
@@ -749,11 +768,22 @@ fn check(
         .flat_map(|a| &a.diff.changes)
         .filter(|ch| {
             ch.change == fin_core::ChangeKind::Removed
-                && sent.ops.get(ch.op as usize).and_then(placed).is_some()
+                && sent
+                    .ops
+                    .get(ch.op as usize)
+                    .is_some_and(|op| placed(op).is_some() || matches!(op, Op::TrackCloseRange(_)))
         })
         .map(|ch| ch.id.clone())
         .collect();
+    // A write that closes ranges is checked exactly (`closes`): its shifts, as they lie in the
+    // frame of each record of bob's replayed after it.
+    let mut ours_shifts: Vec<fin_core::Shift> = below
+        .as_ref()
+        .map(|a| a.diff.shifts.clone())
+        .unwrap_or_default();
     let mut left = below.ok().map(|a| a.project);
+    // The other members of a linked move of bob's that a close of ours mapped (`closes`).
+    let mut linked_mapped: Vec<String> = Vec::new();
     // Ours' new entities a record of bob's, replayed after ours, moved an edge of.
     let mut met: Vec<String> = Vec::new();
     // Ours applies only after bob's records (his removal of a style let our unpin of its
@@ -774,9 +804,18 @@ fn check(
     }
     for &r in &replayed {
         let as_was = put_back_as_was(log, r);
-        let next = left
-            .as_ref()
-            .and_then(|p| replay(p, &log.records[r], &as_was));
+        let rec = match (&left, exact) {
+            (Some(p), true) => {
+                let (rec, members) = closes::mapped(p, &log.records[r], &ours_shifts);
+                linked_mapped.extend(members);
+                rec
+            }
+            _ => log.records[r].clone(),
+        };
+        if exact {
+            ours_shifts = closes::carried(&ours_shifts, &log.records[r]);
+        }
+        let next = left.as_ref().and_then(|p| replay(p, &rec, &as_was));
         for ch in next.iter().flat_map(|a| &a.diff.changes) {
             if ch.edge.is_some() && ours_new.contains(&ch.id) && !met.contains(&ch.id) {
                 met.push(ch.id.clone());
@@ -819,7 +858,15 @@ fn check(
     {
         return Ok(Case::Met);
     }
-    if !own.diff.shifts.is_empty() {
+    if !linked_mapped.is_empty()
+        && left.as_ref().map(|p| strip(p, &linked_mapped))
+            == right.as_ref().map(|p| strip(p, &linked_mapped))
+    {
+        return Ok(Case::LinkedMapped);
+    }
+    // Never for a write that closes a range: it is checked exactly (lane C, #726), so only the
+    // excuses below, none about a ripple, remain.
+    if !own.diff.shifts.is_empty() && !exact {
         return Ok(Case::Rippled);
     }
     // Bob's copies are excused whatever else differs: the checks below compare without them

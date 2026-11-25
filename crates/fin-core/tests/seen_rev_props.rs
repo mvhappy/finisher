@@ -194,6 +194,8 @@ struct Tally {
     reindexed: usize,
     depends: usize,
     renamed: usize,
+    /// Closes of ours a linked move of bob's was mapped through (`Case::LinkedMapped`).
+    linked_mapped: usize,
     /// Cases whose alice's records would have hoisted but one fails the judge at `seen`
     /// (`seen_oracle::take_gated`): judged on the unhoisted baseline (#702).
     gated: usize,
@@ -217,8 +219,13 @@ impl Tally {
             "only {} of {cases} {what} cases reached the check (floor {min})",
             self.checked
         );
-        let excused =
-            self.enabled + self.depends + self.reindexed + self.renamed + self.copied + self.met;
+        let excused = self.enabled
+            + self.depends
+            + self.reindexed
+            + self.renamed
+            + self.copied
+            + self.met
+            + self.linked_mapped;
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
@@ -286,6 +293,7 @@ fn tally(t: &std::cell::RefCell<Tally>, log: &Log, c: Case) {
         Case::Reindexed => t.reindexed += 1,
         Case::Depends => t.depends += 1,
         Case::Renamed => t.renamed += 1,
+        Case::LinkedMapped => t.linked_mapped += 1,
         Case::Skipped => {}
     }
 }
@@ -475,6 +483,80 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
         .map_err(|e| e.to_string())?;
     Ok(take_counts().into_tally(t.into_inner()))
 }
+
+/// How [`run_closes`] came out: cases whose write closes a range that the judge passed and
+/// the oracle checked exactly (`seen_oracle::closes`), and the refused ones.
+#[derive(Debug, Default)]
+struct Closes {
+    checked: usize,
+    refused: usize,
+    linked_mapped: usize,
+}
+
+/// Runs the commutation property over writes that close a range ([`g_place`] histories; ours a
+/// `track.closeRange` on a clip track, after an optional placing edit) with `runner`: the
+/// oracle checks them exactly, with no `Rippled` excuse (lane C, #726).
+fn run_closes(runner: &mut TestRunner) -> Result<Closes, String> {
+    let t = || prop_oneof![Just(0usize), Just(1), Just(3)];
+    let close =
+        (t(), prop::option::of(0usize..3), -6i64..30, 1i64..60).prop_map(|(t, k, off, len)| {
+            G::Range {
+                t,
+                k,
+                off,
+                len,
+                open: false,
+            }
+        });
+    let strategy = (
+        shape(),
+        prop::collection::vec(g_place(), 2..7),
+        prop::collection::vec(prop::bool::weighted(0.25), 1..6),
+        prop::collection::vec(prop::bool::weighted(0.15), 1..6),
+        (prop::option::of(g_place()), close),
+        (any::<usize>(), any::<usize>()),
+    );
+    take_closed();
+    let out = std::cell::RefCell::new(Closes::default());
+    runner
+        .run(&strategy, |(s, gs, alice, undo, (first, close), (w, b))| {
+            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+            let n = log.records.len();
+            if n == 0 {
+                return Ok(());
+            }
+            let base = n.saturating_sub(b % 2);
+            let seen = w % (base / 2 + 1);
+            let ours: Vec<G> = first.into_iter().chain([close]).collect();
+            let c = commutes(&log, (seen, base), &ours)?;
+            let closed = take_closed() > 0;
+            let mut o = out.borrow_mut();
+            match c {
+                Case::Checked if closed => o.checked += 1,
+                Case::Refused => o.refused += 1,
+                Case::LinkedMapped => o.linked_mapped += 1,
+                _ => {}
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// A passed write that closes a range commutes with the window exactly ([`run_closes`]).
+#[test]
+fn a_passed_close_commutes_with_the_window() {
+    let config = quiet(prop_config(512));
+    let cases = config.cases as usize;
+    let t = run_closes(&mut TestRunner::new(config)).unwrap();
+    eprintln!("{cases} close cases: {t:?}");
+    assert!(t.checked * 1000 >= cases * CLOSED_CHECKED, "{t:?}");
+}
+
+/// Closes the judge passed and the oracle checked exactly, in ‰ of [`run_closes`]' cases: at
+/// least this many. Measured 252-269‰ over seeds 1-6 of 4096 cases (#724); the binomial
+/// deviation at 512 cases is 19‰, and this floor sits four of them below.
+const CLOSED_CHECKED: usize = 170;
 
 /// A write the judgment passes commutes with the window it was judged over (the oracle of
 /// [`commutes`]): no other author's record before it changed what it means. Histories mix
