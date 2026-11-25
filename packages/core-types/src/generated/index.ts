@@ -2135,34 +2135,34 @@ export type FeedFormat = "rgb8" | "gray8";
  */
 export type Handle = string;
 /**
- * A catalog file's state in this server (Decision 34).
+ * A catalog file's state in this server (Decision 34); `kind` says which.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FileState".
  */
 export type FileState =
   | {
-      state: "cached";
+      kind: "cached";
     }
   | {
-      state: "missing";
+      kind: "missing";
     }
   | {
-      state: "queued";
+      kind: "queued";
     }
   | {
       bytes: number;
-      state: "fetching";
+      kind: "fetching";
       total: number;
     }
   | {
+      kind: "failed";
       reason: string;
       /**
        * When the next fetch may start, ms since the Unix epoch (`retryAt`: the output
        * conventions, #571).
        */
       retryAt: number;
-      state: "failed";
     };
 /**
  * A decoded picture's memory layout.
@@ -6849,11 +6849,11 @@ export interface CacheStatus {
    * Eviction keeps `bytes` at or below this (Decision 12).
    */
   capBytes: number;
-  entries: number;
+  entriesTotal: number;
   /**
    * Entries with at least one pin (never evicted).
    */
-  pinned: number;
+  pinnedTotal: number;
 }
 /**
  * One recipe's share of the cache.
@@ -6863,7 +6863,7 @@ export interface CacheStatus {
  */
 export interface RecipeUsage {
   bytes: number;
-  entries: number;
+  entriesTotal: number;
 }
 /**
  * The limits of this job's calls and results.
@@ -7652,33 +7652,36 @@ export interface DiagnosticsReport {
    */
   blobs: number;
   /**
+   * Entries stored per kind (`byKind`).
+   */
+  byKind: {
+    [k: string]: number;
+  };
+  /**
+   * Every project this server was told about, with its flag now (`byProject`).
+   */
+  byProject: {
+    [k: string]: ProjectPolicy;
+  };
+  /**
    * The `j-*` files' bytes (blobs not included).
    */
   bytes: number;
   code?: string;
   consent: ConsentState;
   /**
-   * Entries dropped since the journal opened.
+   * Entries dropped since the journal opened (`droppedTotal`).
    */
-  dropped: number;
-  files: number;
+  droppedTotal: number;
   /**
-   * Entries stored per kind.
+   * The `j-*` files (`filesTotal`).
    */
-  kinds: {
-    [k: string]: number;
-  };
-  newest?: number;
+  filesTotal: number;
+  newestAt?: number;
   /**
-   * The oldest entry's `ts` and the newest's (ms since the epoch).
+   * The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
    */
-  oldest?: number;
-  /**
-   * Every project this server was told about, with its flag now.
-   */
-  projects: {
-    [k: string]: ProjectPolicy;
-  };
+  oldestAt?: number;
   /**
    * Entries not written since the journal opened because their project's flag was not
    * known (not open here): not drops, but a sign a caller forgot to open a project.
@@ -8837,19 +8840,20 @@ export interface FontFileRef {
 }
 /**
  * One font file. `entry` and `style` name its catalog style, when the catalog lists it;
- * `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.
+ * `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;
+ * `cache` its state in the font cache.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FontFileStatus".
  */
 export interface FontFileStatus {
+  cache: FileState;
   entry?: string;
   family: string;
   italic: boolean;
   keys: string[];
   sha256: string;
   size: number;
-  state: FileState;
   style?: string;
   weight: number;
 }
@@ -9810,9 +9814,9 @@ export interface Incompatible {
    */
   missing?: string[];
   /**
-   * The package's `hostApi` range.
+   * The package's `hostApi` range: the host API it wants.
    */
-  range: string;
+  wanted: string;
 }
 /**
  * `in/inputs.local.json` (module docs): each name's place where the worker runs.
@@ -10397,15 +10401,18 @@ export interface JournalStatus {
   bytes: number;
   code?: string;
   /**
-   * Entries dropped since the journal opened.
+   * Entries dropped since the journal opened (`droppedTotal`).
    */
-  dropped: number;
-  files: number;
-  newest?: number;
+  droppedTotal: number;
   /**
-   * The oldest entry's `ts` and the newest's (ms since the epoch).
+   * The `j-*` files (`filesTotal`).
    */
-  oldest?: number;
+  filesTotal: number;
+  newestAt?: number;
+  /**
+   * The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
+   */
+  oldestAt?: number;
   /**
    * Entries not written since the journal opened because their project's flag was not
    * known (not open here): not drops, but a sign a caller forgot to open a project.
@@ -10953,9 +10960,9 @@ export interface NodeExcluded {
    */
   node: string;
   /**
-   * The plugin's Node range (`runtime.node`), as `VersionReq` prints it.
+   * The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.
    */
-  range: string;
+  wanted: string;
 }
 /**
  * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
@@ -12162,7 +12169,8 @@ export interface PluginInfo {
   versions: VersionInfo[];
 }
 /**
- * An advisory with the role that signed it.
+ * An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed
+ * file's `versions` range is `versionRange` there (#571).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SignedAdvisory".
@@ -12184,7 +12192,7 @@ export interface SignedAdvisory {
   /**
    * A semver range of affected versions.
    */
-  versions: string;
+  versionRange: string;
 }
 /**
  * One published version.
@@ -12915,17 +12923,17 @@ export interface ProxyResult {
   /**
    * The decoder's backend.
    */
-  decoder: string;
+  decoderName: string;
+  /**
+   * The proxy's coded size.
+   */
+  dimensions: Size;
   fellBack?: ProxyFallback[];
   /**
    * Proxy frames: the original's presented frames.
    */
   frames: number;
   key: string;
-  /**
-   * The proxy's coded size.
-   */
-  size: Size;
   tier: ProxyTier;
   toneMapped?: ToneMapped;
 }
@@ -12970,13 +12978,13 @@ export interface ProxyTierStatus {
 export interface PurgeReport {
   blobs: number;
   /**
-   * Files deleted or rewritten.
+   * Files deleted or rewritten (`filesTotal`).
    */
-  files: number;
+  filesTotal: number;
   /**
-   * Entries.
+   * Entries (`removedTotal`).
    */
-  removed: number;
+  removedTotal: number;
 }
 /**
  * The GPU a qualified encoder's check ran on, by PCI ids.
@@ -13096,8 +13104,10 @@ export interface VerifyReport {
  *   and its record; or, with `fork_group`, the branch that group makes (`branch` its name,
  *   `fork_hash` absent: its record is written then); none for a group that cannot be made
  *   for want of a fork (`NO_COMMON_HISTORY`);
- * - `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;
- * - `server`: the writer's server id (`unknown` when it cannot be told);
+ * - `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;
+ *   `origin`: the first row's;
+ * - `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be
+ *   told);
  * - `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group
  *   that makes none: it has neither records with ops nor checkpoints, and its child groups
  *   fork where it does);
@@ -13128,10 +13138,10 @@ export interface RecoverGroup {
   reasons: {
     [k: string]: number;
   };
-  records: number;
   recordsBranch: string;
+  recordsTotal: number;
   recoverable: boolean;
-  server: string;
+  serverId: string;
 }
 /**
  * [`Store::recover`](crate::Store::recover)'s answer: the groups as found (before `create`),
@@ -13236,7 +13246,7 @@ export interface RegistryStatus {
   /**
    * Advisories in scope of the trusted set.
    */
-  advisories: number;
+  advisoriesTotal: number;
   /**
    * `trust.freshness`: `relaxed` for local folders unless set to `strict`.
    */
@@ -13259,7 +13269,7 @@ export interface RegistryStatus {
   /**
    * Plugins listed (with at least one version), yanked-only ones included.
    */
-  plugins: number;
+  pluginsTotal: number;
   /**
    * The root this registry is trusted through (also the name of its trust directory).
    */
@@ -13277,10 +13287,10 @@ export interface RegistryStatus {
  * via the `definition` "TrustedVersions".
  */
 export interface TrustedVersions {
-  root: number;
-  snapshot?: number;
-  targets?: number;
-  timestamp?: number;
+  rootVersion: number;
+  snapshotVersion?: number;
+  targetsVersion?: number;
+  timestampVersion?: number;
 }
 /**
  * `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,

@@ -540,10 +540,10 @@ export const RecoverGroupSchema = Schema.Struct({
   origin: Schema.String,
   problems: Schema.mutable(Schema.Array(ConflictSchema)),
   reasons: Schema.Record(Schema.String, Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
-  records: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   recordsBranch: Schema.String,
+  recordsTotal: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   recoverable: Schema.Boolean,
-  server: Schema.String,
+  serverId: Schema.String,
 });
 export const recoverGroupMatches: Same<typeof RecoverGroupSchema.Type, T.RecoverGroup> = true;
 export const SkippedFileSchema = Schema.Struct({

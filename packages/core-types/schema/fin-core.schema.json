@@ -2883,12 +2883,12 @@
           "minimum": 0,
           "type": "integer"
         },
-        "entries": {
+        "entriesTotal": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "pinned": {
+        "pinnedTotal": {
           "description": "Entries with at least one pin (never evicted).",
           "format": "uint64",
           "minimum": 0,
@@ -2897,9 +2897,9 @@
       },
       "required": [
         "bytes",
-        "entries",
+        "entriesTotal",
         "capBytes",
-        "pinned",
+        "pinnedTotal",
         "byRecipe"
       ],
       "type": "object"
@@ -4817,6 +4817,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "byKind": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Entries stored per kind (`byKind`).",
+          "type": "object"
+        },
+        "byProject": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ProjectPolicy"
+          },
+          "description": "Every project this server was told about, with its flag now (`byProject`).",
+          "type": "object"
+        },
         "bytes": {
           "description": "The `j-*` files' bytes (blobs not included).",
           "format": "uint64",
@@ -4829,43 +4845,28 @@
         "consent": {
           "$ref": "#/$defs/ConsentState"
         },
-        "dropped": {
-          "description": "Entries dropped since the journal opened.",
+        "droppedTotal": {
+          "description": "Entries dropped since the journal opened (`droppedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
+        "filesTotal": {
+          "description": "The `j-*` files (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "kinds": {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "description": "Entries stored per kind.",
-          "type": "object"
-        },
-        "newest": {
+        "newestAt": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "oldest": {
-          "description": "The oldest entry's `ts` and the newest's (ms since the epoch).",
+        "oldestAt": {
+          "description": "The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "projects": {
-          "additionalProperties": {
-            "$ref": "#/$defs/ProjectPolicy"
-          },
-          "description": "Every project this server was told about, with its flag now.",
-          "type": "object"
         },
         "skippedUnknownProject": {
           "default": 0,
@@ -4881,13 +4882,13 @@
       "required": [
         "consent",
         "state",
-        "files",
+        "filesTotal",
         "bytes",
         "blobs",
         "blobBytes",
-        "dropped",
-        "kinds",
-        "projects"
+        "droppedTotal",
+        "byKind",
+        "byProject"
       ],
       "type": "object"
     },
@@ -7370,42 +7371,42 @@
       "type": "object"
     },
     "FileState": {
-      "description": "A catalog file's state in this server (Decision 34).",
+      "description": "A catalog file's state in this server (Decision 34); `kind` says which.",
       "oneOf": [
         {
           "properties": {
-            "state": {
+            "kind": {
               "const": "cached",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
         {
           "description": "Not cached and not queued: never requested, or background fetching is off.",
           "properties": {
-            "state": {
+            "kind": {
               "const": "missing",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
         {
           "properties": {
-            "state": {
+            "kind": {
               "const": "queued",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
@@ -7416,7 +7417,7 @@
               "minimum": 0,
               "type": "integer"
             },
-            "state": {
+            "kind": {
               "const": "fetching",
               "type": "string"
             },
@@ -7427,7 +7428,7 @@
             }
           },
           "required": [
-            "state",
+            "kind",
             "bytes",
             "total"
           ],
@@ -7435,6 +7436,10 @@
         },
         {
           "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
             "reason": {
               "type": "string"
             },
@@ -7442,14 +7447,10 @@
               "description": "When the next fetch may start, ms since the Unix epoch (`retryAt`: the output\nconventions, #571).",
               "format": "int64",
               "type": "integer"
-            },
-            "state": {
-              "const": "failed",
-              "type": "string"
             }
           },
           "required": [
-            "state",
+            "kind",
             "reason",
             "retryAt"
           ],
@@ -7761,8 +7762,11 @@
       "type": "object"
     },
     "FontFileStatus": {
-      "description": "One font file. `entry` and `style` name its catalog style, when the catalog lists it;\n`keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.",
+      "description": "One font file. `entry` and `style` name its catalog style, when the catalog lists it;\n`keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;\n`cache` its state in the font cache.",
       "properties": {
+        "cache": {
+          "$ref": "#/$defs/FileState"
+        },
         "entry": {
           "type": "string"
         },
@@ -7786,9 +7790,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "state": {
-          "$ref": "#/$defs/FileState"
-        },
         "style": {
           "type": "string"
         },
@@ -7806,7 +7807,7 @@
         "weight",
         "italic",
         "keys",
-        "state"
+        "cache"
       ],
       "type": "object"
     },
@@ -9962,13 +9963,13 @@
           },
           "type": "array"
         },
-        "range": {
-          "description": "The package's `hostApi` range.",
+        "wanted": {
+          "description": "The package's `hostApi` range: the host API it wants.",
           "type": "string"
         }
       },
       "required": [
-        "range",
+        "wanted",
         "host"
       ],
       "type": "object"
@@ -12334,24 +12335,25 @@
         "code": {
           "type": "string"
         },
-        "dropped": {
-          "description": "Entries dropped since the journal opened.",
+        "droppedTotal": {
+          "description": "Entries dropped since the journal opened (`droppedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
+        "filesTotal": {
+          "description": "The `j-*` files (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "newest": {
+        "newestAt": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "oldest": {
-          "description": "The oldest entry's `ts` and the newest's (ms since the epoch).",
+        "oldestAt": {
+          "description": "The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -12369,11 +12371,11 @@
       },
       "required": [
         "state",
-        "files",
+        "filesTotal",
         "bytes",
         "blobs",
         "blobBytes",
-        "dropped"
+        "droppedTotal"
       ],
       "type": "object"
     },
@@ -15834,13 +15836,13 @@
           "description": "The Node this host runs plugins on.",
           "type": "string"
         },
-        "range": {
-          "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it.",
+        "wanted": {
+          "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.",
           "type": "string"
         }
       },
       "required": [
-        "range",
+        "wanted",
         "node"
       ],
       "type": "object"
@@ -21170,9 +21172,17 @@
         "codec": {
           "$ref": "#/$defs/ProxyCodec"
         },
-        "decoder": {
+        "decoderName": {
           "description": "The decoder's backend.",
           "type": "string"
+        },
+        "dimensions": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The proxy's coded size."
         },
         "fellBack": {
           "items": {
@@ -21189,14 +21199,6 @@
         "key": {
           "type": "string"
         },
-        "size": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Size"
-            }
-          ],
-          "description": "The proxy's coded size."
-        },
         "tier": {
           "$ref": "#/$defs/ProxyTier"
         },
@@ -21210,10 +21212,10 @@
         "codec",
         "backend",
         "class",
-        "decoder",
+        "decoderName",
         "frames",
         "bytes",
-        "size"
+        "dimensions"
       ],
       "type": "object"
     },
@@ -21338,22 +21340,22 @@
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
-          "description": "Files deleted or rewritten.",
+        "filesTotal": {
+          "description": "Files deleted or rewritten (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "removed": {
-          "description": "Entries.",
+        "removedTotal": {
+          "description": "Entries (`removedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "removed",
-        "files",
+        "removedTotal",
+        "filesTotal",
         "blobs"
       ],
       "type": "object"
@@ -22063,7 +22065,7 @@
           "minimum": 0,
           "type": "integer"
         },
-        "entries": {
+        "entriesTotal": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -22071,7 +22073,7 @@
       },
       "required": [
         "bytes",
-        "entries"
+        "entriesTotal"
       ],
       "type": "object"
     },
@@ -22093,7 +22095,7 @@
     },
     "RecoverGroup": {
       "additionalProperties": false,
-      "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;\n- `server`: the writer's server id (`unknown` when it cannot be told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
+      "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;\n  `origin`: the first row's;\n- `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be\n  told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
       "properties": {
         "branch": {
           "type": "string"
@@ -22155,18 +22157,18 @@
           },
           "type": "object"
         },
-        "records": {
+        "recordsBranch": {
+          "type": "string"
+        },
+        "recordsTotal": {
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
-        "recordsBranch": {
-          "type": "string"
-        },
         "recoverable": {
           "type": "boolean"
         },
-        "server": {
+        "serverId": {
           "type": "string"
         }
       },
@@ -22175,10 +22177,10 @@
         "recordsBranch",
         "branch",
         "forkSeq",
-        "records",
+        "recordsTotal",
         "reasons",
         "origin",
-        "server",
+        "serverId",
         "firstCommittedAt",
         "name",
         "children",
@@ -22404,7 +22406,7 @@
     "RegistryStatus": {
       "description": "One added registry (spec §5.1: `registry.json` and the trusted set).",
       "properties": {
-        "advisories": {
+        "advisoriesTotal": {
           "description": "Advisories in scope of the trusted set.",
           "format": "uint32",
           "minimum": 0,
@@ -22436,7 +22438,7 @@
         "path": {
           "type": "string"
         },
-        "plugins": {
+        "pluginsTotal": {
           "description": "Plugins listed (with at least one version), yanked-only ones included.",
           "format": "uint32",
           "minimum": 0,
@@ -22464,8 +22466,8 @@
         "rootSha256",
         "freshness",
         "trusted",
-        "plugins",
-        "advisories",
+        "pluginsTotal",
+        "advisoriesTotal",
         "maxStaleDays"
       ],
       "type": "object"
@@ -24472,7 +24474,7 @@
       "type": "string"
     },
     "SignedAdvisory": {
-      "description": "An advisory with the role that signed it.",
+      "description": "An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed\nfile's `versions` range is `versionRange` there (#571).",
       "properties": {
         "action": {
           "$ref": "#/$defs/AdvisoryAction"
@@ -24497,7 +24499,7 @@
         "url": {
           "type": "string"
         },
-        "versions": {
+        "versionRange": {
           "description": "A semver range of affected versions.",
           "type": "string"
         }
@@ -24506,7 +24508,7 @@
         "signedBy",
         "id",
         "plugin",
-        "versions",
+        "versionRange",
         "severity",
         "action",
         "summary"
@@ -27241,29 +27243,29 @@
     "TrustedVersions": {
       "description": "The versions of the trusted metadata roles; a role not yet fetched has none.",
       "properties": {
-        "root": {
+        "rootVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "snapshot": {
+        "snapshotVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "targets": {
+        "targetsVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "timestamp": {
+        "timestampVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "root"
+        "rootVersion"
       ],
       "type": "object"
     },
