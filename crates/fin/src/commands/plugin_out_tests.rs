@@ -17,7 +17,7 @@ fn check(id: &str, doc: &Value) -> Result<(), String> {
 fn entry() -> Value {
     json!({
         "id": "local", "kind": "local", "rootSha256": "ab", "freshness": "relaxed",
-        "trusted": { "root": 1 }, "plugins": 0, "advisories": 0, "maxStaleDays": 30,
+        "trusted": { "rootVersion": 1 }, "pluginsTotal": 0, "advisoriesTotal": 0, "maxStaleDays": 30,
         "addedBy": "person", "addedAt": 0,
     })
 }
@@ -30,7 +30,7 @@ fn report() -> Value {
 }
 
 fn refresh(result: Value) -> Value {
-    json!({ "byHuman": true, "results": [result], "applied": { "revoked": [], "updated": [] } })
+    json!({ "byHuman": true, "results": [result], "applied": { "revoked": [], "updates": [] } })
 }
 
 #[test]

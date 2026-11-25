@@ -138,15 +138,15 @@ describe("registries", () => {
     const human = await run(plugins.refresh("team", CONSOLE));
     expect(human.byHuman).toBe(true);
     expect(human.results[0]).toMatchObject({ id: "team", kind: "refreshed" });
-    expect(tables.registry("team")?.lastRefresh).toEqual({ at: now, by: "console:console", byHuman: true, ok: true });
+    expect(tables.registry("team")?.lastRefresh).toEqual({ endedAt: now, by: "console:console", byHuman: true, ok: true });
     // A script on this machine is not a person: recorded as such.
     now += 5000;
     const script = await run(plugins.refresh(undefined, LOCAL));
     expect(script.byHuman).toBe(false);
-    expect(tables.registry("team")?.lastRefresh).toEqual({ at: now, by: "local:local", byHuman: false, ok: true });
+    expect(tables.registry("team")?.lastRefresh).toEqual({ endedAt: now, by: "local:local", byHuman: false, ok: true });
     const status = await run(plugins.status("team"));
-    expect(status.plugins).toBe(1);
-    expect(status.trusted.timestamp).toBeGreaterThan(0);
+    expect(status.pluginsTotal).toBe(1);
+    expect(status.trusted.timestampVersion).toBeGreaterThan(0);
     expect(status.lastRefresh?.byHuman).toBe(false);
   });
 
@@ -227,10 +227,10 @@ describe("registries", () => {
     expect(await code(plugins.remove("team"))).toBe("REGISTRY_NOT_FOUND");
     // Re-adding the same root resumes from the trusted versions.
     const again = await run(plugins.add(addReq(r), CONSOLE));
-    expect(again.trusted.timestamp).toBeGreaterThan(0);
+    expect(again.trusted.timestampVersion).toBeGreaterThan(0);
     await run(plugins.remove("team"));
     await run(plugins.forget(r.rootSha256));
-    expect((await run(plugins.add(addReq(r), CONSOLE))).trusted.timestamp).toBeUndefined();
+    expect((await run(plugins.add(addReq(r), CONSOLE))).trusted.timestampVersion).toBeUndefined();
   });
 
   test("a_damaged_registry_does_not_hide_the_others", async () => {

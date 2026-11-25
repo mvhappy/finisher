@@ -128,25 +128,25 @@ export function listingLines(l: Listing): string[] {
     const missing = i.missing ?? [];
     const why =
       missing.length === 0
-        ? `needs host API ${safe(i.range)} (this host ${safe(i.host)})`
-        : `requires ${missing.map(safe).join(", ")}, which this host lacks (host API ${safe(i.range)}, this host ${safe(i.host)})`;
+        ? `needs host API ${safe(i.wanted)} (this host ${safe(i.host)})`
+        : `requires ${missing.map(safe).join(", ")}, which this host lacks (host API ${safe(i.wanted)}, this host ${safe(i.host)})`;
     out.push(`  not installable here: ${why}`);
   }
   const p = l.platformExcluded;
   if (p != null) out.push(`  not installable here: runs on ${p.platforms.map(safe).join(", ")} (this host ${safe(p.platform)})`);
   const n = l.nodeExcluded;
-  if (n != null) out.push(`  not installable here: needs Node ${safe(n.range)} (this host ${safe(n.node)})`);
+  if (n != null) out.push(`  not installable here: needs Node ${safe(n.wanted)} (this host ${safe(n.node)})`);
   return out;
 }
 
 /** A registry as lines for `registry ls` and `registry status`. */
 export function registryLines(e: RegistryEntry): string[] {
-  const last = e.lastRefresh === undefined ? "never refreshed" : `refreshed ${new Date(e.lastRefresh.at).toISOString()}${e.lastRefresh.ok ? "" : ` (failed: ${safe(e.lastRefresh.code ?? "error")})`}`;
+  const last = e.lastRefresh === undefined ? "never refreshed" : `refreshed ${new Date(e.lastRefresh.endedAt).toISOString()}${e.lastRefresh.ok ? "" : ` (failed: ${safe(e.lastRefresh.code ?? "error")})`}`;
   const stale = e.staleDays == null ? "" : `, ${safe(e.staleDays)} days past expiry (up to ${safe(e.maxStaleDays)} allowed)`;
   return [
     `${safe(e.id)}  ${safe(e.path ?? "")}`,
     `  root ${safe(e.rootSha256)}`,
-    `  ${safe(e.plugins)} plugins, ${safe(e.advisories)} advisories, ${last}${stale}`,
+    `  ${safe(e.pluginsTotal)} plugins, ${safe(e.advisoriesTotal)} advisories, ${last}${stale}`,
   ];
 }
 

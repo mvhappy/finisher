@@ -1,7 +1,7 @@
 //! Whether this host can run a package by its host API (arch D39, #300), by its platforms
 //! (#481) and by a node plugin's Node range (#535): the one check behind the validator's
-//! `PLUGIN_HOST_API {range, host, missing?}`, `PLUGIN_PLATFORM {platforms, platform}` and
-//! `PLUGIN_NODE_VERSION {range, node}`, and registry search's `Listing.incompatible` (#428),
+//! `PLUGIN_HOST_API {wanted, host, missing?}`, `PLUGIN_PLATFORM {platforms, platform}` and
+//! `PLUGIN_NODE_VERSION {wanted, node}`, and registry search's `Listing.incompatible` (#428),
 //! `Listing.platformExcluded` and `Listing.nodeExcluded`, so the two never disagree.
 
 use std::collections::BTreeSet;
@@ -17,8 +17,8 @@ use crate::manifest::{Platform, PluginKind};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Incompatible {
-    /// The package's `hostApi` range.
-    pub range: String,
+    /// The package's `hostApi` range: the host API it wants.
+    pub wanted: String,
     /// This host's API version.
     pub host: String,
     /// The required feature ids this host lacks, sorted; omitted when none.
@@ -33,7 +33,7 @@ impl Incompatible {
         if !self.in_range() {
             why.push(format!(
                 "the plugin needs host API {}; this host is {}",
-                self.range, self.host
+                self.wanted, self.host
             ));
         }
         if !self.missing.is_empty() {
@@ -45,9 +45,9 @@ impl Incompatible {
         why.join("; ")
     }
 
-    /// Whether `range` admits `host` (the refusal is then only `missing`).
+    /// Whether `wanted` admits `host` (the refusal is then only `missing`).
     pub fn in_range(&self) -> bool {
-        match (VersionReq::parse(&self.range), Version::parse(&self.host)) {
+        match (VersionReq::parse(&self.wanted), Version::parse(&self.host)) {
             (Ok(r), Ok(h)) => r.matches(&h),
             _ => false,
         }
@@ -78,7 +78,7 @@ pub fn incompatible(
     let missing = missing(requires, features);
     let in_range = range.matches(host_api);
     (!in_range || !missing.is_empty()).then(|| Incompatible {
-        range: range.to_string(),
+        wanted: range.to_string(),
         host: host_api.to_string(),
         missing,
     })
@@ -132,8 +132,8 @@ pub fn platform_excluded(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeExcluded {
-    /// The plugin's Node range (`runtime.node`), as `VersionReq` prints it.
-    pub range: String,
+    /// The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.
+    pub wanted: String,
     /// The Node this host runs plugins on.
     pub node: String,
 }
@@ -143,7 +143,7 @@ impl NodeExcluded {
     pub fn message(&self) -> String {
         format!(
             "the plugin needs Node {}; this host runs {}",
-            self.range, self.node
+            self.wanted, self.node
         )
     }
 }
@@ -154,7 +154,7 @@ impl NodeExcluded {
 pub fn node_excluded(range: Option<&VersionReq>, host: Option<&Version>) -> Option<NodeExcluded> {
     let (range, host) = (range?, host?);
     (!range.matches(host)).then(|| NodeExcluded {
-        range: range.to_string(),
+        wanted: range.to_string(),
         node: host.to_string(),
     })
 }

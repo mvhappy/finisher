@@ -443,7 +443,7 @@ fn a_required_feature_the_host_lacks_is_host_api() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     let e = &errs[0];
     assert_eq!(e.code, "PLUGIN_HOST_API");
-    assert_eq!(e.details["range"], json!("^1.0"));
+    assert_eq!(e.details["wanted"], json!("^1.0"));
     assert_eq!(
         e.details["host"],
         json!(fin_plugin_api::host_api().to_string())
@@ -480,7 +480,7 @@ fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
     assert_eq!(errs[0].code, "PLUGIN_HOST_API");
     assert_eq!(
         errs[0].details,
-        json!({ "range": "^2.0", "host": fin_plugin_api::host_api().to_string() })
+        json!({ "wanted": "^2.0", "host": fin_plugin_api::host_api().to_string() })
             .as_object()
             .unwrap()
             .clone()
@@ -502,7 +502,7 @@ fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
     );
     let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
-    assert_eq!(errs[0].details["range"], json!("^2.0"));
+    assert_eq!(errs[0].details["wanted"], json!("^2.0"));
     assert_eq!(errs[0].details["missing"], json!(["call:media.frames"]));
 }
 
@@ -734,7 +734,7 @@ fn legacy_host_api_outcomes() {
         if let Some(e) = host.first() {
             // `{range, host}` only: a legacy manifest requires no ids.
             assert_eq!(e.details.len(), 2, "{range}: {e:?}");
-            assert_eq!(e.details["range"], json!(range));
+            assert_eq!(e.details["wanted"], json!(range));
         }
     }
 }

@@ -196,8 +196,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
           revoked.push(...one.revoked);
           updates.push(...one.updates);
         }
-        const updated = updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version }));
-        return { byHuman: by.present, results, applied: { revoked, updated }, updates };
+        return { byHuman: by.present, results, applied: { revoked, updates: updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version })) }, updates };
       }),
     problems: () => [...problems, ...content.problems()],
     content,

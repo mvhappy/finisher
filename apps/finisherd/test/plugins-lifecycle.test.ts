@@ -678,7 +678,7 @@ describe("updates", () => {
     publish(s.reg, { packages: [code("@acme/tool", "1.1.0", [{ perm: "project:read" }, NET])] });
     // A person's refresh installs nothing that widens; the old version keeps running.
     const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revoked: [], updated: [] });
+    expect(refreshed.applied).toEqual({ revoked: [], updates: [] });
     expect(s.tables.installedOne("@acme/tool")?.version).toBe("1.0.0");
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool", update: true }, as(CONSOLE)));
     expect([plan.action, plan.from]).toEqual(["update", "1.0.0"]);
@@ -710,7 +710,7 @@ describe("updates", () => {
     await install(s, "@acme/manual");
     publish(s.reg, { packages: ["@acme/pack@1.1.0", "@acme/manual@1.1.0"] });
     const first = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(first.applied.updated).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
+    expect(first.applied.updates).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.1.0", autoUpdate: true, enabled: true, state: "active" });
     // Automatic updates are off by default.
     expect(s.tables.installedOne("@acme/manual")?.version).toBe("1.0.0");
@@ -718,7 +718,7 @@ describe("updates", () => {
     // 1.2 turns into code with network access: that widens, so it waits for a person.
     publish(s.reg, { packages: [code("@acme/pack", "1.2.0", [NET])] });
     const second = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(second.applied.updated).toEqual([]);
+    expect(second.applied.updates).toEqual([]);
     expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.1.0");
     // Nothing of the declined plan is left behind.
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM plugin_plans").get()).toEqual({ n: 0 });
@@ -730,7 +730,7 @@ describe("updates", () => {
     await install(s, "@acme/pack", { autoUpdate: true });
     publish(s.reg, { packages: ["@acme/prompts@1.1.0", "@acme/pack@1.1.0"] });
     const r = await run(s.plugins.refresh("team", CONSOLE));
-    expect(r.applied.updated.map((u) => u.id)).toEqual(["@acme/pack"]);
+    expect(r.applied.updates.map((u) => u.id)).toEqual(["@acme/pack"]);
     expect(s.tables.installedOne("@acme/prompts")?.version).toBe("1.0.0");
     // A person may still update it, from a plan that says it is agent-facing.
     const { plan } = await run(s.life.plan({ id: "@acme/prompts", update: true }, CONSOLE));
@@ -748,15 +748,15 @@ describe("updates", () => {
     for (const by of [AGENT, LOCAL]) {
       const r = await run(s.h["registry.refresh"]({ id: "team" }, as(by, ["plugin.read"])));
       expect(r.byHuman).toBe(false);
-      expect(r.applied.updated).toEqual([]);
+      expect(r.applied.updates).toEqual([]);
     }
     // The metadata moved and the advisory applied; the update waits for a person.
-    expect((await run(s.plugins.status("team"))).trusted.snapshot).toBeGreaterThan(trusted.snapshot!);
+    expect((await run(s.plugins.status("team"))).trusted.snapshotVersion).toBeGreaterThan(trusted.snapshotVersion!);
     expect(s.tables.installedOne("@acme/bad")).toMatchObject({ state: "revoked", enabled: false });
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.0.0", state: "active" });
     expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => [r.principalKind, r.code, r.details])).toEqual([["agent", "PLUGIN_REVOKED", { pluginId: "@acme/bad", version: "1.0.0", registryId: "team", code: "PLUGIN_REVOKED" }]]);
     // A person's refresh installs it.
-    expect((await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).applied.updated).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
+    expect((await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).applied.updates).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
   });
 
   test("advisory_disable_on_refresh", async () => {
@@ -792,7 +792,7 @@ describe("updates", () => {
     expect(await codeOf(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).toMatch(/^(TUF_|REGISTRY_)/);
     const all = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
     expect(all.results[0]?.kind).toBe("failed");
-    expect(all.applied).toEqual({ revoked: [], updated: [] });
+    expect(all.applied).toEqual({ revoked: [], updates: [] });
     expect(snapshot()).toEqual(before);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: true, state: "active" });
     // A plan from it fails with the refresh's error.

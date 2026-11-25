@@ -101,8 +101,8 @@ pub struct VersionInfo {
     pub sha256: String,
 }
 
-/// An advisory with the role that signed it (fin-registry's `SignedAdvisory`, its `Advisory`
-/// flattened).
+/// An advisory with the role that signed it (fin-registry's `SignedAdvisory`, which answers
+/// as its `AdvisoryAnswer`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedAdvisory {
@@ -111,7 +111,7 @@ pub struct SignedAdvisory {
     pub id: String,
     pub plugin: String,
     /// A semver range of affected versions.
-    pub versions: String,
+    pub version_range: String,
     pub severity: Severity,
     pub action: AdvisoryAction,
     pub summary: String,
@@ -403,8 +403,8 @@ pub struct RegistryEntry {
     /// `relaxed` or `strict`.
     pub freshness: String,
     pub trusted: TrustedVersions,
-    pub plugins: u32,
-    pub advisories: u32,
+    pub plugins_total: u32,
+    pub advisories_total: u32,
     #[serde(default)]
     pub stale_days: Option<u16>,
     pub max_stale_days: u16,
@@ -421,23 +421,23 @@ pub struct RegistryEntry {
 
 /// The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrustedVersions {
-    pub root: u64,
+    pub root_version: u64,
     #[serde(default)]
-    pub timestamp: Option<u64>,
+    pub timestamp_version: Option<u64>,
     #[serde(default)]
-    pub snapshot: Option<u64>,
+    pub snapshot_version: Option<u64>,
     #[serde(default)]
-    pub targets: Option<u64>,
+    pub targets_version: Option<u64>,
 }
 
 /// A registry's last refresh by this server (`RegistryEntry.lastRefresh`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LastRefresh {
-    /// Milliseconds since the Unix epoch.
-    pub at: UnixMs,
+    /// When it ended, milliseconds since the Unix epoch.
+    pub ended_at: UnixMs,
     pub by: String,
     pub by_human: bool,
     pub ok: bool,
@@ -531,7 +531,7 @@ pub struct RefreshApplied {
     /// Versions a signed `disable` advisory revoked.
     pub revoked: Vec<Revoked>,
     /// Content packs updated automatically (a person's refresh only).
-    pub updated: Vec<Updated>,
+    pub updates: Vec<Updated>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

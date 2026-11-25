@@ -92,5 +92,5 @@ export interface RefreshApplied {
   /** Versions a signed `disable` advisory revoked (any principal's refresh). */
   readonly revoked: ReadonlyArray<{ readonly id: string; readonly version: string; readonly advisory: string }>;
   /** Content packs updated automatically (a person's refresh only, nothing widening). */
-  readonly updated: ReadonlyArray<{ readonly id: string; readonly from: string; readonly to: string }>;
+  readonly updates: ReadonlyArray<{ readonly id: string; readonly from: string; readonly to: string }>;
 }

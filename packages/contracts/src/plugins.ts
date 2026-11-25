@@ -52,7 +52,7 @@ export type RegistryEntry = Omit<RegistryStatus, "path"> & {
   readonly addedAt: number;
   /** The last refresh this server made of it, whoever asked. */
   readonly lastRefresh?: {
-    readonly at: number;
+    readonly endedAt: number;
     readonly by: string;
     readonly byHuman: boolean;
     readonly ok: boolean;
