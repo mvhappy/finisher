@@ -272,7 +272,7 @@ pub(crate) fn phased(
         Ok(Ok(())) => true,
         Ok(Err(e)) => {
             let e: CoreError = e.into();
-            let fatal = e.details["reason"] == "DISCONNECTED";
+            let fatal = e.code == "DB_ERROR" && e.details["reason"] == "DISCONNECTED";
             inner.events.emit(error_json(&json!(e), fatal));
             !fatal
         }
