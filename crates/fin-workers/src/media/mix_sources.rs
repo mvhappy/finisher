@@ -269,7 +269,7 @@ impl<'a> Opener<'a> {
         let Some(dir) = self.inputs.dir(&entry.input) else {
             return false;
         };
-        let Ok(mut src) = CachedSource::open(dir, &entry.key) else {
+        let Ok(mut src) = CachedSource::open(dir.path(), &entry.key) else {
             return false;
         };
         let (per, frames) = (src.entry().layout.chunk_frames(), src.entry().frames);
@@ -360,7 +360,7 @@ impl<'a> Opener<'a> {
                 }
                 let entry = &self.manifest.pcm[&item.asset];
                 let opened = match self.inputs.dir(&entry.input) {
-                    Some(dir) => CachedSource::open(dir, &entry.key),
+                    Some(dir) => CachedSource::open(dir.path(), &entry.key),
                     None => Err(CoreError::new("NOT_FOUND", "the entry is not bound")),
                 };
                 match opened {
