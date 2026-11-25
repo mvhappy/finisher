@@ -8,17 +8,6 @@ use crate::registry_output::{lines_of, output_of};
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
     Command {
-        output: output_of::<crate::commands::media_caps::out::CapsOutput>(),
-        ..read(
-            930,
-            "media.caps",
-            "media",
-            "",
-            "codecs, GPU and worker versions of this machine's media worker (server only)",
-            || schema_of::<project::NoArgs>("media.caps"),
-        )
-    },
-    Command {
         output: output_of::<cache::out::CacheStatusOutput>(),
         ..read(
             940,
@@ -38,72 +27,6 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
             "[--to <GiB>]",
             "evict unpinned media cache entries down to the cap or lower (human-only: the server refuses fin, HUMAN_ONLY exit 7)",
             || schema_of::<cache::GcArgs>("cache.gc"),
-        )
-    },
-    Command {
-        output: output_of::<crate::commands::media_caps::out::ProbeOutput>(),
-        ..read(
-            960,
-            "media.probe",
-            "media",
-            "<asset>",
-            "decode an asset's first frame: backend, class, in-band HDR (server only; commits nothing)",
-            || schema_of::<crate::commands::media_probe::ProbeArgs>("media.probe"),
-        )
-    },
-    Command {
-        output: output_of::<crate::commands::media_caps::out::ProxyOutput>(),
-        ..read(
-            970,
-            "media.proxy",
-            "media",
-            "<asset> [--tier 540|1080] [--codec h264|av1] [--no-wait]",
-            "make or find a video asset's proxy (server only; H.264 without a hardware encoder: CODEC_UNAVAILABLE exit 5)",
-            || schema_of::<crate::commands::media_proxy::ProxyArgs>("media.proxy"),
-        )
-    },
-    Command {
-        output: output_of::<crate::commands::media_caps::out::StatusOutput>(),
-        ..read(
-            980,
-            "media.status",
-            "media",
-            "<asset>",
-            "each proxy tier of an asset: ready, making (its job), failed or none (server only)",
-            || schema_of::<crate::commands::media_proxy::StatusArgs>("media.status"),
-        )
-    },
-    Command {
-        output: output_of::<crate::commands::media_caps::out::ThumbsOutput>(),
-        ..read(
-            990,
-            "media.thumbs",
-            "media",
-            "<asset> --at <t>[,<t>…] [--max-side <px>] | --strip [--tile-height <px>] [--no-wait]",
-            "thumbnails at source times, or the filmstrip, of a video asset (server only)",
-            || schema_of::<crate::commands::media_thumbs::ThumbsArgs>("media.thumbs"),
-        )
-    },
-    Command {
-        output: output_of::<crate::commands::media_caps::out::PcmOutput>(),
-        ..read(
-            1000,
-            "media.pcm",
-            "media",
-            "<asset> [--recipe pcm48|pcm16m] [--no-wait]",
-            "make or find an asset's PCM feed: pcm48 (48 kHz, mono kept mono) or pcm16m (16 kHz mono) (server only)",
-            || schema_of::<crate::commands::media_pcm::PcmArgs>("media.pcm"),
-        )
-    },
-    Command {
-        output: output_of::<crate::commands::media_caps::out::WaveOutput>(),
-        ..read(
-            1010,
-            "media.wave",
-            "media",
-            "<asset> [--no-wait]",
-            "make or find an asset's waveform peaks (5 levels of min/max pairs) and print their cache key (server only)",
-            || schema_of::<crate::commands::media_wave::WaveArgs>("media.wave"),
         )
     },
     Command {

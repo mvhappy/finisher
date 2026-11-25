@@ -32,6 +32,8 @@ pub mod keyframe;
 pub mod marker;
 #[path = "mask.rs"]
 pub mod mask;
+#[path = "media.rs"]
+pub mod media;
 #[path = "param.rs"]
 pub mod param;
 #[path = "project.rs"]
@@ -78,6 +80,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (caption::ORDER, caption::COMMANDS),
     (style::ORDER, style::COMMANDS),
     (eval::ORDER, eval::COMMANDS),
+    (media::ORDER, media::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -106,4 +109,5 @@ pub const ROWS: &[&[Row]] = &[
     caption::ROWS,
     style::ROWS,
     eval::ROWS,
+    media::ROWS,
 ];
