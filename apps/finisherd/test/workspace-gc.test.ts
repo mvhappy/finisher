@@ -207,6 +207,7 @@ describe("what gc deletes", () => {
       deleted: ["assets/p-1111111111111111.png", "workspace/S1/a.png"],
       skipped: [{ path: "workspace/S1/b.png", reason: "changed" }],
       bytes: "assets/p-1111111111111111.png".length + 1,
+      folders: 0,
     });
     expect(existsSync(join(dir, "workspace/S1/new.png"))).toBe(true);
     expect(readFileSync(join(dir, "workspace/S1/b.png"), "utf8")).toBe("b changed");
@@ -214,7 +215,7 @@ describe("what gc deletes", () => {
     expect(store.placements.get(P, "assets/p-1111111111111111.png")).toBeUndefined();
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, list: l.list }))).details).toMatchObject({ reason: "listExpired" });
     // gc_audited: one row of counts, no path.
-    expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1 }]);
+    expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1, folders: r.folders }]);
   });
 
   test("the list sent must be the one the server made; a deletion needs one", async () => {
@@ -723,5 +724,48 @@ describe("committedPaths under concurrent listings and rewinds (#668 review)", (
     h.churn = true;
     const e = await fail(committedPaths(src, P, dir, cache));
     expect(e.code).toBe("HISTORY_REWOUND");
+  });
+});
+
+describe("emptied folders (#668)", () => {
+  const ago = (rel: string, ms: number) => utimesSync(join(dir, rel), (now - ms) / 1000, (now - ms) / 1000);
+
+  test("gc removes the folders it emptied, deepest first; never a session's root, a floor, or a folder it did not empty", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a/b/x.png", "x");
+    write("workspace/S1/a/y.png", "y");
+    write("workspace/S1/keep/z.png", "z");
+    committed.add("workspace/S1/keep/z.png");
+    write("workspace/S1/top.png", "t");
+    mkdirSync(join(dir, "workspace/S1/was-empty"), { recursive: true });
+    write("workspace/shared/look/old/sub/o.png", "o", 8 * DAY);
+    write("workspace/shared/look/new/n.png", "n", 8 * DAY);
+    write("workspace/shared/qa/q.json", "q", 8 * DAY);
+    // The folders' own times: `old` and its subfolder 8 days, `new` fresh.
+    ago("workspace/shared/look/old/sub", 8 * DAY);
+    ago("workspace/shared/look/old", 8 * DAY);
+    ago("workspace/shared/look", 8 * DAY);
+    placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
+    write(`${STAGING_DIR}/leftover`, "s", 2 * 3_600_000);
+    const { listed, done } = await listThenDelete();
+    expect(listed.folders).toBe(0);
+    expect(done.deleted).toHaveLength(8);
+    expect(done.folders).toBe(4);
+    for (const gone of ["workspace/S1/a", "workspace/shared/look/old"]) expect(existsSync(join(dir, gone)), gone).toBe(false);
+    for (const kept of ["workspace/S1", "workspace/S1/keep", "workspace/S1/was-empty", "workspace/shared/look", "workspace/shared/look/new", "workspace/shared/qa", "workspace/shared", "workspace", "assets", STAGING_DIR]) {
+      expect(existsSync(join(dir, kept)), kept).toBe(true);
+    }
+    expect(audits.at(-1)).toMatchObject({ count: 8, folders: 4 });
+  });
+
+  test("a folder that holds something new since the listing stays (the system refuses it), and so do its parents", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a/b/x.png", "x");
+    const l = await dry();
+    write("workspace/S1/a/b/new.png", "n");
+    const done = await gc({ list: l.list });
+    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.folders).toBe(0);
+    expect(existsSync(join(dir, "workspace/S1/a/b/new.png"))).toBe(true);
   });
 });

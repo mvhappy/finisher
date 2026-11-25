@@ -19,6 +19,8 @@
 //!   is skipped (`Changed`), never followed, so a folder swapped for a link between the listing
 //!   and the deletion deletes nothing outside it. On Windows a file another process holds open
 //!   without sharing deletion is `Busy`.
+//! - [`remove_folders_beneath`] removes folders the same way, each only while it is empty (#668:
+//!   the folders a gc emptied).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
@@ -181,6 +183,49 @@ pub fn remove_beneath(
     Ok(out)
 }
 
+/// Removes each of `folders` (relative to the canonical `root`, plain components, the deepest
+/// first: a caller's order) **while it is empty**, relative to its parent folder's handle reached
+/// from the root's without a link (#668: `unlinkat(AT_REMOVEDIR)`; Windows the name opened as
+/// itself with `DELETE`, a reparse point refused, then `FILE_DISPOSITION_INFO`). The system
+/// refuses a folder that is not empty, atomically; a link, file or anything gone is `Changed`,
+/// never followed. A folder above one refused is not tried (`Changed`). Which folders may go is
+/// the caller's to decide; this only never removes more than an empty folder.
+pub fn remove_folders_beneath(
+    root: &Path,
+    expect: Option<FolderId>,
+    folders: &[String],
+) -> Result<Vec<Removed>, CoreError> {
+    let handle = root_handle(root, expect).map_err(|r| refusal(r, root, root))?;
+    let mut refused: Vec<&str> = Vec::new();
+    let mut out = Vec::with_capacity(folders.len());
+    for f in folders {
+        let rel = PathBuf::from(f);
+        let above = refused.iter().any(|r| {
+            r.strip_prefix(f.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let (Some(name), true, false) = (rel.file_name(), plain(&rel), above) else {
+            refused.push(f);
+            out.push(Removed::Changed);
+            continue;
+        };
+        let parent = rel.parent().unwrap_or(Path::new(""));
+        let got = match handle
+            .try_clone()
+            .map_err(Refused::Io)
+            .and_then(|h| open::folder_beneath(h, parent))
+        {
+            Ok(dir) => sys::rmdir_in(&dir, name).unwrap_or(Removed::Failed),
+            Err(_) => Removed::Changed,
+        };
+        if got != Removed::Removed {
+            refused.push(f);
+        }
+        out.push(got);
+    }
+    Ok(out)
+}
+
 #[cfg(unix)]
 mod sys {
     use std::ffi::{CString, OsStr};
@@ -233,6 +278,24 @@ mod sys {
                 Ok(Removed::Changed)
             } else {
                 Err(e)
+            };
+        }
+        Ok(Removed::Removed)
+    }
+
+    /// `unlinkat(AT_REMOVEDIR)` of `name` relative to `dir`: never follows a link (`ENOTDIR`), and
+    /// the system refuses a folder that is not empty (`ENOTEMPTY`, `EEXIST`).
+    pub(super) fn rmdir_in(dir: &File, name: &OsStr) -> io::Result<Removed> {
+        let c = CString::new(name.as_bytes())
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: valid fd and NUL-terminated name.
+        if unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), libc::AT_REMOVEDIR) } < 0 {
+            let e = io::Error::last_os_error();
+            return match e.raw_os_error() {
+                Some(libc::ENOENT | libc::ENOTDIR | libc::ENOTEMPTY | libc::EEXIST) => {
+                    Ok(Removed::Changed)
+                }
+                _ => Err(e),
             };
         }
         Ok(Removed::Removed)
@@ -328,6 +391,52 @@ mod sys {
                 Ok(Removed::Busy)
             } else {
                 Err(e)
+            };
+        }
+        Ok(Removed::Removed)
+    }
+
+    /// The folder `name` opened as itself relative to `dir` with `DELETE` access (a reparse point
+    /// refused), then marked for deletion: the system refuses one that is not empty
+    /// (`ERROR_DIR_NOT_EMPTY`).
+    pub(super) fn rmdir_in(dir: &File, name: &OsStr) -> io::Result<Removed> {
+        use windows_sys::Wdk::Storage::FileSystem::{
+            FILE_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
+        };
+        use windows_sys::Win32::Foundation::{ERROR_DIR_NOT_EMPTY, ERROR_DIRECTORY};
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES, SYNCHRONIZE};
+        let access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        let options = FILE_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTENT;
+        let file = match crate::open::entry_in(dir, name, access, options) {
+            Ok(f) => f,
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
+                return Ok(Removed::Busy);
+            }
+            Err(e) if matches!(e.raw_os_error(), Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32 || c == ERROR_DIRECTORY as i32) =>
+            {
+                return Ok(Removed::Changed);
+            }
+            Err(e) => return Err(e),
+        };
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(Removed::Changed);
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const info).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            let e = io::Error::last_os_error();
+            return match e.raw_os_error() {
+                Some(c) if c == ERROR_DIR_NOT_EMPTY as i32 => Ok(Removed::Changed),
+                Some(c) if c == ERROR_SHARING_VIOLATION as i32 => Ok(Removed::Busy),
+                _ => Err(e),
             };
         }
         Ok(Removed::Removed)

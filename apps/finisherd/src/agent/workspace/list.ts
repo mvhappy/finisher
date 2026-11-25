@@ -43,7 +43,7 @@ export interface WorkspaceDeps {
   /** The most files a gc reads from one tree (`GC_SCAN_MAX`; tests lower it). */
   readonly scanMax?: number;
   /** A gc that deleted: its counts for the audit log (never a path). */
-  readonly audited?: (p: Principal, e: { readonly projectId: string; readonly count: number; readonly bytes: number; readonly skipped: number }) => void;
+  readonly audited?: (p: Principal, e: { readonly projectId: string; readonly count: number; readonly bytes: number; readonly skipped: number; readonly folders: number }) => void;
 }
 
 export const notFound = (projectId: string) => finError("PROJECT_NOT_FOUND", "no such project", { projectId }, "list your own project's workspace: run it without --project");

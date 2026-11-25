@@ -71,7 +71,7 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps & WatchDeps {
         kind: "workspace.gc",
         principal: { kind: p.kind, id: p.id },
         outcome: "ok",
-        details: { projectId: e.projectId, count: e.count, bytes: e.bytes, skipped: e.skipped, ...(w.transport === undefined ? {} : { transport: w.transport }) },
+        details: { projectId: e.projectId, count: e.count, bytes: e.bytes, skipped: e.skipped, folders: e.folders, ...(w.transport === undefined ? {} : { transport: w.transport }) },
       }),
   };
 }

@@ -38,8 +38,9 @@
 // `workspaceRemove` removes it relative to its folder's handle only while it is the regular file
 // listed, inode change time included (`changed`; `busy` on Windows for a file another process
 // holds open; `failed` for any other I/O error, that file only). A folder swapped for a link
-// meanwhile deletes nothing outside it. A removed placement's row goes. One audit row per
-// deletion: count, bytes, skipped (no paths).
+// meanwhile deletes nothing outside it. A removed placement's row goes. Then the folders the
+// deletion emptied go, deepest first, each only while empty (`gc-folders.ts`, #668). One audit row
+// per deletion: count, bytes, skipped, folders (no paths).
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,6 +51,7 @@ import type { FinError } from "@finisher/contracts";
 import { attempt, finError } from "../../errors.ts";
 import type { TrustedRoot } from "../../project-root.ts";
 import { callerSession, checkSession, mtimeMs, placementsAt, rootFor, type WorkspaceDeps } from "./list.ts";
+import { foldersBefore, removeEmptied, SHARED_GC } from "./gc-folders.ts";
 import { PLACED_NAME, STAGING_DIR } from "./place.ts";
 
 const HOUR = 3_600_000;
@@ -61,8 +63,6 @@ export const LIST_TTL_MS = 35 * 60_000;
 const LISTS_MAX = 64;
 /** The most files one gc reads from a tree: candidates are picked from all of them, then capped (review 5). */
 export const GC_SCAN_MAX = 1_000_000;
-/** The `shared/` folders gc may clear. */
-const SHARED_GC = new Set(["look", "qa"]);
 
 export type GcKind = keyof typeof GC_AGES;
 
@@ -87,6 +87,8 @@ export interface Listing {
   readonly list: FullList;
   readonly entries: readonly GcEntry[];
   readonly more: boolean;
+  /** The request's `olderMs` (the shared folders' age rule at deletion, #668). */
+  readonly olderMs?: number;
   /** When it was made, or last read (a hash-only dry run, a deletion's check: review 12). */
   at: number;
 }
@@ -247,7 +249,7 @@ function listNow(deps: GcDeps, root: TrustedRoot, req: GcRequest): Effect.Effect
       bytes: entries.reduce((n, e) => n + e.id.size, 0),
       paths: entries.slice(0, GC_LIST_PATHS).map((e) => e.id.path),
     };
-    const listing: Listing = { projectId: req.projectId, list, entries, more, at: deps.now() };
+    const listing: Listing = { projectId: req.projectId, list, entries, more, ...(req.olderMs === undefined ? {} : { olderMs: req.olderMs }), at: deps.now() };
     deps.lists.put(listing);
     return listing;
   });
@@ -265,11 +267,12 @@ const needsList = () =>
 const sameSummary = (sent: GcList, kept: FullList) =>
   sent.count === kept.count && sent.bytes === kept.bytes && Array.isArray(sent.paths) && sent.paths.length === kept.paths.length && sent.paths.every((p, i) => p === kept.paths[i]);
 
-const answer = (l: Listing, deleted: string[], skipped: WorkspaceGcSuccess["skipped"], bytes: number, dryRun: boolean): WorkspaceGcSuccess => ({
+const answer = (l: Listing, deleted: string[], skipped: WorkspaceGcSuccess["skipped"], bytes: number, dryRun: boolean, folders = 0): WorkspaceGcSuccess => ({
   list: l.list,
   deleted,
   skipped,
   bytes,
+  folders,
   ...(dryRun ? { dryRun: true as const } : {}),
   ...(l.more ? { more: true as const } : {}),
 });
@@ -298,21 +301,28 @@ function deleteList(deps: GcDeps, p: Principal, root: TrustedRoot, l: Listing): 
         if (reason === undefined) go.push(e);
         else skipped.push({ path: e.id.path, reason });
       }
+      // The folders this deletion may empty, their times read before any file goes (#668).
+      const age = Math.max(GC_AGES.shared, l.olderMs ?? 0);
+      const allowed = yield* attempt(() => foldersBefore(root, go, (at) => deps.now() - at >= age));
       const results = go.length === 0 ? [] : yield* attempt(() => workspaceRemove(root.real, go.map((e) => e.id), { dev: root.dev, ino: root.ino }));
       const deleted: string[] = [];
+      const removed: GcEntry[] = [];
       let bytes = 0;
       go.forEach((e, i) => {
         const r = results[i];
         if (r === "removed") {
+          removed.push(e);
           deleted.push(e.id.path);
           bytes += e.id.size;
           if (e.kind === "placement") deps.placements.forget(l.projectId, e.id.path);
         } else skipped.push({ path: e.id.path, reason: r === "busy" || r === "failed" ? r : "changed" });
       });
+      // A folder's removal failing is no file's: the answer stands with what went.
+      const folders = yield* Effect.promise(() => removeEmptied(root, removed, allowed, deps.session).catch(() => 0));
       deps.lists.drop(l.projectId, l.list.hash);
-      deps.audited?.(p, { projectId: l.projectId, count: deleted.length, bytes, skipped: skipped.length });
+      deps.audited?.(p, { projectId: l.projectId, count: deleted.length, bytes, skipped: skipped.length, folders });
       skipped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-      return answer(l, deleted, skipped, bytes, false);
+      return answer(l, deleted, skipped, bytes, false, folders);
     }),
   );
 }

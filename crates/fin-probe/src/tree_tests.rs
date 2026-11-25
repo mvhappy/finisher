@@ -357,3 +357,77 @@ fn a_folder_swapped_for_a_link_mid_scan_lists_nothing_outside() {
     );
     assert_eq!(got.files[1].id.size, 2);
 }
+
+fn removed_folders(r: &Path, folders: &[&str]) -> Vec<Removed> {
+    let folders: Vec<String> = folders.iter().map(|f| f.to_string()).collect();
+    remove_folders_beneath(r, None, &folders).unwrap()
+}
+
+/// #668: emptied folders go, deepest first, relative to their parent's handle; a folder that is
+/// not empty is refused by the system (and its parents are not tried), a path not plain is never
+/// removed, and a gone folder is `Changed`.
+#[test]
+fn remove_folders_takes_only_empty_folders_deepest_first() {
+    let (_t, r) = root();
+    std::fs::create_dir_all(r.join("ws/s1/a/b")).unwrap();
+    write(&r, "ws/s1/kept/x", b"x");
+    std::fs::create_dir_all(r.join("ws/s1/kept/empty")).unwrap();
+    let got = removed_folders(
+        &r,
+        &[
+            "ws/s1/a/b",
+            "ws/s1/a",
+            "ws/s1/kept/empty",
+            "ws/s1/kept",
+            "ws/s1",
+            "ws/s1/../s1/a",
+            "ws/none",
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            Removed::Removed,
+            Removed::Removed,
+            Removed::Removed,
+            Removed::Changed,
+            Removed::Changed,
+            Removed::Changed,
+            Removed::Changed
+        ]
+    );
+    assert!(!r.join("ws/s1/a").exists());
+    assert!(r.join("ws/s1/kept/x").exists());
+    // A file is no folder: never removed as one.
+    assert_eq!(removed_folders(&r, &["ws/s1/kept/x"]), [Removed::Changed]);
+    assert!(r.join("ws/s1/kept/x").exists());
+}
+
+/// #668: a folder swapped for a link between the file removal and the folder's, or a folder on
+/// the way swapped for one: nothing outside is removed, and the link stays.
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_link_before_its_removal_removes_nothing_outside() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    std::fs::create_dir_all(r.join("ws/s1/sub")).unwrap();
+    std::fs::create_dir_all(outside.join("empty")).unwrap();
+    // The folder itself a link to an empty folder outside.
+    std::fs::remove_dir(r.join("ws/s1/sub")).unwrap();
+    symlink(outside.join("empty"), r.join("ws/s1/sub")).unwrap();
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("empty").is_dir());
+    assert!(
+        std::fs::symlink_metadata(r.join("ws/s1/sub"))
+            .unwrap()
+            .is_symlink()
+    );
+    // A folder on the way a link: its empty subfolder outside stays.
+    std::fs::remove_file(r.join("ws/s1/sub")).unwrap();
+    std::fs::create_dir_all(outside.join("s1/sub")).unwrap();
+    std::fs::remove_dir_all(r.join("ws/s1")).unwrap();
+    symlink(outside.join("s1"), r.join("ws/s1")).unwrap();
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("s1/sub").is_dir());
+}

@@ -142,7 +142,9 @@ pub use server_lock::{
 pub use tasks::StoreTask;
 pub use tls::{qr_svg, qr_text, self_signed_cert};
 pub use vault::{IdentityKey, Vault, VaultBackend, generate_identity_key, identity_key, spki_pin};
-pub use workspace_tree::{ScanOptions, WorkspaceTreeTask, workspace_remove, workspace_scan};
+pub use workspace_tree::{
+    ScanOptions, WorkspaceTreeTask, workspace_remove, workspace_remove_folders, workspace_scan,
+};
 
 /// Marks a napi error message as a serialized `CoreError`. Must match `index.js`.
 const ERROR_PREFIX: &str = "FIN_CORE_ERROR:";

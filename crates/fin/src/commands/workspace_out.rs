@@ -26,13 +26,16 @@ resolved! {
     }
 
     /// `fin workspace gc`: the list (its hash, count, bytes and first 50 paths), what was
-    /// deleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, and
-    /// `more` when candidates are left for another run.
+    /// deleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, the
+    /// folders it emptied and removed, and `more` when candidates are left for another run.
     GcOutput {
         pub list: GcList,
         pub deleted: Vec<String>,
         pub skipped: Vec<Skipped>,
         pub bytes: u64,
+        /// The folders the deletion emptied and removed (#668; a dry run: 0).
+        #[serde(default)]
+        pub folders: Option<u64>,
         #[serde(default)]
         pub dry_run: Option<bool>,
         #[serde(default)]
