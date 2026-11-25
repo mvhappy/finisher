@@ -607,7 +607,9 @@ fn another_servers_manifest_is_finished_after_takeover() {
     poll_until_held(&e, &mut b);
     let st = b.compaction_status();
     assert_eq!(st.pending.len(), 1, "{st:?}");
-    assert_eq!(st.pending[0].writer_id.as_deref(), Some(a.server_id()));
+    // The device hash, never the server id (spec 4 §4.9.2 "Privacy").
+    let writer = a.device_hash_for_test();
+    assert_eq!(st.pending[0].writer_id.as_deref(), Some(writer.as_str()));
     assert_eq!(originals(&e.dir).len(), 4);
     e.advance(2);
     assert_eq!(e.poll(&mut b).compact.deleted, 0);

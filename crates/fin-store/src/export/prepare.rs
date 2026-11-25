@@ -46,7 +46,8 @@ impl Prep {
             genesis_hash,
             branch_record,
             project_id: store.project_id.clone(),
-            server_id: store.server_id.clone(),
+            // The device hash, never the server id (spec 4 §4.9.2 "Privacy").
+            server_id: crate::devices::device_hash(&store.project_id, &store.server_id),
         })
     }
 

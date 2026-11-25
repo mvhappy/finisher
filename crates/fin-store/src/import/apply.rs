@@ -162,7 +162,7 @@ pub(super) fn branch(
                 kind: "divergedTail".into(),
                 count,
                 own: count,
-                writers: vec![ctx.server_id.to_string()],
+                writers: vec![ctx.device.clone()],
                 epochs: epochs.into_iter().collect(),
                 winner_epoch: 0,
                 segments: 0,

@@ -49,7 +49,8 @@ impl Ctx {
             folder: store.folder.clone(),
             genesis: crate::project_file::db_genesis_hash(&store.conn)?,
             project_id: store.project_id.clone(),
-            writer_id: store.server_id.clone(),
+            // The device hash, never the server id (spec 4 §4.9.2 "Privacy").
+            writer_id: crate::devices::device_hash(&store.project_id, &store.server_id),
             kind: store.storage_kind().to_string(),
         })
     }

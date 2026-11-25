@@ -284,7 +284,7 @@ impl Store {
     }
 
     fn writers(&self) -> Result<Writers, StoreError> {
-        Writers::new(&self.conn, &self.server_id, self.folder.clone())
+        Writers::new(&self.conn, &self.device_hash(), self.folder.clone())
     }
 
     /// Recovers quarantined records (module docs): reads `import_dir` into quarantine,
@@ -321,7 +321,11 @@ impl Store {
                 imported = import_dir::run(&txn, &self.project_id, dir)?;
             }
             if let Some(id) = &r.dismiss {
-                let writers = Writers::new(&txn, &self.server_id, self.folder.clone())?;
+                let writers = Writers::new(
+                    &txn,
+                    &crate::devices::device_hash(&self.project_id, &self.server_id),
+                    self.folder.clone(),
+                )?;
                 dismissed = dismiss_group(&txn, &writers, id, self.measurer.clone())?;
             }
             txn.commit()?;

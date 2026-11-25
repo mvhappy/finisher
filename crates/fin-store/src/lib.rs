@@ -366,6 +366,12 @@ impl Store {
     }
 
     /// Who this store is as a device ([`devices`]).
+    /// This server's device hash in the project (`devices::device_hash`): its writer id in
+    /// the folder (spec 4 §4.9.2 "Privacy").
+    pub(crate) fn device_hash(&self) -> String {
+        devices::device_hash(&self.project_id, &self.server_id)
+    }
+
     pub(crate) fn device(&self) -> devices::Device<'_> {
         devices::Device {
             folder: self.folder.as_ref(),

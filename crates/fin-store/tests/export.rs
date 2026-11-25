@@ -255,7 +255,9 @@ fn export_writes_capped_segments() {
     assert_eq!(sizes, [MAX_RECORDS, MAX_RECORDS, 500]);
     assert_chained(&segs);
     let h = &segs[0].1.header;
-    assert_eq!(h.writer_id, server_id(&e.data).unwrap());
+    // The device hash, never the server id (spec 4 §4.9.2 "Privacy").
+    let device = fin_store::devices::device_hash(s.project_id(), &server_id(&e.data).unwrap());
+    assert_eq!(h.writer_id, device);
     assert_eq!(h.project_id, s.project_id());
     assert_eq!(h.branch, MAIN);
     assert_eq!(h.op_schema_versions, [SCHEMA_VERSION, SCHEMA_VERSION]);

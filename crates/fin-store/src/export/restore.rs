@@ -236,8 +236,11 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
     };
     let tried = store.export.restore.tried.get(hash);
     let mut writers: Vec<String> = vec![];
-    let candidates = std::iter::once(store.server_id.clone())
-        .chain(history::server_ids(conn)?)
+    // Device hashes (spec 4 §4.9.2 "Privacy"): this server's current one first, then those of
+    // its earlier ids.
+    let own = |id: String| crate::devices::device_hash(&store.project_id, &id);
+    let candidates = std::iter::once(own(store.server_id.clone()))
+        .chain(history::server_ids(conn)?.into_iter().map(own))
         .chain(history::segment_writers(conn)?.into_iter().rev())
         .chain(store.import.segrefs().map(|s| s.header().writer_id.clone()));
     for id in candidates {

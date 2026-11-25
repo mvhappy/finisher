@@ -47,7 +47,7 @@ impl Store {
             );
             warn("QUARANTINE", m);
         }
-        for (code, m) in rewind_warnings(&self.conn, &self.server_id).unwrap_or_default() {
+        for (code, m) in rewind_warnings(&self.conn, &self.device_hash()).unwrap_or_default() {
             warn(code, m);
         }
         if let Some(m) = ignored_records(&self.conn).ok().flatten() {
@@ -390,7 +390,13 @@ fn rewind_warnings(
             if !r.shown(now) {
                 continue;
             }
-            let list = |v: Vec<String>| v.join(", ");
+            // Writers by device hash, first 8 hex (spec 4 §4.9.2 "Privacy").
+            let list = |v: Vec<String>| {
+                v.iter()
+                    .map(|w| crate::devices::short(w))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             let which = if r.retired {
                 format!(
                     "an earlier branch {branch:?} (taken out whole; the id names another branch now)"
@@ -431,8 +437,9 @@ fn rewind_warnings(
             };
             if r.own > 0 {
                 m.push_str(&format!(
-                    "; {} of them are this server's own edits ({server_id}), which other servers never applied",
-                    r.own
+                    "; {} of them are this server's own edits ({}), which other servers never applied",
+                    r.own,
+                    crate::devices::short(server_id)
                 ));
             }
             let code = if r.split_brain() {

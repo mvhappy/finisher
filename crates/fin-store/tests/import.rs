@@ -299,7 +299,9 @@ fn second_store_imports_first_stores_segments() {
     assert_eq!((r.quarantined, r.fork, r.newer), (0, None, false));
     assert!(r.waiting.is_empty() && r.foreign.is_empty() && r.error.is_none());
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
-    // The exact bytes and hashes, already exported, and the segment is known as imported.
+    // The exact bytes and hashes, already exported. B's database is a copy of A's, so it
+    // knows A's server id (`meta serverIds`) and the segment is its own lineage's: exported
+    // (spec 4 §4.9.2 "Privacy", the own-records test by device hashes of every known id).
     let (ra, rb) = (rows(&a), rows(&b));
     assert_eq!(ra.len(), 3);
     for (x, y) in ra.iter().zip(&rb) {
@@ -311,7 +313,7 @@ fn second_store_imports_first_stores_segments() {
     let segs = segments(&e.dir);
     assert_eq!(
         segment_rows(&b),
-        [(segs[0].1.hash.clone(), "imported".into())]
+        [(segs[0].1.hash.clone(), "exported".into())]
     );
 
     // Nothing new: nothing applied.
@@ -970,7 +972,9 @@ fn follower_imports_across_a_pack() {
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
     let known = segment_rows(&b);
     assert!(known.contains(&(pack, "imported".into())), "{known:?}");
-    assert!(known.contains(&(segs[2].1.hash.clone(), "imported".into())));
+    // B's database is a copy of A's (it knows A's id): A's segment is its lineage's own, a pack
+    // never is (spec 4 §4.9.2 "Privacy").
+    assert!(known.contains(&(segs[2].1.hash.clone(), "exported".into())));
     // B takes over and continues the chain from t5's segment.
     b.set_test_lease(1, true);
     commit(&mut b, "b1", vec![insert(4, &a1)]);

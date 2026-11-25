@@ -167,6 +167,7 @@ fn origins(c: &[CommittedTx]) -> Vec<(String, Option<String>)> {
 }
 
 /// Checks the `recovered-<server8>-<YYYYMMDD-HHMMSS>` shape and the server part.
+/// `recovered-<dev8>-…`, `server` the writer's device hash (spec 4 §4.9.2 "Privacy").
 fn assert_name(name: &str, server: &str) {
     let rest = name
         .strip_prefix(&format!("recovered-{}-", &server[..8]))
@@ -213,10 +214,10 @@ fn diverged_tail_becomes_recovered_branch() {
         (MAIN, 1, 3, "local")
     );
     assert_eq!(g.reasons.get("DIVERGED_TAIL"), Some(&3));
-    assert_eq!(g.server, a.server_id());
+    assert_eq!(g.server, a.device_hash_for_test());
     assert_eq!(g.fork_hash.as_deref(), Some(tx_hash(&a, "t0").as_str()));
     assert!(g.recoverable && g.problems.is_empty(), "{g:#?}");
-    assert_name(&g.name, a.server_id());
+    assert_name(&g.name, &a.device_hash_for_test());
     assert_eq!(g.id.len(), 12);
 
     let r = create_all(&mut a, "rec1");
@@ -585,7 +586,11 @@ fn recover_names_unique_within_one_second() {
         &[("$a", "a61")],
         at + 500,
     );
-    let base = format!("recovered-{}-20261106-000000", &b.server_id()[..8]);
+    // `<dev8>`: the device hash's first 8 hex (spec 4 §4.9.2 "Privacy").
+    let base = format!(
+        "recovered-{}-20261106-000000",
+        &b.device_hash_for_test()[..8]
+    );
     branch(&mut b, "taken", &base, MAIN);
     let names: Vec<String> = b
         .recover_groups()
@@ -630,10 +635,14 @@ fn superseded_rows_after_rewind_become_branch() {
             gf[0].server.as_str(),
             gf[0].origin.as_str()
         ),
-        (gb[0].id.as_str(), a.server_id(), "folder")
+        (
+            gb[0].id.as_str(),
+            a.device_hash_for_test().as_str(),
+            "folder"
+        )
     );
     assert_eq!(gf[0].reasons.get("SUPERSEDED"), Some(&1));
-    assert_name(&gf[0].name, a.server_id());
+    assert_name(&gf[0].name, &a.device_hash_for_test());
 
     // A dry run on the follower plans it and keeps nothing.
     let mut dry = req("dry", Some(RecoverSel::All));
@@ -899,7 +908,7 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     let g = &r.groups[0];
     assert_eq!(
         (g.origin.as_str(), g.server.as_str(), g.fork_seq),
-        ("foreign", c.server_id(), 0)
+        ("foreign", c.device_hash_for_test().as_str(), 0)
     );
     // Imported rows stay set aside on later polls.
     e.poll(&mut f);

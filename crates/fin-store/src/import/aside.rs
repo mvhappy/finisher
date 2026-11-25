@@ -237,8 +237,7 @@ pub(super) fn leftovers(
             pending.extend(s.records().map(hash_bytes));
         }
     }
-    let mut ours: BTreeSet<String> = crate::history::server_ids(ctx.txn)?.into_iter().collect();
-    ours.insert(ctx.server_id().to_string());
+    let ours: BTreeSet<String> = ctx.own.clone();
     // (directory, named record) → segments.
     let mut groups: BTreeMap<(String, String), Vec<SegRef>> = BTreeMap::new();
     for (dir, segs) in dirs {

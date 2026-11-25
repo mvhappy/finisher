@@ -308,6 +308,7 @@ impl Store {
             heads,
             import,
             server_id,
+            project_id,
             project_dir,
             folder: store_folder,
             ..
@@ -315,7 +316,7 @@ impl Store {
         let heads = heads.get_mut();
         let txn = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = crate::commit::now_ms();
-        let mut ctx = ctx::Ctx::new(&txn, server_id, now, &import.seeds);
+        let mut ctx = ctx::Ctx::new(&txn, (project_id, server_id), now, &import.seeds)?;
         let PassOut {
             cache,
             new_heads,

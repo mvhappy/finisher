@@ -191,7 +191,10 @@ fn follower_that_applied_a_late_line_rewinds_and_converges() {
     let w = warning(&st, "REWOUND").expect("rewind warning");
     assert!(w.contains("1 record"), "{w}");
     assert!(w.contains("epoch 1") && w.contains("epoch 2"), "{w}");
-    assert!(w.contains(a.server_id()), "the writer: {w}");
+    // The writer by its device hash's first 8 hex (spec 4 §4.9.2 "Privacy").
+    let writer = a.device_hash_for_test();
+    assert!(w.contains(&writer[..8]), "the writer: {w}");
+    assert!(!w.contains(a.server_id()), "no server id: {w}");
     assert!(warning(&st, "SPLIT_BRAIN_SUSPECTED").is_none());
     assert!(matches!(
         f.tx_status("t1").unwrap(),

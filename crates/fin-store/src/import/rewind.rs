@@ -321,8 +321,7 @@ pub(super) fn take_rows(
     let (mut writers, mut pack_writers) = (BTreeSet::new(), BTreeSet::new());
     let (mut epochs, mut pack_epochs) = (BTreeSet::new(), BTreeSet::new());
     let mut ours_in_folder: HashSet<String> = HashSet::new();
-    let mut our_ids: HashSet<String> = history::server_ids(txn)?.into_iter().collect();
-    our_ids.insert(ctx.server_id().to_string());
+    let our_ids: HashSet<String> = ctx.own.iter().cloned().collect();
     let mut plain = BTreeSet::new();
     let mut packs = BTreeSet::new();
     for s in segs {
@@ -362,7 +361,7 @@ pub(super) fn take_rows(
             || ours_in_folder.contains(&r.tx_hash);
         if mine {
             own += 1;
-            writers.insert(ctx.server_id().to_string());
+            writers.insert(ctx.device.clone());
         }
         if !r.exported {
             epochs.insert(r.epoch);

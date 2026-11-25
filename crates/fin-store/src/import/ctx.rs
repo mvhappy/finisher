@@ -1,6 +1,6 @@
 //! [`Ctx`]: the state every branch of one import pass shares.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::Connection;
 
@@ -9,7 +9,10 @@ use crate::StoreError;
 /// Pass-wide state shared by the branches.
 pub(super) struct Ctx<'a> {
     pub(super) txn: &'a Connection,
-    pub(super) server_id: &'a str,
+    /// This server's device hash in the project: the writer id of what it writes.
+    pub(super) device: String,
+    /// The writer ids that are this server's own (`crate::devices::own_hashes`).
+    pub(super) own: BTreeSet<String>,
     pub(super) now: i64,
     /// Every DB record, `txId → txHash`, loaded on first use and kept current.
     all: Option<HashMap<String, String>>,
@@ -39,13 +42,14 @@ pub(super) struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     pub(super) fn new(
         txn: &'a Connection,
-        server_id: &'a str,
+        (project_id, server_id): (&str, &str),
         now: i64,
         seeds: &'a [super::Seed],
-    ) -> Self {
-        Ctx {
+    ) -> Result<Self, StoreError> {
+        Ok(Ctx {
             txn,
-            server_id,
+            device: crate::devices::device_hash(project_id, server_id),
+            own: crate::devices::own_hashes(txn, project_id, server_id)?,
             now,
             all: None,
             hashes: HashSet::new(),
@@ -57,7 +61,7 @@ impl<'a> Ctx<'a> {
             rewound: vec![],
             staged: vec![],
             folded: false,
-        }
+        })
     }
 
     fn load(&mut self) -> Result<&HashMap<String, String>, StoreError> {
@@ -79,10 +83,6 @@ impl<'a> Ctx<'a> {
     pub(super) fn has_hash(&mut self, hash: &str) -> Result<bool, StoreError> {
         self.load()?;
         Ok(self.hashes.contains(hash))
-    }
-
-    pub(super) fn server_id(&self) -> &str {
-        self.server_id
     }
 
     pub(super) fn added(&mut self, tx_id: &str, hash: &str) {
