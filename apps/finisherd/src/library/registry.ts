@@ -30,6 +30,15 @@ import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows
 registerChain("libraries", [libraries0001], { formatVersion: 1, minReaderVersion: 1 });
 
 export type LibraryStorage = "local" | "network" | "sync";
+
+/**
+ * Whether two real paths of a root are one spelling (#542): exactly, but on Windows with the
+ * drive letter upper-cased on both sides, which libuv's realpath spells either way.
+ */
+export function sameRealRoot(a: string, b: string, win = process.platform === "win32"): boolean {
+  const drive = (p: string) => (win ? p.replace(/^[a-z](?=:)/, (d) => d.toUpperCase()) : p);
+  return drive(a) === drive(b);
+}
 export type LibraryState = "online" | "offline" | "scanning" | "paused";
 export interface LibraryScan {
   /** `demand`: Decision 28's cadence; a number: a fixed interval in seconds. */
@@ -338,7 +347,7 @@ export class Registry {
       Effect.flatMap((fields) =>
         attempt(() => this.#tools.canonicalRoot(input.root, this.#serverData)).pipe(
           Effect.flatMap((canon) =>
-            opts.canonicalise !== true && canon.root !== input.root
+            opts.canonicalise !== true && !sameRealRoot(canon.root, input.root)
               ? Effect.fail(finError("LIBRARY_ROOT_INVALID", "the folder changed while it was checked", { reason: "notCanonical" }, "Add the library again."))
               : Effect.try({ try: () => this.#insert(input, fields, canon, actor), catch: toFinError }),
           ),

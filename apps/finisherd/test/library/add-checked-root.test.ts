@@ -16,7 +16,7 @@ import type { Audit } from "../../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../../src/control/db.ts";
 import { toFinError } from "../../src/errors.ts";
 import { addLibrary } from "../../src/library/admin.ts";
-import { type Actor, finNodeRootTools, type NewLibrary, Registry, type RootTools } from "../../src/library/registry.ts";
+import { type Actor, finNodeRootTools, type NewLibrary, Registry, type RootTools, sameRealRoot } from "../../src/library/registry.ts";
 import type { LibraryService } from "../../src/library/service.ts";
 import { CONSOLE } from "../../src/principal.ts";
 
@@ -110,4 +110,14 @@ describe("library.add adds the root the chain checked (#542)", () => {
     // A test's root in any spelling opts out: the registry canonicalises it.
     expect((await Effect.runPromise(registry.add({ root: link }, by, { canonicalise: true }))).root).toBe(real);
   });
+});
+
+// Review round 2: libuv's realpath spells a Windows drive letter either way; the compare does not
+// refuse a root over that alone, and refuses anything else.
+test("the_checked_compare_ignores_only_a_windows_drive_letters_case", () => {
+  expect(sameRealRoot("c:\\Media\\Lib", "C:\\Media\\Lib", true)).toBe(true);
+  expect(sameRealRoot("C:\\Media\\Lib", "C:\\media\\Lib", true)).toBe(false);
+  expect(sameRealRoot("C:\\Media\\Lib", "D:\\Media\\Lib", true)).toBe(false);
+  expect(sameRealRoot("c:/x", "C:/x", false)).toBe(false);
+  expect(sameRealRoot("/a/b", "/a/b", false)).toBe(true);
 });
