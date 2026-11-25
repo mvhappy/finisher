@@ -70,7 +70,7 @@ import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/
 import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
-import { expandPortable, isPortable } from "./portable-names.ts";
+import { expandPortable, isPortable, projectRealOf } from "./portable-names.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
@@ -417,9 +417,12 @@ export class LayeredRules implements RuleSource {
   }
 }
 
-/** A project's rules with its portable denies expanded to `dir`; with no folder here they match nothing (dropped). */
-const projectRulesHere = (rules: readonly Rule[], dir: string | undefined): readonly Rule[] =>
-  rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) ? [r] : dir === undefined ? [] : [expandPortable(r, dir)]));
+/** A project's rules with its portable denies expanded to its folder's real path; unmapped (no folder, a `*`), they match nothing (dropped). */
+function projectRulesHere(rules: readonly Rule[], dir: string | undefined): readonly Rule[] {
+  if (!rules.some((r) => r.effect === "deny" && isPortable(r.command))) return rules;
+  const real = dir === undefined ? undefined : projectRealOf(dir);
+  return rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) ? [r] : real === undefined ? [] : (expandPortable(r, real) ?? [])));
+}
 
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
 export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string): FinError {

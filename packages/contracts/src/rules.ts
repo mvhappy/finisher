@@ -38,12 +38,14 @@ export const PORTABLE_PROJECT = "${project}";
  * A portable path rule (#687 P1), held only by `finisher.remembered.json`'s `portable` list:
  * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
  * `${project}` root token in the path argument, which each server reads as its own folder of the
- * project. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
+ * project; every path segment is named (none empty, `.` or `..`, no trailing `/`), so an entry
+ * never names the project folder itself or anything above it. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
  */
 export const PortableCommand = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(200),
-  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}\/[A-Za-z0-9_.:@/*() -]+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>)" }),
+  // Each segment non-empty and never `.` or `..`, no trailing `/`: an entry names a path below the project, never it or above it.
+  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?!\.\.?(?:\/|\)$))[A-Za-z0-9_.:@*() -]+)+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none . or .." }),
 );
 
 const RuleWhereFields = Schema.Struct({

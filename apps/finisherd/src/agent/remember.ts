@@ -19,7 +19,8 @@
 // portable name (`subject.portable`, `tool:<Tool>(${project}/<relative>)`) and offers `project`
 // again; there the portable name is written, to the file's `portable` list, never the host path.
 // The name is recomputed from the card's host path at answer time; a file moved or linked since
-// (another name, or none) is refused `project` (`INVALID_REQUEST {reason: portableChanged}`).
+// (another name, or none) is refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
+// portable card whose host path no rule can hold offers `project` alone (`portableOnly`).
 // These amend the shared-file default below. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
@@ -104,10 +105,12 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (!scopesOf(a).includes(scope)) throw scopeRefused(a, scope);
   const command = commandOf(d, a);
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
+  // At `project`, a portable card writes its portable name (module docs): that is what must be exact.
+  const portable = scope === "project" ? cardPortable(a.subject, command) : undefined;
   // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a
   // glob and match more), or a bare tool name (`tool:Read`: every call of the tool, Batch M
   // review) is refused, so a remembered rule never breaks a layer or widens.
-  if (!exactlyRememberable(command)) {
+  if (portable === undefined && !exactlyRememberable(command)) {
     throw finError("INVALID_REQUEST", "this approval's command cannot be written as an exact rule", { field: "remember", reason: "notExact" }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
   }
   const s = d.sessions.get(a.sessionId);
@@ -137,7 +140,6 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const dir = d.dirOf(s.projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not on this server", { projectId: s.projectId }, "open the project, or remember with projectLocal");
   // A portable card writes its portable name, still the one it was asked with (module docs).
-  const portable = cardPortable(a.subject, command);
   if (portable !== undefined && portableAt(command, dir, d.platform) !== portable) {
     throw finError("INVALID_REQUEST", `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked): it can be remembered for session or projectLocal only, not project`, { field: "remember", reason: "portableChanged", approval: a.id, scope }, "answer with remember session or projectLocal, or without remember");
   }

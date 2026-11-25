@@ -4,6 +4,7 @@ import type { Approval, FinError, RememberScope } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { hostPathOf, hostPathsIn, inSessionWorkspace } from "./host-paths.ts";
 import { cardPortable } from "./portable-names.ts";
+import { exactlyRememberable } from "./remembered-file.ts";
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
 /** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
@@ -19,10 +20,11 @@ export const isWorkspaceCard = (a: Pick<Approval, "subject">): boolean => {
 };
 
 /** Why a card offers fewer than every scope (`INVALID_REQUEST {field: remember, reason}`). */
-export type ScopeLimit = "workspaceCard" | "hostPath" | "shellCard";
+export type ScopeLimit = "workspaceCard" | "hostPath" | "shellCard" | "portableOnly";
 
 const SESSION_ONLY: readonly RememberScope[] = ["session"];
 const LOCAL_ONLY: readonly RememberScope[] = ["session", "projectLocal"];
+const PROJECT_ONLY: readonly RememberScope[] = ["project"];
 const SHELL_CARD = new RegExp(`^tool:(?:${SHELL_TOOLS.join("|")})\\(`);
 
 /** A card's command as the server wrote it. */
@@ -41,7 +43,8 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * inside the session's workspace (`/workspace/<session>/`, as #592), else `session` and
  * `projectLocal` (#672), unless it names one file of the session's project and carries its
  * portable name (`portable-names.ts` `cardPortable`, #687 P1): every scope, `project` writing the
- * portable name; any other card, every scope.
+ * portable name, or `project` alone when no rule can hold the host path itself (a folder named
+ * with `~`, `'`, a non-ASCII letter, past 200 characters: `portableOnly`); any other card, every scope.
  */
 export function limitOf(a: { readonly subject: unknown; readonly sessionId?: string }): { readonly scopes: readonly RememberScope[]; readonly reason?: ScopeLimit } {
   if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
@@ -53,7 +56,8 @@ export function limitOf(a: { readonly subject: unknown; readonly sessionId?: str
   if (paths.length === 0) return { scopes: REMEMBER_SCOPES };
   const sid = a.sessionId;
   if (sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid))) return { scopes: SESSION_ONLY, reason: "hostPath" };
-  return whole !== undefined && cardPortable(a.subject, command) !== undefined ? { scopes: REMEMBER_SCOPES } : { scopes: LOCAL_ONLY, reason: "hostPath" };
+  if (whole === undefined || cardPortable(a.subject, command) === undefined) return { scopes: LOCAL_ONLY, reason: "hostPath" };
+  return exactlyRememberable(command) ? { scopes: REMEMBER_SCOPES } : { scopes: PROJECT_ONLY, reason: "portableOnly" };
 }
 
 /**
@@ -70,6 +74,7 @@ export function scopeRefused(a: Pick<Approval, "id" | "subject" | "sessionId">, 
   const { scopes, reason = "workspaceCard" } = limitOf(a);
   const what = reason === "workspaceCard" ? "names a file of this session's workspace"
     : reason === "shellCard" ? "is a shell command, whose text may hold this machine's paths"
+    : reason === "portableOnly" ? "names its file by a host path no rule can hold, only by its portable name"
     : scopes.length === 1 ? "names a file of this session's workspace by its host path" : "names a file by this machine's absolute path, which a shared rule cannot hold";
   return finError("INVALID_REQUEST", `approval ${a.id} ${what}: it can be remembered for ${scopes.join(" or ")} only, not ${scope}`, { field: "remember", reason, approval: a.id, scope }, `answer with remember ${scopes.join(" or ")}, or without remember`);
 }

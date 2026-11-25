@@ -7,11 +7,13 @@
 // - **Naming.** A target's portable name is its kernel-resolved real path (`path-rules.ts`
 //   `RequestPaths.targets`, the lift key) taken under the project folder's real path, the
 //   relative part spelled with `/` as the file system spells it. None for a target that resolves
-//   outside the project (a link out of it included), the project folder itself, the project's
-//   protected state (`PROJECT_STATE`: `.finisher`, `assets`, the project, rules and remembered
-//   files, and anything under them), or anything in a session's workspace (`workspace/<session>/…`:
-//   P4, #671), nor for a name the portable form cannot hold exactly (a `*`, a character outside
-//   `RuleCommand`'s charset, past 200 characters).
+//   outside the project (a link out of it included), the project folder itself, a project
+//   state name at any depth (`PROJECT_STATE`: `.finisher`, `assets`, the project, rules and
+//   remembered files, and anything under them; a nested project's too), or anything in a session's
+//   workspace (`workspace/<session>/…`: P4, #671), nor for a name the portable form cannot hold
+//   exactly (a `*`, a character outside `RuleCommand`'s charset, past 200 characters). A project
+//   whose real path holds a `*` (the one glob character) is **unmapped**: nothing in it is named,
+//   and its portable rules match nothing.
 // - **Case.** The target is taken under the project as the platform compares paths (`foldFor`:
 //   Windows and macOS fold, Linux compares exactly), as the lift names compare; the state and
 //   workspace names are matched folded everywhere (they only ever name less).
@@ -20,14 +22,17 @@
 //   recomputes it from the card's host path at answer time (`portableAt`): a file moved or linked
 //   since is refused `project`.
 // - **Denies.** A remembered portable deny applies as an exact path rule of this server's project
-//   folder (`expandPortable`; `path-rules.ts` resolves the folder's links as it does every rule's);
-//   a listing names it as written (`originOf`). A portable allow is never expanded: it lifts only
+//   folder's real path (`expandPortable`, `projectRealOf`: resolved again after `RESOLVE_TTL_MS`,
+//   so a re-pointed project link is seen within about 5 s); none for an unmapped project. A
+//   listing names it as written (`originOf`). A portable allow is never expanded: it lifts only
 //   by its portable name, for the session's own project (`rules.ts`).
 import { PortableCommand, type Rule } from "@finisher/contracts";
+import { realpathSync } from "node:fs";
 import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
 import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
 import { hostPathOf } from "./host-paths.ts";
+import { RESOLVE_TTL_MS } from "./path-folders.ts";
 
 /** The root token (contracts `PORTABLE_PROJECT`). */
 const TOKEN = "${project}";
@@ -43,6 +48,8 @@ const slashed = (p: string, platform: NodeJS.Platform) =>
 
 /** `${project}/<relative>` of `real` under `projectReal` (both kernel paths), or none (module docs). */
 export function portablePath(real: string, projectReal: string, platform: NodeJS.Platform): string | undefined {
+  // An unmapped project (module docs): a `*` in its real path would be read as a glob.
+  if (projectReal.includes("*")) return undefined;
   const fold = foldFor(platform);
   const target = slashed(real, platform);
   let root = slashed(projectReal, platform);
@@ -53,8 +60,9 @@ export function portablePath(real: string, projectReal: string, platform: NodeJS
   const rel = target.slice(prefix.length);
   const segments = rel.split("/");
   if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
-  const first = segments[0]!.normalize("NFC").toLowerCase();
-  if (STATE.has(first) || (first === "workspace" && segments.length > 1)) return undefined;
+  const folded = segments.map((x) => x.normalize("NFC").toLowerCase());
+  // A state name at any depth (a nested project's too), and any session's workspace.
+  if (folded.some((x) => STATE.has(x)) || (folded[0] === "workspace" && segments.length > 1)) return undefined;
   return `${TOKEN}/${rel}`;
 }
 
@@ -104,14 +112,35 @@ const ORIGIN = new WeakMap<Rule, Rule>();
 
 /**
  * A remembered portable deny as this server applies it (module docs): `${project}` replaced by
- * the project's folder. Any other rule (a portable allow included) as it is.
+ * the project's real path; none when that path holds a `*` (unmapped). Any other rule (a
+ * portable allow included) as it is.
  */
-export function expandPortable(rule: Rule, projectDir: string): Rule {
+export function expandPortable(rule: Rule, projectReal: string): Rule | undefined {
   if (rule.effect !== "deny" || !isPortable(rule.command)) return rule;
-  const expanded: Rule = { ...rule, command: rule.command.replace(TOKEN, () => projectDir) };
+  if (projectReal.includes("*")) return undefined;
+  const expanded: Rule = { ...rule, command: rule.command.replace(TOKEN, () => projectReal) };
   ORIGIN.set(expanded, rule);
   return expanded;
 }
 
 /** The rule as its file holds it: an expanded portable deny's portable form, any other rule itself. */
 export const originOf = (rule: Rule): Rule => ORIGIN.get(rule) ?? rule;
+
+/** Project folders' real paths, each kept `RESOLVE_TTL_MS` (module docs, "Denies"). */
+const REALS = new Map<string, { readonly real: string | undefined; readonly at: number }>();
+const REALS_MAX = 1_024;
+
+/** `dir`'s real path (undefined: it does not resolve), resolved at most once per `RESOLVE_TTL_MS`. */
+export function projectRealOf(dir: string, now = Date.now()): string | undefined {
+  const hit = REALS.get(dir);
+  if (hit !== undefined && now - hit.at < RESOLVE_TTL_MS) return hit.real;
+  let real: string | undefined;
+  try {
+    real = realpathSync.native(dir);
+  } catch {
+    real = undefined;
+  }
+  if (REALS.size >= REALS_MAX) REALS.delete(REALS.keys().next().value!);
+  REALS.set(dir, { real, at: now });
+  return real;
+}
