@@ -145,3 +145,63 @@ pub fn write_fragmented_mp4(path: &Path, n: u32) {
     let offset = (moof(0).len() + 8) as u32;
     write_with_mdat(path, &[ftyp, moov, moof(offset)], n);
 }
+
+/// A QuickTime file of one 48 kHz stereo 16-bit PCM track (`sowt`) of `frames` samples of 4 bytes
+/// each, the way camera originals store PCM: one `stsz` size for every sample, `per_chunk`
+/// samples a chunk, and `gap` bytes between chunks (0: contiguous). Sample `i`'s bytes are
+/// `(i as u32).to_le_bytes()`.
+pub fn write_pcm_mov(path: &Path, frames: u32, per_chunk: u32, gap: u32) {
+    let chunks = frames.div_ceil(per_chunk);
+    let ftyp = bx(b"ftyp", b"qt  \0\0\0\0qt  ");
+    let moov = |first: u32| {
+        let mut tkhd = be(&[0, 0, 1, 0, 0, 0, 0]);
+        tkhd.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x01, 0x00]); // layer, group, volume 1.0
+        tkhd.extend(be(&MATRIX));
+        tkhd.extend(be(&[0, 0]));
+        let mdhd = [be(&[0, 0, 48_000, frames]), vec![0x55, 0xc4, 0, 0]].concat();
+        let hdlr = [be(&[0]), b"soun".to_vec(), vec![0; 13]].concat();
+        let mut e = vec![0u8; 28];
+        e[7] = 1;
+        e[16..18].copy_from_slice(&2u16.to_be_bytes());
+        e[18..20].copy_from_slice(&16u16.to_be_bytes());
+        e[24..28].copy_from_slice(&(48_000u32 << 16).to_be_bytes());
+        let offsets: Vec<u32> = (0..chunks)
+            .map(|c| first + c * (per_chunk * 4 + gap))
+            .collect();
+        let stbl = [
+            full(b"stsd", 0, &[be(&[1]), bx(b"sowt", &e)].concat()),
+            full(b"stts", 0, &be(&[1, frames, 1])),
+            full(b"stsc", 0, &be(&[1, 1, per_chunk, 1])),
+            full(b"stsz", 0, &be(&[4, frames])),
+            full(b"stco", 0, &[be(&[chunks]), be(&offsets)].concat()),
+        ]
+        .concat();
+        let mdia = bx(
+            b"mdia",
+            &[
+                full(b"mdhd", 0, &mdhd),
+                full(b"hdlr", 0, &hdlr),
+                bx(b"minf", &bx(b"stbl", &stbl)),
+            ]
+            .concat(),
+        );
+        let trak = bx(b"trak", &[full(b"tkhd", 3, &tkhd), mdia].concat());
+        bx(b"moov", &[mvhd(), trak].concat())
+    };
+    let first = (ftyp.len() + moov(0).len() + 8) as u32;
+    let body = u64::from(frames) * 4 + u64::from(chunks) * u64::from(gap);
+    let mut f = BufWriter::new(std::fs::File::create(path).unwrap());
+    f.write_all(&ftyp).unwrap();
+    f.write_all(&moov(first)).unwrap();
+    f.write_all(&((body + 8) as u32).to_be_bytes()).unwrap();
+    f.write_all(b"mdat").unwrap();
+    let pad = vec![0u8; gap as usize];
+    for c in 0..chunks {
+        let end = (c * per_chunk + per_chunk).min(frames);
+        for i in c * per_chunk..end {
+            f.write_all(&i.to_le_bytes()).unwrap();
+        }
+        f.write_all(&pad).unwrap();
+    }
+    f.flush().unwrap();
+}

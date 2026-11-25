@@ -5,7 +5,7 @@
 pub mod audio;
 mod tables;
 
-pub use tables::{write_fragmented_mp4, write_sample_table_mp4};
+pub use tables::{write_fragmented_mp4, write_pcm_mov, write_sample_table_mp4};
 
 use std::io::{Cursor, Write};
 use std::path::Path;
