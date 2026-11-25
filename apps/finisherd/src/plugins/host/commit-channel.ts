@@ -30,7 +30,8 @@ export interface HostCommit {
   readonly seen?: { readonly branch: string; readonly cursor: Cursor | undefined };
   /**
    * A person's `seenRev` (the command's payload, in the tx): the generation it is judged at, the
-   * pinned snapshot's (arch D41, #634). A kept invoker's is the chain's stamp.
+   * payload's `seenGeneration` (#690), else the pinned snapshot's (arch D41, #634). A kept
+   * invoker's is the chain's stamp.
    */
   readonly seenGeneration?: Generation;
 }
@@ -54,8 +55,8 @@ export interface CommitMetaExtra {
  * What `tx.commit` sends to the store for `tx`: a client's without any `via`; the plugin
  * host's with its `via` (`plan`: the host's dry run, planned by the store); or, for the host's
  * empty transaction, nothing (`{dryRun: true}`). `meta`: the `seenGeneration` of the tx's
- * `seenRev`, from the chain's stamp (an `agent` or `mcp` principal) or the host's pin (a
- * person's command). A client's own `seenRev` (a person's `fin`) comes with the payload's
+ * `seenRev`, from the chain's stamp (an `agent` or `mcp` principal) or, for a person's
+ * command, the run payload's `seenGeneration`, else the host's pin (#690). A client's own `seenRev` (a person's `fin`) comes with the payload's
  * `seenGeneration`, which the handler adds beneath these (#303 Task 8).
  */
 export function txToCommit(tx: unknown, options: object, stripVia: (tx: unknown) => unknown): { readonly dryRun: true } | { readonly tx: unknown; readonly plan: boolean; readonly meta: CommitMetaExtra } {
