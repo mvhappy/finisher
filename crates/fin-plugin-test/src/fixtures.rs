@@ -277,8 +277,8 @@ mod tests {
     #[test]
     fn snapshot_carries_the_reader_floor_the_host_serves() {
         // #730: the fake host serves `project.snapshot` as the real one does (#725), with the
-        // floor under `minModelSchemaVersion` after an additive step (run with
-        // `--features fin-core/test-skew-additive` to see it present).
+        // floor under `minModelSchemaVersion` after an additive step (a build one additive
+        // step ahead, arch D49, shows it present).
         let s = Snapshot::builtin();
         let v: Value = serde_json::from_slice(&s.bytes).unwrap();
         let floor = fin_core::upgrade::floor_for(s.project.schema_version);
