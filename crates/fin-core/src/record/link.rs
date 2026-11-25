@@ -39,9 +39,11 @@ pub enum Link {
         from: String,
         origin: String,
     },
-    /// A copy of `origin` (its origin root) from branch `from`; `origin_hash` names the
-    /// exact record when known; `recovers`: the quarantined record a recovered copy stands for
-    /// (plan 4B Decision 27).
+    /// A copy of the record whose origin root is `origin`, from `from` (the root's branch,
+    /// or the picked record's when the log does not hold the root);
+    /// `origin_hash`: the root's txHash, when known (also on a recovered copy), not the
+    /// record picked, which may be a copy of the root; `recovers`: the quarantined record a
+    /// recovered copy stands for (plan 4B Decision 27).
     CherryPick {
         origin: String,
         from: String,

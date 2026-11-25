@@ -41,7 +41,8 @@ import { Effect } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { branchNotAllowed } from "../chain/fixes.ts";
 import type { Outcome, PolicyRule } from "../chain/policy.ts";
-import { canonicalPath, type ChainProjects, resolveWrites, rootsOf } from "../chain/resolve.ts";
+import { canonicalKnown } from "../chain/canonical.ts";
+import { type ChainProjects, resolveWrites, rootsOf } from "../chain/resolve.ts";
 import { actorFor, headerOf } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
 import { committedOf } from "../history.ts";
@@ -272,7 +273,8 @@ export class PathReach {
   extra(principal: Principal, only: string | undefined): Effect.Effect<ReadonlyArray<string>> {
     const s = isAgentSession(principal) ? this.#sessions.get(principal.id) : undefined;
     if (s === undefined || (only !== undefined && only !== s.projectId)) return Effect.succeed([]);
-    return Effect.flatMap(this.#libraries(s.projectId), (roots) => Effect.forEach(roots, (r) => Effect.promise(() => canonicalPath(r))));
+    // A root with no UTF-8 spelling (#543) is no root: its string names a sibling.
+    return Effect.flatMap(this.#libraries(s.projectId), (roots) => Effect.map(Effect.forEach(roots, canonicalKnown), (real) => real.filter((r): r is string => r !== undefined)));
   }
 
   /**
@@ -285,8 +287,8 @@ export class PathReach {
     if (s === undefined || s.projectId !== projectId) return [];
     const folders = (await Effect.runPromise(rootsOf(principal, this.#projects, projectId))) ?? [];
     const libraries = await Effect.runPromise(this.extra(principal, projectId));
-    const workspaces = await Promise.all(folders.map((f) => canonicalPath(join(f, "workspace", s.id))));
-    return [...folders, ...workspaces, ...libraries];
+    const workspaces = await Effect.runPromise(Effect.forEach(folders, (f) => canonicalKnown(join(f, "workspace", s.id))));
+    return [...folders, ...workspaces.filter((w): w is string => w !== undefined), ...libraries];
   }
 }
 

@@ -39,7 +39,8 @@ import type { AgentOrigin } from "../connections.ts";
 import { personPresent } from "../principal.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
-import { canonicalPath, type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
+import { canonicalKnown, unspellable } from "./canonical.ts";
+import { type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
 
 /**
  * Where the caller's peer process comes from (plan 7D/7E auto modes, Task AM-Q6;
@@ -131,7 +132,8 @@ export function authorize(
       if (resolved.facts.reopens === true) {
         for (const id of resolved.projects) {
           const dir = deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
-          if (dir !== undefined) checks.push({ path: yield* Effect.promise(() => canonicalPath(dir)), shown: dir });
+          // Read as bytes (#543): one with no UTF-8 spelling is checked as inside no root, so refused.
+          if (dir !== undefined) checks.push({ path: (yield* canonicalKnown(dir)) ?? unspellable(dir), shown: dir });
         }
       }
     }
