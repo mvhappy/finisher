@@ -8195,6 +8195,9 @@ export interface FontsSummary {
 export interface FontFailed {
   key: string;
   reason: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
   retryAt: number;
   sha256: string;
 }

@@ -175,6 +175,42 @@ pub fn or_null(schema: &mut schemars::Schema) {
     }
 }
 
+/// The schema of an always-emitted, nullable stored value (#740): a reference to `T`'s
+/// definition (a fin-core stored or model type, `STORED_DEFS` in
+/// `scripts/output-conventions.mjs`) or `null`, marked `x-stored` where it is referenced, so
+/// the output conventions take it as typed and leave its members alone. With
+/// `#[serde(deserialize_with = "crate::registry_output::nullable")]` and `required`.
+pub fn stored_or_null<T: JsonSchema>(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let mut s = ref_or_null::<T>(g);
+    s.insert("x-stored".into(), json!(true));
+    s
+}
+
+/// The schema of an always-emitted, nullable stored value whose type `fin` cannot name (#740):
+/// fin-probe's `Probe` (`fin` does not depend on fin-probe). The marker names the model
+/// contract's definition (`"x-stored": "Probe"`, as the contracts' `stored` does), so the output
+/// conventions type it by that definition; the check takes any object or `null`.
+pub fn stored_probe_or_null(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "anyOf": [{ "type": "object", "x-stored": "Probe" }, { "type": "null" }] })
+}
+
+/// The schema of an always-emitted, nullable value of a named type: a reference to `T`'s
+/// definition or `null` (`or_null` on a required `Option<T>` inlines `T`, so another crate's
+/// type would lose its name). With `nullable` and `required`, as [`stored_or_null`].
+pub fn ref_or_null<T: JsonSchema>(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let inner = g.subschema_for::<T>();
+    schemars::json_schema!({ "anyOf": [inner, { "type": "null" }] })
+}
+
+/// The schema of a stored value `fin` relays as it is, untouched (#740): a reference to `T`'s
+/// definition marked `x-stored`, for a field kept as `Value` because `T` cannot be read back
+/// here (a journal kind's payload). Its members are the producer's to check.
+pub fn stored_value<T: JsonSchema>(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let mut s = g.subschema_for::<T>();
+    s.insert("x-stored".into(), json!(true));
+    s
+}
+
 /// A command answering one document of type `T`.
 pub const fn output_of<T: DeserializeOwned + JsonSchema>() -> Output {
     Output::Document(Shape {

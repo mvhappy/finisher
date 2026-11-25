@@ -1,15 +1,14 @@
 //! The `library` group's answers (arch D54 outputs, #325 Task 4c): the server's `library.*`
 //! answers as [`super::run`] and [`super::search::run`] pass them on unchanged
 //! (`@finisher/contracts`, `library.ts`). A library is [`LibraryView`], `LibraryViewSchema`; a
-//! scan names its job by id with its state (#571 item 4). A file's `probe` stays `Value`: it is fin-probe's `Probe`, which takes unknown
-//! keys (and `fin` does not depend on fin-probe).
+//! scan names its job by id with its state (#571 item 4). A file's `probe` is fin-probe's
+//! `Probe` as stored, a stored type its schema names (`fin` does not depend on fin-probe, #740).
 
 use std::collections::BTreeMap;
 
 use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::commands::job::out::JobState;
 
@@ -301,9 +300,11 @@ pub struct LibraryFile {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]
     pub full_hash: Option<String>,
-    /// fin-probe's `Probe` as stored (`LibraryFileSchema.probe` is `Schema.Unknown`), with the
-    /// row's `kind`, `fingerprint` and `size` put back; `null` until probed.
-    pub probe: Value,
+    /// fin-probe's `Probe` as stored, with the row's `kind`, `fingerprint` and `size` put back;
+    /// `null` until probed: a stored type (#740).
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, schema_with = "crate::registry_output::stored_probe_or_null")]
+    pub probe: Option<crate::registry_output::Object>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]
     pub probe_version: Option<u32>,

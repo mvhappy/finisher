@@ -30,6 +30,7 @@ import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportPreflight, type ExportPreflightDeps, exportPreflightOf, type PackTemplates, type ResolvedTemplate, resolveTemplateRef } from "./preflight.ts";
 import { rational } from "./look.ts";
+import { renderWire } from "./wire-names.ts";
 
 export type { PackTemplate } from "./preflight.ts";
 
@@ -134,7 +135,8 @@ export function cacheProxyOf(cache: () => { currentProxy(fingerprint: string, pr
 export const confinedPrincipal = actsForAgent;
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(job.result);
+  // The stored report under the answers' names (#571, #771), as `fin render --json` names it.
+  if (job.state === "succeeded") return Effect.succeed(renderWire(job.result));
   const e = job.error;
   return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }

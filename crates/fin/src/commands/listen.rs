@@ -9,7 +9,9 @@
 //!   first). A range past the timeline's end is `INVALID_RANGE`.
 //! - Output: by default a summary, `{timeline, from, to, lines}` (one line for the mix, one per
 //!   track, then the notes); `--json` answers the whole `ListenResult` (`mix`, `tracks`, `notes`,
-//!   `stats`). `--no-wait` answers `{timeline, from, to, job}` at once: `fin wait <job.id>`
+//!   `stats`), as the answer names its parts (#771: a mix's `loudnessRange` and
+//!   `clipped.firstPosition`, a note's `itemSpeed`, the diagnostics' `resolutionClass`; the job's
+//!   stored result keeps `range`, `firstAt`, `speed` and `resolution`). `--no-wait` answers `{timeline, from, to, job}` at once: `fin wait <job.id>`
 //!   waits for it and `fin job show` reads its result. A waiting listen waits up to 90 s (the
 //!   budget table, D4; [`super::bounded`]: it learns the job first and follows that one), then
 //!   ends `WAIT_TIMEOUT {jobs}`; the job runs on, and the fix reads its result (`fin wait
@@ -179,6 +181,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
         return Ok(out);
     }
     if a.json {
+        // The job's stored result, as the answer names it (#771).
+        super::media_wire::listen(&mut answer);
         if let Some(m) = answer.as_object_mut() {
             m.insert("kind".into(), json!("result"));
         }
