@@ -28,7 +28,8 @@
 //   macOS 27 leaves the environment out of `KERN_PROCARGS2` for Apple's platform binaries
 //   (observed: `/bin/sleep`, `/bin/sh`, `/bin/zsh`, even as finisherd's own child), so an escapee
 //   running one is missed (never a false hit); a third-party binary (node, python from a package
-//   manager, a CLI's own) shows it.
+//   manager, a CLI's own) shows it. An inherited marker descriptor was rejected (#694, agent
+//   spec §25.4): Node's spawn passes only fds 0-2 on.
 // - **Windows:** nothing (stream W1 owns Windows: the launcher's job object).
 // **The marker is no secret, and grants nothing.** It sits in the Codex app server's argv
 // (`shell_environment_policy.set`), readable by any process of the same user. Under direct mode

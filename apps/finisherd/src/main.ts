@@ -6,8 +6,7 @@
 import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it (NODE-3).
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { runMain } from "@effect/platform-node/NodeRuntime";
-import { Cause, Context, Deferred, Effect, Exit, Layer, Logger, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
   type CliArgs,
   ensureServerData,
@@ -70,7 +69,7 @@ import { TemplateChecksTag } from "./media/template-check.ts";
 import { pluginCallDeps } from "./plugins/host/serve.ts";
 import { PluginTables } from "./plugins/tables.ts";
 import { devPluginForRun } from "./plugins/host/dev.ts";
-import { approveDevPlugin, devRefused, devRefusedAtStart } from "./console/dev-plugin.ts";
+import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
 import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
@@ -89,9 +88,12 @@ import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
 import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
-import { type AgentListener, agentConnections, agentEndpoint, makeAgentListener, makeAgentTcpServer, rateLimited } from "./agent/listener.ts";
+import type { AgentListener } from "./agent/listener.ts";
+import { serveAgentListener } from "./agent/listener-serve.ts";
+import { start } from "./run-serve.ts";
 import type { ServeOptions } from "./serve-options.ts";
 export type { ServeOptions };
+export { StderrLogger } from "./run-serve.ts";
 
 /**
  * Runs the server until interrupted or `server.stop`; finalizers stop the transports, close
@@ -482,38 +484,8 @@ export const serve = ({
           Layer.provide(Layer.succeedContext(served)),
         ),
       );
-      // The agent listener (plan 7C Task 6): loopback TCP for sandboxed `fin`, started on first
-      // need into this server's scope, so it stops with the server.
-      let agentTcpEndpoint = "";
-      const agentTcp = everyConnection.add(
-        agentConnections(() => agentTcpEndpoint, { ...agentListenerRules, onRefused: rateLimited(60_000, (n) => logSink("warning", `finisherd: agent listener: ${n} connection(s) refused at the cap since the last warning`)) }),
-      );
-      const serverScope = yield* Effect.scope;
-      const runInServer = Effect.runPromiseWith(yield* Effect.context<never>());
-      const agentListener = makeAgentListener(() =>
-        runInServer(
-          Effect.gen(function* () {
-            // A child of the server's scope: a start that fails part-way closes what it opened
-            // (a bound port) instead of leaving it to the server's end.
-            const scope = yield* Scope.fork(serverScope);
-            const started = yield* Effect.exit(
-              Effect.gen(function* () {
-                const { server, port } = yield* Scope.provide(scope)(makeAgentTcpServer());
-                yield* Layer.buildWithScope(serveRpc(server, agentTcp).pipe(Layer.provide(Layer.succeedContext(served))), scope);
-                return agentEndpoint(port);
-              }),
-            );
-            if (Exit.isFailure(started)) {
-              yield* Scope.close(scope, started);
-              return yield* Effect.failCause(started.cause);
-            }
-            agentTcpEndpoint = started.value;
-            listeners.push({ transport: agentTcp.transport, endpoint: agentTcpEndpoint });
-            yield* Effect.logInfo(`finisherd agent listener: ${agentTcpEndpoint}`);
-            return agentTcpEndpoint;
-          }),
-        ),
-      );
+      // The agent listener (plan 7C Task 6): loopback TCP for sandboxed `fin`, started on first need.
+      const agentListener = yield* serveAgentListener({ connections: everyConnection, rules: agentListenerRules, served, listeners, warn: (m) => logSink("warning", m) });
       agentListenerRef = agentListener;
       onAgentListener?.(agentListener);
 
@@ -547,9 +519,6 @@ export const serve = ({
     }),
   );
 
-/** Logs to stderr only (stdout is reserved). */
-export const StderrLogger = Logger.layer([Logger.withConsoleError(Logger.formatSimple)]);
-
 function main(argv: ReadonlyArray<string>): void {
   // Decision 29: no argument, `serve` or only flags serve; any other first word is a console command.
   if (!isServeCommand(argv)) {
@@ -571,30 +540,6 @@ function main(argv: ReadonlyArray<string>): void {
     (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
     (e: unknown) => void (process.exitCode = devRefused(e)),
   );
-}
-
-export function start(server: ReturnType<typeof serve>): void {
-  const program = server.pipe(
-    Effect.catchCause((cause) =>
-      Effect.sync(() => {
-        if (Cause.hasInterruptsOnly(cause)) return;
-        const refused = devRefusedAtStart(Cause.squash(cause)); // developer mode's activation refusal, as the console reports it (#437)
-        if (refused !== undefined) return void (process.exitCode = refused);
-        const error = startFailure(Cause.squash(cause));
-        const details = Object.keys(error.details).length > 0 ? ` ${JSON.stringify(error.details)}` : "";
-        process.stderr.write(`finisherd: ${error.code}: ${error.message}${details}\n`);
-        if (error.fix !== undefined) process.stderr.write(`finisherd: fix: ${error.fix}\n`);
-        process.exitCode = 1;
-      }),
-    ),
-    Effect.provide(StderrLogger),
-  );
-  runMain(program, {
-    disableErrorReporting: true,
-    // SIGINT/SIGTERM interrupt the main fiber: a graceful shutdown exits 0.
-    teardown: (exit, onExit) =>
-      onExit(Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause) ? Number(process.exitCode ?? 0) : 1),
-  });
 }
 
 if (isEntry(import.meta.url, process.argv[1])) main(process.argv.slice(2));
