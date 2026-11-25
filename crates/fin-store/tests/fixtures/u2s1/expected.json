@@ -1,0 +1,545 @@
+{
+  "branchIndex": [
+    {
+      "createdBy": "",
+      "display": "main",
+      "forkSeq": 0,
+      "head": 8,
+      "id": "main",
+      "name": "main",
+      "parent": null,
+      "state": "active"
+    },
+    {
+      "createdBy": "fixture",
+      "display": "feature-renamed",
+      "forkSeq": 2,
+      "head": 5,
+      "id": "br1_j0w8",
+      "name": "feature-renamed",
+      "parent": "main",
+      "state": "active"
+    },
+    {
+      "createdBy": "fixture",
+      "display": "sub",
+      "forkSeq": 4,
+      "head": 5,
+      "id": "br2_j0w8",
+      "name": "sub",
+      "parent": "br1_j0w8",
+      "state": "active"
+    },
+    {
+      "createdBy": "fixture",
+      "display": "old#br3_j0w8",
+      "forkSeq": 4,
+      "head": 5,
+      "id": "br3_j0w8",
+      "name": "old",
+      "parent": "main",
+      "state": "archived"
+    }
+  ],
+  "branches": {
+    "br1_j0w8": {
+      "project": {
+        "assets": {
+          "a1_j0w8": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_j0w8",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m890f8r4avhp4g9rvb1sc80s",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c1_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c2_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "1"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c3_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "2"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 5
+    },
+    "br2_j0w8": {
+      "project": {
+        "assets": {
+          "a1_j0w8": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_j0w8",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m890f8r4avhp4g9rvb1sc80s",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c1_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c2_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "1"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c3_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "2"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c4_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "3"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 5
+    },
+    "br3_j0w8": {
+      "project": {
+        "assets": {
+          "a1_j0w8": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_j0w8",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m890f8r4avhp4g9rvb1sc80s",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c1_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c5_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "4"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 5
+    },
+    "main": {
+      "project": {
+        "assets": {
+          "a1_j0w8": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_j0w8",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m890f8r4avhp4g9rvb1sc80s",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c1_j0w8",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_j0w8",
+                    "duration": "1",
+                    "id": "c1_c9fq",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "6"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 8
+    }
+  },
+  "dropped": [
+    "01JCU2S1000000000000000003"
+  ],
+  "quarantine": [
+    {
+      "branch": "main",
+      "detail": "seq 8 (epoch 1) superseded by a line at epoch 2",
+      "origin": "folder",
+      "reason": "SUPERSEDED",
+      "txHash": "blake3:5baaaafd8a889bbf80cce9232fda085104b029751a69d18100ca5230fea419ee"
+    }
+  ],
+  "verify": {
+    "checks": [
+      {
+        "details": {
+          "messages": []
+        },
+        "name": "integrity_check",
+        "ok": true
+      },
+      {
+        "details": {
+          "corrupt": [],
+          "missing": [],
+          "newer": [],
+          "segments": 6,
+          "snapshots": 0,
+          "unchecked": [],
+          "unreadable": [],
+          "unsettled": []
+        },
+        "name": "segment_checksums",
+        "ok": true
+      },
+      {
+        "details": {
+          "branches": [
+            {
+              "branch": "br1_j0w8",
+              "exportedThrough": 5,
+              "folderAhead": 0,
+              "folderThrough": 5,
+              "rows": 3
+            },
+            {
+              "branch": "br2_j0w8",
+              "exportedThrough": 5,
+              "folderAhead": 0,
+              "folderThrough": 5,
+              "rows": 1
+            },
+            {
+              "branch": "br3_j0w8",
+              "exportedThrough": 5,
+              "folderAhead": 0,
+              "folderThrough": 5,
+              "rows": 1
+            },
+            {
+              "branch": "main",
+              "exportedThrough": 8,
+              "folderAhead": 0,
+              "folderThrough": 8,
+              "rows": 8
+            }
+          ],
+          "problemCount": 0,
+          "problems": [],
+          "unchecked": []
+        },
+        "name": "chain_continuity",
+        "ok": true
+      },
+      {
+        "details": {
+          "branches": [
+            {
+              "branch": "br1_j0w8",
+              "chain": 3,
+              "segments": 1
+            },
+            {
+              "branch": "br2_j0w8",
+              "chain": 1,
+              "segments": 1
+            },
+            {
+              "branch": "br3_j0w8",
+              "chain": 1,
+              "segments": 1
+            },
+            {
+              "branch": "main",
+              "chain": 8,
+              "segments": 3
+            }
+          ],
+          "packLabels": [],
+          "tail": [],
+          "violations": []
+        },
+        "name": "epoch_order",
+        "ok": true
+      },
+      {
+        "details": {
+          "branches": [
+            {
+              "branch": "br1_j0w8",
+              "headMatches": true,
+              "rows": 3,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "br2_j0w8",
+              "headMatches": true,
+              "rows": 1,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "br3_j0w8",
+              "headMatches": true,
+              "rows": 1,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "main",
+              "headMatches": true,
+              "rows": 8,
+              "snapshotMismatches": [],
+              "stopped": null
+            }
+          ]
+        },
+        "name": "replay_matches_live",
+        "ok": true
+      },
+      {
+        "details": {
+          "checked": 13,
+          "mismatchCount": 0,
+          "mismatches": [],
+          "notStored": 0
+        },
+        "name": "diffs_match",
+        "ok": true
+      },
+      {
+        "details": {
+          "file": {
+            "name": "Demo",
+            "rate": "30"
+          },
+          "genesisHash": "blake3:fd5a71c0b4a41d70af3abc113ffb95c2b45ce9d61a8bdc1fc9aa01a2af3c3777",
+          "rev0": {
+            "name": "Demo",
+            "rate": "30"
+          },
+          "segmentsDisagree": 0
+        },
+        "name": "genesis",
+        "ok": true
+      },
+      {
+        "details": {
+          "limit": 4193280,
+          "tooLarge": []
+        },
+        "name": "record_size",
+        "ok": true
+      },
+      {
+        "details": {
+          "ahead": [],
+          "drops": [],
+          "index": [],
+          "links": [],
+          "marks": [],
+          "pending": [],
+          "problemCount": 0,
+          "segments": [],
+          "stateless": [],
+          "unindexed": [],
+          "waiting": []
+        },
+        "name": "branch_index",
+        "ok": true
+      }
+    ],
+    "ok": true
+  }
+}
