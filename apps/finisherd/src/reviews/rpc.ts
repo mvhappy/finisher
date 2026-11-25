@@ -1,4 +1,4 @@
-// The `review.*` handlers (5E plan Decision 23). The chain has checked scopes, reach and the item
+// The `review.*` handlers and `history.drop` (5E plan Decision 23). The chain has checked scopes, reach and the item
 // (`review` resolver: the payload carries the item's `projectId`, `source` and `target`); a
 // project another principal reaches is `PROJECT_NOT_FOUND` before this. `review.decide|merge|
 // close` are writes: their records carry the chain's guard (`writeGuardOf`) and, for a
@@ -19,7 +19,8 @@ import { mergeReview } from "./merge.ts";
 import { policyHandler } from "./policy.ts";
 import type { Reviews } from "./service.ts";
 import { type Caller, callerOf, type ReviewClose, type ReviewCommentReq, type ReviewDecide, type ReviewRequest } from "./workflow.ts";
-import type { HandlerCtx } from "../handler-ctx.ts";
+import { type HandlerCtx, handlersOf } from "../handler-ctx.ts";
+import { dropPayload } from "../history.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 type Options = { readonly headers?: unknown };
@@ -81,5 +82,20 @@ export function reviewHandlers({
 }
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
-export const rpcHandlers = (ctx: HandlerCtx) =>
-  reviewHandlers({ guard: ctx.guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => new Set(ctx.agentRuntime.roles.keys()), sessionOf: (p) => ctx.reach.sessionOf(p) });
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const { registry, guard, withMeta, auditAs } = ctx;
+  return {
+    ...reviewHandlers({ guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => new Set(ctx.agentRuntime.roles.keys()), sessionOf: (p) => ctx.reach.sessionOf(p) }),
+    ...handlersOf({
+      // 5E: a rejection that outlives the review. Audited with a count only: no review text, no txIds.
+      "history.drop": (payload, options) =>
+        guard(
+          "history.drop",
+          Effect.tap(
+            withMeta(options, (m) => registry.history(payload.projectId, "drop", dropPayload(payload), m)),
+            () => Effect.sync(() => (payload.dryRun === true ? undefined : auditAs(options, "history.drop", { count: (payload.drops?.length ?? 0) + (payload.undrops?.length ?? 0) }))),
+          ),
+        ),
+    }),
+  };
+};

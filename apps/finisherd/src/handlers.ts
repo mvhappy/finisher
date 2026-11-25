@@ -4,7 +4,6 @@ import { Effect } from "effect";
 import { envMoved } from "./env/descriptor.ts";
 import { chainOf, withChain } from "./chain/chain.ts";
 import { chainJobs } from "./jobs/rpc.ts";
-import { dropPayload } from "./history.ts";
 import { assembleHandlers, type HandlerCtx, handlersOf, makeHandlerCtx } from "./handler-ctx.ts";
 import { HANDLER_MODULES } from "./generated/handlers-index.ts";
 
@@ -12,20 +11,7 @@ import { HANDLER_MODULES } from "./generated/handlers-index.ts";
 export { CAPABILITIES, RPC_TAGS } from "./server-rpc.ts";
 
 /** The handlers still written here, over one transport's context (#230 Task 6 moves them into feature modules). */
-export const inlineHandlers = (ctx: HandlerCtx) => {
-  const { registry, guard, withMeta, auditAs } = ctx;
-  return handlersOf({
-    // 5E: a rejection that outlives the review. Audited with a count only: no review text, no txIds.
-    "history.drop": (payload, options) =>
-      guard(
-        "history.drop",
-        Effect.tap(
-          withMeta(options, (m) => registry.history(payload.projectId, "drop", dropPayload(payload), m)),
-          () => Effect.sync(() => (payload.dryRun === true ? undefined : auditAs(options, "history.drop", { count: (payload.drops?.length ?? 0) + (payload.undrops?.length ?? 0) }))),
-        ),
-      ),
-  });
-};
+export const inlineHandlers = (_ctx: HandlerCtx) => handlersOf({});
 
 /** Every handler module and, last, the handlers still written here; `assembleHandlers` refuses a tag two of them answer. */
 export const SERVED_MODULES = [...HANDLER_MODULES, ["handlers.ts", inlineHandlers]] as const;
