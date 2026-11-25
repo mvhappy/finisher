@@ -789,3 +789,31 @@ fn paper_cut_with_a_stand_in_merges_to_another_branch() {
     log.pick("e1", "main", "alice", "k1").unwrap();
     assert_eq!(log.state("main"), log.state("br"));
 }
+
+#[test]
+fn paper_keep_no_fillers_keeps_the_lead_in_before_a_filler() {
+    // Words at 0.5–0.9 ("um"), 1.5–1.9 and 2.5–2.9 s of a 10 s clip; keep names all three.
+    let p = one_clip();
+    let t = transcript(vec![
+        filler("um", 500, 900),
+        word("b", 1500, 1900),
+        word("c", 2500, 2900),
+    ]);
+    // A named filler at the clip's first word is removed by the cut rule: the lead-in stays.
+    let keep = paper_edit(&p, "c1", &t, &[wr(0, 2)], PaperMode::Keep, true).unwrap();
+    let cut = paper_edit(&p, "c1", &t, &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    assert_eq!(keep.ops, cut.ops);
+    // The same filler un-named in keep reaches the clip's start, as any un-named word does.
+    let unnamed = paper_edit(&p, "c1", &t, &[wr(1, 2)], PaperMode::Keep, true).unwrap();
+    let plain = paper_edit(&p, "c1", &t, &[wr(1, 2)], PaperMode::Keep, false).unwrap();
+    assert_eq!(unnamed.ops, plain.ops);
+    // At the clip's last word too: a named filler keeps the tail.
+    let t = transcript(vec![
+        word("a", 500, 900),
+        word("b", 1500, 1900),
+        filler("uh", 2500, 2900),
+    ]);
+    let keep = paper_edit(&p, "c1", &t, &[wr(0, 2)], PaperMode::Keep, true).unwrap();
+    let cut = paper_edit(&p, "c1", &t, &[wr(2, 2)], PaperMode::Cut, false).unwrap();
+    assert_eq!(keep.ops, cut.ops);
+}
