@@ -8,18 +8,6 @@ use crate::registry_rpcs::{Row, row, rpc};
 
 pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
-        output: read_output_of::<inspect::out::TrackLsOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            1130,
-            "track.ls",
-            "track",
-            "[--offset <n>] [--limit <n>]",
-            "tracks of --timeline (default all): id, name, kind, index, items, end, flags",
-            || schema_of::<inspect::TrackLsArgs>("track.ls"),
-        )
-    },
-    Command {
         output: read_output_of::<inspect::out::BinLsOutput>(),
         marks: &[Mark::Sees],
         ..read(
@@ -49,8 +37,4 @@ const PB: &[&str] = &["projectId", "branch"];
 
 /// The rows: the reads take a snapshot (`snapshot.get`, a helper, as for `view`); `log` sends
 /// `history.log` (`tx.get` for one record, a helper).
-pub const INSPECT_ROWS: &[Row] = &[
-    row!("track.ls", rpc!(), PB),
-    row!("bin.ls", rpc!(), PB),
-    row!("effect.ls", rpc!(), PB),
-];
+pub const INSPECT_ROWS: &[Row] = &[row!("bin.ls", rpc!(), PB), row!("effect.ls", rpc!(), PB)];

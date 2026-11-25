@@ -6,38 +6,6 @@ use crate::commands::{bin, marker, timeline, track};
 use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    edit::<i::TrackAdd>(
-        560,
-        "track.add",
-        "track",
-        "--kind video|audio|caption [--index <n>] [--name <s>]",
-        "add a track to --timeline; binds $track",
-        || schema_of::<track::AddArgs>("track.add"),
-    ),
-    edit::<i::TrackRemove>(
-        570,
-        "track.remove",
-        "track",
-        "<t> [--with-items]",
-        "remove a track (TRACK_NOT_EMPTY without --with-items)",
-        || schema_of::<track::RemoveArgs>("track.remove"),
-    ),
-    edit::<i::TrackMove>(
-        580,
-        "track.move",
-        "track",
-        "<t> --index <n>",
-        "move a track in compositing order (bottom first)",
-        || schema_of::<track::MoveArgs>("track.move"),
-    ),
-    edit::<i::TrackSet>(
-        590,
-        "track.set",
-        "track",
-        "<t> <name|mute|solo|lock|gain> (<value>|--reset)",
-        "set a track setting",
-        || one_of(schema_of::<track::SetArgs>("track.set"), "value", "reset"),
-    ),
     edit::<i::TimelineAdd>(
         600,
         "timeline.add",
