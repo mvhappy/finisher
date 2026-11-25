@@ -20,7 +20,7 @@
 //   run: `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable); a file that is not
 //   the template the op names (another fingerprint or kind): `ASSET_CHANGED`; one that cannot be
 //   read: the probe's error; an op with no location or fingerprint to check: `INVALID_OP` (fail
-//   closed, as `agent/rules.ts` `addedPaths`), and so is a path the grammar refuses (`INVALID_OP
+//   closed, as `agent/command-rules.ts` `addedPaths`), and so is a path the grammar refuses (`INVALID_OP
 //   {asset, field: "location.path", reason}`); a location whose root has no folder here:
 //   `ASSET_ROOT_UNMAPPED {asset, root}`. None of them commits anything.
 // - Records that arrive by sync or import (committed on another machine; the store's import

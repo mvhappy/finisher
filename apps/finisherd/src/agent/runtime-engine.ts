@@ -185,7 +185,10 @@ export abstract class RuntimeEngine {
   /** A chain call a remembered allow let through (#747): its decision record, an `approval` node in the active run. */
   async approvalLifted(sessionId: string, payload: Record<string, unknown>): Promise<void> {
     const runId = this.store.activeRun(sessionId);
-    if (runId !== null) await this.append(approvalNode(sessionId, runId, payload));
+    if (runId === null) return;
+    await this.store.appendNode(approvalNode(sessionId, runId, payload));
+    // Recorded: a publish that fails is the watchers' (the next flush catches up), not the record's (#758).
+    try { this.flush(sessionId); } catch (e) { this.log("agent runtime: a lifted call's decision was recorded but not published", { sessionId, error: String(e) }); }
   }
 
   protected async append(n: NewNode): Promise<Appended> {
