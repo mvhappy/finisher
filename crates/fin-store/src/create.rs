@@ -288,6 +288,8 @@ fn build(
     let mut conn = db::connect(&tmp, true)?;
     db::init(&mut conn, project, MAIN)?;
     copies::record(&conn, project_dir)?;
+    // A new project: no other machine can have written to it yet (#363).
+    crate::file_refs::start_chain(&conn)?;
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     drop(conn);
     for ext in ["-wal", "-shm"] {

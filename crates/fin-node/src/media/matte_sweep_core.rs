@@ -13,7 +13,8 @@
 //!    the local clock is never compared with the folder's times. A file's age counts from the
 //!    latest of its times (Unix: mtime, ctime; Windows: creation, last write, change). A failed
 //!    probe, an unreadable time or a negative age keeps the file (`young`). Nothing old
-//!    enough: `none`.
+//!    enough: `none`. A probe a crash left behind (a regular, unlinked-elsewhere file named
+//!    exactly like one, as old as the minimum age) is removed here too, unreported.
 //! 4. [`Store::sweep_doubts`]: any code keeps everything (`kept`).
 //! 5. [`Store::log_mentions`] over the old candidates' digests: a record that does not parse is
 //!    a doubt (`unparsedRecord`); a mentioned digest is `referenced`.
@@ -241,13 +242,19 @@ fn old_candidates(
     min_age_s: u64,
     report: &mut SweepReport,
 ) -> Result<Vec<(String, Stat)>, CoreError> {
-    let mut names: Vec<String> = dir
+    let (mut names, probes): (Vec<String>, Vec<String>) = dir
         .names()
         .map_err(io_error(assets))?
         .into_iter()
-        .filter(|n| is_matte(n))
-        .collect();
+        .filter(|n| is_matte(n) || is_probe(n))
+        .partition(|n| is_matte(n));
     names.sort();
+    // Leftover probes: regular files with one link only, like a candidate.
+    let leftovers: Vec<(String, Stat)> = probes
+        .into_iter()
+        .filter_map(|n| dir.stat(&n).ok().map(|st| (n, st)))
+        .filter(|(_, st)| st.regular && st.nlink == 1)
+        .collect();
     let mut listed = Vec::new();
     for name in names {
         // A file gone or unreadable since the listing is not a candidate.
@@ -262,17 +269,29 @@ fn old_candidates(
             report.kept.push(kept(&name, KeptReason::Linked));
         }
     }
-    if listed.is_empty() {
+    if listed.is_empty() && leftovers.is_empty() {
         return Ok(listed);
     }
     let now = dir.probe(&probe_name()).ok();
     let min_ns = i128::from(min_age_s) * 1_000_000_000;
+    // An unknown "now" or file time is an unknown age: the file stays.
+    let old_enough = |st: &Stat| {
+        now.zip(st.since_ns)
+            .map(|(n, since)| n - since)
+            .is_some_and(|age| age >= 0 && age >= min_ns)
+    };
+    for (name, st) in &leftovers {
+        if old_enough(st) {
+            // Best effort: a probe that stays is only clutter.
+            let _ = dir.unlink_if_same(name, st);
+        }
+    }
     let mut old = Vec::new();
     for (name, st) in listed {
-        // An unknown "now" or file time is an unknown age: the file stays.
-        match now.zip(st.since_ns).map(|(n, since)| n - since) {
-            Some(age) if age >= 0 && age >= min_ns => old.push((name, st)),
-            _ => report.young += 1,
+        if old_enough(&st) {
+            old.push((name, st));
+        } else {
+            report.young += 1;
         }
     }
     Ok(old)
@@ -285,6 +304,17 @@ fn is_matte(name: &str) -> bool {
         .is_some_and(|d| {
             d.len() == 64
                 && d.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+}
+
+/// `.matte-sweep-<16 lower-case hex>.tmp`, exactly: a name [`probe_name`] makes.
+fn is_probe(name: &str) -> bool {
+    name.strip_prefix(".matte-sweep-")
+        .and_then(|r| r.strip_suffix(".tmp"))
+        .is_some_and(|n| {
+            n.len() == 16
+                && n.bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         })
 }

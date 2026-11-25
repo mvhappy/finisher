@@ -442,3 +442,60 @@ fn the_engine_call_refuses_an_age_below_the_floor() {
     assert_eq!(matte_sweep::checked_min_age(60).unwrap(), 60);
     assert_eq!(matte_sweep::checked_min_age(86_400).unwrap(), 86_400);
 }
+
+#[test]
+#[allow(clippy::disallowed_methods)] // the test's own temp folder, never a library path
+fn a_leftover_probe_older_than_the_minimum_age_is_removed() {
+    let mut f = fx();
+    let probe = ".matte-sweep-0123456789abcdef.tmp";
+    let p = f.put(probe, b"");
+    // Not exactly a probe's name: never touched.
+    let others = [
+        ".matte-sweep-0123456789ABCDEF.tmp",
+        ".matte-sweep-0123456789abcde.tmp",
+        ".matte-sweep-0123456789abcdef0.tmp",
+        ".matte-sweep-0123456789abcdef.tmp.x",
+        "x.matte-sweep-0123456789abcdef.tmp",
+        "matte-sweep-0123456789abcdef.tmp",
+    ];
+    for o in &others {
+        f.put(o, b"x");
+    }
+    // A link, a folder and a hard-linked file with a probe's name stay.
+    let target = f.root.join("outside");
+    fs::write(&target, b"outside").unwrap();
+    let link = f.assets().join(".matte-sweep-fedcba9876543210.tmp");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let folder = f.assets().join(".matte-sweep-1111111111111111.tmp");
+    fs::create_dir(&folder).unwrap();
+    let linked = f.put(".matte-sweep-2222222222222222.tmp", b"");
+    fs::hard_link(&linked, f.root.join("other-link")).unwrap();
+    // Younger than the minimum age: stays.
+    let r = sweep(&mut f.store, 3600).unwrap();
+    assert_eq!(r.outcome, Outcome::None);
+    assert!(fs::exists(&p).unwrap(), "young");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::None, "not a matte: no report of it");
+    assert_eq!(r.candidates, 0);
+    assert!(!fs::exists(&p).unwrap(), "the leftover probe is removed");
+    for o in &others {
+        assert!(fs::exists(f.assets().join(o)).unwrap(), "{o}");
+    }
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(read(&target), b"outside");
+    assert!(folder.is_dir());
+    assert!(fs::exists(&linked).unwrap());
+    assert!(f.lines().is_empty());
+    // Beside a matte the sweep removes, too.
+    let p = f.put(probe, b"");
+    let name = matte("a");
+    f.put(&name, b"x");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.removed.len(), 1);
+    assert!(!fs::exists(&p).unwrap());
+}

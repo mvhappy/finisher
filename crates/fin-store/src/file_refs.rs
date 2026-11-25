@@ -26,9 +26,14 @@
 //!   `wait` is false), the stored epoch is the last one, and every epoch the acquisition
 //!   skipped is a claim of this server (a leftover claim of its own, owner decision
 //!   2026-11-24). An acquisition that does not extend it writes `broken`, for good: its own
-//!   claim would otherwise let the next lone acquisition skip over it. A database without the
-//!   key starts the chain at its first acquisition if that has no other writer and
-//!   `segmentWriters` names no other server; otherwise that first acquisition breaks it.
+//!   claim would otherwise let the next lone acquisition skip over it; the store also keeps
+//!   the break in memory, so a failed write of it still refuses for the rest of the process.
+//! - Where the chain starts (any doubt keeps the file): a database this server creates for a
+//!   new project holds `0` ([`start_chain`]), which its first acquisition extends. A database
+//!   without the key starts it only on storage that cannot hold another machine's unseen
+//!   writes (a local folder: not a sync folder or network share), at a first acquisition with
+//!   no other writer and no other server in `segmentWriters`; elsewhere it stays unstarted
+//!   (a matte synced ahead of the segment naming it is never an orphan).
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -103,7 +108,7 @@ impl Store {
         if log_gap(&self.conn)? {
             doubts.push("logGap");
         }
-        if !sole_writer(&self.conn, &self.server_id, epoch)? {
+        if self.chain_broken || !sole_writer(&self.conn, &self.server_id, epoch)? {
             doubts.push("otherWriter");
         }
         Ok(doubts)
@@ -138,6 +143,33 @@ impl Store {
     /// this server holds the lease right now.
     pub fn full_lease_check(&self) -> Result<u64, StoreError> {
         Ok(self.export.lease.check()?)
+    }
+
+    /// [`note_acquired`] for this store's acquisition of `epoch`.
+    /// A break is kept in memory too: a failed write of `broken` still refuses the sweep, and
+    /// extends no later acquisition, for the rest of this process.
+    pub(crate) fn note_acquired(&mut self, previous: &Previous, epoch: u64, wait: bool) {
+        let may_start = self.chain_may_start();
+        let wait = wait || self.chain_broken;
+        let noted = note_acquired(
+            &self.conn,
+            &self.server_id,
+            previous,
+            epoch,
+            wait,
+            may_start,
+        );
+        self.chain_broken |= noted == Noted::Broken;
+    }
+
+    /// Whether this project's storage cannot hold another machine's unseen writes: a local
+    /// folder (detected and in use), not a sync folder or network share, nor a sync kind an
+    /// override weakened.
+    fn chain_may_start(&self) -> bool {
+        use crate::storage_kind::StorageKind::Local;
+        self.folder.kind() == Local
+            && self.storage_kind() == Local
+            && self.storage_warning.is_none()
     }
 }
 
@@ -260,39 +292,74 @@ fn sole_writer(conn: &Connection, current: &str, epoch: Option<u64>) -> Result<b
     Ok(stored == Some(epoch) && no_foreign_writer(conn, current)?)
 }
 
+/// What an acquisition did to the sole-writer chain ([`note_acquired`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Noted {
+    Extended,
+    /// No chain, and this storage may not start one: it stays unstarted.
+    Unstarted,
+    /// Broken for good (written or not).
+    Broken,
+}
+
 /// Extends (or starts) the sole-writer chain at an acquisition of `epoch` (module docs).
 /// `wait`: the ordering rule found another writer. An acquisition that does not extend it
 /// breaks it for good ([`BROKEN`]): the epochs it skipped hold this server's own claim, which
 /// the next acquisition would otherwise count as a lone one of its own. A database that
-/// cannot say breaks it too.
+/// cannot say breaks it too. `may_start`: a database without the key may start the chain
+/// here (its storage cannot hold another machine's unseen writes); otherwise it stays
+/// unstarted.
 pub(crate) fn note_acquired(
     conn: &Connection,
     current: &str,
     previous: &Previous,
     epoch: u64,
     wait: bool,
-) {
-    let extend = || -> Result<bool, StoreError> {
+    may_start: bool,
+) -> Noted {
+    let decide = || -> Result<Noted, StoreError> {
         if wait || !no_foreign_writer(conn, current)? {
-            return Ok(false);
+            return Ok(Noted::Broken);
         }
         let Some(stored) = meta(conn, SOLE_WRITER_EPOCH)? else {
-            return Ok(true); // the chain starts here
+            // The chain starts here, or stays unstarted.
+            return Ok(if may_start {
+                Noted::Extended
+            } else {
+                Noted::Unstarted
+            });
         };
-        let Ok(stored) = stored.parse::<u64>() else {
-            return Ok(false);
-        };
-        Ok(chain_extends(previous, current, stored, epoch))
+        let extends = stored
+            .parse::<u64>()
+            .is_ok_and(|stored| chain_extends(previous, current, stored, epoch));
+        Ok(if extends {
+            Noted::Extended
+        } else {
+            Noted::Broken
+        })
     };
-    let value = if extend().unwrap_or(false) {
-        epoch.to_string()
-    } else {
-        BROKEN.to_string()
+    let noted = decide().unwrap_or(Noted::Broken);
+    let value = match noted {
+        Noted::Extended => epoch.to_string(),
+        Noted::Unstarted => return noted,
+        Noted::Broken => BROKEN.to_string(),
     };
     // A failed write of the new epoch leaves the old one: the proof fails for this lease, and
     // the next lone acquisition extends over our own claim at it, which no other server could
-    // have held. A failed write of `BROKEN` is the residual: a database that cannot write.
-    let _ = set_meta(conn, SOLE_WRITER_EPOCH, &value);
+    // have held. A failed write of `BROKEN` leaves the old epoch too, which a later lone
+    // acquisition could extend over a claim that saw another writer: the store keeps the break
+    // in memory for the rest of the process ([`Store::note_acquired`]); a later process does
+    // not know it (logged).
+    if let Err(e) = set_meta(conn, SOLE_WRITER_EPOCH, &value) {
+        eprintln!("finisher: could not record the sole-writer chain as {value}: {e}");
+    }
+    noted
+}
+
+/// Starts the chain of a database this server creates for a new project: `0`, which its
+/// first acquisition (epoch 1) extends on any storage.
+pub(crate) fn start_chain(conn: &Connection) -> Result<(), StoreError> {
+    set_meta(conn, SOLE_WRITER_EPOCH, "0")
 }
 
 /// Whether an acquisition of `epoch` follows `stored` with no other server in between: every

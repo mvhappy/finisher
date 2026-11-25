@@ -8,10 +8,17 @@
 //!   the same way and must still be a non-reparse directory with that id (a junction swapped in
 //!   fails the operation). A file is removed through its own handle, opened without following a
 //!   reparse point with `DELETE` access, whose id, size, times and link count must match the
-//!   listing (`FileDispositionInfo`): the file deleted is the file listed.
+//!   listing: the file deleted is the file listed. The delete uses POSIX semantics
+//!   (`FileDispositionInfoEx`), so the name goes at once even while a reader holds the file
+//!   open with `FILE_SHARE_DELETE`; where those are unsupported (FAT, Windows before 10 1709)
+//!   it falls back to `FileDispositionInfo`, and such a reader keeps the name, pending
+//!   delete, until it closes the file.
 
+#[cfg(unix)]
 use std::fs::File;
+#[cfg(unix)]
 use std::io;
+#[cfg(unix)]
 use std::path::Path;
 
 /// One directory entry as the sweep compares it.
@@ -79,14 +86,7 @@ pub fn open_append(path: &Path) -> io::Result<(File, bool)> {
 }
 
 #[cfg(windows)]
-#[allow(clippy::disallowed_methods)] // the server's own sweep journal, never a library path
-pub fn open_append(path: &Path) -> io::Result<(File, bool)> {
-    let f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)?;
-    Ok((f, false))
-}
+pub use windows::open_append;
 
 #[cfg(unix)]
 mod unix {
@@ -269,12 +269,16 @@ mod windows {
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
 
-    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Foundation::{
+        ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_BASIC_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FileBasicInfo, FileDispositionInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx, SetFileInformationByHandle,
+        FileDispositionInfoEx, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        SetFileInformationByHandle,
     };
 
     use super::{Stat, Unlinked};
@@ -350,6 +354,73 @@ mod windows {
     fn real_dir(by: &BY_HANDLE_FILE_INFORMATION) -> bool {
         by.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0
             && by.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    }
+
+    /// Opens `path` for appending, creating it when missing, never through a reparse point
+    /// (one there is refused, as `O_NOFOLLOW` refuses a link); `true` when it was created.
+    pub fn open_append(path: &Path) -> io::Result<(File, bool)> {
+        let open = |create: bool| {
+            OpenOptions::new()
+                .append(true)
+                .create_new(create)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+        };
+        let (f, created) = match open(false) {
+            Ok(f) => (f, false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (open(true)?, true),
+            Err(e) => return Err(e),
+        };
+        let (by, _) = info(&f)?;
+        if by.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
+            return Err(io::Error::other("the sweep journal is not a regular file"));
+        }
+        Ok((f, created))
+    }
+
+    /// Marks the file of `h` (open with `DELETE` access) deleted (module docs): POSIX
+    /// semantics where the file system has them, else the classic disposition.
+    fn delete_by_handle(h: HANDLE) -> io::Result<()> {
+        let ex = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        };
+        // SAFETY: the handle is open with DELETE access; the struct and its size are valid.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                h,
+                FileDispositionInfoEx,
+                (&ex as *const FILE_DISPOSITION_INFO_EX).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        let unsupported = [
+            ERROR_INVALID_PARAMETER,
+            ERROR_NOT_SUPPORTED,
+            ERROR_INVALID_FUNCTION,
+        ]
+        .iter()
+        .any(|&c| e.raw_os_error() == Some(c as i32));
+        if !unsupported {
+            return Err(e);
+        }
+        let classic = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: as above.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                h,
+                FileDispositionInfo,
+                (&classic as *const FILE_DISPOSITION_INFO).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     /// `assets/`: its handle (held open for the sweep) and its id.
@@ -435,20 +506,10 @@ mod windows {
                 return Ok(Unlinked::Changed);
             }
             self.check()?;
-            let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
-            // SAFETY: the handle is open with DELETE access; the struct and its size are valid.
-            let ok = unsafe {
-                SetFileInformationByHandle(
-                    f.as_raw_handle(),
-                    FileDispositionInfo,
-                    (&disposition as *const FILE_DISPOSITION_INFO).cast(),
-                    std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
-                )
-            };
-            if ok == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // The file goes when its last handle closes: this one, now.
+            delete_by_handle(f.as_raw_handle())?;
+            // POSIX semantics: the name is gone now. The fallback: the name goes when the last
+            // handle closes, which is this one unless a reader holds the file with
+            // FILE_SHARE_DELETE (it stays, pending delete, until that reader closes it).
             drop(f);
             Ok(Unlinked::Removed)
         }
