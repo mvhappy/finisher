@@ -67,6 +67,36 @@ fn track_ref(t: &TrackDesc) -> Result<TrackRef, CoreError> {
         .map_err(|_| corrupt("a TrackNumber is over 2³²", t.at, "TrackEntry"))
 }
 
+/// The codec facts of the file's first video and audio tracks from `Tracks` alone (no cluster
+/// is scanned): [`super::header_facts`] of a WebM/Matroska file, refused as [`parse`] refuses a
+/// content-encoded track or a projection.
+pub(super) fn header_facts<R: Read + Seek>(
+    r: &mut R,
+    limits: Limits,
+) -> Result<super::HeaderFacts, CoreError> {
+    let mut eb = Ebml::new(r, limits)?;
+    let l = segment::layout(&mut eb)?;
+    let format = segment::format_of(l.container);
+    let vt = l.tracks.iter().find(|t| t.kind == 1);
+    let at = l.tracks.iter().find(|t| t.kind == 2);
+    if [vt, at].into_iter().flatten().any(|t| t.encoded) {
+        return Err(content_encoding(format));
+    }
+    let video = vt
+        .map(codec_private::video)
+        .transpose()?
+        .map(|e| super::HeaderVideo {
+            codec: VideoCodec::from_fourcc(&e.fourcc),
+            profile: e.profile,
+        });
+    let audio = at.map(|t| AudioCodec::from_fourcc(&codec_private::audio(t).fourcc));
+    Ok(super::HeaderFacts {
+        container: l.container,
+        video,
+        audio,
+    })
+}
+
 pub(super) fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
     let mut eb = Ebml::new(r, limits)?;
     let l = segment::layout(&mut eb)?;

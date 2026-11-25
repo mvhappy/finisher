@@ -10,6 +10,7 @@ mod codec_config;
 mod colour;
 mod edit_list;
 mod fragment;
+mod header;
 mod itunes;
 mod matrix;
 mod reader;
@@ -32,6 +33,7 @@ pub use self::codec_config::sei::{in_band_hdr, sei_hdr};
 use self::colour::ColrInfo;
 pub use self::edit_list::AudioRun;
 use self::edit_list::Edit;
+pub use self::header::{HeaderFacts, HeaderVideo, header_facts};
 use self::reader::{BoxHeader, Reader, decode};
 use self::table::{Boxes, Sample};
 use crate::error::{corrupt, invalid, io, limit, unsupported_container};
@@ -334,11 +336,21 @@ fn rates(table: &SampleTable) -> (Rational, bool) {
 
 type Parsed = (MediaInfo, Option<VideoTrack>, Option<AudioTrack>);
 
-fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
-    if webm::sniff(r)? {
-        return webm::parse(r, limits);
-    }
-    let mut rd = Reader::new(r, limits)?;
+/// What an MP4/MOV file's `moov` says before any sample table is read: the container, the
+/// movie's boxes and timescale, the fragment defaults and the tracks with their first video
+/// (`vi`) and audio (`ai`) track.
+struct Movie {
+    top: Vec<BoxHeader>,
+    container: ContainerKind,
+    moov_parts: Vec<BoxHeader>,
+    movie_ts: u32,
+    defaults: Vec<fragment::Defaults>,
+    traks: Vec<Trak>,
+    vi: Option<usize>,
+    ai: Option<usize>,
+}
+
+fn movie<R: Read + Seek>(rd: &mut Reader<R>) -> Result<Movie, CoreError> {
     if rd.len < 8 {
         return Err(unsupported_container(
             "unknown",
@@ -381,10 +393,37 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     }
     let mut traks = Vec::new();
     for h in moov_parts.iter().filter(|h| &h.kind == b"trak") {
-        traks.push(parse_trak(&mut rd, h)?);
+        traks.push(parse_trak(rd, h)?);
     }
     let vi = traks.iter().position(|t| &t.handler == b"vide");
     let ai = traks.iter().position(|t| &t.handler == b"soun");
+    Ok(Movie {
+        top,
+        container,
+        moov_parts,
+        movie_ts,
+        defaults,
+        traks,
+        vi,
+        ai,
+    })
+}
+
+fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
+    if webm::sniff(r)? {
+        return webm::parse(r, limits);
+    }
+    let mut rd = Reader::new(r, limits)?;
+    let Movie {
+        top,
+        container,
+        moov_parts,
+        movie_ts,
+        defaults,
+        mut traks,
+        vi,
+        ai,
+    } = movie(&mut rd)?;
     let ignored = traks
         .iter()
         .enumerate()

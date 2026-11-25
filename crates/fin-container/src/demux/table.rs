@@ -108,6 +108,7 @@ fn sizes<R: Read + Seek>(rd: &mut Reader<R>, b: &Boxes, at: u64) -> Result<Vec<u
                 "stsz",
             ));
         }
+        crate::limits::note_samples(count);
         let uniform = super::reader::be_u32(&body, 4).unwrap_or(0);
         if uniform == 0 {
             check_count(&body, 12, count, 4, h)?;
@@ -128,6 +129,7 @@ fn sizes<R: Read + Seek>(rd: &mut Reader<R>, b: &Boxes, at: u64) -> Result<Vec<u
         if count > max {
             return Err(limit("maxSamples", count, max));
         }
+        crate::limits::note_samples(count);
         if !matches!(field, 4 | 8 | 16) {
             return Err(corrupt(
                 format!("stz2 field size {field} is not 4, 8 or 16"),
