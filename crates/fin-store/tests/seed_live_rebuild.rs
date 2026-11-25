@@ -291,6 +291,11 @@ fn a_failed_reconnect_after_a_swap_refuses_every_call() {
     assert_eq!(err.details["reason"], "DISCONNECTED", "{err:?}");
     assert!(s.project_at(MAIN, 4).is_err());
     assert!(try_commit(&mut s, "late", vec![asset("/m/late.mov")]).is_err());
+    // Its status says so: read-only, `DISCONNECTED`, not an empty writable project.
+    let ro = s.status().read_only.map(|r| (r.reason.code(), r.fix));
+    let (reason, fix) = ro.expect("read-only while disconnected");
+    assert_eq!(reason, "DISCONNECTED");
+    assert!(fix.contains("open it again"), "{fix}");
     // It holds no lock: `fin project rebuild` runs beside it, and the project opens again.
     fin_store::rebuild_project(&e.data("lied"), &e.dir).unwrap();
     drop(s);
