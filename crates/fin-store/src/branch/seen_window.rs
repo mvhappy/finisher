@@ -252,7 +252,8 @@ impl SeenRead {
 /// the root: no recovery (`recovers`), the root on the pick's `from` branch, and no other
 /// record copying the root (`record_links.origin`): every copy of a copy of the root goes
 /// back to one that names the root. Any other copy is compared, which may over-refuse a pick
-/// of the root made beside a copy of it, never pass one of a copy.
+/// of the root made beside a copy of it, never pass one of a copy while the log holds that
+/// copy (an import rewind that drops it on another branch can leave the pick looking like hers).
 ///
 /// Read under the write lock, so light: one indexed row of the origin (its kind, author,
 /// branch and record bytes, never its diff) and, for a pick, one index probe. A read that
