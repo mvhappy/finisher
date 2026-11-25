@@ -99,7 +99,7 @@ impl SourceRange {
     }
 }
 
-fn invalid(reason: &str, message: impl Into<String>, mut details: Value) -> CoreError {
+pub(crate) fn invalid(reason: &str, message: impl Into<String>, mut details: Value) -> CoreError {
     details["reason"] = json!(reason);
     CoreError::new("WORD_RANGE_INVALID", message).with_details(details)
 }
