@@ -34,7 +34,8 @@ export interface Watcher {
 /** Watches `dir` recursively; `hint` gets each event's path relative to `dir` (`null` or `""`: `dir` itself). */
 export type WatchFn = (dir: string, hint: (name: string | null) => void) => Watcher;
 
-const nodeWatch: WatchFn = (dir, hint) => fsWatch(dir, { recursive: true, persistent: false }, (_type, name) => hint(name));
+/** Node's recursive `fs.watch` (FSEvents on macOS, which also reports writes made just before it armed: #699). */
+export const nodeWatch: WatchFn = (dir, hint) => fsWatch(dir, { recursive: true, persistent: false }, (_type, name) => hint(name));
 
 export interface TriggerOptions {
   /** `workspace/` under the project's real folder. */
