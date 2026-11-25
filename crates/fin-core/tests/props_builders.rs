@@ -339,9 +339,10 @@ proptest! {
         let composed = match paper_edit(&base, "c1", &t, &ranges(s, &fr), mode, false) {
             Ok(x) => x,
             Err(e) if e.code == "INVALID_REQUEST" => {
-                // Only the linked refusals, and not for most cases.
+                // Only a cut under a frame from a member's edge (no gap is refused since the
+                // tracks close ranges, #724), and not for most cases.
                 let reason = e.details["reason"].as_str().unwrap_or_default();
-                prop_assert!(["linkedNoRoom", "linkedEdge"].contains(&reason), "{:?}", e);
+                prop_assert_eq!(reason, "linkedEdge", "{:?}", e);
                 let skipped = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
                 let total = TOTAL.load(Ordering::Relaxed);
                 prop_assert!(total < 40 || skipped * 4 < total, "{} of {} refused", skipped, total);
