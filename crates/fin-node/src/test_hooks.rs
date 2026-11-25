@@ -125,7 +125,7 @@ impl Engine {
     /// The next tick stops in its folder I/O, outside the store mutex: `import` (after the
     /// scan, before the apply), `export` (a segment encoded, before its write) or a point in
     /// the automatic compaction step (`compactList`, `compactRead`, `compactWrite`,
-    /// `compactDelete`), until `releaseTickForTest`.
+    /// `compactSnapshotWrite`, `compactDelete`), until `releaseTickForTest`.
     #[napi(catch_unwind)]
     pub fn hang_next_tick_for_test(&self, point: String) -> Result<()> {
         let point = tick_point(&point)?;
@@ -176,8 +176,9 @@ impl Engine {
     }
 }
 
-/// `import`, `export`, or a compaction step's `compactList`, `compactRead`, `compactWrite`,
-/// `compactDelete` (`fin_store::TickPoint`).
+/// `import`, `export`, or a compaction step's `compactList`, `compactRead`, `compactWrite` (a
+/// pack's fence), `compactSnapshotWrite` (a new snapshot's fence: phase 1 and the seed
+/// supersede, #695), `compactDelete` (`fin_store::TickPoint`).
 fn tick_point(point: &str) -> Result<fin_store::TickPoint> {
     match point {
         "import" => Ok(fin_store::TickPoint::ImportRead),
@@ -185,6 +186,7 @@ fn tick_point(point: &str) -> Result<fin_store::TickPoint> {
         "compactList" => Ok(fin_store::TickPoint::CompactList),
         "compactRead" => Ok(fin_store::TickPoint::CompactRead),
         "compactWrite" => Ok(fin_store::TickPoint::CompactWrite),
+        "compactSnapshotWrite" => Ok(fin_store::TickPoint::CompactSnapshotWrite),
         "compactDelete" => Ok(fin_store::TickPoint::CompactDelete),
         other => Err(reject(CoreError::new(
             "INVALID_OP",
