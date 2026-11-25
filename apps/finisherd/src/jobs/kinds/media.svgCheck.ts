@@ -12,8 +12,8 @@
 //   3.5 s (a full-frame drop shadow) on a loaded 12-core machine; a hang costs one CPU for 10 s,
 //   and looks back off for 10 min). Memory: **1 GiB of address space, hard, on Linux** (the
 //   worker's own `RLIMIT_AS`, set before it reads its input: deterministic, an allocation past it
-//   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB where cgroups or a job object
-//   exist** (`fixedMiB`; exact, kept): resident (charged) memory under cgroup `memory.max`. A
+//   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB where cgroups exist**
+//   (`fixedMiB`; exact, kept): resident (charged) memory under cgroup `memory.max`. A
 //   Windows job object (`JOB_OBJECT_LIMIT_JOB_MEMORY`) limits **commit charge** instead, which
 //   counts resvg's zero-filled layers when they are allocated, touched or not (on Linux 8 nested
 //   full-frame opacity groups map 665 MB for 133 MB resident, 8 nested masks 829 MB), so there

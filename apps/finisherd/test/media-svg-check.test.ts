@@ -270,10 +270,10 @@ describe("the check in a real worker", () => {
     expect(s.submitted()).toBe(2);
   }, 60_000);
 
-  test("the sampler's limit is SVG_UNSAFE {reason: memory}, not kept (S2)", async () => {
+  test("the sampler's limit is SVG_UNSAFE {reason: memory}, not kept (S2)", async (ctx) => {
     const s = await setup({ memory: { fixedMiB: 96 }, rssSampleMs: 50, timeoutS: 20 });
     // Where the kernel enforces the limit (a Windows job object, delegated cgroups) no sampler decides.
-    if (s.t.engine.workers().caps.cgroupMemory) return;
+    if (s.t.engine.workers().caps.cgroupMemory) ctx.skip();
     const path = write(svg("<!--fin-test:svgCheck:grow-->"));
     const e = await s.fail(path);
     expect([e.code, (e.details as { reason: string; cause: string }).reason, (e.details as { cause: string }).cause], JSON.stringify(e)).toEqual(["SVG_UNSAFE", "memory", "WORKER_OOM"]);
