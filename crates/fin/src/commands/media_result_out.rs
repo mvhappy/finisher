@@ -335,6 +335,10 @@ pub struct EncoderCaps {
     pub session_limit: Option<u32>,
     #[serde(default)]
     pub adapter: Option<AdapterId>,
+    /// A hardware encoder's quality environment (#285): the worker's digest of its adapter's
+    /// driver and the OS build; absent for software encoders.
+    #[serde(default)]
+    pub env_id: Option<String>,
     #[serde(default)]
     pub export_quality: Option<ExportQuality>,
 }

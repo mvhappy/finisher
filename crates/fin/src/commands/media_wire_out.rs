@@ -299,3 +299,7 @@ pub struct TemplateRef {
 /// The look, listen, caps and probe results' mirrors (#771).
 #[path = "media_result_out.rs"]
 pub mod results;
+
+#[cfg(test)]
+#[path = "media_mirror_tests.rs"]
+mod mirror_tests;

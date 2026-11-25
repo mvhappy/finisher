@@ -258,9 +258,10 @@ export async function run() {
     assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoderName, report.audio.encoderName], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
     log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mixDigest.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
-    // The report's plan hashes (its samples, `digests.plan`) cover device-tagged ids, random per
-    // run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame` gives with tags as `<tag>`
-    // instead, the samples grouped as the report's hashes, `digests.plan` over every exported frame.
+    // The report's plan hashes (its samples, `digests.planDigest`, stored `plan`, #771) cover
+    // device-tagged ids, random per run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame`
+    // gives with tags as `<tag>` instead, the samples grouped as the report's hashes,
+    // `digests.planDigest` over every exported frame.
     assertEqual(report.range, { from: "0", to: "4" }, "the export's range");
     const evalPlan = (at) => fin(sd, project, ["eval", "frame", "--at", at]).plan;
     const pinned = {
