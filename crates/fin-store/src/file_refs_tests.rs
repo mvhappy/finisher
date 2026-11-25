@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use fin_core::{AssetKind, Op, Rational, SCHEMA_VERSION, Tx, VideoInfo};
+use fin_core::{AssetKind, AssetLocation, Op, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 use rusqlite::params;
 
 use super::*;
@@ -28,16 +28,46 @@ fn video() -> Option<VideoInfo> {
     })
 }
 
+/// A library or linked-folder id (lower-case ULID shape).
+const ROOT_ID: &str = "01hzzzzzzzzzzzzzzzzzzzzzzz";
+
+/// `path` below the project folder; `lib:<path>` below a library, `dir:<path>` below a
+/// linked folder. A schema-8 `legacy` path (absolute, `./`, Windows) is refused from a
+/// commit, so its record bytes are covered by the raw-row tests.
+fn loc(path: &str) -> AssetLocation {
+    if let Some(p) = path.strip_prefix("lib:") {
+        AssetLocation::library(ROOT_ID, p)
+    } else if let Some(p) = path.strip_prefix("dir:") {
+        AssetLocation::folder(ROOT_ID, p)
+    } else {
+        AssetLocation::project(path)
+    }
+}
+
+/// A well-formed fingerprint that names neither digest.
+fn fingerprint(c: char) -> String {
+    format!("blake3:{}", c.to_string().repeat(64))
+}
+
 fn add(path: &str) -> Op {
-    fin_core::AssetAdd::media("$a", path, Rational::from_int(60), video(), None, "fp").into()
+    fin_core::AssetAdd::media(
+        "$a",
+        loc(path),
+        Rational::from_int(60),
+        video(),
+        None,
+        fingerprint('a'),
+    )
+    .into()
 }
 
 fn update(id: &str, path: &str) -> Op {
     fin_core::AssetUpdate {
         id: id.into(),
         kind: AssetKind::Media,
-        path: path.into(),
-        fingerprint: "fp-2".into(),
+        location: loc(path),
+        fingerprint: fingerprint('b'),
+        content_hash: None,
         duration: Some(Rational::from_int(60)),
         video: video(),
         audio: None,
@@ -59,6 +89,9 @@ fn commit_on(s: &mut Store, branch: &str, id: &str, ops: Vec<Op>) -> fin_core::C
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     })
     .unwrap()
@@ -103,6 +136,7 @@ fn history(id: &str) -> HistoryReq {
     HistoryReq {
         tx_id: id.into(),
         author: "ann".into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,
@@ -168,10 +202,10 @@ fn a_digest_is_found_after_undo_and_after_undo_then_redo() {
 #[test]
 fn a_digest_is_found_in_any_path_form() {
     for path in [
-        matte("/projects/demo/assets/"),
-        matte("./assets/"),
+        matte("assets/"),
+        matte("lib:demo/assets/"),
+        matte("dir:assets/"),
         format!("assets/MATTE-{}.MP4", D.to_ascii_uppercase()),
-        format!("C:\\Demo\\assets\\matte-{D}.mp4"),
     ] {
         let (_t, mut s) = store();
         commit_on(&mut s, MAIN, "m1", vec![add(&path)]);
@@ -182,7 +216,7 @@ fn a_digest_is_found_in_any_path_form() {
 #[test]
 fn a_digest_is_found_in_an_asset_update_path() {
     let (_t, mut s) = store();
-    let a = commit_on(&mut s, MAIN, "m1", vec![add("/media/a.mov")]);
+    let a = commit_on(&mut s, MAIN, "m1", vec![add("lib:media/a.mov")]);
     let id = a
         .bindings
         .values()
@@ -252,7 +286,7 @@ fn a_digest_no_record_names_is_not_mentioned() {
         &mut s,
         MAIN,
         "m2",
-        vec![add(&format!("/m/ff{OTHER}ff.mov"))],
+        vec![add(&format!("lib:m/ff{OTHER}ff.mov"))],
     );
     let m = mentions(&s, &[OTHER]);
     assert!(m.mentioned.contains(OTHER));
@@ -274,7 +308,7 @@ fn observe(s: &mut Store, r: &ImportReport) {
 #[test]
 fn a_fresh_store_that_holds_the_lease_has_no_doubt() {
     let (_t, mut s) = store();
-    commit_on(&mut s, MAIN, "m1", vec![add("/m/a.mov")]);
+    commit_on(&mut s, MAIN, "m1", vec![add("lib:m/a.mov")]);
     assert_eq!(doubts(&mut s), Vec::<&str>::new());
 }
 
@@ -434,11 +468,11 @@ fn a_gap_in_a_branch_log_is_a_doubt() {
             &mut s,
             MAIN,
             &format!("m{i}"),
-            vec![add(&format!("/m/{i}.mov"))],
+            vec![add(&format!("lib:m/{i}.mov"))],
         );
     }
     let br = new_branch(&mut s, "b1");
-    commit_on(&mut s, &br, "c1", vec![add("/m/c.mov")]);
+    commit_on(&mut s, &br, "c1", vec![add("lib:m/c.mov")]);
     assert!(!doubts(&mut s).contains(&"logGap"));
     s.conn
         .execute("DELETE FROM txs WHERE tx_id = 'm1'", [])
@@ -446,10 +480,10 @@ fn a_gap_in_a_branch_log_is_a_doubt() {
     assert!(doubts(&mut s).contains(&"logGap"), "a middle record");
 
     let (_t, mut s) = store();
-    commit_on(&mut s, MAIN, "m0", vec![add("/m/0.mov")]);
+    commit_on(&mut s, MAIN, "m0", vec![add("lib:m/0.mov")]);
     let br = new_branch(&mut s, "b1");
-    commit_on(&mut s, &br, "c1", vec![add("/m/c.mov")]);
-    commit_on(&mut s, &br, "c2", vec![add("/m/d.mov")]);
+    commit_on(&mut s, &br, "c1", vec![add("lib:m/c.mov")]);
+    commit_on(&mut s, &br, "c2", vec![add("lib:m/d.mov")]);
     s.conn
         .execute("DELETE FROM txs WHERE tx_id = 'c1'", [])
         .unwrap();
@@ -459,7 +493,7 @@ fn a_gap_in_a_branch_log_is_a_doubt() {
     );
 
     let (_t, mut s) = store();
-    commit_on(&mut s, MAIN, "m0", vec![add("/m/0.mov")]);
+    commit_on(&mut s, MAIN, "m0", vec![add("lib:m/0.mov")]);
     s.conn
         .execute("UPDATE txs SET branch = 'br77' WHERE tx_id = 'm0'", [])
         .unwrap();

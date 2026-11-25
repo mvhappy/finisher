@@ -10,7 +10,7 @@ mod matte_sweep;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fin_core::{Rational, SCHEMA_VERSION, Tx, VideoInfo};
+use fin_core::{AssetLocation, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 use fin_store::{MAIN, Store};
 use matte_sweep::{KeptReason, Outcome, SweepPoint, SweepReport, sweep, sweep_with};
 use serde_json::Value;
@@ -81,7 +81,7 @@ impl Fx {
     fn reference(&mut self, name: &str) {
         let op = fin_core::AssetAdd::media(
             "$a",
-            format!("assets/{name}"),
+            AssetLocation::project(format!("assets/{name}")),
             Rational::from_int(10),
             Some(VideoInfo {
                 width: 64,
@@ -92,7 +92,7 @@ impl Fx {
                 pixel_aspect: None,
             }),
             None,
-            "fp",
+            format!("blake3:{}", "a".repeat(64)),
         );
         self.store
             .commit(Tx {
@@ -103,6 +103,9 @@ impl Fx {
                 schema_version: SCHEMA_VERSION,
                 args_hash: None,
                 via: None,
+                seen_rev: None,
+                stack: None,
+                subject: None,
                 ops: vec![op.into()],
             })
             .unwrap();
