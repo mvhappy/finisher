@@ -36,6 +36,7 @@
 
 pub mod client_ops;
 mod client_ops_v8;
+mod committed;
 mod diff_v1;
 mod floor;
 mod record_v1;
@@ -59,6 +60,7 @@ mod tolerant;
 
 use serde_json::{Value, json};
 
+pub use committed::upcast_committed;
 pub use floor::{
     RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format, served_floor, served_project,
 };

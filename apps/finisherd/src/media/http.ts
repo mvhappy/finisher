@@ -32,6 +32,7 @@ import { MEDIA_READ_MAX, type MediaCache } from "@finisher/fin-node";
 import { hostRefused, originRefused } from "../http/front.ts";
 import { isHarnessRequest } from "../http/harness.ts";
 import { hostAllowed, type ListenerPolicy, originAllowed } from "../http/policy.ts";
+import { strictAnswer, wireJson } from "../strict-errors.ts";
 import { type CapGrant, type CapTokens, capFileOf } from "./cap-tokens.ts";
 
 export const MEDIA_PREFIX = "/media/";
@@ -50,6 +51,8 @@ export interface MediaHttpDeps {
   readonly assetFile?: (name: string) => string | undefined;
   /** The path of a font file by its SHA-256, in the cache or the stage (`FontUrls.file`); absent: every font token is a 404. */
   readonly fontFile?: (sha256: string, from: "cache" | "stage") => string | undefined;
+  /** Check a refusal's error against the catalogue (`strictAnswer`, #705); default `FIN_STRICT_ERRORS=1`. */
+  readonly strictErrors?: boolean;
 }
 
 /** Handles a request `isMediaRequest` accepted; `authorised` is called once its token is live. */
@@ -122,9 +125,13 @@ function busy(res: ServerResponse): void {
   res.end();
 }
 
-function refuse(res: ServerResponse, status: number, e: { code: string; message: string; fix?: string | undefined }): void {
-  const text = JSON.stringify({ error: { code: e.code, message: e.message, details: {}, ...(e.fix === undefined ? {} : { fix: e.fix }) } });
-  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
+function refuse(res: ServerResponse, strict: boolean, status: number, e: { code: string; message: string; fix?: string | undefined }): void {
+  const raised = { status, body: { error: { code: e.code, message: e.message, details: {}, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
+  // Strict mode (tests, #705) checks the error against the catalogue, as the HTTP front does.
+  const a = strict ? strictAnswer(raised) : raised;
+  // The class stamp (#323 Task 3b), after the strict check, as the HTTP front's.
+  const text = wireJson(a.body);
+  res.writeHead(a.status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
   res.end(text);
 }
 
@@ -145,12 +152,13 @@ let seq = 0;
 export function makeMediaHttp(deps: MediaHttpDeps, policy: ListenerPolicy): MediaRequestHandler {
   const stallMs = deps.stallMs ?? STALL_MS;
   const maxStreams = deps.maxStreams ?? MAX_MEDIA_STREAMS;
+  const strict = deps.strictErrors ?? process.env.FIN_STRICT_ERRORS === "1";
   let streams = 0;
   return (req, res, authorised) => {
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
-    if (!hostAllowed(policy, host)) return refuse(res, 403, hostRefused());
+    if (!hostAllowed(policy, host)) return refuse(res, strict, 403, hostRefused());
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    if (!originAllowed(policy, origin)) return refuse(res, 403, originRefused());
+    if (!originAllowed(policy, origin)) return refuse(res, strict, 403, originRefused());
     const method = (req.method ?? "GET").toUpperCase();
     if (method !== "GET" && method !== "HEAD") {
       res.writeHead(405, { Allow: "GET, HEAD", "Content-Length": "0", "Cache-Control": "no-store" });

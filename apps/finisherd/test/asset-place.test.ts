@@ -161,8 +161,9 @@ describe("placing a workspace file", () => {
     expect(a.image).toEqual({ width: 64, height: 48 });
     expect(a.placed!.blake3).toBe(blake3(placed));
     expect(a.placed!.path).toBe(`assets/swap-${blake3(placed).slice(0, 16)}.png`);
-    expect(placed.subarray(0, MIB)).toEqual(before.subarray(0, MIB));
-    expect(readFileSync(src)).toEqual(after);
+    // Compared by hash: a deep toEqual of MiB buffers takes seconds (#644).
+    expect(blake3(placed.subarray(0, MIB))).toBe(blake3(before.subarray(0, MIB)));
+    expect(blake3(readFileSync(src))).toBe(blake3(after));
     expect(a.fingerprint).toBe((JSON.parse(await fileProbe(join(projectDir, a.placed!.path))) as { fingerprint: string }).fingerprint);
   });
 

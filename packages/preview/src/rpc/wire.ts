@@ -125,12 +125,16 @@ export function decodeFrames(text: string): { frames: ServerFrame[]; skipped: nu
 /** The fix of every `INTERNAL` this client raises for the server (as `fin`'s). */
 const REPORT = "report this as a bug in finisherd";
 
-/** A `FinError` as `FinErrorLike` (`{code, message, details, fix?}`); without a code, `INTERNAL`. */
+/**
+ * A `FinError` as `FinErrorLike` (`{code, message, details, fix?, class?}`, the server's stamped
+ * class kept, #323 Task 3b); without a code, `INTERNAL`.
+ */
 function finErrorOf(e: unknown): FinErrorLike {
   if (!isObject(e) || typeof e.code !== "string") return finError("INTERNAL", "the server failed without an error code", { error: e ?? null }, REPORT);
   const details = isObject(e.details) ? e.details : {};
   const message = typeof e.message === "string" ? e.message : e.code;
-  return finError(e.code, message, details, typeof e.fix === "string" ? e.fix : undefined);
+  const error = finError(e.code, message, details, typeof e.fix === "string" ? e.fix : undefined);
+  return typeof e.class === "string" ? { ...error, class: e.class } : error;
 }
 
 /**

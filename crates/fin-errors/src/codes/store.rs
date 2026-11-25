@@ -1,8 +1,11 @@
 //! The store feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "store";
 
@@ -58,4 +61,21 @@ pub const CODES: &[Entry] = &[
     // A damaged project database whose automatic rebuild waits for the project folder to read
     // in full (`details.importError`); the next open tries again (SYNC-7).
     Entry::open(F, "REBUILD_DEFERRED", Unavailable),
+    Entry::typed::<ServerTooOld>(F, Validation),
 ];
+
+/// `SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server
+/// cannot read (a breaking step ahead, or the server's own `SCHEMA_VERSION` refusal of the
+/// client's newer stamp). Final: the copy follows read-only; the fix is to update the server.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServerTooOld {
+    /// The model schema the server runs.
+    pub server_schema: u32,
+    /// The model schema the client writes.
+    pub client_schema: u32,
+}
+
+impl Details for ServerTooOld {
+    const CODE: &'static str = "SERVER_TOO_OLD";
+}

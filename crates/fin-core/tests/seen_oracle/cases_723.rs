@@ -322,7 +322,7 @@ fn ripple_delete(item: &str) -> Op {
     .into()
 }
 
-fn lift(item: &str) -> Op {
+pub(super) fn lift(item: &str) -> Op {
     ItemDelete {
         item: item.into(),
         mode: DeleteMode::Lift,
@@ -339,7 +339,7 @@ fn slide(item: &str, d: i64) -> Op {
     .into()
 }
 
-fn trim(item: &str, edge: Edge, d: i64) -> Op {
+pub(super) fn trim(item: &str, edge: Edge, d: i64) -> Op {
     ItemTrim {
         item: item.into(),
         edge,
@@ -351,7 +351,7 @@ fn trim(item: &str, edge: Edge, d: i64) -> Op {
 }
 
 /// One track of `n` 12-frame items: `t2` (`which` 1) or `t4` (2).
-fn row(which: usize, n: usize) -> Project {
+pub(super) fn row(which: usize, n: usize) -> Project {
     let mut lens = vec![vec![], vec![], vec![]];
     lens[which] = vec![12; n];
     base4c(&shape(lens, false, false))
@@ -663,7 +663,9 @@ fn own_removals_beside_one_another_are_passed_over() {
 
 /// Alice trims `c2`'s end, bob trims it again, alice lifts `c2` and undoes it, then puts an
 /// item of hers between `c2` and `c3`. In her frame `c3`'s neighbour is her item, not `c2`:
-/// ours' trim of `c3` meets nothing bob changed and passes (refused before the rule).
+/// ours' trim of `c3` meets nothing bob changed. It passed under the #723 rule; her undo is
+/// never judged and lies above bob's record, so it is compared as his (#746): `c3`'s
+/// neighbour differs across it, and ours is refused, naming the undo.
 #[test]
 fn an_own_item_between_hides_the_put_back_neighbour() {
     let mut log = log_of(
@@ -680,8 +682,9 @@ fn an_own_item_between_hides_the_put_back_neighbour() {
         "a4",
         vec![put("t2", "7/10", "1/15", InsertMode::Overwrite)],
     );
-    let got = passed(&log, (1, 5), vec![trim("c3", Edge::Start, -1)]);
-    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+    let all = log.judge(1, 5, vec![trim("c3", Edge::Start, -1)]);
+    assert_eq!(one(all).2.as_deref(), Some("u3"));
+    refused_case(&log, (1, 5), vec![trim("c3", Edge::Start, -1)]);
 }
 
 /// Bob trims `c2`'s end; ours slides `c2` and then trims `c3`'s start into it. Its earlier op
@@ -982,7 +985,9 @@ fn a_new_item_of_ours_moved_beside_the_item_is_its_placeholder() {
 /// it back or shifts it, so its facing end is where the read by position meets it, and
 /// another author's change to its far edge refuses nothing. `t2`: `c1|c2|c3`. Bob trims `c2`'s
 /// start; alice lifts `c2` and undoes it, or slides it left a frame. Ours trims `c3`'s start,
-/// away from `c2`: it passes.
+/// away from `c2`: after her slide it passes. Her undo is never judged and lies above bob's
+/// record, so it is compared as his (#746): it puts `c2` back beside `c3`, and ours is
+/// refused, naming it.
 #[test]
 fn a_neighbour_she_put_back_or_slid_carries_no_length() {
     for theirs in [vec![lift("c2")], vec![slide("c2", -1)]] {
@@ -997,6 +1002,11 @@ fn a_neighbour_she_put_back_or_slid_carries_no_length() {
             undo_of(&mut log, 1, "u2");
         }
         let n = log.records.len();
+        if n == 3 {
+            let all = log.judge(0, n as u64, vec![trim("c3", Edge::Start, 1)]);
+            assert_eq!(one(all).2.as_deref(), Some("u2"));
+            continue;
+        }
         let got = passed(&log, (0, n), vec![trim("c3", Edge::Start, 1)]);
         assert!(got.is_ok(), "{theirs:?}: {got:?}");
     }
@@ -1077,7 +1087,10 @@ fn a_shorter_put_back_across_an_unrelated_record_of_hers_is_a_length_change() {
 /// put `c4` back herself, at her own length, after bob lifted it. `t2`: `c1|c2|c3|c4`. Alice
 /// lifts `c1`; bob lifts `c4`; alice restores `c4` 3/10 long; bob trims `c3`'s end (unrelated);
 /// alice moves `c4` to 0. Ours trims `c2`'s start to meet `c4`'s end: in her frame and at the
-/// base alike `c4` is her put-back. It passes.
+/// base alike `c4` is her put-back. It passed under the #723 rule; a restore is an internal
+/// apply, never judged, and lies above bob's lift, so it is compared as his (#746): ours then
+/// meets his lift of `c4` and is refused. The reset still holds below a judged record of hers
+/// (her move, which names `c4`).
 #[test]
 fn a_put_back_of_hers_resets_the_neighbours_length() {
     let mut log = log_of(
@@ -1092,5 +1105,6 @@ fn a_put_back_of_hers_resets_the_neighbours_length() {
         "r4",
         vec![mv("c4", "t2", "0", InsertMode::Overwrite)],
     );
-    assert_eq!(log.judge(1, 5, vec![trim("c2", Edge::Start, -3)]), None);
+    let all = log.judge(1, 5, vec![trim("c2", Edge::Start, -3)]);
+    assert_eq!(one(all).2.as_deref(), Some("r1"));
 }

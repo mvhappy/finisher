@@ -461,6 +461,12 @@ refused `SCHEMA_VERSION` naming both. The server is unharmed: head rev unchanged
 `project.verify` ok, no journal event of a damage kind. A current client opened afterwards on the
 same project works.
 
+**Unknown error codes (arch D51 Task 3b, #323).** Acceptance criterion: an error code the older
+client does not know is handled by its `class` (the one the newer server stamps from its
+catalogue, `{code, message, details, fix?, class?}`): one stamped `unavailable` is retried, any
+other is final, and a code the client knows keeps its own rules whatever the wire says
+(`packages/preview/src/session/snapshot.ts` `retryable`; `fin` exits by the class).
+
 ### Open design points (recommendation first)
 
 1. **A frozen client's wording.** S1 runs code that can no longer be changed.
@@ -475,6 +481,23 @@ same project works.
    - Decided (design review, 2026-11-23): (a).
 3. **Skew in the other direction** (a client one step ahead of the server): out of D49's
    wording; recorded as a follow-up issue when Task 6 lands, not built here.
+   - Built (2026-11-25, #720), whatever the owner decides: the client upcasts an older
+     server's records as storage does (`fin_core::upgrade::upcast_committed`, called by
+     `Session::apply`), so it reads and follows with no `REPLAY_FAILED` loop. It keeps the
+     served snapshot's `schemaVersion` (the server's): below the client's reader floor (a
+     breaking step ahead) `Session::writable()` refuses with the final `SERVER_TOO_OLD
+     {serverSchema, clientSchema}` (fix: update the server to model schema N) before anything
+     is sent. A server built before the write path refuses the newer stamp (`SCHEMA_VERSION
+     {expected}` below the tx's version); `commitGuarded` reads that as the same final error,
+     once, never retried or re-snapshotted. Rows S5 and S6 of `skew.spec.ts` run a client one
+     synthetic step ahead (`build-skew-next.mjs` builds it; `n+1/` in the served folder)
+     against this tree: it reads and follows, its write is one final `SERVER_TOO_OLD`, a
+     breaking step makes it read-only with no frame sent, and the server is unharmed. The TS
+     plugin SDK's `MODEL_SCHEMA` is repinned to 10; a plugin tx stamped host + 1 is
+     `SCHEMA_VERSION` naming both, with the fix "update Finisher".
+   - Waits on the owner (#720 options 1-3): the additive write path, whether an older server
+     accepts a newer client's edit that uses nothing new (its strict read), the client writes
+     down, or the client is always read-only when ahead. Until then S5 asserts today's refusal.
 4. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
    tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
    loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must
@@ -605,7 +628,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   items) moves the pin (Task 5) and makes S1 additive; nothing else changes.
 - **`2026-11-23-arch-errors.md` (D51).** If `NEWER_FORMAT`, `SCHEMA_VERSION` and
   `PROTOCOL_MISMATCH` details move into the generated catalogue, Task 6 asserts the catalogue's
-  types.
+  types. Its Task 3b (built) adds the acceptance criterion above: a code the older client does
+  not know is handled by its wire `class`.
 - **`audio-master`, `sp6b2-w`** edit `.github/workflows/{ci,nightly}.yml`; `sp6b2-c-fix` edits
   `scripts/e2e.mjs` (not touched here). Task 7 rebases on whatever has landed.
 - **`svg-fonts`** edits `crates/fin-wasm/src/core/rasters.rs` only: no overlap.

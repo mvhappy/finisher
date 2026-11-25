@@ -32,6 +32,19 @@ pub struct Recording {
     /// The bytes last written to each key through `put_once` or `publish_replacing`.
     written: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     before_publish: Mutex<Option<HookCell>>,
+    on_read: Mutex<Option<ReadHookCell>>,
+}
+
+/// Runs on every `read` and `read_through` of a [`Recording`], with the key.
+pub type ReadHook = Box<dyn FnMut(&str) + Send>;
+
+/// A [`ReadHook`] (not `Debug`).
+pub struct ReadHookCell(ReadHook);
+
+impl std::fmt::Debug for ReadHookCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReadHookCell")
+    }
 }
 
 /// A [`Hook`] (not `Debug`).
@@ -50,6 +63,18 @@ impl Recording {
             log: Mutex::new(Vec::new()),
             written: Mutex::default(),
             before_publish: Mutex::new(None),
+            on_read: Mutex::new(None),
+        }
+    }
+
+    /// `hook` runs on every read from now on (`None`: no more).
+    pub fn on_read(&self, hook: Option<ReadHook>) {
+        *self.on_read.lock().unwrap() = hook.map(ReadHookCell);
+    }
+
+    fn read_hook(&self, key: &FolderKey) {
+        if let Some(ReadHookCell(h)) = self.on_read.lock().unwrap().as_mut() {
+            h(key.as_str());
         }
     }
 
@@ -131,10 +156,12 @@ impl SegmentStore for Recording {
     }
     fn read(&self, key: &FolderKey, how: ReadHow) -> io::Result<Vec<u8>> {
         self.note("read", key);
+        self.read_hook(key);
         self.inner.read(key, how)
     }
     fn read_through(&self, key: &FolderKey) -> io::Result<u64> {
         self.note("read_through", key);
+        self.read_hook(key);
         self.inner.read_through(key)
     }
     fn stat(&self, key: &FolderKey) -> io::Result<Option<Meta>> {

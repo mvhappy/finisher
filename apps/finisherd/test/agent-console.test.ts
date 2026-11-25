@@ -2,7 +2,7 @@
 // prompt|end|watch|approve|delete|providers`), the OpenRouter key read without echo and never
 // from the command line, the local endpoint, and the counsel gate. Commands run in-process
 // against a real server through an injected `Prompt`; sessions run on the `fake` harness.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { type Person, person as confirming } from "./support/person.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { rulePath } from "../src/agent/rule-path.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -399,6 +400,38 @@ describe("agent sessions from the console", () => {
     expect(r.code, r.err).toBe(0);
     expect(owner.shown[0]).toContain("It also adds a rule: allow tool:Read(${project}/docs/a.md) in the project's shared finisher.remembered.json.");
     expect(owner.shown[0]).not.toContain(join(p.dir, "docs"));
+  });
+
+  test("--remember project on a ${workspace} card says it holds in every session's own workspace; projectLocal is refused (#687 P4)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { sessionInfo: session } = JSON.parse(started.out) as { sessionInfo: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    mkdirSync(join(p.dir, "workspace", session.id, "notes"), { recursive: true });
+    writeFileSync(join(p.dir, "workspace", session.id, "notes", "a.md"), "a");
+    const card = () => {
+      const command = `tool:Read(${rulePath(join(realpathSync.native(p.dir), "workspace", session.id, "notes", "a.md"), process.platform)})`;
+      const subject = { command, rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: command, portable: "tool:Read(${workspace}/notes/a.md)" };
+      return server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 }).approval;
+    };
+    const refused = await run(["agent", "approve", card().id, "allow", "--remember", "projectLocal"], person());
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain("names a file of this session's workspace: it can be remembered for session or project only, not projectLocal");
+    const owner = person();
+    const r = await run(["agent", "approve", card().id, "allow", "--remember", "project"], owner);
+    expect(r.code, r.err).toBe(0);
+    expect(owner.shown[0]).toContain(
+      "It also adds a rule: allow tool:Read(${workspace}/notes/a.md) in the project's shared finisher.remembered.json: agents then do this without asking at notes/a.md in every session's own workspace of this project, on this server now and on another once a person trusts the project there.",
+    );
+    expect(owner.shown[0]!.slice(owner.shown[0]!.indexOf("It also adds a rule"))).not.toContain(session.id);
+    const denier = person();
+    const d = await run(["agent", "approve", card().id, "deny", "--remember", "project"], denier);
+    expect(d.code, d.err).toBe(0);
+    expect(denier.shown[0]).toContain("It also adds a rule: deny tool:Read(${workspace}/notes/a.md) in the project's shared finisher.remembered.json: every session of this project is refused notes/a.md in its own workspace, on every server that trusts the project.");
+    // Listed with its note.
+    expect((await run(["agent", "rules", "ls", "--project", p.id])).out).toContain("allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [ignored: project not trusted]  [each session's own workspace]");
   });
 
   test("--remember at a scope the card does not offer is refused before the question, with the server's reason (#672)", async () => {

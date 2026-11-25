@@ -17,9 +17,10 @@
 //! (arch D39) is no basis for either: the seed keeps its row and is not compared.
 //!
 //! Option B (#384): ticks replay in the background ([`step`], one [`SNAPSHOT_EVERY`]
-//! interval per tick), so the comparison never waits for a read, and the next open rebuilds a
-//! database whose seed differed from the log alone ([`seed_rebuild_due`]; `crate::rebuild`,
-//! `Why::SeedDiffers`).
+//! interval per tick), so the comparison never waits for a read, and a database whose seed
+//! differed is rebuilt from the log alone ([`seed_rebuild_due`]; `crate::rebuild`,
+//! `Why::SeedDiffers`): in session (`crate::rebuild::live`, #578) or at the next open. Until
+//! then the branch and its descendants are read-only, `CATCHING_UP` ([`catching_up`]).
 
 use rusqlite::{Connection, params};
 
@@ -122,21 +123,38 @@ fn on_lineage(
     branch: &str,
     seeds: &std::collections::BTreeMap<String, u64>,
 ) -> Result<bool, StoreError> {
+    Ok(lineage_hit(conn, branch, seeds)?.is_some())
+}
+
+/// The nearest of `branch` and the ancestors it forks from that is a key of `seeds` (a
+/// corrupt index with a cycle answers `branch` itself).
+fn lineage_hit(
+    conn: &Connection,
+    branch: &str,
+    seeds: &std::collections::BTreeMap<String, u64>,
+) -> Result<Option<String>, StoreError> {
     if seeds.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let mut at = branch.to_string();
     // Bounded: a corrupt index with a cycle must not loop.
     for _ in 0..1024 {
         if seeds.contains_key(&at) {
-            return Ok(true);
+            return Ok(Some(at));
         }
         match crate::branch::index::get(conn, &at)?.and_then(|i| i.parent) {
             Some(p) => at = p,
-            None => return Ok(false),
+            None => return Ok(None),
         }
     }
-    Ok(true)
+    Ok(Some(branch.to_string()))
+}
+
+/// The branch whose differing seed `branch` rests on (itself or an ancestor it forks from):
+/// from detection to the swap of the rebuilt database, `branch` is read-only, `CATCHING_UP`
+/// (#578, spec §3.8), and so stays after a failed seed rebuild until `fin project rebuild`.
+pub(crate) fn catching_up(conn: &Connection, branch: &str) -> Result<Option<String>, StoreError> {
+    lineage_hit(conn, branch, &seeds_differ(conn)?)
 }
 
 /// `meta` prefix: a branch's seed that a partial replay settled without comparing (arch D39):

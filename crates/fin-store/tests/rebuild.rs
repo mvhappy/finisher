@@ -912,7 +912,20 @@ fn unexported_commits_delay_the_rebuild_until_they_are_exported() {
     e.advance(11);
     e.poll(&mut s);
     assert!(seed_differs(&s).is_some());
+    // A record committed in the window before detection (#578's residual: from detection on
+    // the branch is read-only), not exported yet.
+    let c = Connection::open(s.db_path()).unwrap();
+    let key = "seedDiffers.main";
+    let seq: String = c
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .unwrap();
+    c.execute("DELETE FROM meta WHERE key = ?1", [key]).unwrap();
     commit(&mut s, "late", vec![asset("/m/late.mov")]);
+    c.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+        rusqlite::params![key, seq],
+    )
+    .unwrap();
     drop(s);
     let s = e.open("lied");
     assert!(s.last_rebuild().is_none(), "an unexported record waits");
@@ -985,7 +998,7 @@ fn a_seed_rebuild_waiting_for_the_folder_is_tried_again() {
     let w = seed_differs(&s).expect("still warned");
     assert_eq!(
         w.details.unwrap()["rebuild"],
-        "nextOpen",
+        "due",
         "not recorded as failed"
     );
     s.close().unwrap();

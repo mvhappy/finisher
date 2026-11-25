@@ -40,6 +40,8 @@ pub(crate) struct ImportPlan {
     clock: Arc<dyn MonoClock>,
     /// [`crate::tick::Phase::io_gen`] when planned.
     pub(super) io_gen: u64,
+    /// `ImportState::cancel`: the scan stops between segment files once it is raised.
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: crate::tick::hooks::TickHooks,
 }
@@ -103,6 +105,7 @@ impl Store {
             lease_top: self.import.lease_top,
             clock: self.ctl.params.clock.clone(),
             io_gen: self.phase.io_gen,
+            cancel: self.import.cancel.clone(),
             #[cfg(any(test, feature = "test-hooks"))]
             hooks: self.phase.hooks.clone(),
         })
@@ -134,6 +137,7 @@ impl ImportPlan {
         let dot = self.project_dir.join(".finisher");
         let folder = self.folder.clone();
         let folder = folder.as_ref();
+        self.scanner.cancel = self.cancel.clone();
         let listed = if folder.is_dir(&FolderKey::dot()) {
             self.scanner.scan_folder_for(folder, self.kind)
         } else {

@@ -253,3 +253,93 @@ fn additive_record_with_an_unknown_null_member_stays_writable() {
     assert_eq!(sess.project(), &s.head());
     sess.writable().unwrap();
 }
+
+/// A client one model step ahead of its server (#720): the older server serves its records at
+/// its own version, below this build's. The session upcasts them (the tx through the record
+/// steps, the diff by shape) as storage reads its own, and follows: no `REPLAY_FAILED`, the
+/// copy stays writable, and a later record at this build's version applies after it.
+#[test]
+fn older_record_replays() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let mut v = serde_json::to_value(s.foreign("o1", vec![op])).unwrap();
+    v["tx"]["schemaVersion"] = json!(SCHEMA_VERSION - 1);
+    assert_eq!(sess.apply(&v.to_string()).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+    let op = marker(&s, "$n", 2);
+    let later = s.foreign("o2", vec![op]);
+    assert_eq!(
+        sess.apply(&serde_json::to_string(&later).unwrap()).unwrap(),
+        s.rev()
+    );
+    assert_eq!(sess.project(), &s.head());
+}
+
+/// An older record with no path up (below every step) is refused as it is (`SCHEMA_VERSION`
+/// naming both), never replayed as damage, and changes nothing.
+#[test]
+fn record_older_than_every_step_is_refused_unchanged() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let before = sess.project().clone();
+    let op = marker(&s, "$m", 1);
+    let mut v = serde_json::to_value(s.foreign("o1", vec![op])).unwrap();
+    v["tx"]["schemaVersion"] = json!(0);
+    let e = sess.apply(&v.to_string()).unwrap_err();
+    assert_eq!(e.code, "SCHEMA_VERSION", "{e:?}");
+    assert_eq!(e.details["supported"], SCHEMA_VERSION, "{e:?}");
+    assert_eq!(sess.project(), &before);
+    assert_eq!(sess.rev(), s.rev() - 1);
+}
+
+/// The head's snapshot as an older server at `version` serves it (#720): its own version, no
+/// floor beside it (an older server's floor is its version, or omitted).
+fn older_snapshot(s: &Server, version: u32) -> Value {
+    let mut p = serde_json::to_value(s.head()).unwrap();
+    p["schemaVersion"] = json!(version);
+    p
+}
+
+/// A server below this build's reader floor (a breaking step ahead, #720) cannot read what this
+/// build writes: the copy reads and follows but `writable()` refuses with the final
+/// `SERVER_TOO_OLD {serverSchema, clientSchema}`, whose fix names the version to update to;
+/// proposing is refused the same way and queues nothing.
+#[test]
+fn server_below_the_floor_is_server_too_old() {
+    let older = fin_core::MIN_READER_SCHEMA - 1;
+    let s = server();
+    let mut sess = open(&s, &older_snapshot(&s, older)).unwrap();
+    assert_eq!(sess.rev(), s.rev());
+    let e = sess.writable().unwrap_err();
+    assert_eq!(e.code, "SERVER_TOO_OLD", "{e:?}");
+    assert_eq!(
+        e.details,
+        json!({ "serverSchema": older, "clientSchema": SCHEMA_VERSION })
+    );
+    let fix = e.fix.as_deref().unwrap_or_default();
+    assert!(
+        fix.contains(&format!(
+            "update the server to model schema {SCHEMA_VERSION}"
+        )),
+        "{fix}"
+    );
+    let q = serde_json::to_value(marker(&s, "$q", 2)).unwrap();
+    assert_eq!(
+        sess.propose(&proposal("p1", &[q])).unwrap_err().code,
+        "SERVER_TOO_OLD"
+    );
+    assert!(sess.pending().is_empty());
+}
+
+/// A server at or above the floor (an additive step ahead, or the same version) leaves the copy
+/// writable: whether the server takes this build's edits is the server's to say.
+#[test]
+fn server_at_the_floor_stays_writable() {
+    let s = server();
+    for version in fin_core::MIN_READER_SCHEMA..=SCHEMA_VERSION {
+        let sess = open(&s, &older_snapshot(&s, version)).unwrap();
+        sess.writable().unwrap();
+    }
+}

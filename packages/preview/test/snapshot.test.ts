@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isKnownCode } from "@finisher/contracts/errors";
 import { describe, expect, it, vi } from "vitest";
-import type { SnapshotGetResult } from "../src/session/rpc.ts";
+import type { FinErrorLike, SnapshotGetResult } from "../src/session/rpc.ts";
 import { PreviewSession, type SessionEvent } from "../src/session/snapshot.ts";
 import { FakeRpc, fakeFactory, finErr, gen } from "./support/fake-rpc.ts";
 
@@ -240,5 +240,35 @@ describe("the codes the session acts on (#323)", () => {
     expect(codes).toContain("HISTORY_REWOUND");
     // `EVENTS_LAGGED` is HISTORY_REWOUND's `details.reason`, not a code.
     for (const code of codes.filter((c) => c !== "EVENTS_LAGGED")) expect(isKnownCode(code), code).toBe(true);
+  });
+
+  // #323 Task 3b: a code this page does not know is retried by the class the server stamped.
+  const outcome = async (error: FinErrorLike): Promise<"retried" | "final"> => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [error, snap("A", 1)];
+    const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: fakeFactory().fromSnapshot, sleep: async () => {} });
+    const ready = await session.ready.then(
+      () => "retried" as const,
+      () => "final" as const,
+    );
+    await session.close();
+    expect(rpc.snapshotCalls).toHaveLength(ready === "retried" ? 2 : 1);
+    return ready;
+  };
+  const withClass = (code: string, cls?: string): FinErrorLike => (cls === undefined ? finErr(code) : { ...finErr(code), class: cls });
+
+  it("a known code keeps the page's own rules whatever class it carries", async () => {
+    expect(await outcome(withClass("PROJECT_NOT_FOUND", "unavailable"))).toBe("final");
+    expect(await outcome(withClass("ENGINE_CLOSED", "validation"))).toBe("retried");
+  });
+
+  it("an unknown code stamped unavailable is retried", async () => {
+    expect(await outcome(withClass("A_NEWER_SERVERS_CODE", "unavailable"))).toBe("retried");
+  });
+
+  it("an unknown code with any other class, an unknown class or none is final", async () => {
+    for (const cls of ["conflict", "internal", "sometimes", "Unavailable", undefined]) {
+      expect(await outcome(withClass("A_NEWER_SERVERS_CODE", cls)), String(cls)).toBe("final");
+    }
   });
 });

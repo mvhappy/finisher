@@ -115,6 +115,8 @@ export interface MediaWiring {
   readonly exportsSwept: Promise<unknown> | undefined;
   /** Arch D40: the libraries' and linked folders' dirs, a folder a live probe chose included (none until `start`). */
   readonly rootDirs: () => RootDirs;
+  /** Calls `changed` when the pending folders in `rootDirs` change (#761: the plugin roots' signal; never the engines' roots, whose change rescans fonts). Answers the unsubscribe. */
+  readonly onPendingFolders: (changed: () => void) => () => void;
   /** For the `media.hash` kind: its hook commits through the hash fill (bound by `start`). */
   readonly hashKindDeps: MediaHashKindDeps;
   /** Makes the cache and the service once the engine and the library service run. */
@@ -247,6 +249,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,
+    onPendingFolders: (changed) => vetted?.ledger.onPendingChange(changed) ?? (() => undefined),
     hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
     start(engine, library, projects) {
       libraryDirs = () => library.registry.list();

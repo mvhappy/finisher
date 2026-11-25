@@ -21310,8 +21310,15 @@
           ]
         },
         "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
+          "description": "A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`\n(`FinErrorDataSchema`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -21998,8 +22005,15 @@
           ]
         },
         "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
+          "description": "A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`\n(`FinErrorDataSchema`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -22716,8 +22730,15 @@
           ]
         },
         "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
+          "description": "A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`\n(`FinErrorDataSchema`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -23431,8 +23452,15 @@
           ]
         },
         "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
+          "description": "A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`\n(`FinErrorDataSchema`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -24138,8 +24166,15 @@
           ]
         },
         "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
+          "description": "A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`\n(`FinErrorDataSchema`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -29256,6 +29291,13 @@
         "ProbeFailure": {
           "description": "Why the first frame did not decode (`fin-media`'s `ProbeFailure`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -33482,6 +33524,13 @@
         "RegistryProblem": {
           "description": "A registry that could not be opened (fin-registry's `RegistryProblem`; the message\nscrubbed of paths for anyone but a person).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -33643,8 +33692,15 @@
           "type": "object"
         },
         "RefreshError": {
-          "description": "Why a refresh failed: an error's `{code, message, details, fix?}`.",
+          "description": "Why a refresh failed: an error's `{code, message, details, fix?, class?}`.",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
@@ -42463,8 +42519,15 @@
           ]
         },
         "JobError": {
-          "description": "A job's (or an item's) error as stored: `{code, message, details, fix?}`\n(`FinErrorDataSchema`).",
+          "description": "A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`\n(`FinErrorDataSchema`).",
           "properties": {
+            "class": {
+              "description": "The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },

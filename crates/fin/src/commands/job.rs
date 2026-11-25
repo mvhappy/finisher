@@ -257,7 +257,7 @@ mod tests {
         let bad = json!({ "jobs": [job("a", "succeeded", None), job("b", "failed", Some("WORKER_CRASHED")), job("c", "cancelled", Some("JOB_CANCELLED"))] });
         let e = judge(bad, false).unwrap_err();
         assert_eq!(e.code, "JOB_FAILED");
-        assert_eq!(crate::output::exit_code(&e.code), 4);
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 4);
         assert_eq!(
             e.details["failed"],
             json!([{ "id": "b", "state": "failed", "code": "WORKER_CRASHED" }, { "id": "c", "state": "cancelled", "code": "JOB_CANCELLED" }])
@@ -326,7 +326,7 @@ mod tests {
             ("TOO_MANY_WATCHES", 5),
             ("SCOPE_DENIED", 7),
         ] {
-            assert_eq!(crate::output::exit_code(code), exit, "{code}");
+            assert_eq!(crate::output::exit_code(code, None), exit, "{code}");
         }
     }
 }

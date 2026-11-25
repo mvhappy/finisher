@@ -8,6 +8,8 @@
 // | S2 | this tree | one synthetic step ahead, additive (`skew-next`) |
 // | S3 | this tree | one synthetic step ahead, breaking |
 // | S4 | this tree, offering only `finisher.v<max + 1>` | this tree |
+// | S5 | one synthetic step ahead, additive (`n+1/`, #720) | this tree |
+// | S6 | one synthetic step ahead, breaking (`n+1/`, #720) | this tree |
 //
 // S1 asserts codes and behaviour only, never wording or details newer than the pin (a frozen
 // client); S2 and S3 assert the details too. The drawn-frame halves of S2 come with Task 3.
@@ -16,14 +18,20 @@
 // The strict expectation through an additive step is a one-time exception for 9 → 10 (owner,
 // 2026-11-25, #317): no schema-9 build has the tolerant read. From 10 → 11 on S1 must prove it.
 // An older client's tx is committed at the server's version, floor unchanged (S2).
+// A client ahead (S5, S6) reads and follows the older server's records (upcast, as storage reads
+// them). Its writes wait on the owner (#720 options 1-3): today's server refuses its newer stamp,
+// which the client reads as one final SERVER_TOO_OLD; through a breaking step it is read-only
+// before sending. The server is unharmed.
 // Builds: `skew.ts` names the command of any that is missing.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
 import type { Page } from "@playwright/test";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { CommitReport, ProbeReport } from "../client-path.ts";
 import type {} from "../harness.ts";
 import { expect, openHarness, type Shell, type Started, test } from "../fixtures.ts";
-import { edits, lastStepClass, PREVIOUS, previousClientDist, readPin, readsNewerModels, startSkew, type StepClass } from "../skew.ts";
+import { AHEAD, edits, lastStepClass, PREVIOUS, previousClientDist, readPin, readsNewerModels, startSkew, type StepClass } from "../skew.ts";
 import { openWriter, type Writer } from "../skew-writer.ts";
 import { TOLERANT_READ_SCHEMA } from "../../../../scripts/check-skew-pin.mjs";
 
@@ -42,7 +50,7 @@ interface Row {
 }
 
 /** Starts the row's server, opens the page on it, connects and makes a project. */
-async function withRow(shell: Shell, o: { cls?: StepClass; previous?: string }, body: (row: Row) => Promise<void>): Promise<void> {
+async function withRow(shell: Shell, o: { cls?: StepClass; previous?: string; ahead?: StepClass }, body: (row: Row) => Promise<void>): Promise<void> {
   const server = await startSkew(o);
   try {
     const { opened, close } = await openHarness(shell, server.origin);
@@ -72,7 +80,27 @@ const settle = (): Promise<void> => new Promise((r) => setTimeout(r, SETTLE_MS))
 const subscribe = (page: Page, projectId: string, modules?: string): Promise<string> =>
   page.evaluate(([id, m]) => window.__harness.clientPath.subscribe(id!, m === undefined ? {} : { modules: m }).then(() => "subscribed", (e: unknown) => String(e)), [projectId, modules] as const);
 
-const guarded = (page: Page, ops: unknown[]): Promise<CommitReport> => page.evaluate(([o, v]) => window.__harness.clientPath.commitGuarded(o, v), [ops, SCHEMA_VERSION] as const);
+const guarded = (page: Page, ops: unknown[], version = SCHEMA_VERSION): Promise<CommitReport> => page.evaluate(([o, v]) => window.__harness.clientPath.commitGuarded(o, v), [ops, version] as const);
+
+/** `guarded`'s refusal as text, or `"sent"`. */
+const refusedGuard = (page: Page, ops: unknown[], version: number): Promise<string> =>
+  guarded(page, ops, version).then(
+    () => "sent",
+    (e: unknown) => String(e),
+  );
+
+/** Journal kinds that say the server met damage or failed (`error.internal`, `error.panic`), and a project made read-only. */
+async function damageEvents(server: Started): Promise<unknown[]> {
+  // `diagnostics.status` flushes the journal.
+  await server.call("diagnostics.status", {});
+  const dir = join(server.serverData, "events");
+  const all = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((n) => n.startsWith("j-") && n.endsWith(".jsonl"))
+        .flatMap((n) => readFileSync(join(dir, n), "utf8").split("\n").filter((l) => l.length > 0).map((l) => JSON.parse(l) as { kind: string; payload?: { state?: string } }))
+    : [];
+  return all.filter((e) => e.kind === "error.internal" || e.kind === "error.panic" || (e.kind === "storage.state" && e.payload?.state === "readOnly"));
+}
 
 /** The server is unharmed: its head is `rev`, verify passes, and status names no damage. */
 async function assertUnharmed(server: Started, projectId: string, rev: number): Promise<void> {
@@ -295,5 +323,89 @@ test.describe("skew", () => {
     } finally {
       await server.stop();
     }
+  });
+
+  test("s5_ahead_additive_reads_and_follows", async ({ shell }) => {
+    await withRow(shell, { ahead: "additive" }, async ({ page, writer, projectId, timeline }) => {
+      // Records of the older server, before and after the client ahead reads: it upcasts them.
+      await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
+      expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      const streamed = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
+      await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
+      await settle();
+      const p = await probe(page);
+      expect(p.events.error, JSON.stringify(p.error)).toBe(0);
+      expect(p.events.snapshot, "exactly one snapshot: no re-snapshot loop").toBe(1);
+      expect(p.snapshotGets).toBe(1);
+      expect(DAMAGE).not.toContain(p.failure?.code);
+      expect(p.rev).toBe(streamed.rev);
+      // The server meets the additive client's floor: its own core lets it try.
+      expect(p.writable).toEqual({ ok: true });
+      const state = await page.evaluate(() => window.__harness.clientPath.state());
+      expect(state.hash, "replay equals a fresh snapshot").toBe(state.freshHash);
+    });
+  });
+
+  test("s5_ahead_write_is_update_needed_once", async ({ shell }) => {
+    // Until the owner decides #720 options 1-3, today's server refuses a newer stamp.
+    await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
+      const before = await writer.head(projectId);
+      expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      const first = await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT);
+      expect(first).toContain("SERVER_TOO_OLD");
+      const p = await probe(page);
+      expect(p.failure?.code).toBe("SERVER_TOO_OLD");
+      expect(p.failure?.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT });
+      expect(p.txCommitSchemas, "one frame, at the client's own version").toEqual([NEXT]);
+      // Final: the next write is refused before sending; nothing retries or re-snapshots.
+      expect(await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT)).toContain("SERVER_TOO_OLD");
+      await settle();
+      const after = await probe(page);
+      expect(after.txCommitFrames, "no second frame").toBe(1);
+      expect(after.events.error, JSON.stringify(after.error)).toBe(0);
+      expect(after.events.snapshot).toBe(1);
+      expect(after.snapshotGets, "no re-snapshot").toBe(1);
+      await assertUnharmed(server, projectId, before.rev);
+    });
+  });
+
+  test("s6_ahead_breaking_read_only", async ({ shell }) => {
+    await withRow(shell, { ahead: "breaking" }, async ({ page, writer, projectId, timeline }) => {
+      expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      // It still reads and follows the older server.
+      const streamed = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
+      await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
+      const p = await probe(page);
+      expect(p.writable?.ok, "read-only: the server cannot read its edits").toBe(false);
+      const refusal = p.writable?.ok === false ? p.writable.error : undefined;
+      expect(refusal?.code).toBe("SERVER_TOO_OLD");
+      expect(refusal?.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT });
+      expect(await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT)).toContain("SERVER_TOO_OLD");
+      await settle();
+      const after = await probe(page);
+      expect(after.txCommitFrames, "no commit frame is sent").toBe(0);
+      expect(after.events.error, JSON.stringify(after.error)).toBe(0);
+      expect(after.events.snapshot).toBe(1);
+    });
+  });
+
+  test("s5_ahead_server_unharmed", async ({ shell }) => {
+    await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
+      const before = await writer.head(projectId);
+      expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      expect(await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT)).toContain("SERVER_TOO_OLD");
+      // The head is unchanged by the client ahead, verify passes, and nothing is damaged.
+      await assertUnharmed(server, projectId, before.rev);
+      expect(await damageEvents(server)).toEqual([]);
+      // The server keeps serving: a current writer's edit commits, and the client ahead follows it.
+      const edit = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
+      expect(edit.rev).toBe(before.rev + 1);
+      await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), edit.rev);
+      const p = await probe(page);
+      expect(p.events.error, JSON.stringify(p.error)).toBe(0);
+      expect(p.events.snapshot).toBe(1);
+      await assertUnharmed(server, projectId, edit.rev);
+      expect(await damageEvents(server)).toEqual([]);
+    });
   });
 });

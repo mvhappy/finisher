@@ -97,6 +97,9 @@ describe("what is adoptable", () => {
   test("the predicate: exact allows of the remembered file the project-scope write would take, and every portable allow", () => {
     const cases: Array<[Partial<Rule> & Pick<Rule, "command">, boolean]> = [
       [{ command: PORTABLE_A }, true],
+      [{ command: "tool:Read(${workspace}/notes/a.md)" }, true],
+      [{ command: "tool:Read(${workspace}/notes/*.md)" }, false],
+      [{ command: "tool:Read(${workspace}/notes/a.md)", effect: "deny" }, false],
       [{ command: "checkpoint" }, true],
       [{ command: "fin:render.start" }, true],
       [{ command: "plugin:@acme/tool" }, true],
@@ -122,11 +125,11 @@ describe("what is adoptable", () => {
 
   test("listed: adoptable lines say so, the rest do not; the listing gives the file's hash, none without one", () => {
     expect(list().rememberedHash).toBe(NO_FILE);
-    write([allow("a", "checkpoint"), allow("h", "tool:Read(/etc/hosts)"), allow("s", "tool:Bash(ls)"), { id: "d", effect: "deny", command: "export" }], [allow("p", PORTABLE_A)]);
+    write([allow("a", "checkpoint"), allow("h", "tool:Read(/etc/hosts)"), allow("s", "tool:Bash(ls)"), { id: "d", effect: "deny", command: "export" }], [allow("p", PORTABLE_A), allow("w", "tool:Read(${workspace}/notes/a.md)")]);
     const l = list();
     expect(l.rememberedHash).toBe(hashOf(readFileSync(rememberedFile())));
     const flags = Object.fromEntries(l.rules.filter((r) => r.source === REMEMBERED_FILE).map((r) => [r.id, r.adoptable === true]));
-    expect(flags).toEqual({ a: true, h: false, s: false, d: false, p: true });
+    expect(flags).toEqual({ a: true, h: false, s: false, d: false, p: true, w: true });
   });
 });
 
@@ -386,7 +389,7 @@ describe("agent migration 0018 (#687 P2)", () => {
     expect(() => db.prepare("UPDATE agent_remembered SET origin = 'other'").run()).toThrow();
     db.prepare("INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES ('P', 'a', 'checkpoint', 'console:owner', 1)").run();
     expect(() => db.prepare("INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES ('P', 'a', 'checkpoint', 'console:owner', 2)").run()).toThrow();
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 19, minReaderVersion: 15 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 20, minReaderVersion: 15 });
     db.close();
   });
 });

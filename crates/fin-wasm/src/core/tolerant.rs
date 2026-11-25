@@ -46,6 +46,12 @@ pub(crate) fn newer(item: &Value) -> Result<Option<u32>, CoreError> {
     Ok(Some(version))
 }
 
+/// Whether `item`'s `tx.schemaVersion` is below this build's: an older server's record, upcast
+/// before it replays (#720).
+pub(crate) fn older(item: &Value) -> bool {
+    as_u32(item.pointer("/tx/schemaVersion")).is_some_and(|v| v < SCHEMA_VERSION)
+}
+
 /// Reads `item` (above this build, its floor met: [`newer`]). `NEWER_FORMAT` `class:
 /// "additive"` when even the lenient decode fails.
 pub(crate) fn read(mut item: Value, version: u32) -> Result<Read, CoreError> {

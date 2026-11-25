@@ -215,7 +215,7 @@ describe("a portable remember", () => {
     expect(await explain(patch(q2, q1))).toMatchObject({ decision: "allow", reason: "remembered" });
   });
 
-  test("a search carries no portable name and is never lifted; a workspace file has none and offers session only", async () => {
+  test("a search carries no portable name and is never lifted; a workspace file has its ${workspace} name and offers session and project (P4)", async () => {
     trustP1();
     const p1 = dirs.get("P1")!;
     const grep = await card(cli("Grep", { pattern: "x", path: join(p1, "docs") }));
@@ -223,8 +223,8 @@ describe("a portable remember", () => {
     expect(grep.x.portable).toBeUndefined();
     writeFileSync(join(p1, "workspace", "S1", "w.txt"), "w");
     const ws = await card(read(join(p1, "workspace", "S1", "w.txt")));
-    expect(ws.x.portable).toBeUndefined();
-    expect(ws.scopes).toEqual(["session"]);
+    expect(ws.x.portable).toBe("tool:Read(${workspace}/w.txt)");
+    expect(ws.scopes).toEqual(["session", "project"]);
   });
 
   test("removing it takes it out of the portable list and forgets its record: the next call asks", async () => {
@@ -390,7 +390,7 @@ describe("malformed portable entries", () => {
         { id: "ask", effect: "ask", command: "tool:Read(${project}/docs/a.md)" },
         { id: "where", effect: "deny", command: "tool:Read(${project}/docs/a.md)", where: { mode: "plan" } },
         { id: "abs", effect: "deny", command: "tool:Read(/etc/passwd)" },
-        { id: "ws", effect: "deny", command: "tool:Read(${workspace}/a.md)" },
+        { id: "ws", effect: "deny", command: "tool:Read(${other}/a.md)" },
         { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
         { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/b.md)" },
         "nope",

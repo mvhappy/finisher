@@ -176,6 +176,7 @@ export const ContentLightSchema = Schema.Struct({
 });
 export const contentLightMatches: Same<typeof ContentLightSchema.Type, T.ContentLight> = true;
 export const CoreErrorSchema = Schema.Struct({
+  class: Schema.optionalKey(Schema.String),
   code: Schema.String,
   details: Schema.Record(Schema.String, Schema.Unknown),
   fix: Schema.optionalKey(Schema.String),

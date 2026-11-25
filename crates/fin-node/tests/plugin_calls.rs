@@ -90,3 +90,31 @@ fn a_plugin_tx_stamped_8_with_an_asset_add_is_invalid_with_the_steps_error() {
     );
     assert_eq!(e["fix"], "probe the file again and send the schema-9 shape");
 }
+
+/// A plugin built against an SDK one model step ahead of the host (#720): its tx, stamped
+/// host + 1, is refused before its ops decode, as `SCHEMA_VERSION` naming both versions, with
+/// the fix of a host that is too old (update Finisher), not a rebuild against an older SDK.
+#[test]
+fn a_plugin_tx_stamped_host_plus_one_is_refused_naming_both_versions() {
+    let ahead = SCHEMA_VERSION + 1;
+    let out = outcome(json!({
+        "kind": "tx", "schemaVersion": ahead,
+        "ops": [{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }],
+    }));
+    assert_eq!(out["ok"], false, "{out}");
+    let e = &out["invalid"];
+    assert_eq!(e["code"], "SCHEMA_VERSION", "{out}");
+    assert_eq!(
+        e["details"],
+        json!({ "expected": SCHEMA_VERSION, "actual": ahead })
+    );
+    let message = e["message"].as_str().unwrap_or_default();
+    for v in [SCHEMA_VERSION, ahead] {
+        assert!(message.contains(&v.to_string()), "{message}");
+    }
+    let fix = e["fix"].as_str().unwrap_or_default();
+    assert!(
+        fix.contains(&format!("update Finisher to model schema {ahead}")),
+        "{fix}"
+    );
+}

@@ -351,5 +351,6 @@ fn layer_error(code: &str, rows: Vec<Value>) -> CoreError {
         message,
         details: Value::Object(details),
         fix: fix.map(str::to_string),
+        class: None,
     }
 }

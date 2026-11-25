@@ -121,6 +121,9 @@ export class ProbeLedger {
   readonly #entries = new Map<string, Probed>();
   /** Folders probes in flight chose and hold (`reserve`), by id, with how many hold each. */
   readonly #reserved = new Map<string, { readonly folder: PendingFolder; at: number; holds: number }>();
+  /** Told when the pending folders change (`onPendingChange`), and their ids then. */
+  readonly #listeners = new Set<() => void>();
+  #pendingKey = "";
   readonly clock: () => number;
   readonly ttlMs: number;
   readonly max: number;
@@ -144,6 +147,7 @@ export class ProbeLedger {
       if (this.#entries.size <= this.max) break;
       this.#entries.delete(k);
     }
+    this.#changed();
   }
 
   /** The probe, once: the entry is consumed. */
@@ -152,16 +156,55 @@ export class ProbeLedger {
     const key = ProbeLedger.key(projectId, location, fingerprint, principalKey(principal));
     const e = this.#entries.get(key);
     this.#entries.delete(key);
+    this.#changed();
     return e;
   }
 
   /** The linked folders live entries (and probes still choosing: `reserve`) hold and no commit registered yet, each once. */
   pending(): PendingFolder[] {
     this.#prune();
+    return [...this.#pendingNow().values()];
+  }
+
+  /**
+   * Calls `changed` whenever the pending folders change (#761: the plugin roots' signal, so a
+   * pending folder is a redaction root at once): one a probe reserves or notes, one whose last
+   * holder is released, taken or evicted, and one that expired, seen when the ledger is next
+   * used. Answers the unsubscribe. A listener must not throw: one that does is skipped (the
+   * others still hear of it), so it never fails the probe that changed the ledger, nor leaks
+   * a reservation.
+   */
+  onPendingChange(changed: () => void): () => void {
+    if (this.#listeners.size === 0) this.#pendingKey = this.#keyNow();
+    const mine = () => changed();
+    this.#listeners.add(mine);
+    return () => void this.#listeners.delete(mine);
+  }
+
+  #pendingNow(): Map<string, PendingFolder> {
     const out = new Map<string, PendingFolder>();
     for (const r of this.#reserved.values()) out.set(r.folder.id, r.folder);
     for (const e of this.#entries.values()) if (e.root.kind === "folder" && e.root.pending !== undefined) out.set(e.root.pending.id, e.root.pending);
-    return [...out.values()];
+    return out;
+  }
+
+  #keyNow(): string {
+    return [...this.#pendingNow().keys()].sort().join(",");
+  }
+
+  /** After a change to the entries or reservations: the listeners hear of it when the pending folders differ. */
+  #changed(): void {
+    if (this.#listeners.size === 0) return;
+    const key = this.#keyNow();
+    if (key === this.#pendingKey) return;
+    this.#pendingKey = key;
+    for (const f of this.#listeners) {
+      try {
+        f();
+      } catch {
+        // A listener's failure is its own (`onPendingChange`).
+      }
+    }
   }
 
   /** The pending folder `id`, while a live entry or reservation holds it. */
@@ -183,6 +226,7 @@ export class ProbeLedger {
       r.holds += 1;
       r.at = this.clock();
     }
+    this.#changed();
   }
 
   /** A probe that held `id` is done: the reservation goes with its last holder (an entry that took the folder over keeps it). */
@@ -191,6 +235,7 @@ export class ProbeLedger {
     if (r === undefined) return;
     r.holds -= 1;
     if (r.holds <= 0) this.#reserved.delete(id);
+    this.#changed();
   }
 
   get size(): number {
@@ -200,8 +245,10 @@ export class ProbeLedger {
 
   #prune(): void {
     const now = this.clock();
-    for (const [k, e] of this.#entries) if (now - e.at > this.ttlMs || now < e.at) this.#entries.delete(k);
-    for (const [k, r] of this.#reserved) if (now - r.at > this.ttlMs || now < r.at) this.#reserved.delete(k);
+    let pruned = false;
+    for (const [k, e] of this.#entries) if (now - e.at > this.ttlMs || now < e.at) pruned = this.#entries.delete(k);
+    for (const [k, r] of this.#reserved) if (now - r.at > this.ttlMs || now < r.at) pruned = this.#reserved.delete(k);
+    if (pruned) this.#changed();
   }
 }
 

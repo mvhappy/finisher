@@ -1,6 +1,9 @@
 // A server one synthetic model step newer (arch D49, D39, #317): fin-node, fin-workers and
 // fin-sandbox-exec built with fin-core's test-only feature `test-skew-<class>` (SCHEMA_VERSION
 // one past the tree's, the op `skew.probe`, the step additive or breaking), for the skew rows.
+// The same run builds the WASM client one step ahead with that feature (#720: fin-wasm's main
+// build, bound for the web as build-wasm.mjs binds it), which the harness serves in `n+1/` against
+// this tree's server.
 //
 //   node scripts/build-skew-next.mjs --class additive|breaking [--clean]
 //
@@ -9,17 +12,21 @@
 // the vitest addons stay as they are):
 //   target/  the build's own CARGO_TARGET_DIR (a feature build never shares the default dirs);
 //   addon/   the `.node` file with `fin-workers` and `fin-sandbox-exec` beside it, as
-//            packages/fin-node/scripts/copy-workers.mjs lays them out.
-// The last line printed is the addon directory: the harness starts finisherd with
+//            packages/fin-node/scripts/copy-workers.mjs lays them out;
+//   client/wasm/  `fin_wasm.js` and `fin_wasm_bg.wasm` of the client one step ahead.
+// The wasm-bindgen CLI is build-wasm.mjs's (located and version-checked before any step; a
+// missing one builds nothing). The last line printed is the addon directory: the harness starts finisherd with
 // FIN_NODE_BINARY_DIR set to it (packages/fin-node/native.js). One class per run: the two
 // features exclude each other (fin-core refuses both). A failed build removes the class's
 // directory. `--clean` removes `<CARGO_TARGET_DIR>/skew-next/`. check-skew-features.mjs keeps
 // the features out of every other manifest, script and workflow.
 import { spawnSync } from "node:child_process";
+import { pnpmSync } from "./run-pnpm.mjs";
 import { constants as osConstants } from "node:os";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { locateWasmBindgen, lockedVersion, verifyWasmBindgen } from "./build-wasm.mjs";
 import { rootArg } from "./walk.mjs";
 
 export const CLASSES = ["additive", "breaking"];
@@ -77,22 +84,38 @@ export function skewNextDir(root, env = process.env) {
   return join(target, "skew-next");
 }
 
-/** The build of `cls` under `out`: each step's cwd, arguments and CARGO_TARGET_DIR. */
-export function steps(root, cls, out) {
+/** The build of `cls` under `out`: each step's cwd, arguments and CARGO_TARGET_DIR; `bindgen` is
+ * the wasm-bindgen CLI's path. */
+export function steps(root, cls, out, bindgen) {
   const feature = `test-skew-${cls}`;
   const target = join(out, "target");
   const napi = ["exec", "napi", "build", "--platform", "--release", "--manifest-path", join(root, "crates/fin-node/Cargo.toml"), "--output-dir", join(out, "addon"), "--no-js", "--features", feature];
   const workers = ["build", "--release", "-p", "fin-workers", "--features", `fin-core/${feature}`];
   const sandbox = ["build", "--release", "-p", "fin-sandbox", "--bin", "fin-sandbox-exec", "--features", `fin-core/${feature}`];
+  const wasm = ["build", "--release", "--locked", "--target", "wasm32-unknown-unknown", "-p", "fin-wasm", "--features", `fin-core/${feature}`];
+  const bound = ["--target", "web", "--out-dir", join(out, "client", "wasm"), "--out-name", "fin_wasm", join(target, "wasm32-unknown-unknown", "release", "fin_wasm.wasm")];
   return [
     { cwd: join(root, "packages/fin-node"), cmd: "pnpm", args: napi, target },
     { cwd: root, cmd: "cargo", args: workers, target },
     { cwd: root, cmd: "cargo", args: sandbox, target },
+    { cwd: root, cmd: "cargo", args: wasm, target },
+    { cwd: root, cmd: bindgen, args: bound, target },
   ];
 }
 
+/** build-wasm.mjs's wasm-bindgen CLI, at exactly the locked version; throws with the install command. */
+function findBindgen(root, env) {
+  const want = lockedVersion(root, "wasm-bindgen");
+  const tool = locateWasmBindgen({ root, env, lockedVersion: want });
+  verifyWasmBindgen(tool.path, want);
+  return tool.path;
+}
+
+/** Runs one build step: `pnpm` through `pnpmSync` (Windows quoting, #738); `cargo` and
+ * wasm-bindgen directly, with no shell. */
 function spawnStep(cwd, env, cmd, args) {
-  const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" });
+  const options = { cwd, env, stdio: ["ignore", "inherit", "inherit"] };
+  const r = cmd === "pnpm" ? pnpmSync(args, options) : spawnSync(cmd, args, options);
   if (r.signal) throw new Interrupted(r.signal);
   if (r.status !== 0) throw new Error(`SKEW_NEXT_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }
@@ -107,14 +130,15 @@ function freeDisk(dir, env) {
 }
 
 /** Builds the class `argv` names; returns (and prints last) the addon directory. `run` is the
- * step runner (tests pass a stub). */
-export async function buildSkewNext({ root, argv, env = process.env, run = spawnStep, log = console.log }) {
+ * step runner and `bindgen` finds the wasm-bindgen CLI (tests pass stubs). */
+export async function buildSkewNext({ root, argv, env = process.env, run = spawnStep, bindgen = findBindgen, log = console.log }) {
   const cls = parseClass(argv);
   const out = join(skewNextDir(root, env), cls);
   freeDisk(out, env);
+  const tool = bindgen(root, env);
   const addon = join(out, "addon");
   try {
-    for (const s of steps(root, cls, out)) run(s.cwd, { ...env, CARGO_TARGET_DIR: s.target }, s.cmd, s.args);
+    for (const s of steps(root, cls, out, tool)) run(s.cwd, { ...env, CARGO_TARGET_DIR: s.target }, s.cmd, s.args);
     const exe = process.platform === "win32" ? ".exe" : "";
     mkdirSync(addon, { recursive: true });
     for (const name of BINARIES) {
@@ -128,6 +152,7 @@ export async function buildSkewNext({ root, argv, env = process.env, run = spawn
     rmSync(out, { recursive: true, force: true });
     throw e;
   }
+  log(`build-skew-next: built the ${cls} client one step ahead (served in n+1/): ${join(out, "client")}`);
   log(`build-skew-next: built the ${cls} server; FIN_NODE_BINARY_DIR=`);
   log(addon);
   return addon;

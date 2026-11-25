@@ -166,7 +166,7 @@ impl<'a> Builder<'a> {
             self.unplanned.get_or_insert(e);
             return Ok(());
         }
-        if self.lenient && exit_code(&e.code) == VALIDATION {
+        if self.lenient && exit_code(&e.code, e.class.as_deref()) == VALIDATION {
             if self.unplanned.is_none() {
                 self.deferred_first = self.deferred.is_some();
             }
@@ -176,7 +176,7 @@ impl<'a> Builder<'a> {
         // A step's bad input after a held failure: the held one came first, and is the answer
         // (no commit took this input, so no key can have committed it).
         let e = match self.first_held() {
-            Some(first) if exit_code(&e.code) == USAGE => first.clone(),
+            Some(first) if exit_code(&e.code, e.class.as_deref()) == USAGE => first.clone(),
             _ => e,
         };
         // The key may have committed since it was looked up (another attempt of this command):
@@ -521,7 +521,8 @@ impl<'a> Builder<'a> {
             // and so is the store's verdict on the key (`IDEM_KEY_REUSED`: another command or
             // another principal holds it, maybe claimed after this attempt looked, #305).
             (Err(e), Some(local))
-                if e.code != "IDEM_KEY_REUSED" && exit_code(&e.code) == VALIDATION =>
+                if e.code != "IDEM_KEY_REUSED"
+                    && exit_code(&e.code, e.class.as_deref()) == VALIDATION =>
             {
                 return Err(local.clone());
             }

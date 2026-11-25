@@ -12,7 +12,7 @@ use fin_core::{
     ApplyMode, CommittedTx, Diff, MemIds, Op, Project, Rational, Shift, Tx, apply_tx_mode,
 };
 
-use super::{item_in, read_back, shifted_linked};
+use super::{item_on, read_back, shifted_linked};
 
 /// Ours' shifts at the base (`own`, its diff there), per op.
 pub fn steps(t: &Tx, own: &Diff) -> Vec<Vec<Shift>> {
@@ -156,8 +156,10 @@ fn places_mut(op: &mut Op) -> Vec<(String, &mut Rational)> {
 /// lies strictly inside a range ours removed (his record would need rebasing over ours, not
 /// carrying); or a linked move of his whose members ours' ripples move unequally: they follow
 /// the named item's delta, so carrying its place moves each by what ours' ripples did on the
-/// named item's track, not on its own ([`members`]). Never asked for a linked move of ours a
-/// shift of bob's meets: the caller keeps the excuse for it.
+/// named item's track, not on its own ([`members`]). Unequally at either end of the delta:
+/// where the members land, or where they and the named item start, which ours' ripples on
+/// the named item's track alone change the delta by (#767). Never asked for a linked move of
+/// ours a shift of bob's meets: the caller keeps the excuse for it.
 pub fn carried(
     without: &Project,
     frame: &Project,
@@ -169,23 +171,30 @@ pub fn carried(
     let placed = below(without, frame, ours, later, (mode, union));
     let ours = apply_tx_mode(without, &placed, &mut MemIds::after(union), mode).ok()?;
     let map = StepMap::from_shifts(ours.diff.shifts);
+    // How far ours' ripples move a place on a track; `None` for one inside a range removed.
+    let by = |track: &str, p: Rational| {
+        let q = map.map(track, p, Assoc::After).ok()?;
+        (!q.across).then(|| q.pos.checked_sub(p).ok()).flatten()
+    };
     let mut c = c.clone();
     for op in &mut c.tx.ops {
-        let members = match op {
+        let group = match op {
             Op::ItemMove(m) => members(without, &m.item, m.at),
-            _ => Vec::new(),
+            _ => None,
         };
         for (track, at) in places_mut(op) {
             let got = map.map(&track, *at, Assoc::After).ok()?;
-            let by = got.pos.checked_sub(*at).ok()?;
-            for (t, p) in &members {
-                let q = map.map(t, *p, Assoc::After).ok()?;
-                if q.across || q.pos.checked_sub(*p).ok()? != by {
-                    return None;
-                }
-            }
             if got.across {
                 return None;
+            }
+            let to = got.pos.checked_sub(*at).ok()?;
+            if let Some(((t, start), members)) = &group {
+                let from = by(t, *start)?;
+                for m in members {
+                    if by(&m.track, m.to)? != to || by(&m.track, m.start)? != from {
+                        return None;
+                    }
+                }
             }
             *at = got.pos;
         }
@@ -193,22 +202,36 @@ pub fn carried(
     Some(c)
 }
 
-/// Where a move of `item` to `at` puts the other members of its link group in `p`, each on its
-/// own track: moved by the named item's delta. None when it is linked to nothing.
-fn members(p: &Project, item: &str, at: Rational) -> Vec<(String, Rational)> {
-    let Some(named) = item_in(p, item) else {
-        return Vec::new();
-    };
-    let (Some(group), Ok(delta)) = (&named.common.link, at.checked_sub(named.start)) else {
-        return Vec::new();
-    };
-    p.timelines
+/// A member of a link group a move of another member carries.
+struct Member {
+    track: String,
+    /// Where it starts.
+    start: Rational,
+    /// Where the move puts it: moved by the named item's delta.
+    to: Rational,
+}
+
+/// A move of `item` to `at` in `p`: the named item's track and start, and the other members
+/// of its link group, each on its own track. `None` when it is linked to nothing.
+fn members(p: &Project, item: &str, at: Rational) -> Option<((String, Rational), Vec<Member>)> {
+    let (track, named) = item_on(p, item)?;
+    let group = named.common.link.as_ref()?;
+    let delta = at.checked_sub(named.start).ok()?;
+    let members = p
+        .timelines
         .iter()
         .flat_map(|tl| &tl.tracks)
         .flat_map(|t| t.items.iter().map(move |i| (t, i)))
         .filter(|(_, i)| i.id != named.id && i.common.link.as_ref() == Some(group))
-        .filter_map(|(t, i)| Some((t.id.clone(), i.start.checked_add(delta).ok()?)))
-        .collect()
+        .filter_map(|(t, i)| {
+            Some(Member {
+                track: t.id.clone(),
+                start: i.start,
+                to: i.start.checked_add(delta).ok()?,
+            })
+        })
+        .collect();
+    Some(((track, named.start), members))
 }
 
 #[cfg(test)]

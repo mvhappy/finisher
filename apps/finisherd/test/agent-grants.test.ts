@@ -15,7 +15,8 @@ import { AgentApprovals, agentAsk, grantPort, idemOf, MAX_WAITS_PER_SESSION, WAI
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { remember } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
-import { commandRules, type RuleSource } from "../src/agent/rules.ts";
+import { commandRules } from "../src/agent/command-rules.ts";
+import type { RuleSource } from "../src/agent/rules.ts";
 import { hashOf, NO_FILE } from "../src/agent/trust.ts";
 import { Audit } from "../src/control/audit.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
