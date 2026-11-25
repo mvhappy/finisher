@@ -50,14 +50,17 @@ pub const SEES: &[&str] = &[
     "view",
 ];
 
-/// `branch.seen`'s answer (contracts `BranchSeenSuccess`).
+/// `branch.seen`'s answer (contracts `BranchSeenSuccess`; `fromRev` and `moreTotal` on the wire,
+/// #571).
 #[derive(Deserialize)]
 struct Answer {
     kept: bool,
+    #[serde(rename = "fromRev")]
     from: u64,
     through: u64,
     generation: Value,
     others: Vec<Value>,
+    #[serde(rename = "moreTotal")]
     more: u64,
     receipt: String,
 }

@@ -238,7 +238,8 @@ fn pack_style(backend: &dyn Backend, from: &str) -> Result<(CaptionStyle, Value)
         )
         .with_fix("update fin and finisherd to the same version")
     };
-    let bytes = serde_json::to_vec(&answer["style"]).map_err(|e| unexpected(e.to_string()))?;
+    let bytes =
+        serde_json::to_vec(&answer["captionStyle"]).map_err(|e| unexpected(e.to_string()))?;
     // The server checked the file; this is the same check, so nothing outside the model or
     // the registry's ranges reaches the op.
     let style = fin_core::captions::parse_style_file(&bytes).map_err(unexpected)?;

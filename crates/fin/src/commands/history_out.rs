@@ -32,7 +32,11 @@ macro_rules! history_result {
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         pub struct $name {
             /// The last record's rev; `null` when nothing was committed (`noOp` says why).
+            #[serde(deserialize_with = "crate::registry_output::nullable")]
+            #[schemars(required, transform = crate::registry_output::or_null)]
             pub rev: Option<u64>,
+            #[serde(deserialize_with = "crate::registry_output::nullable")]
+            #[schemars(required, transform = crate::registry_output::or_null)]
             pub tx_id: Option<String>,
             /// Where each item a ripple restore or move put back went (`fin_core`'s
             /// `Placement`), at most 20.
@@ -80,14 +84,16 @@ pub struct MergeOutput {
     pub merge: MergeSummary,
 }
 
-/// A `MergeReport` (fin-store) less its committed records: `records` counts them, `rev` is the
+/// A `MergeReport` (fin-store) less its committed records: `recordsTotal` counts them, `rev` is the
 /// last one's (`null` when none); each list cut to 20 with `<key>Total`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeSummary {
     pub merge_id: String,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub rev: Option<u64>,
-    pub records: usize,
+    pub records_total: usize,
     pub merged: Vec<String>,
     #[serde(default)]
     pub merged_total: Option<usize>,
@@ -136,9 +142,10 @@ pub struct DropRecord {
     pub undropped: Option<Vec<String>>,
 }
 
-/// `fin log`: a page of the branch's records, one record, or where one was set aside.
+/// `fin log`: a page of the branch's records, one record, or where one was set aside; `kind`
+/// says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LogOutput {
     Page(LogPage),
     Record(Box<LogRecord>),
@@ -152,7 +159,9 @@ pub enum LogOutput {
 pub struct LogPage {
     pub branch: String,
     pub head: u64,
-    pub records: Vec<LogEntry>,
+    pub records: Vec<LogLine>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub next: Option<String>,
 }
 
@@ -171,80 +180,89 @@ pub struct LogSetAside {
     pub set_aside: SetAside,
 }
 
-/// One record: in a page `ops` and `changes` are counts; for one record (`fin log <txId>`)
-/// they are the lists (`fin_core`'s ops and changes), with `shifts` and `bindings`, each cut to
-/// 20 with `<key>Total`. The record's link fields (`fin_core::record::Link`) are inlined,
-/// `kind` among them.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LogEntry {
-    pub rev: u64,
-    pub tx_id: String,
-    /// `edit`, or the link's kind (`undo`, `merge`, `branchSet`, …).
-    pub kind: String,
-    pub author: String,
-    pub branch: String,
-    pub ops: CountOrList,
-    #[serde(default)]
-    pub ops_total: Option<usize>,
-    pub changes: CountOrList,
-    #[serde(default)]
-    pub changes_total: Option<usize>,
-    #[serde(default)]
-    pub shifts: Option<Vec<Value>>,
-    #[serde(default)]
-    pub shifts_total: Option<usize>,
-    #[serde(default)]
-    pub bindings: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    pub bindings_total: Option<usize>,
-    /// Who the record was written through (`fin_core`'s `Via`).
-    #[serde(default)]
-    pub via: Option<Value>,
-    #[serde(default)]
-    pub undoes: Option<Vec<String>>,
-    #[serde(default)]
-    pub undoes_total: Option<usize>,
-    #[serde(default)]
-    pub redoes: Option<String>,
-    #[serde(default)]
-    pub merge_id: Option<String>,
-    #[serde(default)]
-    pub from: Option<String>,
-    #[serde(default)]
-    pub origin: Option<String>,
-    #[serde(default)]
-    pub origin_hash: Option<String>,
-    #[serde(default)]
-    pub recovers: Option<String>,
-    #[serde(default)]
-    pub reverts: Option<String>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub branch_id: Option<String>,
-    #[serde(default)]
-    pub fork_seq: Option<u64>,
-    #[serde(default)]
-    pub fork_hash: Option<String>,
-    #[serde(default)]
-    pub epoch: Option<u64>,
-    #[serde(default)]
-    pub archived: Option<bool>,
-    #[serde(default)]
-    pub drops: Option<Vec<String>>,
-    #[serde(default)]
-    pub drops_total: Option<usize>,
-    #[serde(default)]
-    pub undrops: Option<Vec<String>>,
-    #[serde(default)]
-    pub undrops_total: Option<usize>,
+/// A record's fields in a page and alone: the record's link fields (`fin_core::record::Link`)
+/// inlined, `kind` among them; then each form's own.
+macro_rules! log_entry {
+    ($(#[$doc:meta])* $name:ident { $($body:tt)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct $name {
+            pub rev: u64,
+            pub tx_id: String,
+            /// `edit`, or the link's kind (`undo`, `merge`, `branchSet`, …).
+            pub kind: String,
+            pub author: String,
+            pub branch: String,
+            /// Who the record was written through (`fin_core`'s `Via`).
+            #[serde(default)]
+            pub via: Option<crate::registry_output::Object>,
+            #[serde(default)]
+            pub undoes: Option<Vec<String>>,
+            #[serde(default)]
+            pub undoes_total: Option<usize>,
+            #[serde(default)]
+            pub redoes: Option<String>,
+            #[serde(default)]
+            pub merge_id: Option<String>,
+            #[serde(default)]
+            pub from: Option<String>,
+            #[serde(default)]
+            pub origin: Option<String>,
+            #[serde(default)]
+            pub origin_hash: Option<String>,
+            #[serde(default)]
+            pub recovers: Option<String>,
+            #[serde(default)]
+            pub reverts: Option<String>,
+            #[serde(default)]
+            pub name: Option<String>,
+            #[serde(default)]
+            pub branch_id: Option<String>,
+            #[serde(default)]
+            pub fork_seq: Option<u64>,
+            #[serde(default)]
+            pub fork_hash: Option<String>,
+            #[serde(default)]
+            pub epoch: Option<u64>,
+            #[serde(default)]
+            pub archived: Option<bool>,
+            #[serde(default)]
+            pub drops: Option<Vec<String>>,
+            #[serde(default)]
+            pub drops_total: Option<usize>,
+            #[serde(default)]
+            pub undrops: Option<Vec<String>>,
+            #[serde(default)]
+            pub undrops_total: Option<usize>,
+            $($body)*
+        }
+    };
 }
 
-/// A count in a page of records, the list for one record.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum CountOrList {
-    Count(usize),
-    List(Vec<Value>),
-}
+log_entry!(
+    /// One record in a page: how many ops and changes it holds (`fin log <txId>` lists them).
+    LogLine {
+        pub ops_total: usize,
+        pub changes_total: usize,
+    }
+);
+
+log_entry!(
+    /// One record (`fin log <txId>`): its ops and changes (`fin_core`'s), with `shifts` and
+    /// `bindings`, each cut to 20 with `<key>Total`.
+    LogEntry {
+        pub ops: Vec<Value>,
+        #[serde(default)]
+        pub ops_total: Option<usize>,
+        pub changes: Vec<Value>,
+        #[serde(default)]
+        pub changes_total: Option<usize>,
+        pub shifts: Vec<Value>,
+        #[serde(default)]
+        pub shifts_total: Option<usize>,
+        pub bindings: BTreeMap<String, String>,
+        #[serde(default)]
+        pub bindings_total: Option<usize>,
+    }
+);

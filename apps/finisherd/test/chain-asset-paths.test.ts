@@ -44,9 +44,9 @@ const projects: ChainProjects = {
   // `main` is protected for agents; each credential writes a branch of its own.
   branches: () =>
     Effect.succeed([
-      { id: "main", createdBy: "user" },
-      { id: "br5", createdBy: "agent:01agent000000000000000000a" },
-      { id: "br6", createdBy: "mcp:01mcp00000000000000000000a" },
+      { id: "main", author: "user" },
+      { id: "br5", author: "agent:01agent000000000000000000a" },
+      { id: "br6", author: "mcp:01mcp00000000000000000000a" },
     ]),
   // One catalogued file in a library whose root the project does not reference (5D Decision 47).
   allowedRoots: () => Effect.succeed([dirA]),

@@ -18,7 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
-import { type AgentWarning, type ClientContext, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
+import { type AgentWarning, type ClientContext, type FinError, isAgentSession, type Principal, type Session, type WorkspaceGcSuccess } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { protectedOutcome } from "../chain/protected.ts";
@@ -37,6 +37,7 @@ import { type ReadAt, readAtFor } from "./read-at.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
 import type { AgentStore } from "./store.ts";
+import { sessionWorkspaceGc } from "./workspace/gc.ts";
 import { clientItem } from "./tool-call.ts";
 import { agentWarnings } from "./warnings.ts";
 import type { AgentRuntimeParts } from "./wiring.ts";
@@ -68,6 +69,8 @@ export interface AgentRpcDeps {
   readonly now: () => number;
   /** The read check of a caller for a `ClientContext`'s branch head (#319, `read-at.ts`); none: no head is read. */
   readonly readAt?: (p: Principal) => ReadAt;
+  /** `agent.session.delete {gcWorkspace}` (#731): the deleted session's folder collected (`sessionWorkspaceGc`); none: refused. */
+  readonly sessionGc?: (p: Principal, projectId: string, sessionId: string) => Effect.Effect<WorkspaceGcSuccess, FinError>;
 }
 
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
@@ -82,7 +85,7 @@ function selfOf(store: AgentStore, options: object): Effect.Effect<Session, FinE
 function selfView(store: AgentStore, s: Session) {
   const st = store.state(s.id);
   return {
-    sessionId: s.id,
+    session: s.id,
     projectId: s.projectId,
     ...(s.rootBranch === undefined ? {} : { rootBranch: s.rootBranch }),
     defaultBranch: st.defaultBranch,
@@ -195,9 +198,20 @@ export function agentHandlers(deps: AgentRpcDeps) {
           };
         }),
       ),
-    // The owner's (`agent.admin`, challenge code): ends it, abandons its unmerged transactions (Task 11), removes it.
-    "agent.session.delete": ({ sessionId }: { sessionId: string }, options: Options) =>
-      onSession("agent.session.delete", options, sessionId, (s, p) => Effect.as(runtime.delete(s.id, p), { deleted: true as const })),
+    // The owner's (`agent.admin`, challenge code): ends it, abandons its unmerged transactions (Task 11), removes it;
+    // `gcWorkspace` (#731) then collects its folder, now tombstoned: the delete stands whatever the gc answers.
+    "agent.session.delete": ({ sessionId, gcWorkspace }: { sessionId: string; gcWorkspace?: boolean }, options: Options) =>
+      onSession("agent.session.delete", options, sessionId, (s, p) =>
+        Effect.flatMap(runtime.delete(s.id, p), () => {
+          const gc = deps.sessionGc;
+          if (gcWorkspace !== true) return Effect.succeed({ deleted: true as const });
+          if (gc === undefined) return Effect.succeed({ deleted: true as const, gcError: { code: "INTERNAL", message: "workspace gc is not wired on this server" } });
+          return Effect.match(gc(p, s.projectId, s.id), {
+            onSuccess: (r) => ({ deleted: true as const, gc: r }),
+            onFailure: (e) => ({ deleted: true as const, gcError: { code: e.code, message: e.message, ...(e.fix === undefined ? {} : { fix: e.fix }) } }),
+          });
+        }),
+      ),
     "agent.watch": ({ sessionId, fromNode }: { sessionId: string; fromNode?: string }, options: Options) =>
       Stream.unwrap(
         Effect.map(
@@ -285,5 +299,5 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry } = ctx;
   // #319: a `ClientContext`'s head only for a branch the caller (the chain's `snapshot.get` checks) and the session may read.
   const readAt = (p: Principal) => readAtFor({ projects: ctx.projects, hooks: ctx.hooks, inReach: (s, id) => ctx.reach.reads(s, id) }, p);
-  return agentHandlers({ readAt, guard: ctx.guard, store: ctx.agents.store, reach: ctx.reach, agents: ctx.agentRuntime, principalOf: ctx.principalOf, protect: { gate: ctx.reviews.gate, protectedBranches: ctx.reviews.chain.protectedBranches }, projects: { branches: ctx.projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: ctx.agents.clock.now });
+  return agentHandlers({ readAt, guard: ctx.guard, store: ctx.agents.store, reach: ctx.reach, agents: ctx.agentRuntime, principalOf: ctx.principalOf, protect: { gate: ctx.reviews.gate, protectedBranches: ctx.reviews.chain.protectedBranches }, projects: { branches: ctx.projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: ctx.agents.clock.now, sessionGc: (p, projectId, sessionId) => sessionWorkspaceGc(ctx.workspace, p, projectId, sessionId) });
 };

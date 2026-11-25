@@ -21,8 +21,8 @@ export async function cache(ctx: CommandContext): Promise<number> {
       ctx.output.out(JSON.stringify(s));
       return 0;
     }
-    ctx.output.out(`Media cache: ${gib(s.bytes)} of ${gib(s.capBytes)} in ${s.entries} entries, ${s.pinned} pinned`);
-    for (const [recipe, u] of Object.entries(s.byRecipe)) ctx.output.out(`  ${recipe}: ${gib(u.bytes)} in ${u.entries} entries`);
+    ctx.output.out(`Media cache: ${gib(s.bytes)} of ${gib(s.capBytes)} in ${s.entriesTotal} entries, ${s.pinnedTotal} pinned`);
+    for (const [recipe, u] of Object.entries(s.byRecipe)) ctx.output.out(`  ${recipe}: ${gib(u.bytes)} in ${u.entriesTotal} entries`);
     return 0;
   }
   if (sub !== "gc") return usage(sub === undefined ? "cache needs a command: status or gc" : `unknown cache command: ${sub}`);

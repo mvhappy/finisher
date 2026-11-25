@@ -2,6 +2,7 @@
 // end into an exit code (a start failure's code and fix, developer mode's refusal).
 import { runMain } from "@effect/platform-node/NodeRuntime";
 import { Cause, Effect, Exit, Logger } from "effect";
+import { quiesce } from "./agent/exit-guard.ts";
 import { startFailure } from "./config.ts";
 import { devRefusedAtStart } from "./console/dev-plugin.ts";
 
@@ -26,8 +27,12 @@ export function start(server: Effect.Effect<void, unknown>): void {
   );
   runMain(program, {
     disableErrorReporting: true,
-    // SIGINT/SIGTERM interrupt the main fiber: a graceful shutdown exits 0.
-    teardown: (exit, onExit) =>
-      onExit(Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause) ? Number(process.exitCode ?? 0) : 1),
+    // SIGINT/SIGTERM interrupt the main fiber: a graceful shutdown exits 0. On every end the
+    // path threads are stopped first (`quiesce`, #615), so one still loading (the prewarm) does
+    // not turn the exit into the exit guard's SIGKILL; a blocked one still does.
+    teardown: (exit, onExit) => {
+      const code = Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause) ? Number(process.exitCode ?? 0) : 1;
+      void quiesce().then(() => onExit(code));
+    },
   });
 }

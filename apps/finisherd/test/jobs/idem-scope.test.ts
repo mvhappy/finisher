@@ -1,5 +1,5 @@
 // A job's idempotency key is bound to its scope (readiness audit CTRL-J3, owner decision D3):
-// principal + project + branch + kind + kind version + params hash. The same key with another
+// principal + project + kind + kind version + params hash (a branch is in the params). The same key with another
 // scope answers `IDEM_KEY_REUSED`; the same key with the same scope replays the job it made,
 // whatever state that job is in (a caller who wants a rerun sends a new key).
 import { afterEach, describe, expect, test } from "vitest";
@@ -55,7 +55,6 @@ describe("jobs.submit idempotency scope (CTRL-J3)", () => {
       { ...base, params: { a: 1, b: [2, 1] } },
       { ...base, project: "p" },
       { ...base, library: "l" },
-      { ...base, branch: "b" },
     ]) {
       expect(idemScope(other)).not.toBe(h);
     }

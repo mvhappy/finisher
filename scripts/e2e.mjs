@@ -112,7 +112,7 @@
 // nothing and the start warns `PROJECT_HOOKS_UNTRUSTED`; trust binds the file's hash; a
 // `PreCommand` hook blocks the trim (`HOOK_BLOCKED`, exit 7, one `hook.block` row); a `UserPrompt`
 // hook's context is a `notice {hookContext}` in `agent.watch`; a person's merge is refused by
-// `PreMerge`; editing the file turns the hooks off until trusted again; `server.status.hooks`
+// `PreMerge`; editing the file turns the hooks off until trusted again; `server.status.hookStats`
 // counts the runs. On Linux a probe hook runs under the `hook` profile's launcher and cannot write
 // the project folder (plan 7F Task 11).
 // The "claude" scenario (scripts/e2e/claude*.mjs) runs Claude Code sessions from the console with

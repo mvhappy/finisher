@@ -8,7 +8,7 @@
 //   background waveform is making joins that job (`join.ts`).
 // - **After the commit** of a first-use `pcm48` (`PcmServiceDeps.afterPcm48`), the waveform is
 //   submitted in the background, from that entry, once the entry is in the cache.
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { WaveParams, WaveResult } from "@finisher/core-types";
 import { type MediaCache, mediaWavePlan } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -19,6 +19,9 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { isMaking, joinedView, systemJobs } from "./join.ts";
 import { PCM_WAIT_MS, type PcmService, endedWithout, errorOf } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER } from "./proxy.ts";
+
+/** The stored `WaveResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
+type WaveResultWire = WireKeys<WaveResult, { readonly levels: "levelsTotal" }>;
 
 /** How long `media.waveform` waits for its job. */
 export const WAVE_WAIT_MS = PCM_WAIT_MS;
@@ -38,9 +41,11 @@ export interface WaveAnswer {
   /** Samples per peak of each level of `peaks.bin`, finest first. */
   readonly levels: ReadonlyArray<number>;
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
-  readonly result?: WaveResult;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
+  readonly result?: WaveResultWire;
 }
 
 export interface WaveServiceDeps {
@@ -61,10 +66,10 @@ export interface WaveService {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function resultOf(job: JobView, fingerprint: string): WaveResult | undefined {
+function resultOf(job: JobView, fingerprint: string): WaveResultWire | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (r as unknown as WaveResult) : undefined;
+  return isObj(r) ? (itemResultToWire(MEDIA_WAVEFORM, r) as WaveResultWire) : undefined;
 }
 
 export function makeWaveService(deps: WaveServiceDeps): WaveService {
@@ -105,23 +110,23 @@ export function makeWaveService(deps: WaveServiceDeps): WaveService {
       const pcm = yield* deps.pcm.planFeed(req.projectId, branch, req.asset);
       const { p, levels } = yield* paramsOf(pcm, req.asset, req.projectId, branch);
       const base = { asset: req.asset, key: p.key, levels };
-      if (yield* hit(p.key, req.projectId)) return { ...base, state: "ready", cached: true };
+      if (yield* hit(p.key, req.projectId)) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(p.key, { wait: req.wait !== false, timeoutMs: WAVE_WAIT_MS, fix: "the waveform is still being made: ask for it again", inCache: hit(p.key, req.projectId) });
-      if (isMaking(joined)) return { ...base, state: "making" };
+      if (isMaking(joined)) return { ...base, state: "making", cached: false, job: null };
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, p.fingerprint);
-        return { ...base, state: "ready", ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
       const job = yield* submit(owner, p, "normal");
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: WAVE_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the waveform is still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const result = resultOf(view, p.fingerprint);
-      return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
   const afterPcm48: WaveService["afterPcm48"] = (pcm, job) => {

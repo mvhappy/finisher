@@ -94,11 +94,11 @@ export async function run() {
     const start = (prompt, extra = []) => {
       const r = consoleCli(sd, ["agent", "start", "--project", project, "--provider", "local", "--model", MODEL, "--prompt", prompt, "--json", ...extra]);
       assertEqual(r.status, 0, `agent start (${r.stderr})`);
-      return JSON.parse(r.stdout).session;
+      return JSON.parse(r.stdout).sessionInfo;
     };
     const credential = (id) => join(sd, "agents", id, "credential.json");
     const agentFin = (id, args) => finRaw(sd, join(project, "workspace", id), args, { FIN_CREDENTIAL: credential(id), FIN_SERVER: server.info.socket, FIN_PROJECT_DIR: project });
-    const approvalsOf = async (id, status) => (await consoleRpc(server, "agent.approval.list", status === undefined ? {} : { status }, { confirm: false })).approvals.filter((a) => a.sessionId === id);
+    const approvalsOf = async (id, status) => (await consoleRpc(server, "agent.approval.list", status === undefined ? {} : { status }, { confirm: false })).approvals.filter((a) => a.session === id);
     const settled = (id) => waitSession(server, id, ["idle", "interrupted", "ended"]);
 
     step(1, "ask marker.add; the agent's call waits on a rule card; allowed with remember: session; the second call passes by the rule");
@@ -124,7 +124,7 @@ export async function run() {
     assertEqual(markers, 2, "two markers on R's branch: the allowed call ran once, the remembered one once");
     const listed = (await consoleRpc(server, "agent.rules.list", { projectId, sessionId: R.id }, { confirm: false })).rules;
     const remembered = listed.find((r) => r.source === `approval:${card.id}`);
-    assertEqual([remembered?.effect, remembered?.command, remembered?.sessionId, remembered?.remembered], ["allow", "marker.add", R.id, true], "the remembered rule is listed with its source");
+    assertEqual([remembered?.effect, remembered?.command, remembered?.session, remembered?.remembered], ["allow", "marker.add", R.id, true], "the remembered rule is listed with its source");
 
     step(2, "an editor spawns two clip finders and waits for both with --any twice; the carves settle on it");
     const P = start(PROMPTS.spawn, ["--title", "parent", "--budget-usd", "1", "--budget-tokens", "400000"]);
@@ -133,9 +133,9 @@ export async function run() {
     const pResults = finResultsOf(sd, P.id);
     assertEqual(pResults.map((r) => r.exit), [0, 0, 0, 0], "P's spawns and waits succeeded");
     const [one, two] = pResults.slice(0, 2).map((r) => r.stdout);
-    const waits = pResults.slice(2).map((r) => r.stdout.children);
+    const waits = pResults.slice(2).map((r) => r.stdout.sessions);
     assertEqual(waits.every((c) => c.length >= 1 && c.some((x) => ["ended", "idle"].includes(x.status))), true, "each wait --any answered a child that was done");
-    assertEqual(new Set(waits.map((c) => c.find((x) => ["ended", "idle"].includes(x.status)).child)).size, 2, "the two waits answered the two children");
+    assertEqual(new Set(waits.map((c) => c.find((x) => ["ended", "idle"].includes(x.status)).session)).size, 2, "the two waits answered the two children");
     const kids = [];
     for (const k of [one, two]) {
       const s = await waitSession(server, k.session, ["ended"]);
@@ -194,7 +194,7 @@ export async function run() {
     step(5, "a saved prompt starts a session: make-shorts --param count=2");
     const ran = consoleCli(sd, ["agent", "run", "make-shorts", "--project", project, "--param", "count=2", "--provider", "local", "--model", MODEL, "--json"]);
     assertEqual(ran.status, 0, `agent run make-shorts (${ran.stderr})`);
-    const shorts = await settled(JSON.parse(ran.stdout).session.id);
+    const shorts = await settled(JSON.parse(ran.stdout).sessionInfo.id);
     assertEqual([shorts.status, shorts.role, shorts.mode, shorts.trigger], ["idle", "clip-finder", "draft", "savedPrompt"], "the saved prompt's session");
     const asked = nodesOf(sd, shorts.id).find((n) => n.kind === "userMessage");
     assertEqual(JSON.stringify(asked.payload).includes("Find the 2 strongest short clips"), true, "its first prompt is the expanded template");
@@ -222,8 +222,8 @@ export async function run() {
     assertEqual([doneS.status, doneS.mode], ["idle", "auto"], "S after its run");
     const requested = finResultsOf(sd, S.id).at(-1);
     assertEqual(requested.exit, 0, `S's fin review request (${JSON.stringify(requested)})`);
-    const itemId = requested.stdout.item.id;
-    const item = person(["review", "show", itemId]).item;
+    const itemId = requested.stdout.review.id;
+    const item = person(["review", "show", itemId]).review;
     assertEqual([item.kind, item.state, item.source], ["branchReview", "open", doneS.rootBranch], "the item S asked for");
     const reviews = controlDb(sd, (db) => db.prepare("SELECT reviews FROM session_state WHERE sessionId = ?").get(S.id));
     assertEqual(JSON.parse(reviews.reviews), [itemId], "the item is recorded on the session");
@@ -241,7 +241,7 @@ export async function run() {
     log(`trigger outcomes: ${outcomes.map((o) => `${o.event.sessionId}:${o.outcome.reason}`).join(", ")}`);
     const policyOn = await refusedWith(() => consoleRpc(server, "review.policy", { projectId, autoMerge: { enabled: true } }), "auto merge on");
     assertEqual(policyOn, "AUTO_MERGE_UNAVAILABLE", "turning auto merge on");
-    assertEqual(person(["review", "show", itemId]).item.state, "open", "the item stays open for a person");
+    assertEqual(person(["review", "show", itemId]).review.state, "open", "the item stays open for a person");
     assertEqual(await content("main"), mainBefore, "main is untouched by every session");
     log(`subagents scenario passed (${models.requests().length} model requests)`);
   } finally {

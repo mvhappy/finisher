@@ -19,7 +19,8 @@
 //   be taken back exactly with these (an undo a later edit cleared off the redo stack) is
 //   `CONFLICT {reason: notReversible, why, tx}` before any write. A branch with nothing left to
 //   undo (`NOTHING_TO_UNDO`: the later runs' undos and redos cancel out) is not written; an
-//   archived one is left as it was and named (`archived`, in the answer and the notice).
+//   archived one is left as it was and named (`archivedBranches` in the answer, `archived` in
+//   the notice).
 // - **All or nothing:** a failure on any branch (`CONFLICT`: a person's later edit the undo
 //   cannot be carried over) reverses what was written, newest first (a redo reverses an undo
 //   record whole, an undo a redo), and the call answers that failure with `details.branch` and
@@ -38,7 +39,7 @@
 //   and resumes). Runs and nodes are never removed; the next run takes the next seq. A
 //   `notice {rollback: …}` in the last run records every rollback. Once the undos landed the call
 //   succeeds: marking the runs or writing the notice failing (once more after a retry) is a
-//   `warning` in the answer.
+//   `ROLLBACK_INCOMPLETE` in the answer's `warnings` (the one warning shape, #571).
 import { agentSessionIdOf, type FinError, type Harness, type Principal, type Run, type Session, type TxGetResult } from "@finisher/contracts";
 import type { BranchView, WriteGuard } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
@@ -104,9 +105,16 @@ export interface RollbackResult {
   /** The later runs' undo records redone (what they took back is back). */
   readonly restored?: readonly string[];
   /** Branches with later-run transactions left as they were: archived. */
-  readonly archived?: readonly string[];
-  /** What failed after the undos landed (the marks, the notice). */
-  readonly warning?: string;
+  readonly archivedBranches?: readonly string[];
+  /** What failed after the undos landed (the marks, the notice): `ROLLBACK_INCOMPLETE`. */
+  readonly warnings?: readonly RollbackWarning[];
+}
+
+/** `ROLLBACK_INCOMPLETE {session, failed}` (`AgentWarning`'s shape). */
+export interface RollbackWarning {
+  readonly code: "ROLLBACK_INCOMPLETE";
+  readonly message: string;
+  readonly details: { readonly session: string; readonly failed: readonly string[] };
 }
 
 /** The guard of a rollback's writes: the session's reach, the caller's credential and denials. */
@@ -183,8 +191,8 @@ export class Rollbacks {
     const branches = [...new Set(steps.map((x) => x.branch))];
     const restored = steps.filter((x) => x.kind === "redo").flatMap((x) => x.units);
     const txs = { undone, branches, restored, archived };
-    const { conversation, warning } = await this.#conversation(s, toRun, txs, ops);
-    return { undone, branches, conversation, ...(restored.length === 0 ? {} : { restored }), ...(archived.length === 0 ? {} : { archived }), ...(warning === undefined ? {} : { warning }) };
+    const { conversation, warnings } = await this.#conversation(s, toRun, txs, ops);
+    return { undone, branches, conversation, ...(restored.length === 0 ? {} : { restored }), ...(archived.length === 0 ? {} : { archivedBranches: archived }), ...(warnings === undefined ? {} : { warnings }) };
   }
 
   /** The later runs' records on each branch, newest branch first; the archived branches left alone. */
@@ -305,7 +313,7 @@ export class Rollbacks {
     toRun: number,
     txs: { undone: readonly string[]; branches: readonly string[]; restored: readonly string[]; archived: readonly string[] },
     ops: ConversationOps,
-  ): Promise<{ conversation: "rolledBack" | "kept"; warning?: string }> {
+  ): Promise<{ conversation: "rolledBack" | "kept"; warnings?: readonly RollbackWarning[] }> {
     const { store } = this.#d;
     const failed: string[] = [];
     // The transactions are undone: what follows never fails the call; a failed write is retried once, then a warning.
@@ -322,7 +330,10 @@ export class Rollbacks {
     const counts = { undone: txs.undone.length, branches: [...txs.branches], ...(txs.restored.length === 0 ? {} : { restored: txs.restored.length }), ...(txs.archived.length === 0 ? {} : { archived: [...txs.archived] }) };
     const note = (conversation: "rolledBack" | "kept", extra: Record<string, unknown> = {}) =>
       twice("the rollback notice", () => ops.append({ sessionId: s.id, runId: lastRun.id, kind: "notice", payload: { rollback: { toRun, ...counts, conversation, ...extra } } }));
-    const done = (conversation: "rolledBack" | "kept") => (failed.length === 0 ? { conversation } : { conversation, warning: `the rollback's transactions are undone, but ${failed.join("; ")}` });
+    const done = (conversation: "rolledBack" | "kept") =>
+      failed.length === 0
+        ? { conversation }
+        : { conversation, warnings: [{ code: "ROLLBACK_INCOMPLETE" as const, message: `the rollback's transactions are undone, but ${failed.join("; ")}`, details: { session: s.id, failed: [...failed] } }] };
     const kept = async (reason: string, message: string) => {
       await note("kept", { reason, message });
       return done("kept");

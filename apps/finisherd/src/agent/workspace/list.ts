@@ -9,6 +9,9 @@
 // - **Nothing outside:** the listing is fin-node's `workspaceScan` from the project folder as
 //   the registry opened it (`rootOf`, its identity checked on the handle, #620), and no link,
 //   junction or other reparse point is listed or entered; `session` is one plain folder name.
+// - **Unknown** (#731): a file in a folder `workspace/<s>/` that is neither a session of this
+//   project on this server nor a tombstoned one (`tombstones.ts`) is `unknown: true`: another
+//   server's through a sync folder, a person's own; gc never lists it.
 // - Only files whose size equals a referenced placement's are hashed; with a `HashCache` (a
 //   `workspace.watch`), only those whose identity changed since its last scan.
 import { lstat } from "node:fs/promises";
@@ -21,12 +24,15 @@ import type { TrustedRoot } from "../../project-root.ts";
 import type { HashCache } from "./hash-cache.ts";
 import type { WorkspaceLock } from "./lock.ts";
 import type { Placement } from "./placements.ts";
+import type { Tombstones } from "./tombstones.ts";
 
 /** What `workspace.list` and `workspace.gc` read and change. */
 export interface WorkspaceDeps {
   /** The project's folder as the registry opened it (opened on demand); `undefined` when it cannot be. */
   readonly rootOf: (projectId: string) => Promise<TrustedRoot | undefined>;
   readonly session: (sessionId: string) => Session | undefined;
+  /** The removed sessions' tombstones (#731); none: no folder is tombstoned. */
+  readonly tombstones?: Pick<Tombstones, "get" | "list" | "drop">;
   /** A session's default branch (id). */
   readonly defaultBranchOf: (sessionId: string) => string | undefined;
   readonly placements: {
@@ -76,6 +82,18 @@ export function sessionOf(path: string): string | undefined {
   return parts.length > 2 && parts[1] !== "shared" ? parts[1] : undefined;
 }
 
+/**
+ * What the folder `workspace/<name>/` of `projectId` is to gc (#731): a session of the project
+ * `live` or `ended`; `tombstoned`, its row removed (ended, never resumable); else `unknown`.
+ */
+export type FolderState = "live" | "ended" | "tombstoned" | "unknown";
+
+export function folderState(deps: Pick<WorkspaceDeps, "session" | "tombstones">, projectId: string, name: string): FolderState {
+  const s = deps.session(name);
+  if (s !== undefined) return s.projectId !== projectId ? "unknown" : s.status === "ended" ? "ended" : "live";
+  return deps.tombstones?.get(projectId, name) !== undefined ? "tombstoned" : "unknown";
+}
+
 export const mtimeMs = (f: Pick<TreeFile, "mtimeNs">): number => Number(BigInt(f.mtimeNs) / 1_000_000n);
 
 /** The BLAKE3s and sizes of the placements at `paths` (a placement whose file is gone counts for its hash only). */
@@ -107,6 +125,11 @@ export function workspaceList(deps: WorkspaceDeps, p: Principal, req: typeof Wor
     const { hashes, sizes } = yield* attempt(() => placementsAt(root, deps.placements.list(req.projectId), referenced));
     const files: WorkspaceFile[] = [];
     let truncated = false;
+    const states = new Map<string, FolderState>();
+    const unknown = (session: string) => {
+      if (!states.has(session)) states.set(session, folderState(deps, req.projectId, session));
+      return states.get(session) === "unknown";
+    };
     for (const dir of dirs) {
       const left = WORKSPACE_LIST_MAX - files.length;
       const scan = yield* attempt(() => (cache === undefined ? workspaceScan(root.real, dir, sizes, left, { dev: root.dev, ino: root.ino }) : cache.scan(root, dir, sizes, left)));
@@ -115,7 +138,7 @@ export function workspaceList(deps: WorkspaceDeps, p: Principal, req: typeof Wor
         const registered = f.blake3 !== undefined && hashes.has(f.blake3);
         if (req.registered !== undefined && registered !== req.registered) continue;
         const session = sessionOf(f.path);
-        files.push({ path: f.path, ...(session === undefined ? {} : { session }), size: f.size, mtime: mtimeMs(f), registered });
+        files.push({ path: f.path, ...(session === undefined ? {} : { session }), size: f.size, mtime: mtimeMs(f), registered, ...(session !== undefined && unknown(session) ? { unknown: true as const } : {}) });
       }
     }
     return { files, truncated };

@@ -92,6 +92,7 @@ export type AuditOutcome = typeof AuditOutcomeSchema.Type;
  * remote address per minute). `details` never holds secrets, tokens, MACs, nonces, links,
  * paths or request payloads.
  */
+/** On the wire its `id` is `seq` and `at` is `recordedAt` (#571: an id is a string, a time ends in `At`). */
 export const AuditEntrySchema = Schema.Struct({
   id: Schema.Number,
   at: Schema.Number,
@@ -104,7 +105,7 @@ export const AuditEntrySchema = Schema.Struct({
   remote: Schema.optional(Schema.String),
   count: Schema.Number,
   details: Schema.Record(Schema.String, Schema.Unknown),
-});
+}).pipe(Schema.encodeKeys({ id: "seq", at: "recordedAt" }));
 export type AuditEntry = typeof AuditEntrySchema.Type;
 
 // Closed `details` per kind (review of 5A Task 1): every kind takes only ids, RPC tags,
@@ -205,15 +206,20 @@ const PLUGIN_FIELDS = {
 const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer) };
 /**
  * What `agent.rule.*` and `agent.project.trust` rows may say: the rule's id and layer, the
- * session it is scoped to, the approval it was remembered from, and a trusted file's hash.
- * Never the command pattern or a path (the effect is `value`, the project `projectId`).
+ * session it is scoped to, the approval it was remembered from (`adopt`: adopted at a trust,
+ * #687 P2), a trusted file's hash, the remembered file's hash and how many allows a trust adopted,
+ * and whether a removal declined an adopted allow. Never the command pattern or a path (the
+ * effect is `value`, the project `projectId`).
  */
 const RULE_FIELDS = {
   ruleId: Schema.optional(Id),
   layer: Schema.optional(Schema.Literals(["managed", "local", "project", "user", "role"])),
   sessionId: Schema.optional(Id),
-  from: Schema.optional(Id),
+  from: Schema.optional(Schema.Union([Id, Schema.Literal("adopt")])),
   rulesHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  rememberedHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  adopted: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  declined: Schema.optional(Schema.Literal(true)),
   promptsHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
   hooksHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
 };

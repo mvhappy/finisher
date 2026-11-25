@@ -58,7 +58,7 @@ const view = (id: string, name: string, head: number, parent: string | null, cre
   head,
   forkSeq: head,
   parent,
-  createdBy,
+  author: createdBy,
   state: "active",
 });
 
@@ -92,8 +92,8 @@ export class FakeRegistry implements BranchRegistry {
       }
       const b = view(`br${bs.length}`, p.name as string, (p.at as { seq: number }).seq, p.from as string, p.author as string);
       bs.push(b);
-      this.created.push({ projectId, name: b.name, from: b.parent!, author: b.createdBy, meta });
-      return { branch: b, dryRun: false, record: {} };
+      this.created.push({ projectId, name: b.name, from: b.parent!, author: b.author, meta });
+      return { branchInfo: b, dryRun: false, record: {} };
     });
   }
 }

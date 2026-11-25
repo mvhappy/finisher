@@ -503,7 +503,7 @@ describe("carves through spawn", () => {
   }
 
   async function root(local: NdjsonClient, projectId: string, budget: Record<string, number>, role = "editor") {
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go", role, budget }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go", role, budget }));
     await until(() => get(session.id).status === "running", `${session.id} running`);
     return { session, client: await server.agent(credentialPath(server.core.store.root, session.id)) };
   }
@@ -512,7 +512,7 @@ describe("carves through spawn", () => {
     parent.call("agent.session.start", { projectId, role, prompt: `brief for a ${role}`, ...more });
 
   async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", more: Record<string, unknown> = {}) {
-    const { session } = ok<{ session: Session }>(await spawnRaw(parent, projectId, role, more));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await spawnRaw(parent, projectId, role, more));
     const client = await server.agent(credentialPath(server.core.store.root, session.id)).catch(() => undefined);
     return { session, client };
   }

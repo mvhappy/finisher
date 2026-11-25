@@ -78,7 +78,7 @@ async function exported(f) {
   const st = await poll(
     "the export to catch up",
     () => {
-      const main = f(["project", "status"]).status.branches.find((b) => b.branch === "main");
+      const main = f(["project", "status"]).projectStatus.branches.find((b) => b.branch === "main");
       return main.exportedThrough === main.head ? main : undefined;
     },
     10_000,
@@ -147,7 +147,7 @@ export async function run() {
     step(4, "captions offline: the face and a Hebrew fallback pinned, both missing, unmeasured");
     writeFileSync(join(project, "words.json"), JSON.stringify(WORDS));
     const imported = f(["caption", "import", "--track", id("t4"), "--words", "words.json", "--style", "preset:bold"]);
-    assertEqual(imported.resolved.fonts.planned.map((p) => [p.key, p.source.entry]), PINNED, "planned pins");
+    assertEqual(imported.resolved.fonts.planned.map((p) => [p.key, p.fontSource.entry]), PINNED, "planned pins");
     assertEqual(imported.resolved.items, ["$cap1", "$cap2", "$cap3"], "caption blocks");
     // The font summary is published after the commit.
     const missing = await poll("FONT_MISSING in fin status", () => {
@@ -177,9 +177,9 @@ export async function run() {
     writeFileSync(settings, JSON.stringify(withAgentsOff({ fonts: { autoFetch: true } })));
     const cached = await poll("both pinned fonts cached", () => {
       const st = f(["fonts", "status"]);
-      return st.autoFetch && st.files.every((file) => file.state.state === "cached") ? st : undefined;
+      return st.autoFetch && st.files.every((file) => file.cache.kind === "cached") ? st : undefined;
     }, 15_000);
-    assertEqual(cached.files.map((file) => [file.entry, file.state.state]), [["inter", "cached"], ["hebrew", "cached"]], "fonts status");
+    assertEqual(cached.files.map((file) => [file.entry, file.cache.kind]), [["inter", "cached"], ["hebrew", "cached"]], "fonts status");
     assertEqual(["inter-bold.ttf", "hebrew.ttf"].map((n) => fonts.hitsOf(n)), [1, 1], "one download per font");
     await poll("no font warnings", () => f(["status"]).warnings.length === 0 || undefined, 10_000);
     const online = frames(f);

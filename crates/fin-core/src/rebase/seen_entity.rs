@@ -96,7 +96,8 @@ pub(super) fn removed_changes(c: &CommittedTx, ids: &[String], chain: &[String])
 }
 
 /// The reason and `since.changes` of record `c` (`theirs`: its ops' footprints) changing the
-/// entities `changed` (in containers `chain`) that op `fp` writes (`created`: what our earlier
+/// entities `changed` (in containers `chain`; with the transitions at a changed item's cuts,
+/// which its value holds) that op `fp` writes (`created`: what our earlier
 /// ops made; `whole`: one of them is put back whole): the rebase's rules name the same edge or
 /// parameter, or a put-back ([`overwrite_conflict`]); otherwise `CHANGED_SINCE_SEEN` with the
 /// changes of those entities or of their containers.

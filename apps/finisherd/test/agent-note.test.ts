@@ -41,7 +41,7 @@ const store = () => server.core.store;
 const clientOf = (s: Session) => server.agent(credentialPath(store().root, s.id));
 const notesDir = (s: Session) => join(projectDir, "workspace", s.id, "notes");
 const note = (c: NdjsonClient, text: string, project = projectId) => c.call("agent.note", { projectId: project, text });
-type Noted = { node: string; file: string };
+type Noted = { node: string; path: string };
 
 /** A session with its run going (`running`) or, `idle: true`, with its run ended. */
 async function session(o: { mode?: "plan" | "draft"; idle?: boolean } = {}): Promise<Session> {
@@ -66,18 +66,18 @@ describe("agent.note", () => {
   test("note_appends_node_and_file: a node of the active run, the text in workspace/<s>/notes/0001.md, seen by agent.watch", async () => {
     const s = await session();
     const answer = ok<Noted>(await note(await clientOf(s), "the intro is the weak spot\nfix it after the audio pass"));
-    expect(answer.file).toBe(`workspace/${s.id}/notes/0001.md`);
+    expect(answer.path).toBe(`workspace/${s.id}/notes/0001.md`);
     expect(readFileSync(join(notesDir(s), "0001.md"), "utf8")).toBe("the intro is the weak spot\nfix it after the audio pass");
 
     const nodes = store().nodes(s.id).filter((n) => n.kind === "note");
     expect(nodes).toHaveLength(1);
     expect(nodes[0]).toMatchObject({ id: answer.node, runId: store().activeRun(s.id), payload: { text: "the intro is the weak spot\nfix it after the audio pass" } });
     const seen = await firstItem(s.id, nodes[0]!.seq);
-    expect(seen).toMatchObject({ type: "nodeAdded", node: { id: answer.node, kind: "note" } });
+    expect(seen).toMatchObject({ type: "nodeAdded", nodeInfo: { id: answer.node, kind: "note" } });
 
     // The second note is the second file; the number is the note's, not the node's.
     const again = ok<Noted>(await note(await clientOf(s), "second"));
-    expect(again.file).toBe(`workspace/${s.id}/notes/0002.md`);
+    expect(again.path).toBe(`workspace/${s.id}/notes/0002.md`);
     expect(readdirSync(notesDir(s)).sort()).toEqual(["0001.md", "0002.md"]);
   });
 
@@ -90,7 +90,7 @@ describe("agent.note", () => {
     const answer = ok<Noted>(await note(await clientOf(s), "between runs"));
     const n = store().nodes(s.id).find((x) => x.id === answer.node)!;
     expect(n).toMatchObject({ kind: "note", runId: second.id });
-    expect(readFileSync(join(projectDir, answer.file), "utf8")).toBe("between runs");
+    expect(readFileSync(join(projectDir, answer.path), "utf8")).toBe("between runs");
 
     // Owner decision (2026-11-20): a session with no run at all is INVALID_REQUEST {reason: noRun}.
     const { session: fresh } = await open(server.core, local, projectId, { mode: "draft" });
@@ -140,7 +140,7 @@ describe("agent.note", () => {
   test("note_in_plan_mode_allowed: a plan session notes (the server writes its workspace)", async () => {
     const s = await session({ mode: "plan" });
     const answer = ok<Noted>(await note(await clientOf(s), "plan: trim, then colour"));
-    expect(readFileSync(join(projectDir, answer.file), "utf8")).toBe("plan: trim, then colour");
+    expect(readFileSync(join(projectDir, answer.path), "utf8")).toBe("plan: trim, then colour");
   });
 
   test("note_file_stays_in_the_workspace: a notes/ link out of it is refused, nothing is written outside", async () => {
@@ -158,12 +158,12 @@ describe("agent.note", () => {
     mkdirSync(notesDir(s));
     writeFileSync(join(notesDir(s), "0001.md"), "the agent's own file");
     const next = ok<Noted>(await note(await clientOf(s), "mine"));
-    expect(next.file).toBe(`workspace/${s.id}/notes/0002.md`);
+    expect(next.path).toBe(`workspace/${s.id}/notes/0002.md`);
     expect(readFileSync(join(notesDir(s), "0001.md"), "utf8")).toBe("the agent's own file");
     // A link planted at the next number is an existing name: stepped over, never followed.
     symlinkOrSkip(join(outside, "planted.md"), join(notesDir(s), "0003.md"), false);
     const past = ok<Noted>(await note(await clientOf(s), "past the link"));
-    expect(past.file).toBe(`workspace/${s.id}/notes/0004.md`);
+    expect(past.path).toBe(`workspace/${s.id}/notes/0004.md`);
     expect(readFileSync(join(notesDir(s), "0004.md"), "utf8")).toBe("past the link");
     expect(readdirSync(outside)).toEqual([]);
     // A crowd of planted names is a bounded search: refused, nothing written, no node.
@@ -180,17 +180,19 @@ describe("agent.note", () => {
     const ids: string[] = [];
     for (let i = 1; i <= 7; i++) ids.push(ok<Noted>(await note(c, i === 7 ? `${"x".repeat(250)}tail` : `note ${i}`)).node);
     const got = ok<AgentContextSuccess>(await c.call("agent.context", { projectId }));
-    expect(got.notes!.count).toBe(7);
-    expect(got.notes!.newest.map((n) => n.node)).toEqual([ids[6], ids[5], ids[4], ids[3], ids[2]]);
-    expect(got.notes!.newest[0]!.text).toBe("x".repeat(200));
-    expect(got.notes!.newest[1]!.text).toBe("note 6");
+    expect(got.notesTotal).toBe(7);
+    expect(got.notes!.map((n) => n.node)).toEqual([ids[6], ids[5], ids[4], ids[3], ids[2]]);
+    expect(got.notes![0]!.text).toBe("x".repeat(200));
+    expect(got.notes![1]!.text).toBe("note 6");
     // A note over the node's inline size (4 KiB, a blob) reads the same.
     const big = ok<Noted>(await note(c, `${"é".repeat(3000)}end`)).node;
     const again = ok<AgentContextSuccess>(await c.call("agent.context", { projectId }));
-    expect(again.notes!.newest[0]).toMatchObject({ node: big, text: "é".repeat(200) });
+    expect(again.notes![0]).toMatchObject({ node: big, text: "é".repeat(200) });
     // A session sees its own notes only; a person none.
     const other = await session();
-    expect(ok<AgentContextSuccess>(await (await clientOf(other)).call("agent.context", { projectId })).notes).toEqual({ count: 0, newest: [] });
+    const theirs = ok<AgentContextSuccess>(await (await clientOf(other)).call("agent.context", { projectId }));
+    expect(theirs.notes).toEqual([]);
+    expect(theirs.notesTotal).toBe(0);
     expect(ok<AgentContextSuccess>(await local.call("agent.context", { projectId })).notes).toBeUndefined();
   });
 
@@ -225,7 +227,7 @@ describe("agent.note", () => {
     // Back in place, the note is written.
     rmSync(projectDir, { recursive: true });
     renameSync(`${projectDir}.moved`, projectDir);
-    expect(ok<Noted>(await note(c, "home again")).file).toBe(`workspace/${s.id}/notes/0001.md`);
+    expect(ok<Noted>(await note(c, "home again")).path).toBe(`workspace/${s.id}/notes/0001.md`);
   });
 
   // #620: a project closed by the person (or idle) is not reopened for a note: the root
@@ -236,7 +238,7 @@ describe("agent.note", () => {
     const open = async () => ok<{ projects: Array<{ projectId: string; open: boolean }> }>(await local.call("project.list", {})).projects.find((p) => p.projectId === projectId)?.open;
     ok(await local.call("project.close", { projectId }));
     expect(await open()).toBe(false);
-    expect(ok<Noted>(await note(await clientOf(s), "closed")).file).toBe(`workspace/${s.id}/notes/0001.md`);
+    expect(ok<Noted>(await note(await clientOf(s), "closed")).path).toBe(`workspace/${s.id}/notes/0001.md`);
     expect(await open(), "not reopened").toBe(false);
     // A restarted server, the project's database a folder: the open's error passes through.
     await server.stop();

@@ -6,7 +6,7 @@
 use fin_core::{CoreError, MemIds, Tx, apply_tx};
 use serde_json::{Value, json};
 
-use super::{Builder, batch_fonts};
+use super::{Builder, put_echo};
 use crate::backend::{CommitOpts, ServerPlan};
 
 impl Builder<'_> {
@@ -58,13 +58,13 @@ impl Builder<'_> {
             }
         };
         let mut doc = json!({
+            "kind": "planned",
             "dryRun": true,
             "txId": tx.tx_id,
             "bindings": bindings,
             "diff": diff,
-            "resolved": resolved,
         });
-        batch_fonts(&mut doc, fonts);
+        put_echo(&mut doc, resolved, fonts);
         Ok(Some(doc))
     }
 

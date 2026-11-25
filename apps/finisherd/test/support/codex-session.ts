@@ -135,12 +135,12 @@ export async function codexServer(ctx: Ctx, script: Record<string, unknown>, opt
 }
 
 export async function start(r: Running, prompt = "go"): Promise<Session> {
-  return ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "codex", model: MODEL, prompt })).session;
+  return ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "codex", model: MODEL, prompt })).sessionInfo;
 }
 
 export async function settle(r: Running, sessionId: string): Promise<Session> {
   return until(async () => {
-    const { session } = ok<{ session: Session }>(await r.local.call("agent.session.get", { sessionId }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.get", { sessionId }));
     return session.status === "idle" || session.status === "interrupted" || session.status === "ended" ? session : undefined;
   });
 }

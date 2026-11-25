@@ -82,7 +82,7 @@ function project() {
 }
 
 const CTX = { projectId: "P1", sessionId: "S1" };
-const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { timeline: "t1", frames }, stderrTail: "" } });
+const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { timeline: "t1", stills: frames }, stderrTail: "" } });
 
 describe("which results name frames", () => {
   test("fin look, fin job show and fin wait shapes; nothing else", () => {

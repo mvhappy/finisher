@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
-import { untypedAdded } from "./check-registry.mjs";
+import { bundledAliases, untypedAdded } from "./check-registry.mjs";
 
 // The generator prints the registry for `registry` and the outputs for `outputs`.
 const OUTPUTS = { version: 1, outputs: { a: { type: "object" } } };
@@ -126,4 +126,34 @@ test("rows without aliases pass the alias check", () => {
   const committed = pretty({ version: 1, commands: rows });
   const r = gate(fixtureRoot({ ...files(committed), "gen.mjs": generatorOf({ version: 1, commands: rows }) }));
   assert.equal(r.code, 0, r.out);
+});
+
+test("an output that breaks a convention fails, naming the output and the key (#571)", () => {
+  const outputs = { version: 1, outputs: { "agent.wait": { type: "object", properties: { child: { type: "string" }, doneAt: { type: "integer" } } } } };
+  const root = fixtureRoot({
+    "gen.mjs": generatorOf({ version: 1, commands: [{ name: "a" }] }, outputs),
+    "packages/contracts/registry.json": fresh,
+    "packages/contracts/fin-outputs.json": pretty(outputs),
+    "scripts/output-conventions-allow.json": "[]\n",
+  });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /OUTPUT_SESSION_KEY: agent\.wait: child: /);
+  assert.match(r.out, /OUTPUT_TIMESTAMP: agent\.wait: doneAt: /);
+  writeFileSync(join(root, "scripts/output-conventions-allow.json"), JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["agent.wait"] }, { rule: "OUTPUT_TIMESTAMP", key: "doneAt", at: ["agent.wait"] }]));
+  assert.equal(gate(root).code, 0);
+});
+
+test("a bundled plugin command with aliases fails before the first public release (#727)", () => {
+  const manifest = (aliases) => JSON.stringify({ id: "@finisher/tool", contributes: { commands: [{ name: "tidy", ...(aliases === undefined ? {} : { aliases }) }] } });
+  const at = "resources/plugins/bundled/tool/finisher-plugin.json";
+  const bad = gate(fixtureRoot({ ...files(fresh), [at]: manifest([{ name: "clean", state: "live" }]) }));
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /ALIAS_BEFORE_FIRST_RELEASE: bundled plugin @finisher\/tool command tidy has aliases \(clean\)/);
+  const ok = gate(fixtureRoot({ ...files(fresh), [at]: manifest(undefined), "test/fixtures/x/finisher-plugin.json": manifest([{ name: "clean", state: "live" }]) }));
+  assert.equal(ok.code, 0, ok.out);
+});
+
+test("the real bundled plugins carry no aliases (#727)", () => {
+  assert.deepEqual(bundledAliases(fileURLToPath(new URL("..", import.meta.url))), []);
 });

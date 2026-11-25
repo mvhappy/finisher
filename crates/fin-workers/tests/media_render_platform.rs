@@ -346,7 +346,13 @@ fn social_export_from_portrait_iphone_fixture() {
     let out = job.out().join("export.mp4");
     let e = Demuxer::open(std::fs::File::open(&out).unwrap(), &Limits::default()).unwrap();
     let ev = e.video().unwrap();
-    assert_eq!(ev.colour, ColourTags::BT709, "the export's colr");
+    // `colr` (nclx) carries no siting: compare the rest.
+    let tags = |c: ColourTags| (c.primaries, c.transfer, c.matrix, c.range);
+    assert_eq!(
+        tags(ev.colour),
+        tags(ColourTags::BT709),
+        "the export's colr"
+    );
     assert!(ev.hdr.is_none_or(|h| h.is_empty()), "{:?}", ev.hdr);
     let n = each_frame(&out, |_, _| {});
     assert_eq!(n as u64, range(&p, params.from, params.to).frames);

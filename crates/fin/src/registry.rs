@@ -154,7 +154,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: Output::Dynamic,
     },
     Command {
         name: "schema.param",

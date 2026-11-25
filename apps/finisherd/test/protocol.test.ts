@@ -57,7 +57,7 @@ describe("the handshake on a real server", () => {
     const local = ok<{ principal: { kind: string; human: boolean; scopes: string[] } }>(
       await prove(await connect(), server.info, keyOf(serverData, "local"), "local"),
     );
-    expect(local.principal).toMatchObject({ kind: "local", id: "local", human: false, projects: "*", branches: "*" });
+    expect(local.principal).toMatchObject({ kind: "local", id: "local", human: false, projects: ["*"], branches: ["*"] });
     expect(local.principal.scopes).not.toContain("diagnostics.admin");
     const console = ok<{ principal: { kind: string; human: boolean; scopes: string[] } }>(
       await prove(await connect(), server.info, keyOf(serverData, "console"), "console"),

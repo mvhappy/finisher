@@ -327,7 +327,7 @@ describe("read-only, service and confirmed commands", () => {
     await start();
     const [status, plain, audit, nonsense] = await spawnedAll([["status", "--json"], ["status"], ["audit", "--json", "--limit", "5"], ["audit", "--kind", "nonsense"]]);
     expect(status!.code).toBe(0);
-    expect(JSON.parse(status!.out)).toMatchObject({ protocol: 2, envId: server!.info.envId, pid: server!.info.pid, journal: { enabled: expect.any(Boolean) } });
+    expect(JSON.parse(status!.out)).toMatchObject({ protocolVersion: 2, envId: server!.info.envId, pid: server!.info.pid, journal: { enabled: expect.any(Boolean) } });
     expect(plain!.out).toContain("Finisher server");
     expect(audit!.code).toBe(0);
     expect(Array.isArray(JSON.parse(audit!.out).entries)).toBe(true);
@@ -489,7 +489,7 @@ describe("library commands (plan 5D Task 14)", () => {
     const c = await connectProved(server!, "console");
     try {
       for (let i = 0; i < 1500; i++) {
-        const { library: l } = ok<{ library: { lastScan?: { outcome: string } } }>(await c.call("library.status", { id }));
+        const { libraryView: l } = ok<{ libraryView: { lastScan?: { outcome: string } } }>(await c.call("library.status", { id }));
         if (l.lastScan !== undefined) return void expect(l.lastScan.outcome).toBe("succeeded");
         await new Promise((r) => setTimeout(r, 20));
       }

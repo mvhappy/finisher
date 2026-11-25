@@ -58,8 +58,8 @@ fn look_renders_times_and_reports_what_it_skipped() {
     let doc = ok(looked);
     // Times are echoed resolved, canonical.
     assert_eq!(doc["timeline"], "tl1");
-    assert_eq!(doc["at"], json!(["0", "1/2", "1"]), "{doc}");
-    let frames = doc["frames"].as_array().unwrap();
+    assert_eq!(doc["times"], json!(["0", "1/2", "1"]), "{doc}");
+    let frames = doc["stills"].as_array().unwrap();
     assert_eq!(frames.len(), 3, "{doc}");
     let look_dir = dir.join("workspace").join("shared").join("look");
     for (f, at) in frames.iter().zip(["0", "1/2", "1"]) {
@@ -95,7 +95,7 @@ fn look_renders_times_and_reports_what_it_skipped() {
     // `--out`: a folder of the caller's choosing (relative to where `fin` runs).
     let out = run(&["look", "--at", "0", "--size", "8x8", "--out", "shots"]);
     assert_eq!(
-        std::path::Path::new(out["frames"][0]["file"].as_str().unwrap())
+        std::path::Path::new(out["stills"][0]["file"].as_str().unwrap())
             .parent()
             .unwrap(),
         dir.join("shots")
@@ -126,9 +126,12 @@ fn look_renders_times_and_reports_what_it_skipped() {
 
     // `--no-wait`: the job at once.
     let job = run(&["look", "--at", "0", "--size", "12x12", "--no-wait"]);
-    assert_eq!(job["job"]["kind"], "media.look", "{job}");
-    assert_eq!(job["at"], json!(["0"]));
-    assert!(job.get("frames").is_none());
+    // `job` is the job's id (#571 item 4); `fin job show` has its view.
+    assert_eq!(job["kind"], "queued", "{job}");
+    let shown = run(&["job", "show", job["job"].as_str().expect("a job id")]);
+    assert_eq!(shown["kind"], "media.look", "{shown}");
+    assert_eq!(job["times"], json!(["0"]));
+    assert!(job.get("stills").is_none());
 }
 
 #[test]
@@ -166,7 +169,7 @@ fn media_caps_reports_codecs_gpu_and_versions() {
             "{doc}"
         );
     }
-    assert_eq!(doc["worker"]["renderVersion"], 4);
+    assert_eq!(doc["workerInfo"]["renderVersion"], 4);
     assert!(
         doc["gpu"].is_null() || doc["gpu"]["vendor"].is_number(),
         "{doc}"

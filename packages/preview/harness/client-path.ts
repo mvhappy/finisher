@@ -79,7 +79,7 @@ export interface CommitReport extends Seen {
   readonly bindings: Readonly<Record<string, string>>;
   /** The schema version the server stored the record's tx at (the guarded commit reports it). */
   readonly schemaVersion?: number;
-  /** The record's reader floor as served (`minSchemaVersion`; absent until the wire carries it, #637). */
+  /** The record's reader floor as served (`minSchemaVersion`, #637; absent when it equals the version). */
   readonly minSchemaVersion?: number | undefined;
 }
 

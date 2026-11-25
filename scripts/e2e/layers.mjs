@@ -204,7 +204,7 @@ export async function run() {
     const projectId = created.project.projectId;
     const { rev, generation } = await ws.call("snapshot.get", { projectId, branch: "main" });
     // The schema version `fin` writes: that of its last commit.
-    const { schemaVersion } = (await ws.call("tx.get", { projectId, txId: added.txId })).tx;
+    const { schemaVersion } = (await ws.call("tx.get", { projectId, txId: added.txId })).record.tx;
     const op = { op: "item.insert", id: "$adj", track: v5, at: "1", duration: "2", mode: "overwrite", kind: "adjustment" };
     const tx = { txId: `layers-adjustment-${Date.now()}`, author: "e2e", branch: "main", baseRev: rev, schemaVersion, ops: [op] };
     const committed = await ws.call("tx.commit", { projectId, tx, generation });
@@ -221,8 +221,8 @@ export async function run() {
     writeFileSync(join(project, "words.json"), JSON.stringify(WORDS));
     const imported = f(["caption", "import", "--track", c1, "--words", "words.json", "--style", style]);
     const keys = imported.resolved.fonts.planned.map((p) => p.key);
-    const cached = (st) => keys.every((k) => st.files.find((x) => x.keys.includes(k))?.state.state === "cached");
-    await waitFor("the caption faces cached", () => cached(f(["fonts", "status"])) || undefined, 15_000, () => `: ${JSON.stringify(f(["fonts", "status"]).files.map((x) => [x.keys, x.state.state]))}`, 200);
+    const cached = (st) => keys.every((k) => st.files.find((x) => x.keys.includes(k))?.cache.kind === "cached");
+    await waitFor("the caption faces cached", () => cached(f(["fonts", "status"])) || undefined, 15_000, () => `: ${JSON.stringify(f(["fonts", "status"]).files.map((x) => [x.keys, x.cache.kind]))}`, 200);
 
     step(9, `fin eval frame at ${AT.join(", ")}: every kind is in the plans, the nested group holds the SVG and the graphic, the word pops`);
     const plans = AT.map((at) => f(["eval", "frame", "--at", at]).plan);
@@ -257,11 +257,11 @@ export async function run() {
     if (!jobDir) throw new Error("could not copy the look's job directory aside in 3 attempts");
     log(`fin look: ${AT.length} frames in ${((Date.now() - lookStarted) / 1000).toFixed(1)}s`);
     assertEqual(result.skipped, [], "skipped");
-    assertEqual(result.frames.map((fr) => [fr.width, fr.height]), AT.map(() => SIZE), "frame sizes");
+    assertEqual(result.stills.map((fr) => [fr.width, fr.height]), AT.map(() => SIZE), "frame sizes");
 
     step(11, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
     if (!blessing() && !existsSync(join(GOLDEN_DIR, "plans.json"))) throw new Error("no golden layers-golden/plans.json (run with E2E_LAYERS_BLESS=1 to write it)");
-    checkGolden("plans.json", planGolden((at) => plans[AT.indexOf(at)], AT, result.frames.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans });
+    checkGolden("plans.json", planGolden((at) => plans[AT.indexOf(at)], AT, result.stills.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans });
 
     step(12, "the CPU reference over the same job directory (fin-workers media --replay --reference): T1 for every frame, T0 hashes");
     mkdirSync(join(asideDir, "out"), { recursive: true });
@@ -269,8 +269,8 @@ export async function run() {
     const reference = replayReference(asideDir);
     log(`the reference: ${AT.length} frames in ${((Date.now() - referenceStarted) / 1000).toFixed(1)}s`);
     assertEqual(reference.skipped, [], "the reference's skipped");
-    assertEqual(reference.frames.map((fr) => fr.plan), result.frames.map((fr) => fr.plan), "the reference's plan hashes");
-    const compared = comparePairs(reference.frames.map((fr, i) => [join(asideDir, "out", fr.file), result.frames[i].file]));
+    assertEqual(reference.frames.map((fr) => fr.plan), result.stills.map((fr) => fr.plan), "the reference's plan hashes");
+    const compared = comparePairs(reference.frames.map((fr, i) => [join(asideDir, "out", fr.file), result.stills[i].file]));
     for (const [i, c] of compared.entries()) {
       if (!c.t1.pass) throw new Error(`T1 at ${AT[i]}: ${JSON.stringify(c.t1)}`);
     }
@@ -278,7 +278,7 @@ export async function run() {
     // `E2E_LAYERS_PNG=<dir>` keeps the frames and the reference's for a look by eye.
     if (process.env.E2E_LAYERS_PNG) {
       mkdirSync(process.env.E2E_LAYERS_PNG, { recursive: true });
-      for (const [i, fr] of result.frames.entries()) {
+      for (const [i, fr] of result.stills.entries()) {
         copyFileSync(fr.file, join(process.env.E2E_LAYERS_PNG, `look-${i}.png`));
         copyFileSync(join(asideDir, "out", reference.frames[i].file), join(process.env.E2E_LAYERS_PNG, `reference-${i}.png`));
       }

@@ -355,9 +355,9 @@ fn effect_asset_and_bin_ls() {
         bins["bins"],
         json!([
             { "id": "b1", "name": "Originals", "parent": null, "path": "Originals", "depth": 0,
-              "bins": 1, "assets": 0 },
+              "binsTotal": 1, "assetsTotal": 0 },
             { "id": "b2", "name": "Stills", "parent": "b1", "path": "Originals/Stills",
-              "depth": 1, "bins": 0, "assets": 1 },
+              "depth": 1, "binsTotal": 0, "assetsTotal": 1 },
         ])
     );
     assert_eq!(bins["topLevelAssets"], 3);

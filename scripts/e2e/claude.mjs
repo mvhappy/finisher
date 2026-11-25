@@ -131,7 +131,7 @@ async function scenario(mode, env, permission) {
     const providers = consoleCli(sd, ["agent", "providers", "--json"]);
     assertEqual(providers.status, 0, `agent providers (${providers.stderr})`);
     const line = JSON.parse(providers.stdout).providers.find((p) => p.harness === "claudeCode");
-    assertEqual([line.detected, line.version, line.signedIn, line.enabled, line.problem ?? null], [true, VERSION, true, true, null], "the claudeCode line of agent providers");
+    assertEqual([line.detected, line.version, line.signedIn, line.enabled, line.error ?? null], [true, VERSION, true, true, null], "the claudeCode line of agent providers");
     const text = consoleCli(sd, ["agent", "providers"]).stdout;
     if (!/claudeCode\s+available\s+2\.1\.321\s+signed in/.test(text)) throw new Error(`agent providers (text): ${text}`);
     // The invocation log works in both modes: detection's runs are in it.
@@ -148,7 +148,7 @@ async function scenario(mode, env, permission) {
     assertEqual([rule.effect, rule.command], ["ask", "tool:Bash(curl *)"], "the person's rule");
     const startA = consoleCli(sd, ["agent", "start", "--project", project, "--harness", "claudeCode", "--role", "editor", "--mode", "draft", "--title", "intro", "--prompt", PROMPTS.work, "--json"]);
     assertEqual(startA.status, 0, `agent start (${startA.stderr})`);
-    const A = JSON.parse(startA.stdout).session;
+    const A = JSON.parse(startA.stdout).sessionInfo;
     sessionIds.push(A.id);
     assertEqual([A.harness, A.role, A.provider], ["claudeCode", "editor", "anthropic"], "session A");
     const records = () => fake.records(sd, A.id);
@@ -196,7 +196,7 @@ async function scenario(mode, env, permission) {
     assertEqual(rows.map((r) => r.attribution), ["inferred", "inferred"], "A's commits are attributed to their Bash calls");
     assertEqual(rows.every((r) => r.callId !== null), true, "each commit names its call");
     for (const r of rows) {
-      const got = (await ws.call("tx.get", { projectId, txId: r.txId })).tx;
+      const got = (await ws.call("tx.get", { projectId, txId: r.txId })).record.tx;
       assertEqual([got.author, got.branch], [`agent:editor:${A.id}`, root], `tx ${r.txId}: the editor's commit on the session branch`);
     }
     assertEqual(await mainContent(), mainBefore, "main is untouched while A edits");
@@ -258,19 +258,19 @@ async function scenario(mode, env, permission) {
 
     step(5, "the account change refuses the next start until the person confirms it");
     const changed = JSON.parse(consoleCli(sd, ["agent", "providers", "--json"]).stdout).providers.find((p) => p.harness === "claudeCode");
-    assertEqual(changed.problem?.code, "PROVIDER_ACCOUNT_CHANGED", "agent providers names the change");
+    assertEqual(changed.error?.code, "PROVIDER_ACCOUNT_CHANGED", "agent providers names the change");
     const refusedStart = consoleCli(sd, ["agent", "start", "--project", project, "--harness", "claudeCode", "--budget-tokens", "1000", "--prompt", PROMPTS.budget, "--json"]);
     assertEqual([refusedStart.status, refusedStart.code], [5, "PROVIDER_ACCOUNT_CHANGED"], "a new start after the change");
     assertEqual(typeof changed.accountHash, "string", "the line shows the account's hash, never its label");
     await rpc(server, "agent.account.confirm", { harness: "claudeCode", accountHash: changed.accountHash });
     const clear = JSON.parse(consoleCli(sd, ["agent", "providers", "--json"]).stdout).providers.find((p) => p.harness === "claudeCode");
-    assertEqual(clear.problem, undefined, "agent providers after the confirmation");
+    assertEqual(clear.error, undefined, "agent providers after the confirmation");
 
     step(6, "a budget stop opens an approval that gates the next turn; allowed, the session runs on");
     fake.setScript(sessionB());
     const startB = consoleCli(sd, ["agent", "start", "--project", project, "--harness", "claudeCode", "--budget-tokens", "1000", "--prompt", PROMPTS.budget, "--json"]);
     assertEqual(startB.status, 0, `agent start B (${startB.stderr})`);
-    const B = JSON.parse(startB.stdout).session;
+    const B = JSON.parse(startB.stdout).sessionInfo;
     sessionIds.push(B.id);
     const stopped = await waitSession(server, B.id, ["interrupted", "waitingApproval"]);
     assertEqual(stopped.statusReason, "BUDGET_EXCEEDED", "session B's stop");

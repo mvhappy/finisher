@@ -24,6 +24,9 @@
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
+// A name that is a live alias of the command (#727) runs it as its current name (the job, the
+// transaction's `via` and the journal name the command), and the answer carries the host's
+// `deprecated: {command, use}` notice; a retired alias is `COMMAND_RETIRED` at step 1.
 // The invoker's read cursor (arch D41, #303) is read once, beside the snapshot pin (`seenOf`),
 // and travels with the commit in the host's options (`HostCommit.seen`): the chain stamps the
 // commit's `seenRev` from it. An `agent` or `mcp` invoker's `req.seenRev` and `seenGeneration` are
@@ -261,6 +264,8 @@ export function makeCommandRun(d: CommandRunDeps) {
         d.onRun({ plugin: named.id, command: named.command, principal: { kind: principal.kind, id: principal.id }, outcome, ...(code === undefined ? {} : { code }), dryRun, ms: clock() - started, ...seen });
       });
     return body.pipe(
+      // The host's notice, never the plugin's: a call by a live alias (#727).
+      Effect.map((r): PluginCommandRunResult => (entry?.called === undefined ? r : { ...r, deprecated: { command: entry.called, use: entry.info.name } })),
       Effect.tap((r) => report(r.outcome)),
       Effect.tapError((e) => report("error", e.code)),
     );

@@ -2,7 +2,7 @@
 //! op names is read in the frame of each state the judge compares: from the base down, it is
 //! read back through each record's shifts ([`back`]), or, where a record of another author only
 //! appended to its track and it is at or past the new end, it follows to the old end
-//! ([`exempt`]): an append after an append passes. What of a record moved a position is
+//! ([`exempt`]): an append after an append passes. What of a record moved the positions is
 //! [`geometry`].
 
 use crate::error::CoreError;
@@ -29,6 +29,17 @@ pub(super) fn exempt(
 /// Position `p` on `track` read back through record `c`'s shifts there, latest first
 /// ([`read_back`]).
 pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(), CoreError> {
+    back_as(c, track, p, Assoc::After)
+}
+
+/// [`back`] with `assoc`: `Assoc::Before` for the end of a span, which stays before a range
+/// re-inserted at it.
+pub(super) fn back_as(
+    c: &CommittedTx,
+    track: &str,
+    p: &mut Rational,
+    assoc: Assoc,
+) -> Result<(), CoreError> {
     for s in read_back(&c.diff.shifts, track) {
         let inverse = Shift {
             track: s.track.clone(),
@@ -37,7 +48,7 @@ pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(),
             op: s.op,
         };
         *p = StepMap::from_shifts(vec![inverse])
-            .map(track, *p, Assoc::After)?
+            .map(track, *p, assoc)?
             .pos;
     }
     Ok(())
@@ -70,23 +81,30 @@ fn put_back(q: &Shift, s: &Shift) -> bool {
         && q.from.checked_add(q.by).ok() == Some(s.from)
 }
 
-/// What of record `c` moved a position on `track`: its item changes there and its shifts
-/// there; with `cut` (the transition at the position's cut changed), its transition changes
-/// there too.
-pub(super) fn geometry(c: &CommittedTx, track: &str, cut: bool) -> (Vec<Change>, Vec<Shift>) {
+/// What of record `c` moved the positions `at` (each a track, and whether the transition at
+/// the position's cut changed): its item changes and its shifts on those tracks, and its
+/// transition changes on a track where a cut's transition changed; in the record's order.
+pub(super) fn geometry(c: &CommittedTx, at: &[(&str, bool)]) -> (Vec<Change>, Vec<Shift>) {
+    let on = |t: &str, cut: bool| at.iter().any(|(x, c)| *x == t && (*c || !cut));
     let changes = c
         .diff
         .changes
         .iter()
-        .filter(|ch| ch.kind == EntityKind::Item || (cut && ch.kind == EntityKind::Transition))
-        .filter(|ch| ch.track.as_deref() == Some(track))
+        .filter(|ch| {
+            let t = ch.track.as_deref().unwrap_or_default();
+            match ch.kind {
+                EntityKind::Item => on(t, false),
+                EntityKind::Transition => on(t, true),
+                _ => false,
+            }
+        })
         .cloned()
         .collect();
     let shifts = c
         .diff
         .shifts
         .iter()
-        .filter(|s| s.track == track)
+        .filter(|s| on(&s.track, false))
         .cloned()
         .collect();
     (changes, shifts)

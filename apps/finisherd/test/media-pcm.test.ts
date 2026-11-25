@@ -214,7 +214,7 @@ describe("the job and the RPC", () => {
     ]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     expect(statSync(join(cache.entryDir(a.key)!, "chunk-000002.f32")).size).toBe(302_848 * 8);
-    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: a.key, state: "ready", cached: true });
+    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: a.key, state: "ready", cached: true, job: null });
     // An unknown asset, and a fingerprint that moved since the ask, are refused.
     expect((await Effect.runPromise(Effect.flip(pcm.request(OWNER, { projectId: pid, asset: "a404" })))).code).toBe("ASSET_NOT_FOUND");
   }, 180_000);
@@ -282,7 +282,7 @@ describe("a worker that dies", () => {
     expect((v.result as { itemErrors?: unknown[] }).itemErrors ?? []).toEqual([]);
     expect(((await cache.lookup(p.key)) as EntryMeta).files).toEqual(want);
     // No poison is left: asking again (dedupe would answer a poisoned job) is a cache hit.
-    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: p.key, state: "ready", cached: true });
+    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: p.key, state: "ready", cached: true, job: null });
   }, 240_000);
 
   test("an item acknowledged before the worker died is committed, not run again or poisoned", async () => {
@@ -460,7 +460,7 @@ describe("a client request while the first use makes the feed", () => {
     await until(() => jobs()[0]!.state === "running", 60_000);
     const key = plan(SLOW_JOIN).key;
     // Still being made by the server's own job: no job of the caller's is submitted.
-    expect(await run(pcm.request(OWNER, { projectId: pid, asset, wait: false }))).toEqual({ asset, recipe: "pcm48", key, state: "making" });
+    expect(await run(pcm.request(OWNER, { projectId: pid, asset, wait: false }))).toEqual({ asset, recipe: "pcm48", key, state: "making", cached: false, job: null });
     const a = await run(pcm.request(OWNER, { projectId: pid, asset }));
     expect(a).toMatchObject({ asset, key, state: "ready", result: { key, frames: 2_400_000 } });
     expect(jobs()).toHaveLength(1);

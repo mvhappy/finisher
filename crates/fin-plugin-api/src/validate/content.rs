@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::{ContentChecks, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, consumable};
-use crate::manifest::{MAX_COMMAND_ALIASES, Manifest};
+use crate::manifest::{CommandAliasState, MAX_COMMAND_ALIASES, Manifest};
 use crate::permission::Permission;
 use crate::protocol::{MAX_COMMAND_TIMEOUT_S, MAX_HOOK_TIMEOUT_S};
 
@@ -245,7 +245,8 @@ fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
     }
 }
 
-/// Each command's aliases (#550): at most [`MAX_COMMAND_ALIASES`], each in the command grammar,
+/// Each command's aliases (#550): at most [`MAX_COMMAND_ALIASES`] live ones (retired ones do not
+/// count, #727: a retired alias stays for ever), each in the command grammar,
 /// and every command name and alias owned once in the plugin (`aliasCollision {name, owner}`,
 /// `owner` the pointer of the name it collides with: another command's name or alias, or its own
 /// name). A duplicate command name is `duplicateCommand`, not this.
@@ -258,18 +259,22 @@ fn aliases(m: &Manifest, out: &mut Vec<Invalid>) {
     }
     for (i, c) in m.contributes.commands.iter().enumerate() {
         let base = format!("/contributes/commands/{i}/aliases");
-        if c.aliases.len() > MAX_COMMAND_ALIASES {
+        let live = c
+            .aliases
+            .iter()
+            .filter(|a| a.state == CommandAliasState::Live)
+            .count();
+        if live > MAX_COMMAND_ALIASES {
             out.push(
                 Invalid::manifest(
                     &base,
                     "tooManyAliases",
                     format!(
-                        "command {} has {} aliases; at most {MAX_COMMAND_ALIASES}",
-                        c.name,
-                        c.aliases.len()
+                        "command {} has {} live aliases; at most {MAX_COMMAND_ALIASES}",
+                        c.name, live
                     ),
                 )
-                .with("count", c.aliases.len())
+                .with("count", live)
                 .with("max", MAX_COMMAND_ALIASES),
             );
         }

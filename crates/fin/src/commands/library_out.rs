@@ -1,17 +1,17 @@
 //! The `library` group's answers (arch D54 outputs, #325 Task 4c): the server's `library.*`
 //! answers as [`super::run`] and [`super::search::run`] pass them on unchanged
 //! (`@finisher/contracts`, `library.ts`). A library is [`LibraryView`], `LibraryViewSchema`; a
-//! scan's job is the job group's [`JobView`] (the server's `publicJob`: `params` is `{}`, no
-//! `result`). A file's `probe` stays `Value`: it is fin-probe's `Probe`, which takes unknown
+//! scan names its job by id with its state (#571 item 4). A file's `probe` stays `Value`: it is fin-probe's `Probe`, which takes unknown
 //! keys (and `fin` does not depend on fin-probe).
 
 use std::collections::BTreeMap;
 
+use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::commands::job::out::JobView;
+use crate::commands::job::out::JobState;
 
 /// `fin library ls`: the libraries this principal reaches (`LibraryListSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -25,7 +25,8 @@ pub struct LsOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
-    pub library: LibraryView,
+    /// The library's view (`libraryView`, #571: `library` names a library by id).
+    pub library_view: LibraryView,
     /// The ids of the library's scan jobs queued or running.
     pub jobs: Vec<String>,
     pub stages: Vec<StageCount>,
@@ -40,19 +41,21 @@ pub struct StatusOutput {
     pub in_use: bool,
 }
 
-/// `fin library scan`: the scan's job, queued (`LibraryScanSuccess`; `fin wait <job>` waits).
+/// `fin library scan`: the scan's job by its id and its state, queued (`LibraryScanSuccess`;
+/// `fin wait <job>` waits, `fin job show <job>` shows it).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScanOutput {
-    pub job: JobView,
+    pub job: String,
+    pub state: JobState,
 }
 
-/// `fin library files`: one folder, its subfolders and files; `next` is the next page's
+/// `fin library files`: one folder (`folder`), its subfolders and files; `next` is the next page's
 /// cursor (`LibraryFilesSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FilesOutput {
-    pub dir: LibraryDir,
+    pub folder: LibraryDir,
     pub dirs: Vec<LibraryDir>,
     pub files: Vec<LibraryFile>,
     #[serde(default)]
@@ -61,7 +64,7 @@ pub struct FilesOutput {
     pub stale: bool,
     pub offline: bool,
     #[serde(default)]
-    pub last_poll_at: Option<u64>,
+    pub last_poll_at: Option<UnixMs>,
 }
 
 /// `fin library show`: one file and its stage rows (`LibraryFileSuccess`).
@@ -85,14 +88,15 @@ pub struct SearchOutput {
     pub truncated: bool,
     pub stale: bool,
     #[serde(default)]
-    pub last_poll_at: Option<u64>,
+    pub last_poll_at: Option<UnixMs>,
 }
 
 /// `fin library set`: the library after the change (`LibrarySetSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetOutput {
-    pub library: LibraryView,
+    /// The library's view (`libraryView`, #571).
+    pub library_view: LibraryView,
     /// How many nested mount points an `acceptUnmounted` forgot: human-only, so never in an
     /// answer to `fin`.
     #[serde(default)]
@@ -105,8 +109,8 @@ pub struct SetOutput {
 pub struct LibraryView {
     pub id: String,
     pub name: String,
-    /// The root on this server; `aliases`, the paths other machines know it by.
-    pub root: String,
+    /// The root's path on this server; `aliases`, the paths other machines know it by.
+    pub root_path: String,
     pub aliases: Vec<String>,
     pub storage: Storage,
     #[serde(default)]
@@ -118,7 +122,8 @@ pub struct LibraryView {
     #[serde(default)]
     pub include: Option<Vec<String>>,
     pub exclude: Vec<String>,
-    pub kinds: Kinds,
+    /// The kinds a library probes; `["*"]` is every kind.
+    pub kinds: Vec<String>,
     pub scan: ScanSettings,
     pub hydrate: bool,
     #[serde(default)]
@@ -129,10 +134,10 @@ pub struct LibraryView {
     #[serde(default)]
     pub last_scan: Option<LastScan>,
     #[serde(default)]
-    pub last_poll_at: Option<u64>,
+    pub last_poll_at: Option<UnixMs>,
     pub warnings: Vec<LibraryWarning>,
     /// Milliseconds since the Unix epoch, as every time here.
-    pub created_at: u64,
+    pub created_at: UnixMs,
 }
 
 /// Where a library's root lives (`LIBRARY_STORAGES`).
@@ -154,42 +159,20 @@ pub enum LibraryState {
     Paused,
 }
 
-/// The kinds a library probes: `all`, or a list.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Kinds {
-    All(AllKinds),
-    List(Vec<String>),
-}
-
-/// `all`.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub enum AllKinds {
-    All,
-}
-
 /// How often a library is polled and scanned in full (`ScanSettingsSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScanSettings {
     pub poll: Poll,
-    pub full: FullSchedule,
+    pub full_scan: FullSchedule,
 }
 
-/// `demand`, or a fixed interval in seconds.
+/// `{kind: "demand"}` (polled on demand) or `{kind: "interval", seconds}`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Poll {
-    Demand(OnDemand),
-    Seconds(u64),
-}
-
-/// `demand`.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub enum OnDemand {
     Demand,
+    Interval { seconds: u64 },
 }
 
 /// How often a library is scanned in full.
@@ -203,9 +186,9 @@ pub enum FullSchedule {
 
 /// The library's last scan this run of the server.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LastScan {
-    pub at: u64,
+    pub ended_at: UnixMs,
     pub mode: ScanMode,
     pub outcome: String,
     #[serde(default)]
@@ -221,30 +204,39 @@ pub enum ScanMode {
     Poll,
 }
 
-/// A library's warning: `ROOT_UNMOUNTED {dir}`, `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION
-/// {count}`, `WATCH_DEGRADED`, ….
+/// A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,
+/// `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryWarning {
     pub code: String,
+    pub message: String,
+    #[serde(default)]
+    pub details: Option<LibraryWarningDetails>,
+}
+
+/// A library warning's details: the directory it names, or how many names collide.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryWarningDetails {
     #[serde(default)]
     pub dir: Option<String>,
     #[serde(default)]
     pub count: Option<u64>,
 }
 
-/// One stage at one version: its files per state (`StageCountSchema`; `skipped`: files it does
-/// not apply to).
+/// One stage at one version: its files per state (`StageCountSchema`; `skippedTotal`: files it
+/// does not apply to).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StageCount {
     pub stage: String,
     pub version: String,
-    pub done: u64,
-    pub queued: u64,
-    pub failed: u64,
-    pub stale: u64,
-    pub skipped: u64,
+    pub done_total: u64,
+    pub queued_total: u64,
+    pub failed_total: u64,
+    pub stale_total: u64,
+    pub skipped_total: u64,
 }
 
 /// A library's file watch.
@@ -258,14 +250,18 @@ pub enum WatchState {
 
 /// A catalogued folder (`LibraryDirSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryDir {
-    pub id: u64,
+    pub dir_id: u64,
     pub name: String,
     /// The path below the root (`""` for the root).
     pub display: String,
-    pub state: String,
+    pub state: DirState,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub code: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub placeholder: Option<String>,
     pub collision: bool,
 }
@@ -274,30 +270,51 @@ pub struct LibraryDir {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryFile {
-    pub id: u64,
+    /// `fileId` wherever a library file is named (#571 item 24).
+    pub file_id: u64,
     pub dir_id: u64,
     /// The name in NFC.
     pub name: String,
     /// The path below the root in NFC, `/`-separated.
     pub display: String,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub ext: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub kind: Option<String>,
     pub size: u64,
     /// Nanoseconds since the Unix epoch, as text.
     pub mtime_ns: String,
     pub state: FileState,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub code: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub placeholder: Option<String>,
     /// `fp1:…`, once probed.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub fp: Option<String>,
     /// `blake3:…`, once hashed on demand.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub full_hash: Option<String>,
     /// fin-probe's `Probe` as stored (`LibraryFileSchema.probe` is `Schema.Unknown`), with the
     /// row's `kind`, `fingerprint` and `size` put back; `null` until probed.
     pub probe: Value,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub probe_version: Option<u32>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub duration_ms: Option<u64>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub width: Option<u32>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub height: Option<u32>,
     /// Another file's name folds to the same key here (`NAME_COLLISION`).
     pub collision: bool,
@@ -305,7 +322,21 @@ pub struct LibraryFile {
     pub first_seen: u64,
     pub last_seen: u64,
     pub last_change: u64,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub missing_since: Option<u64>,
+}
+
+/// A catalogued folder's state (`DIR_STATES`, #571 item 24).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum DirState {
+    Present,
+    Missing,
+    CloudOnly,
+    Unreadable,
+    Offline,
+    Excluded,
 }
 
 /// A catalogued file's state (`FILE_STATES`).
@@ -329,10 +360,14 @@ pub struct FileStage {
     pub stage: String,
     pub version: String,
     pub state: String,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub code: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job_id: Option<String>,
     pub attempts: u32,
-    pub at: u64,
+    pub updated_at: UnixMs,
 }
 
 /// A search hit (`SearchHitSchema`): absent values are left out.
@@ -340,20 +375,25 @@ pub struct FileStage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchHit {
     /// The library's id.
-    pub library: String,
+    pub library_id: String,
     pub file_id: u64,
     pub rel_key: String,
     pub display: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub kind: Option<String>,
     pub size: u64,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub duration_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub width: Option<u32>,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub height: Option<u32>,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub fp: Option<String>,
     pub state: FileState,
     pub collision: bool,
