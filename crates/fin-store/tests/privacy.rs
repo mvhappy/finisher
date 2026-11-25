@@ -207,9 +207,10 @@ fn no_raw_server_id_in_the_folder() {
     );
 }
 
-/// A renewed server id keeps the segments it wrote before as its own (`meta serverIds` →
-/// their device hashes): after a rebuild, the segments the old id wrote are `exported`, not
-/// `imported`.
+/// A server id renewed in place (`fin server reset-id`; `otherInstance` likewise) keeps the
+/// segments it wrote before as its own (`meta serverIds` → their device hashes): after a
+/// rebuild, the segments the old id wrote are `exported`, not `imported`. A copy's renewal
+/// does not ([`a_copy_starts_as_a_new_device`]).
 #[test]
 fn own_segments_survive_a_server_id_renewal() {
     let e = env();
@@ -220,8 +221,8 @@ fn own_segments_survive_a_server_id_renewal() {
     export(&mut a);
     let old = a.server_id().to_string();
     a.close().unwrap();
-    // The id is renewed at the next open (found shared).
-    fs::write(e.data("a").join("server-id.shared"), format!("{old}\n")).unwrap();
+    // The id is renewed at the next open (reset in place).
+    fin_store::server_id::mark_reset(&e.data("a")).unwrap();
     let mut a = Store::open(&e.data("a"), &e.dir).unwrap();
     assert_ne!(a.server_id(), old, "renewed");
     a.set_test_lease(3, true);
@@ -236,4 +237,148 @@ fn own_segments_survive_a_server_id_renewal() {
         .collect();
     assert!(!states.is_empty());
     assert!(states.iter().all(|s| s == "exported"), "{states:?}");
+}
+
+/// How server data `a`'s id is renewed (spec 4 §4.9.2 "Privacy", as built): `Copy`, the whole
+/// server data copied to `b` and opened there (`otherDirectory`, a copy-class renewal), or
+/// `Reset` in place (`fin server reset-id`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Renewal {
+    Copy,
+    Reset,
+}
+
+/// Renews closed server data `data("a")`'s id `how`; the server data to open next.
+fn renew(data: impl Fn(&str) -> PathBuf, how: Renewal) -> PathBuf {
+    match how {
+        Renewal::Copy => {
+            integration_support::copy_dir(&data("a"), &data("b"));
+            data("b")
+        }
+        Renewal::Reset => {
+            fin_store::server_id::mark_reset(&data("a")).unwrap();
+            data("a")
+        }
+    }
+}
+
+fn meta(s: &Store, key: &str) -> Option<String> {
+    Connection::open(s.db_path())
+        .unwrap()
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .ok()
+}
+
+fn segment_states(s: &Store) -> Vec<String> {
+    Connection::open(s.db_path())
+        .unwrap()
+        .prepare("SELECT state FROM segments")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// Model-owner review of U2 stage 2, change 3 (§4.9.1 option B): a copy-class renewal drops
+/// the past server ids, so the copy starts as a new device. Its `meta serverIds` holds only
+/// the new id, a rebuild takes the segments from before the copy as `imported`, and when the
+/// line its old id exported is set aside, the rewind names the writer `folder`, not `local`.
+/// A reset keeps them (`exported`, `local`) as before.
+#[test]
+fn a_copy_starts_as_a_new_device() {
+    for how in [Renewal::Copy, Renewal::Reset] {
+        let e = env();
+        let mut a =
+            Store::create(&e.data("a"), &e.dir, "Demo", Rational::from_int(30), None).unwrap();
+        a.set_test_lease(2, true);
+        on(&mut a, "t0", MAIN, vec![asset("/m/0.mov")]);
+        export(&mut a);
+        // W, a winner that never sees t1: its seq 2 (epoch 5) beats t1's (epoch 2).
+        let mut w = copy_of(&e, &a, "w", 5);
+        ins(&mut a, "t1", MAIN, 0);
+        export(&mut a);
+        let old = a.server_id().to_string();
+        a.close().unwrap();
+
+        let mut b = Store::open(&renew(|n| e.data(n), how), &e.dir).unwrap();
+        let new = b.server_id().to_string();
+        assert_ne!(new, old, "{how:?}: renewed");
+        let ids: Vec<String> = serde_json::from_str(&meta(&b, "serverIds").unwrap()).unwrap();
+        let want = match how {
+            Renewal::Copy => vec![new.clone()],
+            Renewal::Reset => vec![old.clone(), new.clone()],
+        };
+        assert_eq!(ids, want, "{how:?}");
+        b.set_test_lease(3, true);
+        b.rebuild().unwrap();
+        b.set_test_lease(3, true);
+        let states = segment_states(&b);
+        let mine = match how {
+            Renewal::Copy => "imported",
+            Renewal::Reset => "exported",
+        };
+        assert!(
+            states.len() >= 2 && states.iter().all(|s| s == mine),
+            "{how:?}: t0 and t1 {mine}: {states:?}"
+        );
+
+        // W's line wins (its epoch backed by a claim): t1, which the old id exported, is
+        // rewound (rewind.rs (c)).
+        ins(&mut w, "win", MAIN, 1);
+        export(&mut w);
+        let claim = e.dir.join(".finisher").join("lease.claim-00000005");
+        fs::write(&claim, w.server_id()).unwrap();
+        w.close().unwrap();
+        b.import().unwrap();
+        let (origin, reason): (String, String) = Connection::open(b.db_path())
+            .unwrap()
+            .query_row(
+                "SELECT origin, reason FROM quarantine WHERE current = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(reason, "SUPERSEDED", "{how:?}");
+        let rewinds: serde_json::Value =
+            serde_json::from_str(&meta(&b, "rewinds.main").unwrap()).unwrap();
+        let own = rewinds[0]["own"].as_u64().unwrap();
+        match how {
+            Renewal::Copy => assert_eq!((origin.as_str(), own), ("folder", 0)),
+            Renewal::Reset => assert_eq!((origin.as_str(), own), ("local", 1)),
+        }
+    }
+}
+
+/// Change 3, the ordering wait: with `lease.json` gone, a copy opened on the folder takes
+/// the segments its source wrote as another writer's, so it waits out the directory-cache
+/// window (`CATCHING_UP`) before writing; a reset server data takes them as its own and does
+/// not wait.
+#[test]
+fn a_copy_waits_for_its_sources_files() {
+    use fin_store::ReadOnlyReason;
+    use integration_support::commit;
+    for how in [Renewal::Copy, Renewal::Reset] {
+        let e = integration_support::env();
+        let mut a = e.create("a");
+        commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+        e.flush(&mut a);
+        a.close().unwrap();
+        for f in fs::read_dir(e.dir.join(".finisher")).unwrap() {
+            let p = f.unwrap().path();
+            if p.file_name().unwrap().to_str().unwrap().starts_with("lease.") {
+                fs::remove_file(p).unwrap();
+            }
+        }
+        renew(|n| e.data(n), how);
+        let mut b = e.open(if how == Renewal::Copy { "b" } else { "a" });
+        let wait = match how {
+            Renewal::Copy => Some(ReadOnlyReason::CatchingUp),
+            Renewal::Reset => None,
+        };
+        assert_eq!(b.read_only(), wait, "{how:?}");
+        e.advance(10);
+        e.poll(&mut b);
+        assert_eq!(b.read_only(), None, "{how:?}: caught up");
+    }
 }

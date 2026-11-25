@@ -345,6 +345,9 @@ impl Store {
             // the store follows.
             let _ = self.folder.make_dir(&crate::folder::FolderKey::dot());
         }
+        if crate::server_id::copied(self.device().server_data, &self.server_id) {
+            crate::history::forget_past_server_ids(&self.conn, &self.server_id)?;
+        }
         crate::history::note_server_id(&self.conn, &self.server_id)?;
         crate::history::ensure_incarnation(&self.conn)?;
         crate::project_file::db_genesis_hash(&self.conn)?;

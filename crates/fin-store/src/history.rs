@@ -185,6 +185,18 @@ pub(crate) fn note_segment_writer(conn: &Connection, id: &str) -> Result<(), Sto
     set_meta(conn, "segmentWriters", &serde_json::to_string(&ids)?)
 }
 
+/// Keeps only `id` in [`server_ids`]: `id` was minted by a copy-class renewal, so every other
+/// id there is from before the copy and its segments are not this device's
+/// (`crate::server_id::copied`, spec 4 §4.9.2 "Privacy"). Idempotent.
+pub(crate) fn forget_past_server_ids(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    let ids = server_ids(conn)?;
+    if ids.iter().any(|i| i != id) {
+        let kept: Vec<&str> = ids.iter().map(String::as_str).filter(|i| *i == id).collect();
+        set_meta(conn, "serverIds", &serde_json::to_string(&kept)?)?;
+    }
+    Ok(())
+}
+
 /// Adds `id` to [`server_ids`].
 pub(crate) fn note_server_id(conn: &Connection, id: &str) -> Result<(), StoreError> {
     let mut ids = server_ids(conn)?;
