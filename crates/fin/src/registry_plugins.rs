@@ -8,6 +8,7 @@ use crate::registry::{Command, Mark, act, read, schema_of};
 use crate::registry_output::output_of;
 
 pub const PLUGIN_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     Command {
         output: output_of::<plugin::out::SearchOutput>(),
         ..read(
@@ -188,6 +189,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
 ];
 
 pub const JOB_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     Command {
         output: output_of::<job::out::LsOutput>(),
         ..read(
@@ -257,6 +259,7 @@ pub const JOB_COMMANDS: &[Command] = &[
 ];
 
 pub const APPROVAL_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     Command {
         output: output_of::<agent::out::ApprovalWaitOutput>(),
         ..read(
@@ -282,6 +285,7 @@ pub const APPROVAL_COMMANDS: &[Command] = &[
 ];
 
 pub const AGENT_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     Command {
         output: output_of::<agent::out::SpawnOutput>(),
         ..act(

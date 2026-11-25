@@ -4,22 +4,23 @@
 use crate::commands::inspect;
 use crate::registry::{Command, Mark, read, schema_of};
 use crate::registry_output::read_output_of;
-use crate::registry_rpcs::{Row, row, rpc};
+use crate::registry_rpcs::{PB, Row, row, rpc};
 
-pub const INSPECT_COMMANDS: &[Command] = &[Command {
-    output: read_output_of::<inspect::out::EffectLsOutput>(),
-    marks: &[Mark::Sees],
-    ..read(
-        1160,
-        "effect.ls",
-        "effect",
-        "[<i>] [--offset <n>] [--limit <n>]",
-        "stored effects, disabled too: item, id, kind, enabled, index, params",
-        || schema_of::<inspect::EffectLsArgs>("effect.ls"),
-    )
-}];
-
-const PB: &[&str] = &["projectId", "branch"];
+pub const INSPECT_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
+    Command {
+        output: read_output_of::<inspect::out::EffectLsOutput>(),
+        marks: &[Mark::Sees],
+        ..read(
+            1160,
+            "effect.ls",
+            "effect",
+            "[<i>] [--offset <n>] [--limit <n>]",
+            "stored effects, disabled too: item, id, kind, enabled, index, params",
+            || schema_of::<inspect::EffectLsArgs>("effect.ls"),
+        )
+    },
+];
 
 /// The rows: the reads take a snapshot (`snapshot.get`, a helper, as for `view`); `log` sends
 /// `history.log` (`tx.get` for one record, a helper).

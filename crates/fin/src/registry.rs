@@ -204,6 +204,7 @@ pub(crate) fn batch_line() -> Value {
 }
 
 pub const COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     Command {
         ord: 1660,
         name: "batch",

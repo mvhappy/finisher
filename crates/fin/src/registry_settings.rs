@@ -9,6 +9,7 @@ use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
 use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     edit::<s::EffectAdd>(
         770,
         "effect.add",

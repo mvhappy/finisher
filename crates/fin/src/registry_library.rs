@@ -10,6 +10,7 @@ use crate::registry::{Command, act, read, schema_of};
 use crate::registry_output::output_of;
 
 pub const LIBRARY_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     Command {
         output: output_of::<lib::out::LsOutput>(),
         ..read(

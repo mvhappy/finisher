@@ -10,6 +10,7 @@ use crate::registry::{Command, Mark, schema_of};
 use crate::registry_output::output_of;
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
+    // One row per line until the rows move (arch D54 Task 6).
     // Task 4: a declarative edit list, planned like a batch, committed as one tx.
     Command {
         ord: 1580,
