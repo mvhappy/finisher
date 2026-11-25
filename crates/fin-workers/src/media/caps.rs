@@ -138,6 +138,8 @@ pub(crate) fn kept_live(
 ) -> Report {
     let mut r = kept(slot, probe);
     for row in r.encoders.iter_mut() {
+        // By backend name alone: a worker binds one GPU (dual-GPU design, 2026-11-20), so a
+        // name names one adapter here. A worker over several GPUs must match `row.adapter` too.
         let backend = (backends.encoders().iter())
             .filter(|_| row.class != VendorClass::Software)
             .find(|e| e.entry().name == row.backend && e.encodes(row.codec, None));
