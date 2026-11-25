@@ -433,7 +433,10 @@ fn a_reset_id_is_renewed_once_at_the_next_open() {
     assert!(!fresh.join(SERVER_ID_FILE).exists(), "no id minted");
     let data = tmp.path().join("data");
     let first = server_identity(&data).unwrap();
-    assert_eq!(mark_reset(&data).unwrap().as_deref(), Some(first.id.as_str()));
+    assert_eq!(
+        mark_reset(&data).unwrap().as_deref(),
+        Some(first.id.as_str())
+    );
     let next = server_identity(&data).unwrap();
     assert_ne!(next.id, first.id);
     assert_eq!(next.renewed_reason, Some("reset"));
