@@ -9,7 +9,7 @@ import { libraryProbeVersion } from "@finisher/fin-node";
 import { afterEach, describe, expect, test } from "vitest";
 import { addLibrary, scanLibrary } from "../../src/library/admin.ts";
 import type { FileRow } from "../../src/library/catalog/core/queries.ts";
-import { migrations, versions } from "../../src/library/catalog/core/index.ts";
+import { migrations } from "../../src/library/catalog/core/index.ts";
 import { coreOps } from "../../src/library/catalog/core/ops.ts";
 import { catalogPath } from "../../src/library/catalog/open.ts";
 import { lookupLibraries } from "../../src/library/lookup.ts";
@@ -63,8 +63,7 @@ describe("catalog core step 3", () => {
 
   test("step_3_clears_fp1_and_queues_its_rows_for_the_probe", () => {
     const db = atStep2();
-    expect(migrations.map((m) => m.n)).toEqual([1, 2, 3]);
-    expect(versions).toEqual({ formatVersion: 3, minReaderVersion: 3 });
+    expect(migrations[2]!.n).toBe(3);
     migrations[2]!.up(db);
     const rows = Object.fromEntries(
       (db.prepare("SELECT nameNfc, fp, fullHash, probeVersion, state, code FROM files ORDER BY id").all() as Array<Record<string, unknown>>).map((r) => [r.nameNfc, r]),
@@ -98,14 +97,14 @@ async function add(rig: LiveRig, root: string): Promise<string> {
   return library.id;
 }
 
-/** Turns a step-3 catalog back into what schema 8 left: `fp1` values, step 3 not applied. */
+/** Turns a current catalog back into what schema 8 left: `fp1` text values, steps 3 and 4 not applied. */
 function backToStep2(path: string): void {
   const db = new DatabaseSync(path);
   try {
     db.exec(`
-      UPDATE files SET fp = 'fp1:' || substr(fp, 5) WHERE fp IS NOT NULL;
+      UPDATE files SET fp = 'fp1:' || lower(hex(substr(fp, 2))) WHERE fp IS NOT NULL;
       INSERT INTO stages (fp, stage, version, state, at) SELECT fp, 'proxy540', 'v1', 'done', 1 FROM files WHERE fp IS NOT NULL;
-      DELETE FROM migrations WHERE chain = 'core' AND n = 3;
+      DELETE FROM migrations WHERE chain = 'core' AND n IN (3, 4);
       UPDATE meta SET value = '2' WHERE key = 'formatVersion.core';
       UPDATE meta SET value = '1' WHERE key = 'minReaderVersion.core';
     `);
