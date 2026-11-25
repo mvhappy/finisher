@@ -173,7 +173,7 @@ pub struct RenderParams {
     pub audio_plan: Option<String>,
     /// The hardware video encoders the export chooser took as qualified on this machine (6E
     /// Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
-    /// The worker opens no other hardware encoder (`render_encode::qualified_only`).
+    /// The worker opens no other hardware encoder (`render_encode::qualified_only_in`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub qualified: Vec<super::QualifiedEncoder>,
     /// The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`
