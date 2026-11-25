@@ -153,17 +153,18 @@
       "description": "`PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host\ncannot use, refused before the download; the fix is to update Finisher.",
       "properties": {
         "id": {
-          "description": "The plugin id and the version refused.",
+          "description": "The plugin's id.",
           "type": "string"
         },
         "keys": {
-          "description": "The signed keys this host does not understand (`kind` for a kind it does not know).",
+          "description": "The signed keys this host does not understand (`kind` or `platforms` for a value it does\nnot know).",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "version": {
+          "description": "The version refused.",
           "type": "string"
         }
       },

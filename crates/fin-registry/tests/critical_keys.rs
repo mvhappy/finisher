@@ -1,7 +1,7 @@
 //! The reader policy for signed `custom` keys (#652, owner 2026-11-25): a key this host does not
 //! know is ignored unless the signed `critical` list names it; a named one leaves the version
 //! listed, marked `needsNewerHost`, and install refuses it `PLUGIN_HOST_TOO_OLD` before the
-//! download. An unknown platform matches no host; an unknown kind needs a newer host. The
+//! download. An unknown platform matches no host and, like an unknown kind, needs a newer host. The
 //! writer lists no first-release key, so today's targets are unchanged.
 
 mod support;
@@ -181,13 +181,26 @@ fn an_unknown_platform_matches_no_host() {
         far["platformExcluded"],
         json!({ "platforms": ["freebsd-riscv64"], "platform": "linux-x64" })
     );
-    assert!(far.get("needsNewerHost").is_none());
-    assert!(by_id(&all, "@acme/both").platform_excluded.is_none());
+    // The strict manifest would refuse it at plan, after a download: needs a newer host.
+    assert_eq!(far["needsNewerHost"], json!({ "keys": ["platforms"] }));
+    let both = serde_json::to_value(by_id(&all, "@acme/both")).unwrap();
+    assert!(both.get("platformExcluded").is_none());
+    assert_eq!(both["needsNewerHost"], json!({ "keys": ["platforms"] }));
     let info = reg.info(&PluginId::parse("@acme/far").unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(&info.versions[0]).unwrap()["platforms"],
         json!(["freebsd-riscv64"])
     );
+    // Install is refused before the download, never a schema error after it.
+    let out = r.tmp.path().join("fetched.finpkg");
+    for id in ["@acme/far", "@acme/both"] {
+        let e = reg
+            .verified_target(&PluginId::parse(id).unwrap(), None, &out, r.clock.as_ref())
+            .expect_err("refused");
+        assert_eq!(e.code, "PLUGIN_HOST_TOO_OLD", "{id}: {e:?}");
+        assert_eq!(e.details["keys"], json!(["platforms"]), "{id}");
+        assert!(!out.exists(), "{id}: refused before the download");
+    }
 }
 
 /// Every key the first release writes, for a pack, a native plugin with `requires` and a node

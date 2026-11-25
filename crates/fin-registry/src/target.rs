@@ -167,12 +167,12 @@ impl TargetCustom {
         }
         serde_json::from_value(serde_json::Value::Object(m)).ok()
     }
-}
 
-impl TargetCustom {
     /// Why this host cannot use the version `raw` (its signed `custom`) describes, sorted: each
-    /// key `critical` lists that is in `raw` and this host does not know, and `kind` when its
-    /// value is one this host does not know (#652). Empty when it can.
+    /// key `critical` lists that is in `raw` and this host does not know, `kind` when its
+    /// value is one this host does not know, and `platforms` when it names a platform this host
+    /// does not know (the strict manifest would refuse it at plan, after a download; #652).
+    /// Empty when it can.
     pub fn needs_newer_host(
         &self,
         raw: &serde_json::Map<String, serde_json::Value>,
@@ -185,6 +185,9 @@ impl TargetCustom {
             .collect();
         if self.kind.known().is_none() {
             keys.push("kind".into());
+        }
+        if self.platforms.iter().any(|p| p.known().is_none()) {
+            keys.push("platforms".into());
         }
         keys.sort();
         keys.dedup();

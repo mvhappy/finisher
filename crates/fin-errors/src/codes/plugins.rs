@@ -89,10 +89,12 @@ pub const CODES: &[Entry] = &[
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginHostTooOld {
-    /// The plugin id and the version refused.
+    /// The plugin's id.
     pub id: String,
+    /// The version refused.
     pub version: String,
-    /// The signed keys this host does not understand (`kind` for a kind it does not know).
+    /// The signed keys this host does not understand (`kind` or `platforms` for a value it does
+    /// not know).
     pub keys: Vec<String>,
 }
 

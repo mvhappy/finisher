@@ -1601,13 +1601,17 @@ export interface PendingFull {
  */
 export interface PluginHostTooOld {
   /**
-   * The plugin id and the version refused.
+   * The plugin's id.
    */
   id: string;
   /**
-   * The signed keys this host does not understand (`kind` for a kind it does not know).
+   * The signed keys this host does not understand (`kind` or `platforms` for a value it does
+   * not know).
    */
   keys: string[];
+  /**
+   * The version refused.
+   */
   version: string;
 }
 /**
