@@ -6147,7 +6147,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 2,
+              "const": 3,
               "type": "integer"
             },
             "payload": {
@@ -10336,6 +10336,20 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Hashed"
+            }
+          ],
+          "description": "The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author\nis. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes\nas that author does; the owner's stack hashes as its name, `owner`."
         },
         "txId": {
           "$ref": "#/$defs/IdRef"

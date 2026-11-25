@@ -202,34 +202,36 @@ mod tests {
 
     #[test]
     fn writes_are_atomic_and_replace_a_link() {
-        let dir = tempfile::tempdir().unwrap();
-        write_json(dir.path(), "x.json", &json!({ "a": 1 })).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        // Its real path: a temp dir under a link (macOS `/tmp`) is refused as a link segment.
+        let dir = dunce::canonicalize(tmp.path()).unwrap();
+        write_json(dir.as_path(), "x.json", &json!({ "a": 1 })).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.path().join("x.json")).unwrap(),
+            fs::read_to_string(dir.as_path().join("x.json")).unwrap(),
             r#"{"a":1}"#
         );
         // A leftover temporary and a changed value.
-        fs::write(dir.path().join("x.json.tmp"), "junk").unwrap();
-        write_json(dir.path(), "x.json", &json!({ "a": 2 })).unwrap();
+        fs::write(dir.as_path().join("x.json.tmp"), "junk").unwrap();
+        write_json(dir.as_path(), "x.json", &json!({ "a": 2 })).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.path().join("x.json")).unwrap(),
+            fs::read_to_string(dir.as_path().join("x.json")).unwrap(),
             r#"{"a":2}"#
         );
-        assert!(!dir.path().join("x.json.tmp").exists());
+        assert!(!dir.as_path().join("x.json.tmp").exists());
         #[cfg(unix)]
         {
-            let outside = dir.path().join("outside");
+            let outside = dir.as_path().join("outside");
             fs::write(&outside, "keep").unwrap();
-            fs::remove_file(dir.path().join("x.json")).unwrap();
-            std::os::unix::fs::symlink(&outside, dir.path().join("x.json")).unwrap();
-            write_json(dir.path(), "x.json", &json!({ "a": 3 })).unwrap();
+            fs::remove_file(dir.as_path().join("x.json")).unwrap();
+            std::os::unix::fs::symlink(&outside, dir.as_path().join("x.json")).unwrap();
+            write_json(dir.as_path(), "x.json", &json!({ "a": 3 })).unwrap();
             assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
             assert_eq!(
-                fs::read_to_string(dir.path().join("x.json")).unwrap(),
+                fs::read_to_string(dir.as_path().join("x.json")).unwrap(),
                 r#"{"a":3}"#
             );
         }
-        let missing = dir.path().join("nope");
+        let missing = dir.as_path().join("nope");
         assert_eq!(
             write_json(&missing, "x.json", &json!({})).unwrap_err().code,
             "SHM_REFUSED"

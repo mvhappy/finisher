@@ -833,7 +833,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 ```json
 {"v":1,"id":"01JC…","ts":1794571200123,"session":"01JC…","source":"finNode",
- "kind":"log.commit","kv":2,
+ "kind":"log.commit","kv":3,
  "consent":{"rev":3,"purposes":["diagnostics"],"basis":"default"},
  "ctx":{"project":"01jb…","branch":"br1","txId":"01JC…","author":"k1:3f…",
         "actor":{"kind":"agent","session":"01JC…","call":"k1:9a…"}},
@@ -877,7 +877,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 **Kinds now:**
 - `session.start|end|unclean`, `consent.changed`;
-- `log.commit`, one per attempt to append to the op log (edits, undo, redo, merge, pick, revert, checkpoint, branch create and set, recovery), classified in `fin-node` from typed results and the store's dedupe signal: `record` with the txIds it links to, outcome `accepted|rebased|deduped|noOp|conflict|refused|dryRun`, error code, op-kind counts, `baseRev` and the number of revs it was rebased over, conflict codes and duration; with training, also the intent as committed (or as requested, on failure). No state snapshot is stored: a training example's context is only what was captured under training consent (see **Dataset builder**);
+- `log.commit`, one per attempt to append to the op log (edits, undo, redo, merge, pick, revert, checkpoint, branch create and set, recovery), classified in `fin-node` from typed results and the store's dedupe signal: `record` with the txIds it links to, outcome `accepted|rebased|deduped|noOp|conflict|refused|dryRun`, error code, op-kind counts, `baseRev` and the number of revs it was rebased over, conflict codes and duration; with training, also the intent as committed (or as requested, on failure). No state snapshot is stored: a training example's context is only what was captured under training consent (see **Dataset builder**). The intent keeps `seenRev` as stamped and a rollback's `stack` as a keyed hash (an agent session's stack, `agent:<role>:<session>`, the same hash as that author; the owner's stack the hash of its name, `owner`); `subject` is not journaled until the identity seam (#658). `log.commit` is at version 3 since #645; v2 lines are read as v3;
 - `cli.command` (registry name, flag names, keyed `argsHash`, duration, exit code, error code, online, dry run, txIds);
 - `rpc.stats`, `eval.stats`, `fonts.fetch`, `storage.state`, `error.internal`, `error.panic` (location and message hash; the message as content), `journal.dropped`.
 

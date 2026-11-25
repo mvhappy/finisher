@@ -5,7 +5,7 @@ import { FinRpcs } from "@finisher/contracts";
 import { expect, test } from "vitest";
 import { modelRpcs } from "../src/analysis/wiring.ts";
 import { assembleHandlers, type HandlerCtx } from "../src/handler-ctx.ts";
-import { SERVED_MODULES } from "../src/handlers.ts";
+import { HANDLER_MODULES } from "../src/generated/handlers-index.ts";
 
 /**
  * A stand-in context: every property, call and construction gives another stand-in. Building a
@@ -27,7 +27,7 @@ const ctx: HandlerCtx = new Proxy(standIn() as object, { get: (target, key) => (
 test("handler_tags_are_disjoint_and_complete", () => {
   const owner = new Map<string, string>();
   const duplicates: string[] = [];
-  for (const [path, rpcHandlers] of SERVED_MODULES) {
+  for (const [path, rpcHandlers] of HANDLER_MODULES) {
     for (const tag of Object.keys(rpcHandlers(ctx))) {
       const first = owner.get(tag);
       if (first !== undefined) duplicates.push(`${tag}: ${first} and ${path}`);
@@ -36,13 +36,13 @@ test("handler_tags_are_disjoint_and_complete", () => {
   }
   expect(duplicates).toEqual([]);
   expect([...owner.keys()].sort()).toEqual([...FinRpcs.requests.keys()].sort());
-  expect(Object.keys(assembleHandlers(SERVED_MODULES, ctx)).sort()).toEqual([...owner.keys()].sort());
+  expect(Object.keys(assembleHandlers(HANDLER_MODULES, ctx)).sort()).toEqual([...owner.keys()].sort());
 });
 
-test("every_module_but_handlers_ts_is_a_generated_index_entry", () => {
-  const paths = SERVED_MODULES.map(([p]) => p);
-  expect(paths.at(-1)).toBe("handlers.ts");
-  expect(paths.filter((p) => p === "handlers.ts")).toHaveLength(1);
+test("handlers_ts_holds_no_handler", () => {
+  const paths = HANDLER_MODULES.map(([p]) => p);
+  expect(paths).not.toContain("handlers.ts");
+  expect(new Set(paths).size).toBe(paths.length);
   expect(paths.length).toBeGreaterThan(15);
 });
 

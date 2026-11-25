@@ -83,7 +83,7 @@ export async function run() {
       const f = show(sd, cwd, "Footage", "a.mov");
       return f.fp !== null ? f : undefined;
     }, 60_000, () => "", 200);
-    if (!a.fp.startsWith("fp1:") || a.durationMs === null || a.durationMs < 1900) throw new Error(`a.mov probe: ${JSON.stringify(a)}`);
+    if (!a.fp.startsWith("fp2:") || a.durationMs === null || a.durationMs < 1900) throw new Error(`a.mov probe: ${JSON.stringify(a)}`);
     await probePass(sd, cwd);
     assertEqual(treeHash(root), before, "root_is_byte_identical_after_scan (first scan and probes)");
 

@@ -138,7 +138,9 @@ export async function run() {
     const ws = await connectWs(server);
     sockets.push(ws);
     const { rev: head, generation } = await ws.call("snapshot.get", { projectId, branch: "main" });
-    const tx = (txId, baseRev, ops) => ({ txId, author: "e2e", branch: "main", baseRev, schemaVersion: 2, ops });
+    // The model's schema version, as fin sent it (a tx of another version is SCHEMA_VERSION).
+    const { schemaVersion } = (await ws.call("tx.get", { projectId, txId: e1.txId })).tx;
+    const tx = (txId, baseRev, ops) => ({ txId, author: "e2e", branch: "main", baseRev, schemaVersion, ops });
     const stale = tx(`${marker}-stale`, head - 1, [
       { op: "clip.insert", id: "$c", track: "t1", at: "30", asset: id("a1"), sourceIn: "0", duration: "1" },
     ]);

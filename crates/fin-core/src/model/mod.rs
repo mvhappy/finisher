@@ -60,7 +60,16 @@ pub use transition_kind::{
 /// name and `params` (arch D47, #314). 10: a caption style's copied `safeArea` and its
 /// `origin`, `style.add`'s `safeArea` and `origin`, and the `style.setSafeArea` op (arch D48,
 /// #316; an additive step, arch D39).
-pub const SCHEMA_VERSION: u32 = 10;
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
+pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
+/// Version of the serialized model and op format: under the test-only skew features (#317),
+/// one synthetic step past the real one (`skew.probe` and `skewProbe`, [`SkewProbe`]).
+#[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
+
+/// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
+/// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
+pub const REAL_SCHEMA_VERSION: u32 = 10;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.
@@ -94,6 +103,20 @@ pub struct Project {
     pub styles: BTreeMap<String, CaptionStyle>,
     #[serde(default, skip_serializing_if = "Fonts::is_empty")]
     pub fonts: Fonts,
+    /// The synthetic step's member (test-only, #317), absent at its default.
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_probe: Option<SkewProbe>,
+}
+
+/// The value of [`Project::skew_probe`] (test-only, #317): `skew.probe` writes it; nothing
+/// writes `other` by default.
+#[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SkewProbe {
+    Seen,
+    Other,
 }
 
 impl Project {
@@ -156,6 +179,8 @@ pub fn new_project(id: String, name: String, rate: Rational) -> Result<Project, 
         assets: BTreeMap::new(),
         styles: BTreeMap::new(),
         fonts: Fonts::default(),
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe: None,
     })
 }
 
