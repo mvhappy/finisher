@@ -32,6 +32,8 @@ pub mod history;
 pub mod image;
 #[path = "item.rs"]
 pub mod item;
+#[path = "job.rs"]
+pub mod job;
 #[path = "keyframe.rs"]
 pub mod keyframe;
 #[path = "marker.rs"]
@@ -96,6 +98,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (diagnostics::ORDER, diagnostics::COMMANDS),
     (plugin::ORDER, plugin::COMMANDS),
     (registry::ORDER, registry::COMMANDS),
+    (job::ORDER, job::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -130,4 +133,5 @@ pub const ROWS: &[&[Row]] = &[
     diagnostics::ROWS,
     plugin::ROWS,
     registry::ROWS,
+    job::ROWS,
 ];
