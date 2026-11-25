@@ -264,7 +264,9 @@ class StandIns(unittest.TestCase):
         # with the stand-ins. A child process keeps NeMo out of this one.
         code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('c', sys.argv[1]); "
                 "c = importlib.util.module_from_spec(s); s.loader.exec_module(c); "
-                "c.stand_in_excluded_modules(); c.stand_in_for_nemo(); import nemo.collections.asr")
+                "c.stand_in_excluded_modules(); c.stand_in_for_nemo(); import nemo.collections.asr\n"
+                "from lightning.pytorch.loggers import NeptuneLogger\n"
+                "try:\n    NeptuneLogger()\nexcept RuntimeError:\n    pass\nelse:\n    sys.exit('NeptuneLogger was built')")
         run = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(HERE, "convert.py")],
                              capture_output=True, text=True, timeout=900)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])

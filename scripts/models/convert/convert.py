@@ -172,10 +172,13 @@ def stand_in_for_nemo():
         def __init__(self, training_telemetry_provider, call_on_app_start=True):
             self._provider = training_telemetry_provider
 
-    mod = types.ModuleType(ONE_LOGGER_PTL)
-    mod.__spec__ = importlib.machinery.ModuleSpec(ONE_LOGGER_PTL, None)
-    mod.TimeEventCallback = TimeEventCallback
-    sys.modules[ONE_LOGGER_PTL] = mod
+    try:  # a working integration is used as is; the stand-in replaces only a missing or broken one
+        importlib.import_module(ONE_LOGGER_PTL)
+    except Exception:
+        mod = types.ModuleType(ONE_LOGGER_PTL)
+        mod.__spec__ = importlib.machinery.ModuleSpec(ONE_LOGGER_PTL, None)
+        mod.TimeEventCallback = TimeEventCallback
+        sys.modules[ONE_LOGGER_PTL] = mod
     if not hasattr(loggers, "NeptuneLogger"):
         def refused(*_a, **_k):
             raise RuntimeError("NeptuneLogger: not in lightning >= 2.6; unused by the export")
