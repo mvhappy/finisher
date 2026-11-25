@@ -70,6 +70,10 @@ pub(crate) struct Auto {
     backup_since: Mutex<Option<Instant>>,
     compaction_since: Mutex<Option<Instant>>,
     backup: Mutex<Option<Running>>,
+    /// What a finished backup could not tell the store when its slot was reaped (a long call
+    /// had the store): the long call takes it ([`stop_backup`]), or the next reap tells the
+    /// store. Written only under the `backup` lock.
+    backup_unreported: Mutex<Unreported>,
     rebuild_since: Mutex<Option<Instant>>,
     rebuild: Mutex<Option<RunningRebuild>>,
     /// Test hooks: the quiet time required (`u64::MAX`: [`AUTO_IDLE`]), the pause inside
@@ -87,6 +91,7 @@ impl Default for Auto {
             backup_since: Mutex::new(None),
             compaction_since: Mutex::new(None),
             backup: Mutex::new(None),
+            backup_unreported: Mutex::new(None),
             rebuild_since: Mutex::new(None),
             rebuild: Mutex::new(None),
             idle_ms: AtomicU64::new(u64::MAX),
@@ -189,10 +194,19 @@ pub(crate) fn after_tick(inner: &Shared) -> bool {
 
 fn backup_running(inner: &Shared) -> bool {
     let mut slot = lock(&inner.auto.backup);
-    if slot.as_ref().is_some_and(|r| r.thread.is_finished()) {
-        // It reported to the store itself (the store was there when it finished).
-        if let Some(r) = slot.take() {
-            let _ = r.thread.join();
+    let mut done = lock(&inner.auto.backup_unreported).take();
+    if slot.as_ref().is_some_and(|r| r.thread.is_finished())
+        && let Some(r) = slot.take()
+    {
+        // It reported to the store itself (the store was there when it finished), or a long
+        // call had the store: its outcome is told now (#762).
+        done = r.thread.join().ok().flatten().or(done);
+    }
+    if let Some((job, outcome)) = done {
+        match &mut *lock(&inner.state) {
+            State::Open(s) => s.finish_backup(&job, &outcome),
+            // Kept for the long call that has the store (`stop_backup`).
+            _ => *lock(&inner.auto.backup_unreported) = Some((job, outcome)),
         }
     }
     slot.is_some()
@@ -236,9 +250,14 @@ fn start_backup(inner: &Shared) {
 /// Cancels a running automatic backup and waits for it to stop (a long call, `close`). What
 /// it did, when it could not tell the store (the caller has the store now).
 pub(crate) fn stop_backup(inner: &Shared) -> Unreported {
-    let running = lock(&inner.auto.backup).take()?;
+    // Under the slot's lock, as a reap keeps an outcome.
+    let (running, kept) = {
+        let mut slot = lock(&inner.auto.backup);
+        (slot.take(), lock(&inner.auto.backup_unreported).take())
+    };
+    let Some(running) = running else { return kept };
     running.cancel.cancel();
-    running.thread.join().ok().flatten()
+    running.thread.join().ok().flatten().or(kept)
 }
 
 fn rebuild_running(inner: &Shared) -> bool {
