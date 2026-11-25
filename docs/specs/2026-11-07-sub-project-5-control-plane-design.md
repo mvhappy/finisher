@@ -295,6 +295,8 @@ fin                                                    finisherd
 
 ### 4.4 The middleware chain
 
+*Design (2026-11-23, #230), built:* a handler module exports `rpcHandlers(ctx)`; `handlers.ts` holds no handler. It builds the one context (`handler-ctx.ts`) and wraps the generated index's tables (`assembleHandlers`, which refuses a tag two modules answer) in `withChain`.
+
 Every request passes the same stages, in order, in one place (`chain/chain.ts` `withChain`, Decision 14), for unary and stream RPCs alike:
 
 1. **Decode** (protocol, §4.3): `INVALID_REQUEST` on failure.
