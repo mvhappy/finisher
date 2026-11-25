@@ -2,7 +2,8 @@
 //! in [`crate::registry::commands`]. `fin library set` lists the human-only fields too: `fin`
 //! sends them and the server refuses them with `HUMAN_ONLY` (exit 7).
 
-use crate::commands::library::{self as lib, RefArgs};
+use crate::commands::library as lib;
+use crate::commands::library::RefArgs;
 use crate::commands::library_set::SetArgs;
 use crate::commands::{project, search};
 use crate::registry::{Command, act, read, schema_of};

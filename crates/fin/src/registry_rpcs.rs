@@ -78,24 +78,6 @@ pub(crate) const NONE: &[&str] = &[];
 
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
-    row!("project.create", rpc!("project.create"), &["dir", "name"]),
-    row!("project.open", rpc!("project.open"), &["dir", "projectId"]),
-    row!("project.list", rpc!("project.list"), NONE),
-    row!("project.status", rpc!("project.status"), P),
-    row!("project.takeover", rpc!("project.takeover"), P),
-    row!("project.verify", rpc!("project.verify"), P),
-    row!("project.rebuild", rpc!("project.rebuild"), P),
-    row!("project.compact", rpc!("project.compact"), P),
-    row!(
-        "project.recover",
-        rpc!("project.recover"),
-        &["projectId", "create", "importDir", "dismiss"]
-    ),
-    row!(
-        "project.acknowledge",
-        rpc!("project.acknowledgeRewind", "project.acknowledgeSalvage"),
-        P
-    ),
     row!("status", rpc!("project.status"), P),
     row!(
         "look",
