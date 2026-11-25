@@ -1,17 +1,21 @@
 //! A file's identity on Windows (plan 8C Decision 10): `GetFileInformationByHandleEx` with
 //! `FileIdInfo` (the volume serial and the 128-bit file id) and `FileBasicInfo` (the last write
-//! and change times, 100 ns ticks since 1601, kept as ns since 1970).
+//! and change times, 100 ns ticks since 1601, kept as ns since 1970). The file is opened with
+//! `FILE_FLAG_OPEN_REPARSE_POINT`, so a symlink or junction is opened itself, never followed, and
+//! refused as not a regular file, as `symlink_metadata` refuses it on Unix (#13).
 
 // A model file in the model store, never a library path.
 #![allow(clippy::disallowed_methods)]
 
 use std::fs;
 use std::io;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_BASIC_INFO, FILE_ID_INFO, FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+    FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
 };
 
 use super::store::FileIdentity;
@@ -24,13 +28,19 @@ fn ns(ticks: i64) -> i64 {
 }
 
 pub fn identity(name: &str, path: &Path) -> io::Result<FileIdentity> {
-    let file = fs::File::open(path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(io::Error::new(
+    let not_regular = || {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{} is not a regular file", path.display()),
-        ));
+        )
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(not_regular());
     }
     let handle = file.as_raw_handle();
     let mut id = FILE_ID_INFO::default();
@@ -53,6 +63,10 @@ pub fn identity(name: &str, path: &Path) -> io::Result<FileIdentity> {
     };
     if !ok {
         return Err(io::Error::last_os_error());
+    }
+    // Any reparse point (a symlink, a junction, a cloud placeholder's tag) is not the file itself.
+    if basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(not_regular());
     }
     Ok(FileIdentity {
         name: name.to_string(),
