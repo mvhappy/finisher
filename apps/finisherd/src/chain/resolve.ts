@@ -489,6 +489,15 @@ export function resolve(
   });
 }
 
+/**
+ * Whether the call writes or acts on a branch: its rule writes, or its payload names one of the
+ * rule's `targets` (a `presence.update` without a drag names none: it only shows where its
+ * sender looks, #691).
+ */
+export function actsOnBranch(rule: RpcRule, payload: unknown): boolean {
+  return rule.writes !== undefined || (rule.targets ?? []).some((f) => typeof field(payload, f) === "string");
+}
+
 /** The ids of the branches the call writes to or acts on (its `writes` and `targets` fields), through the store. */
 export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjects): Effect.Effect<ReadonlyArray<string>, FinError> {
   const projectId = field(payload, "projectId");
