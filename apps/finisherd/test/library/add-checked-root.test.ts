@@ -30,7 +30,7 @@ let registry: Registry;
 let between: () => void = () => undefined;
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-library-checked-")));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-library-checked-")));
   const serverData = join(tmp, "sd");
   mkdirSync(serverData, { mode: 0o700 });
   mkdirSync(join(tmp, "libs"));
@@ -98,16 +98,16 @@ describe("library.add adds the root the chain checked (#542)", () => {
     expect(registry.list()).toEqual([]);
   });
 
-  test.skipIf(WIN)("a_checked_add_of_a_root_that_is_not_canonical_is_refused", async () => {
+  test.skipIf(WIN)("an_add_of_a_root_that_is_not_canonical_is_refused_by_default", async () => {
     const real = join(tmp, "libs", "real");
     mkdirSync(real);
     const link = join(tmp, "libs", "via");
     symlinkSync(real, link);
     // What the chain hands on is canonical; anything else changed after the check.
-    const e = await Effect.runPromise(Effect.flip(registry.add({ root: link }, by, { checked: true })));
+    const e = await Effect.runPromise(Effect.flip(registry.add({ root: link }, by)));
     expect(e).toMatchObject({ code: "LIBRARY_ROOT_INVALID", details: { reason: "notCanonical" } });
     expect(registry.list()).toEqual([]);
-    // Unchecked (a direct caller), the registry still canonicalises it.
-    expect((await Effect.runPromise(registry.add({ root: link }, by))).root).toBe(real);
+    // A test's root in any spelling opts out: the registry canonicalises it.
+    expect((await Effect.runPromise(registry.add({ root: link }, by, { canonicalise: true }))).root).toBe(real);
   });
 });

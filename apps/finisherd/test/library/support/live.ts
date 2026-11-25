@@ -31,7 +31,7 @@ const rigs: LiveRig[] = [];
 const dirs: string[] = [];
 
 export function liveRoots(): string {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), "fin-libsvc-roots-")));
+  const d = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-libsvc-roots-")));
   dirs.push(d);
   return d;
 }
@@ -51,7 +51,7 @@ export interface LiveRigOptions {
 }
 
 export async function liveRig(opts: LiveRigOptions = {}): Promise<LiveRig> {
-  const serverData = opts.serverData ?? realpathSync(mkdtempSync(join(tmpdir(), "fin-libsvc-data-")));
+  const serverData = opts.serverData ?? realpathSync.native(mkdtempSync(join(tmpdir(), "fin-libsvc-data-")));
   if (opts.serverData === undefined) dirs.push(serverData);
   const jobsRoot = join(serverData, "jobs");
   mkdirSync(jobsRoot, { recursive: true, mode: 0o700 });

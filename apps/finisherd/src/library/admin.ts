@@ -23,7 +23,7 @@ const notFound = (id: string): FinError => new FinError({ code: "LIBRARY_NOT_FOU
  * resolves it to itself (#542).
  */
 export async function addLibrary(svc: LibraryService, input: NewLibrary, actor: Actor): Promise<{ library: LibraryView; job?: JobView }> {
-  const row = await exec(svc.registry.add(input, actor, { checked: true }));
+  const row = await exec(svc.registry.add(input, actor));
   await svc.attach(row, { isNew: true });
   const job = await svc.submitScan(row.id, { mode: "full", trigger: "add" });
   svc.usage.touch(row.id);
