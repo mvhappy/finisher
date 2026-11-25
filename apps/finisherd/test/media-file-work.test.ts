@@ -1,6 +1,7 @@
 // The media wiring's file work at open (`media/wiring.ts`: legacy conversion, then the hash fill
 // of every live branch) and on the store's `rebuilt` event (#762): one run per project at a time,
-// so an open-time rebuild, whose `rebuilt` the open queues itself, does not read every file twice.
+// so an open-time rebuild, whose `rebuilt` the open queues itself, does not read every file twice
+// at once; a `rebuilt` during a run is not swallowed: one more run follows it.
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import type { MediaCacheService } from "../src/media/cache.ts";
@@ -31,22 +32,24 @@ function started() {
 const settle = () => new Promise((r) => setTimeout(r, 50));
 
 describe("the file work at open and on rebuilt (#762)", () => {
-  test("a rebuilt event during the open's run joins it; a later one runs it again", async () => {
+  test("a rebuilt event during the open's run is one more run after it; a later one runs again", async () => {
     const { media, runs, release } = started();
     media.onOpened("p");
+    media.onRebuilt("p");
     media.onRebuilt("p");
     await settle();
     expect(runs).toEqual(["p"]);
     release();
     await settle();
-    expect(runs).toEqual(["p"]);
+    // The swap may have landed after the run passed its branch: one more run, not two.
+    expect(runs).toEqual(["p", "p"]);
     // Another project's run is its own.
     media.onRebuilt("q");
     await settle();
-    expect(runs).toEqual(["p", "q"]);
-    // A swap after the open's run has ended (a live seed rebuild) runs it again.
+    expect(runs).toEqual(["p", "p", "q"]);
+    // A swap after the runs have ended (a live seed rebuild) runs it again.
     media.onRebuilt("p");
     await settle();
-    expect(runs).toEqual(["p", "q", "p"]);
+    expect(runs).toEqual(["p", "p", "q", "p"]);
   });
 });

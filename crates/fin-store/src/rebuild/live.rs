@@ -408,17 +408,24 @@ impl Store {
     }
 }
 
+/// `SQLITE_IOERR_DATA` and `SQLITE_IOERR_CORRUPTFS`: I/O errors that report bad data.
+const IOERR_DATA: i32 = 10 | (32 << 8);
+const IOERR_CORRUPTFS: i32 = 10 | (33 << 8);
+
 /// A failure of the disk, not of the data (module docs): SQLite's disk full (`SQLITE_FULL`)
-/// or I/O error (`SQLITE_IOERR` and its extended codes), or an OS error that the disk is full
-/// (`ENOSPC`, a quota), the device failed (`EIO`) or the call may succeed later (`EAGAIN`,
-/// interrupted, timed out). Anything else, a corrupt or unreadable record among it, is not.
+/// or I/O error (`SQLITE_IOERR` and its extended codes but the two that report bad data), or
+/// an OS error that the disk is full (`ENOSPC`, a quota), the device failed (`EIO`) or the
+/// call may succeed later (`EAGAIN`, interrupted, timed out). Anything else, a corrupt or
+/// unreadable record among it, is not.
 fn transient(e: &StoreError) -> bool {
     use std::io::ErrorKind;
     match e {
-        StoreError::Db(rusqlite::Error::SqliteFailure(f, _)) => matches!(
-            f.code,
-            rusqlite::ErrorCode::DiskFull | rusqlite::ErrorCode::SystemIoFailure
-        ),
+        // Not `SQLITE_IOERR_DATA` (a checksum failure) or `SQLITE_IOERR_CORRUPTFS`: the data's.
+        StoreError::Db(rusqlite::Error::SqliteFailure(f, _)) => {
+            f.code == rusqlite::ErrorCode::DiskFull
+                || f.code == rusqlite::ErrorCode::SystemIoFailure
+                    && !matches!(f.extended_code, IOERR_DATA | IOERR_CORRUPTFS)
+        }
         StoreError::Io { source, .. } => {
             matches!(
                 source.kind(),
@@ -435,3 +442,26 @@ fn transient(e: &StoreError) -> bool {
 
 /// `EIO` (the same on Linux and macOS).
 const EIO: i32 = 5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sqlite(code: i32) -> StoreError {
+        StoreError::Db(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(code),
+            None,
+        ))
+    }
+
+    /// A disk's failure waits and retries; an I/O error that reports bad data is the data's.
+    #[test]
+    fn transient_is_the_disks_not_the_datas() {
+        assert!(transient(&sqlite(rusqlite::ffi::SQLITE_FULL)));
+        assert!(transient(&sqlite(rusqlite::ffi::SQLITE_IOERR)));
+        assert!(transient(&sqlite(rusqlite::ffi::SQLITE_IOERR_WRITE)));
+        assert!(!transient(&sqlite(IOERR_DATA)));
+        assert!(!transient(&sqlite(IOERR_CORRUPTFS)));
+        assert!(!transient(&sqlite(rusqlite::ffi::SQLITE_CORRUPT)));
+    }
+}

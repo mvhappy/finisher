@@ -219,10 +219,19 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
    * open's run (it waits for a quiet engine and every record exported) and starts a run of its own.
    */
   const running = new Map<string, Promise<void>>();
+  // A call while a run is in flight (a `rebuilt` during the open's run) is not swallowed: one
+  // more run follows it, which finds what the first hashed already known (#762).
+  const again = new Set<string>();
   const fileWorkOnce = (id: string): Promise<void> => {
     const now = running.get(id);
-    if (now !== undefined) return now;
-    const run = fileWork(id).finally(() => running.delete(id));
+    if (now !== undefined) {
+      again.add(id);
+      return now;
+    }
+    const run = fileWork(id).finally(() => {
+      running.delete(id);
+      if (again.delete(id)) void fileWorkOnce(id);
+    });
     running.set(id, run);
     return run;
   };
