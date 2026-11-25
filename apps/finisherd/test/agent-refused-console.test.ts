@@ -56,7 +56,7 @@ const DENY = { id: "colon", effect: "deny", command: "tool:Read(${project}/docs/
 const ALLOW = { id: "nul", effect: "allow", command: "tool:Read(${project}/NUL)" };
 const GOOD = { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" };
 const DENY_LINE =
-  "skipped in finisher.remembered.json: colon (refusedSegment): deny tool:Read(${project}/docs/a:b.md) does NOT apply on any server: a path segment holds ':' or is a Windows device name. Remove the line with `finisherd agent rules rm colon --project <p>`, then rename the file, or deny its host path on each server (`finisherd agent rules add deny '<tool>(<absolute path>)' --project <p>`).";
+  "skipped in finisher.remembered.json: colon (refusedSegment): deny tool:Read(${project}/docs/a:b.md) does NOT apply on any server: a path segment holds ':' or is a Windows device name. Remove the line with `finisherd agent rules rm colon --project <p>`, then rename the file, or deny its host path on each server (`finisherd agent rules add deny 'tool:Read(<absolute path to the project>/docs/a:b.md)' --project <p>`).";
 const ALLOW_LINE =
   "skipped in finisher.remembered.json: nul (refusedSegment): allow tool:Read(${project}/NUL) lifts nothing: a path segment holds ':' or is a Windows device name. Remove the line with `finisherd agent rules rm nul --project <p>`; answer the card again and remember it for this machine (projectLocal).";
 const write = (dir: string, portable: unknown[]) => writeFileSync(join(dir, REMEMBERED_FILE), encodeRemembered({ version: 1, rules: [], portable }));

@@ -113,6 +113,9 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
 /** An entry of `rememberedSkipped` as the server answers it (contracts `AgentRulesListSuccess`). */
 type Skipped = { id?: string; reason: string; effect?: string; command?: string };
 
+/** A refused portable command with its root replaced by `<absolute path to the project>` (the deny hint, #751 review). */
+const hostForm = (command: string): string => command.replace("${project}", "<absolute path to the project>");
+
 const REFUSED_WHY = "a path segment holds ':' or is a Windows device name";
 
 /**
@@ -126,7 +129,7 @@ export function skippedLines(skipped: readonly Skipped[] | undefined): string[] 
     if (k.reason === "refusedSegment" && k.id !== undefined && k.command !== undefined) {
       const rm = `\`finisherd agent rules rm ${safe(k.id)} --project <p>\``;
       return k.effect === "deny"
-        ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path on each server (\`finisherd agent rules add deny '<tool>(<absolute path>)' --project <p>\`).`
+        ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path on each server (\`finisherd agent rules add deny '${safe(hostForm(k.command))}' --project <p>\`).`
         : `${head} (refusedSegment): allow ${safe(k.command)} lifts nothing: ${REFUSED_WHY}. Remove the line with ${rm}; answer the card again and remember it for this machine (projectLocal).`;
     }
     return `${head} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`;

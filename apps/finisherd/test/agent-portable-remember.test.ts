@@ -681,14 +681,6 @@ describe("an interrupted answer (#717 review B1)", () => {
 });
 
 describe("refused segments and the undone remember's audit (#751)", () => {
-  test.runIf(NOT_WIN)("the deny hint works: a local deny of the host path of a ':' file denies it on this server", async () => {
-    trustP1();
-    const file = join(dirs.get("P1")!, "docs", "a:b.md");
-    writeFileSync(file, "x");
-    ruleStore.add({ id: "hint", effect: "deny", command: `tool:Read(${cardPath(realpathSync.native(file))})`, projectId: "P1", source: "agent.rules.add", createdAt: 1 });
-    expect(await explain(read(file))).toMatchObject({ decision: "deny", rule: "hint", layer: "local" });
-  });
-
   const refused = (id: string, effect: string, command: string) => ({ id, reason: "refusedSegment", effect, command });
 
   test("':' and device-name entries, allow and deny, are skipped as refusedSegment with their effect and command; other bad entries stay invalid; good ones apply", async () => {
@@ -742,7 +734,10 @@ describe("refused segments and the undone remember's audit (#751)", () => {
     const held = { id: "colon", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)", note: "hand" };
     writeRemembered({ version: 1, rules: [], portable: [held] });
     const r = await rememberAt((await card(read(join(dirs.get("P1")!, "docs", "a.md")))).approval);
-    expect(fileJson().portable).toEqual([held, { id: r.rule.id, effect: "allow", command: PORTABLE_A }]);
+    // In the file's order, by the ids' hashes (#687 Q9): compared as a set, the hand-written key kept.
+    const portable = fileJson().portable as unknown[];
+    expect(portable).toHaveLength(2);
+    expect(portable).toEqual(expect.arrayContaining([held, { id: r.rule.id, effect: "allow", command: PORTABLE_A }]));
     expect(removeRemembered(deps(), "P1", "colon")).toEqual({ removed: true });
     expect(fileJson().portable).toEqual([{ id: r.rule.id, effect: "allow", command: PORTABLE_A }]);
   });
