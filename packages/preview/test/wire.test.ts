@@ -61,6 +61,8 @@ describe("wire", () => {
         expected: { incarnation: "an-older-database", n: 0 },
       },
       fix: "read main again (snapshot.get) and subscribe from that rev",
+      // The class the server stamped (#323 Task 3b).
+      class: "conflict",
     });
   });
 
