@@ -87,6 +87,8 @@ const EXPORT_NAMES = [
   "probe",
   "probeAsMatte",
   "probeBeneath",
+  "processEnvironment",
+  "processIds",
   "processInfo",
   "processStartTime",
   "qrSvg",

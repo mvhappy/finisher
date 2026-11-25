@@ -5,7 +5,7 @@
 use std::borrow::{Borrow, Cow};
 use std::ops::Deref;
 
-use fin_core::CommittedTx;
+use fin_core::{CommittedTx, Project};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -111,4 +111,18 @@ impl JsonSchema for ServedTx {
     fn inline_schema() -> bool {
         CommittedTx::inline_schema()
     }
+}
+
+/// `project` as a snapshot carries it (arch D39, #637): its JSON with the reader floor under
+/// `minModelSchemaVersion` when it is below the version (`fin_core::upgrade::floor_for`),
+/// omitted otherwise. The one marking of a stored snapshot row (`db::insert_snapshot_marked`)
+/// and of the project `snapshot.get` serves, so the row and the wire cannot drift.
+pub fn served_project(project: &Project) -> serde_json::Result<Value> {
+    let mut v = serde_json::to_value(project)?;
+    if let (Some(floor), Value::Object(map)) =
+        (fin_core::upgrade::floor_for(project.schema_version), &mut v)
+    {
+        map.insert(fin_core::upgrade::SNAPSHOT_FLOOR_KEY.into(), floor.into());
+    }
+    Ok(v)
 }

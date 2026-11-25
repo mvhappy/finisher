@@ -994,6 +994,7 @@ pub fn commit(
     let t = fin_core::canonicalize(p, &t).unwrap();
     let a = apply_tx(p, &t, ids).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev,
         tx: t,
         diff: a.diff,
@@ -1014,6 +1015,7 @@ pub fn undo(
     t.base_rev = rev - 1;
     let a = apply_internal(p, &t, &mut MemIds::after(p)).ok()?;
     let c = CommittedTx {
+        min_schema_version: None,
         rev,
         tx: t,
         diff: a.diff,
