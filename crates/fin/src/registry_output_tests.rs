@@ -264,6 +264,9 @@ fn all_closed(v: &Value, at: &str, out: &mut Vec<String>) {
 const OPEN_DEFS: &[&str] = &[
     // `fin_core`'s, in `fin-store`'s `RecoverGroup` and `ReviewPlan`.
     "/$defs/Conflict",
+    // `fin_core`'s journal `events::Actor` (a stored shape: its reads stay tolerant), the
+    // schema of a `ReviewPlan` entry's `actor` (#571).
+    "/$defs/Actor",
     // `fin-store`'s, in its `ReviewPlan`'s heads.
     "/$defs/Generation",
     // `fin_core`'s worker diagnostics (`events::payloads`), in `fin media probe`'s `media`.
