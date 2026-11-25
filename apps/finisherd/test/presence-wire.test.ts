@@ -104,7 +104,10 @@ const settle = () => new Promise((r) => setTimeout(r, 150));
 const at = { generation: { incarnation: "i1", n: 0 }, rev: 0 };
 const view = (time = "1") => ({ timeline: "tl1", playhead: { time }, selection: [{ kind: "item", id: "c1" }] });
 const drag = (branch: string) => ({ at, drag: { branch, ops: [{ op: "item.move", id: "c1", by: "1" }] } });
-const states = (got: PresenceItem[]) => got.filter((i): i is Extract<PresenceItem, { type: "state" }> => i.type === "state");
+// The wire names a state item's view `presence` (#571; the Type side keeps `state`): these tests read raw frames.
+type StateItem = Extract<PresenceItem, { type: "state" }>;
+type WireState = Omit<StateItem, "state"> & { presence: StateItem["state"] };
+const states = (got: PresenceItem[]) => (got as unknown as Array<{ type: string }>).filter((i): i is WireState => i.type === "state");
 const lefts = (got: PresenceItem[]) => got.filter((i): i is Extract<PresenceItem, { type: "left" }> => i.type === "left");
 const READ = ["server.read", "project.read"];
 const WRITE = [...READ, "project.write"];
@@ -118,7 +121,7 @@ describe("reach", () => {
     const onQ = watch(await ws(), Q);
     await until(() => onQ.got.length > 0, "Q's state");
     await settle();
-    expect(states(onQ.got).map((s) => s.state.playhead?.time)).toEqual(["8"]);
+    expect(states(onQ.got).map((s) => s.presence.playhead?.time)).toEqual(["8"]);
     // A credential reaching only Q neither publishes to P nor subscribes there.
     const qOnly = await mcp({ scopes: WRITE, projects: [Q] });
     expect(code(await update(qOnly, view("9"), "main", P))).toBe("PROJECT_NOT_FOUND");
@@ -128,7 +131,7 @@ describe("reach", () => {
     const onP = watch(await socket(), P);
     await until(() => onP.got.length > 0, "P's state");
     await settle();
-    expect(states(onP.got).map((s) => s.state.playhead?.time)).toEqual(["7"]);
+    expect(states(onP.got).map((s) => s.presence.playhead?.time)).toEqual(["7"]);
   });
 
   test("update_on_unwritable_branch_refused", async () => {
@@ -149,9 +152,9 @@ describe("reach", () => {
     await until(() => states(seen.got).length >= 3, "three senders");
     await settle();
     // No refused drag reached a subscriber: the only drags are the accepted ones.
-    const drags = states(seen.got).flatMap((s) => (s.state.drag === undefined ? [] : [s.state.drag.branch]));
+    const drags = states(seen.got).flatMap((s) => (s.presence.drag === undefined ? [] : [s.presence.drag.branch]));
     expect(drags.sort()).toEqual(["feat", "main"]);
-    const onMain = states(seen.got).filter((s) => s.state.drag !== undefined && s.state.drag.branch === "main");
+    const onMain = states(seen.got).filter((s) => s.presence.drag !== undefined && s.presence.drag.branch === "main");
     expect(onMain.map((s) => s.sender.kind)).toEqual(["local"]);
   });
 });
@@ -169,9 +172,9 @@ describe("senders", () => {
     const got = states(watcher.got);
     expect(got.map((s) => s.sender.id)).toEqual(["local", "local"]);
     expect(new Set(got.map((s) => s.connection)).size).toBe(2);
-    expect(got.map((s) => s.state.playhead?.time).sort()).toEqual(["1", "2"]);
+    expect(got.map((s) => s.presence.playhead?.time).sort()).toEqual(["1", "2"]);
     // Each window sees the other, never itself.
-    expect(states(own1.got).map((s) => s.state.playhead?.time)).toEqual(["2"]);
+    expect(states(own1.got).map((s) => s.presence.playhead?.time)).toEqual(["2"]);
   });
 
   test("socket_close_emits_left", async () => {
@@ -180,7 +183,7 @@ describe("senders", () => {
     await accepted(bySocket, view("1"));
     await accepted(byWs, view("2"));
     await until(() => states(watcher.got).length >= 2, "both states");
-    const conn = (time: string) => states(watcher.got).find((s) => s.state.playhead?.time === time)!.connection;
+    const conn = (time: string) => states(watcher.got).find((s) => s.presence.playhead?.time === time)!.connection;
     await bySocket.close();
     await until(() => lefts(watcher.got).length >= 1, "the socket's left");
     expect(lefts(watcher.got).map((l) => l.connection)).toEqual([conn("1")]);
@@ -214,7 +217,7 @@ describe("senders", () => {
     const again = watch(await socket());
     await until(() => again.got.length > 0, "the remaining state");
     await settle();
-    expect(states(again.got).map((s) => s.state.playhead?.time)).toEqual(["3"]);
+    expect(states(again.got).map((s) => s.presence.playhead?.time)).toEqual(["3"]);
   });
 });
 
@@ -231,9 +234,9 @@ describe("delivery", () => {
       if (i === N / 2) watcher = watch(viewer);
       expect(await accepted(sender, view(String(i)))).toEqual({ accepted: true });
     }
-    await until(() => states(watcher!.got).at(-1)?.state.playhead?.time === String(N), "the last state");
+    await until(() => states(watcher!.got).at(-1)?.presence.playhead?.time === String(N), "the last state");
     await settle();
-    const times = states(watcher!.got).map((s) => Number(s.state.playhead?.time));
+    const times = states(watcher!.got).map((s) => Number(s.presence.playhead?.time));
     expect(times.at(-1)).toBe(N);
     // Never back in time.
     expect([...times].sort((a, b) => a - b)).toEqual(times);
