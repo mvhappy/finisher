@@ -11978,13 +11978,13 @@
       "additionalProperties": false,
       "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
       "properties": {
-        "branchReach": {
+        "branch": {
           "allOf": [
             {
               "$ref": "#/$defs/RightsBranch"
             }
           ],
-          "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
+          "description": "Set for an agent session: its branch subtree."
         },
         "class": {
           "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -21814,11 +21814,25 @@
       ]
     },
     "Reach": {
-      "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReachAll"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
+    },
+    "ReachAll": {
+      "description": "`\"all\"`: every project (or library) of this server.",
+      "enum": [
+        "all"
+      ],
+      "type": "string"
     },
     "ReadOnly": {
       "properties": {

@@ -424,7 +424,7 @@ describe("timeouts and rights", () => {
     expect(job!.via).toEqual({ plugin: `${PLUGIN}@1.0.0` });
     expect(job!.projectId).toBe(b.projectId);
     expect(job!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, scopes: ["project.read"], projects: [b.projectId], branchReach: { root, subtree: true } });
-    expect((job!.rights as { grants: Permission[] }).grants).toEqual([{ perm: "project:read" }, observe("PreCommand")]);
+    expect(job!.rights?.grants).toEqual([{ perm: "project:read" }, observe("PreCommand")]);
     // Host calls of a hook job pin no branch: no project reads (least privilege).
     const steered = await until(() => nodes(session.id).find((x) => x.kind === "userMessage" && payloadOf(x).trigger === "hook"), "the steer");
     expect(String(payloadOf(steered).text)).toContain('"error":"BRANCH_NOT_ALLOWED"');
@@ -793,7 +793,7 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     }, "the guard's job");
     expect((mine[0]!.params as { request: HookRequest }).request.event).toBe("PreCommand");
     expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branchReach: { root: session.base.branch, subtree: false } });
-    expect((mine[0]!.rights as { scopes: string[] }).scopes).toEqual(["project.read"]);
+    expect(mine[0]!.rights?.scopes).toEqual(["project.read"]);
   });
 
   test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {

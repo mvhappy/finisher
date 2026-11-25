@@ -33,7 +33,7 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { CapabilitiesCache } from "./caps.ts";
-import { isMaking, joinedView, systemJobs } from "./join.ts";
+import { isMaking, joinedView, renamed, systemJobs } from "./join.ts";
 import type { PcmService } from "./pcm.ts";
 import type { ThumbsService } from "./thumbs.ts";
 import type { WaveService } from "./wave.ts";
@@ -174,7 +174,7 @@ function errorOf(job: JobView): FinError {
 function resultOf(job: JobView, fingerprint: string): ProxyResult | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (r as unknown as ProxyResult) : undefined;
+  return isObj(r) ? (renamed(r, { decoder: "decoderName", size: "dimensions" }) as unknown as ProxyResult) : undefined;
 }
 
 const MAKING = new Set(["queued", "running", "paused"]);

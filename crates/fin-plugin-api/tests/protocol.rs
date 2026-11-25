@@ -251,8 +251,8 @@ fn job_rights_round_trip() {
         "class": "agent:S0",
         "scopes": ["project.read", "project.write"],
         "projects": ["p1"],
-        "branchReach": { "root": "b1", "subtree": true },
-        "libraries": ["*"],
+        "branch": { "root": "b1", "subtree": true },
+        "libraries": "all",
         "grants": [{ "perm": "project:read" }, { "perm": "project:write" }],
         "rightsHash": "0123456789abcdef0123456789abcdef",
         "generation": 3
@@ -268,7 +268,7 @@ fn job_rights_round_trip() {
     assert!(r.libraries.includes("any"));
     refuses_extra::<JobRights>(v.clone());
     let mut no_branch = v.clone();
-    no_branch.as_object_mut().unwrap().remove("branchReach");
+    no_branch.as_object_mut().unwrap().remove("branch");
     assert_eq!(round::<JobRights>(no_branch).branch, None);
     // No scope outside the four of spec §3.7 parses: a human-only or admin scope is not representable.
     for bad in [
@@ -297,14 +297,6 @@ fn job_rights_round_trip() {
         ]
     );
     assert!(serde_json::from_value::<Reach>(json!("some")).is_err());
-    // #571: a reach is always a list, `["*"]` for every one; the old `"all"` and a `*` beside ids are refused.
-    assert!(serde_json::from_value::<Reach>(json!("all")).is_err());
-    assert!(serde_json::from_value::<Reach>(json!(["*", "p1"])).is_err());
-    assert_eq!(
-        serde_json::from_value::<Reach>(json!(["*"])).unwrap(),
-        Reach::All
-    );
-    assert_eq!(serde_json::to_value(Reach::All).unwrap(), json!(["*"]));
 }
 
 #[test]

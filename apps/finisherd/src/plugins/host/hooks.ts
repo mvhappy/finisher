@@ -51,7 +51,7 @@ import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
-import { type Invoker, reaches, reachesEvery, type SessionReach, sessionReach } from "./rights.ts";
+import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
 /** A handler's timeout without one in its manifest, and the most it may give (`DEFAULT_HOOK_TIMEOUT_S`, `MAX_HOOK_TIMEOUT_S`). */
 export const DEFAULT_HOOK_TIMEOUT_S = 10;
@@ -201,7 +201,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
     if (row.source === "dev" && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
-    if (at.projectId === undefined) return reachesEvery(rights.projects) ? undefined : "a server-scoped event reaches only rights over every project";
+    if (at.projectId === undefined) return rights.projects === "all" ? undefined : "a server-scoped event reaches only rights over every project";
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
 

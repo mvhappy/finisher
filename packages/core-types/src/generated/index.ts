@@ -2741,12 +2741,19 @@ export type JobHostKillReason =
  */
 export type JobHostQos = "normal" | "utility" | "background";
 /**
- * Which projects or libraries a job reaches: a list of ids, `["*"]` for every one.
+ * Which projects or libraries a job reaches: `"all"` or a list of ids.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Reach".
  */
-export type Reach = string[];
+export type Reach = ReachAll | string[];
+/**
+ * `"all"`: every project (or library) of this server.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReachAll".
+ */
+export type ReachAll = "all";
 /**
  * A sub-project 5 scope a plugin job may hold, each from one permission (spec §3.7):
  * `project:read` → `project.read`; `project:write` → `project.write` (only the `tx.commit` of
@@ -10226,10 +10233,9 @@ export interface JobMemoryRule {
  */
 export interface JobRights {
   /**
-   * Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`
-   * names a branch by reference).
+   * Set for an agent session: its branch subtree.
    */
-  branchReach?: RightsBranch;
+  branch?: RightsBranch;
   /**
    * The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,
    * `system`, or `<kind>:<id>` for any other invoker.

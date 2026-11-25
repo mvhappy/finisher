@@ -97,3 +97,19 @@ export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued"
 
   return { note: (key, job) => void byKey.set(key, job), join };
 }
+
+/**
+ * A stored job result with its keys as answers name them now: a result keeps the shape it was
+ * stored in (#571 review: stored shapes never change), so one written before a rename is read
+ * with `renames` (`{old: new}`) applied where the new key is absent.
+ */
+export function renamed(r: Readonly<Record<string, unknown>>, renames: Readonly<Record<string, string>>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  for (const [from, to] of Object.entries(renames)) {
+    if (from in out && !(to in out)) {
+      out[to] = out[from];
+      delete out[from];
+    }
+  }
+  return out;
+}

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { JobOwner, JobView } from "@finisher/contracts";
-import { SCOPES } from "@finisher/contracts";
+import { isJobRights, SCOPES } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
@@ -28,6 +28,7 @@ import { holderView, LEGACY_AUTHDATA, LEGACY_DATA, PLUGIN_DATA, sweepHolderData 
 import { bareKey, keyTmpDir, principalClass, sessionRoots, sessionRootsStrict } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { rightsFor, rightsHash } from "../src/plugins/host/rights.ts";
+import { checkProject } from "../src/plugins/host/reach.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
@@ -174,13 +175,33 @@ describe("authority keys", () => {
     const reordered = rightsFor({ invoker: { kind: "mcp", id: "m", scopes: ["library.read", "project.read"], projects: ["p1", "p2"] }, grants: [{ perm: "project:read" }, { perm: "media:read" }], class: "mcp:m" });
     expect(reordered.rightsHash).toBe(base.rightsHash);
     expect(rightsHash({ ...base, principal: { kind: "mcp", id: "other" } } as never)).toBe(base.rightsHash);
-    for (const changed of [{ class: "mcp:n" }, { scopes: ["project.read"] }, { projects: ["p1"] }, { libraries: [] }, { branchReach: { root: "b", subtree: true } }, { branchReach: { root: "b", subtree: false } }, { grants: [{ perm: "project:read" }] }]) {
+    for (const changed of [{ class: "mcp:n" }, { scopes: ["project.read"] }, { projects: ["p1"] }, { libraries: [] }, { branch: { root: "b", subtree: true } }, { branch: { root: "b", subtree: false } }, { grants: [{ perm: "project:read" }] }]) {
       expect(rightsHash({ ...base, ...changed } as never), JSON.stringify(changed)).not.toBe(base.rightsHash);
     }
     expect(classSlug("agent:01ABC")).toBe("agent-01ABC");
     expect(classSlug("odd/class")).toMatch(/^x[0-9a-f]{16}$/);
     expect(parseAuthorityKey(`agent-01ABC.${base.rightsHash}.3`)).toEqual({ slug: "agent-01ABC", hash: base.rightsHash, generation: 3 });
     expect(parseAuthorityKey("../x")).toBeUndefined();
+  });
+
+  test("rights stored before #571 still authorise and hash the same (stored shapes never change)", () => {
+    // A queued plugin job's row from before the output pass: `branch` and `"all"`, as stored.
+    const stored = {
+      principal: { kind: "agent", id: "s1" },
+      class: "agent:s1",
+      scopes: ["project.read"],
+      projects: "all",
+      branch: { root: "b1", subtree: true },
+      libraries: "all",
+      grants: [{ perm: "project:read" }],
+      generation: 0,
+    } as const;
+    const hash = rightsHash(stored as never);
+    // Pinned: the hash an authority key and its stored generation were made with.
+    expect(hash).toBe("84808db672f134813f8427fe0f05ef1f");
+    const row = { ...stored, rightsHash: hash };
+    expect(isJobRights(row)).toBe(true);
+    expect(checkProject(row as never, "any-project")).toBeUndefined();
   });
 
   test("generations persist in control.db", async () => {

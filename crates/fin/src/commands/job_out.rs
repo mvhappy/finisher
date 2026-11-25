@@ -1,11 +1,12 @@
 //! The `job` group's and `fin wait`'s answers (arch D54 outputs, #325 Task 4c): the server's
 //! `jobs.*` answers as [`super::run`] and [`super::wait`] pass them on unchanged
 //! (`@finisher/contracts`, `job-rpcs.ts` and `jobs.ts`). A job is [`JobView`], `JobViewSchema`;
-//! its rights are fin-plugin-api's [`JobRights`]. Its params and result stay `Value` (each
-//! kind's own, see [`JobView`]).
+//! its rights are [`JobRightsView`], fin-plugin-api's `JobRights` as the wire shows them. Its
+//! params and result stay `Value` (each kind's own, see [`JobView`]).
 
 use crate::registry_output::UnixMs;
-use fin_plugin_api::protocol::JobRights;
+use fin_plugin_api::permission::Permission;
+use fin_plugin_api::protocol::{PluginScope, RightsBranch, RightsPrincipal};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,6 +27,26 @@ pub struct LsOutput {
 pub struct TargetOutput {
     pub jobs: Vec<JobView>,
     pub dispatch: Dispatch,
+}
+
+/// A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's
+/// `JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch
+/// subtree is `branchReach` (`branch` names a branch by reference), and a reach is always a
+/// list of ids, `["*"]` for every one (stored `"all"`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JobRightsView {
+    pub principal: RightsPrincipal,
+    pub class: String,
+    pub scopes: Vec<PluginScope>,
+    pub projects: Vec<String>,
+    /// Set for an agent session: its branch subtree.
+    #[serde(default)]
+    pub branch_reach: Option<RightsBranch>,
+    pub libraries: Vec<String>,
+    pub grants: Vec<Permission>,
+    pub rights_hash: String,
+    pub generation: u64,
 }
 
 /// Whether `pause --all` holds dispatch.
@@ -63,7 +84,7 @@ pub struct JobView {
     pub via: Option<JobVia>,
     /// A plugin job's rights (only the plugin host sets them).
     #[serde(default)]
-    pub rights: Option<JobRights>,
+    pub rights: Option<JobRightsView>,
     /// The project's id.
     #[serde(default)]
     pub project_id: Option<String>,

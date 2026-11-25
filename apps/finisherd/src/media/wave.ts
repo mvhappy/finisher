@@ -16,7 +16,7 @@ import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_WAVEFORM } from "../jobs/kinds/media.waveform.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import { isMaking, joinedView, systemJobs } from "./join.ts";
+import { isMaking, joinedView, renamed, systemJobs } from "./join.ts";
 import { PCM_WAIT_MS, type PcmService, endedWithout, errorOf } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER } from "./proxy.ts";
 
@@ -66,7 +66,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 function resultOf(job: JobView, fingerprint: string): WaveResult | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (r as unknown as WaveResult) : undefined;
+  return isObj(r) ? (renamed(r, { levels: "levelsTotal" }) as unknown as WaveResult) : undefined;
 }
 
 export function makeWaveService(deps: WaveServiceDeps): WaveService {

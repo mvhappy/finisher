@@ -3,7 +3,7 @@
 // `Schema.Type` of them. The envelope, the params of each kind, `JobDone` and `WorkerExit`
 // are Rust types (`@finisher/core-types`).
 import type { JobRights as GeneratedJobRights } from "@finisher/core-types";
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { isAgentSession } from "./principal-is.ts";
 
 export const PRIORITIES = ["interactive", "normal", "background"] as const;
@@ -28,29 +28,65 @@ export type JobOwner = typeof JobOwnerSchema.Type;
 export const JobViaSchema = Schema.Struct({ plugin: Schema.String });
 export type JobVia = typeof JobViaSchema.Type;
 
+/** A reach on the wire: a list of ids, `["*"]` for every one (#571). */
+const ReachWire = Schema.Array(Schema.String);
+const RightsWire = Schema.Struct({
+  principal: Schema.Struct({ kind: Schema.String, id: Schema.String }),
+  class: Schema.String,
+  scopes: Schema.Array(Schema.String),
+  projects: ReachWire,
+  branchReach: Schema.optionalKey(Schema.Struct({ root: Schema.String, subtree: Schema.Boolean })),
+  libraries: ReachWire,
+  grants: Schema.Array(Schema.Unknown),
+  rightsHash: Schema.String,
+  generation: Schema.Number,
+});
+type RightsWire = typeof RightsWire.Type;
+const reachOut = (r: GeneratedJobRights["projects"]): ReadonlyArray<string> => (r === "all" ? ["*"] : r);
+const reachIn = (r: ReadonlyArray<string>): GeneratedJobRights["projects"] => (r.length === 1 && r[0] === "*" ? "all" : [...r]);
+
+/** `rights` as the wire shows them (#571): `branch` → `branchReach`, a reach always a list. */
+export function rightsToWire(r: GeneratedJobRights): RightsWire {
+  const { branch, projects, libraries, ...rest } = r;
+  return { ...rest, projects: reachOut(projects), libraries: reachOut(libraries), ...(branch == null ? {} : { branchReach: branch }) };
+}
+
+/** The stored shape of rights read from the wire ([`rightsToWire`]'s inverse). */
+export function rightsFromWire(w: RightsWire): GeneratedJobRights {
+  const { branchReach, projects, libraries, ...rest } = w;
+  return { ...rest, projects: reachIn(projects), libraries: reachIn(libraries), ...(branchReach === undefined ? {} : { branch: branchReach }) } as GeneratedJobRights;
+}
+
 /**
  * A plugin job's rights, invoker ∩ grants (sp8b Decision 8): fin-plugin-api's generated
- * `JobRights`. Only the host builds them (a plugin kind is never submitted by RPC), so the wire
- * carries them as given; `isJobRights` is the shape check the engine applies at submit.
+ * `JobRights`, as the job row stores them and `rightsHash` hashes them. Only the host builds
+ * them (a plugin kind is never submitted by RPC); `isJobRights` is the shape check the engine
+ * applies at submit. The stored shape never changes (#571 review): the wire renames at its
+ * edge, a reach always a list (`"all"` → `["*"]`) and the branch subtree `branch` →
+ * `branchReach` (`branch` names a branch by reference elsewhere).
  */
-export const JobRightsSchema = Schema.Unknown;
+export const JobRightsSchema = RightsWire.pipe(
+  Schema.decodeTo(
+    Schema.declare((u: unknown): u is GeneratedJobRights => isObj(u)),
+    SchemaTransformation.transform({ decode: rightsFromWire, encode: rightsToWire }),
+  ),
+);
 export type JobRights = GeneratedJobRights;
 
 const PLUGIN_SCOPE_NAMES: ReadonlySet<string> = new Set(["project.read", "project.write", "library.read", "jobs.submit"]);
-const RIGHTS_KEYS: ReadonlySet<string> = new Set(["principal", "class", "scopes", "projects", "branchReach", "libraries", "grants", "rightsHash", "generation"]);
+const RIGHTS_KEYS: ReadonlySet<string> = new Set(["principal", "class", "scopes", "projects", "branch", "libraries", "grants", "rightsHash", "generation"]);
 /** The authority's rights hash: 32 lower-case hex characters (sp8 spec §3.3, Decision 28). */
 const RIGHTS_HASH = /^[0-9a-f]{32}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
-/** A reach is a list of ids, `["*"]` alone for every one (#571). */
-const isReach = (v: unknown): boolean => Array.isArray(v) && v.every(isStr) && (!v.includes("*") || v.length === 1);
+const isReach = (v: unknown): boolean => v === "all" || (Array.isArray(v) && v.every(isStr));
 /** fin-plugin-api's `Permission` tags; `net` must name its origins (the egress broker reads them). */
 const PERMS: ReadonlySet<string> = new Set(["project:read", "project:write", "media:read", "media:file", "jobs:submit", "gpu", "net", "secrets", "fs", "hooks:observe", "hooks:modify"]);
 const isGrant = (g: unknown): boolean => isObj(g) && isStr(g.perm) && PERMS.has(g.perm) && (g.perm !== "net" || (Array.isArray(g.origins) && g.origins.every(isStr)));
 
 /**
  * Whether `v` has `JobRights`' shape: no unknown field, scopes from the four a plugin may hold,
- * known permissions (a `net` grant with its origins), a branch reach for an `agent` principal, and
+ * known permissions (a `net` grant with its origins), a branch for an `agent` principal, and
  * the authority's `rightsHash` (32 hex) and `generation` (a non-negative integer). Whether the
  * hash matches the rights is the plugin family's check (`checkRights`).
  */
@@ -60,7 +96,7 @@ export function isJobRights(v: unknown): v is GeneratedJobRights {
   if (!isObj(p) || !isStr(p.kind) || !isStr(p.id) || Object.keys(p).length !== 2) return false;
   if (!isStr(v.class) || !Array.isArray(v.scopes) || !v.scopes.every((s) => isStr(s) && PLUGIN_SCOPE_NAMES.has(s))) return false;
   if (!isReach(v.projects) || !isReach(v.libraries)) return false;
-  const b = v.branchReach;
+  const b = v.branch;
   if (b !== undefined && b !== null && !(isObj(b) && isStr(b.root) && typeof b.subtree === "boolean" && Object.keys(b).length === 2)) return false;
   // An agent session's rights always carry its branch reach: without it reads would be unbounded.
   if (isAgentSession(p as { kind: string }) && !isObj(b)) return false;
