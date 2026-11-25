@@ -1,7 +1,8 @@
 //! `backend`'s reading of a server's plan (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question
 //! 10) and the `server.hello` features that announce it.
 
-use fin_core::{CommittedTx, CoreError, Tx};
+use fin_core::upgrade::{RECORD_FLOOR_KEY, floor_for};
+use fin_core::{CommittedTx, CoreError, SCHEMA_VERSION, Tx};
 use serde_json::{Value, json};
 
 use super::CommitOpts;
@@ -14,8 +15,19 @@ pub const DRY_RUN_CAPABILITY: &str = "tx.commit.dryRun";
 /// commit marked `deduped: true` (`@finisher/contracts` `TX_COMMIT_DEDUPED_CAPABILITY`, #617).
 pub const DEDUPED_CAPABILITY: &str = "tx.commit.dryRun.deduped";
 
-/// `tx.commit`'s payload for `tx` (a plan adds `dryRun`): the snapshot's `generation`, and
-/// `opts`' `expectRev` and `seenGeneration` when set.
+/// The floor to send beside this build's tx to a server whose snapshot is at `served` (#720,
+/// owner ruling option 1, as the WASM client's `Session::send_floor`): this build's reader floor
+/// when the server is behind it, so the older server reads the edit strictly and stores it at
+/// its own version; `None` to a server at this build's version (the form it always got).
+pub fn send_floor(served: u32) -> Option<u32> {
+    (served < SCHEMA_VERSION)
+        .then(|| floor_for(SCHEMA_VERSION))
+        .flatten()
+}
+
+/// `tx.commit`'s payload for `tx` (a plan adds `dryRun`): the snapshot's `generation`,
+/// `opts`' `expectRev` and `seenGeneration` when set, and its floor in the tx
+/// (`tx.minSchemaVersion`) when set and the tx is at this build's version.
 pub(super) fn commit_payload(
     project_id: &str,
     tx: &Tx,
@@ -31,6 +43,12 @@ pub(super) fn commit_payload(
     }
     if let Some(g) = &opts.seen_generation {
         payload["seenGeneration"] = g.clone();
+    }
+    if let Some(floor) = opts
+        .min_schema_version
+        .filter(|_| tx.schema_version == SCHEMA_VERSION)
+    {
+        payload["tx"][RECORD_FLOOR_KEY] = json!(floor);
     }
     payload
 }
@@ -87,5 +105,81 @@ mod tests {
         let plan = ServerPlan::read(answer(Some(true)), true).unwrap();
         assert_eq!(plan.commit.rev, 2);
         assert_eq!(plan.commit.tx.tx_id, "k");
+    }
+
+    /// #720: `fin` one model step ahead of its server sends its floor beside its version, and a
+    /// server one step behind stores a plain edit at its own version. The server one step
+    /// behind this build is older code; its rule is relative to its version (a tx one above it
+    /// whose floor it meets), so the sent tx is shifted up one step and given to this build's
+    /// reader (`accept_ahead`, then the strict decode) and store, as a server at
+    /// `SCHEMA_VERSION` one step behind a writer at `SCHEMA_VERSION + 1` would read it.
+    #[test]
+    fn a_tx_to_a_server_behind_carries_the_floor_and_is_stored_at_its_version() {
+        assert_eq!(
+            send_floor(SCHEMA_VERSION),
+            None,
+            "a server at this version: no floor"
+        );
+        let floor = send_floor(SCHEMA_VERSION - 1).expect("the last step is additive");
+        assert_eq!(Some(floor), floor_for(SCHEMA_VERSION));
+        let tmp = tempfile::tempdir().unwrap();
+        let rate = fin_core::Rational::from_int(30);
+        let mut store = fin_store::Store::create(
+            &tmp.path().join("server-data"),
+            &tmp.path().join("p"),
+            "Demo",
+            rate,
+            None,
+        )
+        .unwrap();
+        let (rev, head) = store.snapshot("main").unwrap();
+        let ops = json!([{ "op": "marker.add", "id": "$m", "timeline": head.timelines[0].id,
+                           "at": "1", "label": "m" }]);
+        let tx = Tx {
+            tx_id: "01JC0000000000000000000720".into(),
+            author: "fin".into(),
+            branch: "main".into(),
+            base_rev: rev,
+            schema_version: SCHEMA_VERSION,
+            args_hash: None,
+            via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
+            ops: serde_json::from_value(ops).unwrap(),
+        };
+        let opts = CommitOpts {
+            min_schema_version: Some(floor),
+            ..CommitOpts::default()
+        };
+        let mut sent = commit_payload("p1", &tx, None, &opts)["tx"].take();
+        assert_eq!(sent["schemaVersion"], json!(SCHEMA_VERSION));
+        assert_eq!(sent[RECORD_FLOOR_KEY], json!(floor));
+        // A tx at another version than this build's goes without it.
+        let older = Tx {
+            schema_version: SCHEMA_VERSION - 1,
+            ..tx.clone()
+        };
+        assert!(
+            commit_payload("p1", &older, None, &opts)["tx"]
+                .get(RECORD_FLOOR_KEY)
+                .is_none()
+        );
+        // One step up: the writer one step ahead, the server at this build's version.
+        sent["schemaVersion"] = json!(SCHEMA_VERSION + 1);
+        sent[RECORD_FLOOR_KEY] = json!(floor + 1);
+        let ahead = fin_core::upgrade::accept_ahead(&mut sent).unwrap();
+        assert_eq!(
+            ahead,
+            Some(SCHEMA_VERSION + 1),
+            "the server meets the floor"
+        );
+        let read: Tx = serde_json::from_value(sent).unwrap();
+        let c = store.commit(read).unwrap();
+        assert_eq!(
+            c.tx.schema_version, SCHEMA_VERSION,
+            "stored at the server's version"
+        );
+        assert_eq!(c.rev, rev + 1);
     }
 }

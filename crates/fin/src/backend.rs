@@ -26,7 +26,7 @@ use hooks::read_hook;
 pub use hooks::test_hook;
 #[path = "backend_plan.rs"]
 mod plan;
-pub use plan::{DEDUPED_CAPABILITY, DRY_RUN_CAPABILITY, ServerPlan};
+pub use plan::{DEDUPED_CAPABILITY, DRY_RUN_CAPABILITY, ServerPlan, send_floor};
 
 const PROJECT_FILE: &str = "finisher.project.json";
 
@@ -43,11 +43,14 @@ pub struct Snapshot {
 
 /// How a commit is sent, beyond the tx: `expect_rev`, the branch head the edits were written
 /// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`); `seen_generation`, the
-/// generation `tx.seenRev` was read at (`seenGeneration`, arch D41, `seen::write`).
+/// generation `tx.seenRev` was read at (`seenGeneration`, arch D41, `seen::write`);
+/// `min_schema_version`, the floor sent beside the tx (`tx.minSchemaVersion`) to a server behind
+/// this build (#720, [`plan::send_floor`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitOpts {
     pub expect_rev: Option<u64>,
     pub seen_generation: Option<Value>,
+    pub min_schema_version: Option<u32>,
 }
 
 /// What became of a tx id (`tx.get`).
