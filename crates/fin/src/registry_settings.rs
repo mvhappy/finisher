@@ -2,61 +2,12 @@
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
 use crate::commands::caption::out as s;
-use crate::commands::{cache, caption, diagnostics, eval, fonts, project, style, track};
+use crate::commands::{cache, diagnostics, eval, fonts, project, style, track};
 use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
 use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    Command {
-        marks: &[Mark::Path("words"), Mark::Path("srt")],
-        ..edit::<s::CaptionImport>(
-            820,
-            "caption.import",
-            "caption",
-            "--track <t> (--words <file.json>|--srt <file>) --style <s> [--at <time>]",
-            "import timed words or SRT as caption blocks in one tx; binds $cap1..; echoes SRT warnings",
-            || {
-                one_of(
-                    schema_of::<caption::ImportArgs>("caption.import"),
-                    "words",
-                    "srt",
-                )
-            },
-        )
-    },
-    edit::<s::CaptionSetText>(
-        830,
-        "caption.set-text",
-        "caption",
-        "<capN> <text>",
-        "replace a caption's text (words re-timed)",
-        || schema_of::<caption::SetTextArgs>("caption.set-text"),
-    ),
-    edit::<s::CaptionSplit>(
-        840,
-        "caption.split",
-        "caption",
-        "<capN> --word <n>",
-        "cut a caption before word n (0-based); binds $cap",
-        || schema_of::<caption::SplitArgs>("caption.split"),
-    ),
-    edit::<s::CaptionMerge>(
-        850,
-        "caption.merge",
-        "caption",
-        "<capN> <capN>",
-        "join two adjacent captions",
-        || schema_of::<caption::MergeArgs>("caption.merge"),
-    ),
-    edit::<s::CaptionStyle>(
-        860,
-        "caption.style",
-        "caption",
-        "<capN> <style> [--set p=v]... [--clear]",
-        "restyle a caption; --set replaces its overrides, --clear drops them",
-        || schema_of::<caption::StyleArgs>("caption.style"),
-    ),
     edit::<s::StyleAdd>(
         870,
         "style.add",

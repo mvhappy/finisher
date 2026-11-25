@@ -10,6 +10,8 @@ pub mod asset;
 pub mod bin;
 #[path = "branch.rs"]
 pub mod branch;
+#[path = "caption.rs"]
+pub mod caption;
 #[path = "clip.rs"]
 pub mod clip;
 #[path = "effect.rs"]
@@ -69,6 +71,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (keyframe::ORDER, keyframe::COMMANDS),
     (effect::ORDER, effect::COMMANDS),
     (mask::ORDER, mask::COMMANDS),
+    (caption::ORDER, caption::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -94,4 +97,5 @@ pub const ROWS: &[&[Row]] = &[
     keyframe::ROWS,
     effect::ROWS,
     mask::ROWS,
+    caption::ROWS,
 ];

@@ -60,11 +60,6 @@ pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("caption.import", insert!("caption"), TX),
-    row!("caption.set-text", op!("caption.setText"), TX),
-    row!("caption.split", op!("caption.split"), TX),
-    row!("caption.merge", op!("caption.merge"), TX),
-    row!("caption.style", op!("caption.setStyle"), TX),
     row!("style.add", op!("style.add"), TX),
     row!(
         "style.set",
