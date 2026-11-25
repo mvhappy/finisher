@@ -3,8 +3,10 @@
 //! `runtime.type`, `permissions[].perm`), is either one of the first release's (the committed
 //! list `fixtures/manifest-fields.txt`) or covered by a host-API feature id the manifest must
 //! `require`: a `field:` id for a field (`field:commands[].aliases` covers
-//! `contributes.commands[].aliases` and what is under it) or a value (`field:<path>.<value>`), or
-//! a `kind:` id for a whole new contribution kind. An older host refuses a manifest with a field
+//! `contributes.commands[].aliases` and what is under it) or a value (`field:<path>.<value>`,
+//! each value character outside the id grammar written `.`: `field:permissions[].perm.media.write`
+//! for `media:write`, #759; a value id covers that value exactly), or a `kind:` id for a whole new
+//! contribution kind. An older host refuses a manifest with a field
 //! or value it lacks as `PLUGIN_HOST_API {missing}` only then, so one added without an id fails
 //! here: give it a `field:` id (`features.rs`, in `DERIVED_FIELDS` with its use test), or list it
 //! on purpose. A `field:` id counts only when validation derives it (`DERIVED_FIELDS`): one in
@@ -103,9 +105,27 @@ fn covered_roots(fields: &[Feature], all: &[Feature]) -> BTreeSet<String> {
         .collect()
 }
 
-/// An entry as a path a root may cover: a value `<path>=<v>` is `<path>.<v>`.
+/// A value as a feature id's name writes it (#759): each character outside the id grammar
+/// (`[A-Za-z0-9.[]]`, `features.rs`) is `.`, so `media:write` is `media.write`.
+fn encode_value(v: &str) -> String {
+    v.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || ".[]".contains(c) {
+                c
+            } else {
+                '.'
+            }
+        })
+        .collect()
+}
+
+/// An entry as a path a root may cover: a value `<path>=<v>` is `<path>.<v>`, the value encoded
+/// (`encode_value`).
 fn as_path(entry: &str) -> String {
-    entry.replacen('=', ".", 1)
+    match entry.split_once('=') {
+        Some((path, v)) => format!("{path}.{}", encode_value(v)),
+        None => entry.to_string(),
+    }
 }
 
 fn under(path: &str, root: &str) -> bool {
@@ -113,6 +133,16 @@ fn under(path: &str, root: &str) -> bool {
         || path
             .strip_prefix(root)
             .is_some_and(|rest| rest.starts_with('.') || rest.starts_with("[]"))
+}
+
+/// Whether `root` covers `entry`: a field when it is the root or under it; a value `<path>=<v>`
+/// when the root covers its field (`<path>` or a field above it) or is exactly the value's id,
+/// never by prefix, so the id of `media` covers neither `media:write` nor `media.x` (#759).
+fn covers(entry: &str, root: &str) -> bool {
+    match entry.split_once('=') {
+        Some((path, _)) => under(path, root) || as_path(entry) == root,
+        None => under(entry, root),
+    }
 }
 
 /// The schema's entries that are neither frozen nor covered: a frozen path is never covered by a
@@ -125,10 +155,7 @@ fn unlisted(
     entries
         .iter()
         .filter(|e| !frozen.contains(*e))
-        .filter(|e| {
-            let p = as_path(e);
-            !roots.iter().any(|r| !frozen.contains(r) && under(&p, r))
-        })
+        .filter(|e| !roots.iter().any(|r| !frozen.contains(r) && covers(e, r)))
         .cloned()
         .collect()
 }
@@ -207,14 +234,14 @@ fn a_field_id_that_names_a_manifest_field_is_derived() {
     // A `field:` id counts only if validation derives it from the manifest (`featureUndeclared`):
     // otherwise a manifest may use the field without requiring it, and an older host refuses
     // it as a schema error after all.
-    let entries: Vec<String> = manifest_entries().iter().map(|e| as_path(e)).collect();
+    let entries = manifest_entries();
     let underived: Vec<String> = all_features()
         .into_iter()
         .filter(|f| f.id().area() == "field" && !DERIVED_FIELDS.contains(f))
         .filter(|f| {
             roots_of(*f)
                 .iter()
-                .any(|r| entries.iter().any(|e| under(e, r)))
+                .any(|r| entries.iter().any(|e| covers(e, r)))
         })
         .map(|f| f.id().to_string())
         .collect();
@@ -267,4 +294,53 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     assert!(!frozen.contains("contributes.commands[].aliases"));
     // The values of the first release are frozen.
     assert!(frozen.contains("runtime.type=node") && frozen.contains("kind=code"));
+}
+
+#[test]
+fn no_two_values_of_one_set_encode_to_the_same_id() {
+    // A value id names one value (#759): `a:b` and `a-b` would both be `<path>.a.b`.
+    let mut ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for e in manifest_entries().into_iter().filter(|e| e.contains('=')) {
+        ids.entry(as_path(&e)).or_default().push(e);
+    }
+    let clashes: Vec<Vec<String>> = ids.into_values().filter(|v| v.len() > 1).collect();
+    assert!(clashes.is_empty(), "values encoding to one id: {clashes:?}");
+    // The encoding keeps the grammar's characters and writes every other as `.`.
+    assert_eq!(encode_value("media:write"), "media.write");
+    assert_eq!(encode_value("linux-x64"), "linux.x64");
+    assert_eq!(encode_value("a.B[]9"), "a.B[]9");
+    assert_eq!(
+        as_path("permissions[].perm=media:write"),
+        "permissions[].perm.media.write"
+    );
+}
+
+#[test]
+fn a_value_outside_the_id_grammar_is_covered_by_its_encoded_id_exactly() {
+    let frozen = frozen();
+    let mut entries = manifest_entries();
+    // A new permission with `:` (the closed `perm` set, #759).
+    entries.insert("permissions[].perm=media:write".into());
+    let all = all_features();
+    // Without an id it fails.
+    assert_eq!(
+        unlisted(&entries, &frozen, &covered_roots(DERIVED_FIELDS, &all)),
+        ["permissions[].perm=media:write"]
+    );
+    // An id for a shorter value does not cover it (a value id is matched exactly, not by prefix).
+    let mut shorter = DERIVED_FIELDS.to_vec();
+    shorter.push(Feature::Field("permissions[].perm.media"));
+    assert_eq!(
+        unlisted(&entries, &frozen, &covered_roots(&shorter, &all)),
+        ["permissions[].perm=media:write"]
+    );
+    // With its encoded id it passes, and the id is in the grammar.
+    let mut fields = DERIVED_FIELDS.to_vec();
+    fields.push(Feature::Field("permissions[].perm.media.write"));
+    assert!(unlisted(&entries, &frozen, &covered_roots(&fields, &all)).is_empty());
+    assert!(
+        Feature::Field("permissions[].perm.media.write")
+            .id()
+            .is_valid()
+    );
 }
