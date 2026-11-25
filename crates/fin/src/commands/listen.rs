@@ -170,7 +170,7 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ListenArgs) -> Result<V
     };
     if a.no_wait {
         // The job by its id (#571 item 4).
-        let mut out = json!({ "kind": "queued", "timeline": tl.id, "job": answer["job"]["id"].take() });
+        let mut out = json!({ "kind": "queued", "timeline": tl.id, "job": answer["job"].take() });
         for k in ["from", "to"] {
             if let Some(v) = req.get(k) {
                 out[k] = v.clone();

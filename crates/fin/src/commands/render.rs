@@ -359,8 +359,9 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
     }
     let mut answer = backend.project_call("media.render", req)?;
     let picked = answer["picked"].take();
-    let job = answer["job"].take();
-    let id = text(&job["id"]);
+    // The RPC names the job by its id, with its state (#571 item 4).
+    let id = text(&answer["job"]);
+    let job = json!({ "state": answer["state"].take() });
     let next = crate::follow::cmd(&format!("wait {id}"));
     // `job` is the job's id in every answer (#571 item 4); `fin job show` has its view.
     if a.no_wait {

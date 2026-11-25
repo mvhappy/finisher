@@ -630,9 +630,10 @@ impl Fake {
                                 "project.open" => out.push(exit(
                                     json!({ "projectId": "01fakeproject0000000000000" }),
                                 )),
-                                "media.render" => {
-                                    out.push(exit(json!({ "job": view("queued", None) })))
-                                }
+                                // The job by its id, with its state (#571 item 4).
+                                "media.render" => out.push(exit(json!({
+                                    "job": "01fakejob00000000000000000", "state": "queued",
+                                }))),
                                 "media.templates" => out.push(exit(templates.clone())),
                                 "jobs.get" => match &answers.get {
                                     Some((pause, v)) => {

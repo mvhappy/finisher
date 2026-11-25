@@ -52,7 +52,7 @@ export const MediaLookPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
   originals: Schema.optional(Schema.Boolean),
 });
-/** The generated `LookResult` (`wait`), or `{job}` (the job's view: `wait: false`). */
+/** The generated `LookResult` (`wait`), or `{job}` (the job's id: `wait: false`, #571 item 4). */
 export const MediaLookSuccess = Schema.Unknown;
 /** The generated `MediaCapabilities` (v2): `{codecs, audio, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
 export const MediaCapabilitiesSuccess = Schema.Unknown;

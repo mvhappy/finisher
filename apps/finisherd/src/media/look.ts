@@ -190,7 +190,8 @@ export function look(deps: LookDeps, owner: JobOwner, req: LookRequest): Effect.
     const deadline = deadlineIn(deps.waitMs ?? LOOK_WAIT_MS);
     yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId });
-    if (req.wait === false) return { job };
+    // The job by its id, as every answer names a job (#571 item 4): `jobs.get` has its view.
+    if (req.wait === false) return { job: job.id };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the look keeps running: ask for its result with its job id") : e)),
     );

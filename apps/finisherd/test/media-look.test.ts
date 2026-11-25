@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import type { FinError } from "@finisher/contracts";
 // v1 until the worker answers v2 (6B-1 Task 8).
 import type { LookResult, MediaCapabilities } from "@finisher/core-types";
 import type { Engine } from "@finisher/fin-node";
@@ -148,11 +148,11 @@ describe("media.look", () => {
 
   test("times are sent on in lowest terms, so equal looks coalesce", async () => {
     const s = await setup();
-    const a = (await Effect.runPromise(s.look({ at: ["2/4", "0/5"], wait: false }))) as { job: JobView };
-    expect((a.job.params as { at: string[] }).at).toEqual(["1/2", "0"]);
-    const b = (await Effect.runPromise(s.look({ at: ["1/2", "0"], wait: false }))) as { job: JobView };
-    expect(b.job.id).toBe(a.job.id);
-    await s.t.wait(a.job.id);
+    const a = (await Effect.runPromise(s.look({ at: ["2/4", "0/5"], wait: false }))) as { job: string };
+    expect(((await Effect.runPromise(s.t.engine.get(a.job))).params as { at: string[] }).at).toEqual(["1/2", "0"]);
+    const b = (await Effect.runPromise(s.look({ at: ["1/2", "0"], wait: false }))) as { job: string };
+    expect(b.job).toBe(a.job);
+    await s.t.wait(a.job);
   });
 
   test("an out folder inside assets/ is EXPORT_DESTINATION and writes nothing", async () => {
@@ -165,11 +165,12 @@ describe("media.look", () => {
     expect(existsSync(join(s.p.dir, "assets", "looks"))).toBe(false);
   });
 
-  test("wait: false answers {job} at once and the job ends with the same result", async () => {
+  test("wait: false answers {job} (its id, #571 item 4) at once and the job ends with the same result", async () => {
     const s = await setup();
-    const answer = (await Effect.runPromise(s.look({ at: ["0", "1/10"], size: { width: 40, height: 24 }, wait: false }))) as { job: JobView };
-    expect(answer.job).toMatchObject({ kind: "media.look", family: "media", project: s.p.engine.projectId });
-    const done = await s.t.wait(answer.job.id);
+    const answer = (await Effect.runPromise(s.look({ at: ["0", "1/10"], size: { width: 40, height: 24 }, wait: false }))) as { job: string };
+    expect(Object.keys(answer)).toEqual(["job"]);
+    expect(await Effect.runPromise(s.t.engine.get(answer.job))).toMatchObject({ kind: "media.look", family: "media", project: s.p.engine.projectId });
+    const done = await s.t.wait(answer.job);
     if (done.state === "failed" && done.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;
     expect(done.state).toBe("succeeded");
     // The same look again, waiting, is the same files (equal looks share their names).
@@ -179,9 +180,9 @@ describe("media.look", () => {
 
   test("the job carries the head it read, as ids", async () => {
     const s = await setup();
-    const answer = (await Effect.runPromise(s.look({ wait: false }))) as { job: JobView };
-    expect(answer.job.params).toMatchObject({ projectId: s.p.engine.projectId, branch: "main", rev: 1, timeline: "tl1", at: ["0"], outName: "look" });
-    await s.t.wait(answer.job.id);
+    const answer = (await Effect.runPromise(s.look({ wait: false }))) as { job: string };
+    expect((await Effect.runPromise(s.t.engine.get(answer.job))).params).toMatchObject({ projectId: s.p.engine.projectId, branch: "main", rev: 1, timeline: "tl1", at: ["0"], outName: "look" });
+    await s.t.wait(answer.job);
   });
 });
 
