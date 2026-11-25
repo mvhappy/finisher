@@ -648,7 +648,7 @@ fn paper_cut_refuses_to_drop_a_transition_at_a_member_edge() {
     let e = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Keep, false).unwrap_err();
     assert_eq!(
         (e.code.as_str(), &e.details["reason"]),
-        ("INVALID_REQUEST", &json!("linkedTransition"))
+        ("INVALID_REQUEST", &json!("transitionAtCut"))
     );
 }
 
@@ -701,4 +701,91 @@ fn paper_cut_shifts_member_tracks_downstream_alike() {
         [(secs(0), secs(5)), (secs(11), secs(2))]
     );
     assert_eq!(undo(&a), p);
+}
+
+#[test]
+fn paper_cut_stand_in_fits_a_short_member_asset() {
+    // Audio from a 0.5 s asset at [8, 8.5), linked: cutting w0..w2 removes [0, 2.7) it does
+    // not span. The stand-in for that gap is the asset slowed to fit (stand-in review S1).
+    let short: Op = audio_asset("$s", rat(1, 2));
+    let p = apply(&one_clip(), vec![short]).project;
+    let audio: Op = ItemInsert {
+        id: "$d".into(),
+        track: "t2".into(),
+        at: secs(8),
+        duration: rat(1, 2),
+        mode: InsertMode::Overwrite,
+        body: ItemBody::Clip {
+            asset: "a2".into(),
+            source_in: secs(0),
+            speed: secs(1),
+        },
+    }
+    .into();
+    let link: Op = ItemLink {
+        items: vec!["c1".into(), "$d".into()],
+        id: "$l".into(),
+    }
+    .into();
+    let p = apply(&p, vec![audio, link]).project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 2)], PaperMode::Cut, false).unwrap();
+    let a = try_apply(&p, c.ops).unwrap();
+    assert_eq!(pieces(&a.project, 1)[0].0, rat(53, 10));
+    in_sync(&a.project, secs(8));
+    assert_eq!(undo(&a), p);
+}
+
+#[test]
+fn paper_cut_refuses_a_member_with_no_stand_in() {
+    // A caption linked with the clip at [5, 6): its track would need a stand-in for [0, 0.7).
+    let cap: Op = serde_json::from_value(json!({
+        "op": "item.insert", "id": "$k", "track": "t3", "at": "5", "duration": "1",
+        "mode": "overwrite", "kind": "caption", "words": [{"text": "x", "start": "0", "end": "1"}],
+        "style": "st1"
+    }))
+    .unwrap();
+    let link: Op = ItemLink {
+        items: vec!["c1".into(), "$k".into()],
+        id: "$l".into(),
+    }
+    .into();
+    let p = apply(&one_clip(), vec![cap, link]).project;
+    let e = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"], &e.details["kind"]),
+        ("INVALID_REQUEST", &json!("linkedKind"), &json!("caption"))
+    );
+}
+
+#[test]
+fn paper_cut_refuses_a_transition_at_an_unlinked_clip_edge() {
+    // An unlinked clip c1 [0, 10) and c2 [10, 15) with a dissolve: keeping w0 removes c1's
+    // tail, the dissolve's edge.
+    let p = project_with(vec![
+        clip_op("$c", secs(0), secs(0), secs(1), secs(10)),
+        clip_op("$d", secs(10), secs(20), secs(1), secs(5)),
+    ]);
+    let dissolve: Op = serde_json::from_value(json!({"op": "transition.set", "id": "$tr",
+        "track": "t1", "between": ["c1", "c2"], "kind": "dissolve", "duration": "1/2"}))
+    .unwrap();
+    let p = apply(&p, vec![dissolve]).project;
+    let e = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Keep, false).unwrap_err();
+    assert_eq!(e.details["reason"], json!("transitionAtCut"));
+    assert!(!e.message.contains("linked"), "{}", e.message);
+}
+
+#[test]
+fn paper_cut_with_a_stand_in_merges_to_another_branch() {
+    // The copy re-runs the stand-in's insert and delete, binding `$gap…` again.
+    use common::memlog::MemLog;
+    let p = linked(secs(3), secs(7), secs(0));
+    let mut log = MemLog::new(p.clone());
+    log.fork("br", "main", 0);
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    assert!(c.ops.iter().any(|o| matches!(o, Op::ItemInsert(_))));
+    log.commit("br", "e1", "alice", c.ops);
+    log.merge("br", "main", "alice", "m1", false).unwrap();
+    assert_eq!(log.state("main"), log.state("br"));
+    log.pick("e1", "main", "alice", "k1").unwrap();
+    assert_eq!(log.state("main"), log.state("br"));
 }

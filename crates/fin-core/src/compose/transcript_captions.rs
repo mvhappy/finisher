@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 
 use crate::analysis::{
     ArtifactRef, SourceRange, Span, TWord, Transcript, WordRange, check_range, clip_span, echo,
-    normalise, words_within,
+    words_within,
 };
-use crate::captions::{is_shown, shown_words};
+use crate::captions::shown_words;
+use crate::compose::resync_line::{exact_line, foreign, span_line, timed};
 use crate::compose::{Composed, caption_import};
 use crate::error::CoreError;
 use crate::model::{CaptionSource, Item, ItemBody, Project, Word};
@@ -325,12 +326,13 @@ pub fn caption_resync(
         };
         check_range(from, None, old)?;
         let cited_words = &from.words[first as usize..end as usize];
-        // A caption whose words no longer stand for its source range (re-review 4): its
-        // source's words still there, in order, beside words of other content (a merge with a
-        // typed caption or one of another source). Timing it by the source would drop or
-        // stretch words: `ARTIFACT_STALE {reason: wordsChanged}`. Retyped words (a missed word
-        // added, a typo split) keep the source's span and are timed by it.
-        if foreign(cited_words, &block.words) {
+        // A caption whose words no longer stand for its source range (re-review 4, stand-in
+        // review S2): its words run past the time its source covers (a merge with a typed
+        // caption or one of another source). Timing it by the source would drop or stretch
+        // words: `ARTIFACT_STALE {reason: wordsChanged}`. Words added, removed or retyped
+        // within the source's span are timed by it.
+        let frame = frame_duration(project.timelines[ti.timeline].rate)?;
+        if foreign(cited_words, &block.words, frame)? {
             return Err(words_changed(item, src, current_ref, block.words.len()));
         }
         let one_to_one = block.words.len() == cited_words.len()
@@ -414,85 +416,6 @@ pub fn caption_resync(
     run().map_err(|e| crate::apply::hint_not_found(e, project))
 }
 
-/// The normalised tokens of `texts`.
-fn tokens<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
-    texts
-        .flat_map(|t| {
-            normalise(t)
-                .split(' ')
-                .map(String::from)
-                .collect::<Vec<_>>()
-        })
-        .filter(|t| !t.is_empty())
-        .collect()
-}
-
-/// Whether `block` holds `cited`'s words (as tokens, in a row) beside other words: content
-/// merged in from elsewhere, not a retyping of the source's words.
-fn foreign(cited: &[TWord], block: &[Word]) -> bool {
-    let src = tokens(cited.iter().map(|w| w.text.as_str()));
-    let have = tokens(block.iter().map(|w| w.text.as_str()));
-    !src.is_empty() && have.len() > src.len() && have.windows(src.len()).any(|w| w == src)
-}
-
-/// A line from source to caption time on which the caption's words are `from`'s words `old`,
-/// one each, untouched (re-review 3): every edge lies on it exactly but the first word's start
-/// and the last word's end, which the import or a resync may have held inward (never outward);
-/// and at least three edges lie on it exactly (two for one word), so a retimed inner edge
-/// cannot pass for a steeper line with held outer edges. Tried through each pair of the four
-/// outer word edges with distinct source times; `None` when none fits.
-fn exact_line(
-    from: &Transcript,
-    old: WordRange,
-    words: &[Word],
-) -> Result<Option<[(Rational, Rational); 2]>, CoreError> {
-    let src = &from.words[old.first as usize..=old.last as usize];
-    let (Some(f), Some(l), Some(a), Some(b)) =
-        (src.first(), src.last(), words.first(), words.last())
-    else {
-        return Ok(None);
-    };
-    let points = [
-        (f.start_ms, a.start),
-        (f.end_ms, a.end),
-        (l.start_ms, b.start),
-        (l.end_ms, b.end),
-    ];
-    let n = words.len();
-    let need = if n == 1 { 2 } else { 3 };
-    for i in 0..points.len() {
-        for j in i + 1..points.len() {
-            let (p, q) = (points[i], points[j]);
-            if p.0 == q.0 {
-                continue;
-            }
-            let (x0, x1) = (secs_of_ms(p.0)?, secs_of_ms(q.0)?);
-            let slope = q.1.checked_sub(p.1)?.checked_div(x1.checked_sub(x0)?)?;
-            let at = |ms: u64| -> Result<Rational, CoreError> {
-                p.1.checked_add(secs_of_ms(ms)?.checked_sub(x0)?.checked_mul(slope)?)
-            };
-            let mut exact = 0;
-            let mut fits = true;
-            for (k, (t, w)) in src.iter().zip(words).enumerate() {
-                for (edge, ms, have) in [(0, t.start_ms, w.start), (1, t.end_ms, w.end)] {
-                    let want = at(ms)?;
-                    if want == have {
-                        exact += 1;
-                    } else if !((k == 0 && edge == 0 && have > want)
-                        || (k + 1 == n && edge == 1 && have < want))
-                    {
-                        fits = false;
-                    }
-                }
-            }
-            if fits && exact >= need {
-                return Ok(Some([(x0, p.1), (x1, q.1)]));
-            }
-        }
-    }
-    Ok(None)
-}
-
 /// `ARTIFACT_STALE {artifact, current, reason: wordsChanged}`: the caption's words no longer
 /// stand for its source range.
 fn words_changed(item: &str, src: &CaptionSource, current: &ArtifactRef, n: usize) -> CoreError {
@@ -510,73 +433,4 @@ fn words_changed(item: &str, src: &CaptionSource, current: &ArtifactRef, n: usiz
                           "wordRange": src.word_range, "words": n }),
     )
     .with_fix("re-create the captions with fin caption import --from-transcript")
-}
-
-/// The caption's word span as a line's two points (source seconds, caption seconds): the
-/// first word's start and the last word's end, which a typed correction keeps (untouched
-/// words have their own line, [`exact_line`]).
-fn span_line(
-    from: &Transcript,
-    old: WordRange,
-    words: &[Word],
-) -> Result<[(Rational, Rational); 2], CoreError> {
-    let (f, l) = (
-        &from.words[old.first as usize],
-        &from.words[old.last as usize],
-    );
-    let (Some(a), Some(b)) = (words.first(), words.last()) else {
-        return Ok([(Rational::zero(), Rational::zero()); 2]);
-    };
-    Ok([
-        (secs_of_ms(f.start_ms)?, a.start),
-        (secs_of_ms(l.end_ms)?, b.end),
-    ])
-}
-
-/// `current`'s words `range` timed on the caption by the line through `line` (slope 1 when
-/// either coordinate of the two points agrees). The words the caption shows, held inside
-/// `[0, duration]`, with their range; `None` when it shows none.
-fn timed(
-    line: [(Rational, Rational); 2],
-    current: &Transcript,
-    range: WordRange,
-    duration: Rational,
-) -> Result<Option<(WordRange, Vec<Word>)>, CoreError> {
-    let [(a, ca), (b, cb)] = line;
-    let slope = if a == b || ca == cb {
-        Rational::from_int(1)
-    } else {
-        cb.checked_sub(ca)?.checked_div(b.checked_sub(a)?)?
-    };
-    let at = |ms: u64| -> Result<Rational, CoreError> {
-        ca.checked_add(secs_of_ms(ms)?.checked_sub(a)?.checked_mul(slope)?)
-    };
-    let held = |x: Rational| x.clamp(Rational::zero(), duration);
-    let mut out: Vec<(u32, Word)> = Vec::new();
-    for k in range.first..=range.last {
-        let w = &current.words[k as usize];
-        let word = Word {
-            text: w.text.clone(),
-            start: at(w.start_ms)?,
-            end: at(w.end_ms)?,
-        };
-        if is_shown(&word, duration) {
-            out.push((
-                k,
-                Word {
-                    start: held(word.start),
-                    end: held(word.end),
-                    ..word
-                },
-            ));
-        }
-    }
-    let (Some(f), Some(l)) = (out.first(), out.last()) else {
-        return Ok(None);
-    };
-    let shown = WordRange {
-        first: f.0,
-        last: l.0,
-    };
-    Ok(Some((shown, out.into_iter().map(|(_, w)| w).collect())))
 }

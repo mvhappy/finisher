@@ -861,3 +861,27 @@ fn resync_rewrites_a_first_word_moved_outward() {
     assert_eq!(c.ops.len(), 1, "{:?}", c.echo);
     assert!(c.echo.get("outcome").is_none());
 }
+
+#[test]
+fn resync_restores_words_added_at_an_edge_or_stuttered() {
+    // A word typed at the caption's edge, or a stutter, stays inside the source's span:
+    // timed by it, not refused (stand-in review S2).
+    let p = with_captions();
+    for text in ["Oh Hello world", "Hello world again", "Hello Hello world"] {
+        let edited = apply(
+            &p,
+            vec![
+                CaptionSetText {
+                    item: "cap1".into(),
+                    text: text.into(),
+                }
+                .into(),
+            ],
+        )
+        .project;
+        let c = caption_resync(&edited, "cap1", &hello(), &art('a'), None)
+            .unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let a = apply(&edited, c.ops);
+        assert_eq!(block(&a.project, "cap1"), block(&p, "cap1"), "{text}");
+    }
+}

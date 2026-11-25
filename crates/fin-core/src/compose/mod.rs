@@ -11,6 +11,7 @@ mod captions;
 mod overwrite;
 mod paper_cut;
 mod paper_edit;
+mod resync_line;
 mod split;
 mod style_apply;
 mod transcript_captions;

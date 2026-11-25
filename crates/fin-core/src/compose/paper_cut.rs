@@ -17,9 +17,13 @@
 //!   the clip's track. Each track's deletes and closes run right to left. Refusals
 //!   (`INVALID_REQUEST {reason}`): `linkedNoRoom` (another item lies in such a gap),
 //!   `linkedEdge` (a cut, or such a gap, within a frame of a member's edge),
-//!   `linkedSameTrack` (two members on one track), `linkedTransition` (a removed piece at an
-//!   edge of the clip or a member that a transition meets; shifts keep transitions, deletes
-//!   would drop them).
+//!   `linkedSameTrack` (two members on one track), `linkedKind {kind}` (a member that is not a
+//!   clip where a stand-in is needed), and `transitionAtCut` (a removed piece at an edge of the
+//!   clip, linked or not, or of a member that a transition meets; shifts keep transitions,
+//!   deletes would drop them). The stand-in is a clip of the member's asset from its start,
+//!   slowed to `min(1, asset / gap)` so any gap fits it. It is a transient item: the
+//!   transaction's diff and events show it inserted and deleted, and it takes (burns) an item
+//!   id.
 //! - **Relinked.** The kept pieces between two removed intervals (one segment of the timeline)
 //!   are linked again, one group per segment holding two or more (`$link<s>`, `s` the segment).
 
@@ -149,20 +153,23 @@ pub(crate) fn cut_ops(
         }
         let (ti, mi) = item_index(project, &m.id)?;
         let track = ti.get(project);
-        // A deleted piece at the member's edge would drop a transition there (review 2).
+        // A deleted piece at the item's edge would drop a transition there (re-review 1).
         let first_gone = gone.first() == Some(&m.id);
         let last_gone = bounds.last().is_some_and(|(id, _)| gone.contains(id));
         let at_edge = track.transitions.iter().any(|tr| {
             (first_gone && tr.between[1] == m.id) || (last_gone && tr.between[0] == m.id)
         });
         if at_edge {
-            return Err(refuse(
-                "linkedTransition",
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
                 format!(
                     "the cut removes an edge of {} that a transition of track {} meets",
                     m.id, m.track
                 ),
-                &m.id,
+            )
+            .with_details(json!({ "reason": "transitionAtCut", "item": m.id, "track": m.track }))
+            .with_fix(
+                "remove the transition (fin transition remove) or keep the words at that edge",
             ));
         }
         // The track's events, closed right to left: the member's removed pieces (deleted)
@@ -180,13 +187,34 @@ pub(crate) fn cut_ops(
                 ));
             }
         }
-        let stand_in = match &track.items[mi].body {
-            ItemBody::Clip { asset, .. } => ItemBody::Clip {
+        // The stand-in: a clip of the member's asset from its start, slowed so that a gap
+        // longer than the asset still fits it (speed `min(1, asset / gap)`). Another kind of
+        // member has no stand-in that every gap fits: refused.
+        let body = &track.items[mi].body;
+        let stand_in = |len: Rational| -> Result<ItemBody, CoreError> {
+            let ItemBody::Clip { asset, .. } = body else {
+                return Err(CoreError::new(
+                    "INVALID_REQUEST",
+                    format!(
+                        "linked item {} is a {}: its track cannot lose removed time it does not span",
+                        m.id,
+                        body.kind_name()
+                    ),
+                )
+                .with_details(json!({ "reason": "linkedKind", "member": m.id,
+                                      "kind": body.kind_name() }))
+                .with_fix("unlink it (fin item unlink), then edit by the transcript again"));
+            };
+            let one = Rational::from_int(1);
+            let speed = match project.assets.get(asset).and_then(|a| a.duration) {
+                Some(d) if d < len => d.checked_div(len)?,
+                _ => one,
+            };
+            Ok(ItemBody::Clip {
                 asset: asset.clone(),
                 source_in: Rational::zero(),
-                speed: Rational::from_int(1),
-            },
-            other => other.clone(),
+                speed,
+            })
         };
         for (g, (l, r, _)) in pieces.iter().enumerate() {
             for (a, b) in [(*l, m.start.min(*r)), (m.end.max(*l), *r)] {
@@ -228,7 +256,7 @@ pub(crate) fn cut_ops(
                             at: a,
                             duration: b.checked_sub(a)?,
                             mode: InsertMode::Overwrite,
-                            body: stand_in.clone(),
+                            body: stand_in(b.checked_sub(a)?)?,
                         }),
                         Op::from(ItemDelete {
                             item: id,
