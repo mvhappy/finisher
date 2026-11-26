@@ -17,7 +17,8 @@ use crate::exit::{ExitReason, RawExit};
 use crate::framing::Expect;
 use crate::host::{Inner, ms_};
 use crate::os::{self, SpawnCtx};
-use crate::proc::{self, Proc};
+use crate::proc::Proc;
+use crate::spawn_threads;
 use crate::spawner::{self, Program, Role, SpawnRequest};
 use crate::{GroupId, GroupSpec, HostError, HostEvent, KillReason, ProcId};
 
@@ -229,15 +230,6 @@ fn spawn_in(
         });
         (p, reap)
     };
-    let w = Arc::downgrade(inner);
-    let drain = ms_(inner.opts.timing.exit_drain_ms);
-    let os::Spawned {
-        stdin,
-        stdout,
-        stderr,
-        os: os_proc,
-        ..
-    } = spawned;
     // The caller learns the id before any event of the process, then `Spawned` leads them.
     if let Some(d) = done.take() {
         let id = p.id;
@@ -247,85 +239,10 @@ fn spawn_in(
         proc: p.id,
         group: gid,
     });
-    // Kept here should the waiter not start (`no_waiter` then needs the process handle).
-    let slot = Arc::new(std::sync::Mutex::new(Some(os_proc)));
-    let waiter = thread(inner, "jobhost-wait", {
-        let (p, w, slot) = (p.clone(), w.clone(), slot.clone());
-        move || {
-            let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(os) = os {
-                proc::wait_exit(p, w, os, drain, reap);
-            }
-        }
-    });
-    let started = [
-        thread(inner, "jobhost-out", {
-            let (p, w) = (p.clone(), w.clone());
-            move || proc::read_stdout(p, w, stdout, expect)
-        }),
-        thread(inner, "jobhost-err", {
-            let p = p.clone();
-            move || proc::read_stderr(p, stderr)
-        }),
-        thread(inner, "jobhost-in", {
-            let p = p.clone();
-            move || p.writer.run(stdin)
-        }),
-    ];
-    // A reader that did not start dropped its pipe: nothing is left to drain, and the waiter
-    // must not wait for its EOF (it would never send the `Exit`, #267).
-    for (ok, gauge) in [(started[0], &p.out), (started[1], &p.err)] {
-        if !ok {
-            gauge.set_eof();
-        }
-    }
-    if !waiter {
-        let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        no_waiter(inner, &p, os);
-    } else if started.iter().any(|ok| !ok) {
-        inner.log(&format!("{}: a thread did not start; killing it", p.id));
-        kill_for(inner, p.id, ExitReason::SpawnFailed("thread".into()));
-    }
+    let drain = ms_(inner.opts.timing.exit_drain_ms);
+    spawn_threads::start(inner, &p, spawned, expect, drain, reap);
     inner.arm_hello(&p);
     Ok(())
-}
-
-/// The waiter did not start: kill the process and do the waiter's work here, so its `Exit`
-/// still goes out. A Unix leader stays a zombie until its group is released.
-fn no_waiter(inner: &Arc<Inner>, p: &Arc<Proc>, os: Option<os::OsProc>) {
-    inner.log(&format!("{}: no waiter thread; killing it", p.id));
-    p.mark_kill(ExitReason::SpawnFailed("thread".into()));
-    let raw = match os {
-        Some(os) => {
-            os::kill_one(&os, p.pid);
-            os::wait(&os, p.pid, !p.leader).unwrap_or_default()
-        }
-        None => RawExit::default(),
-    };
-    p.state().exited = true;
-    p.writer.kill();
-    #[cfg(unix)]
-    if p.leader
-        && let Some(g) = inner.tables().groups.get_mut(&p.group)
-    {
-        g.reap = None;
-        g.orphan_leader = Some(p.pid);
-    }
-    let info = inner.exit_info(p, raw);
-    p.emit_exit(info);
-    inner.exited(p);
-}
-
-#[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
-fn thread(inner: &Inner, name: &'static str, f: impl FnOnce() + Send + 'static) -> bool {
-    #[cfg(feature = "test-hooks")]
-    if inner.opts.fail_thread_for_test == Some(name) {
-        return false;
-    }
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(f)
-        .is_ok()
 }
 
 /// Kills the group's domain and starts its kill wait: once it passes, a process still alive
@@ -380,7 +297,7 @@ fn kill(inner: &Arc<Inner>, gid: GroupId, reason: KillReason, done: Option<Done>
     kill_domain(inner, gid, handle);
 }
 
-fn kill_for(inner: &Arc<Inner>, pid: ProcId, reason: ExitReason) {
+pub(crate) fn kill_for(inner: &Arc<Inner>, pid: ProcId, reason: ExitReason) {
     let (gid, handle) = {
         let t = inner.tables();
         let Some(p) = t.procs.get(&pid) else { return };
