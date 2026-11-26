@@ -594,7 +594,9 @@ fin merge <branch>                           # take its work into your branch
   outlives the session there.
 - **Windows sandbox limits.** Node tools that spawn child processes with piped stdio (npm
   scripts, Node hooks, Node MCP servers) fail fast with `WINDOWS_NODE_PIPES` inside the Windows
-  sandbox, until Node ships libuv's fix. Warm media workers run cold there under the sandbox.
+  sandbox, until Node ships libuv's fix. On Windows builds whose NUL device denies
+  AppContainers (Windows Server 2025), `stdio: "ignore"` fails with `WINDOWS_NODE_NUL` there.
+  Warm media workers run cold there under the sandbox.
 
 **Claude Code.** A session can instead drive the Claude Code CLI you already have installed
 (version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is on by

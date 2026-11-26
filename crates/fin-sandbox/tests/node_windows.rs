@@ -203,7 +203,9 @@ fn node_inherit_and_ignore_stdio_still_work() {
 const cp = require("node:child_process");
 const fs = require("node:fs");
 const one = (code, stdio) => {
-  const r = cp.spawnSync("cmd.exe", ["/c", `exit ${code}`], { stdio });
+  let r;
+  try { r = cp.spawnSync("cmd.exe", ["/c", `exit ${code}`], { stdio }); }
+  catch (e) { return { thrown: `${e.code}: ${e.message}` }; }
   return r.status !== null ? r.status : { error: r.error ? `${r.error.code}: ${r.error.message}` : null, signal: r.signal };
 };
 let nul;
@@ -219,15 +221,16 @@ console.log(JSON.stringify({ nul, a, b, c }));
     let (admits, dacl) = nul_admits_containers();
     if !admits {
         // The OS's NUL device denies AppContainers: `ignore` cannot work in any container here.
-        // The test then proves exactly that (an access error, `inherit` unaffected), or fails
-        // under `FIN_REQUIRE_NUL=1` (a host whose NUL admits containers).
+        // The test then proves exactly that (the guard's `WINDOWS_NODE_NUL` naming the cause,
+        // `inherit` unaffected), or fails under `FIN_REQUIRE_NUL=1` (a host whose NUL admits
+        // containers).
         assert_ne!(
             std::env::var("FIN_REQUIRE_NUL").as_deref(),
             Ok("1"),
             "FIN_REQUIRE_NUL=1 but this Windows' NUL device denies AppContainers: {dacl:?} {r:?}"
         );
         eprintln!(
-            "node_inherit_and_ignore_stdio_still_work: notice: this Windows' NUL device has no ALL APPLICATION PACKAGES write ACE ({dacl:?}), so `stdio: \"ignore\"` fails in every container; checking that it fails with an access error and `inherit` works: {r:?}"
+            "node_inherit_and_ignore_stdio_still_work: notice: this Windows' NUL device has no ALL APPLICATION PACKAGES write ACE ({dacl:?}), so `stdio: \"ignore\"` fails in every container; checking that the guard refuses it with WINDOWS_NODE_NUL and `inherit` works: {r:?}"
         );
         assert!(
             matches!(v["nul"].as_str(), Some("EACCES" | "EPERM")),
@@ -235,9 +238,9 @@ console.log(JSON.stringify({ nul, a, b, c }));
         );
         assert_eq!(v["b"].as_i64(), Some(9), "{r:?}");
         for k in ["a", "c"] {
-            let e = v[k]["error"].as_str().unwrap_or_default();
+            let e = v[k]["thrown"].as_str().unwrap_or_default();
             assert!(
-                e.starts_with("EACCES") || e.starts_with("EPERM"),
+                e.starts_with("WINDOWS_NODE_NUL") && e.contains("NUL device denies AppContainers"),
                 "{k}: {r:?}"
             );
         }
