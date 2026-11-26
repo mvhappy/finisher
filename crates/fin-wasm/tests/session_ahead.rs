@@ -4,8 +4,10 @@
 //! drops that edit only; the copy stays writable. At the server's own version nothing is added:
 //! the send form is what it always was.
 //!
-//! The server one step behind is the real additive step below this build (its snapshot served
-//! at `SCHEMA_VERSION - 1`, which meets this build's reader floor).
+//! The server one step behind serves its snapshot at `SCHEMA_VERSION - 1`. After an additive
+//! last step it meets this build's reader floor; after a breaking one (schema 11, #724) there is
+//! no floor ([`floor`] is `None`) and the send form is the plain one: these checks hold for
+//! either kind of last step.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod pending_support;
@@ -17,9 +19,10 @@ use fin_wasm::core::session::Session;
 use pending_support::{GENERATION, Server, commit_form, op, proposal, server, trim};
 use serde_json::{Value, json};
 
-/// The floor this build writes beside its version: below it, as after an additive step.
-fn floor() -> u32 {
-    floor_for(SCHEMA_VERSION).expect("the last step is additive: the floor is below the version")
+/// The floor this build writes beside its version: below it after an additive last step,
+/// `None` after a breaking one.
+fn floor() -> Option<u32> {
+    floor_for(SCHEMA_VERSION)
 }
 
 /// A session on the head as a server at `version` serves it (its own version, #720).
@@ -34,20 +37,43 @@ fn marker(s: &Server, placeholder: &str) -> Value {
             "at": "1", "label": placeholder })
 }
 
+/// After a breaking last step (schema 11, #724) a copy at the server one step behind can follow
+/// but not edit: the checks above that need a server reading this build's edits return early,
+/// and this one holds instead.
+#[test]
+fn after_a_breaking_step_a_copy_behind_follows_but_does_not_edit() {
+    if floor().is_some() {
+        return;
+    }
+    let s = server();
+    let mut sess = at(&s, older());
+    assert_eq!(sess.send_floor(SCHEMA_VERSION), None);
+    let e = sess
+        .propose(&proposal("t1", &[marker(&s, "$m")]))
+        .unwrap_err();
+    assert_server_too_old(&e);
+    assert!(sess.pending().is_empty());
+}
+
+/// The server one step behind; it reads this build's edits exactly when the last step is
+/// additive (the floor is its version or below).
 fn older() -> u32 {
     let older = SCHEMA_VERSION - 1;
-    assert!(
+    assert_eq!(
         older >= MIN_READER_SCHEMA,
-        "the server one step behind reads this build's edits"
+        floor().is_some_and(|f| f <= older)
     );
     older
 }
 
 #[test]
 fn a_send_form_to_an_older_server_carries_the_floor() {
+    if floor().is_none() {
+        return;
+    }
     let s = server();
     let mut sess = at(&s, older());
-    assert_eq!(sess.send_floor(SCHEMA_VERSION), Some(floor()));
+    assert_eq!(sess.send_floor(SCHEMA_VERSION), floor());
     assert_eq!(
         sess.send_floor(older()),
         None,
@@ -95,8 +121,11 @@ struct PreFloorForm<'a, G: serde::Serialize> {
 /// the tx's own fields.
 #[test]
 fn the_send_form_is_the_pre_floor_bytes_plus_the_floor() {
+    if floor().is_none() {
+        return;
+    }
     let s = server();
-    for (version, floor) in [(SCHEMA_VERSION, None), (older(), Some(floor()))] {
+    for (version, floor) in [(SCHEMA_VERSION, None), (older(), floor())] {
         let mut sess = at(&s, version);
         sess.propose(&proposal("t1", &[marker(&s, "$m")])).unwrap();
         let form = sess.mark_sent("t1").unwrap();
@@ -133,6 +162,9 @@ fn edit_too_new() -> CoreError {
 /// writable, and the next edit is proposed, sent and committed.
 #[test]
 fn a_per_edit_refusal_drops_that_edit_and_the_copy_stays_writable() {
+    if floor().is_none() {
+        return;
+    }
     let mut s = server();
     let mut sess = at(&s, older());
     sess.propose(&proposal("t1", &[marker(&s, "$a")])).unwrap();
@@ -152,7 +184,7 @@ fn a_per_edit_refusal_drops_that_edit_and_the_copy_stays_writable() {
     sess.writable().unwrap();
     sess.propose(&proposal("t2", &[marker(&s, "$b")])).unwrap();
     let form = sess.mark_sent("t2").unwrap();
-    assert_eq!(form.floor, Some(floor()));
+    assert_eq!(form.floor, floor());
     let c = commit_form(&mut s, form).unwrap();
     assert_eq!(c.tx.schema_version, SCHEMA_VERSION);
 }
@@ -177,6 +209,9 @@ fn assert_server_too_old(e: &CoreError) {
 /// nothing new is proposed, each refused `SERVER_TOO_OLD`.
 #[test]
 fn a_final_refusal_of_a_sent_tx_refuses_every_later_write() {
+    if floor().is_none() {
+        return;
+    }
     let s = server();
     let mut sess = at(&s, older());
     sess.propose(&proposal("t1", &[marker(&s, "$a")])).unwrap();
@@ -199,6 +234,9 @@ fn a_final_refusal_of_a_sent_tx_refuses_every_later_write() {
 /// the copy refuses later writes with it; a per-edit or unrelated refusal changes nothing.
 #[test]
 fn server_refused_is_final_only_for_a_server_that_reads_no_edit() {
+    if floor().is_none() {
+        return;
+    }
     let s = server();
     let not_final = [
         edit_too_new(),
@@ -248,6 +286,9 @@ fn stamped_at(s: &Server, version: u32) -> Session {
 /// records, and ends at the server's head with nothing untracked.
 #[test]
 fn an_older_foreign_record_while_queued_is_judged_and_rebased_as_at_this_version() {
+    if floor().is_none() {
+        return;
+    }
     let mut s = server();
     let mut sess = stamped_at(&s, older());
     let mut twin = stamped_at(&s, SCHEMA_VERSION);
@@ -273,7 +314,7 @@ fn an_older_foreign_record_while_queued_is_judged_and_rebased_as_at_this_version
         let form = sess.mark_sent(&head).unwrap();
         let other = twin.mark_sent(&head).unwrap();
         assert_eq!(form.tx, other.tx, "the same tx, seenRev included");
-        assert_eq!((form.floor, other.floor), (Some(floor()), None));
+        assert_eq!((form.floor, other.floor), (floor(), None));
         match commit_form(&mut s, form) {
             Ok(c) => {
                 sess.apply(&item(&c, older())).unwrap();

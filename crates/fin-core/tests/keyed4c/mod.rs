@@ -197,6 +197,13 @@ pub enum Intent {
         k: usize,
         frames: i64,
     },
+    /// `track.closeRange` (#724) of `n` items from the `clip`th: from its start to the start of
+    /// the item after them (or the track's end).
+    Close {
+        track: usize,
+        clip: usize,
+        n: usize,
+    },
 }
 
 pub fn intent() -> impl Strategy<Value = Intent> {
@@ -341,6 +348,13 @@ pub enum Keyed {
     TrUpdate {
         tr: Key,
         frames: i64,
+    },
+    /// From `first`'s start to `next`'s (its track's end when `None`), as `rebase::anchors`
+    /// reads the two ends of a closed range.
+    Close {
+        track: &'static str,
+        first: Key,
+        next: Option<Key>,
     },
 }
 
@@ -612,6 +626,24 @@ impl Realiser {
             Keyed::Delete { clip } => {
                 self.item(clip)?;
                 delete(&reference(clip))
+            }
+            Keyed::Close { track, first, next } => {
+                let (t, i) = self.item(first)?;
+                let items = &tracks[t].items;
+                let to = match next {
+                    Some(n) => {
+                        let (u, j) = self.item(n)?;
+                        (u == t).then(|| items[j].start)?
+                    }
+                    None => items.last()?.end().ok()?,
+                };
+                (tracks[t].id == *track).then_some(())?;
+                fin_core::TrackCloseRange {
+                    track: track.to_string(),
+                    from: items[i].start,
+                    to,
+                }
+                .into()
             }
             Keyed::Move {
                 clip,
@@ -890,6 +922,20 @@ impl Realiser {
                         continue;
                     };
                     Keyed::Delete { clip }
+                }
+                Intent::Close { track, clip, n } => {
+                    let items = &self.state.timelines[0].tracks[track].items;
+                    if items.is_empty() {
+                        continue;
+                    }
+                    let i = clip % items.len();
+                    let next = items.get(i + n).map(|x| x.id.clone());
+                    let first = items[i].id.clone();
+                    Keyed::Close {
+                        track: TRACKS[track],
+                        first: self.key_of(&first),
+                        next: next.map(|x| self.key_of(&x)),
+                    }
                 }
                 Intent::Move {
                     track,

@@ -234,7 +234,7 @@
     "id": "p1",
     "name": "Corpus",
     "rate": "30",
-    "schemaVersion": 10,
+    "schemaVersion": 11,
     "timelines": [
       {
         "id": "tl1",

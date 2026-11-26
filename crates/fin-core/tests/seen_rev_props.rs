@@ -133,10 +133,13 @@ const fn share(mean: f64, sd: f64) -> Share {
     Share { mean, sd }
 }
 
-/// Mixed histories ([`run_mixed`]) reaching the check: least 247.3‰; 18.6‰ at 512.
-const MIXED_CHECKED: Share = share(268.7, 7.1);
-/// Mixed histories hoisting alice's records: least 46.1‰; 9.9‰ at 512.
-const MIXED_HOISTED: Share = share(57.9, 3.4);
+/// Mixed histories ([`run_mixed`]) reaching the check: re-measured with #724's range ops
+/// (which `mixed` draws too) over seeds 1-200 of 4096: mean 251.5‰, least 224.1‰, deviation
+/// 6.8‰ (binomial 6.8‰); kept 7.3‰, so the least run stays above the floor at 4096 as well.
+const MIXED_CHECKED: Share = share(251.5, 7.3);
+/// Mixed histories hoisting alice's records: re-measured there, mean 52.1‰, least 43.5‰,
+/// deviation 3.2‰; kept 3.7‰ (binomial 3.5‰).
+const MIXED_HOISTED: Share = share(52.1, 3.7);
 /// Placements ([`run_places`]) reaching the check: least 181.6‰; 18.8‰ at 512, kept (√8 x
 /// 6.6), not the 6.4‰ measured at 4096.
 const PLACED_CHECKED: Share = share(201.2, 6.6);
@@ -213,6 +216,8 @@ struct Tally {
     reindexed: usize,
     depends: usize,
     renamed: usize,
+    /// Closes of ours a linked move of bob's was mapped through (`Case::LinkedMapped`).
+    linked_mapped: usize,
     /// Cases whose alice's records would have hoisted but one fails the judge at `seen`
     /// (`seen_oracle::take_gated`): judged on the unhoisted baseline (#702).
     gated: usize,
@@ -254,6 +259,11 @@ impl Tally {
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
+        );
+        assert!(
+            self.linked_mapped * 1000 <= cases * LINKED_MAPPED_MAX,
+            "{} of {cases} {what} cases excused as a linked move mapped through a close: {self:?}",
+            self.linked_mapped
         );
         assert!(
             self.undos.refused * 1000 <= cases * REFUSED_MAX + 3000,
@@ -325,6 +335,7 @@ fn tally(t: &std::cell::RefCell<Tally>, log: &Log, c: Case) {
         Case::Reindexed => t.reindexed += 1,
         Case::Depends => t.depends += 1,
         Case::Renamed => t.renamed += 1,
+        Case::LinkedMapped => t.linked_mapped += 1,
         Case::Skipped => {}
     }
 }
@@ -529,6 +540,111 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
         .map_err(|e| e.to_string())?;
     Ok(take_counts().into_tally(t.into_inner()))
 }
+
+/// How [`run_closes`] came out: cases whose write closes a range that the judge passed and
+/// the oracle checked exactly (`seen_oracle::closes`), and the refused ones.
+#[derive(Debug, Default)]
+struct Closes {
+    checked: usize,
+    refused: usize,
+    linked_mapped: usize,
+    rippled: usize,
+    /// Passed and excused without the exact check (appended, depends, enabled, reindexed,
+    /// renamed, copied, met): capped at [`CLOSE_EXCUSED_MAX`].
+    excused: usize,
+}
+
+/// Runs the commutation property over writes that close a range ([`g_place`] histories; ours a
+/// `track.closeRange` on a clip track, after an optional placing edit) with `runner`: the
+/// oracle checks them exactly, with no `Rippled` excuse (lane C, #726).
+fn run_closes(runner: &mut TestRunner) -> Result<Closes, String> {
+    let t = || prop_oneof![Just(0usize), Just(1), Just(3)];
+    let close =
+        (t(), prop::option::of(0usize..3), -6i64..30, 1i64..60).prop_map(|(t, k, off, len)| {
+            G::Range {
+                t,
+                k,
+                off,
+                len,
+                open: false,
+            }
+        });
+    let strategy = (
+        shape(),
+        prop::collection::vec(g_place(), 2..7),
+        prop::collection::vec(prop::bool::weighted(0.25), 1..6),
+        prop::collection::vec(prop::bool::weighted(0.15), 1..6),
+        (prop::option::of(g_place()), close),
+        (any::<usize>(), any::<usize>()),
+    );
+    take_closed();
+    let out = std::cell::RefCell::new(Closes::default());
+    runner
+        .run(&strategy, |(s, gs, alice, undo, (first, close), (w, b))| {
+            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+            let n = log.records.len();
+            if n == 0 {
+                return Ok(());
+            }
+            let base = n.saturating_sub(b % 2);
+            let seen = w % (base / 2 + 1);
+            let ours: Vec<G> = first.into_iter().chain([close]).collect();
+            let c = commutes(&log, (seen, base), &ours)?;
+            let closed = take_closed() > 0;
+            let mut o = out.borrow_mut();
+            match c {
+                Case::Checked if closed => o.checked += 1,
+                Case::Refused => o.refused += 1,
+                Case::LinkedMapped => o.linked_mapped += 1,
+                Case::Rippled => o.rippled += 1,
+                Case::Checked | Case::Skipped => {}
+                Case::Appended
+                | Case::Depends
+                | Case::Enabled
+                | Case::Reindexed
+                | Case::Renamed
+                | Case::Copied
+                | Case::Met => o.excused += 1,
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// A passed write that closes a range commutes with the window exactly ([`run_closes`]).
+#[test]
+fn a_passed_close_commutes_with_the_window() {
+    let config = quiet(prop_config(512));
+    let cases = config.cases as usize;
+    let t = run_closes(&mut TestRunner::new(config)).unwrap();
+    eprintln!("{cases} close cases: {t:?}");
+    assert!(t.checked * 1000 >= cases * CLOSED_CHECKED, "{t:?}");
+    assert!(t.linked_mapped * 1000 <= cases * LINKED_MAPPED_MAX, "{t:?}");
+    assert!(t.rippled * 1000 <= cases * RIPPLED_MAX + 3000, "{t:?}");
+    assert!(
+        t.excused * 1000 <= cases * CLOSE_EXCUSED_MAX + 3000,
+        "{t:?}"
+    );
+}
+
+/// The most, in ‰ of a run's cases, the oracle may excuse as a linked move of bob's mapped
+/// through a close of ours (`Case::LinkedMapped`, produced by the fixed case
+/// `seen_oracle::closes::a_linked_move_onto_the_closed_track_is_linked_mapped`): measured at
+/// most 3 of 4096 close cases (0.7‰) over seeds 1-200 (#724).
+const LINKED_MAPPED_MAX: usize = 5;
+
+/// The most close cases, per mille, give or take three cases, the oracle may excuse without
+/// the exact check (appended, depends, enabled, reindexed, renamed, copied, met): their own
+/// cap, since [`EXCUSED_MAX`] (2%) sits far above them. Measured at most 1.5‰ over seeds 1-700
+/// of 4096 cases (#724).
+const CLOSE_EXCUSED_MAX: usize = 3;
+
+/// Closes the judge passed and the oracle checked exactly, in ‰ of [`run_closes`]' cases: at
+/// least this many. Measured over seeds 1-200 of 4096 cases (#724, with a closed range read
+/// back through an append, close seed 10): mean 256.8‰, deviation 6.8‰, least 243.7‰; the
+/// binomial deviation at 512 cases is 19‰, and this floor sits four of them below.
+const CLOSED_CHECKED: usize = 170;
 
 /// A write the judgment passes commutes with the window it was judged over (the oracle of
 /// [`commutes`]): no other author's record before it changed what it means. Histories mix
@@ -763,9 +879,8 @@ fn measure_shares() {
             let n = ms.len().max(2) as f64;
             let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
             let sd = (ms.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
-            let (least, most) = ms
-                .iter()
-                .fold((f64::MAX, 0f64), |(l, m), x| (l.min(*x), m.max(*x)));
+            let least = ms.iter().copied().reduce(f64::min).unwrap_or(0.0);
+            let most = ms.iter().copied().fold(0f64, f64::max);
             eprintln!("  {name}: mean {mean:.1}‰ sd {sd:.1}‰ least {least:.1}‰ most {most:.1}‰");
         }
         let gated = ok
@@ -776,4 +891,203 @@ fn measure_shares() {
         eprintln!("  gated share: most {gated:.1}%");
     }
     assert_eq!(failed, 0, "{failed} runs failed");
+}
+
+/// Measures [`run_closes`] like [`measure_shares`]: seeds `SEEN_SEEDS` (1-200 by default, less
+/// those in `SEEN_SKIP`, comma-separated) of `PROPTEST_CASES` cases (4096) on `SEEN_THREADS`
+/// threads (6). Prints each count's mean and extremes per mille and each failing seed; fails
+/// when one does. By hand, in release: `cargo test --release -p fin-core --test seen_rev_props
+/// measure_closes -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn measure_closes() {
+    use proptest::test_runner::{RngAlgorithm, TestRng};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let env = |k: &str| std::env::var(k).ok();
+    let (lo, hi): (u64, u64) = env("SEEN_SEEDS")
+        .and_then(|s| {
+            let (a, b) = s.split_once('-')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((1, 200));
+    let skip: Vec<u64> = env("SEEN_SKIP")
+        .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .unwrap_or_default();
+    let threads: usize = env("SEEN_THREADS")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    let cases = prop_config(4096).cases as usize;
+    let next = AtomicU64::new(lo);
+    let got = Mutex::new(Vec::new());
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed > hi {
+                        break;
+                    }
+                    if skip.contains(&seed) {
+                        continue;
+                    }
+                    let mut bytes = [0u8; 32];
+                    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+                    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
+                    let config = quiet(prop_config(4096));
+                    let t = run_closes(&mut TestRunner::new_with_rng(config, rng));
+                    got.lock().unwrap().push((seed, t));
+                }
+            });
+        }
+    });
+    let mut got = got.into_inner().unwrap();
+    got.sort_by_key(|(seed, _)| *seed);
+    let mut failed = 0;
+    for (seed, t) in &got {
+        match t {
+            Err(e) => {
+                failed += 1;
+                eprintln!("FAILED closes seed {seed}: {e}");
+            }
+            Ok(t) if t.excused * 1000 > cases * CLOSE_EXCUSED_MAX + 3000 => {
+                failed += 1;
+                eprintln!("FAILED closes seed {seed}: excused over the cap: {t:?}");
+            }
+            Ok(_) => {}
+        }
+    }
+    let ok: Vec<&Closes> = got.iter().filter_map(|(_, t)| t.as_ref().ok()).collect();
+    eprintln!(
+        "closes: {} of {} seeds passed, {cases} cases",
+        ok.len(),
+        got.len()
+    );
+    type Count = fn(&Closes) -> usize;
+    let counts: [(&str, Count); 5] = [
+        ("checked", |t| t.checked),
+        ("refused", |t| t.refused),
+        ("linked mapped", |t| t.linked_mapped),
+        ("rippled", |t| t.rippled),
+        ("excused", |t| t.excused),
+    ];
+    for (name, count) in counts {
+        let ms: Vec<f64> = ok
+            .iter()
+            .map(|t| count(t) as f64 * 1000.0 / cases as f64)
+            .collect();
+        let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
+        let least = ms.iter().copied().reduce(f64::min).unwrap_or(0.0);
+        let most = ms.iter().copied().fold(0f64, f64::max);
+        eprintln!("  {name}: mean {mean:.1}‰ least {least:.1}‰ most {most:.1}‰");
+    }
+    assert_eq!(failed, 0, "{failed} runs failed");
+}
+
+/// `measure_closes` seed 504's minimal case: on `t2` (c1|c2|c3), bob appends c4, undoes it, alice
+/// inserts at 0 and bob redoes c4 (a ripple restore). Ours closes `t2` past c2 at seen 1, base 4.
+#[test]
+fn close_seed_504() {
+    let s = Shape {
+        lens: vec![vec![], vec![12, 12, 50], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let ins = |t| G::Insert {
+        t,
+        k: None,
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    };
+    let first = G::Insert {
+        t: 1,
+        k: Some(0),
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    };
+    let gs = [ins(1), ins(0), first, ins(0)];
+    let log = mixed(&base4c(&s), &gs, &[false, false, true], &[true]);
+    assert_eq!(log.records.len(), 4);
+    // Alice's insert (r2) is hoisted below bob's undo (r1) and redo (r3).
+    let (seen, base) = (1, 4);
+    let close = G::Range {
+        t: 1,
+        k: Some(2),
+        off: 5,
+        len: 55,
+        open: false,
+    };
+    let c = commutes(&log, (seen, base), &[close]).unwrap();
+    assert!(matches!(c, Case::Checked), "{c:?}");
+    assert!(take_compared().contains(&2), "r2 was not hoisted");
+}
+
+/// `measure_closes` seed 52's minimal case (on #789's per-position rule without `Plan::range`).
+/// Bob ripple-appends on `t4` (r0), ripple-removes c4 (u1); alice overwrite-moves c3 to `t2`
+/// (r2); bob restores c4 (r3) and inserts on `t1` (r4). Ours, seen 1, base 5, ripple-moves c3
+/// to `t4` at 2/15, then closes `t4` [16/15, 61/30). The close's `to` and its own shift starts
+/// have no span: followed to the old end past r0's append, they miss c4, which u1 removed
+/// since seen. Refused; it passed, and the oracle found c4 removed below bob's records.
+#[test]
+fn close_seed_52() {
+    let s = Shape {
+        lens: vec![vec![], vec![12, 12], vec![29]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let ins = |t| G::Insert {
+        t,
+        k: None,
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    };
+    let gs = [
+        ins(3),
+        ins(0),
+        G::Move {
+            t: 3,
+            k: 0,
+            to: 1,
+            at: None,
+            off: 0,
+            overwrite: true,
+        },
+        G::Delete {
+            t: 0,
+            k: 0,
+            lift: false,
+        },
+        ins(0),
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false, false, true], &[false, true]);
+    assert_eq!(log.records.len(), 5);
+    let first = G::Move {
+        t: 1,
+        k: 2,
+        to: 3,
+        at: None,
+        off: 1,
+        overwrite: false,
+    };
+    let close = G::Range {
+        t: 3,
+        k: Some(1),
+        off: 28,
+        len: 29,
+        open: false,
+    };
+    let c = commutes(&log, (1, 5), &[first, close]).unwrap();
+    assert!(matches!(c, Case::Refused), "{c:?}");
 }

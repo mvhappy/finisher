@@ -22,7 +22,10 @@
 //! client-op step from 8 ([`client_ops`]) refuses a schema-8 `asset.add` or `asset.update`.
 //! Version 10 (a caption style's copied `safeArea` and `origin`, and `style.setSafeArea`; arch
 //! D48) is the first additive step: the shared identity, for records, snapshots and client
-//! txs, and the floor stays 9.
+//! txs, and the floor stays 9. Version 11 (`track.closeRange` and its internal inverse
+//! `track.openRange`, #724) is breaking (the op moves and trims items older readers know) with
+//! the shared identity as its record and snapshot steps; a client tx at 10 is one at 11, and the
+//! floor is 11 (= the version, so a record at 11 carries no `minSchemaVersion`).
 //! Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
 //! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
@@ -218,12 +221,13 @@ mod tests {
             .copied()
             .filter(|&v| v < real)
             .collect();
-        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9]);
-        assert_eq!(real, 10, "decide the step from {}", real - 1);
+        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10]);
+        assert_eq!(real, 11, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        // A tx at 9 is one at 10; every older schema crosses the non-identity step from 8.
+        // A tx at 9 or 10 is one at 11; every older schema crosses the non-identity step
+        // from 8.
         #[cfg(not(feature = "test-skew-breaking"))]
-        assert!(client_tx_upgrades(9));
+        assert!(client_tx_upgrades(9) && client_tx_upgrades(10));
         assert!((1..9).all(|v| !client_tx_upgrades(v)));
         assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }

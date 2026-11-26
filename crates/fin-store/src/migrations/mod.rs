@@ -14,7 +14,8 @@
 //!   the per-namespace id counters (U2 stage 1, [`m0011_namespaces`]); version 12 is the
 //!   asset-location bump (model v9, arch D40, [`m0012_schema9`]); version 13 is U2 stage 2's
 //!   per-branch logs bump (version only, [`m0013_branch_logs`]); version 14 is the `present`
-//!   mark's bump (#639, [`m0014_present_marks`]).
+//!   mark's bump (#639, [`m0014_present_marks`]); version 15 is the `track.closeRange` bump
+//!   (model v11, #724, [`m0015_close_range`]).
 //! - The sub-project 2 layout predates both: `application_id` 0, `user_version` 0, a `meta`
 //!   table and a `txs.json` column. It is version 0.
 //! - [`check`] reads all of this through a read-only connection, so a database this code
@@ -49,6 +50,7 @@ mod m0011_namespaces;
 pub(crate) mod m0012_schema9;
 mod m0013_branch_logs;
 pub(crate) mod m0014_present_marks;
+mod m0015_close_range;
 
 use std::path::{Path, PathBuf};
 
@@ -64,7 +66,7 @@ use crate::{StoreError, backup};
 /// `PRAGMA application_id` of a Finisher project database: "FIN1".
 pub const APPLICATION_ID: i32 = 0x4649_4E31;
 /// The database schema version this code writes (`PRAGMA user_version`).
-pub const DB_VERSION: u32 = 14;
+pub const DB_VERSION: u32 = 15;
 /// The oldest code (by `DB_VERSION`) that can read what this code writes: the target of the
 /// last breaking step.
 pub(crate) const MIN_READER_VERSION: u32 = min_reader(STEPS);
@@ -115,6 +117,7 @@ const STEPS: &[Step] = &[
     breaking(11, Some(8), m0012_schema9::run),
     breaking(12, None, m0013_branch_logs::run),
     breaking(13, None, m0014_present_marks::run),
+    breaking(14, Some(10), m0015_close_range::run),
 ];
 
 const fn min_reader(steps: &[Step]) -> u32 {
@@ -371,8 +374,8 @@ fn merge(into: &mut serde_json::Value, extra: serde_json::Value) {
 mod tests {
     use super::*;
 
-    /// The steps cover `0..DB_VERSION` with no gap, all shipped breaking (14 / 14 since #639's
-    /// present marks).
+    /// The steps cover `0..DB_VERSION` with no gap, all shipped breaking (15 / 15 since the
+    /// step to model 11).
     #[test]
     fn steps_cover_every_version_and_derive_the_floor() {
         let froms: Vec<u32> = STEPS.iter().map(|s| s.from).collect();
@@ -384,9 +387,9 @@ mod tests {
              db::init's SCHEMA, catch up after migrate, clear in the maintaining write), then \
              update this test"
         );
-        assert_eq!((DB_VERSION, MIN_READER_VERSION), (14, 14));
+        assert_eq!((DB_VERSION, MIN_READER_VERSION), (15, 15));
         let additive = Step {
-            from: 14,
+            from: 15,
             class: StepClass::Additive,
             model: None,
             run: m0011_namespaces::run,

@@ -12,6 +12,7 @@ mod cases_760;
 mod cases_767;
 mod cases_789;
 mod cases_seed96;
+mod closes;
 mod history;
 mod reads;
 mod ripple;
@@ -53,8 +54,14 @@ pub enum Case {
     /// sides differ: a linked move of ours a shift of his meets, a linked move of his whose
     /// members ours' ripples move unequally, a place of his strictly inside a range ours
     /// removed (`ripple::carried`), or ours not applying below his record, or his not
-    /// re-applying after it.
+    /// re-applying after it. Never for a write that closes a range, which is checked exactly
+    /// (`closes`).
     Rippled,
+    /// Passed; ours closes a range and a linked move of bob's met its shifts (its place on the
+    /// closed track, or the item's own place there): its other members move by a delta ours
+    /// changed, which one op cannot carry, so the sides differ only on the tracks they are on
+    /// (`closes::mapped`).
+    LinkedMapped,
     /// Passed; a record of bob's, replayed after ours, moved an edge of an entity ours made (a
     /// slide moving the edge of its new neighbour), which did not exist when he wrote it: the
     /// sides differ only on the entities so met (#635, #702).
@@ -438,6 +445,7 @@ thread_local! {
     static GATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HOISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LINKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CLOSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CARRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_COMMITTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_CLIENT_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -469,6 +477,12 @@ pub fn take_gated() -> usize {
 /// How many cases on this thread, since the last call, [`hoisted`] hoisted.
 pub fn take_hoisted() -> usize {
     HOISTED.with(|g| g.replace(0))
+}
+
+/// How many cases on this thread, since the last call, compared a write closing a range,
+/// checked exactly (`closes`), with a record of bob's replayed.
+pub fn take_closed() -> usize {
+    CLOSED.with(|c| c.replace(0))
 }
 
 /// How many cases on this thread, since the last call, sent a linked move the judge and the
@@ -622,6 +636,7 @@ fn check(
     }
     let sent = fin_core::canonicalize(frame, &t).unwrap();
     let names = Names::of(&t, &own);
+    let exact = closes::exact(&sent.ops, &own.diff.shifts);
     let after = &log.records[base..];
     if !after.is_empty() {
         let Ok(rb) = rebase_tx(frame, head, &t, &log.records, &mut MemIds::after(head)) else {
@@ -696,6 +711,9 @@ fn check(
         return Ok(Case::Skipped);
     }
     COMPARED.with(|c| c.borrow_mut().extend(&replayed));
+    if exact {
+        bump(&CLOSED);
+    }
     // Counted only when compared: a skipped one checks nothing (#721).
     if sent.ops.iter().any(|op| linked_move(frame, op)) {
         bump(&LINKED);
@@ -752,11 +770,24 @@ fn check(
         .flat_map(|a| &a.diff.changes)
         .filter(|ch| {
             ch.change == fin_core::ChangeKind::Removed
-                && sent.ops.get(ch.op as usize).and_then(placed).is_some()
+                && sent
+                    .ops
+                    .get(ch.op as usize)
+                    .is_some_and(|op| placed(op).is_some() || matches!(op, Op::TrackCloseRange(_)))
         })
         .map(|ch| ch.id.clone())
         .collect();
+    // A write that closes ranges is checked exactly (`closes`): its shifts, as they lie in the
+    // frame of each record of bob's replayed after it.
+    let mut ours_shifts: Vec<fin_core::Shift> = below
+        .as_ref()
+        .map(|a| a.diff.shifts.clone())
+        .unwrap_or_default();
     let mut left = below.ok().map(|a| a.project);
+    // The other members of a linked move of bob's that a close of ours mapped (`closes`).
+    let mut linked_mapped: Vec<String> = Vec::new();
+    // The tracks those members are on, on either side.
+    let mut linked_tracks: Vec<String> = Vec::new();
     // Ours' new entities a record of bob's, replayed after ours, moved an edge of.
     let mut met: Vec<String> = Vec::new();
     // Ours applies only after bob's records (his removal of a style let our unpin of its
@@ -782,15 +813,69 @@ fn check(
     // cannot be placed below his records (`ripple::below`); nor where a carry is undefined. Only
     // those keep the excuse (`Rippled`).
     let ripples = !own.diff.shifts.is_empty();
+    // A linked move of ours a shift of his meets keeps its excuse for a close write too: it
+    // cannot be placed below his records at all (`ripple::below`).
     let mut uncarried = ripples && based.iter().any(|ps| shifted_linked(ps, &shifted));
     let mut without = start.clone();
     // A record of bob's whose places ours' ripples moved.
     let mut moved = false;
+    // `without` follows his records (a write that closes ranges).
+    let mut without_ok = true;
+    // What a record with mapped members changed on their tracks, on either side: the items
+    // the members' overwrites cut (`closes`).
+    let mut carved: Vec<String> = Vec::new();
     for (k, &r) in replayed.iter().enumerate() {
         let as_was = put_back_as_was(log, r);
         let c = &log.records[r];
         let mut rec = std::borrow::Cow::Borrowed(c);
-        if ripples && !uncarried {
+        // Whether this record's linked move had members mapped (`closes`).
+        let mut fresh = false;
+        if exact {
+            // A write that closes ranges: his places through our closes' shifts (`closes`).
+            if let Some(p) = &left {
+                let (x, mut members) = closes::mapped(p, &without, c, &ours_shifts);
+                // A later move of a member already mapped: it starts apart on the two sides,
+                // so its delta, and what its own group moves by, differ too.
+                for (item, _) in closes::moves(c) {
+                    if linked_mapped.contains(&item) {
+                        members.extend(closes::group_of(p, &item));
+                    }
+                }
+                fresh = !members.is_empty();
+                for m in &members {
+                    // The tracks the members are on, on either side.
+                    for q in [Some(&log.states[r + 1]), Some(p)].into_iter().flatten() {
+                        linked_tracks.extend(closes::track_of(q, m));
+                    }
+                }
+                linked_mapped.extend(members);
+                rec = std::borrow::Cow::Owned(x);
+            }
+            // An item a member's overwrite cut, moved on by his record, carries the cut to
+            // its new track: the sides may differ there too.
+            for (item, to) in closes::moves(c) {
+                if carved.contains(&item) {
+                    linked_tracks.push(to);
+                }
+            }
+            // His shifts as his record makes them on the state below it without ours: with
+            // her records hoisted below his, not the ones he recorded, whose frame lacks hers
+            // (`measure_closes` seed 504); where it does not run there, the recorded ones.
+            let theirs = match without_ok
+                .then(|| fin_core::apply_committed(&without, &c.tx, &c.bindings).ok())
+                .flatten()
+            {
+                Some(a) => {
+                    without = a.project;
+                    a.diff.shifts
+                }
+                None => {
+                    without_ok = false;
+                    c.diff.shifts.clone()
+                }
+            };
+            ours_shifts = closes::carried(&ours_shifts, &theirs);
+        } else if ripples && !uncarried {
             match ripple::carried(&without, frame, ours, &shifts[k..], c, (mode, &union)) {
                 Some(x) => {
                     moved |= x.tx != c.tx;
@@ -804,6 +889,15 @@ fn check(
             }
         }
         let next = left.as_ref().and_then(|p| replay(p, &rec, &as_was));
+        if fresh {
+            let theirs = c.diff.changes.iter();
+            for ch in theirs.chain(next.iter().flat_map(|a| &a.diff.changes)) {
+                let on = ch.track.as_ref().is_some_and(|t| linked_tracks.contains(t));
+                if on && !linked_mapped.contains(&ch.id) && !carved.contains(&ch.id) {
+                    carved.push(ch.id.clone());
+                }
+            }
+        }
         for ch in next.iter().flat_map(|a| &a.diff.changes) {
             if ch.edge.is_some() && ours_new.contains(&ch.id) && !met.contains(&ch.id) {
                 met.push(ch.id.clone());
@@ -848,6 +942,14 @@ fn check(
         && left.as_ref().map(|p| strip(p, &met)) == right.as_ref().map(|p| strip(p, &met))
     {
         return Ok(Case::Met);
+    }
+    // The members move by the named item's delta, which ours' shifts changed: on their tracks
+    // what lies after them (what their moves overwrote, his later records there) follows, so
+    // the sides may differ there, at or after the earliest of them, and on nothing else.
+    let watched: Vec<String> = linked_mapped.iter().chain(&carved).cloned().collect();
+    let (l, r) = (left.as_ref(), right.as_ref());
+    if !linked_mapped.is_empty() && closes::only_after(l, r, &linked_tracks, &watched) {
+        return Ok(Case::LinkedMapped);
     }
     if uncarried {
         return Ok(Case::Rippled);
