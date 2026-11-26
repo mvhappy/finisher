@@ -121,10 +121,15 @@ export type LookJobParams = LookParams;
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.look with its project, branch and rev");
 
-/** The `(project, branch, rev, timeline, at, size, out, originals)` a look is: equal looks coalesce. */
-export function lookDedupe(p: LookJobParams): string | undefined {
+/**
+ * The `(project, branch, rev, timeline, at, size, out, originals)` a look is: equal looks coalesce.
+ * An agent's look naming a folder (`agentOut` in its host state, #365) keys apart, so it never
+ * joins an unmarked job, whose folder the job would not refuse once frames are withheld.
+ */
+export function lookDedupe(p: LookJobParams, host?: unknown): string | undefined {
   if (p.projectId == null || p.branch == null || p.rev == null) return undefined;
-  return JSON.stringify([p.projectId, p.branch, p.rev, p.timeline, p.at, p.size ?? null, p.outName, p.outDir ?? null, p.originals === true]);
+  const key = [p.projectId, p.branch, p.rev, p.timeline, p.at, p.size ?? null, p.outName, p.outDir ?? null, p.originals === true];
+  return JSON.stringify(isAgentOut(host) ? [...key, "agentOut"] : key);
 }
 
 const RATIONAL = /^-?\d{1,38}(?:\/\d{1,38})?$/;
@@ -145,6 +150,16 @@ export function finalName(timeline: string, at: string, size: { readonly width: 
   const [n, d] = at.split("/");
   const safe = timeline.replace(/[^A-Za-z0-9_-]/g, "_");
   return `${safe}-${n}_${d ?? "1"}-${size.width}x${size.height}-${plan.slice(0, 8)}${source === "proxy" ? "-proxy" : ""}.png`;
+}
+
+/** `err` with the held folder `dir` (server data, #365) unnamed in its message and details: a job's error reaches an agent owner too. */
+function scrubHeld(err: FinError, dir: string | undefined): FinError {
+  if (dir === undefined) return err;
+  const details = JSON.stringify(err.details ?? {});
+  const inJson = JSON.stringify(dir).slice(1, -1);
+  if (!err.message.includes(dir) && !details.includes(inJson)) return err;
+  const hide = (s: string, what: string) => s.split(what).join("<held frames>");
+  return finErrorRaw(err.code, hide(err.message, dir), JSON.parse(hide(details, inJson)) as unknown, err.fix);
 }
 
 /** A file `fin-shm` refused, with the job directory's absolute path made job-relative. */
@@ -385,7 +400,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
             try {
               await commitJobOutput(join(jobDir, "out", f.file), to, MAX_FRAME_BYTES, true);
             } catch (e) {
-              const err = refusal(e, jobDir);
+              const err = scrubHeld(refusal(e, jobDir), held && p.outDir == null ? dest : undefined);
               // A rerun after a crash: this file was moved by the run before, here or (the setting
               // changed since) to the other default folder.
               if (!(ctx.rerun && (err.details as { reason?: unknown })?.reason === "missing")) throw err;

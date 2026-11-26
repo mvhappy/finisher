@@ -4,11 +4,11 @@
 // kept, frames written while withheld stay where they are when the setting flips, and the folder
 // is outside every agent root and read grant. The kind's `onSucceeded` over a fake job directory
 // (no worker), the RPC's refusal before anything runs, and a real session sandbox's roots.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import type { FinError, JobOwner, JobView, Principal, Rule, Session } from "@finisher/contracts";
-import type { LookResult } from "@finisher/core-types";
+import type { LookParams, LookResult } from "@finisher/core-types";
 import { sandboxAgentDenyRead, sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -16,7 +16,9 @@ import { providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { localFrameReader } from "../src/agent/builtin/tool-images.ts";
-import { mediaLookKind } from "../src/jobs/kinds/media.look.ts";
+import { lookDedupe, mediaLookKind } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
+import { testEngine } from "./support/jobs.ts";
 import type { AgentOrigin } from "../src/connections.ts";
 import type { JobEngine } from "../src/jobs/api.ts";
 import { jobHandlers } from "../src/jobs/rpc.ts";
@@ -163,10 +165,62 @@ describe("a withheld project's looks (the kind, at write time)", () => {
     expect(Exit.isFailure(await v.finish(AGENT, undefined, { rerun: "j1" }))).toBe(true);
   });
 
+  test("an_agent_marked_look_never_shares_a_job_with_an_unmarked_one (re-check 1)", async () => {
+    const base = { timeline: "tl1", at: ["0"], outName: "look", projectId: "P1", branch: "main", rev: 1, planSamples: [], outDir: "/x/frames" } as unknown as LookParams;
+    // Unmarked keys are as before (no host, or another host state); the mark keys apart.
+    expect(lookDedupe(base, undefined)).toBe(lookDedupe(base));
+    expect(lookDedupe(base, { other: 1 })).toBe(lookDedupe(base));
+    expect(lookDedupe(base, { agentOut: true })).not.toBe(lookDedupe(base));
+    // Through the engine: one owner (a person's key, from an agent's process or not), dispatch paused.
+    const t = await testEngine({ register: (r) => registerMediaKinds(r, { serverData: work, projects: { prepareMediaJob: () => fail(0), dirOf: () => undefined } }) });
+    try {
+      await Effect.runPromise(t.engine.pause({ all: true }));
+      const person = await t.submit("media.look", base, { project: "P1" });
+      const marked = await t.submit("media.look", base, { project: "P1", host: { agentOut: true } });
+      const again = await t.submit("media.look", base, { project: "P1" });
+      const markedAgain = await t.submit("media.look", base, { project: "P1", host: { agentOut: true } });
+      expect(marked.id).not.toBe(person.id);
+      expect(again.id).toBe(person.id);
+      expect(markedAgain.id).toBe(marked.id);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test("a_held_folder_failure_names_no_path (re-check 2)", async () => {
+    // Server data that cannot be resolved (gone): the job's error names neither it nor the held folder.
+    const missing = join(work, "gone-sd");
+    const dir = realpathSync(mkdtempSync(join(work, "proj-")));
+    const jobsRoot = realpathSync(mkdtempSync(join(work, "jobs-")));
+    mkdirSync(join(jobsRoot, "j1", "out"), { recursive: true });
+    writeFileSync(join(jobsRoot, "j1", "out", "look-0.png"), "png");
+    const k = mediaLookKind({ serverData: missing, jobsRoot, projects: { prepareMediaJob: () => fail(0), dirOf: () => dir }, framesHeld: () => true });
+    const params = { timeline: "tl1", at: ["0"], outName: "look", projectId: "P1", branch: "main", rev: 1, planSamples: [] };
+    const ctx = { job: { id: "j1", params, owner: AGENT }, result: { frames: [{ at: "0", file: "look-0.png", width: 8, height: 8, plan: h, source: "original" }], skipped: [], adapter: {}, stats: {} }, extra: { planSamples: [{ at: "0", blake3: h }], rev: 1 }, items: new Map(), rerun: false, attempt: 1, open: () => fail(0) };
+    const err = error(await Effect.runPromiseExit(k.onSucceeded!(ctx as never) as Effect.Effect<LookResult, FinError>));
+    expect(err).toMatchObject({ code: "JOB_FAILED", details: { reason: "heldFramesIo", cause: "ENOENT" } });
+    expect(`${err.message} ${JSON.stringify(err.details)} ${err.fix ?? ""}`).not.toContain(work);
+    // A folder in the way (not a folder): unsafe, no path either.
+    const w = world();
+    mkdirSync(heldFramesRoot(w.serverData), { recursive: true });
+    writeFileSync(w.heldDir, "x");
+    const unsafe = error(await w.finish(AGENT));
+    expect(unsafe).toMatchObject({ code: "JOB_FAILED", details: { reason: "heldFramesUnsafe" } });
+    expect(`${unsafe.message} ${JSON.stringify(unsafe.details)}`).not.toContain(work);
+  });
+
   test("held_folders_are_made_owner_only_and_a_link_among_them_is_refused (review N2)", async () => {
     const w = world();
     value(await w.finish(PERSON));
     if (process.platform !== "win32") for (const d of [join(w.serverData, "media"), heldFramesRoot(w.serverData), w.heldDir]) expect(statSync(d).mode & 0o777, d).toBe(0o700);
+    // Found looser (re-check 3): tightened to owner only.
+    if (process.platform !== "win32") {
+      const l = world("P3");
+      mkdirSync(l.heldDir, { recursive: true });
+      for (const d of [join(l.serverData, "media"), heldFramesRoot(l.serverData), l.heldDir]) chmodSync(d, 0o755);
+      value(await l.finish(PERSON));
+      for (const d of [join(l.serverData, "media"), heldFramesRoot(l.serverData), l.heldDir]) expect(statSync(d).mode & 0o777, d).toBe(0o700);
+    }
     // A project folder swapped for a link elsewhere: nothing is written through it.
     const w2 = world("P2");
     const elsewhere = mkdtempSync(join(work, "elsewhere-"));

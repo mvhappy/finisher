@@ -11,7 +11,8 @@
 //   frame reader opens frames under `workspace/<session>/` and `workspace/shared/` only
 //   (`tool-images.ts`); and a Claude Code session whose frames are withheld also gets `Read` deny
 //   rules for this root (`cli/frames.ts`), defence in depth until agent sessions are sandboxed.
-//   Each folder below server data is made here, owner only, and a link at any of them is refused.
+//   Each folder below server data is made here, owner only (a looser one is tightened), and a
+//   link at any of them is refused; a failure there names no path (the server log does).
 // - **Decided at write time** (the job's `onSucceeded`, `media.look.ts`): the setting as it is
 //   when the frames are moved, so a look submitted just before the owner turned frames off lands
 //   here. Frames written here stay here whatever the setting becomes later: nothing moves them to
@@ -29,9 +30,9 @@
 // - **Kept** [`HELD_FRAMES_KEEP_MS`] (as `workspace/shared/look/` files are by `workspace.gc`):
 //   older files are removed after each held look of the project and at the server's start.
 import { realpathSync } from "node:fs";
-import { lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import { FinError, type JobView } from "@finisher/contracts";
 import { framesPolicy } from "../agent/settings.ts";
 import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
@@ -58,22 +59,46 @@ export function heldFramesDir(serverData: string, projectId: string): string {
   return join(heldFramesRoot(serverData), projectId.toLowerCase());
 }
 
+/** `JOB_FAILED {reason}` for the held folder, naming no path (a job's error reaches its owner, an agent too); the path goes to the server log. */
+function heldFolderFailed(reason: "heldFramesUnsafe" | "heldFramesIo", path: string, why: string): FinError {
+  process.stderr.write(`finisherd: the held-frames folder ${JSON.stringify(path)} cannot be used: ${why}\n`);
+  return finError(
+    "JOB_FAILED",
+    reason === "heldFramesUnsafe" ? "a held-frames folder in the server's data is not a private plain folder" : "the held-frames folder in the server's data cannot be made or read",
+    { reason, ...(reason === "heldFramesIo" ? { cause: why } : {}) },
+    "check the server's data folder (the server log names the path)",
+  );
+}
+
 /**
  * The project's held-frames folder, resolved: `media/`, `held-frames/` and the project's folder
- * below server data (resolved itself) are each made owner only if missing, and each must then be
- * a folder, not a link (`JOB_FAILED` otherwise: nothing is written through a link planted there).
+ * below server data (resolved itself) are each made owner only (0700) if missing, and each must
+ * then be a folder of this account, not a link (`JOB_FAILED {reason: heldFramesUnsafe}`: nothing
+ * is written through a link planted there); one found with looser permissions is tightened to
+ * 0700 (POSIX; Windows keeps server data's own ACL). Any other file system error is `JOB_FAILED
+ * {reason: heldFramesIo, cause: <errno code>}`. Neither names a path (the server log does).
  */
 export async function heldLookDestination(serverData: string, projectId: string): Promise<string> {
   heldFramesDir(serverData, projectId);
   const name = projectId.toLowerCase();
-  let dir = await realpath(serverData);
-  for (const part of [...HELD_FRAMES_DIR, name]) {
-    dir = join(dir, part);
-    await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== "EEXIST") throw e;
-    });
-    const st = await lstat(dir);
-    if (st.isSymbolicLink() || !st.isDirectory()) throw finError("JOB_FAILED", "a held-frames folder in the server's data is not a plain folder", { reason: "heldFramesUnsafe" });
+  let dir = serverData;
+  try {
+    dir = await realpath(serverData);
+    for (const part of [...HELD_FRAMES_DIR, name]) {
+      dir = join(dir, part);
+      await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "EEXIST") throw e;
+      });
+      const st = await lstat(dir);
+      if (st.isSymbolicLink() || !st.isDirectory()) return Promise.reject(heldFolderFailed("heldFramesUnsafe", dir, "not a plain folder"));
+      if (process.platform === "win32") continue;
+      if (process.getuid !== undefined && st.uid !== process.getuid()) return Promise.reject(heldFolderFailed("heldFramesUnsafe", dir, `owned by uid ${st.uid}`));
+      if ((st.mode & 0o777) !== 0o700) await chmod(dir, 0o700);
+    }
+  } catch (e) {
+    if (e instanceof FinError) throw e;
+    const code = (e as { code?: unknown }).code;
+    throw heldFolderFailed("heldFramesIo", dir, typeof code === "string" ? code : String(e));
   }
   return dir;
 }

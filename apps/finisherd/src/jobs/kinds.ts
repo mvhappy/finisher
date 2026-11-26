@@ -80,7 +80,8 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly maxAttempts?: number;
   readonly resumable?: boolean;
   readonly batch?: BatchSpec<P>;
-  readonly dedupe?: (params: P) => string | undefined;
+  /** Equal keys of one owner share an active job; `host` is the submitter's own state (`SubmitSpec.host`), which a kind may key on too. */
+  readonly dedupe?: (params: P, host?: unknown) => string | undefined;
   readonly rememberPoison?: boolean;
   /**
    * A cold batch of one item whose attempt restarts from its first byte (6C `media.pcm`,
