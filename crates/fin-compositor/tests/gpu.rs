@@ -251,6 +251,7 @@ fn the_adapter_choice_is_stable() {
 /// adapters. Trivial on one adapter; on the reported Windows PC (an RX 9070 XT and a Radeon
 /// iGPU) it is the check that no open lost the dGPU, with `FIN_REQUIRE_GPU=1` and
 /// `FIN_GPU_ADAPTER` set or unset (`FIN_GPU_ADAPTER` is honoured as a worker honours it).
+/// In one process the opens queue (`Gpu` opens one at a time, #287); the workers' run at once.
 #[test]
 fn parallel_opens_land_on_one_adapter() {
     let request = match GpuRequest::from_env() {

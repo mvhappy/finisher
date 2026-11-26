@@ -176,8 +176,9 @@ static KINDS: &[KindVersion] = &[
 
 /// The GPU state a warm worker keeps.
 pub(crate) struct GpuState {
-    pub gpu: Gpu,
+    /// Before `gpu`: what was made on a device drops before its `Gpu` (fields drop in order).
     pub compositor: Compositor,
+    pub gpu: Gpu,
 }
 
 /// Everything a worker keeps between jobs.
