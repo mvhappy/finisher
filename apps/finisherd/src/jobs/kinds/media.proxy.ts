@@ -32,6 +32,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import type { KindSpec, PoolName } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { bindInputs, canonicalPaths, INPUT_FILES, libraryRequest, workerLibraryFile } from "../materialiser.ts";
@@ -331,3 +332,9 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
       }),
   };
 }
+
+/** Registers the kind given `projects.onBranch` and `proxy` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
+};

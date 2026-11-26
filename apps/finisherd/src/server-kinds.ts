@@ -3,7 +3,8 @@
 // (`registerMediaKinds`, with the media wiring's state), a test build's own, the `library`
 // family, and arch D40's `media.hash`, which runs on the `library` family and so follows it.
 import type { KindRegistry, KindSpec } from "./jobs/kinds.ts";
-import { type MediaKindDeps, registerMediaKinds } from "./jobs/kinds/media.look.ts";
+import type { MediaKindDeps } from "./jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "./jobs/kinds/media.register.ts";
 import { mediaHashKind, type MediaWiring } from "./media/wiring.ts";
 
 export interface ServerKindDeps {

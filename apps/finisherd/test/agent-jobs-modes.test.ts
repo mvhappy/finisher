@@ -16,7 +16,7 @@ import { MODE_SCOPES } from "../src/agent/credentials.ts";
 import { agentJobPolicy, PLAN_JOB_KINDS } from "../src/agent/job-policy.ts";
 import { BUDGET_KINDS } from "../src/agent/ledger.ts";
 import type { KindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_RENDER } from "../src/jobs/kinds/media.render.ts";
 import { closeTestEngines, failure, testEngine } from "./support/jobs.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";

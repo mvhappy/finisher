@@ -47,6 +47,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal, mediaObject } from "./media.journal.ts";
+import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
 
@@ -415,3 +416,24 @@ async function postRenderOnce(deps: RenderKindDeps, job: Parameters<RenderHooks[
     warnings: report.warnings.map((w) => w.code),
   });
 }
+
+/**
+ * What `register` hands `mediaRenderKind`, or `undefined` without `projects.onBranch` (#230 plan
+ * Task 8). Its return type is inferred, not `RenderKindDeps`: `media-kinds-pin.test.ts` checks
+ * that every `RenderKindDeps` field `MediaKindDeps` also names is forwarded, and pins the values.
+ */
+export function renderKindDeps(deps: MediaKindDeps) {
+  const { onBranch } = deps.projects;
+  if (onBranch === undefined) return undefined;
+  const { renderHooks, exportsSwept } = deps;
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  const checking = deps.proxy?.checking === undefined ? {} : { checking: deps.proxy.checking };
+  const render = { ...report, ...checking, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }), ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }) };
+  return { serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } } satisfies RenderKindDeps;
+}
+
+/** Registers the kind given `projects.onBranch` (6E Task 13) (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const k = renderKindDeps(deps);
+  if (k !== undefined) registry.registerKind(mediaRenderKind(k));
+};

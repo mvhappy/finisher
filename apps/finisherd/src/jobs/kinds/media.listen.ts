@@ -22,6 +22,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
@@ -95,3 +96,9 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
     onSucceeded: (ctx) => Effect.succeed(ctx.result),
   };
 }
+
+/** Registers the kind given `projects.onBranch` and `proxy` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+};

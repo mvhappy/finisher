@@ -20,7 +20,7 @@ import { type PlaceDeps, placingCommit, STAGING_DIR } from "../src/agent/workspa
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { type AssetProbeDeps, assetProbe } from "../src/handlers-asset.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { makeSvgChecks, type SvgChecks } from "../src/media/svg-check.ts";
 import { makeTemplateChecks, type TemplateChecks } from "../src/media/template-check.ts";
 import { probeFor } from "../src/probe.ts";

@@ -17,7 +17,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { CapTokens, mediaUrl } from "../src/media/cap-tokens.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { makeProxyService } from "../src/media/proxy.ts";
