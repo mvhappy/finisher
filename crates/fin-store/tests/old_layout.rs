@@ -56,16 +56,23 @@ fn version_1(f: &mut serde_json::Map<String, serde_json::Value>) {
     version(1)(f);
 }
 
-/// U2 stage 2 (spec §4.9.5): project file 3/3, with `replicaOf` absent until sub-project 12
-/// writes it, and read when present.
+/// U2 stage 3 (spec §4.9.5): project file 4/4, with `replicaOf` absent until sub-project 12
+/// writes it, and read when present. `leases/` is the first lease's to create, never the
+/// create's (the lease never creates `.finisher/`).
 #[test]
-fn new_projects_write_format_3() {
-    assert_eq!((FORMAT_VERSION, MIN_READER_VERSION), (3, 3));
+fn new_projects_write_format_4() {
+    assert_eq!((FORMAT_VERSION, MIN_READER_VERSION), (4, 4));
     let e = env();
     let a = e.create("a");
+    assert!(held_epoch(&a).is_some());
+    assert!(e.dir.join(".finisher/leases/main.json").is_file());
+    assert!(
+        !e.dir.join(".finisher/lease.json").exists(),
+        "no root lease"
+    );
     drop(a);
     let f = read_project_file(&e.dir).unwrap();
-    assert_eq!((f.format_version, f.min_reader_version), (Some(3), Some(3)));
+    assert_eq!((f.format_version, f.min_reader_version), (Some(4), Some(4)));
     assert!(!f.is_old());
     assert_eq!(f.replica_of, None);
     let raw: serde_json::Value =
@@ -80,19 +87,34 @@ fn new_projects_write_format_3() {
 
 /// The project file and `.finisher/` stay byte-identical through opens by the server that
 /// made the project and by another one, polls past the staleness window, refused writes and
-/// takeovers; reads, verify, `tx.get` and recovery's listing work. Format 1 (before U2) and
-/// format 2 (U2 stage 1, every folder made before stage 2) alike.
+/// takeovers; reads, verify, `tx.get` and recovery's listing work. Format 1 (before U2),
+/// format 2 (U2 stage 1) and format 3 (U2 stage 2, every folder made before stage 3) alike: no
+/// lease file appears, neither under `leases/` nor the root `lease.json` a stage-2 build takes.
 #[test]
-fn versions_1_and_2_open_old_layout_and_touch_nothing() {
-    for v in [1, 2] {
+fn versions_1_to_3_open_old_layout_and_touch_nothing() {
+    for v in [1, 2, 3] {
         old_layout_touches_nothing(v);
     }
 }
 
+/// The lease files of `.finisher/`: anything under `leases/`, and the root `lease.json`.
+fn lease_files(dir: &Path) -> Vec<PathBuf> {
+    dot_files(dir)
+        .into_keys()
+        .filter(|p| p.starts_with("leases") || p == Path::new("lease.json"))
+        .collect()
+}
+
 fn old_layout_touches_nothing(v: u32) {
     let e = old_project(version(v));
+    // A folder of an older build holds no branch lease: the one this code's create took goes.
+    let leases = e.dir.join(".finisher/leases");
+    if leases.exists() {
+        fs::remove_dir_all(&leases).unwrap();
+    }
     let file = fs::read(e.dir.join("finisher.project.json")).unwrap();
     let before = dot_files(&e.dir);
+    assert_eq!(lease_files(&e.dir), Vec::<PathBuf>::new(), "format {v}");
     for server in ["a", "b"] {
         let mut s = e.open(server);
         assert_eq!(s.read_only(), Some(ReadOnlyReason::OldLayout), "{server}");
@@ -143,6 +165,42 @@ fn old_layout_touches_nothing(v: u32) {
             dot_files(&e.dir) == before,
             "{server}: .finisher/ is byte-identical"
         );
+        assert!(!leases.exists(), "format {v}, {server}: no leases/");
+        assert!(
+            !e.dir.join(".finisher/lease.json").exists(),
+            "format {v}, {server}: no root lease.json"
+        );
+    }
+}
+
+/// A folder above this code's format (5/5: a later stage) is `NEWER_FORMAT` (which wins over
+/// everything else) and is never leased: no acquisition, beat or takeover writes a lease file,
+/// and `.finisher/` and the project file stay byte-identical.
+#[test]
+fn a_folder_above_format_4_is_newer_and_never_leased() {
+    let e = old_project(version(FORMAT_VERSION + 1));
+    let leases = e.dir.join(".finisher/leases");
+    fs::remove_dir_all(&leases).unwrap();
+    let file = fs::read(e.dir.join("finisher.project.json")).unwrap();
+    let before = dot_files(&e.dir);
+    for server in ["a", "b"] {
+        let mut s = e.open(server);
+        assert_eq!(s.read_only(), Some(ReadOnlyReason::NewerFormat), "{server}");
+        for _ in 0..4 {
+            e.advance(20);
+            e.poll(&mut s);
+            assert_eq!(held_epoch(&s), None, "{server}");
+        }
+        assert_eq!(refused(&mut s, "t2"), "NEWER_FORMAT");
+        for confirm in [false, true] {
+            let t = CoreError::from(s.takeover(confirm).unwrap_err());
+            assert_eq!(t.details["reason"], "NEWER_FORMAT", "{t:?}");
+        }
+        assert_eq!(s.snapshot(MAIN).unwrap().0, 1, "{server}: reads work");
+        drop(s);
+        assert_eq!(fs::read(e.dir.join("finisher.project.json")).unwrap(), file);
+        assert!(dot_files(&e.dir) == before, "{server}: nothing written");
+        assert_eq!(lease_files(&e.dir), Vec::<PathBuf>::new(), "{server}");
     }
 }
 
