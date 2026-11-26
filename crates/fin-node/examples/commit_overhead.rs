@@ -3,7 +3,8 @@
 //! on a budget miss.
 //!
 //! It runs `commit_log::commit`, the function `Engine.commit` runs inside `with_store` (this
-//! file includes `src/commit_log.rs` and `src/journal/ctx.rs`, which hold no napi), on a
+//! file includes `src/commit_log.rs`, `src/client_tx.rs` and `src/journal/ctx.rs`, which hold
+//! no napi), on a
 //! 1k-item project, with the journal off (twice: `off` and `off-2`), with diagnostics on, with
 //! training on, and with diagnostics on and the writer stalled (an injected slow disk,
 //! `test-hooks`). Each round makes one commit per mode, each round starting one mode later, so
