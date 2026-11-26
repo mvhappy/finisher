@@ -239,12 +239,16 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     fn refresh_root(&self, left: &mut RootProbes);
 }
 
-/// Which folder a store works on ([`crate::OpenOptions::backends`]). `Default` is the folder
-/// at the path the store is given, on the filesystem ([`LocalFolder`]).
+/// Which folder a store works on, and where its lease comes from
+/// ([`crate::OpenOptions::backends`]). `Default` is the folder at the path the store is given,
+/// on the filesystem ([`LocalFolder`]), with the lease in its `.finisher/`.
 #[derive(Debug, Clone, Default)]
 pub struct Backends {
     /// The project folder's files; `None`: a [`LocalFolder`] at the path.
     pub folder: Option<Arc<dyn SegmentStore>>,
+    /// The lease; `None`: lease v3 on the lease's files in the folder at the path
+    /// ([`crate::lease::authority::FolderLeaseAuthority`]).
+    pub authority: Option<Arc<dyn crate::lease::authority::LeaseAuthority>>,
 }
 
 impl dyn SegmentStore + '_ {
@@ -286,6 +290,20 @@ impl dyn SegmentStore + '_ {
             })
             .filter_map(|e| e.key)
             .collect()
+    }
+
+    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none or
+    /// unreadable): an acquisition's floor (`lease::claim::highest_segment_epoch`, the same
+    /// listings, for a folder on this machine).
+    pub(crate) fn highest_segment_epoch(&self) -> u64 {
+        self.subdirs(&FolderKey::segments_root())
+            .into_iter()
+            .filter_map(|b| self.list_names(&b, false).ok())
+            .flat_map(|files| files.entries)
+            .filter(|f| f.key.is_some())
+            .filter_map(|f| crate::names::SegmentName::parse(&f.name).map(|n| n.epoch()))
+            .max()
+            .unwrap_or(0)
     }
 
     /// `StoreError::io` of `key`.

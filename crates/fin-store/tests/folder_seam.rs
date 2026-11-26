@@ -447,3 +447,62 @@ fn measure_listing_costs() {
         let _ = fs::remove_file(dir.join(format!("f{i:05}.fseg")));
     }
 }
+
+/// The store takes its lease from the authority it was given (`Backends::authority`, plan
+/// Task 6): a double that counts its contenders and hands out a test lease at epoch 7. The
+/// store commits and exports at that epoch, and no lease file appears in the folder.
+#[test]
+fn a_store_takes_its_lease_from_the_authority_it_was_given() {
+    use fin_store::lease::LeaseState;
+    use fin_store::lease::authority::{
+        FixedLease, HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope, Observed,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[derive(Debug, Default)]
+    struct Counting(AtomicUsize);
+    struct HandsOut;
+    impl LeaseContender for HandsOut {
+        fn try_acquire(
+            &mut self,
+            _floor: &mut dyn FnMut() -> u64,
+        ) -> Result<Box<dyn HeldLease>, LeaseState> {
+            Ok(Box::new(FixedLease::new(7, true)))
+        }
+        fn takeover(
+            &mut self,
+            _confirm: bool,
+            _floor: &mut dyn FnMut() -> u64,
+        ) -> Result<Box<dyn HeldLease>, CoreError> {
+            Ok(Box::new(FixedLease::new(7, true)))
+        }
+    }
+    impl LeaseAuthority for Counting {
+        fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
+            assert_eq!(*scope, LeaseScope::Project);
+            assert!(!who.server_id.is_empty());
+            self.0.fetch_add(1, SeqCst);
+            Box::new(HandsOut)
+        }
+        fn observe(&self, _scope: &LeaseScope) -> Observed {
+            Observed {
+                record_present: true,
+            }
+        }
+    }
+
+    let e = env();
+    let auth = Arc::new(Counting::default());
+    let mut opts = e.opts();
+    opts.backends.authority = Some(auth.clone());
+    let mut a = create(&e, "a", opts).unwrap();
+    assert_eq!(auth.0.load(SeqCst), 1, "one contender, at create");
+    assert_eq!(held_epoch(&a), Some(7));
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    let segs = segments(&e.dir);
+    assert_eq!(segs.len(), 1);
+    assert_eq!(segs[0].1.epoch(), 7, "written at the authority's epoch");
+    let on_disk: Vec<String> = walk(&e.dir).into_keys().collect();
+    assert!(!on_disk.iter().any(|k| lease_file(k)), "{on_disk:?}");
+}

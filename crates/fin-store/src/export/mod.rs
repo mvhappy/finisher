@@ -200,7 +200,8 @@ pub(crate) fn close(store: &mut Store, now: Instant) -> Result<ExportReport, Sto
     let report = export_pending(store, now, true)?;
     let flushed =
         report.error.is_none() && pending_branches(&store.conn).is_ok_and(|b| b.is_empty());
-    if flushed && let StoreLease::Lease(lease) = std::mem::take(&mut store.export.lease) {
+    // A test lease is taken and dropped too (it has nothing to mark).
+    if flushed && let Some(lease) = std::mem::take(&mut store.export.lease).0 {
         lease.release();
     }
     Ok(report)
