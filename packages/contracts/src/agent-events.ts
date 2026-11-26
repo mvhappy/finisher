@@ -1,13 +1,17 @@
 // The agent runtime's provider events and enums (sub-project 7 §3.2, §4.1; plan 7A Decision 5).
-// TS-owned control-plane state, so Effect Schemas here rather than generated types. Adapters
+// TS-owned control-plane state, so Effect Schemas here rather than generated types, except the
+// enums the journal sends on fin-core's wire forms (`Harness`, `Mode`: generated, #618). Adapters
 // emit only `ProviderEvent`s; the runtime turns them into nodes.
 import { Schema } from "effect";
 import { open, otherTyped } from "./agent-nodes.ts";
+import { AgentModeSchema, HarnessSchema } from "./generated/schemas.ts";
 
-export const Harness = Schema.Literals(["builtin", "claudeCode", "codex", "fake", "plugin"]);
+/** fin-core's `Harness`, generated (#618): the journal writer sends it on fin-core's wire forms. */
+export const Harness = HarnessSchema;
 export type Harness = typeof Harness.Type;
 
-export const Mode = Schema.Literals(["plan", "draft", "auto"]);
+/** fin-core's `AgentMode`, generated (#618). */
+export const Mode = AgentModeSchema;
 export type Mode = typeof Mode.Type;
 
 export const SessionStatus = Schema.Literals(["starting", "idle", "running", "waitingApproval", "interrupted", "ended"]);
