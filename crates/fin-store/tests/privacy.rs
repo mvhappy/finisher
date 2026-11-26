@@ -443,6 +443,8 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     e.flush(&mut b);
     b.compact(true).unwrap();
     e.flush(&mut b);
+    let compaction = files(&e.dir.join(".finisher/compaction"));
+    assert!(!compaction.is_empty(), "the compaction wrote nothing");
     let (id_b, hash_b) = (b.server_id().to_string(), b.device_hash_for_test());
     b.close().unwrap();
 
@@ -460,24 +462,25 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
             .unwrap()
             .to_string_lossy()
             .to_lowercase();
+        // A ULID's last 16 characters are its random part: a truncated id is caught too.
         for id in [&id_a, &id_b] {
-            assert!(
-                !contains(&bytes, id.as_bytes()),
-                "{rel} holds server id {id}"
-            );
-            assert!(
-                !contains(&bytes, id.to_uppercase().as_bytes()),
-                "{rel} holds server id {id} (upper case)"
-            );
-            assert!(
-                !rel.contains(&id.to_lowercase()),
-                "{rel} names server id {id}"
-            );
+            for part in [id.as_str(), &id[id.len() - 16..]] {
+                for form in [part.to_lowercase(), part.to_uppercase()] {
+                    assert!(
+                        !contains(&bytes, form.as_bytes()),
+                        "{rel} holds server id {id} ({form})"
+                    );
+                }
+                assert!(
+                    !rel.contains(&part.to_lowercase()),
+                    "{rel} names server id {id}"
+                );
+            }
         }
     }
     let hashes = [hash_a.as_str(), hash_b.as_str()];
     let mut records = 0;
-    let mut beats = 0;
+    let (mut beats, mut claims, mut probes) = (0, 0, 0);
     for f in fs::read_dir(&leases).unwrap() {
         let p = f.unwrap().path();
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -498,10 +501,21 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
                 bt.server_id
             );
             beats += 1;
+        } else if name.contains(".claim-") {
+            let who = String::from_utf8(bytes).unwrap();
+            assert!(hashes.contains(&who.as_str()), "{name}: {who}");
+            claims += 1;
+        }
+    }
+    for f in fs::read_dir(&dot).unwrap() {
+        let name = f.unwrap().file_name().to_string_lossy().into_owned();
+        if let Some(who) = names::parse_probe(&name) {
+            assert!(hashes.contains(&who), "{name}");
+            probes += 1;
         }
     }
     assert!(
-        records >= 1 && beats >= 1,
-        "records {records}, beats {beats}"
+        records >= 1 && beats >= 1 && claims >= 1 && probes >= 1,
+        "records {records}, beats {beats}, claims {claims}, probes {probes}"
     );
 }
