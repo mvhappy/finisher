@@ -304,7 +304,12 @@ fn own_record_removing_a_moved_range_drops_what_lies_there() {
     let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
     sess.propose(&proposal("p1", &[op(moved.clone())])).unwrap();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
-    commit_form(&mut s, form).unwrap();
+    let c = commit_form(&mut s, form).unwrap();
+    let log = s.store.ops_since(fin_store::MAIN, 0).unwrap();
+    assert!(
+        removes_moved(&s, &c, &log),
+        "own_commits_drop_nothing exempts it"
+    );
     sess.take_events();
     catch_up(&mut sess, &s);
     let ev = events(&mut sess);

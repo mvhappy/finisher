@@ -486,17 +486,12 @@ fn own_run(acts: &[Act]) {
         dropped_events(sess, &mut drops)
     });
     assert_converged(&sess, &s);
-    // Each own tx the store committed, and whether its record removes a range.
-    let own: std::collections::BTreeMap<String, bool> = s
-        .store
-        .ops_since(fin_store::MAIN, 0)
-        .unwrap()
-        .into_iter()
+    // Each own tx the store committed, and whether its record has the accepted degradation's
+    // shape ([`removes_moved`]).
+    let log = s.store.ops_since(fin_store::MAIN, 0).unwrap();
+    let own: std::collections::BTreeMap<String, bool> = (log.iter())
         .filter(|c| c.tx.author == "test")
-        .map(|c| {
-            let removes = c.diff.shifts.iter().any(|x| x.by.is_negative());
-            (c.tx.tx_id, removes)
-        })
+        .map(|c| (c.tx.tx_id.clone(), removes_moved(&s, c, &log)))
         .collect();
     for d in &drops {
         if d["error"]["message"]
@@ -510,10 +505,11 @@ fn own_run(acts: &[Act]) {
             Some(all) => all.clone(),
             None => vec![details.clone()],
         };
-        // Accepted degradation (#599, fin-core's `Mapping`): an own record that removes a range
-        // another author moved since the frame. Its inverse re-inserts the range where the
-        // frame had it, and a mirror recovers only what the earlier step of the pair removed,
-        // so a position the move carried the range over is `REMOVED` against the record
+        // Accepted degradation (#599, fin-core's `Mapping`): an own record, rebased by the
+        // store, that removes a range another author's record before it moved (changed). Its
+        // inverse re-inserts the range where the frame had it, and a mirror recovers only what
+        // the earlier step of the pair removed, so a position the move carried the range over
+        // is `REMOVED` against the record
         // (`own_record_removing_a_moved_range_drops_what_lies_there`).
         let residual = |name: &str| {
             own.get(name) == Some(&true)
