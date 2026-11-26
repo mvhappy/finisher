@@ -36,22 +36,32 @@ fn normalise_strips_accents() {
 #[test]
 fn normalise_transliterates_cyrillic() {
     for (input, want) in [
-        // One fixed table, no position rules: `ї` is `YI` after a consonant too (the
-        // national passport rule would give `KYIV`); it is also how the word is said.
-        ("київ", "KYYIV"),
+        // The official Ukrainian romanisation (Cabinet of Ministers resolution 55, 2010; owner,
+        // 2026-11-18, #158): `є ї й ю я` are `YE YI Y YU YA` at the start of a word and
+        // `IE I I IU IA` elsewhere; `зг` is `ZGH`; the soft sign and the apostrophe are dropped.
+        ("київ", "KYIV"),
+        ("Київ", "KYIV"),
         ("Їжак", "YIZHAK"),
         ("єнот", "YENOT"),
+        ("моє", "MOIE"),
+        ("йод", "YOD"),
+        ("Андрій", "ANDRII"),
         ("ґанок", "GANOK"),
         ("щука", "SHCHUKA"),
-        ("п'ять", "PYAT"),
-        ("м’ята", "MYATA"),
+        ("п'ять", "PIAT"),
+        ("м’ята", "MIATA"),
+        ("Знам'янка", "ZNAMIANKA"),
+        ("Згорани", "ZGHORANY"),
+        ("розгін", "ROZGHIN"),
         ("день", "DEN"),
         ("хвилина", "KHVYLYNA"),
         ("цукор", "TSUKOR"),
-        ("чай", "CHAY"),
+        ("чай", "CHAI"),
         ("юшка", "YUSHKA"),
-        ("ГРИВНЯ", "HRYVNYA"),
+        ("люди", "LIUDY"),
+        ("ГРИВНЯ", "HRYVNIA"),
         ("Іван", "IVAN"),
+        // Russian letters ASR may give keep the fixed table (the 2010 rules are Ukrainian's).
         ("ёж", "YOZH"),
         ("эхо", "EKHO"),
         ("мы", "MY"),
@@ -187,7 +197,8 @@ fn normalise_decomposed_like_composed() {
         );
     }
     assert_eq!(one("e\u{0301}cole"), "ECOLE");
-    assert_eq!(one("Украі\u{0308}на"), "UKRAYINA");
+    assert_eq!(one("Украі\u{0308}на"), "UKRAINA");
+    assert_eq!(one("і\u{0308}і\u{0308}"), "YII");
     assert_eq!(one("и\u{0306}ти"), "YTY");
     // A mark with no letter before it is dropped and breaks nothing.
     assert_eq!(one("\u{0301}a b"), "A B");
