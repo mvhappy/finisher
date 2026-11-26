@@ -139,8 +139,9 @@ pub(super) struct Faults {
     /// The next heartbeat writes that land damaged, and whether each also reports an error.
     pub(super) torn_writes: VecDeque<bool>,
     pub(super) crash_after_placeholder: bool,
-    /// Renames still to refuse (`u32::MAX`: every one), and renames attempted so far.
-    pub(super) refuse_rename: u32,
+    pub(super) refuse_rename: bool,
+    /// Renames still to fail as busy ([`busy_error`]), and renames attempted so far.
+    pub(super) busy_renames: u32,
     pub(super) renames: u32,
 }
 
@@ -196,15 +197,24 @@ pub fn crash_after_placeholder_for_test(dir: &Path) {
 /// (`EACCES`, a share that will not rename over a file), so it is written in place.
 #[doc(hidden)]
 pub fn refuse_rename_for_test(dir: &Path) {
-    faults(dir, |f| f.refuse_rename = u32::MAX);
+    faults(dir, |f| f.refuse_rename = true);
 }
 
-/// Test hook: the next `n` renames over an empty `lease.json` in `dir` are refused with
-/// `PermissionDenied` (as Windows answers while another process holds the file open); later
-/// ones go through.
+/// Test hook: the next `n` renames over an empty `lease.json` in `dir` fail as busy (as
+/// Windows answers while another process holds the file open, [`busy_error`]); later ones go
+/// through.
 #[doc(hidden)]
-pub fn refuse_renames_for_test(dir: &Path, n: u32) {
-    faults(dir, |f| f.refuse_rename = n);
+pub fn busy_renames_for_test(dir: &Path, n: u32) {
+    faults(dir, |f| f.busy_renames = n);
+}
+
+/// The error of a busy file: Windows' `ERROR_SHARING_VIOLATION` (32); elsewhere, where no
+/// such error exists, `WouldBlock`. Both are transient (`fsio::is_transient`).
+pub(super) fn busy_error() -> std::io::Error {
+    #[cfg(windows)]
+    return std::io::Error::from_raw_os_error(32);
+    #[cfg(not(windows))]
+    std::io::ErrorKind::WouldBlock.into()
 }
 
 /// Test hook: how many renames over an empty `lease.json` in `dir` were attempted.

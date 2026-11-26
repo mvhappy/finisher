@@ -13,9 +13,9 @@ use fin_store::lease::ServerLock;
 use fin_store::lease::claim::{self, claim_name};
 use fin_store::lease::record::{self, LeaseRecord};
 use fin_store::lease::{
-    Contender, FakeClock, Lease, LeaseState, Params, claim_lands_failing_for_test,
-    crash_after_placeholder_for_test, deny_claim_creates_for_test, no_hard_links_for_test,
-    refuse_rename_for_test, refuse_renames_for_test, renames_for_test, tear_record_writes_for_test,
+    Contender, FakeClock, Lease, LeaseState, Params, busy_renames_for_test,
+    claim_lands_failing_for_test, crash_after_placeholder_for_test, deny_claim_creates_for_test,
+    no_hard_links_for_test, refuse_rename_for_test, renames_for_test, tear_record_writes_for_test,
 };
 use fin_store::storage_kind::StorageKind;
 use tempfile::TempDir;
@@ -294,10 +294,11 @@ fn our_landed_claim_is_not_adopted_without_the_server_lock() {
     assert!(!dir.join("lease.json").exists());
 }
 
-/// Forward fix (a): what serialises acquisitions under one id is the server-data lock (the
-/// lease registry tracks only running and stopped leases, not acquisitions in progress):
-/// while another acquisition (here: another process, the test) holds it, an acquisition backs
-/// off before it claims anything.
+/// Forward fix (a), the lock it relies on: what serialises acquisitions under one id is the
+/// server-data lock (the lease registry tracks only running and stopped leases, not
+/// acquisitions in progress): while another acquisition (here: another process, the test)
+/// holds it, an acquisition backs off before it claims anything. (This back-off predates the
+/// fix; the test pins it.)
 #[test]
 fn an_acquisition_in_progress_holds_others_of_this_server_off() {
     let (t, dir) = folder();
@@ -320,16 +321,37 @@ fn an_acquisition_in_progress_holds_others_of_this_server_off() {
     assert_eq!(a.epoch(), 1);
 }
 
-/// Forward fix (c): a rename refused with `PermissionDenied` (Windows, while another process
-/// holds `lease.json` open) is tried again before it counts as a refusal: two refusals, then
-/// the rename goes through; refused every time, the record is written in place after the
-/// retries (1 + 5 attempts).
+/// A lock on server data on network or sync storage proves nothing (`shortcut` off): our
+/// landed claim is not adopted there either, though the lock was taken.
 #[test]
-fn a_denied_rename_is_retried_before_it_falls_back() {
+fn our_landed_claim_is_not_adopted_when_the_lock_proves_nothing() {
+    let (t, dir) = folder();
+    let c = FakeClock::new();
+    claim_lands_failing_for_test(&dir);
+    let lock = ServerLock {
+        shortcut: false,
+        ..server_lock(&t)
+    };
+    let (holder, epoch) = held_elsewhere(
+        Contender::new(&dir, A, "holder a", local(&c))
+            .with_server_lock(lock)
+            .try_acquire(),
+    );
+    assert_eq!(epoch, 1);
+    assert!(holder.contains("this server"), "{holder}");
+    assert!(!dir.join("lease.json").exists());
+}
+
+/// Forward fix (c): a rename failing while the file is busy (Windows' sharing violation, while
+/// another process holds `lease.json` open) is transient and tried again: two failures, then
+/// it goes through. A refusal (Unix `EACCES`, a share that will not rename over a file) falls
+/// back to writing in place at once, without retries.
+#[test]
+fn a_busy_rename_is_retried_and_a_refused_one_falls_back_at_once() {
     let (_t, dir) = folder();
     let c = FakeClock::new();
     no_hard_links_for_test(&dir);
-    refuse_renames_for_test(&dir, 2);
+    busy_renames_for_test(&dir, 2);
     let a = acquire(&dir, A, local(&c));
     assert_eq!(renames_for_test(&dir), 3);
     assert_eq!(read_record(&dir).unwrap().server_id, A);
@@ -339,7 +361,7 @@ fn a_denied_rename_is_retried_before_it_falls_back() {
     no_hard_links_for_test(&dir);
     refuse_rename_for_test(&dir);
     let a = acquire(&dir, A, local(&c));
-    assert_eq!(renames_for_test(&dir), 6);
+    assert_eq!(renames_for_test(&dir), 1);
     assert_eq!(read_record(&dir).unwrap().server_id, A);
     assert_eq!(temps(&dir), 0);
     drop(a);

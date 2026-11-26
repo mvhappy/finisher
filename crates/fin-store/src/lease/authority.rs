@@ -20,10 +20,11 @@
 //! set of held leases; idle release as a [`HeldLease`] policy inside the local authority.
 //!
 //! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
-//! holds only its claimant's server id, and `claim::claim_next` adopts a claim whose
+//! holds only its claimant's server id, and `claim::claim_next_with` adopts a claim whose
 //! `create_new` reported a transient error when the name holds our id (the create landed; the
-//! reply was lost). That is sound only while no other live acquirer writes our id: another
-//! process of this server data is kept out by the server-data lock, and a twin server (a
+//! reply was lost), but only while the acquisition holds the server-data lock on local server
+//! data (`ServerLock::shortcut`). That is sound only while no other live acquirer writes our
+//! id: another process of this server data is kept out by that lock, and a twin server (a
 //! cloned server data sharing the id) is refused `SERVER_ID_SHARED` once its first write
 //! reads back the other's nonce. Until then, a twin that retries the same claim after a
 //! transient error could adopt its twin's claim. The claim format is not extended with a

@@ -113,12 +113,15 @@ impl Contender {
         .into_iter()
         .max()
         .unwrap_or(0);
-        let claimed = match claim::claim_next_with(&self.dir, base, &self.server_id, held.is_some())
-        {
+        // A landed claim of ours is adopted (#57) only while the server-data lock proves no
+        // other acquisition under our id runs: a free OS lock proves nothing on network or
+        // sync storage (`shortcut` off), as for the restart shortcut.
+        let adopt = held.is_some() && self.server_lock.as_ref().is_some_and(|c| c.shortcut);
+        let claimed = match claim::claim_next_with(&self.dir, base, &self.server_id, adopt) {
             Ok(c) => c,
             // Someone else claimed it from the same view: back off, creating nothing. (A claim
             // of ours that landed while reporting a transient error is adopted by
-            // `claim_next_with`, #57, but only while we hold the server-data lock; one naming
+            // `claim_next_with`, #57, but only while the server-data lock proves it; one naming
             // us here is from an earlier acquisition, or ours without the lock.)
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 let who = match claim::owner(&self.dir, base + 1) {
