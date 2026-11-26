@@ -164,20 +164,21 @@ for (const mode of [false, true]) {
     for (let i = 0; i < 2000; i++) link(ws, join(tree, `link${i}`), true);
     link(tree, creds, true);
     const r = await rule(mode);
-    // Spec §8.6.7 R10: on Linux, where it was measured, CI holds the cost by the check's file system
+    // Spec §8.6.7 R10: on Linux and macOS, where it was measured, CI holds the cost by the check's file system
     // calls, whatever the host's speed: each listed link costs a `realpath`, a `stat` and a `readlink`
     // (Windows PC run at af4889d3), so at most 3 per link plus a small constant; and its time by the
-    // path worker's run bound. Elsewhere only a hang guard, until the calls are measured there.
+    // path worker's run bound (below). On Windows only a hang guard, until the calls are measured there.
     const { env, calls } = countedEnv();
     const start = performance.now();
     expect(cliHomeVerdict(r, ws, "Read", { file_path: backing }, env)).toBe(false);
     const elapsed = performance.now() - start;
     const total = Object.values(calls).reduce((a, b) => a + b, 0);
     console.log(JSON.stringify({ mode, links: 2000, readMs: elapsed, calls, total }));
-    if (MEASURED) {
-      expect(total).toBeLessThanOrEqual(3 * 2000 + CALL_CONSTANT);
-      expect(elapsed).toBeLessThan(GUARD_DEADLINE_MS);
-    } else expect(elapsed).toBeLessThan(HANG_GUARD_MS);
+    if (MEASURED) expect(total).toBeLessThanOrEqual(3 * 2000 + CALL_CONSTANT);
+    // The 1 s deadline holds on Linux; on macOS only with FIN_STRICT_TIMING=1 (measured on one Mac,
+    // 136-433 ms at load 20, never on a hosted runner), the repository's pattern for timing bounds.
+    const timed = process.platform === "linux" || (MEASURED && process.env.FIN_STRICT_TIMING === "1");
+    expect(elapsed).toBeLessThan(timed ? GUARD_DEADLINE_MS : HANG_GUARD_MS);
     // No alias identities: recursive workspace symlinks aren't followed by scanForAlias.
     // The tree is the credential folder by identity (the home links it), so a search of it is one of
     // that folder in both modes (identity first, owner 2026-11-16); confined it used to be allowed.
