@@ -23,7 +23,8 @@
  * `play {out, at}` (mix-ahead: copy from the output span from timeline sample `at`) and `mix`
  * (back to mixing here). Options: `processorOptions.status` (a `SharedArrayBuffer` of
  * [`STATUS_BYTES`]: the stats, the quanta played and the measured quantum costs) and
- * `processorOptions.capture` (test tooling: every mixed frame appended to a shared buffer).
+ * `processorOptions.capture` (test tooling: every mixed frame appended to a shared buffer);
+ * `processorOptions.module` and `.plan` are `init` and `plan` given up front.
  */
 import { type RingView, fillWindow, PcmSpan } from "./pcm-ring.ts";
 
@@ -327,7 +328,7 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
     pair = new Float32Array(2 * QUANTUM);
     played = 0;
 
-    constructor(options: { processorOptions?: { status?: SharedArrayBuffer; capture?: SharedArrayBuffer } }) {
+    constructor(options: { processorOptions?: { status?: SharedArrayBuffer; capture?: SharedArrayBuffer; module?: WebAssembly.Module | ArrayBuffer; plan?: Record<string, unknown> } }) {
       super(options);
       const o = options.processorOptions ?? {};
       if (o.status !== undefined) {
@@ -337,6 +338,10 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
       }
       if (o.capture !== undefined) this.capture = captureView(o.capture);
       this.port.onmessage = (e: MessageEvent) => this.message(e.data as Record<string, unknown>);
+      // The same messages, given up front (an `OfflineAudioContext` delivers port messages only
+      // while it renders): `init` then `plan`.
+      if (o.module !== undefined) this.message({ type: "init", module: o.module });
+      if (o.plan !== undefined) this.message({ ...o.plan, type: "plan" });
     }
 
     message(m: Record<string, unknown>): void {

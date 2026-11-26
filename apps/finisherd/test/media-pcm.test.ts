@@ -7,7 +7,7 @@
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import type { FinError, JobView, Principal } from "@finisher/contracts";
 import { type EntryMeta, type PcmParams, type PcmResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, MediaCache, mediaPcmPlan, mediaVersions, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
@@ -22,6 +22,8 @@ import type { MediaCacheService } from "../src/media/cache.ts";
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { PCM16M_STAGE, PCM_WAIT_MS, audioAssetsOf, makePcmService, pcm16mStage } from "../src/media/pcm.ts";
 import { MEDIA_SYSTEM_OWNER } from "../src/media/proxy.ts";
+import { CapTokens, mediaUrl } from "../src/media/cap-tokens.ts";
+import { LOCAL } from "../src/principal.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { libraryExpect } from "./support/library-expect.ts";
@@ -217,6 +219,30 @@ describe("the job and the RPC", () => {
     expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: a.key, state: "ready", cached: true, job: null });
     // An unknown asset, and a fingerprint that moved since the ask, are refused.
     expect((await Effect.runPromise(Effect.flip(pcm.request(OWNER, { projectId: pid, asset: "a404" })))).code).toBe("ASSET_NOT_FOUND");
+  }, 180_000);
+
+  test("pcm48_files_via_media_url: the chunk files are reachable through media.url for a principal reaching the project, NOT_FOUND otherwise (6F Task 14)", async () => {
+    const { cache, pcm, pid, asset } = await setup();
+    const a = await run(pcm.request(OWNER, { projectId: pid, asset }));
+    const files = ((await cache.lookup(a.key)) as EntryMeta).files.map((f) => f.name);
+    expect(files).toEqual(["chunk-000000.f32", "chunk-000001.f32", "chunk-000002.f32"]);
+    const tokens = new CapTokens({ now: () => 7 });
+    const deps = { cache: { cache, status: () => Effect.die("unused") } as unknown as MediaCacheService, tokens };
+    const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
+    const reaching = agentOf("01agentpcmaaaaaaaaaaaaaaaa", [pid]);
+    const elsewhere = agentOf("01agentpcmbbbbbbbbbbbbbbbb", ["01jpz000000000000000000009"]);
+    const url = (p: Principal, file: string) => Effect.runPromise(mediaUrl(deps, p, { key: a.key, file }));
+    const refusal = (p: Principal, file: string) => Effect.runPromise(Effect.flip(mediaUrl(deps, p, { key: a.key, file })));
+    for (const file of files) {
+      for (const p of [reaching, LOCAL]) {
+        const got = await url(p, file);
+        expect(got.url).toMatch(new RegExp(`^/media/cap/[A-Za-z0-9_-]{43}/${file.replace(".", "\\.")}$`));
+        expect(tokens.resolve(got.url.split("/")[3]!)).toMatchObject({ kind: "entry", key: a.key, file, principal: { id: p.id } });
+      }
+      expect((await refusal(elsewhere, file)).code).toBe("NOT_FOUND");
+    }
+    // A chunk the entry does not list is the same NOT_FOUND (how a reader finds the end of a feed).
+    expect((await refusal(reaching, "chunk-000003.f32")).code).toBe("NOT_FOUND");
   }, 180_000);
 
   test("same_key_dedupes", async () => {
