@@ -161,4 +161,6 @@ test("packageDate: NuGet's listed version first, else PyPI's earliest unyanked u
   assert.equal(await date({ [PYPI]: [200, { info: { yanked: true }, urls: pypi[1].urls }] }), null);
   assert.equal(await date({}), null);
   await assert.rejects(date({ [NUGET]: [503, {}] }), /api\.nuget\.org.*HTTP 503/);
+  await assert.rejects(date({ [PYPI]: [503, {}] }), /pypi\.org.*HTTP 503/);
+  assert.deepEqual(await date({ [NUGET]: [200, { listed: true }], [PYPI]: pypi }), { publishedAt: "2026-10-09T04:18:03.504315Z", from: "PyPI" }, "no NuGet date: PyPI's");
 });

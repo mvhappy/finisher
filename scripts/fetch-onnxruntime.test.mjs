@@ -138,6 +138,46 @@ test("backupBase: FIN_ORT_BACKUP, else the forge's generic registry for the owne
   assert.equal(backupBase(env, ["ssh://git@forge.example:2222/acme/finisher.git"]), BACKUP);
   assert.equal(backupBase(env, ["https://github.com/acme/finisher.git"]), undefined);
   assert.equal(backupBase({}, ["https://forge.example/acme/finisher.git"]), undefined);
+  assert.equal(backupBase(env, ["forge.example:acme/finisher.git"]), BACKUP, "scp-style without a user");
+  assert.equal(backupBase(env, ["git@Forge.Example:acme/finisher.git"]), BACKUP, "host case is ignored");
+  assert.equal(backupBase({ GITEA_INSTANCE_URL: "forge.example" }, ["https://forge.example/acme/x.git"]), undefined, "an unusable forge URL gives no backup");
+  const sub = { GITEA_INSTANCE_URL: "https://forge.example/gitea/" };
+  assert.equal(backupBase(sub, ["https://forge.example/gitea/acme/finisher.git"]), "https://forge.example/gitea/api/packages/acme/generic");
+  assert.equal(backupBase(sub, ["https://forge.example/acme/finisher.git"]), undefined, "a remote outside the forge's subpath");
+  // A base carrying a secret is refused before any URL or message is made from it.
+  assert.throws(() => backupBase({ FIN_ORT_BACKUP: "https://u:tok@m.example/x" }, []), /no credentials/);
+  assert.throws(() => backupBase({ FIN_ORT_BACKUP: "https://m.example/x?token=t" }, []), /no credentials, query/);
+});
+
+test("sources: only the three known placeholders are filled", () => {
+  const e = entry(linuxArchive());
+  const p = { ...pin({}), backups: ["${FIN_ORT_BACKUP}/${constructor}/${archive}"] };
+  assert.deepEqual(sources(p, e, BACKUP), [e.url]);
+});
+
+test("a cached archive is verified, never fetched from any source; a bad one is deleted", async () => {
+  const good = linuxArchive();
+  const root = fixtureRoot({});
+  const cache = join(root, "c");
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(cache, `${dir}.tgz`), good);
+  const p = withBackup({ "linux-x64": entry(good) });
+  await place(p, "linux-x64", { cacheDir: cache, outDir: join(root, "o"), fetchFn: noFetch, backup: BACKUP });
+  writeFileSync(join(cache, `${dir}.tgz`), Buffer.alloc(good.length, 1));
+  await assert.rejects(place(p, "linux-x64", { cacheDir: cache, outDir: join(root, "o2"), fetchFn: noFetch, backup: BACKUP }), /SHA-256 mismatch/);
+  assert.equal(existsSync(join(cache, `${dir}.tgz`)), false);
+});
+
+test("GitHub serving other bytes or an error is reported when the backup serves the pin", async () => {
+  const good = linuxArchive();
+  for (const github of [() => new Response(Buffer.alloc(good.length, 7)), () => new Response("", { status: 500 })]) {
+    const root = fixtureRoot({});
+    const warned = [];
+    const fetchFn = async (url) => (url.startsWith(BACKUP) ? new Response(good) : github());
+    await place(withBackup({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn, backup: BACKUP, warn: (m) => warned.push(m) });
+    assert.equal(warned.length, 1);
+    assert.match(warned[0], /github\.com.*(SHA-256 mismatch|HTTP 500).*later source/);
+  }
 });
 
 test("no GitHub archive: the backup serves the same pinned bytes (#791)", async () => {
