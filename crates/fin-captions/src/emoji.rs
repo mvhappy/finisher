@@ -113,9 +113,17 @@ fn header(png: &[u8]) -> Option<(u32, u32)> {
     Some((info.width, info.height))
 }
 
-/// An emoji planned: its PNG and its destination box in absolute output px.
+/// What an emoji is drawn from.
+enum Source<'a> {
+    /// A `CBDT` strike's PNG, scaled to the box.
+    Png(&'a [u8]),
+    /// A `COLR` glyph painted into the box (`colr`).
+    Colr(Box<crate::colr::Glyph<'a>>),
+}
+
+/// An emoji planned: what it is drawn from and its destination box in absolute output px.
 pub(crate) struct Planned<'a> {
-    png: &'a [u8],
+    source: Source<'a>,
     left: i32,
     top: i32,
     width: u32,
@@ -142,12 +150,37 @@ pub(crate) fn place<'a>(
     // 4 bytes a pixel, where a mask is 1 and the planned box is checked before it is cast.
     plan.add_weighted("emoji", [left, top, left + width, top + height], 4.0)?;
     Ok(Planned {
-        png: strike.png,
+        source: Source::Png(strike.png),
         left: left as i32,
         top: top as i32,
         width: width as u32,
         height: height as u32,
     })
+}
+
+/// `glyph` (a `COLR` glyph with a box) planned in `plan` like a strike's image (4 B a pixel);
+/// `None` when it paints nothing.
+pub(crate) fn place_colr<'a>(
+    glyph: crate::colr::Glyph<'a>,
+    plan: &mut Plan,
+    allowed: bool,
+) -> Result<Option<Planned<'a>>, CoreError> {
+    let Some([left, top, right, bottom]) = glyph.rect else {
+        return Ok(None);
+    };
+    // Its box is planned first (past the raster limits the caption fails, as for a bitmap);
+    // then it is drawn only if the caption's budget allowed it at rest (`Faces::colr_at_rest`).
+    plan.add_weighted("emoji", [left, top, right, bottom], 4.0)?;
+    if !allowed {
+        return Ok(None);
+    }
+    Ok(Some(Planned {
+        left: left as i32,
+        top: top as i32,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+        source: Source::Colr(Box::new(glyph)),
+    }))
 }
 
 /// A drawn emoji: premultiplied RGBA8 at an absolute output-px position.
@@ -181,9 +214,14 @@ impl Planned<'_> {
         ]
     }
 
-    /// The decoded, scaled image; `None` when the PNG does not decode (as its header said).
+    /// The decoded, scaled image (or the painted `COLR` glyph); `None` when the PNG does not
+    /// decode (as its header said) or the glyph paints nothing.
     pub(crate) fn render(&self) -> Option<Image> {
-        let (src, sw, sh) = decode(self.png)?;
+        let png = match &self.source {
+            Source::Png(png) => png,
+            Source::Colr(g) => return g.render(),
+        };
+        let (src, sw, sh) = decode(png)?;
         let rgba8 = resample(src, (sw, sh), (self.width, self.height));
         Some(Image {
             left: self.left,

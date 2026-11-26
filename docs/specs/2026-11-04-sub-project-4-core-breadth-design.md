@@ -1981,7 +1981,7 @@ Run 2026-11-07 on `sp4c-t29-fixes`: the 4C and diagnostics integration de1a455 p
 - **Nested-insert and mask edits** (sub-project 6, Decision 48).
 - **`fin fonts gc`** and a cache size cap (§5.6).
 - **Catalogs from the registry and signed catalogs** (sub-project 8).
-- **Colour-emoji painting** (sub-project 6): emoji are pinned and measured (Noto Color Emoji, CBDT); a COLRv1 painter or bitmap path is open (arch §27.10).
+- **Colour-emoji painting** (sub-project 6): emoji are pinned and measured (Noto Color Emoji, CBDT); the bitmap path (6D Task 21) and a COLR v0/v1 painter (#203, spec 6 §11.4) are built. Measurement still inks a colour font's glyph over its advance (`fin-text` `ink.rs`).
 - **Variable fonts in the catalog** beyond Inter's `wght`: other axes, named instances, and variable entries for the Noto families.
 - **Caption layouts** are cached in memory only (the server measurer's LRU of 1,024 layouts); a persistent cache is not planned for 4C.
 - **CI's wasm32 steps** have not completed a run on GitHub (§5.4).
