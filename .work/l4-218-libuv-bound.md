@@ -15,5 +15,8 @@ Coordinator review.
 - None.
 
 ## Last verification
-- pnpm --filter finisherd typecheck: clean.
-- vitest (root config) on the affected files: results in the commit after this one's report.
+- `pnpm --filter finisherd typecheck` (node 24.22.2): clean, at 32665bc1d.
+- `pnpm exec vitest run` on the 77 affected files (limiter, mounts, families, callers,
+  asset-url, font-url, svg-verdict, legacy-relink, linked folders, destinations, media-render,
+  vetted, chain, warm, agent path worker, ...): 77 files, 1487 passed, 2 skipped, at 32665bc1d.
+- `cargo clippy -p fin-probe -p fin-errors --all-targets -D warnings`: clean (no Rust since).
