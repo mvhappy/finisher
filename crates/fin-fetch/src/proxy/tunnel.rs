@@ -119,37 +119,58 @@ impl TunnelConnector {
             Stop(failed(
                 "proxy",
                 true,
-                format!("could not reach the proxy {shown}: {e}"),
+                format!("could not reach the proxy {shown} to ask for {target}: {e}"),
             ))
+        };
+        // One deadline for the whole proxy leg (lookup, connect, TLS, CONNECT and its answer):
+        // the connection's budget, measured from its start, so a slow or dripping proxy cannot
+        // hold the fetch past it.
+        let timed_out = || {
+            Stop(failed(
+                "proxy",
+                true,
+                format!(
+                    "the proxy {shown} did not complete CONNECT to {target} within the connect \
+                     timeout"
+                ),
+            ))
+        };
+        let left = || time_left(details).ok_or_else(timed_out);
+        let fail = |e: ureq::Error| match e {
+            ureq::Error::Timeout(_) => timed_out(),
+            ureq::Error::Io(io) if matches!(io.kind(), io::ErrorKind::TimedOut) => timed_out(),
+            e => unreachable(&e),
         };
         let uri: Uri = url.to_string().parse().map_err(|e| unreachable(&e))?;
         let addrs = DefaultResolver::default()
-            .resolve(&uri, details.config, details.timeout)
-            .map_err(|e| unreachable(&e))?;
+            .resolve(&uri, details.config, left()?)
+            .map_err(fail)?;
+        // Connect and TLS measure their budget from `now`: what is left, from this moment.
         let at = ConnectionDetails {
             uri: &uri,
             addrs,
             config: details.config,
             request_level: details.request_level,
             resolver: details.resolver,
-            now: details.now,
-            timeout: details.timeout,
+            now: (details.current_time)(),
+            timeout: left()?,
             current_time: details.current_time.clone(),
             run_connector: details.run_connector.clone(),
             register_shutdown: details.register_shutdown.clone(),
         };
         let tcp = Connector::<()>::connect(&TcpConnector::default(), &at, None)
-            .map_err(|e| unreachable(&e))?
+            .map_err(fail)?
             .ok_or_else(|| unreachable(&"no connection"))?;
         let transport: Box<dyn Transport> = if url.tls {
             let tls = RustlsConnector::default()
                 .connect(&at, Some(tcp))
-                .map_err(|e| {
-                    Stop(failed(
+                .map_err(|e| match e {
+                    ureq::Error::Timeout(_) => timed_out(),
+                    e => Stop(failed(
                         "proxy",
                         false,
-                        format!("TLS to the proxy {shown} failed: {e}"),
-                    ))
+                        format!("TLS to the proxy {shown} failed, asking for {target}: {e}"),
+                    )),
                 })?
                 .ok_or_else(|| unreachable(&"no TLS connection"))?;
             tls.boxed()
@@ -157,16 +178,6 @@ impl TunnelConnector {
             tcp.boxed()
         };
 
-        // One deadline for the whole exchange: the connection's budget, measured from its start
-        // (a proxy dripping a byte at a time cannot hold the fetch past it).
-        let timed_out = || {
-            Stop(failed(
-                "proxy",
-                true,
-                format!("the proxy {shown} did not answer CONNECT in time"),
-            ))
-        };
-        let left = || time_left(details).ok_or_else(timed_out);
         let mut w = TransportAdapter::new(transport, details.current_time.clone());
         w.set_timeout(left()?);
         let mut head = format!(
@@ -179,7 +190,7 @@ impl TunnelConnector {
         head.push_str("\r\n");
         w.write_all(head.as_bytes())
             .and_then(|()| w.flush())
-            .map_err(|e| unreachable(&e))?;
+            .map_err(|e| fail(ureq::Error::Io(e)))?;
         let mut transport = w.into_inner();
 
         let status = loop {
@@ -198,10 +209,13 @@ impl TunnelConnector {
                     return Err(Stop(failed(
                         "proxy",
                         true,
-                        format!("the proxy {shown} closed the connection before answering CONNECT"),
+                        format!(
+                            "the proxy {shown} closed the connection before answering CONNECT \
+                             to {target}"
+                        ),
                     )));
                 }
-                Err(e) => return Err(unreachable(&e)),
+                Err(e) => return Err(fail(e)),
             }
         };
         match status {
@@ -209,7 +223,7 @@ impl TunnelConnector {
             Some(407) => Err(Stop(failed(
                 "proxyAuth",
                 false,
-                format!("the proxy {shown} asks for credentials (407)"),
+                format!("the proxy {shown} asks for credentials to CONNECT to {target} (407)"),
             ))),
             Some(s @ (502..=504)) => Err(Next(failed(
                 "proxy",
@@ -224,7 +238,7 @@ impl TunnelConnector {
             None => Err(Stop(failed(
                 "proxy",
                 false,
-                format!("the proxy {shown} did not answer CONNECT with HTTP"),
+                format!("the proxy {shown} did not answer CONNECT to {target} with HTTP"),
             ))),
         }
     }

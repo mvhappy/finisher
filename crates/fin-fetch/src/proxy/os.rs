@@ -31,6 +31,22 @@ pub(crate) enum WinList {
     Unset,
 }
 
+/// `WinHttpGetIEProxyConfigForCurrentUser` failed with `code` (`GetLastError`): `Ok` when it
+/// means the user has no Internet Options proxy settings (`ERROR_FILE_NOT_FOUND`, 2, as
+/// WinHTTP documents it; a service account), so the machine's settings decide; any other code
+/// is settings that could not be read.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn windows_ie_failure(code: u32) -> Result<(), String> {
+    const ERROR_FILE_NOT_FOUND: u32 = 2;
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    Err(format!(
+        "WinHttpGetIEProxyConfigForCurrentUser failed ({})",
+        std::io::Error::from_raw_os_error(code as i32)
+    ))
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn windows_list(list: Option<&str>) -> WinList {
     match list.filter(|l| !l.trim().is_empty()) {
@@ -123,6 +139,13 @@ mod tests {
             Some("http://proxy:8080")
         );
         assert_eq!(windows_https_server(" ; "), None);
+        assert_eq!(windows_ie_failure(2), Ok(()));
+        let e = windows_ie_failure(12004).unwrap_err();
+        assert!(
+            e.starts_with("WinHttpGetIEProxyConfigForCurrentUser failed"),
+            "{e}"
+        );
+        assert!(windows_ie_failure(8).is_err());
         assert_eq!(windows_list(None), WinList::Unset);
         assert_eq!(windows_list(Some(" ")), WinList::Unset);
         assert_eq!(windows_list(Some("http=a:80")), WinList::Direct);

@@ -2,17 +2,18 @@
 //! machine's WinHTTP proxy (`WinHttpGetDefaultProxyConfiguration`, `netsh winhttp set proxy`).
 //! Auto-detection (WPAD) and PAC files are not run: only a static proxy is used. A user list
 //! without an `https=` entry means direct (the machine's proxy is not consulted then). The
-//! user's settings may be missing (a service account); the machine's must be readable, or the
-//! fetch fails rather than going direct.
+//! user's settings may be missing (`ERROR_FILE_NOT_FOUND`: a service account), and then the
+//! machine's decide; any other failure, of either call, fails the fetch rather than going
+//! direct.
 
-use windows_sys::Win32::Foundation::GlobalFree;
+use windows_sys::Win32::Foundation::{GetLastError, GlobalFree};
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_CURRENT_USER_IE_PROXY_CONFIG, WINHTTP_PROXY_INFO,
     WinHttpGetDefaultProxyConfiguration, WinHttpGetIEProxyConfigForCurrentUser,
 };
 use windows_sys::core::PWSTR;
 
-use super::{OsProxy, WinList, windows_bypass, windows_list};
+use super::{OsProxy, WinList, windows_bypass, windows_ie_failure, windows_list};
 
 /// Copies a WinHTTP-allocated string and frees it (`GlobalFree`, as WinHTTP documents).
 ///
@@ -66,6 +67,9 @@ pub(super) fn read() -> Result<Option<OsProxy>, String> {
             WinList::Direct => return Ok(None),
             WinList::Unset => {}
         }
+    } else {
+        // SAFETY: no other call in between; reads this thread's last error.
+        windows_ie_failure(unsafe { GetLastError() })?;
     }
     let mut info = WINHTTP_PROXY_INFO::default();
     // SAFETY: a valid out pointer; on success the strings are ours to free (`take`).

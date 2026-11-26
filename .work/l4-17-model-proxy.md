@@ -3,7 +3,7 @@
 Goal: model downloads honour HTTPS_PROXY/ALL_PROXY/NO_PROXY and the macOS/Windows proxy settings,
 through a CONNECT tunnel to the policy-checked target address.
 
-Status: built; Opus review findings 1-4 and nits fixed; tested on Linux.
+Status: built; review rounds fixed; tested on Linux.
 
 Next step: owner's answer on the CONNECT form, then merge into sp4c-edit-breadth.
 

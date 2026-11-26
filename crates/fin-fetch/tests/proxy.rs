@@ -214,8 +214,9 @@ fn an_unreachable_proxy_is_a_clear_retryable_failure() {
     let f = get(&http, &srv.url("/m"), &body).unwrap_err();
     assert_eq!((f.reason.as_str(), f.retry), ("proxy", true), "{f:?}");
     assert!(
-        f.message.contains(&format!("http://127.0.0.1:{port}")),
-        "names the proxy: {}",
+        f.message.contains(&format!("http://127.0.0.1:{port}"))
+            && f.message.contains(&format!("127.0.0.1:{}", srv.port)),
+        "names the proxy and the address asked for: {}",
         f.message
     );
     assert!(!f.message.contains("hunter2"), "{}", f.message);
@@ -318,6 +319,11 @@ fn a_proxy_terminating_tls_itself_is_refused() {
     let misnamed = http(Origins::Any, h, via(&proxy.url(), ""));
     let f = get(&misnamed, &srv.url("/m"), &body).unwrap_err();
     assert_eq!((f.reason.as_str(), f.retry), ("tls", false), "{f:?}");
+    assert!(
+        f.message.contains("not valid for name") && f.message.contains("models.test"),
+        "a name mismatch: {}",
+        f.message
+    );
     assert!(srv.hits("/m").is_empty());
 }
 
@@ -359,6 +365,12 @@ fn a_dripping_proxy_is_cut_off_at_the_connect_deadline() {
     let f = get(&http, &srv.url("/m"), &body).unwrap_err();
     let took = start.elapsed();
     assert_eq!((f.reason.as_str(), f.retry), ("proxy", true), "{f:?}");
+    assert!(
+        f.message.contains("within the connect timeout")
+            && f.message.contains(&format!("127.0.0.1:{}", srv.port)),
+        "{}",
+        f.message
+    );
     assert!(
         took < Duration::from_secs(15),
         "one 10 s budget for the whole answer, took {took:?}"
