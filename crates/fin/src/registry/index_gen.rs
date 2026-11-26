@@ -6,6 +6,8 @@ use crate::registry_rpcs::Row;
 
 #[path = "agent.rs"]
 pub mod agent;
+#[path = "analysis.rs"]
+pub mod analysis;
 #[path = "approval.rs"]
 pub mod approval;
 #[path = "asset.rs"]
@@ -52,6 +54,8 @@ pub mod mask;
 pub mod media;
 #[path = "meta.rs"]
 pub mod meta;
+#[path = "models.rs"]
+pub mod models;
 #[path = "param.rs"]
 pub mod param;
 #[path = "plugin.rs"]
@@ -74,6 +78,8 @@ pub mod style;
 pub mod timeline;
 #[path = "track.rs"]
 pub mod track;
+#[path = "transcript.rs"]
+pub mod transcript;
 #[path = "transition.rs"]
 pub mod transition;
 #[path = "try_cmd.rs"]
@@ -106,11 +112,14 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (effect::ORDER, effect::COMMANDS),
     (mask::ORDER, mask::COMMANDS),
     (caption::ORDER, caption::COMMANDS),
+    (transcript::ORDER, transcript::COMMANDS),
     (style::ORDER, style::COMMANDS),
     (eval::ORDER, eval::COMMANDS),
     (media::ORDER, media::COMMANDS),
     (cache::ORDER, cache::COMMANDS),
     (server::ORDER, server::COMMANDS),
+    (analysis::ORDER, analysis::COMMANDS),
+    (models::ORDER, models::COMMANDS),
     (fonts::ORDER, fonts::COMMANDS),
     (diagnostics::ORDER, diagnostics::COMMANDS),
     (plugin::ORDER, plugin::COMMANDS),
@@ -149,11 +158,14 @@ pub const ROWS: &[&[Row]] = &[
     effect::ROWS,
     mask::ROWS,
     caption::ROWS,
+    transcript::ROWS,
     style::ROWS,
     eval::ROWS,
     media::ROWS,
     cache::ROWS,
     server::ROWS,
+    analysis::ROWS,
+    models::ROWS,
     fonts::ROWS,
     diagnostics::ROWS,
     plugin::ROWS,

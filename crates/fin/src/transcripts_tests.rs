@@ -57,8 +57,16 @@ pub(crate) fn three() -> Transcript {
 /// Page `k` of `t` as the server cuts one word per page: word `k`, the segments starting at it
 /// and the silences up to the next word.
 fn page_of(t: &Transcript, k: usize) -> Value {
-    let segs: Vec<&Segment> = t.segments.iter().filter(|s| s.words[0] as usize == k).collect();
-    let first_segment = t.segments.iter().filter(|s| (s.words[0] as usize) < k).count();
+    let segs: Vec<&Segment> = t
+        .segments
+        .iter()
+        .filter(|s| s.words[0] as usize == k)
+        .collect();
+    let first_segment = t
+        .segments
+        .iter()
+        .filter(|s| (s.words[0] as usize) < k)
+        .count();
     let next_start = t.words.get(k + 1).map_or(u64::MAX, |w| w.start_ms);
     let first_silence = if k == 0 {
         0
@@ -93,7 +101,12 @@ struct Pages {
 
 impl Pages {
     fn of(t: Transcript) -> Pages {
-        Pages::with(move |p| Ok(page_of(&t, (p["cursor"].as_u64().unwrap_or(0) / 10) as usize)))
+        Pages::with(move |p| {
+            Ok(page_of(
+                &t,
+                (p["cursor"].as_u64().unwrap_or(0) / 10) as usize,
+            ))
+        })
     }
     fn with(f: impl Fn(&Value) -> Result<Value, CoreError> + 'static) -> Pages {
         Pages {
@@ -194,7 +207,10 @@ fn a_cursor_that_does_not_advance_is_refused() {
         Ok(page)
     });
     let e = fetch(&b, A1).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["rule"]), ("ANALYSIS_FAILED", &json!("page")));
+    assert_eq!(
+        (e.code.as_str(), &e.details["rule"]),
+        ("ANALYSIS_FAILED", &json!("page"))
+    );
 }
 
 /// Gitea #684 decision 8: an adopted artifact is not validated by the host, so `fin` validates
@@ -228,7 +244,10 @@ fn a_segment_past_the_words_is_refused() {
     let mut t = three();
     t.segments[0].words = [0, 4];
     let e = fetch(&Pages::of(t), A1).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["rule"]), ("ANALYSIS_FAILED", &json!("segment")));
+    assert_eq!(
+        (e.code.as_str(), &e.details["rule"]),
+        ("ANALYSIS_FAILED", &json!("segment"))
+    );
 }
 
 /// No cached transcript: the server's miss, with the fix that nothing makes one here.

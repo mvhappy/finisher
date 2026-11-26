@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::super::caption::out as s;
 use super::super::item::out as i;
 use super::super::item::out::resolved;
+use super::super::transcript::out as t;
 use crate::registry_output::Deprecated;
 
 /// What a write changed (`fin_core`'s `Diff`): its changes and shifts, op by op (`fin_core`'s
@@ -230,6 +231,9 @@ steps! {
     CaptionSplit CaptionSplitCmd "caption.split" => s::CaptionSplit,
     CaptionMerge CaptionMergeCmd "caption.merge" => s::CaptionMerge,
     CaptionStyle CaptionStyleCmd "caption.style" => s::CaptionStyle,
+    CaptionResync CaptionResyncCmd "caption.resync" => t::CaptionResync,
+    TranscriptCut TranscriptCutCmd "transcript.cut" => t::PaperEdit,
+    TranscriptKeep TranscriptKeepCmd "transcript.keep" => t::PaperEdit,
     StyleAdd StyleAddCmd "style.add" => s::StyleAdd,
     StyleSet StyleSetCmd "style.set" => s::StyleSet,
     StyleRemove StyleRemoveCmd "style.remove" => s::StyleRemove,

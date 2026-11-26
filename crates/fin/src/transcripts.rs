@@ -172,13 +172,18 @@ pub fn fetch(backend: &dyn Backend, of: TranscriptOf<'_>) -> Result<Fetched, Cor
         if page["artifact"] != artifact.as_str() || page["contentBlake3"] != content {
             return Err(out_of_step(&artifact, "artifact"));
         }
-        if page["cursor"].as_u64() != Some(cursor)
-            || page["wordCount"].as_u64() != Some(word_count)
+        if page["cursor"].as_u64() != Some(cursor) || page["wordCount"].as_u64() != Some(word_count)
         {
             return Err(out_of_step(&artifact, "cursor"));
         }
-        let slice: Transcript = serde_json::from_value(page["transcript"].take())
-            .map_err(|e| read_failed(&artifact, "json", None, format!("a page does not parse: {e}")))?;
+        let slice: Transcript = serde_json::from_value(page["transcript"].take()).map_err(|e| {
+            read_failed(
+                &artifact,
+                "json",
+                None,
+                format!("a page does not parse: {e}"),
+            )
+        })?;
         let at = ["firstWord", "firstSegment", "firstSilence"].map(|k| page[k].as_u64());
         let first = at.map(|n| n.unwrap_or(0));
         check_page(&artifact, &slice, first, word_count, duration_ms)?;

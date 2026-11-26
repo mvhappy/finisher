@@ -1,0 +1,319 @@
+//! `fin transcript show|cut|keep` (plan 8C Decisions 22, 23; Task 20a). A transcript is read
+//! from the server's analysis cache through [`crate::transcripts::fetch`] (every page, validated);
+//! nothing here starts an analysis: with none cached the answer is `ARTIFACT_NOT_FOUND {asset,
+//! kind}` (Gitea #684 decision 2; 20b starts one).
+//!
+//! - `show <clip | asset>`: the words with their global `w:<n>` index, text and source times
+//!   (and, for a clip, timeline times), the analyzer and models in the header, at most
+//!   [`PAGE_WORDS`] per answer (`next` names the rest). A clip shows the words whose midpoint lies
+//!   in its source range; `--range w:a..w:b` or `--from`/`--to` (timeline time for a clip, source
+//!   time for an asset) narrow it. Word text is plugin output: it passes the path scrubber
+//!   (fc §6.3 M2) before it is printed.
+//! - `cut|keep <clip> (w:a..w:b | --quote "…")… [--no-fillers]`: a paper edit,
+//!   `compose::paper_edit`, in one transaction (`item.split` and rippled `item.delete`s). A
+//!   quote is matched in the words the clip shows, of the clip's own transcript. Nothing to
+//!   remove answers `{kind: noop}` and commits nothing (owner question 8 (a)).
+
+use clap::{Args, Subcommand};
+use fin_core::analysis::{
+    Transcript, WordRange, check_range, clip_span, find_quote, parse_words, words_within,
+};
+use fin_core::compose::{PaperMode, paper_edit};
+use fin_core::events::class::ScrubCtx;
+use fin_core::events::scrub::scrub;
+use fin_core::{CoreError, Item, ItemBody, Project, Rational};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::Builder;
+use super::builder::rename_json;
+use crate::addr;
+use crate::backend::Backend;
+use crate::transcripts::{Fetched, TranscriptOf, fetch};
+
+/// The most words one `fin transcript show` prints (Decision 23; fc §6.3's page cap).
+pub const PAGE_WORDS: u32 = 2000;
+
+#[derive(Debug, Clone, Subcommand, Serialize)]
+#[serde(untagged)]
+pub enum TranscriptCmd {
+    Show(ShowArgs),
+    Cut(PaperArgs),
+    Keep(PaperArgs),
+}
+
+/// A clip's or an asset's transcript, 2,000 words at a time.
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowArgs {
+    /// A clip (its shown words, with timeline times) or an asset (every word).
+    #[arg(value_name = "clip|asset")]
+    pub of: String,
+    /// Only these words (`w:a..w:b`).
+    #[arg(long, value_name = "w:a..w:b", conflicts_with_all = ["from", "to"])]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+    /// Words whose midpoint is at or after this time (a clip's on the timeline).
+    #[arg(long, value_name = "time")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Words whose midpoint is before this time.
+    #[arg(long, value_name = "time")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// Remove (`cut`) or keep (`keep`) words of a clip by its transcript, in one transaction.
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PaperArgs {
+    #[arg(value_name = "clip")]
+    pub clip: String,
+    /// Word ranges (`w:a..w:b`, `w:a`), 0-based and inclusive.
+    #[arg(value_name = "w:a..w:b")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<String>,
+    /// Words by their text: matched once in the words the clip shows.
+    #[arg(long = "quote", value_name = "text", allow_hyphen_values = true)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quote: Vec<String>,
+    /// Also remove every filler word ("um") the clip shows.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_fillers: bool,
+}
+
+impl TranscriptCmd {
+    /// A paper edit (`cut`, `keep`): a composable write; `show` is a read.
+    pub fn is_edit(&self) -> bool {
+        !matches!(self, TranscriptCmd::Show(_))
+    }
+}
+
+pub fn name(cmd: &TranscriptCmd) -> &'static str {
+    match cmd {
+        TranscriptCmd::Show(_) => "transcript.show",
+        TranscriptCmd::Cut(_) => "transcript.cut",
+        TranscriptCmd::Keep(_) => "transcript.keep",
+    }
+}
+
+/// The asset clip `clip` shows (`INVALID_OP` for another kind, as `clip_span` answers).
+fn clip_asset(item: &Item) -> Result<&str, CoreError> {
+    clip_span(item)?;
+    match &item.body {
+        ItemBody::Clip { asset, .. } => Ok(asset),
+        _ => unreachable!("clip_span accepts clips only"),
+    }
+}
+
+/// The transcript of clip `clip`'s asset on the builder's branch (`clip` a working id).
+pub(crate) fn clip_transcript(b: &Builder<'_>, clip: &str) -> Result<Fetched, CoreError> {
+    let (_, _, item) = addr::item(&b.work, clip)?;
+    let asset = clip_asset(item)?;
+    fetch(
+        b.backend,
+        TranscriptOf::Asset {
+            asset,
+            branch: b.branch(),
+        },
+    )
+}
+
+/// `cut` or `keep` (module docs).
+pub fn plan(b: &mut Builder<'_>, cmd: &TranscriptCmd, suffix: &str) -> Result<Value, CoreError> {
+    let (a, mode) = match cmd {
+        TranscriptCmd::Cut(a) => (a, PaperMode::Cut),
+        TranscriptCmd::Keep(a) => (a, PaperMode::Keep),
+        TranscriptCmd::Show(_) => unreachable!("show is a read"),
+    };
+    let clip = b.id(&a.clip);
+    let fetched = clip_transcript(b, &clip)?;
+    let t = &fetched.transcript;
+    let (_, _, item) = addr::item(&b.work, &clip)?;
+    let window = clip_span(item)?;
+    let mut ranges = Vec::with_capacity(a.ranges.len() + a.quote.len());
+    for r in &a.ranges {
+        ranges.push(parse_words(r)?);
+    }
+    for q in &a.quote {
+        ranges.push(find_quote(t, Some(window), q)?);
+    }
+    let composed = paper_edit(&b.work, &clip, t, &ranges, mode, a.no_fillers)?;
+    let names = b.push_composed(composed.ops, suffix)?;
+    let mut echo = composed.echo;
+    rename_json(&mut echo, &names);
+    Ok(paper_out(&echo, &a.clip, &fetched.artifact.to_string()))
+}
+
+/// fin-core's `WordEcho` (`{words: [a, b], text, sourceMs, timeline?}`) under the output
+/// conventions' keys (`out::Words`: `fromWord`, `toWord`, `span`).
+pub(crate) fn words_out(e: &Value) -> Value {
+    let mut out = json!({ "fromWord": e["words"][0], "toWord": e["words"][1], "text": e["text"],
+                          "sourceMs": e["sourceMs"] });
+    if !e["timeline"].is_null() {
+        out["span"] = e["timeline"].clone();
+    }
+    out
+}
+
+/// `paper_edit`'s echo (`{clip, mode, ranges, removed, outcome?}`) as `out::PaperEdit`.
+pub(crate) fn paper_out(echo: &Value, clip: &str, artifact: &str) -> Value {
+    let each = |k: &str, f: &dyn Fn(&Value) -> Value| -> Vec<Value> {
+        echo[k]
+            .as_array()
+            .map_or_else(Vec::new, |a| a.iter().map(f).collect())
+    };
+    let cut = |p: &Value| json!({ "fromWord": p["words"][0], "toWord": p["words"][1], "span": p["timeline"] });
+    let mut out = json!({ "clip": clip, "mode": echo["mode"], "ranges": each("ranges", &words_out),
+                          "cuts": each("removed", &cut), "artifact": artifact });
+    if echo["outcome"] == "noop" {
+        out["outcome"] = json!("noop");
+    }
+    out
+}
+
+/// The path scrubber's context (fc §6.3 M2): home and temp directories and absolute paths; no
+/// user or host name (a spoken name is a word, not a leak of this machine).
+fn scrub_ctx() -> ScrubCtx {
+    ScrubCtx {
+        home: crate::paths::home().map(|h| h.display().to_string()),
+        server_data: None,
+        tmp: Some(std::env::temp_dir().display().to_string()),
+        user: None,
+        host: None,
+    }
+}
+
+/// Source time `ms` on the timeline of clip `item`: `start + (ms/1000 − sourceIn) / speed`.
+fn on_timeline(item: &Item, ms: u64) -> Result<Rational, CoreError> {
+    let ItemBody::Clip {
+        source_in, speed, ..
+    } = &item.body
+    else {
+        unreachable!("a clip");
+    };
+    let s = Rational::new(i64::try_from(ms).unwrap_or(i64::MAX), 1000)?;
+    item.start
+        .checked_add(s.checked_sub(*source_in)?.checked_div(*speed)?)
+}
+
+/// The words of `t` shown: a clip's (by midpoint in its range) or all, narrowed by `a`.
+fn shown(
+    t: &Transcript,
+    item: Option<&Item>,
+    a: &ShowArgs,
+    rate: Rational,
+) -> Result<Option<WordRange>, CoreError> {
+    let window = item.map(clip_span).transpose()?;
+    let all = match window {
+        Some(w) => words_within(t, w),
+        None => (!t.words.is_empty()).then(|| WordRange {
+            first: 0,
+            last: t.words.len() as u32 - 1,
+        }),
+    };
+    if let Some(r) = &a.range {
+        let r = parse_words(r)?;
+        check_range(t, window, r)?;
+        return Ok(Some(r));
+    }
+    let (Some(all), true) = (all, a.from.is_some() || a.to.is_some()) else {
+        return Ok(all);
+    };
+    let bound = |field: &str, v: &Option<String>| {
+        v.as_deref()
+            .map(|s| addr::time_at(rate, field, s))
+            .transpose()
+    };
+    let (from, to) = (bound("from", &a.from)?, bound("to", &a.to)?);
+    let mut picked = (all.first..=all.last).filter(|&k| {
+        let w = &t.words[k as usize];
+        let mid = Rational::new(
+            i64::try_from(w.start_ms + w.end_ms).unwrap_or(i64::MAX),
+            2000,
+        );
+        let at = match (item, mid) {
+            (Some(it), _) => on_timeline(it, (w.start_ms + w.end_ms) / 2).ok(),
+            (None, m) => m.ok(),
+        };
+        at.is_some_and(|x| from.is_none_or(|f| x >= f) && to.is_none_or(|e| x < e))
+    });
+    let first = picked.next();
+    let last = picked.last().or(first);
+    Ok(first
+        .zip(last)
+        .map(|(first, last)| WordRange { first, last }))
+}
+
+/// `fin transcript show` (module docs).
+pub fn show(
+    backend: &dyn Backend,
+    globals: &super::Globals,
+    a: &ShowArgs,
+) -> Result<Value, CoreError> {
+    let branch = super::target_branch(backend, globals)?;
+    let snap = backend.snapshot(&branch)?;
+    let project: &Project = &snap.project;
+    let (item, asset, rate) = match addr::item(project, &a.of) {
+        Ok((tl, _, it)) => (Some(it), clip_asset(it)?.to_string(), tl.rate),
+        Err(_) if project.assets.contains_key(&a.of) => (None, a.of.clone(), project.rate),
+        Err(e) => return Err(e.with_fix("name a clip (c3) or an asset (a1) of the project")),
+    };
+    let fetched = fetch(
+        backend,
+        TranscriptOf::Asset {
+            asset: &asset,
+            branch: &branch,
+        },
+    )?;
+    let t = &fetched.transcript;
+    let range = shown(t, item, a, rate)?;
+    let ctx = scrub_ctx();
+    let mut words = Vec::new();
+    let mut next = Value::Null;
+    if let Some(r) = range {
+        let end = r.last.min(r.first.saturating_add(PAGE_WORDS - 1));
+        for k in r.first..=end {
+            let w = &t.words[k as usize];
+            let mut row = json!({ "w": k, "text": scrub(&w.text, &ctx),
+                                  "sourceMs": [w.start_ms, w.end_ms] });
+            if let Some(it) = item {
+                row["span"] = json!([on_timeline(it, w.start_ms)?, on_timeline(it, w.end_ms)?]);
+            }
+            if w.filler {
+                row["filler"] = json!(true);
+            }
+            words.push(row);
+        }
+        if end < r.last {
+            next = json!(
+                WordRange {
+                    first: end + 1,
+                    last: r.last
+                }
+                .to_string()
+            );
+        }
+    }
+    let shown = range.map(|r| r.to_string());
+    Ok(json!({
+        "rev": snap.rev,
+        "artifact": fetched.artifact.to_string(),
+        "analyzer": fetched.head["analyzer"],
+        "analyzerVersion": fetched.head["analyzerVersion"],
+        "language": t.language,
+        "models": t.models,
+        "clip": item.map(|it| it.id.clone()),
+        "asset": asset,
+        "wordCount": t.words.len(),
+        "shown": shown,
+        "lines": words,
+        "next": next,
+    }))
+}
+
+/// The declared outputs (arch D54, #325).
+#[path = "transcript_out.rs"]
+pub mod out;

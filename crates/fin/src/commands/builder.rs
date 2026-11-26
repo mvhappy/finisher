@@ -436,7 +436,7 @@ impl<'a> Builder<'a> {
             let inputs = self.inputs.clone();
             self.look_up(globals, &inputs)?;
         }
-        if let Some(doc) = self.unchanged_repin(globals, &resolved) {
+        if let Some(doc) = (self.unchanged_repin(globals, &resolved)).or(self.noop(&resolved)) {
             return Ok(doc);
         }
         let mut tx = self.tx(self.ops.clone());
