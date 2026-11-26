@@ -34,6 +34,7 @@ beforeEach(async () => {
     join(cfg, "projects", "other", "t.jsonl"),
     join(cfg, "skills", "x", "SKILL.md"),
     join(home, ".claude.json"),
+    join(home, ".claude.json.backup"),
     join(home, ".ssh", "id_ed25519"),
     join(data, "auth", "local.key"),
     join(ws, "a.txt"),
@@ -79,6 +80,12 @@ for (const mode of [false, true]) {
     expect(read(r, join(home, ".CLAUDE", "skills", "x", "SKILL.md"))).toBe(false);
   });
 }
+
+test("a case variant of a `.claude.json*` prefix sibling is refused by identity while unconfined", (ctx) => {
+  if (!POSIX) return ctx.skip("the Linux casefold emulation runs on Linux only");
+  const r = ruleFor(rule, true);
+  for (const p of [join(home, ".CLAUDE.JSON.BACKUP"), join(home, ".Claude.Json.Backup")]) expect(BY_RULE, p).toContain(read(r, p));
+});
 
 test("a case variant of a deny-read root is refused by identity while unconfined", (ctx) => {
   if (!POSIX) return ctx.skip("the Linux casefold emulation runs on Linux only");
