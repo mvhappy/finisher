@@ -30114,7 +30114,7 @@
     "eval.audio": {
       "$defs": {
         "AudioEffectPlan": {
-          "description": "One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in\norder; `values` are the params that do not move (enums, bools, text).",
+          "description": "One effect of an audio item: `numbers` cover the item's span without gaps, in order:\n`[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the\nitem's whole evaluation (the first may start before that span and the last end after it);\n`values` are the params that do not move (enums, bools, text).",
           "properties": {
             "id": {
               "type": "string"
@@ -30145,7 +30145,7 @@
           "type": "object"
         },
         "AudioItem": {
-          "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.",
+          "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll, uncut by that span like `gain` and\n`pan` (#567).",
           "properties": {
             "asset": {
               "type": "string"
