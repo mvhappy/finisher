@@ -221,6 +221,21 @@ describe("DecoderPool", () => {
     expect(FakeDecoder.all[1]!.state).toBe("closed");
   });
 
+  it("an entry that failed to open is asked for again after a while", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool, rpc, events } = setup();
+    rpc.answer = () => ({ error: { code: "MEDIA_FETCH_FAILED", message: "down" } });
+    expect(await pool.seek("a1", T(1))).toMatchObject({ frame: null, stale: true, reason: "error" });
+    expect(events.some((e) => e.type === "notice" && e.notice.code === "MEDIA_FETCH_FAILED")).toBe(true);
+    expect(rpc.proxyCalls).toHaveLength(2); // 1080, then 540
+    rpc.answer = () => "ready";
+    expect((await pool.seek("a1", T(1))).stale).toBe(true);
+    expect(rpc.proxyCalls).toHaveLength(2); // not yet
+    vi.advanceTimersByTime(2_000);
+    expect((await pool.seek("a1", T(1))).stale).toBe(false);
+    pool.close();
+  });
+
   it("ring_bound_8_per_decoder in the pool", async () => {
     const { pool } = setup();
     await pool.seek("a1", T(29)); // GOP 15..29: 15 frames decoded

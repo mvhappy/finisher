@@ -34,7 +34,8 @@ export interface CodecProbe {
 
 export type IsConfigSupported = (config: VideoDecoderConfig) => Promise<{ supported?: boolean | undefined }>;
 
-function defaultIsConfigSupported(): IsConfigSupported | undefined {
+/** `VideoDecoder.isConfigSupported` of this realm, `undefined` without WebCodecs. */
+export function defaultIsConfigSupported(): IsConfigSupported | undefined {
   const vd = (globalThis as { VideoDecoder?: { isConfigSupported(c: VideoDecoderConfig): Promise<VideoDecoderSupport> } }).VideoDecoder;
   return vd === undefined ? undefined : (c) => vd.isConfigSupported(c);
 }

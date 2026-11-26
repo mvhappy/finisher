@@ -2,10 +2,10 @@
 
 Goal: 6F Task 13: decoder pool, GOP fetch, frame ring, codec probe, decode harness rows.
 
-Status: unit tests (frame-ring, pool, probe) pass with fakes; harness spec next.
+Status: done; unit tests and harness `decode` rows pass (Chromium, Electron, open-codecs).
 
-Next step: fixture generator (fin-wasm example) and `harness/specs/decode.spec.ts`.
+Next step: controller review and merge into the batch branch.
 
 Blockers/questions: none.
 
-Last verification: preview vitest (quick config) 104/104; tsc -p packages/preview clean.
+Last verification: `pnpm --filter @finisher/preview test` 105/105; playwright decode+smoke 23 passed 1 skipped; clippy fin-wasm (native, wasm32) clean but for fin-store's existing warning.

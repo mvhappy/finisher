@@ -28,7 +28,7 @@ import type { JobState, JobWatchEvent, MediaProxyPayload } from "@finisher/contr
 import type { ProxyCodec as EntryCodec, ProxyTier } from "@finisher/core-types";
 import type { CapTarget } from "../session/cap-urls.ts";
 import { type FinErrorLike, finError, isFinError } from "../session/rpc.ts";
-import type { IsConfigSupported, ProxyCodec } from "../probe.ts";
+import { defaultIsConfigSupported, type IsConfigSupported, type ProxyCodec } from "../probe.ts";
 import { FrameRing, RING_MAX } from "./frame-ring.ts";
 import { capBytes, type DemuxLike, GopFetcher, type RangeReader, type Tier } from "./gop-fetcher.ts";
 
@@ -156,7 +156,7 @@ export interface PoolReport {
 export const IDLE_CLOSE_MS = 5_000;
 /** Seconds of timeline per second of wall time above which a drag uses the `540` proxy. */
 export const FAST_DRAG = 2;
-/** A `PROXY_UNAVAILABLE` with no job to watch is asked again after this long. */
+/** A `PROXY_UNAVAILABLE` with no job to watch, or an entry that failed to open, is asked again after this long. */
 const RETRY_MS = 2_000;
 const ENDED: ReadonlySet<JobState> = new Set<JobState>(["succeeded", "failed", "cancelled", "interrupted"]);
 export const PROXY_FILE = "proxy.mp4";
@@ -209,10 +209,6 @@ interface AssetState {
 
 const defaultDecoder = (init: DecoderInit): DecoderLike => new VideoDecoder(init as VideoDecoderInit) as unknown as DecoderLike;
 const defaultChunk = (init: ChunkInit): unknown => new EncodedVideoChunk(init as EncodedVideoChunkInit);
-const defaultSupport = (): IsConfigSupported | undefined => {
-  const vd = (globalThis as { VideoDecoder?: { isConfigSupported(c: VideoDecoderConfig): Promise<VideoDecoderSupport> } }).VideoDecoder;
-  return vd === undefined ? undefined : (c) => vd.isConfigSupported(c);
-};
 
 export class DecoderPool {
   readonly #o: PoolOptions;
@@ -230,7 +226,7 @@ export class DecoderPool {
     this.#o = o;
     this.#now = o.now ?? (() => performance.now());
     this.#idleMs = o.idleMs ?? IDLE_CLOSE_MS;
-    this.#support = o.isConfigSupported ?? defaultSupport();
+    this.#support = o.isConfigSupported ?? defaultIsConfigSupported();
   }
 
   /** The frame of `asset` at source time `num/den` s (see the module's note on ownership). */
@@ -334,8 +330,15 @@ export class DecoderPool {
     if (lane.state.s === "resolving") return lane.state.p;
     if (lane.state.s !== "none") return Promise.resolve();
     const p = this.#open(lane).catch((e: unknown) => {
-      lane.state = { s: "failed", error: isFinError(e) ? e : finError("INTERNAL", e instanceof Error ? e.message : String(e)) };
-      this.#notice(lane.state.error);
+      if (this.#closed) return;
+      const error = isFinError(e) ? e : finError("INTERNAL", e instanceof Error ? e.message : String(e));
+      const failed: LaneState = { s: "failed", error };
+      lane.state = failed;
+      this.#notice(error);
+      // A failure may pass (a lost connection, a fetch refused under load): a later seek asks again.
+      setTimeout(() => {
+        if (lane.state === failed) lane.state = { s: "none" };
+      }, RETRY_MS);
     });
     lane.state = { s: "resolving", p };
     return p;

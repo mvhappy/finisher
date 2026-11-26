@@ -4,6 +4,7 @@
 // first call (so a page that never calls one fetches nothing of it). No static imports: every URL
 // here is relative to the document (6F Decision 30).
 import type { ClientPath } from "./client-path.ts";
+import type { DecodeRows } from "./decode-rows.ts";
 
 /** WebGPU as far as the smoke rows use it (no `@webgpu/types` dependency). */
 interface GpuAdapterInfo {
@@ -82,6 +83,8 @@ export interface Harness {
   codecHints(): Promise<Record<string, boolean | string>>;
   /** The client-path run's page side (#317, arch D49): `client-path.ts`. */
   clientPath: ClientPath;
+  /** The decode rows' page side (6F Task 13): `decode-rows.ts`. */
+  decode: DecodeRows;
 }
 
 declare global {
@@ -294,4 +297,6 @@ function lazy<T extends object>(load: () => Promise<T>): T {
 
 const clientPath = lazy(() => import("./client-path.ts").then((m) => m.clientPath));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath };
+const decode = lazy(() => import("./decode-rows.ts").then((m) => m.decodeRows));
+
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode };

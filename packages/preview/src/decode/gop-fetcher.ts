@@ -138,6 +138,8 @@ export class GopFetcher {
       const c = this.#demux.take();
       if (c === undefined) throw new Error(`the demux answered sample ${index} ready but gave no chunk`);
       out.push({ index, data: c.data, key: c.key, ptsUs: c.ptsUs, durUs: c.durUs });
+      // The binding's chunk is a wasm object: its memory goes back now, not at a finalizer.
+      (c as { free?: () => void }).free?.();
     }
     return out;
   }
