@@ -227,9 +227,20 @@ export function within(p: string, dir: string): boolean {
   return r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r));
 }
 
-/** `FIN_SERVER` of a `direct` session: the local socket, or the agent listener where `listenerFor` asks for it on Linux (#296). */
-export async function directServer(deps: Pick<SessionSandboxDeps, "localEndpoint" | "agentListener" | "listenerFor">, harness: Harness, platform: NodeJS.Platform): Promise<{ env: string; fin: undefined }> {
-  if (platform === "linux" && deps.agentListener !== undefined && deps.listenerFor?.(harness) === true) return { env: await deps.agentListener(), fin: undefined };
+/**
+ * `FIN_SERVER` of a `direct` session: the local socket, or the agent listener where `listenerFor`
+ * asks for it on Linux (#296). A listener that cannot start falls back to the socket, logged: the
+ * session opens and its Bash sandbox reports `fin` unreachable, never a refusal for the sandbox
+ * (review O10).
+ */
+export async function directServer(deps: Pick<SessionSandboxDeps, "localEndpoint" | "agentListener" | "listenerFor" | "log">, harness: Harness, platform: NodeJS.Platform): Promise<{ env: string; fin: undefined }> {
+  if (platform === "linux" && deps.agentListener !== undefined && deps.listenerFor?.(harness) === true) {
+    try {
+      return { env: await deps.agentListener(), fin: undefined };
+    } catch (e) {
+      deps.log?.(`finisherd: the agent listener did not start (${String(e).slice(0, 200)}); a ${harness} session gets the local socket, and its Bash sandbox cannot reach fin`);
+    }
+  }
   return { env: deps.localEndpoint, fin: undefined };
 }
 

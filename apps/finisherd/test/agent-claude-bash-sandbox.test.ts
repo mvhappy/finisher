@@ -13,6 +13,7 @@ import { instanceSandbox, type InstanceSandbox, sandboxKeys, sandboxNotice, sett
 import { underFinisherProfile } from "../src/agent/claude/bash-sandbox.ts";
 import { classifyPosture, parseSandboxDialog, readSettingsSources, settingsSources } from "../src/agent/claude/sandbox-posture.ts";
 import { openSessionSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { directServer } from "../src/agent/sandbox-input.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 
 const WIN = process.platform === "win32";
@@ -262,6 +263,13 @@ describe("a direct Linux session with Claude Code's sandbox gets the agent liste
     await within(openSessionSandbox(SESSION, "claudeCode", deps(off, true, () => false)), (box) => {
       expect(box.env.FIN_SERVER).toBe(join(tmp, "data", "run", "fin.sock"));
     });
+  });
+
+  test("a_listener_that_fails_falls_back_to_the_socket (review O10): the session opens; never refused for the sandbox", async () => {
+    const warned: string[] = [];
+    const d = { localEndpoint: "/run/fin.sock", agentListener: () => Promise.reject(new Error("bind failed")), listenerFor: () => true, log: (m: string) => warned.push(m) };
+    expect(await directServer(d, "claudeCode", "linux")).toEqual({ env: "/run/fin.sock", fin: undefined });
+    expect(warned.join("\n")).toMatch(/agent listener.*bind failed/);
   });
 
 });
