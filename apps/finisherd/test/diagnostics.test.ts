@@ -437,6 +437,21 @@ describe("sources and diagnostics.record", () => {
     expect(e!.session).not.toBe(onDisk()[0]?.session);
   });
 
+  test("record_survives_its_connection_closing: fin sends and leaves without the answer (#297)", async () => {
+    await start();
+    // As `fin` does (`send_only`): the request frame, then the connection closes at once. The
+    // close interrupts the connection's calls in flight; a record must still reach the journal.
+    const runs = 20;
+    for (let i = 0; i < runs; i++) {
+      const c = await connectProved(server!, "local");
+      c.send({ _tag: "Request", id: "9", tag: "diagnostics.record", payload: { kind: "cli.command", kv: 1, payload: cli(`gone${i}`) }, headers: [] });
+      await c.close();
+    }
+    const reader = await client();
+    await until(async () => (await exported(reader, { kinds: ["cli.command"] })).length >= runs);
+    expect(await exported(reader, { kinds: ["cli.command"] })).toHaveLength(runs);
+  });
+
   test("TokenBucket refills at its rate", () => {
     let t = 0;
     const b = new TokenBucket(50, 2, () => t);
