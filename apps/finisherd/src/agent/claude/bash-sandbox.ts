@@ -17,8 +17,9 @@
 //   under Finisher's own agent profile (Linux with `CLAUDE_CONFIG_DIR`: there the profile confines
 //   `Bash`, and its seccomp filter refuses the `unshare` and Unix sockets Claude Code's sandbox
 //   needs, Gitea #259: no filter variant is built), and when the probe found that the sandbox
-//   cannot start on this host (with `allowUnsandboxedCommands: false` a sandbox that cannot start
-//   would leave `Bash` refusing every command).
+//   cannot start on this host (a sandbox that cannot start does not refuse: 2.1.322 to 2.1.327 run
+//   `Bash` unconfined with only a stderr warning, even with `allowUnsandboxedCommands: false`;
+//   checked unsigned with `socat` missing, Gitea #296).
 // - **What the probe learns** (`sandboxStatus`): `claude --settings <file> sandbox status` (a
 //   hidden command of 2.1.322 printing one JSON line: `enabled`, `unavailableReason`;
 //   TODO(7D Task 18): on 2.1.321) says whether the sandbox starts here; a missing command or an
@@ -29,7 +30,8 @@
 //   `proof: "pass"`. 2.1.321 runs `Bash` only for a model turn: the probe pays for none (7D
 //   Decision 8) and an unsigned CLI has no model (a `-p` user line `!cmd` is not run either,
 //   checked on 2.1.322), so no proof can be recorded today (`ProbeDeps.bashSandboxProof`,
-//   TODO(7D Task 18)). Every instance with the sandbox available therefore reports
+//   TODO(7D Task 18); an unsigned `claude mcp serve` runs the real `Bash` tool with no model turn,
+//   a candidate route that waits on Gitea #296). Every instance with the sandbox available therefore reports
 //   `"unavailable"` (`unproven`); a recorded failure (the outside write went through: a silent
 //   fallback) is `"unavailable"` (`silentFallback`).
 import type { ProviderEvent } from "@finisher/contracts";
