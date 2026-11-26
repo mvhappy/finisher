@@ -76,34 +76,13 @@ fn a_software_adapter_halves_on_the_cpu_and_scales_the_rest_on_the_gpu() {
         let got = c.scale_nv12(&gpu, &src, out).unwrap();
         gpu_within_t1(name, &src, out, &got);
     }
+    // The rotation, pixel aspect and display size are not read: still the CPU path.
     let src = si420.source(ColourTags::BT709);
     let half = Size::new(64, 36);
-    for (name, src) in [
-        (
-            "rotation",
-            SourceFrame {
-                rotation: Rotation::R270,
-                ..src
-            },
-        ),
-        (
-            "pixel aspect",
-            SourceFrame {
-                pixel_aspect: Rational::new(8, 9).unwrap(),
-                ..src
-            },
-        ),
-        (
-            "display size",
-            SourceFrame {
-                display: Some(Size::new(96, 72)),
-                ..src
-            },
-        ),
-    ] {
-        assert!(!c.scales_on_cpu(&gpu, &src, half), "{name}");
+    for (name, src) in unread(src) {
+        assert!(c.scales_on_cpu(&gpu, &src, half), "{name}");
         let got = c.scale_nv12(&gpu, &src, half).unwrap();
-        gpu_within_t1(name, &src, half, &got);
+        assert_eq!(Some(&got), half_nv12(&src, half).as_ref(), "{name}");
     }
 
     // `check_scale`'s errors come first, as on the GPU path.
@@ -129,6 +108,67 @@ fn a_software_adapter_halves_on_the_cpu_and_scales_the_rest_on_the_gpu() {
     };
     let e = c.scale_nv12(&gpu, &short, half).unwrap_err();
     assert_eq!(e.code, "UNSUPPORTED_PIXEL_FORMAT");
+    let empty = SourceFrame {
+        display: Some(Size::new(0, 72)),
+        ..src
+    };
+    let e = c.scale_nv12(&gpu, &empty, half).unwrap_err();
+    assert_eq!(e.code, "UNSUPPORTED_PIXEL_FORMAT");
+}
+
+/// A rotated (R90) and a display-sized source: the CPU path's bytes are the plain source's,
+/// within T1 of the GPU path's (forced with `set_cpu_scale(false)`) and within one code of the
+/// reference.
+#[test]
+fn rotated_and_display_sized_sources_match_the_gpu_path() {
+    let Some(gpu) = gpu() else { return };
+    if !gpu.info().software {
+        eprintln!("notice: {} is not a CPU adapter, skipping", gpu.info().name);
+        return;
+    }
+    let mut c = Compositor::new(&gpu);
+    let p = pattern(9, 1280, 720, 6);
+    let planes = Planes::i420(&p, 0);
+    let plain = planes.source(ColourTags::BT709);
+    let out = Size::new(640, 360);
+    let cpu_plain = c.scale_nv12(&gpu, &plain, out).unwrap();
+    for (name, src) in [
+        (
+            "R90",
+            SourceFrame {
+                rotation: Rotation::R90,
+                ..plain
+            },
+        ),
+        (
+            "display size",
+            SourceFrame {
+                display: Some(Size::new(1920, 1080)),
+                ..plain
+            },
+        ),
+    ] {
+        c.set_cpu_scale(true);
+        assert!(c.scales_on_cpu(&gpu, &src, out), "{name}");
+        let on_cpu = c.scale_nv12(&gpu, &src, out).unwrap();
+        assert_eq!(on_cpu, cpu_plain, "{name}: the plain source's bytes");
+        c.set_cpu_scale(false);
+        let on_gpu = c.scale_nv12(&gpu, &src, out).unwrap();
+        for (plane, (max, m)) in ["y", "uv"].into_iter().zip(compare(&on_gpu, &on_cpu)) {
+            eprintln!(
+                "{name} {plane} cpu vs gpu: max |Δ| {max}, PSNR {:.1} dB",
+                m.psnr
+            );
+            assert!(passes(&m), "{name} {plane}: {m:?}");
+        }
+        let want = scale_nv12(&src, out);
+        for (plane, (max, m)) in ["y", "uv"].into_iter().zip(compare(&want, &on_cpu)) {
+            assert!(
+                max <= 1 && passes(&m),
+                "{name} {plane} vs reference: {max}, {m:?}"
+            );
+        }
+    }
 }
 
 /// The median milliseconds of `runs` calls of `f`.

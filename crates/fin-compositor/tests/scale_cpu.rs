@@ -345,9 +345,18 @@ fn other_shapes_are_refused() {
         assert!(!qualifies(&src, out), "{name}");
         assert!(half_nv12_threads(&src, out, 2).is_none(), "{name}");
     }
-    let src = i420.source(ColourTags::BT709);
     let half = Size::new(64, 36);
-    for (name, src) in [
+    let src = SourceFrame {
+        format: PixelFormat::I422,
+        ..i420.source(ColourTags::BT709)
+    };
+    assert!(!qualifies(&src, half), "4:2:2");
+}
+
+/// A source's rotation, pixel aspect and display size, none of which `scale_nv12` reads (it
+/// works in the coded orientation).
+fn unread<'a>(src: SourceFrame<'a>) -> [(&'static str, SourceFrame<'a>); 3] {
+    [
         (
             "rotation",
             SourceFrame {
@@ -369,15 +378,30 @@ fn other_shapes_are_refused() {
                 ..src
             },
         ),
-        (
-            "4:2:2",
-            SourceFrame {
-                format: PixelFormat::I422,
-                ..src
-            },
-        ),
-    ] {
-        assert!(!qualifies(&src, half), "{name}");
+    ]
+}
+
+#[test]
+fn rotation_pixel_aspect_and_display_size_are_accepted() {
+    let p = noise(128, 72, 4);
+    let planes = Planes::i420(&p, 0);
+    let src = planes.source(ColourTags::BT709);
+    let half = Size::new(64, 36);
+    let plain = half_nv12_threads(&src, half, 2).unwrap();
+    for (name, src) in unread(src) {
+        assert!(qualifies(&src, half), "{name}");
+        assert_eq!(
+            half_nv12_threads(&src, half, 2).as_ref(),
+            Some(&plain),
+            "{name}"
+        );
+        let want = scale_nv12(&src, half);
+        for (plane, (max, m)) in ["y", "uv"].into_iter().zip(compare(&want, &plain)) {
+            assert!(
+                max <= 1 && passes(&m),
+                "{name} {plane}: max |Δ| {max}, {m:?}"
+            );
+        }
     }
 }
 

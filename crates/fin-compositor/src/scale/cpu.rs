@@ -8,7 +8,9 @@
 //! level 1's texel centres: the output is the 2×2 box of the ingested picture), a source the
 //! ingest converts with nothing but its matrix (`Conversion::None`: SDR, Rec.709 or BT.601
 //! primaries, so no gamut matrix, soft clip or tone mapping), a Y′CbCr matrix (not identity),
-//! either range and any chroma siting; coded orientation, square pixels and no display size.
+//! either range and any chroma siting. The rotation, pixel aspect and display size are not
+//! read: `scale_nv12` (the GPU path and the reference alike) works in the coded orientation,
+//! and `readable` has already refused an empty display size.
 //!
 //! **Why it is exact.** With `Conversion::None` every step up to NV12 is affine: the chroma
 //! upsampling (bilinear at the siting), the range expansion, the matrix and the box. So the
@@ -29,13 +31,16 @@
 
 use std::num::NonZeroUsize;
 
-use fin_core::Rational;
 use fin_media::colour::convert::luma_coefficients;
 use fin_media::colour::tonemap::Conversion;
-use fin_media::{ChromaSiting, PixelFormat, Range, Rotation, Size};
+use fin_media::{ChromaSiting, PixelFormat, Range, Size};
 
 use crate::nv12::{self, Nv12Frame};
 use crate::source::{SourceFrame, readable};
+
+/// The threads [`half_nv12`] takes at most: in a pipelined proxy job the scale runs beside
+/// SVT-AV1's encoder threads, and 4 already give ~1.3 ms a frame at 1080p → 540.
+pub const MAX_THREADS: usize = 4;
 
 /// Below this many output chroma rows a band is not split further.
 const ROWS_PER_THREAD: usize = 16;
@@ -52,9 +57,6 @@ pub fn qualifies(src: &SourceFrame, out: Size) -> bool {
         && src.size.height / 2 == out.height
         && src.size.width.is_multiple_of(2)
         && src.size.height.is_multiple_of(2)
-        && src.rotation == Rotation::R0
-        && src.pixel_aspect == Rational::from_int(1)
-        && src.display.is_none()
         && luma_coefficients(tags.matrix).is_some()
         && matches!(
             Conversion::for_source(tags, src.hdr.as_ref()),
@@ -62,10 +64,11 @@ pub fn qualifies(src: &SourceFrame, out: Size) -> bool {
         )
 }
 
-/// `src` halved to `out` as NV12 on up to the machine's threads, or `None` when the shape does
-/// not [qualify](qualifies).
+/// `src` halved to `out` as NV12 on up to [`MAX_THREADS`] threads, or `None` when the shape
+/// does not [qualify](qualifies).
 pub fn half_nv12(src: &SourceFrame, out: Size) -> Option<Nv12Frame> {
     let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let threads = threads.min(MAX_THREADS);
     half_nv12_threads(src, out, threads)
 }
 
