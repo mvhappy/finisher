@@ -39,9 +39,10 @@ fn walk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// The lease's own files, which are not the folder seam's (`LeaseAuthority`, Tasks 6–7).
+/// The lease's own files (probes, and every file in `leases/`), written by the lease itself.
 fn lease_file(key: &str) -> bool {
     key.strip_prefix(".finisher/")
-        .is_some_and(|n| !n.contains('/') && n.starts_with("lease."))
+        .is_some_and(|n| (!n.contains('/') && n.starts_with("lease.")) || n.starts_with("leases/"))
 }
 
 fn with_folder(e: &Env, folder: Arc<dyn fin_store::folder::SegmentStore>) -> OpenOptions {
@@ -162,7 +163,6 @@ fn a_folder_elsewhere_without_an_authority_is_refused() {
 /// `PROJECT_READ_ONLY`/`LEASE_LOST` as a lease lost before.
 #[test]
 fn set_collect_refuses_when_the_lease_changes_after_staging() {
-    use fin_store::lease::record;
     let e = env();
     let rec = Arc::new(Recording::local(&e.dir));
     let mut a = create(&e, "a", with_folder(&e, rec.clone())).unwrap();
@@ -170,10 +170,8 @@ fn set_collect_refuses_when_the_lease_changes_after_staging() {
     let dot = e.dir.join(".finisher");
     let clock = e.clock.clone();
     rec.before_next_publish(Box::new(move || {
-        // Another server takes the record over; the heartbeat notices.
-        let mut r = record::decode(&fs::read(dot.join("lease.json")).unwrap()).unwrap();
-        (r.server_id, r.epoch) = ("serverb".into(), r.epoch + 1);
-        fin_store::fsio::write_in_place(&dot.join("lease.json"), &record::encode(&r)).unwrap();
+        // Another server takes `main`'s record over; the fence pass notices.
+        fin_store::lease::take_over_branch_record_for_test(&dot, fin_store::MAIN);
         for _ in 0..30 {
             clock.advance(Duration::from_secs(1));
             std::thread::sleep(Duration::from_millis(10));
@@ -315,8 +313,8 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         .count();
     assert_eq!(segs, 3);
     // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`, `devices` (its
-    // conflict copies are listed, spec 4 §4.9.2).
-    assert_eq!(count("list"), 6, "{:?}", rec.calls());
+    // conflict copies are listed, spec 4 §4.9.2), `leases` (its conflict copies, U2 stage 3).
+    assert_eq!(count("list"), 7, "{:?}", rec.calls());
     assert_eq!(count("list_names"), 0);
     assert_eq!(count("stat"), 0);
     assert_eq!(count("read"), 3);
@@ -328,7 +326,7 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         !again.contains(&"read"),
         "a cached scan reads nothing: {again:?}"
     );
-    assert_eq!(again.iter().filter(|m| **m == "list").count(), 6);
+    assert_eq!(again.iter().filter(|m| **m == "list").count(), 7);
 }
 
 /// A second implementation passes the suite `LocalFolder` passes (plan Step 5.6).
@@ -548,7 +546,7 @@ fn a_store_takes_its_lease_from_the_authority_it_was_given() {
     }
     impl LeaseAuthority for Counting {
         fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
-            assert_eq!(*scope, LeaseScope::Project);
+            assert_eq!(*scope, LeaseScope::Branch(fin_store::MAIN.to_string()));
             assert!(!who.server_id.is_empty());
             self.0.fetch_add(1, SeqCst);
             Box::new(HandsOut)

@@ -1,12 +1,12 @@
 //! Step 3 of an observation (module docs of [`super`]): the evidence of staleness a contender
-//! keeps between attempts, and the judgement over it ([`judge`]). Shared by the project
-//! contender ([`super::Contender`]) and the per-branch one (`super::super::branch`).
+//! keeps between attempts, and the judgement over it ([`judge`]), for the per-branch contender
+//! (`super::branch`).
 
 use std::time::Instant;
 
-use super::super::Params;
-use super::super::beat::Beat;
-use super::super::record::{BranchRecord, LeaseRecord};
+use super::Params;
+use super::beat::Beat;
+use super::record::BranchRecord;
 
 /// What is now in the folder, since when (monotonic) it has been seen unchanged, and since
 /// when it has been seen stale.
@@ -21,7 +21,6 @@ pub(in crate::lease) struct Evidence {
 /// What a contender saw, compared between observations: any change starts the evidence over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lease) enum Fingerprint {
-    Record(LeaseRecord),
     Claims(Vec<u64>),
     Placeholder(Vec<u64>),
     /// A branch's record and the beat of the server it names, if any (spec 4 §4.9.3): a live

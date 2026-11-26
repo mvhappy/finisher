@@ -331,7 +331,7 @@ describe("ProjectRegistry", () => {
   // #626: the root recorded is the folder the engine opened. A folder replaced (or removed)
   // after the engine opened it, before the root is taken, fails the open once the engine has
   // closed: nothing registered, no root. A retry at once, the original back at the path, opens
-  // writable. The lease is per folder (`.finisher/lease.json`): the failed engine's close
+  // writable. The lease is per folder (`main`'s, `.finisher/leases/main.json`): the failed engine's close
   // releases the record of the folder it opened, wherever that went, and never the record of
   // the folder now at the path (#629; through the folder's handle on Linux and macOS).
   const swapOnce = (at: string, swap: () => void) => {
@@ -348,9 +348,9 @@ describe("ProjectRegistry", () => {
     return engine.projectId;
   };
   const ino = (dir: string) => statSync(dir, { bigint: true }).ino;
-  /** The body of `dir`'s `.finisher/lease.json`, `undefined` when it has none. */
+  /** The body of `dir`'s `main` lease record (`.finisher/leases/main.json`), `undefined` when it has none. */
   const lease = (dir: string): { serverId: string; epoch: number; released?: boolean } | undefined => {
-    const file = join(dir, ".finisher", "lease.json");
+    const file = join(dir, ".finisher", "leases", "main.json");
     if (!existsSync(file)) return undefined;
     const text = readFileSync(file, "utf8");
     return JSON.parse(text.slice(0, text.indexOf("\n")));

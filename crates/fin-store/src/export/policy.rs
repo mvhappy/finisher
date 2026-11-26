@@ -8,6 +8,7 @@ use fin_core::CoreError;
 
 use crate::folder::{FolderKey, SegmentStore};
 use crate::lease::LeaseLost;
+use crate::lease::activity::WriteFence;
 use crate::lease::authority::{HeldLease, LeaseFence};
 use crate::names;
 use crate::storage_kind::StorageKind;
@@ -96,10 +97,12 @@ impl StoreLease {
         }
     }
 
-    /// [`HeldLease::check_recent`]: a full check up to `max_age` old is trusted (commits only).
-    pub(crate) fn check_recent(&self, max_age: Duration) -> Result<u64, CoreError> {
+    /// [`HeldLease::fence_write`]: the write marked in flight on the lease's activity, then a
+    /// full check up to `max_age` old trusted (commits only). Hold the [`WriteFence`] through
+    /// the commit.
+    pub(crate) fn fence_write(&self, max_age: Duration) -> Result<WriteFence, CoreError> {
         match &self.0 {
-            Some(l) => l.check_recent(max_age).map_err(CoreError::from),
+            Some(l) => l.fence_write(Some(max_age)).map_err(CoreError::from),
             None => Err(not_held()),
         }
     }

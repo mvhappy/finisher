@@ -3,7 +3,7 @@
 //! Events: `opened`, `verify` (`Store::verify`), `status`, `chain` (the resolved `main`
 //! rows, every branch's rows in `all`, and the quarantine), `hashes` (every branch's head,
 //! the state and index hashes), `folder` (every segment with its records' seq, txId and txHash,
-//! the lease record, claims and probes, and anything else found).
+//! the lease files: `leases/` records, claims and beats, the probes; and anything else found).
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,36 +27,96 @@ fn hash(b: &[u8]) -> String {
     format!("blake3:{}", blake3::hash(b).to_hex())
 }
 
-/// The lease files of `.finisher/`.
-fn lease_files(dir: &std::path::Path) -> Value {
-    let fin = dir.join(".finisher");
-    let record = std::fs::read(fin.join(fin_store::lease::record::FILE))
-        .ok()
-        .map(|b| match fin_store::lease::record::decode(&b) {
-            Some(r) => json!(r),
-            // An empty `lease.json` is a no-hard-links publish cut short (#55), not damage.
-            None if b.is_empty() => json!({ "placeholder": true }),
+/// One lease record's JSON: a placeholder (a no-hard-links publish cut short, #55), damaged, or
+/// the record `decode` reads.
+fn record_json(bytes: Option<Vec<u8>>, decode: impl Fn(&[u8]) -> Option<Value>) -> Value {
+    match bytes {
+        None => Value::Null,
+        Some(b) if b.is_empty() => json!({ "placeholder": true }),
+        Some(b) => match decode(&b) {
+            Some(r) => r,
             None => json!({ "damaged": true, "len": b.len() }),
-        });
-    let mut claims = Vec::new();
-    let mut probes = Vec::new();
+        },
+    }
+}
+
+/// `branches[b]`, made empty if missing.
+fn entry<'a>(branches: &'a mut serde_json::Map<String, Value>, b: &str) -> &'a mut Value {
+    branches
+        .entry(b.to_string())
+        .or_insert_with(|| json!({ "record": null, "claims": [] }))
+}
+
+/// The lease files: `leases/` (U2 stage 3: `main`'s record as `record` and its claims as
+/// `claims`, every branch's in `branches`, the beats) and the probes in `.finisher/`; an older
+/// build's `lease.json` and claims as `project`. Ids are device hashes.
+fn lease_files(dir: &std::path::Path) -> Value {
+    use fin_store::lease::names::{self, LeaseFile};
+    use fin_store::lease::{beat, record};
+    let fin = dir.join(".finisher");
+    let leases = fin.join(names::LEASES_DIR);
+    let mut branches = serde_json::Map::new();
+    let mut beats = Vec::new();
     let mut temps = Vec::new();
+
+    if let Ok(rd) = std::fs::read_dir(&leases) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let mt = e.metadata().ok().as_ref().and_then(mtime_ms);
+            match names::parse_leases_entry(&name) {
+                Some(LeaseFile::Record(b)) => {
+                    let bytes = std::fs::read(e.path()).ok();
+                    entry(&mut branches, &b)["record"] =
+                        record_json(bytes, |b| record::decode_branch(b).map(|r| json!(r)));
+                }
+                Some(LeaseFile::Claim(b, epoch)) => {
+                    let owner = std::fs::read_to_string(e.path()).unwrap_or_default();
+                    let c = json!({ "epoch": epoch, "name": name, "owner": owner.trim(), "mtimeMs": mt });
+                    if let Some(v) = entry(&mut branches, &b)["claims"].as_array_mut() {
+                        v.push(c);
+                    }
+                }
+                Some(LeaseFile::Beat(server)) => {
+                    let beat = record_json(std::fs::read(e.path()).ok(), |b| {
+                        beat::decode(b).map(|r| json!(r))
+                    });
+                    beats.push(json!({ "server": server, "beat": beat, "mtimeMs": mt }));
+                }
+                None => temps.push(json!({ "name": format!("leases/{name}"), "mtimeMs": mt })),
+            }
+        }
+    }
+    for b in branches.values_mut() {
+        if let Some(v) = b["claims"].as_array_mut() {
+            v.sort_by_key(|c| c["epoch"].as_u64());
+        }
+    }
+    let mut probes = Vec::new();
+    let mut old_claims = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&fin) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let meta = e.metadata().ok();
-            let mt = meta.as_ref().and_then(mtime_ms);
-            if let Some(ep) = name.strip_prefix("lease.claim-") {
+            let mt = e.metadata().ok().as_ref().and_then(mtime_ms);
+            if let Some(ep) = name.strip_prefix(names::PROJECT_CLAIM_PREFIX) {
                 let owner = std::fs::read_to_string(e.path()).unwrap_or_default();
-                claims.push(json!({ "epoch": ep.parse::<u64>().ok(), "name": name, "owner": owner.trim(), "mtimeMs": mt }));
-            } else if let Some(id) = name.strip_prefix("lease.probe-") {
+                old_claims.push(json!({ "epoch": ep.parse::<u64>().ok(), "name": name, "owner": owner.trim(), "mtimeMs": mt }));
+            } else if let Some(id) = names::parse_probe(&name) {
                 probes.push(json!({ "server": id, "mtimeMs": mt }));
             } else if name.starts_with('.') || name.contains(".tmp") {
                 temps.push(json!({ "name": name, "mtimeMs": mt }));
             }
         }
     }
-    json!({ "record": record, "claims": claims, "probes": probes, "temps": temps })
+    let old_record = std::fs::read(fin.join(names::RECORD)).ok();
+    let main = branches
+        .get(fin_store::MAIN)
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "record": main["record"], "claims": main.get("claims").cloned().unwrap_or(json!([])),
+        "branches": branches, "beats": beats, "probes": probes, "temps": temps,
+        "project": { "record": record_json(old_record, |b| record::decode(b).map(|r| json!(r))), "claims": old_claims },
+    })
 }
 
 /// Every verified segment with its records; other entries by kind.

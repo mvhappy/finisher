@@ -98,6 +98,12 @@ impl FolderKey {
         FolderKey(format!("{DOT}/{}", crate::devices::claims::DIR))
     }
 
+    /// `.finisher/leases` (the per-branch lease files, `crate::lease::names::LEASES_DIR`):
+    /// listed by the scan only (the lease reads and writes its own files).
+    pub fn leases() -> FolderKey {
+        FolderKey(format!("{DOT}/{}", crate::lease::names::LEASES_DIR))
+    }
+
     /// `name` (one segment) in this directory.
     pub fn child(&self, name: &str) -> Result<FolderKey, KeyError> {
         if !segment_ok(name) {
@@ -205,6 +211,7 @@ mod tests {
             ),
             (FolderKey::compaction(), dot.join("compaction")),
             (FolderKey::devices(), crate::devices::claims::dir(root)),
+            (FolderKey::leases(), dot.join("leases")),
             (
                 FolderKey::segments("main")
                     .unwrap()

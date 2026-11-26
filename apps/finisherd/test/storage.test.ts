@@ -135,8 +135,8 @@ describe("storage RPCs", () => {
     const first = await until(() => events[0], 5_000, "the first status");
     expect(first.type).toBe("status");
     expect(first.projectStatus!.lease.state).toBe("held");
-    // The lease record disappears: the next heartbeat (≤ 5 s) loses the lease.
-    rmSync(join(dir, ".finisher", "lease.json"));
+    // `main`'s lease record disappears: the next beat's fence pass (≤ 5 s) loses the lease.
+    rmSync(join(dir, ".finisher", "leases", "main.json"));
     const lost = await until(
       () => events.find((e) => e.type === "status" && e.projectStatus!.lease.state !== "held"),
       15_000,

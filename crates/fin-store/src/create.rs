@@ -362,7 +362,13 @@ fn wait_for_creator_lease(authority: &dyn LeaseAuthority) {
     #[cfg(not(any(test, feature = "test-hooks")))]
     let wait = CREATOR_LEASE_WAIT;
     let started = std::time::Instant::now();
-    while !authority.observe(&LeaseScope::Project).record_present && started.elapsed() < wait {
+    let main = LeaseScope::Branch(crate::MAIN.to_string());
+    // `leases/main.json` (U2 stage 3 Task 5a); `lease.json` for a creator of an older build.
+    let taken = || {
+        authority.observe(&main).record_present
+            || authority.observe(&LeaseScope::Project).record_present
+    };
+    while !taken() && started.elapsed() < wait {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

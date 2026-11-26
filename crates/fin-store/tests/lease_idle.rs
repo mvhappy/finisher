@@ -58,7 +58,7 @@ fn folder_on(kind: StorageKind) -> Folder {
         ..Params::for_kind(kind)
     };
     let beat = params.heartbeat;
-    let a = FolderLeaseAuthority::new(&dot, params, None)
+    let a = FolderLeaseAuthority::new(&dot, params)
         .for_project(PROJECT)
         .with_run(RUN_A);
     Folder {
@@ -85,7 +85,7 @@ impl Folder {
     }
 
     fn take(&self, b: &str) -> Box<dyn HeldLease> {
-        self.take_as(b, Holder::new(ME, "test"))
+        self.take_as(b, Holder::new(ME))
     }
 
     fn take_as(&self, b: &str, who: Holder) -> Box<dyn HeldLease> {
@@ -97,7 +97,7 @@ impl Folder {
 
     /// `b` taken with `activity` (handed at its acquisition), and its table's first beat done.
     fn take_with(&self, b: &str, activity: &Activity) -> (Box<dyn HeldLease>, Arc<Handle>) {
-        let l = self.take_as(b, Holder::new(ME, "test").with_activity(activity));
+        let l = self.take_as(b, Holder::new(ME).with_activity(activity));
         assert_eq!(l.activity().as_ref(), Some(activity));
         let t = table(&*l);
         assert!(t.wait_attempts(1) >= 1);
@@ -333,7 +333,7 @@ fn a_write_between_its_fence_and_its_commit_keeps_the_lease() {
     // A bound branch keeps the table beating whatever becomes of main.
     let other = Activity::new();
     let _bound = other.bind();
-    let _keep = f.take_as("br1", Holder::new(ME, "test").with_activity(&other));
+    let _keep = f.take_as("br1", Holder::new(ME).with_activity(&other));
     f.beats(&t, 5);
     settle(&t);
     let w = l.fence_write(Some(s(1))).expect("the fence passes");
@@ -375,7 +375,7 @@ fn a_bound_lease_is_still_lost_by_evidence() {
     let a = Activity::new();
     let (l, t) = f.take_with("main", &a);
     // Another branch keeps the table beating once main is lost.
-    let _keep = f.take_as("br1", Holder::new(ME, "test").with_activity(&a));
+    let _keep = f.take_as("br1", Holder::new(ME).with_activity(&a));
     let _bound = a.bind();
     Folder::rival_claims(&f.leases(), "main", l.epoch(), true);
     let rival = f.record("main");
@@ -514,6 +514,8 @@ fn re_taking_our_own_released_record_needs_no_directory_cache_wait() {
     // Released idle (the beat's write), then re-taken.
     f.beats(&t, 6);
     eventually("idle release", || f.record("main").released);
+    // Its release done (the claims re-checked after the write): no longer live here.
+    eventually("the lease learns it", || !held(&*l));
     let again = f.take("main");
     assert!(again.epoch() > first);
     assert_eq!(again.previous().record.as_deref(), Some(me.as_str()));

@@ -98,6 +98,11 @@ impl Activity {
         Binding(self.clone())
     }
 
+    /// Whether the branch has rows not yet exported ([`Activity::set_unexported`]).
+    pub fn unexported(&self) -> bool {
+        self.0.unexported.load(Ordering::SeqCst)
+    }
+
     /// The bindings alive now.
     pub fn bindings(&self) -> u64 {
         self.0.bindings.load(Ordering::SeqCst)

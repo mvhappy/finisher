@@ -25,10 +25,12 @@
 //!     late line takes the lease before the winner's files reach it. Without this a
 //!     holder would stay `CHAIN_FORK` while heartbeating and freeze the project. Its own
 //!     older unexported rows are set aside as a diverged tail.
-//! (c) The winner's epoch is backed by the lease state: `lease.json`'s epoch, or a
-//!     `lease.claim-*` file, is at or above it. A higher epoch nobody claimed looks like a
-//!     hand copy or a bug, not a takeover. The caller reads both before the pass takes the
-//!     database lock ([`lease_top`]) and passes the highest.
+//! (c) The winner's epoch is backed by the lease state of its branch: the branch's record
+//!     `leases/<b>.json` or one of its claims `leases/<b>.claim-*` is at or above it (in a
+//!     folder without `leases/`: `lease.json` or a `lease.claim-*`). A higher epoch nobody
+//!     claimed looks like a hand copy or a bug, not a takeover. The caller reads them before
+//!     the pass takes the database lock ([`crate::lease::tops::LeaseTops`]) and passes the
+//!     branch's highest.
 //!
 //! Plan 4A's (d) (no branch based inside the lost range) and 4B's cascade are gone: a child
 //! whose fork point is among the lost rows is orphaned with them (U2 stage 2, spec 4 §4.9.2,
@@ -66,7 +68,6 @@
 //! losing segment is what lets a follower that has not seen it yet decide the same way.
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
 
@@ -77,21 +78,8 @@ use crate::chain::{ForkReason, ForkSide, Resolution, SegRef};
 use crate::counters::rewind_scan;
 use crate::db::{hash_bytes, to_i64, to_u64};
 use crate::history::{self, RewindInfo};
-use crate::lease::{claim, record};
 use crate::storage_kind::StorageKind;
 
-/// The highest epoch `lease.json` or any claim file names in `dot` (`None`: neither could be
-/// read). Folder I/O: called before the pass's transaction.
-pub(super) fn lease_top(dot: &Path) -> Option<u64> {
-    let rec = match record::read(&dot.join(record::FILE)) {
-        Ok(record::Seen::Valid(r)) => Some(r.epoch),
-        _ => None,
-    };
-    let claims = claim::list(dot)
-        .ok()
-        .and_then(|c| c.iter().map(|c| c.epoch).max());
-    rec.max(claims)
-}
 use crate::{Rewind, StoreError};
 
 /// A rewind that may go ahead.
