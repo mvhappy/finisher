@@ -429,11 +429,13 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
 
     // B follows, then takes over once A stops without a clean close.
     let mut b = e.open("b");
+    // B's first attempt (a write's) starts its observations of A's beat (Task 6: on demand).
+    b.acquire_for_test(MAIN);
     drop(a);
     e.advance(46);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     e.advance(5);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(held_epoch(&b), Some(2), "taken over");
     e.advance(10);
     e.poll(&mut b);
@@ -441,6 +443,8 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     for i in 0..6 {
         ins(&mut b, &format!("n{i}"), MAIN, 0);
     }
+    // A's lease on `side` is its own (Task 6): B takes it over too.
+    e.take_branch(&mut b, &side);
     ins(&mut b, "s2", &side, 0);
     e.flush(&mut b);
     b.compact(true).unwrap();
