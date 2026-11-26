@@ -6,4 +6,4 @@ Status: built; eval corpus re-blessed (3 rows of 21-audio-effects), digests re-p
 12-pre-roll plan regenerated, no A0 output moved (no AUDIO_VERSION bump); spec 6 §8.2.
 Next step: review and merge; then close #567 citing the merge commit.
 Blockers/questions: none.
-Last verification: cargo test -p fin-core -p fin-audio -p fin-eval; pnpm gates.
+Last verification: cargo test -p fin-core -p fin-audio -p fin-eval (1918 pass); pnpm gates (57 passed).
