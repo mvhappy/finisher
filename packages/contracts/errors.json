@@ -555,6 +555,61 @@
       ],
       "type": "object"
     },
+    "PreviewStalled": {
+      "additionalProperties": false,
+      "description": "`PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio\ncould not keep up (the audio rings ran dry, more read cursors than span slots, a source still\nbeing made or unreadable). A notice the engine raises, never thrown: the scheduler holds video\nrather than play silence silently.",
+      "properties": {
+        "asset": {
+          "description": "The asset, when one is to blame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "description": "The code of the failure behind it (`source`, `read`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "The item that is silent (`cursors`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job making the asset's audio (`making`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "millis": {
+          "description": "How long it stalled, in milliseconds (0 when not measured).",
+          "format": "double",
+          "type": "number"
+        },
+        "reason": {
+          "description": "Why: `underrun`, `cursors`, `making`, `source` or `read`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "what": {
+          "description": "`video` or `audio`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "millis"
+      ],
+      "type": "object"
+    },
     "RepointedName": {
       "additionalProperties": false,
       "description": "One spelling offered for another command's set.",
@@ -3430,6 +3485,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "PREVIEW_STALLED",
+      "details": {
+        "$ref": "#/$defs/PreviewStalled"
       },
       "feature": "media"
     },

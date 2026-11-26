@@ -92,6 +92,8 @@ pub const CODES: &[Entry] = &[
     // SVG asset, a warning elsewhere. Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "FONT_UNPINNED", Internal),
     Entry::typed::<FontMissing>(F, Internal),
+    // 6F Global Constraints: the browser preview stalled (a notice, never thrown).
+    Entry::typed::<PreviewStalled>(F, Unavailable),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
     Entry::open(F, "AUDIO_NON_FINITE", Internal),
@@ -151,4 +153,36 @@ pub struct AssetHashMissing {
 
 impl Details for AssetHashMissing {
     const CODE: &'static str = "ASSET_HASH_MISSING";
+}
+
+/// `PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio
+/// could not keep up (the audio rings ran dry, more read cursors than span slots, a source still
+/// being made or unreadable). A notice the engine raises, never thrown: the scheduler holds video
+/// rather than play silence silently.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewStalled {
+    /// `video` or `audio`.
+    pub what: String,
+    /// The asset, when one is to blame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    /// How long it stalled, in milliseconds (0 when not measured).
+    pub millis: f64,
+    /// Why: `underrun`, `cursors`, `making`, `source` or `read`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The item that is silent (`cursors`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The job making the asset's audio (`making`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// The code of the failure behind it (`source`, `read`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+}
+
+impl Details for PreviewStalled {
+    const CODE: &'static str = "PREVIEW_STALLED";
 }
