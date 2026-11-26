@@ -37,8 +37,11 @@
 //   privacy switch on): an unusable file, `agents`, `agents.frames` or `projects` withholds for
 //   every project, a non-boolean `send` withholds except for a project naming a boolean, a
 //   non-boolean entry withholds for that project; each is a reported problem. The built-in loop
-//   reads it per step; Claude Code and Codex at each process start (#365: `Read` of image files
-//   denied, `view_image` off, the model told why; their shell is not covered, `cli/frames.ts`);
+//   reads it per step (**enforced**); Claude Code and Codex at each process start (#365, **best
+//   effort** until agent sessions are sandboxed: `Read` of image files denied, `view_image` off,
+//   the model told why; their shell, auto mode's self-approved calls and the user's MCP servers
+//   and skills are not covered, `cli/frames.ts`); a look's frames go to server data's held folder
+//   while it withholds, and an agent's `fin look --out` is refused (`media/held-frames.ts`);
 // - `training.closedModelTargets`: the counsel gate, default `pendingCounsel` (an unusable value
 //   reads as the default: it never clears the gate by accident).
 //

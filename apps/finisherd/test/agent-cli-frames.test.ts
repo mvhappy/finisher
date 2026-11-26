@@ -60,6 +60,18 @@ describe("Claude Code: frame rules", () => {
     expect(claudeFrameRules({ workspaces: [`/p/P/workspace/${SID}`], shared: "/disk2/shared" }, "linux")).toEqual([...rulesFor("/p/P/workspace"), ...rulesFor("/disk2/shared")]);
   });
 
+  test("rules_cover_the_held_frames_root (#365, owner 2026-11-26)", () => {
+    // Where a withheld project's looks go: outside every agent root, denied too (defence in depth).
+    expect(claudeFrameRules({ workspaces: [`/p/P/workspace/${SID}`], shared: "/disk2/shared", held: ["/srv/data/media/held-frames"] }, "linux")).toEqual([
+      ...rulesFor("/p/P/workspace"),
+      ...rulesFor("/disk2/shared"),
+      ...rulesFor("/srv/data/media/held-frames"),
+    ]);
+    expect(claudeFrameRules({ workspaces: [`C:\\p\\P\\workspace\\${SID}`], held: ["C:\\data\\media\\held-frames"] }, "win32")).toEqual([...rulesFor("/c/p/P/workspace"), ...rulesFor("/c/data/media/held-frames")]);
+    // A held root the rules cannot spell refuses the instance, as a workspace does.
+    expect(caught(() => claudeFrameRules({ workspaces: [`/p/P/workspace/${SID}`], held: ["/srv/da\\ta/media/held-frames"] }, "linux"))).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "framesRuleUnwritable" } });
+  });
+
   test("each_spelling_once", () => {
     // As given and as resolved (a link on the way): both, each once, in order.
     const rules = claudeFrameRules({ workspaces: [`/p/P/workspace/${SID}`, `/real/P/workspace/${SID}`, `/p/P/workspace/${SID}/`], shared: "/real/P/workspace/shared" }, "darwin");

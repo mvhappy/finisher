@@ -129,6 +129,7 @@ PR_CAP_AMBIENT_CLEAR_ALL	crates/fin-sandbox/src/linux/namespace/caps.rs	a prctl 
 PR_SET_CHILD_SUBREAPER	crates/fin-sandbox/src/linux/reaper.rs	a prctl name in an OS error's message
 PR_SET_PDEATHSIG	crates/fin-sandbox/src/linux/reaper.rs	a prctl name in an OS error's message
 PR_SET_SECUREBITS	crates/fin-sandbox/src/linux/namespace/caps.rs	a prctl name in an OS error's message
+REMOTE_OWNER	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
 RPC_METHODS	crates/fin-core/src/events/names_rpc.rs	a name table's own name (journal event names), not a code
 SAME_EDGE	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
 SAME_PARAM	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code

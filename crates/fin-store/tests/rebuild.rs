@@ -926,13 +926,21 @@ fn unexported_commits_delay_the_rebuild_until_they_are_exported() {
         rusqlite::params![key, seq],
     )
     .unwrap();
+    // Closed before the opens: on Windows SQLite's handle (no `FILE_SHARE_DELETE`) would make
+    // the swap's rename of `project.fdb` fail, and a failed seed rebuild is not retried (#776).
+    drop(c);
     drop(s);
     let s = e.open("lied");
     assert!(s.last_rebuild().is_none(), "an unexported record waits");
     assert!(seed_differs(&s).is_some());
     s.close().unwrap();
     let s = e.open("lied");
-    let r = s.last_rebuild().expect("rebuilt once exported");
+    let r = s.last_rebuild().unwrap_or_else(|| {
+        panic!(
+            "rebuilt once exported; SEED_DIFFERS: {:?}",
+            seed_differs(&s).map(|w| w.details)
+        )
+    });
     assert_eq!(r.reason, "seedDiffers");
     assert_eq!(r.salvaged, 0, "{r:?}");
     assert_eq!(s.head(MAIN), 7);

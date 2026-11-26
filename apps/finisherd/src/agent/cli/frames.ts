@@ -8,7 +8,9 @@
 //   `Read` lower-cases the extension, so one spelling each) anywhere under the project's
 //   `workspace/` (every session's folder and `shared/`: an agent may read another session's
 //   workspace, spec §5.6) for each spelling of it (as given, as resolved, each in NFC and NFD),
-//   and under the sandbox's resolved `shared/` (it may be a link elsewhere). A `deny` rule is
+//   under the sandbox's resolved `shared/` (it may be a link elsewhere), and under server data's
+//   held-frames root (`media/held-frames.ts`: where a withheld project's looks go since the owner's
+//   decision of 2026-11-26; outside every agent root already, the rules are defence in depth). A `deny` rule is
 //   decided before auto mode's classifier and outranks any `allow`, and the CLI applies `Read`
 //   rules to its other file-reading tools (`Glob`, `Grep`). Claude Code 2.1.332 also merges
 //   `Read` deny rules into its own Bash sandbox's `denyRead` (its settings schema says so); on
@@ -23,6 +25,9 @@
 //   rule alone would leave its relative reads open) refuses the instance: fail closed.
 // - **Codex**: `view_image` is `--disable`d whatever the pin's row says (`codex/launch.ts`), and
 //   the instance check reads it back off.
+// - **Best effort** (owner decision 2026-11-26): enforced only for the built-in agent; an OS
+//   read denial of the frame folders comes with the agent sandbox. Meanwhile a withheld project's
+//   looks go to server data (`media/held-frames.ts`) and an agent's `fin look --out` is refused.
 // - **Not covered** (spec §4.4 residuals): the CLI's shell can still print an image's bytes
 //   (`base64`, `cat`) into the conversation, and in auto mode a call the CLI approves itself
 //   never reaches Finisher; an image read before frames were withheld is replayed on resume;
@@ -77,17 +82,20 @@ export interface FrameFolders {
   readonly workspaces: readonly string[];
   /** `workspace/shared` resolved (`SessionSandbox.shared`). */
   readonly shared?: string;
+  /** Server data's held-frames root (`media/held-frames.ts` `heldFramesRoot`), each spelling (#365). */
+  readonly held?: readonly string[];
 }
 
 /**
  * The `permissions.deny` rules for a session whose frames are withheld (module docs): every
- * image type under each spelling of `workspace/` and under the resolved `shared/`. Throws
+ * image type under each spelling of `workspace/`, under the resolved `shared/` and under the
+ * held-frames root. Throws
  * `PROVIDER_UNAVAILABLE` (`framesRuleUnwritable`) for a path the rules cannot spell, or none.
  */
 export function claudeFrameRules(f: FrameFolders, os: NodeJS.Platform): string[] {
   if (f.workspaces.length === 0) throw unwritable("no workspace");
   const path = os === "win32" ? win32 : posix;
-  const dirs = [...f.workspaces.map((ws) => path.dirname(path.normalize(ws))), ...(f.shared === undefined ? [] : [f.shared])];
+  const dirs = [...f.workspaces.map((ws) => path.dirname(path.normalize(ws))), ...(f.shared === undefined ? [] : [f.shared]), ...(f.held ?? [])];
   // A `.`/`..` as given is refused before `normalize` could drop it.
   for (const ws of f.workspaces) rulePath(ws, os);
   const rules = new Set<string>();

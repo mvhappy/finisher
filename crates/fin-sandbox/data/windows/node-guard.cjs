@@ -5,8 +5,12 @@
 // forever. On the first such call this guard probes, off the main thread, whether a pipe of
 // that kind can be made; if it cannot (or the probe takes longer than PROBE_MS), the call
 // throws WINDOWS_NODE_PIPES instead of hanging. A probe that passes is cached and the guard
-// changes nothing, so it goes inert once Node ships the fix. Without the marker variable (a
-// process outside a container) it does nothing at all. No dependencies.
+// changes nothing, so it goes inert once Node ships the fix. A call with `ignore` stdio makes
+// libuv open the NUL device, which some Windows builds' DACL denies to every AppContainer (no
+// `ALL APPLICATION PACKAGES` write ACE; Windows Server 2025): the guard opens NUL once itself
+// and, if access is denied, throws WINDOWS_NODE_NUL naming that cause instead of the bare
+// access error. Without the marker variable (a process outside a container) it does nothing
+// at all. No dependencies.
 "use strict";
 
 if (process.platform === "win32" && process.env.FIN_SANDBOX_NODE_GUARD === "1") {
@@ -51,6 +55,39 @@ if (process.platform === "win32" && process.env.FIN_SANDBOX_NODE_GUARD === "1") 
     return answer === 1;
   };
 
+  const NUL_MESSAGE =
+    "stdio \"ignore\" is not supported inside the Windows sandbox on this machine: Windows' " +
+    "NUL device denies AppContainers access (its DACL has no ALL APPLICATION PACKAGES write " +
+    "entry); use \"inherit\" or a file instead";
+  // Per mode, whether NUL opens: undefined until probed; true: it opens; false: access denied.
+  const nulVerdict = { r: undefined, w: undefined };
+
+  // Whether this container can open NUL as libuv does for an `ignore` slot: read-only for
+  // stdin, write-only for stdout and stderr, so each is probed (once) on its own. Only a
+  // denial counts: any other error is left for the spawn itself to report.
+  const nulWorks = (mode) => {
+    if (nulVerdict[mode] !== undefined) return nulVerdict[mode];
+    const fs = require("node:fs");
+    try {
+      fs.closeSync(fs.openSync("\\\\.\\NUL", mode));
+      nulVerdict[mode] = true;
+    } catch (e) {
+      nulVerdict[mode] = !(e && (e.code === "EACCES" || e.code === "EPERM"));
+    }
+    return nulVerdict[mode];
+  };
+
+  // The NUL modes a `stdio` option needs: libuv opens NUL only for an `ignore` in the first
+  // three slots (an `ignore` past them is just not passed), read for slot 0, write for 1 and 2.
+  const nulModes = (stdio) => {
+    if (stdio === "ignore") return ["r", "w"];
+    if (!Array.isArray(stdio)) return [];
+    const modes = [];
+    if (stdio[0] === "ignore") modes.push("r");
+    if (stdio[1] === "ignore" || stdio[2] === "ignore") modes.push("w");
+    return modes;
+  };
+
   const PIPES = new Set(["pipe", "overlapped", "ipc"]);
   // Whether a `stdio` option asks for a pipe (Node's defaults: three pipes; `fork` always has
   // its IPC channel, a pipe too).
@@ -72,9 +109,9 @@ if (process.platform === "win32" && process.env.FIN_SANDBOX_NODE_GUARD === "1") 
     return undefined;
   };
 
-  const refuse = () => {
-    const e = new Error(MESSAGE);
-    e.code = "WINDOWS_NODE_PIPES";
+  const refuse = (code = "WINDOWS_NODE_PIPES", message = MESSAGE) => {
+    const e = new Error(message);
+    e.code = code;
     return e;
   };
 
@@ -88,6 +125,9 @@ if (process.platform === "win32" && process.env.FIN_SANDBOX_NODE_GUARD === "1") 
       const always = name === "exec" || name === "execFile";
       if ((always || piped(opts && opts.stdio, fork)) && !pipesWork()) {
         throw refuse();
+      }
+      if (nulModes(opts && opts.stdio).some((m) => !nulWorks(m))) {
+        throw refuse("WINDOWS_NODE_NUL", NUL_MESSAGE);
       }
       return real.apply(this, args);
     };
