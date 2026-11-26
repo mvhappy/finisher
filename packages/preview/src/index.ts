@@ -9,3 +9,6 @@ export * from "./session/snapshot.ts";
 export * from "./session/cap-urls.ts";
 export * from "./rpc/wire.ts";
 export * from "./rpc/ws-client.ts";
+export * from "./clock/scheduler.ts";
+export * from "./clock/presentation-probe.ts";
+export * from "./clock/display-constants.ts";
