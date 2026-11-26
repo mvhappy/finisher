@@ -32,7 +32,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
-import { catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
+import { branchMerged, catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
 import type { BigIntStats } from "node:fs";
 
@@ -50,7 +50,7 @@ export interface LegacyRelinkDeps {
 export type RelinkOutcome =
   | { readonly asset: string; readonly relinked: true; readonly location: AssetLocation; readonly fingerprint: string; readonly rev: number; readonly txId: string }
   | { readonly asset: string; readonly unchanged: true }
-  | { readonly asset: string; readonly skipped: "missing" | "changed" | "noRoot" | "moved" };
+  | { readonly asset: string; readonly skipped: "missing" | "changed" | "noRoot" | "moved" | "inactive" };
 
 interface AssetJson {
   readonly kind?: string;
@@ -133,7 +133,7 @@ export class LegacyRelink {
         continue;
       }
       try {
-        out.push(await this.#one(projectId, branch, id, a));
+        out.push(await this.#one(projectId, branch, id, a, only !== undefined));
       } catch (e) {
         if (only !== undefined) throw e;
         this.#log(`media: legacy asset ${id} was not converted: ${e instanceof Error ? e.message : String(e)}`);
@@ -172,7 +172,8 @@ export class LegacyRelink {
     });
   }
 
-  async #one(projectId: string, branch: string, id: string, a: AssetJson): Promise<RelinkOutcome> {
+  /** `explicit`: asked by `asset.relink`; else (at open) committed only on an active branch, the store's guard (#639). */
+  async #one(projectId: string, branch: string, id: string, a: AssetJson, explicit: boolean): Promise<RelinkOutcome> {
     const roots = rootsOfProject(this.#deps.registry, projectId);
     const path = roots === undefined ? undefined : locationPath(roots, a.location);
     if (path === undefined || typeof a.fingerprint !== "string") return { asset: id, skipped: "missing" };
@@ -190,7 +191,9 @@ export class LegacyRelink {
       const now = snap.project.assets?.[id];
       if (now === undefined || !isDeepStrictEqual(now, a)) return asLocation(now?.location)?.root.kind === "legacy" || now === undefined ? { asset: id, skipped: "moved" } : { asset: id, unchanged: true };
       const tx = { txId: ulid(), author: HASH_AUTHOR, branch, baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops: [op] };
-      const c = await run(Effect.catchIf(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev)), (e) => attempt < 2 && headMoved(e), () => Effect.succeed(undefined)));
+      const commit = Effect.catchIf(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev, !explicit)), branchMerged, () => Effect.succeed("inactive" as const));
+      const c = await run(Effect.catchIf(commit, (e) => attempt < 2 && headMoved(e), () => Effect.succeed(undefined)));
+      if (c === "inactive") return { asset: id, skipped: "inactive" };
       if (c !== undefined) return { asset: id, relinked: true, location, fingerprint: file.fingerprint, rev: c.rev, txId: c.tx.txId };
     }
   }

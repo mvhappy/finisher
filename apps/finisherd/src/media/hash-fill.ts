@@ -55,11 +55,18 @@ export const HASH_OWNER: JobOwner = { kind: "system", id: "media" };
 /** A file's read budget when no library gives one: 64 MiB/s. */
 export const HASH_READ_BPS = 64 * 1024 * 1024;
 
-/** A system commit's meta: committed only while the branch head is `rev` (else `CONFLICT {reason: headMoved}`). */
-export const ON_HEAD = (rev: number) => ({ actor: { kind: "system" }, expectRev: rev });
+/**
+ * A system commit's meta: committed only while the branch head is `rev` (else `CONFLICT {reason:
+ * headMoved}`); `activeOnly`: and only while the branch is not merged, checked by the store in the
+ * write (else `CONFLICT {reason: branchMerged}`, #639), for the server's own file facts.
+ */
+export const ON_HEAD = (rev: number, activeOnly = false) => ({ actor: { kind: "system" }, expectRev: rev, ...(activeOnly ? { activeOnly: true } : {}) });
 
 /** The store's refusal of an `expectRev` that is no longer the head. */
 export const headMoved = (e: FinError): boolean => e.code === "CONFLICT" && (e.details as { reason?: unknown } | null | undefined)?.reason === "headMoved";
+
+/** The store's refusal of an `activeOnly` commit on a merged branch (#639). */
+export const branchMerged = (e: FinError): boolean => e.code === "CONFLICT" && (e.details as { reason?: unknown } | null | undefined)?.reason === "branchMerged";
 
 /** The branches a seed rebuild holds read-only (`CATCHING_UP`) until its swap: status `SEED_DIFFERS` `details.readOnly` (#578). */
 export function catchingUp(status: { readonly warnings?: ReadonlyArray<{ readonly code: string; readonly details?: Readonly<Record<string, unknown>> }> }): ReadonlySet<string> {
@@ -344,24 +351,29 @@ export class HashFill {
 
   async #recordOnce(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat, explicit: boolean): Promise<Settled> {
     if (await this.#readOnly(projectId, branch)) return { skipped: "readOnly" };
-    if (!explicit && !(await this.#active(projectId, branch))) return { skipped: "inactive" };
     const snap = await this.#snapshot(projectId, branch);
     const a = snap.project.assets?.[asset];
     if (a === undefined || a.fingerprint !== fingerprint) return { skipped: "moved" };
     if (a.contentHash === hash) return { contentHash: hash };
     if (fingerprint.startsWith("blake3:") && fingerprint !== hash) return { skipped: "changed" };
-    if (a.contentHash === undefined) return { contentHash: hash, ...(await this.#commit(projectId, branch, snap, { op: "asset.hash", id: asset, fingerprint, contentHash: hash })) };
+    if (a.contentHash === undefined) {
+      const c = await this.#commit(projectId, branch, snap, { op: "asset.hash", id: asset, fingerprint, contentHash: hash }, explicit);
+      return c === "inactive" ? { skipped: "inactive" } : { contentHash: hash, ...c };
+    }
     const op: Record<string, unknown> = { op: "asset.update", id: asset, kind: a.kind, location: a.location, fingerprint: hash, contentHash: hash };
     for (const f of PROBE_FIELDS) if (a[f] !== undefined) op[f] = a[f];
-    const c = await this.#commit(projectId, branch, snap, op);
+    const c = await this.#commit(projectId, branch, snap, op, explicit);
+    if (c === "inactive") return { skipped: "inactive" };
     this.#marks.put(projectId, asset, { ...file, fingerprint: hash, contentHash: hash });
     return { contentHash: hash, ...c };
   }
 
-  async #commit(projectId: string, branch: string, snap: Snap, op: unknown): Promise<{ rev: number; txId: string }> {
+  /** Commits `op` on the head `snap` was read at; unless `explicit`, only on an active branch (the store's guard, #639): `"inactive"` when it is merged. */
+  async #commit(projectId: string, branch: string, snap: Snap, op: unknown, explicit: boolean): Promise<{ rev: number; txId: string } | "inactive"> {
     const tx = { txId: ulid(), author: HASH_AUTHOR, branch, baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops: [op] };
-    const c = (await Effect.runPromise(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev)))) as { rev: number; tx: { txId: string } };
-    return { rev: c.rev, txId: c.tx.txId };
+    const commit = Effect.map(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev, !explicit)), (c) => c as { rev: number; tx: { txId: string } });
+    const c = await Effect.runPromise(Effect.catchIf(commit, branchMerged, () => Effect.succeed("inactive" as const)));
+    return c === "inactive" ? c : { rev: c.rev, txId: c.tx.txId };
   }
 
   async #snapshot(projectId: string, branch: string): Promise<Snap> {

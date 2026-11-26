@@ -62,7 +62,7 @@ async function setup(readOnly = false) {
   const commits: Array<{ author: string; branch: string; ops: Array<Record<string, unknown>> }> = [];
   let rev = 4;
   /** Branches the store answers CATCHING_UP for (status `SEED_DIFFERS` `details.readOnly`, #578). */
-  const state: { catchingUp?: string[] | undefined; mainState?: string | undefined } = {};
+  const state: { catchingUp?: string[] | undefined; mainState?: string | undefined; mergedInStore?: boolean | undefined } = {};
   /** Each runs once, before the next snapshot or commit: another writer's edit landing then. */
   const hooks: { beforeSnapshot?: (() => void) | undefined; beforeCommit?: (() => void) | undefined } = {};
   const apply = (ops: Array<Record<string, unknown>>) => {
@@ -79,12 +79,14 @@ async function setup(readOnly = false) {
       h?.();
       return Effect.succeed({ rev, project: { schemaVersion: 9, assets: structuredClone(assets) } });
     },
-    commit: (_: string, t: unknown, _g?: unknown, meta?: { expectRev?: number }) => {
+    commit: (_: string, t: unknown, _g?: unknown, meta?: { expectRev?: number; activeOnly?: boolean }) => {
       const tx = t as { author: string; branch: string; ops: Array<Record<string, unknown>> };
       const h = hooks.beforeCommit;
       hooks.beforeCommit = undefined;
       h?.();
       if (meta?.expectRev !== undefined && meta.expectRev !== rev) return Effect.fail(finError("CONFLICT", "head moved", { reason: "headMoved", expected: meta.expectRev, head: rev }));
+      // The store's guard (#639): a merge landed after the branch list was read.
+      if (meta?.activeOnly === true && state.mergedInStore === true) return Effect.fail(finError("CONFLICT", "branch merged", { reason: "branchMerged", branch: tx.branch }));
       commits.push(tx);
       apply(tx.ops);
       return Effect.succeed({ rev, tx: { txId: `t${rev}` } });
@@ -156,6 +158,16 @@ describe("legacy assets (Task 15)", () => {
       await relink.atOpen("p");
       expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
     }
+  });
+
+  test("a merge landing after the branch list was read: the store refuses the open's conversion, not an explicit relink (#639)", async () => {
+    const { relink, commits, assets, state } = await setup();
+    state.mergedInStore = true;
+    await relink.atOpen("p");
+    expect(commits).toHaveLength(0);
+    expect(assets.a1!.location.root.kind).toBe("legacy");
+    const r = await Effect.runPromise(relink.relink("p", "main", "a1"));
+    expect(r).toMatchObject({ asset: "a1", relinked: true });
   });
 
   test("asset.relink converts one asset and says why it cannot", async () => {

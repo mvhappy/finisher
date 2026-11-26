@@ -439,27 +439,33 @@ describe("a merged or archived branch (#639)", () => {
   }, 60_000);
 
   test("a job's hash is not committed on a branch merged while it ran; the active one gets it", async () => {
-    const { fill, submitted, runJob, asset, addLarge, branch, state, rev, logged } = await setup();
+    const { engine, fill, submitted, runJob, asset, addLarge, branch, rev, logged, add } = await setup();
     const { path, id } = await addLarge("big.bin", MiB);
     const feature = await branch("feature");
     await fill.used("p", "main");
     await fill.used("p", feature);
     expect(submitted).toHaveLength(1);
-    state.branchState = { [feature]: "merged" };
+    // The merge lands while the job reads: the store's guard, not a read before it, refuses.
+    await add({ kind: "image", location: { root: { kind: "project" }, path: "other.png" }, fingerprint: `fp2:${"1".repeat(64)}`, image: { width: 16, height: 16 } }, feature);
+    await engine.merge(JSON.stringify({ txId: "m-feature", author: "test", from: feature, into: "main" }));
+    const states = JSON.parse(await engine.branches(true)) as Array<{ id: string; state: string }>;
+    expect(states.find((b) => b.id === feature)?.state).toBe("merged");
     const before = await rev(feature);
     const view = await runJob(0);
     const settled = (view.result as { settled: Record<string, unknown> }).settled;
     expect(settled[feature]).toEqual({ skipped: "inactive" });
     expect(await rev(feature)).toBe(before);
+    expect((await asset(id, feature)).contentHash).toBeUndefined();
     expect((await asset(id)).contentHash).toBe(hashOf(path));
     expect(logged).toEqual([]);
   }, 60_000);
 
   test("hashNow on a merged branch records it: an explicit edit, as any other", async () => {
-    const { fill, asset, addLarge, branch, state } = await setup();
+    const { engine, fill, asset, addLarge, branch, add } = await setup();
     const { path, id } = await addLarge("big.bin", MiB);
     const feature = await branch("feature");
-    state.branchState = { [feature]: "merged" };
+    await add({ kind: "image", location: { root: { kind: "project" }, path: "other.png" }, fingerprint: `fp2:${"1".repeat(64)}`, image: { width: 16, height: 16 } }, feature);
+    await engine.merge(JSON.stringify({ txId: "m-feature", author: "test", from: feature, into: "main" }));
     const r = await Effect.runPromise(fill.hashNow("p", feature, id, { wait: true }));
     expect(r).toMatchObject({ asset: id, contentHash: hashOf(path) });
     expect((await asset(id, feature)).contentHash).toBe(hashOf(path));
