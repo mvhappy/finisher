@@ -398,25 +398,161 @@ describe("DecoderPool", () => {
 
   it("fifth_reader_shares_nearest_lane_and_notices", async () => {
     const { pool, events } = setup();
-    for (const [k, f] of [0, 20, 40, 80].entries()) expect((await pool.seek("a1", T(f), { reader: `r${k}` })).stale).toBe(false);
+    for (const [k, f] of [0, 20, 40, 80].entries()) expect((await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 })).stale).toBe(false);
     expect(pool.report().lanes).toBe(4);
     // The fifth reader at 82 shares r3's lane (playhead 80, the nearest): 82 is already queued there.
-    const a = await pool.seek("a1", T(82), { reader: "r4" });
-    expect(a).toMatchObject({ stale: false, index: 82 });
+    expect(await pool.seek("a1", T(82), { reader: "r4", tick: 1 })).toMatchObject({ stale: false, index: 82 });
     expect(pool.report().lanes).toBe(4);
-    // A target only a reset would reach is not taken from the owner: stalled, the owner untouched.
-    expect(await pool.seek("a1", T(110), { reader: "r4" })).toMatchObject({ stale: true, reason: "stalled", index: 82 });
-    expect(await pool.seek("a1", T(81), { reader: "r3" })).toMatchObject({ stale: false, index: 81 });
+    // A target only a reset reaches, while the owner uses the lane this tick: not taken from it.
+    expect(await pool.seek("a1", T(110), { reader: "r4", tick: 1 })).toMatchObject({ stale: true, reason: "stalled", index: 82 });
+    expect(await pool.seek("a1", T(81), { reader: "r3", tick: 1 })).toMatchObject({ stale: false, index: 81 });
     expect(log.filter((l) => l.endsWith(":reset"))).toEqual([]);
-    // One notice for the episode.
-    const stalls = events.flatMap((e) => (e.type === "notice" && e.notice.code === "PREVIEW_STALLED" ? [e.notice] : []));
-    expect(stalls).toMatchObject([{ details: { what: "video", asset: "a1", reason: "decoders" } }]);
-    // Once a lane frees up, the fifth reader gets its own and a later episode notices again.
+    const stalls = () => events.flatMap((e) => (e.type === "notice" && e.notice.code === "PREVIEW_STALLED" ? [e.notice] : []));
+    expect(stalls()).toMatchObject([{ details: { what: "video", asset: "a1", reason: "decoders", millis: 0 } }]);
+    // A lane frees up: the fifth reader gets its own (its episode ends) ...
     pool.release("r0");
-    expect(await pool.seek("a1", T(110), { reader: "r4" })).toMatchObject({ stale: false, index: 110 });
-    expect(pool.report().lanes).toBe(4);
+    expect(await pool.seek("a1", T(110), { reader: "r4", tick: 2 })).toMatchObject({ stale: false, index: 110 });
+    expect(stalls()).toHaveLength(1);
+    // ... and a new reader over the cap is a second episode, noticed again.
+    expect((await pool.seek("a1", T(21), { reader: "r5", tick: 2 })).stale).toBe(false);
+    expect(stalls()).toHaveLength(2);
     pool.close();
     expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+  });
+
+  it("capped_reader_borrows_once_the_owner_is_idle_this_tick", async () => {
+    const { pool } = setup();
+    for (const [k, f] of [0, 20, 40, 60].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+    // Far from every lane, in the owners' tick: stalled, no frame yet.
+    expect(await pool.seek("a1", T(110), { reader: "r4", tick: 1 })).toMatchObject({ frame: null, stale: true, reason: "stalled" });
+    // Next tick, before the owners: it borrows the nearest lane (r3's) with one reset.
+    expect(await pool.seek("a1", T(110), { reader: "r4", tick: 2 })).toMatchObject({ stale: false, index: 110 });
+    expect(log.filter((l) => l.endsWith(":reset"))).toHaveLength(1);
+    // The owner takes it back the same way; its last good frame survived the borrow.
+    const owner = await pool.seek("a1", T(61), { reader: "r3", tick: 2 });
+    expect(owner).toMatchObject({ stale: false, index: 61 });
+    pool.close();
+    expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+  });
+
+  it("owner_and_borrower_alternating_both_get_fresh_frames", async () => {
+    const { pool } = setup();
+    for (const [k, f] of [0, 20, 40, 60].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 0 });
+    const answers = [];
+    for (let n = 0; n < 10; n++) {
+      answers.push(await pool.seek("a1", T(60 + n), { reader: "r3", tick: 2 * n + 1 }));
+      answers.push(await pool.seek("a1", T(110 + n), { reader: "r4", tick: 2 * n + 2 }));
+    }
+    expect(answers.filter((a) => a.stale)).toEqual([]);
+    expect(answers.map((a) => a.index)).toEqual([...Array(10).keys()].flatMap((n) => [60 + n, 110 + n]));
+    expect(log.filter((l) => l.endsWith(":reset")).length).toBeGreaterThan(0);
+    pool.close();
+  });
+
+  it("a frame two readers hold survives the release of one (release, eviction, rebase)", async () => {
+    // Release: r3 owns the lane, r4 shares it; both show frame 82.
+    {
+      const { pool } = setup();
+      for (const [k, f] of [0, 20, 40, 80].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+      const a = await pool.seek("a1", T(82), { reader: "r3", tick: 1 });
+      const b = await pool.seek("a1", T(82), { reader: "r4", tick: 1 });
+      expect(b.frame).toBe(a.frame);
+      pool.release("r3");
+      expect((b.frame as FakeFrame).closed).toBe(false);
+      pool.release("r4");
+      expect((b.frame as FakeFrame).closed).toBe(true);
+      pool.close();
+    }
+    resetFakes();
+    // Eviction at the pool's cap: the shared frame stays with both readers until each lets go.
+    {
+      const { pool } = setup();
+      for (const [k, f] of [0, 20, 40, 80].entries()) await pool.seek("a1", T(f), { reader: `r${k}`, tick: 1 });
+      const a = await pool.seek("a1", T(82), { reader: "r3", tick: 1 });
+      await pool.seek("a1", T(82), { reader: "r4", tick: 1 });
+      for (let k = 2; k <= 5; k++) await pool.seek(`a${k}`, T(1), { tick: 1 });
+      for (const [k, f] of [0, 20, 40].entries()) await pool.seek("a1", T(f + 1), { reader: `r${k}`, tick: 2 });
+      for (let k = 2; k <= 5; k++) await pool.seek(`a${k}`, T(2), { tick: 2 });
+      expect((await pool.seek("a6", T(1), { tick: 2 })).stale).toBe(false); // r3's lane, least recently used, goes
+      expect(pool.report().lanes).toBe(8);
+      expect((a.frame as FakeFrame).closed).toBe(false);
+      pool.release("r3");
+      expect((a.frame as FakeFrame).closed).toBe(false);
+      pool.release("r4");
+      expect((a.frame as FakeFrame).closed).toBe(true);
+      pool.close();
+    }
+    resetFakes();
+    // Rebase: another reader's H.264 failure moves the asset to AV1; the shown H.264 frame stays until replaced.
+    {
+      const { pool } = setup({ codec: "h264" });
+      const a = await pool.seek("a1", T(2), { reader: "a" });
+      expect((a.frame as FakeFrame).codec).toBe("avc1.640028");
+      FakeDecoder.failDecodeOf = "avc1";
+      expect((await pool.seek("a1", T(70), { reader: "b" })).stale).toBe(false); // falls back to AV1
+      expect((a.frame as FakeFrame).closed).toBe(false);
+      const again = await pool.seek("a1", T(3), { reader: "a" });
+      expect((again.frame as FakeFrame).codec).toBe("av01.0.08M.08");
+      expect((a.frame as FakeFrame).closed).toBe(true);
+      pool.close();
+      expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+    }
+  });
+
+  it("release during a seek in flight leaves no decoder open", async () => {
+    const { pool, caps } = setup();
+    await pool.seek("a1", T(0), { reader: "x" });
+    let open!: () => void;
+    caps.gate = () => new Promise<void>((r) => (open = r));
+    const p = pool.seek("a1", T(100), { reader: "x" });
+    await settle();
+    pool.release("x");
+    caps.gate = undefined;
+    open();
+    expect((await p).stale).toBe(true);
+    await settle();
+    pool.close();
+    expect(FakeDecoder.all.map((d) => d.state)).toEqual(FakeDecoder.all.map(() => "closed"));
+    expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+  });
+
+  it("after a flush, a jump then a step back decodes the frame (no stale output mark)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool, events } = setup();
+    FakeDecoder.holdBack = 8;
+    const p26 = pool.seek("a1", T(26));
+    await settle();
+    vi.advanceTimersByTime(500);
+    await settle();
+    expect(await p26).toMatchObject({ stale: false, index: 26 });
+    FakeDecoder.hold = true;
+    const p50 = pool.seek("a1", T(50)); // continues at 45 after the flush
+    await settle();
+    const p38 = pool.seek("a1", T(38)); // back: a seek, not a wait for a frame never queued
+    await settle();
+    FakeDecoder.all[0]!.release();
+    await settle();
+    expect(await p38).toMatchObject({ stale: false, index: 38 });
+    expect((await p50).stale).toBe(true);
+    expect(events.filter((e) => e.type === "notice" && e.notice.code === "DECODE_FAILED")).toEqual([]);
+    pool.close();
+  });
+
+  it("global_cap_evicts_idle_lane_first and never a lane with a request in flight", async () => {
+    const { pool, caps } = setup();
+    for (let k = 1; k <= 8; k++) await pool.seek(`a${k}`, T(1), { tick: 1 });
+    // a1's lane is the least recently used, but a request is in flight on it.
+    let open!: () => void;
+    caps.gate = (t) => ("key" in t && t.key.startsWith("k-a1-") ? new Promise<void>((r) => (open = r)) : Promise.resolve());
+    const inFlight = pool.seek("a1", T(100), { tick: 1 });
+    await settle();
+    expect((await pool.seek("a9", T(1), { tick: 2 })).stale).toBe(false);
+    expect(FakeDecoder.all[0]!.state).not.toBe("closed"); // a1 kept
+    expect(FakeDecoder.all[1]!.state).toBe("closed"); // a2, the next least recently used, went
+    caps.gate = undefined;
+    open();
+    expect(await inFlight).toMatchObject({ stale: false, index: 100 });
+    pool.close();
   });
 
   it("global_cap_evicts_idle_lane_first", async () => {

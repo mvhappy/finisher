@@ -97,11 +97,12 @@ export class FrameRing<F extends RingFrame> {
     return this.#pins.has(index);
   }
 
-  /** Closes and forgets every unpinned frame; the pinned ones are forgotten unclosed and returned (now the caller's). */
-  clear(): F[] {
-    const kept: F[] = [];
+  /** Closes and forgets every unpinned frame; the pinned ones are forgotten unclosed and returned with their pin counts (now the caller's). */
+  clear(): Array<{ frame: F; pins: number }> {
+    const kept: Array<{ frame: F; pins: number }> = [];
     for (const [i, f] of this.#frames) {
-      if (this.#pins.has(i)) kept.push(f);
+      const pins = this.#pins.get(i);
+      if (pins !== undefined) kept.push({ frame: f, pins });
       else f.close();
     }
     this.#frames.clear();

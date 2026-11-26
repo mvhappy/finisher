@@ -9,11 +9,17 @@
  *   shared per (asset, tier) (`entries.ts`).
  * - **Caps** (judge ruling, 2026-11-26): at most [`MAX_LANES_PER_TIER`] lanes per (asset, tier) and
  *   [`MAX_DECODERS`] in the pool (so at most 64 ring frames), the `540` lanes included. At the pool's
- *   cap the least recently used lane no reader holds in the current render tick (`SeekOptions.tick`)
- *   and none is waiting on is closed first. A reader still over a cap attaches to the lane of the
- *   same asset and tier whose playhead is nearest: it is served what that lane reaches without a
- *   reset, never cancels the owner, and raises `PREVIEW_STALLED {what: video, asset, reason:
- *   decoders, millis}` once per episode (until it has a lane of its own again).
+ *   cap the least recently used lane with no request in flight and not used in the current render
+ *   tick (`SeekOptions.tick`) is closed first; a reader of a new asset when every lane is in use this
+ *   tick is refused (stale, `stalled`). A reader over the per-asset-tier cap shares the lane of its
+ *   asset and tier whose playhead is nearest: it gets what that lane reaches without a reset, and
+ *   otherwise borrows the lane with one reset when no request is in flight on it and its owner has
+ *   not used it this tick (the owner's last good frame stays pinned; the owner's next request takes
+ *   the lane back the same way, after a borrower's request in flight). Every same-asset reader thus
+ *   gets frames. Either way it raises `PREVIEW_STALLED {what: video, asset, reason: decoders,
+ *   millis}` once per episode (until it has a lane of its own again; `millis`: how long it had gone
+ *   without a fresh frame). **The player must pass `tick`** once readers can exceed the caps:
+ *   without it, a lane counts as unused this tick and may be closed or borrowed.
  * - **Sampling** (Decision 11). The frame of a source time is `frame_at(table.bin, t)` in `fin-wasm`
  *   (`SourceFrames`), the function `fin look` and export use; the proxy's own table is for byte
  *   offsets only, and its decode index is the original frame index (Decision 10). Decoded
@@ -24,7 +30,9 @@
  *   fails before its first output, is asked for again as AV1 and `codecFallback` is reported; a
  *   refused config otherwise is `CODEC_UNAVAILABLE`, a failed decode `DECODE_FAILED`.
  * - **Lifetime.** A lane closes 5 s after its last use (not while a request runs on it); a reader
- *   left with no lane is forgotten then. `release(reader)` closes a reader's lanes and frames now.
+ *   left with no lane of its own is forgotten 5 s after its last request. `release(reader)` closes a
+ *   reader's lanes and frames now. A frame two readers hold outlives its ring until both let go; a
+ *   reader's last frame outlives a closed lane (its decoder is gone, so it stalls nothing).
  *
  * **Frames handed out** are the ring's own, pinned (`frame-ring.ts`): an answer's frame is the
  * reader's last good frame, valid until the reader's next frame is answered, the reader is
@@ -116,6 +124,9 @@ interface Reader {
   good: { frame: FrameLike; index: number; tier: Tier; lane: Lane } | undefined;
   /** When the current over-cap episode began (its notice is sent once). */
   stalledSince: number | undefined;
+  /** When the reader last got a fresh frame. */
+  lastFresh: number | undefined;
+  idle: ReturnType<typeof setTimeout> | undefined;
 }
 
 const defaultDecoder = (init: DecoderInit): DecoderLike => new VideoDecoder(init as VideoDecoderInit) as unknown as DecoderLike;
@@ -156,6 +167,22 @@ export class DecoderPool {
   async seek(asset: string, t: { readonly num: number; readonly den: number }, opts: SeekOptions = {}): Promise<FrameAnswer> {
     if (this.#closed) throw finError("INVALID_REQUEST", "the decoder pool is closed");
     const r = this.#reader(asset, opts.reader);
+    if (r.idle !== undefined) clearTimeout(r.idle);
+    try {
+      const a = await this.#seek(r, asset, t, opts);
+      if (!a.stale) r.lastFresh = this.#now();
+      return a;
+    } finally {
+      // A reader with no lane of its own (only ever shared or refused) is forgotten once idle.
+      if (!this.#closed && this.#readers.get(r.key) === r) {
+        r.idle = setTimeout(() => {
+          if (this.#readers.get(r.key) === r && r.own.size === 0) this.release(r.key);
+        }, this.#idleMs);
+      }
+    }
+  }
+
+  async #seek(r: Reader, asset: string, t: { readonly num: number; readonly den: number }, opts: SeekOptions): Promise<FrameAnswer> {
     const seq = ++r.seq;
     const dragging = opts.dragging === true;
     const fast = this.#fast(r, t.num / t.den) && dragging;
@@ -169,13 +196,19 @@ export class DecoderPool {
       const slot = this.#slot(r, entry, index, opts.tick);
       if (slot === undefined) return this.#stale(r, "stalled");
       const { lane, owner } = slot;
+      // An owner waits for a borrower's request in flight: neither cancels the other's.
+      while (owner && lane.borrowing !== undefined) await lane.borrowing.catch(() => undefined);
+      if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) return this.#stale(r, "superseded");
       lane.busy++;
       lane.lastUse = ++this.#uses;
-      lane.lastTick = opts.tick;
+      if (opts.tick !== undefined) {
+        lane.lastTick = opts.tick;
+        if (owner) lane.ownerTick = opts.tick;
+      }
       if (lane.idle !== undefined) clearTimeout(lane.idle);
       lane.idle = undefined;
       try {
-        const frame = await lane.frame(index, dragging, owner);
+        const frame = await this.#frameOf(lane, index, dragging, owner, opts.tick);
         if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) {
           lane.release(index, frame);
           return this.#stale(r, "superseded");
@@ -210,15 +243,37 @@ export class DecoderPool {
     }
   }
 
+  /**
+   * A shared lane's frame: what it reaches without a reset; else, when no other request is in
+   * flight on it and its owner has not used it in this tick, borrowed with one reset (the owner's
+   * last good frame stays pinned; its next request takes the lane back the same way).
+   */
+  async #frameOf(lane: Lane, index: number, latency: boolean, owner: boolean, tick: number | undefined): Promise<FrameLike> {
+    if (owner) return lane.frame(index, latency, "owner");
+    try {
+      return await lane.frame(index, latency, "attached");
+    } catch (e) {
+      if (!(e instanceof Stalled) || lane.busy !== 1 || (tick !== undefined && lane.ownerTick === tick)) throw e;
+    }
+    const p = lane.frame(index, latency, "borrow");
+    lane.borrowing = p;
+    try {
+      return await p;
+    } finally {
+      if (lane.borrowing === p) lane.borrowing = undefined;
+    }
+  }
+
   /** Closes `reader`'s lanes and its last good frame now (a layer or item gone from the timeline). */
   release(reader: string): void {
     const r = this.#readers.get(reader);
     if (r === undefined) return;
     this.#readers.delete(reader);
+    if (r.idle !== undefined) clearTimeout(r.idle);
     for (const lane of [...r.own.values()]) this.#remove(lane);
     for (const lane of r.shared.values()) lane.attached.delete(r.key);
     r.shared.clear();
-    // Unpinned in a lane still open (a shared one), else closed: its own lanes are gone.
+    // Unpinned in a ring still open (a shared lane), else one hold less (closed by the last holder).
     if (r.good !== undefined) r.good.lane.release(r.good.index, r.good.frame);
     r.good = undefined;
   }
@@ -233,15 +288,15 @@ export class DecoderPool {
     if (this.#closed) return;
     this.#closed = true;
     this.#abort.abort();
-    const closed = new Set<FrameLike>();
-    for (const lane of this.#lanes) for (const f of lane.shut()) closed.add(f);
-    this.#lanes.clear();
+    const lanes = new Set(this.#lanes);
     for (const r of this.#readers.values()) {
-      if (r.good !== undefined) closed.add(r.good.frame);
+      if (r.idle !== undefined) clearTimeout(r.idle);
+      if (r.good !== undefined) lanes.add(r.good.lane); // a removed lane still holding the frame
       r.good = undefined;
     }
+    for (const lane of lanes) lane.close();
+    this.#lanes.clear();
     this.#readers.clear();
-    for (const f of closed) f.close();
     this.#entries.close();
   }
 
@@ -252,7 +307,7 @@ export class DecoderPool {
       this.release(key); // the id now reads another asset: start over
       r = undefined;
     }
-    if (r === undefined) this.#readers.set(key, (r = { key, asset, own: new Map(), shared: new Map(), seq: 0, last: undefined, good: undefined, stalledSince: undefined }));
+    if (r === undefined) this.#readers.set(key, (r = { key, asset, own: new Map(), shared: new Map(), seq: 0, last: undefined, good: undefined, stalledSince: undefined, lastFresh: undefined, idle: undefined }));
     return r;
   }
 
@@ -306,7 +361,10 @@ export class DecoderPool {
     const now = this.#now();
     if (r.stalledSince === undefined) {
       r.stalledSince = now;
-      this.#notice(finError("PREVIEW_STALLED", `too many decoders: a reader of asset ${r.asset} shares another's (${tier})`, { what: "video", asset: r.asset, reason: "decoders", millis: 0 }, "fewer layers of one asset at once, or wait for idle ones to close"));
+      // `millis`: how long the reader has gone without a fresh frame so far.
+      const millis = r.lastFresh === undefined ? 0 : Math.round(now - r.lastFresh);
+      const message = near === undefined ? `too many decoders: no lane for a reader of asset ${r.asset} (${tier})` : `too many decoders: a reader of asset ${r.asset} shares another's (${tier})`;
+      this.#notice(finError("PREVIEW_STALLED", message, { what: "video", asset: r.asset, reason: "decoders", millis }, "fewer layers at once, or wait for idle ones to close"));
     }
     if (near === undefined) return undefined;
     if (r.shared.get(tier) !== near) {
@@ -319,7 +377,7 @@ export class DecoderPool {
 
   /** Closes a lane and forgets it; its owner and attached readers lose it. */
   #remove(lane: Lane): void {
-    lane.shut(); // its pinned frames stay their readers' last good ones
+    lane.shut(); // frames handed out stay valid, counted, until their readers give them back
     this.#lanes.delete(lane);
     const owner = this.#readers.get(lane.owner);
     if (owner?.own.get(lane.tier) === lane) owner.own.delete(lane.tier);

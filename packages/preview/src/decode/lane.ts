@@ -5,7 +5,8 @@
  *
  * - **Requests** from the owner are ordered: each bumps `req`, and a seek that finds a newer
  *   request when its fetch returns gives way without touching the decoder (the newest wins).
- *   An attached reader's requests never move the playhead or reset the decoder.
+ *   An attached reader's requests never move the playhead or reset the decoder, unless the pool
+ *   lets it borrow the lane (`borrow`) when no request is in flight and the owner is not using it.
  * - **Playback.** A target already queued is waited for; one in the same or the next GOP past
  *   what is queued is reached by queueing more delta chunks (no reset, no flush), keeping
  *   [`AHEAD`] frames queued past the playhead while the decoder keeps up.
@@ -96,12 +97,17 @@ export class Lane {
   busy = 0;
   lastUse = 0;
   lastTick: number | undefined;
+  /** The last tick the owner used the lane in; a borrower's request in flight. */
+  ownerTick: number | undefined;
+  borrowing: Promise<FrameLike> | undefined;
   readonly #deps: LaneDeps;
   /** Bumped by each reset of the decoder (and by `shut`): older decodes see it changed. */
   #gen = 0;
   /** Bumped by each owner request: an older seek that finds it changed gives way. */
   #req = 0;
   readonly #waiters = new Map<number, Waiter[]>();
+  /** Frames handed out that outlived the ring, with how many readers still hold each. */
+  readonly #orphans = new Map<FrameLike, number>();
   /** The last sample queued since the last configure; the highest index output. */
   #queuedTo = -1;
   #outputTo = -1;
@@ -122,16 +128,20 @@ export class Lane {
     return this.ring.playhead;
   }
 
-  /** Starts over on another entry (an H.264 one replaced by AV1); answers the pinned frames. */
-  rebase(entry: Entry): FrameLike[] {
-    const pinned = this.shut();
+  /** Starts over on another entry (an H.264 one replaced by AV1); frames handed out stay valid. */
+  rebase(entry: Entry): void {
+    this.shut();
     this.entry = entry;
     this.sawOutput = false;
-    return pinned;
   }
 
-  /** Frame `index`, pinned for the caller (who gives it back with `release`). */
-  async frame(index: number, latency: boolean, owner: boolean): Promise<FrameLike> {
+  /**
+   * Frame `index`, pinned for the caller (who gives it back with `release`). `owner` and `borrow`
+   * (an attached reader the pool lets reset the lane once) move the playhead and may reset;
+   * `attached` is served only what the lane reaches without a reset, else `Stalled`.
+   */
+  async frame(index: number, latency: boolean, mode: "owner" | "attached" | "borrow"): Promise<FrameLike> {
+    const owner = mode !== "attached";
     const req = owner ? ++this.#req : this.#req;
     if (owner) this.ring.setPlayhead(index);
     const held = this.ring.get(index);
@@ -147,8 +157,9 @@ export class Lane {
     const k = (i: number): number => this.entry.fetcher.keyframeAtOrBefore(Math.min(i, this.entry.fetcher.samples - 1));
     if (open && index > this.#queuedTo && k(index) <= k(this.#queuedTo + 1)) return this.#await(index, true);
     // After a flush: a target whose GOP is not queued yet starts at its keyframe, no reset.
-    if (configured && this.#needKey && index > this.#queuedTo && k(index) > this.#queuedTo) {
+    if (owner && configured && this.#needKey && index > this.#queuedTo && k(index) > this.#queuedTo) {
       this.#queuedTo = k(index) - 1;
+      this.#outputTo = k(index) - 1;
       this.#needKey = false;
       return this.#await(index, true);
     }
@@ -156,20 +167,38 @@ export class Lane {
     return this.#seekTo(index, latency, req);
   }
 
-  /** Gives back a frame handed out: unpinned while the ring holds it, else (the decoder gone) closed. */
+  /**
+   * Gives back a frame handed out: unpinned while the ring holds it; one that outlived its ring
+   * (the lane shut or rebased) is closed when the last reader holding it gives it back.
+   */
   release(index: number, frame: FrameLike): void {
-    if (this.ring.get(index) === frame) this.ring.unpin(index);
-    else frame.close();
+    if (this.ring.get(index) === frame) {
+      this.ring.unpin(index);
+      return;
+    }
+    const n = this.#orphans.get(frame) ?? 1;
+    if (n > 1) this.#orphans.set(frame, n - 1);
+    else {
+      this.#orphans.delete(frame);
+      frame.close();
+    }
   }
 
-  /** Closes the decoder and the ring; answers the pinned frames, now their readers'. */
-  shut(): FrameLike[] {
+  /** Closes the decoder and the ring; frames handed out stay valid, counted, until given back. */
+  shut(): void {
     if (this.idle !== undefined) clearTimeout(this.idle);
     this.idle = undefined;
     this.#gen++;
     this.#rejectWaiters(new Superseded("closed"));
     this.#closeDecoder();
-    return this.ring.clear();
+    for (const { frame, pins } of this.ring.clear()) this.#orphans.set(frame, (this.#orphans.get(frame) ?? 0) + pins);
+  }
+
+  /** `shut`, and every frame handed out closed too (the pool closing). */
+  close(): void {
+    this.shut();
+    for (const f of this.#orphans.keys()) f.close();
+    this.#orphans.clear();
   }
 
   #await(index: number, queue: boolean): Promise<FrameLike> {
@@ -180,13 +209,14 @@ export class Lane {
 
   async #seekTo(index: number, latency: boolean, req: number): Promise<FrameLike> {
     const entry = this.entry;
+    const gen = this.#gen;
     const { fetcher } = entry;
     const key = fetcher.keyframeAtOrBefore(index);
     const planned = await fetcher.prefetch(index, this.tier, this.#deps.signal);
     const end = Math.min(index + AHEAD, Math.max(index, planned), fetcher.samples - 1);
     const samples = await fetcher.samplesFor(key, end, this.#deps.signal);
-    // A newer request (any path) or a closed lane: this seek gives way, the decoder untouched.
-    if (req !== this.#req || this.entry !== entry || this.#deps.signal.aborted) throw new Superseded("a newer request");
+    // A newer request (any path), a lane shut or removed meanwhile, or a closed pool: this seek gives way, the decoder untouched.
+    if (req !== this.#req || gen !== this.#gen || this.entry !== entry || this.#deps.signal.aborted) throw new Superseded("a newer request");
     this.#gen++;
     this.#rejectWaiters(new Superseded("a newer seek"));
     const decoder = this.#decoder();

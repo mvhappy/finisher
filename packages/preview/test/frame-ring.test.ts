@@ -102,9 +102,10 @@ describe("FrameRing", () => {
     expect(ring.indices()).toEqual([10, 11, 12, 13]);
     // `clear` closes the unpinned frames and hands the pinned ones over, unclosed.
     ring.pin(11);
+    ring.pin(11);
     const kept = ring.clear();
-    expect(kept.map((f) => f.tag)).toEqual(["11"]);
-    expect(kept[0]!.closed).toBe(false);
+    expect(kept.map((k) => [k.frame.tag, k.pins])).toEqual([["11", 2]]);
+    expect(kept[0]!.frame.closed).toBe(false);
     expect(ring.size).toBe(0);
   });
 });
