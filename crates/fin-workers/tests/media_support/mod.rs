@@ -69,7 +69,7 @@ pub fn platform_gpu_or_skip(test: &str) -> bool {
 /// A hardware AV1 decoder whose `open` fails, first in line (#133): the worker's
 /// `FIN_TEST_FAKE_DECODER` (test-hooks), under a name this platform has no real decoder of, and
 /// the job's `extra` that avoids the OS's own AV1 decoders (VideoToolbox on Apple M3 and later,
-/// Media Foundation's on Windows). dav1d opens next: a job reports its backend, `hw: false`.
+/// Media Foundation's and D3D11VA on Windows). dav1d opens next: a job reports its backend, `hw: false`.
 pub fn av1_hw_that_fails_to_open() -> ((&'static str, String), serde_json::Value) {
     let fake = if cfg!(target_os = "macos") {
         "mf-ms"
