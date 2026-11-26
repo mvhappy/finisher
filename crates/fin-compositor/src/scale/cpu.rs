@@ -48,8 +48,8 @@ pub fn qualifies(src: &SourceFrame, out: Size) -> bool {
         && readable(src).is_ok()
         && out.width >= 2
         && out.height >= 2
-        && src.size.width.checked_div(2) == Some(out.width)
-        && src.size.height.checked_div(2) == Some(out.height)
+        && src.size.width / 2 == out.width
+        && src.size.height / 2 == out.height
         && src.size.width.is_multiple_of(2)
         && src.size.height.is_multiple_of(2)
         && src.rotation == Rotation::R0
