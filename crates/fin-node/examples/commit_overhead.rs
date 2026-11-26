@@ -23,6 +23,8 @@ mod ctx;
 mod journal {
     pub(crate) use super::ctx;
 }
+#[path = "../src/client_tx.rs"]
+mod client_tx;
 #[path = "../src/commit_log.rs"]
 mod commit_log;
 
@@ -215,6 +217,7 @@ fn main() {
                 n += 1;
                 let t = tx(&format!("01JC{n:022}"), s.head("main"), vec![op]);
                 let started = Instant::now();
+                let t = client_tx::ClientTx { tx: t, ahead: None };
                 commit_log::commit(&mut s, &m.journal, t, None, Some(META), false, |_, _| {})
                     .expect("commit");
                 let us = started.elapsed().as_secs_f64() * 1e6;
