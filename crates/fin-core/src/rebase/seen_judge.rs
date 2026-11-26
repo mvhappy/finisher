@@ -12,8 +12,9 @@
 //! - a position → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on the tracks of
 //!   every position that differs; `since.changes`: its item changes there, and its transition
 //!   changes on a track where the transition at a position's cut differs); the neighbours of
-//!   an item a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot →
-//!   `SAME_PARAM`, as the engine's slot rule.
+//!   an item a trim, slide or merge writes → `CHANGED_SINCE_SEEN`, and the range its edit
+//!   sweeps, read by position where the item does not lie (`seen_sweep`, #789) →
+//!   `MOVED_SINCE_SEEN`; a list slot → `SAME_PARAM`, as the engine's slot rule.
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
 //! entities and the neighbours of what a trim, slide or merge writes, not the positions, list
@@ -31,8 +32,10 @@
 //! compared record) is compared as another author's, read back through its shifts only. An
 //! entity it put back is still compared below it, where it existed (an undo of a removal
 //! hides no earlier change); where it did not, it reads absent both before and after. A record
-//! of another author that only appended to a track ([`super::seen_pos::exempt`]) leaves a
-//! position at or past the new end unhit, and the position follows to the old end.
+//! of another author that only appended to a track ([`super::seen_pos::Appends`]) leaves a
+//! position at or past the new end unhit, and the position follows to the old end; one with
+//! a span (an overwrite's, a swept range) is read back through the shifts instead, so its
+//! span still covers what the write meets at the seen frame (#724, #789).
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -55,8 +58,9 @@ use super::seen::{Hit, Window, infer_mode, judged, own_frames};
 use super::seen_entity::{label, removed_changes};
 use super::seen_frame::{earlier, follow, neighbours_differ, own_record, span_end};
 use super::seen_legs::{groups, legs, unshift};
-use super::seen_pos::{back, back_as, exempt, geometry, slot_changes};
+use super::seen_pos::{Appends, back_as, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
+use super::seen_sweep::{assoc, sweeps};
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
@@ -187,6 +191,23 @@ impl<'a> Judge<'a> {
             labels.push((fp, earlier));
         }
         earlier(window.base, tx, mode, &own, &mut plans)?;
+        // The range each item whose neighbours an op reads is swept over, read back to the
+        // base through our earlier ops outwards (`seen_sweep`, #789).
+        let swept = sweeps(window.base, tx, mode, &plans)?;
+        for (k, (plan, swept)) in plans.iter_mut().zip(swept).enumerate() {
+            for (item, t, from, to) in swept {
+                // On a track our own transaction made: nobody else's record is on it.
+                if super::seen_reads::track(window.base, &t).is_none() {
+                    continue;
+                }
+                let at = mapping.map_edge(n - k, &t, from, Assoc::Before)?;
+                let end = mapping.map_edge(n - k, &t, to, Assoc::After)?;
+                plan.sweep.resize(plan.positions.len(), None);
+                plan.positions.push((t, at));
+                plan.spans.push(Some(end));
+                plan.sweep.push(Some(item));
+            }
+        }
         Ok(Judge {
             tx_id: tx.tx_id.clone(),
             before: window.before.len(),
@@ -232,11 +253,15 @@ impl<'a> Judge<'a> {
                 // change at our place (#714). A span's end stays before a range it re-inserted.
                 own_record(c, before, &mut self.plans);
                 for plan in &mut self.plans {
+                    let assocs: Vec<_> =
+                        (0..plan.positions.len()).map(|i| assoc(plan, i)).collect();
                     let ends = plan.spans.iter_mut();
-                    for ((t, p), end) in plan.positions.iter_mut().zip(ends) {
-                        back(c, t, p)?;
+                    for (((t, p), end), (from, to)) in
+                        plan.positions.iter_mut().zip(ends).zip(assocs)
+                    {
+                        back_as(c, t, p, from)?;
                         if let Some(e) = end {
-                            back_as(c, t, e, Assoc::Before)?;
+                            back_as(c, t, e, to)?;
                         }
                     }
                 }
@@ -244,19 +269,18 @@ impl<'a> Judge<'a> {
             return Ok(());
         }
         let mut theirs: Option<Vec<Footprint>> = None;
+        // Positions at or past the end an append made: unhit, they follow to the old end.
+        // Not past a record of ours' author compared here: through its shifts only, as below
+        // one of hers that only moves the frame (#714).
+        let theirs_only = c.tx.author != self.author;
+        let mut appends = Appends::new(before, after);
         for k in 0..self.plans.len() {
             let plan = &self.plans[k];
-            // Positions at or past the end an append made: unhit, they follow to the old end.
-            // Not past a record of ours' author compared here: through its shifts only, as
-            // below one of hers that only moves the frame (#714).
-            let theirs_only = c.tx.author != self.author;
-            let exempt: Vec<Option<Rational>> = if addresses {
-                plan.positions
-                    .iter()
-                    .map(|(t, p)| exempt(before, after, t, *p).filter(|_| theirs_only))
-                    .collect()
-            } else {
-                Vec::new()
+            let exempt: Vec<Option<Rational>> = match addresses {
+                true => (plan.positions.iter())
+                    .map(|(t, p)| theirs_only.then(|| appends.exempt(t, *p)).flatten())
+                    .collect(),
+                false => Vec::new(),
             };
             let (b, a) = (
                 Reads::of(plan, before, addresses),
@@ -279,12 +303,19 @@ impl<'a> Judge<'a> {
             // A span keeps its length through another author's record.
             let plan = &mut self.plans[k];
             follow(plan, &b, &a);
+            let assocs: Vec<_> = (0..plan.positions.len())
+                .map(|i| assoc(plan, i).0)
+                .collect();
             let ends = plan.spans.iter_mut();
-            for (((t, p), end), old) in plan.positions.iter_mut().zip(ends).zip(&exempt) {
+            let all = plan.positions.iter_mut().zip(ends).zip(&exempt).zip(assocs);
+            for ((((t, p), end), old), from) in all {
                 let len = end.map(|e| e.checked_sub(*p)).transpose()?;
-                match old {
+                // A position with a span is unhit there too, but read back through the shifts,
+                // not followed to the old end, so the span keeps its place over what it
+                // covers down to the seen frame (#724, #789).
+                match old.as_ref().filter(|_| len.is_none()) {
                     Some(old) => *p = *old,
-                    None => back(c, t, p)?,
+                    None => back_as(c, t, p, from)?,
                 }
                 if let (Some(e), Some(l)) = (end, len) {
                     *e = p.checked_add(l)?;
@@ -315,17 +346,21 @@ impl<'a> Judge<'a> {
         };
         let mut out = Vec::new();
         // A position first: within one record, what moved names it best; what met each that
-        // differs is named.
-        let moved: Vec<(&str, bool)> = plan
-            .positions
-            .iter()
-            .zip(b.positions.iter().zip(&a.positions))
-            .zip(exempt)
-            .filter(|((_, (x, y)), old)| old.is_none() && x != y)
-            .map(|(((t, _), (x, y)), _)| (t.as_str(), x.cut != y.cut))
-            .collect();
-        if !moved.is_empty() {
-            let (changes, shifts) = geometry(c, &moved);
+        // differs is named. A swept range's last: it stands in for the neighbour read.
+        let moved = |swept: bool| -> Vec<(&str, bool)> {
+            let sweep = |i: usize| plan.sweep.get(i).is_some_and(Option::is_some);
+            plan.positions
+                .iter()
+                .zip(b.positions.iter().zip(&a.positions))
+                .zip(exempt)
+                .enumerate()
+                .filter(|(i, ((_, (x, y)), old))| sweep(*i) == swept && old.is_none() && x != y)
+                .map(|(_, (((t, _), (x, y)), _))| (t.as_str(), x.cut != y.cut))
+                .collect()
+        };
+        let at = moved(false);
+        if !at.is_empty() {
+            let (changes, shifts) = geometry(c, &at);
             out.push(hit(reasons::MOVED_SINCE_SEEN, changes, shifts));
         }
         let (mut removed, mut changed, mut whole) = (Vec::new(), Vec::new(), false);
@@ -400,6 +435,11 @@ impl<'a> Judge<'a> {
             let geo = |t: String| geometry(c, &[(&t, false)]);
             let (changes, shifts) = track.map(geo).unwrap_or_default();
             out.push(hit(reasons::CHANGED_SINCE_SEEN, changes, shifts));
+        }
+        let swept = moved(true);
+        if !swept.is_empty() {
+            let (changes, shifts) = geometry(c, &swept);
+            out.push(hit(reasons::MOVED_SINCE_SEEN, changes, shifts));
         }
         if let (Some(list), true) = (&plan.slot, b.slot != a.slot) {
             out.push(hit(

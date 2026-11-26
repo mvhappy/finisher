@@ -10,6 +10,7 @@ mod cases_746;
 mod cases_753;
 mod cases_760;
 mod cases_767;
+mod cases_789;
 mod cases_seed96;
 mod history;
 mod reads;
