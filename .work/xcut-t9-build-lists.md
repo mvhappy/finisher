@@ -7,7 +7,7 @@
 - Implemented and committed; not merged into sp4c-edit-breadth (the coordinator merges).
 
 ## Next step
-- Review (batch E), then merge into sp4c-edit-breadth.
+- Re-review of the Task 9 review fixes (B1, O1-O5), then merge into sp4c-edit-breadth.
 
 ## Merge resolutions for other branches
 - A branch that adds an entry to `scripts/clippy-allow.json` conflicts (modify/delete): drop the central file and add the entry to `crates/<crate>/clippy-allow.json`, path relative to the crate. The gate reports a returning central file (`CLIPPY_ALLOW_CENTRAL`).
@@ -18,4 +18,4 @@
 - none
 
 ## Last verification
-- 2026-11-26: `pnpm gates` all 57 passed; `pnpm test:gates` 940/942, the 2 failures are `build-skew-next.test.mjs` (#780, macOS `/private/var` temp path; file untouched here).
+- 2026-11-26 (after review fixes): `pnpm gates` all 57 passed; `pnpm test:gates` 938 pass, 2 fail, both `build-skew-next.test.mjs` (#780, macOS `/private/var` temp path; file untouched here).
