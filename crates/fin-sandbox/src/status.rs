@@ -116,12 +116,13 @@ pub struct LauncherProbe {
 /// - `agent` on Linux (2026-11-26, #551), once a confined session runs the user's toolchains
 ///   under the home (owner answer O11, `profile::user_toolchains`): with it in `READY` on a
 ///   kernel 7.0 host (Landlock, no unprivileged user namespace, `FIN_REQUIRE_LANDLOCK=1`),
-///   `cargo test -p fin-sandbox --features test-hooks` (199 passed, the Linux escape cases among
+///   `cargo test -p fin-sandbox --features test-hooks` (201 passed, the Linux escape cases among
 ///   them) and the e2e claude (manual and auto, both under the launcher), hooks and sandbox steps
-///   pass; finisherd's agent, hook and sandbox tests (180 files) and `exports-pin`: 4,260 passed,
-///   12 skipped, 2 failed outside the row (`agent-command-of`'s `analysis.get`, the branch's base
-///   lacking 8C Task 20a; `agent-rpc`'s start codes where the pinned Codex is present, #792).
-///   `pnpm sandbox:suite` was not re-run for it.
+///   pass; finisherd's agent, hook and sandbox tests (181 files) and `exports-pin`: 4,263 passed,
+///   12 skipped, 3 failed outside the row (`agent-command-of`'s `analysis.get`, the branch's base
+///   lacking 8C Task 20a; `agent-rpc`'s start codes where the pinned Codex is present, #792; and
+///   `agent-claude-auto`'s card wait, timed out once at host load ~11 and 26/26 three times
+///   alone, #793). `pnpm sandbox:suite` was not re-run for it.
 /// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
 ///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place

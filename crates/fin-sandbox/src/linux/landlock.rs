@@ -15,9 +15,10 @@
 //! - **pathname sockets** (ABI ≥ 9): `RESOLVE_UNIX` on `unix_sockets` only.
 //!
 //! Every right the ABI knows is handled, so `MAKE_CHAR`, `MAKE_BLOCK` and anything not granted
-//! above is refused everywhere. At ABI ≥ 4 TCP is handled too: `connect` only to the ports of
-//! [`Net`] (and 80 and 443 for `agent`), `bind` never, for every profile (Decision 6a). At
-//! ABI ≥ 6 abstract sockets and signals are scoped to the domain.
+//! above is refused everywhere. At ABI ≥ 4 TCP is handled too: `bind` never, for every profile
+//! (Decision 6a); `connect` only to the ports of [`Net`] for every profile but `agent`, whose
+//! `connect` is not handled (Landlock scopes it by port alone, whatever the address: owner
+//! decision 2026-11-26, #551). At ABI ≥ 6 abstract sockets and signals are scoped to the domain.
 //!
 //! A root is opened `O_PATH` by `openat2` with `RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`;
 //! a link anywhere on its path is refused (the caller resolved links, and a parent swapped for
