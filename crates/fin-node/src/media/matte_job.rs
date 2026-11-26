@@ -54,14 +54,18 @@ struct Prepared {
 }
 
 /// The source asset at `branch`'s head: its revision, the model's asset and its file's table,
-/// the file found under `roots`.
+/// the file found under `roots` (the project folder the store's, [`Roots::in_store`]).
 fn source_of(
     store: &Shared,
     roots: &Roots,
     branch: &str,
     asset: &str,
 ) -> Result<(u64, Project, SampleTable)> {
-    let (rev, project) = with_store(store, |s| s.snapshot(branch).map_err(reject))?;
+    let (rev, project, roots) = with_store(store, |s| {
+        let (rev, project) = s.snapshot(branch).map_err(reject)?;
+        Ok((rev, project, roots.clone().in_store(s.project_dir())))
+    })?;
+    let roots = &roots;
     let a = project.assets.get(asset).ok_or_else(|| {
         reject(
             CoreError::new("ASSET_NOT_FOUND", format!("no asset {asset} on {branch}"))

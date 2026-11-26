@@ -197,6 +197,7 @@ describe("the terminal gate and confirmations", () => {
     ["library", "add", "/nowhere/library"],
     ["library", "rm", "nothing"],
     ["library", "set", "nothing", "--hydrate", "on"],
+    ["folder", "map", "01aaaaaaaaaaaaaaaaaaaaaaaa", "/nowhere/folder"],
   ];
 
   test("non_tty_is_console_needs_tty", { timeout: 120_000 }, async () => {

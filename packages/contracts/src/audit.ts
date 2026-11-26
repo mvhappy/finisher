@@ -44,6 +44,8 @@ export const AUDIT_KINDS = [
   "library.add",
   "library.remove",
   "library.set",
+  // The owner mapped a linked folder (arch D40, #641): `media.folder.map` added its row or moved it.
+  "media.folder.map",
   "history.drop",
   "review.merge",
   // The owner changed a project's branch policy (5E Decision 18): the old and the new, as ids and booleans.
@@ -178,6 +180,12 @@ const LIBRARY = {
   libraryId: Schema.optional(Id),
   storage: Schema.optional(Schema.Literals(["local", "network", "sync"])),
   fields: Schema.optional(Schema.Array(Word)),
+};
+// `media.folder.map` (arch D40, #641): the linked folder's id and, when a known one moved,
+// `moved: true`; never its root or a path (as `library.*`).
+const FOLDER = {
+  folderId: Schema.optional(Id),
+  moved: Schema.optional(Schema.Literal(true)),
 };
 const NAMES = { deviceName: Schema.optional(Name), label: Schema.optional(Name) };
 /** A plugin id (`@publisher/name`), a registry id and a version (8A Decision 28). */
@@ -339,6 +347,9 @@ export const AUDIT_REVIEW_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(REV
 /** Kinds whose details name a library by id. */
 export const AUDIT_LIBRARY_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["library.add", "library.remove", "library.set"]);
 
+/** Kinds whose details name a linked folder by id. */
+export const AUDIT_FOLDER_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["media.folder.map"]);
+
 const PlainDetails = Schema.Struct({ ...COMMON, ...SERVER });
 const PluginDetails = Schema.Struct({ ...COMMON, ...PLUGIN_FIELDS });
 const RuleDetails = Schema.Struct({ ...COMMON, ...RULE_FIELDS });
@@ -346,11 +357,12 @@ const DenialDetails = Schema.Struct({ ...COMMON, ...DENIAL_FIELDS });
 const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });
 const HookDetails = Schema.Struct({ ...COMMON_BUT_REASON, ...HOOK_FIELDS });
 const LibraryDetails = Schema.Struct({ ...COMMON, ...LIBRARY });
+const FolderDetails = Schema.Struct({ ...COMMON, ...FOLDER });
 const ReviewDetails = Schema.Struct({ ...COMMON, ...REVIEW_FIELDS });
 const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof FolderDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
@@ -368,6 +380,7 @@ function detailsSchema(kind: AuditKind): DetailsSchema {
   if (AUDIT_PLUGIN_KINDS.has(kind)) return PluginDetails;
   if (AUDIT_ADDRESS_KINDS.has(kind)) return AddressedDetails;
   if (AUDIT_LIBRARY_KINDS.has(kind)) return LibraryDetails;
+  if (AUDIT_FOLDER_KINDS.has(kind)) return FolderDetails;
   return AUDIT_NAME_KINDS.has(kind) ? NamedDetails : PlainDetails;
 }
 
@@ -385,6 +398,7 @@ const DECODE = {
   plugin: Schema.decodeUnknownExit(PluginDetails),
   plain: Schema.decodeUnknownExit(PlainDetails),
   library: Schema.decodeUnknownExit(LibraryDetails),
+  folder: Schema.decodeUnknownExit(FolderDetails),
   review: Schema.decodeUnknownExit(ReviewDetails),
   named: Schema.decodeUnknownExit(NamedDetails),
   addressed: Schema.decodeUnknownExit(AddressedDetails),
@@ -410,6 +424,8 @@ export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
         ? DECODE.addressed
         : AUDIT_LIBRARY_KINDS.has(kind)
           ? DECODE.library
+          : AUDIT_FOLDER_KINDS.has(kind)
+          ? DECODE.folder
           : AUDIT_NAME_KINDS.has(kind)
             ? DECODE.named
             : DECODE.plain;

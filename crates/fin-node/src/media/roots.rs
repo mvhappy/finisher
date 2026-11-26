@@ -1,7 +1,10 @@
 //! Where an asset's location leads on this server (arch D40, plan arch-schema9 Task 7 point 4):
 //! a record names a root by kind and id and a path below it; `finisherd` builds [`Roots`] from
 //! its registries (the project folder, `libraries`, `linked_folders` in `control.db`;
-//! `media/roots.ts`) and hands it over with each request that needs files.
+//! `media/roots.ts`) and hands it over with each request that needs files. Where a store is
+//! held, the project folder is the store's own ([`Roots::in_store`], #641): the request's
+//! `project` counts only for the store-free materialiser (`materialise.rs`), whose caller
+//! hands over the project it prepared.
 //!
 //! [`resolve`] turns `(Roots, AssetLocation)` into the folder and the stored string
 //! [`super::locate::locate`] walks from it:
@@ -52,6 +55,17 @@ impl Roots {
             project: project.to_path_buf(),
             libraries: BTreeMap::new(),
             folders: BTreeMap::new(),
+        }
+    }
+
+    /// These roots with `project` (the folder the store opened, `Store::project_dir`) as the
+    /// project's (#641): the store's folder is authoritative, so the `project` a request hands
+    /// over never redirects a `project` or `legacy` location. Every caller that holds a store
+    /// resolves through this.
+    pub fn in_store(self, project: &std::path::Path) -> Roots {
+        Roots {
+            project: project.to_path_buf(),
+            ..self
         }
     }
 }

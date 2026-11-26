@@ -1,6 +1,6 @@
 // The font manager (plan 4C Task 22): fetch triggers, the off switch, status warnings, the
 // shared measurer over the cache and font asset files. Fonts come from a loopback server.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
@@ -361,6 +361,38 @@ describe("font manager", () => {
     const other = JSON.parse(request(sha)) as { faces: unknown[] };
     other.faces.push({ sha256: "0".repeat(64), face: 0, family: "X", weight: 400, italic: false });
     expect(JSON.parse(hooks.measure(serverData, JSON.stringify(other))).missing).toContain(sha);
+  });
+
+  // #641: the project folder is the store's: `setRoots` naming another one (a decoy holding
+  // other bytes at the same path) leaves the font asset read from the store's folder.
+  test("setRoots never redirects a project font asset to the request's project folder", async () => {
+    useCatalog([file("other", hooks.testFont("rtl"))]);
+    const { engine } = await open();
+    const bytes = hooks.testFont("sans");
+    const sha = sha256(bytes);
+    writeFileSync(join(tmp, "p", "TestSans.ttf"), bytes);
+    const decoy = join(tmp, "decoy");
+    mkdirSync(decoy);
+    const other = Uint8Array.from(bytes);
+    other[other.length - 1]! ^= 1;
+    writeFileSync(join(decoy, "TestSans.ttf"), other);
+    const asset = {
+      op: "asset.add",
+      id: "$f",
+      kind: "font",
+      location: { root: { kind: "project" }, path: "TestSans.ttf" },
+      fingerprint: `fp2:${"f".repeat(64)}`,
+      font: { sha256: sha, size: bytes.length, format: "ttf", faces: [{ index: 0, family: "Test Sans", weight: 400, italic: false, scripts: ["Latn"] }] },
+    };
+    const c = JSON.parse(await engine.commit(JSON.stringify({ txId: "t1", author: "a", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [asset] }))) as { bindings: Record<string, string> };
+    const key = "Test Sans|400|normal";
+    const pin = { family: "Test Sans", weight: 400, italic: false, face: 0, sha256: sha, size: bytes.length, format: "ttf", scripts: ["Latn"], source: { type: "asset", asset: c.bindings.$f } };
+    await pinFonts(engine, JSON.stringify({ pins: { [key]: pin }, fallback: [key] }));
+    expect((await status(engine)).fonts.missing).toEqual([]);
+    // A linked folder too, so the roots change and every branch is read again.
+    await engine.setRoots(JSON.stringify({ project: decoy, libraries: {}, folders: { "01jf0000000000000000000d01": tmp } }));
+    expect((await status(engine)).fonts.missing).toEqual([]);
+    expect(JSON.parse(hooks.measure(serverData, request(sha))).faces).toEqual([sha]);
   });
 
   test("an unusable catalog is FONTS_DAMAGED: a warning, and edits still commit", async () => {
