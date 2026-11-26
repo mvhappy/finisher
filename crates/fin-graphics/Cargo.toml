@@ -11,7 +11,7 @@ description = "Layer rasters for the compositor: still images, SVG and (native o
 # `image` (PNG, JPEG, WebP) and `svg` are pure Rust and build for wasm32; `lottie` is thorvg
 # (C++, native only, never in fin-wasm) and off unless a build asks for it.
 default = ["image", "svg"]
-image = ["dep:png", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif"]
+image = ["dep:png", "dep:crc32fast", "dep:zune-jpeg", "dep:image-webp", "dep:kamadak-exif"]
 svg = [
     "dep:resvg",
     "dep:usvg",
@@ -38,6 +38,8 @@ fin-media = { path = "../fin-media" }
 fin-text = { path = "../fin-text" }
 # PNG (and APNG's first frame); its default `simd-adler32` checksum is integer.
 png = { version = "0.18.1", optional = true }
+# A PNG chunk's CRC (`image::png_colour`), as `png` checks it; already in the tree through `png`.
+crc32fast = { version = "1.5.3", optional = true }
 # JPEG, baseline and progressive. Defaults kept (Decision 25: its SIMD IDCT is on through
 # resvg's `raster-images` anyway), so JPEG rasters are hashed per architecture only.
 zune-jpeg = { version = "0.5.15", optional = true }
