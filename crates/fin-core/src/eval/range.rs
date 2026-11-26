@@ -4,7 +4,10 @@
 //!
 //! - An item is in `[from, to)` when its extent with transitions (as [`TrackIndex`] resolves
 //!   it for `eval_frame`) meets the range; drawn tracks are walked as `eval_frame` walks them
-//!   (video and caption tracks, a muted one skipped).
+//!   (video and caption tracks, a muted one skipped). A muted video track an enabled track
+//!   mask reads (arch D47) is walked too, only where the reading item is in the range: its
+//!   items are the matte's, as `eval_frame` plans them in the instance's `mattes` (a drawn
+//!   track's are walked already). Its items' own track masks are followed the same way.
 //! - A nested item is walked into at its mapped source range, `sourceIn` + the part of its
 //!   extent in range (a cycle, or more than [`MAX_NESTING`] timelines deep, is
 //!   `NESTED_CYCLE`; a missing timeline reaches nothing). More than [`MAX_RANGE_VISITS`] items
@@ -125,6 +128,7 @@ pub fn references(
         stack: Vec::new(),
         visits: 0,
         index: HashMap::new(),
+        mattes: HashMap::new(),
         at: HashMap::new(),
         measured: BTreeSet::new(),
         refs: RangeRefs::default(),
@@ -185,6 +189,9 @@ fn param_times(item: &Item, la: Rational, lb: Rational) -> BTreeSet<Rational> {
     out
 }
 
+/// A hidden track an item's track mask reads, over that item's part of the range.
+type Read<'a> = (&'a str, Rational, Rational);
+
 struct Walk<'a> {
     project: &'a Project,
     m: Option<&'a dyn TextMeasurer>,
@@ -194,6 +201,8 @@ struct Walk<'a> {
     visits: usize,
     /// Each walked timeline's drawn tracks, indexed once.
     index: HashMap<&'a str, Rc<Vec<TrackIndex<'a>>>>,
+    /// Each hidden matte track read, by timeline and track, indexed once.
+    mattes: HashMap<(&'a str, &'a str), Rc<TrackIndex<'a>>>,
     /// Where each item is in `refs.items`.
     at: HashMap<String, usize>,
     /// The caption items measured so far.
@@ -224,29 +233,90 @@ impl<'a> Walk<'a> {
         }
         let nested = !self.stack.is_empty();
         self.stack.push(&tl.id);
+        let mut reads = Vec::new();
         for index in self.tracks(tl)?.iter() {
-            for i in index.candidates(lo, hi, false) {
-                let item = &index.track.items[i];
-                let (into, out) = index.roles(i);
-                for w in [into, out].into_iter().flatten() {
-                    self.transition(index, w, lo, hi);
-                }
-                let (start, end) = extent(item, into, out)?;
-                let (a, b) = (start.max(lo), end.min(hi));
-                if a >= b {
-                    continue;
-                }
-                if nested {
-                    self.visits += 1;
-                    if self.visits > MAX_RANGE_VISITS {
-                        return Err(too_large(&self.stack));
-                    }
-                }
-                let (la, lb) = (a.checked_sub(item.start)?, b.checked_sub(item.start)?);
-                self.item(item, tl.resolution, la, lb)?;
-            }
+            self.track_range(index, tl, lo, hi, nested, &mut reads)?;
         }
+        self.mattes(tl, nested, reads)?;
         self.stack.pop();
+        Ok(())
+    }
+
+    /// The items of `index`'s track on `tl` whose extent meets `[lo, hi)`; the hidden tracks
+    /// their enabled track masks read are added to `reads` with the part of the range the
+    /// reader is shown over.
+    fn track_range(
+        &mut self,
+        index: &TrackIndex<'a>,
+        tl: &'a Timeline,
+        lo: Rational,
+        hi: Rational,
+        nested: bool,
+        reads: &mut Vec<Read<'a>>,
+    ) -> Result<(), CoreError> {
+        for i in index.candidates(lo, hi, false) {
+            let item = &index.track.items[i];
+            let (into, out) = index.roles(i);
+            for w in [into, out].into_iter().flatten() {
+                self.transition(index, w, lo, hi);
+            }
+            let (start, end) = extent(item, into, out)?;
+            let (a, b) = (start.max(lo), end.min(hi));
+            if a >= b {
+                continue;
+            }
+            if nested {
+                self.visits += 1;
+                if self.visits > MAX_RANGE_VISITS {
+                    return Err(too_large(&self.stack));
+                }
+            }
+            let (la, lb) = (a.checked_sub(item.start)?, b.checked_sub(item.start)?);
+            self.item(item, tl.resolution, la, lb)?;
+            // A nested item whose timeline is missing draws no layer, so reads no matte.
+            let drawn = match &item.body {
+                ItemBody::Nested { timeline, .. } => timeline_of(self.project, timeline).is_ok(),
+                _ => true,
+            };
+            let tracks = item.common.masks.iter().filter(|m| m.enabled && drawn);
+            reads.extend(tracks.filter_map(|m| m.source.track()).map(|t| (t, a, b)));
+        }
+        Ok(())
+    }
+
+    /// The hidden video tracks of `tl` that `reads` names, each over its reader's part of the
+    /// range, and those their items read in turn. A drawn track is walked already; a track the
+    /// graph rules out (missing, not video) reads nothing; a read met again is skipped, so even
+    /// a cycle (refused by the ops) ends.
+    fn mattes(
+        &mut self,
+        tl: &'a Timeline,
+        nested: bool,
+        mut reads: Vec<Read<'a>>,
+    ) -> Result<(), CoreError> {
+        let mut done = BTreeSet::new();
+        while let Some(read) = reads.pop() {
+            if !done.insert(read) {
+                continue;
+            }
+            let (id, a, b) = read;
+            let index = match self.mattes.get(&(tl.id.as_str(), id)) {
+                Some(i) => Rc::clone(i),
+                None => {
+                    let Some(track) = tl
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id && t.kind == TrackKind::Video && t.mute)
+                    else {
+                        continue;
+                    };
+                    let built = Rc::new(TrackIndex::new(track)?);
+                    self.mattes.insert((&tl.id, &track.id), Rc::clone(&built));
+                    built
+                }
+            };
+            self.track_range(&index, tl, a, b, nested, &mut reads)?;
+        }
         Ok(())
     }
 
@@ -286,7 +356,7 @@ impl<'a> Walk<'a> {
             assets.insert(mask.matte.clone());
         }
         // An enabled mask list entry's matte (arch D47); a track matte's items are the matte
-        // track's own (Task 7 renders them).
+        // track's own, walked with it (`track_range`).
         for m in item.common.masks.iter().filter(|m| m.enabled) {
             if let crate::model::MaskSource::Matte { matte } = &m.source {
                 assets.insert(matte.clone());

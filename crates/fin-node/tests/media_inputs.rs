@@ -143,6 +143,48 @@ mod tests {
         assert!(referenced_assets(&[]).is_empty());
     }
 
+    /// A mask list entry's matte asset, and the layers of the track mattes a plan holds (the
+    /// frame's and a nested instance's, hidden tracks' included), are referenced (arch D47).
+    #[test]
+    fn references_cover_mask_list_mattes_and_track_matte_layers() {
+        use fin_core::eval::{MaskLayerPlan, MaskSourcePlan, NestedPlan};
+        let entry = |source| MaskLayerPlan {
+            id: "mk1".into(),
+            mode: fin_core::model::MaskMode::Intersect,
+            feather: 0.0,
+            choke: 0.0,
+            invert: false,
+            source,
+        };
+        let mut top = layer(Some("a1"));
+        top.masks = vec![entry(MaskSourcePlan::Matte {
+            matte: "m1".into(),
+            time: Rational::zero(),
+        })];
+        let mut matte_layer = layer(Some("a2"));
+        matte_layer.masks = vec![entry(MaskSourcePlan::Matte {
+            matte: "m2".into(),
+            time: Rational::zero(),
+        })];
+        let mut nested = layer(None);
+        nested.children = Some(vec![]);
+        nested.nested = Some(NestedPlan {
+            timeline: "tl2".into(),
+            time: Rational::zero(),
+            resolution: fin_core::model::Resolution {
+                width: 16,
+                height: 9,
+            },
+            mattes: BTreeMap::from([("t9".to_owned(), vec![layer(Some("a3"))])]),
+        });
+        let mut p = plan(vec![top, nested]);
+        p.mattes = BTreeMap::from([("t3".to_owned(), vec![matte_layer])]);
+        assert_eq!(
+            referenced_assets(&[p]).into_iter().collect::<Vec<_>>(),
+            ["a1", "a2", "a3", "m1", "m2"]
+        );
+    }
+
     /// A mask's matte is a referenced asset (plan 6D Task 16, Decision 23): in the manifest
     /// with its kind and original (so 7C's `reads` grant its file), through nested layers too;
     /// a free string that names no asset is not listed.
