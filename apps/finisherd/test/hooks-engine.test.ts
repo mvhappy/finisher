@@ -158,6 +158,9 @@ describe("order and chain (Decision 4)", () => {
     expect(out.blocked).toEqual({ hook: "user.unreadable", reason: "unreadable", layer: "user" });
     expect(f.audits).toMatchObject([{ kind: "hook.block", outcome: "denied", details: { event: "PreMerge", hookId: "user.unreadable", layer: "user", projectId: "p1", session: "s1" } }]);
     expect((await fire(e, "SessionStart")).blocked).toBeUndefined();
+    // A person's command is not refused (the stand-in binds agents' commands only, as rules do); a person's merge is.
+    expect((await fire(e, "PreCommand", at({ principal: LOCAL }))).blocked).toBeUndefined();
+    expect((await fire(e, "PreMerge", at({ principal: LOCAL }))).blocked).toEqual({ hook: "user.unreadable", reason: "unreadable", layer: "user" });
     expect(e.stats().unreadable).toEqual(["user"]);
     // Fixed: it clears at once (a project's last view of the server layers does not keep it).
     user(f, []);
@@ -396,12 +399,6 @@ describe("freshness and cost (Decision 5)", () => {
     expect(stats.length).toBe(3 * 10_000);
     expect(new Set(stats)).toEqual(new Set([join(f.serverData, "managed-settings.json"), join(f.serverData, "settings.json"), join(f.serverData, "projects", "p1", "hooks.json")]));
     expect(e.stats().events.PreMerge).toEqual({ runs: 0, blocks: 0, timeouts: 0, failures: 0 });
-    // Trusted: four locations per dispatch.
-    project(f, [hook("p", "UserPrompt", [])]);
-    runs(1, at());
-    stats.length = 0;
-    runs(100, at());
-    expect(stats.length).toBe(4 * 100);
     // The changed path: each dispatch sees a new key and reads that file once.
     const user0 = join(f.serverData, "settings.json");
     const changed: number[] = [];
@@ -418,6 +415,17 @@ describe("freshness and cost (Decision 5)", () => {
     console.log(`no-hook dispatch p50 ${unchanged[5000]!.toFixed(4)} ms, p99 ${p99(unchanged).toFixed(4)} ms; changed p50 ${changed[100]!.toFixed(4)} ms, p99 ${p99(changed).toFixed(4)} ms`);
     expect(p99(unchanged)).toBeLessThanOrEqual(strict ? 0.1 : 5);
     expect(p99(changed)).toBeLessThanOrEqual(strict ? 2 : 50);
+    // Trusted: the three server locations per dispatch; the project's hooks file is never stated
+    // here, its key is read in the path worker (#781), and unchanged it is not resolved again.
+    project(f, [hook("p", "UserPrompt", [])]);
+    await settle();
+    await fire(e, "PreMerge");
+    stats.length = 0;
+    reads.mockClear();
+    for (let i = 0; i < 100; i++) await fire(e, "PreMerge");
+    expect(stats.length).toBe(3 * 100);
+    expect(stats).not.toContain(join(f.dir, "finisher.hooks.json"));
+    expect(reads).not.toHaveBeenCalled();
   });
 });
 
