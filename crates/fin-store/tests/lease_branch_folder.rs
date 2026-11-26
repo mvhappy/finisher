@@ -1,9 +1,10 @@
 //! #629 for branch leases (spec §3.5 "The folder released is the folder acquired"): every
 //! release (the holder's, a let-go's, an idle one) and every mend of our own torn record runs at
 //! the `.finisher` folder the lease was acquired in, found again before its write and before its
-//! post-write claim re-check; its record is read and written through that folder's handle on
-//! Unix (`openat`), so a folder put at the path, even a copy naming our server id and epoch, is
-//! never released, and another project's folder swapped in before the write is never written.
+//! post-write claim re-check; its record is read and written, and its claims listed, through
+//! that folder's handle on Unix (`openat`), so a folder put at the path, even a copy naming our
+//! server id and epoch, is never released, and another project's folder swapped in (or a link
+//! put at `leases/`) is never written.
 //!
 //! Leases are taken through the folder authority on a temp folder, with a [`FakeClock`] that
 //! moves only when a test advances it; the beat thread polls every 2 ms of real time, so a test
@@ -611,4 +612,83 @@ fn a_stopped_lease_reached_through_a_renamed_parent_is_re_taken_at_once() {
     let a = authority(&q.join(".finisher"), &e.c, PROJECT, &e.run);
     let l = take(&a, Holder::new(ME).with_activity(&Activity::new()));
     assert_eq!(l.epoch(), 2);
+}
+
+/// `leases/` of the folder acquired replaced by a link to another project's `leases/` (held by
+/// another server): neither the holder's release nor a let-go writes through it.
+#[cfg(unix)]
+#[test]
+fn a_release_never_writes_through_a_linked_leases_dir() {
+    for holder_release in [true, false] {
+        let e = env();
+        let l = take(&e.a, Holder::new(ME).with_activity(&Activity::new()));
+        let (_q, qdot) = project(e.tmp.path(), "Q");
+        let b = authority(&qdot, &e.c, PROJECT_Q, RUN_B);
+        let busy = Activity::new();
+        let _bound = busy.bind();
+        let _other = take(&b, Holder::new(OTHER).with_activity(&busy));
+        let theirs = fs::read(record_path(&qdot)).unwrap();
+        let mine = fs::read(record_path(&e.dot)).unwrap();
+        let moved = e.dot.join("leases.mine");
+        fs::rename(e.dot.join(names::LEASES_DIR), &moved).unwrap();
+        std::os::unix::fs::symlink(qdot.join(names::LEASES_DIR), e.dot.join(names::LEASES_DIR))
+            .unwrap();
+        if holder_release {
+            assert!(!l.release(), "released through a link");
+        } else {
+            drop(l);
+            for _ in 0..20 {
+                e.c.advance(s(5));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert_eq!(
+            fs::read(record_path(&qdot)).unwrap(),
+            theirs,
+            "written through the link"
+        );
+        let kept = fs::read(moved.join(names::branch_record("main"))).unwrap();
+        assert_eq!(kept, mine);
+    }
+}
+
+/// The folder acquired `P` and another project's `Q` (held by another server) swapped back and
+/// forth at their paths by a thread while our holder releases, in every window of the release
+/// (the looks, the write, the claims after it): `Q`'s record is never written.
+#[cfg(unix)]
+#[test]
+fn a_release_racing_a_folder_swapper_never_writes_another_folder() {
+    for _ in 0..50 {
+        let e = env();
+        let l = take(&e.a, Holder::new(ME).with_activity(&Activity::new()));
+        let (q, qdot) = project(e.tmp.path(), "Q");
+        let b = authority(&qdot, &e.c, PROJECT_Q, RUN_B);
+        let busy = Activity::new();
+        let _bound = busy.bind();
+        let other = take(&b, Holder::new(OTHER).with_activity(&busy));
+        let theirs = fs::read(record_path(&qdot)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let swapper = {
+            let stop = stop.clone();
+            let (p, q, t) = (e.p.clone(), q.clone(), e.tmp.path().join("T"));
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    fs::rename(&p, &t).unwrap();
+                    fs::rename(&q, &p).unwrap();
+                    fs::rename(&t, &q).unwrap();
+                }
+            })
+        };
+        std::thread::sleep(Duration::from_micros(50));
+        let _ = l.release();
+        stop.store(true, Ordering::SeqCst);
+        swapper.join().unwrap();
+        // Whichever path holds Q's folder now, its record is untouched.
+        let at = |dir: &Path| fs::read(record_path(&dir.join(".finisher"))).unwrap();
+        assert!(
+            at(&e.p) == theirs || at(&q) == theirs,
+            "Q's record was written"
+        );
+        drop(other);
+    }
 }

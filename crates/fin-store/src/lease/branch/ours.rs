@@ -10,12 +10,15 @@
 //! macOS). The record is read and written through that folder's handle on Unix (`openat` of
 //! `leases/`, then of the record, never through a link, never creating it), so a folder put at
 //! the path, even a copy naming our server id and epoch, is never released, and another
-//! project's folder swapped in after the looks is never written. The claims are listed by path
-//! at the site, so the folder is found again right before the write and before the claims are
-//! listed after it ([`Site::still`]): moved meanwhile, nothing is written (or, after the write,
-//! the claims are not read in another folder). Where there is no handle (Windows, other Unixes)
-//! the site is the path only while it reaches the folder acquired, checked again right before
-//! the write; without any identity (a file system without one) the path is used, as before.
+//! project's folder swapped in after the looks is never written. The claims are listed through
+//! that handle too (`Acquired::list_claims`), before the write and after it, so a swap cannot
+//! put another folder's claims in either look. The folder is also found again right before the
+//! write and before the claims are listed after it ([`Site::still`]): moved meanwhile, nothing
+//! is written (or, after the write, the claims are not looked at). Where there is no handle
+//! (Windows) the claims are listed at the path, which [`Site::still`] confirms right before the
+//! write and right before that second listing; there the site is the path only while it
+//! reaches the folder acquired. Without any identity (a file system without one) the path is
+//! used, as before.
 //!
 //! The release writes in place, so a write cut short (an SMB disconnect) whose put-back failed
 //! too leaves our record torn: every byte that of our record or of it released. That record,
@@ -119,6 +122,14 @@ impl Site<'_> {
         }
     }
 
+    /// `claims` in the site's `leases/`, listed through the folder's handle (module docs).
+    fn claims(&self, claims: Claims) -> io::Result<Vec<claim::ClaimFile>> {
+        match &self.ours.acquired {
+            Some(a) => a.list_claims(&self.leases(), claims),
+            None => claim::list_in(&self.leases(), claims),
+        }
+    }
+
     /// The record, uncached and re-read while torn, through the folder's handle.
     fn read(&self) -> io::Result<Seen<BranchRecord>> {
         let path = self.leases().join(self.name());
@@ -157,7 +168,7 @@ impl Site<'_> {
     pub fn no_newer_claim(&self) -> Result<(), Look> {
         let o = self.ours;
         let claims = Claims::Branch(&o.branch);
-        let found = claim::list_in(&self.leases(), claims).map_err(|_| Look::Unsure)?;
+        let found = self.claims(claims).map_err(|_| Look::Unsure)?;
         let server_now = o.clock.now_server_ms(o.params.clock.now());
         let stale_ms = i64::try_from(o.params.stale_after.as_millis()).unwrap_or(i64::MAX);
         let young = |c: &claim::ClaimFile| match (server_now, c.server_ms) {
@@ -255,7 +266,7 @@ impl Site<'_> {
     /// failed).
     fn claim_above(&self) -> Option<bool> {
         let o = self.ours;
-        claim::list_in(&self.leases(), Claims::Branch(&o.branch))
+        self.claims(Claims::Branch(&o.branch))
             .ok()
             .map(|c| c.iter().any(|c| c.epoch > o.mine.epoch))
     }

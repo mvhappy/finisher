@@ -15,9 +15,10 @@
 //!   held until it goes stale, as after a crash. Never another folder's record, even one
 //!   that names our server id and epoch (a copy made while held).
 //!
-//! On Unix the record is read and written through the handle (`openat` of `leases`, then of
-//! the record: [`Acquired::read_lease_file`], [`Acquired::write_lease_file`]), so a folder
-//! swapped in after the last look is never written.
+//! On Unix the record is read and written, and the claims listed, through the handle (`openat`
+//! of `leases`, then of the record or `fdopendir`: [`Acquired::read_lease_file`],
+//! [`Acquired::write_lease_file`], [`Acquired::list_claims`]), so a folder swapped in after the
+//! last look is never written, nor its claims taken for ours.
 //!
 //! When no identity could be taken (a file system without one), the path is used.
 
@@ -137,6 +138,26 @@ impl Acquired {
         }
     }
 
+    /// `claims` in `leases/` of the folder acquired ([`super::claim::list_in`]): listed through
+    /// the handle on Unix (`openat` of `leases`, `fdopendir`, each claim's mtime by `openat` on
+    /// Linux, `fstatat` elsewhere, never through a link), else at `path` (`leases/` there).
+    pub(super) fn list_claims(
+        &self,
+        path: &Path,
+        claims: super::names::Claims,
+    ) -> io::Result<Vec<super::claim::ClaimFile>> {
+        #[cfg(unix)]
+        {
+            super::claim::list_by(path, claims, &|keep| {
+                dir_entries(self.open_leases().map_err(no_stale_retry)?, keep)
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            super::claim::list_in(path, claims)
+        }
+    }
+
     /// `leases/` beside the handle (`openat`), a directory, never through a link.
     #[cfg(unix)]
     fn open_leases(&self) -> io::Result<File> {
@@ -175,6 +196,119 @@ fn write_at(dir: &dyn Fn() -> io::Result<File>, name: &str, bytes: &[u8]) -> io:
             }
             other => return other,
         }
+    }
+}
+
+/// The names in the directory `dir` that `keep` takes, each with its mtime (read through
+/// `dir`: [`Acquired::list_claims`]), never following a link.
+#[cfg(unix)]
+fn dir_entries(
+    dir: File,
+    keep: &dyn Fn(&str) -> bool,
+) -> io::Result<Vec<(String, Option<std::time::SystemTime>)>> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // `readdir` goes through its own descriptor; `dir` stays for the `openat`/`fstatat` below.
+    // SAFETY: `dir` owns its descriptor for the whole call.
+    let fd = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a new descriptor that nothing else owns; on success the stream owns it.
+    let stream = unsafe { libc::fdopendir(fd) };
+    if stream.is_null() {
+        let e = io::Error::last_os_error();
+        // SAFETY: `fdopendir` failed, so `fd` is still ours to close.
+        drop(unsafe { File::from_raw_fd(fd) });
+        return Err(e);
+    }
+    let stream = Stream(stream);
+    let mut names = vec![];
+    loop {
+        clear_errno();
+        // SAFETY: `stream.0` is an open directory stream used by this thread alone.
+        let entry = unsafe { libc::readdir(stream.0) };
+        if entry.is_null() {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error().is_some_and(|n| n != 0) {
+                return Err(no_stale_retry(e));
+            }
+            break;
+        }
+        // SAFETY: a non-null `readdir` entry holds a NUL-terminated name, valid until the
+        // next `readdir` on the stream; it is copied out at once.
+        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
+        if let Some(n) = name.to_str().ok().filter(|n| keep(n)) {
+            names.push(n.to_owned());
+        }
+    }
+    drop(stream);
+    Ok(names
+        .into_iter()
+        .map(|n| {
+            let mtime = mtime_at(&dir, &n);
+            (n, mtime)
+        })
+        .collect())
+}
+
+/// An open `DIR` stream, closed on drop.
+#[cfg(unix)]
+struct Stream(*mut libc::DIR);
+
+#[cfg(unix)]
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // SAFETY: the stream is open and closed only here.
+        unsafe { libc::closedir(self.0) };
+    }
+}
+
+/// `errno` set to 0, so `readdir`'s end of the directory tells from its failure. Where it
+/// cannot be set, an end may read as a failure (a release then retries: never a wrong yes).
+#[cfg(unix)]
+fn clear_errno() {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    // SAFETY: the thread's own `errno`.
+    unsafe {
+        *libc::__errno_location() = 0;
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+    // SAFETY: the thread's own `errno`.
+    unsafe {
+        *libc::__error() = 0;
+    }
+}
+
+/// `name`'s mtime in the directory `dir` (`None`: not read), never through a link: on Linux
+/// asked of the server (`openat`, [`crate::fsio::modified_on_server`]), elsewhere `fstatat`.
+#[cfg(unix)]
+fn mtime_at(dir: &File, name: &str) -> Option<std::time::SystemTime> {
+    #[cfg(target_os = "linux")]
+    {
+        let f = open_at(dir, name, libc::O_RDONLY | libc::O_NONBLOCK).ok()?;
+        crate::fsio::modified_on_server(&f).ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::os::fd::AsRawFd;
+        let c = std::ffi::CString::new(name).ok()?;
+        // SAFETY: an all-zero `stat` is a valid value for `fstatat` to fill.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `dir` owns its descriptor for the call; `c` is a C string; `st` is writable.
+        let r = unsafe {
+            libc::fstatat(
+                dir.as_raw_fd(),
+                c.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if r != 0 {
+            return None;
+        }
+        let secs = u64::try_from(st.st_mtime).ok()?;
+        let nanos = u32::try_from(st.st_mtime_nsec).ok()?;
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
     }
 }
 

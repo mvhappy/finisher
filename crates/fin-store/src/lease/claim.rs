@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 use super::clock::unix_ms;
 use super::names;
@@ -55,19 +56,61 @@ pub fn list(dir: &Path) -> io::Result<Vec<ClaimFile>> {
 
 /// [`list`] of `claims` in `dir` (`leases/` for a branch's: only that branch's claims).
 pub fn list_in(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
-    let found = retried(|| list_once(dir, &|n| claims.parse(n).map(|e| ((), e))))?;
+    let found = retried(|| {
+        list_once(dir, &|n| claims.parse(n).map(|e| ((), e)), &|keep| {
+            entries_at(dir, keep)
+        })
+    })?;
     Ok(found.into_iter().map(|((), c)| c).collect())
+}
+
+/// [`list_in`] of the directory `entries` lists (the names `keep` takes, each with its mtime):
+/// a directory read through a handle (`super::folder`). `dir` is its path, for the test hooks.
+pub(super) fn list_by(dir: &Path, claims: Claims, entries: &Entries) -> io::Result<Vec<ClaimFile>> {
+    let found = retried(|| list_once(dir, &|n| claims.parse(n).map(|e| ((), e)), entries))?;
+    Ok(found.into_iter().map(|((), c)| c).collect())
+}
+
+/// A directory's names that the filter takes, each with its mtime (`None`: not read).
+pub(super) type Entries<'a> =
+    dyn Fn(&dyn Fn(&str) -> bool) -> io::Result<Vec<(String, Option<SystemTime>)>> + 'a;
+
+/// [`Entries`] of the directory at `dir`: on Linux each mtime asked of the server
+/// ([`ClaimFile::server_ms`]), elsewhere from the listing.
+fn entries_at(
+    dir: &Path,
+    keep: &dyn Fn(&str) -> bool,
+) -> io::Result<Vec<(String, Option<SystemTime>)>> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let Some(name) = e
+            .file_name()
+            .to_str()
+            .filter(|n| keep(n))
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        #[cfg(target_os = "linux")]
+        let mtime = fs::File::open(e.path())
+            .and_then(|f| fsio::modified_on_server(&f))
+            .ok();
+        #[cfg(not(target_os = "linux"))]
+        let mtime = e.metadata().and_then(|m| m.modified()).ok();
+        out.push((name, mtime));
+    }
+    Ok(out)
 }
 
 /// Every branch's claims in `leases/` `dir`, by branch, from one listing (the shared fence
 /// pass, spec 4 §4.9.3 step 2), each branch's by epoch.
 pub fn list_branches(dir: &Path) -> io::Result<BTreeMap<String, Vec<ClaimFile>>> {
-    let found = retried(|| {
-        list_once(dir, &|n| match names::parse_leases_entry(n) {
-            Some(names::LeaseFile::Claim(b, e)) => Some((b, e)),
-            _ => None,
-        })
-    })?;
+    let parse = |n: &str| match names::parse_leases_entry(n) {
+        Some(names::LeaseFile::Claim(b, e)) => Some((b, e)),
+        _ => None,
+    };
+    let found = retried(|| list_once(dir, &parse, &|keep| entries_at(dir, keep)))?;
     let mut out: BTreeMap<String, Vec<ClaimFile>> = BTreeMap::new();
     for (b, c) in found {
         out.entry(b).or_default().push(c);
@@ -89,11 +132,12 @@ fn retried<T>(list: impl Fn() -> io::Result<T>) -> io::Result<T> {
     }
 }
 
-/// One listing of `dir`: the claims `parse` names (a key and the epoch), sorted by key and
-/// epoch.
+/// One listing of `dir` (its entries from `entries`): the claims `parse` names (a key and the
+/// epoch), sorted by key and epoch.
 fn list_once<K: Ord>(
     dir: &Path,
     parse: &dyn Fn(&str) -> Option<(K, u64)>,
+    entries: &Entries,
 ) -> io::Result<Vec<(K, ClaimFile)>> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(kind) = hook(dir, |h| {
@@ -102,18 +146,13 @@ fn list_once<K: Ord>(
     }) {
         return Err(io::Error::new(kind, "injected listing failure"));
     }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = dir;
     let mut out = vec![];
-    for e in fs::read_dir(dir)? {
-        let e = e?;
-        let Some((key, epoch)) = e.file_name().to_str().and_then(parse) else {
+    for (name, mtime) in entries(&|n| parse(n).is_some())? {
+        let Some((key, epoch)) = parse(&name) else {
             continue;
         };
-        #[cfg(target_os = "linux")]
-        let mtime = fs::File::open(e.path())
-            .and_then(|f| fsio::modified_on_server(&f))
-            .ok();
-        #[cfg(not(target_os = "linux"))]
-        let mtime = e.metadata().and_then(|m| m.modified()).ok();
         #[cfg(any(test, feature = "test-hooks"))]
         if hidden(dir, mtime) {
             continue;
