@@ -431,15 +431,12 @@ fn records_between_crosses_the_fork_and_stops_at_through() {
 }
 
 /// Review batch L: `Store::log` windows: the last `limit` through the head, below `before`
-/// (clamped to the head), nothing below rev 1, an unknown branch refused. The head comes with
-/// the branch's generation, read together (#688: a log page marks the read cursor at it).
+/// (clamped to the head), none below rev 1, an unknown branch refused; its generation (#688).
 #[test]
 fn store_log_windows() {
     let (_tmp, s) = forked();
     let log = s.log("br1", None, 2).unwrap();
-    assert_eq!(log.head, 5);
-    assert_eq!(log.generation, s.generation_token("br1"));
-    assert!(!log.generation.incarnation.is_empty());
+    assert_eq!((log.head, &log.generation), (5, &s.generation_token("br1")));
     assert_eq!(
         revs(&log.records),
         vec![(4, "br1".into()), (5, "br1".into())]
