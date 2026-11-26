@@ -22,7 +22,7 @@
 //   (`ServerSecrets.stageIdentity`, `recoverStaged`).
 // - The PEM goes only to the TLS context (Task 10); it is never logged.
 import { join } from "node:path";
-import { generateIdentityKey, identityKey, type IdentityKey, keychainWait, spkiPin, Vault, type VaultBackend } from "@finisher/fin-node";
+import { generateIdentityKey, identityKey, type IdentityKey, keychainAtStart, keychainWait, spkiPin, Vault, type VaultBackend } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import type { DeviceStore } from "../auth/devices.ts";
 import { ensurePrivateDir } from "../config.ts";
@@ -169,7 +169,9 @@ export function recoverStaged(vault: Vault, recordedSpki: string | undefined): "
   const read = (name: string): Buffer | undefined => {
     try {
       return vault.get(name);
-    } catch {
+    } catch (e) {
+      // A Keychain dialog (#76) is no unreadable entry: the start waits on it and asks again.
+      if (unavailableReason(e) === "keychainPrompt") throw e;
       // Sealed for another environment (a reset that never committed), or damaged.
       unreadable = true;
       return undefined;
@@ -344,7 +346,9 @@ const KEYCHAIN_SLICE_MS = 250;
 
 /** What a start's wait on the keychain uses (tests inject them). */
 export interface KeychainWaitIo {
-  /** Waits at most `ms` for the keychain call a person may be answering; `true` once none waits (fin-node `keychainWait`). */
+  /** Remembers keychain calls past their deadline while the start runs (fin-node `keychainAtStart`). */
+  readonly remember: (on: boolean) => void;
+  /** Waits at most `ms` for a keychain call a person may be answering; `true` once one answered or none waits (fin-node `keychainWait`). */
   readonly wait: (ms: number) => boolean;
   readonly write: (line: string) => void;
   readonly now: () => number;
@@ -353,6 +357,7 @@ export interface KeychainWaitIo {
 }
 
 const defaultWaitIo: KeychainWaitIo = {
+  remember: (on) => keychainAtStart(on),
   wait: (ms) => keychainWait(ms),
   write: (line) => void process.stderr.write(line),
   now: () => Date.now(),
@@ -369,9 +374,10 @@ function unavailableReason(e: unknown): string | undefined {
  * [`openSecrets`] at a server's start, waiting on a Keychain dialog (#76): a keychain probe or
  * read past its 2 s deadline on macOS (`keychainPrompt`) is most likely a dialog, which answers
  * only the request that raised it (an "Always Allow" given after the process exited does not
- * stick). So instead of exiting, the start prints the hint once and keeps waiting on that same
- * call (fin-node keeps it running and remembered: no second call, no second dialog), saying so
- * at most every 30 s, then opens again, taking its answer: allowed, the start continues; refused,
+ * stick). So instead of exiting, the start prints the hint and keeps waiting on that same call
+ * (fin-node remembers calls during the start, `keychainAtStart`: it keeps the call running, so
+ * no second call, no second dialog), saying so at most every 30 s, then opens again, taking its
+ * answer: allowed, the start continues (the hint again if the next call prompts too); refused,
  * it fails as any keychain error does. It gives up after [`KEYCHAIN_WAIT_MS`] (10 min) as before
  * (a session that cannot show a dialog, SSH or a LaunchDaemon, must not hang for good), and
  * `signal` (SIGINT/SIGTERM interrupting the start) stops the wait at once. Elsewhere a deadline
@@ -382,6 +388,20 @@ export async function openSecretsAtStart(
   signal?: AbortSignal,
   io: KeychainWaitIo = defaultWaitIo,
   open: (deps: OpenSecretsDeps) => ServerSecrets = openSecrets,
+): Promise<ServerSecrets> {
+  io.remember(true);
+  try {
+    return await waitingOpen(deps, signal, io, open);
+  } finally {
+    io.remember(false);
+  }
+}
+
+async function waitingOpen(
+  deps: OpenSecretsDeps,
+  signal: AbortSignal | undefined,
+  io: KeychainWaitIo,
+  open: (deps: OpenSecretsDeps) => ServerSecrets,
 ): Promise<ServerSecrets> {
   const started = io.now();
   let hinted = false;
@@ -409,7 +429,13 @@ export async function openSecretsAtStart(
           "finisherd: If a Keychain dialog is showing on this Mac, unlock or answer it (an access dialog's Always Allow lets the server in from now on); the server continues once it is answered. Ctrl+C stops it.\n",
       );
     }
-    while (!io.wait(KEYCHAIN_SLICE_MS)) {
+    for (;;) {
+      if (io.wait(KEYCHAIN_SLICE_MS)) {
+        // A call answered: should the next open prompt again, it is another dialog (another
+        // item), so the hint is printed again.
+        hinted = false;
+        break;
+      }
       await io.yieldNow();
       if (signal?.aborted) throw signal.reason ?? new Error("interrupted");
       const now = io.now();

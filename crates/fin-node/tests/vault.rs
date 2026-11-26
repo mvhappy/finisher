@@ -468,7 +468,7 @@ fn keychain_round_trips() {
     if std::env::var("FIN_TEST_KEYCHAIN").as_deref() != Ok("1") {
         return;
     }
-    let kc = keychain::OsKeychain;
+    let kc = keychain::os();
     kc.probe().expect("the keychain answers without a prompt");
     let account = keychain::account("01testtesttesttesttesttest", "round-trip");
     kc.set(&account, b"a value").unwrap();
@@ -483,6 +483,7 @@ fn keychain_round_trips() {
 #[test]
 fn a_late_answer_is_taken_without_a_second_call() {
     let slot = keychain::Remembered::new();
+    slot.remember(true);
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let call = |slot: &keychain::Remembered| {
         let calls = calls.clone();
@@ -516,11 +517,13 @@ fn a_late_answer_is_taken_without_a_second_call() {
     );
 }
 
-/// #76: a refused dialog is the call's own error, taken like an answer: the start then fails.
-/// Another call (another key) while one is remembered runs on its own and is not remembered.
+/// #76: a refused dialog is the call's own error, taken like an answer (`Refused`, whose fix
+/// says the dialog was denied): the start then fails. Another call (another key) while one is
+/// remembered runs on its own.
 #[test]
 fn a_late_refusal_is_the_answer_and_other_calls_run_on_their_own() {
     let slot = keychain::Remembered::new();
+    slot.remember(true);
     let short = std::time::Duration::from_millis(20);
     let denied = slot.call("probe", short, KcError::Prompt, || {
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -535,7 +538,186 @@ fn a_late_refusal_is_the_answer_and_other_calls_run_on_their_own() {
     let answer = slot.call("probe", short, KcError::Prompt, || {
         unreachable!("the remembered answer is taken")
     });
-    assert_eq!(answer.unwrap_err().reason(), "keychainError");
+    let refused = answer.unwrap_err();
+    assert_eq!(refused, KcError::Refused("user denied".into()));
+    assert_eq!(refused.reason(), "keychainError");
+    let fix = keychain::unavailable(&refused).fix.unwrap_or_default();
+    assert!(fix.contains("denied or cancelled"), "{fix}");
     // Forgotten once taken: nothing waits.
     assert!(slot.wait(std::time::Duration::ZERO));
+}
+
+/// A keychain call that answers `value` after `delay`, counting every call it starts.
+fn slow_call(
+    calls: &std::sync::Arc<AtomicUsize>,
+    delay: std::time::Duration,
+    value: &'static [u8],
+) -> impl FnOnce() -> keychain::Answer + Send + 'static {
+    let calls = calls.clone();
+    move || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(delay);
+        Ok(Some(value.to_vec()))
+    }
+}
+
+/// #76 review: two calls past their deadline together are both remembered, each by its key:
+/// `wait` is true once either answers, and each re-ask takes its own answer, never a new call.
+#[test]
+fn two_calls_past_their_deadline_are_both_remembered() {
+    let slot = keychain::Remembered::new();
+    slot.remember(true);
+    let short = std::time::Duration::from_millis(20);
+    let ms = std::time::Duration::from_millis;
+    let (a, b) = (
+        std::sync::Arc::new(AtomicUsize::new(0)),
+        std::sync::Arc::new(AtomicUsize::new(0)),
+    );
+    let ask = |key: &str, calls: &std::sync::Arc<AtomicUsize>, delay, value| {
+        slot.call(key, short, KcError::Prompt, slow_call(calls, delay, value))
+    };
+    assert!(ask("get:env:identity", &a, ms(200), b"pem").is_err());
+    assert!(ask("get:env:secrets-dek", &b, ms(600), b"dek").is_err());
+    assert!(
+        slot.wait(std::time::Duration::from_secs(5)),
+        "identity answers"
+    );
+    assert_eq!(
+        ask("get:env:identity", &a, ms(0), b"x").unwrap(),
+        Some(b"pem".to_vec())
+    );
+    // The data key still waits: asking it again starts nothing.
+    assert_eq!(
+        ask("get:env:secrets-dek", &b, ms(0), b"x").unwrap_err(),
+        KcError::Prompt
+    );
+    assert!(!slot.wait(std::time::Duration::from_millis(10)));
+    assert!(
+        slot.wait(std::time::Duration::from_secs(5)),
+        "the data key answers"
+    );
+    assert_eq!(
+        ask("get:env:secrets-dek", &b, ms(0), b"x").unwrap(),
+        Some(b"dek".to_vec())
+    );
+    assert!(slot.wait(std::time::Duration::ZERO), "nothing waits");
+    assert_eq!((a.load(Ordering::SeqCst), b.load(Ordering::SeqCst)), (1, 1));
+}
+
+/// #76 review: outside the start nothing is remembered: a call past its deadline is plainly
+/// `past`, and asking again is a new call; turning it off forgets a waiting call.
+#[test]
+fn outside_the_start_calls_are_plainly_bounded() {
+    let slot = keychain::Remembered::new();
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let short = std::time::Duration::from_millis(20);
+    let slow = std::time::Duration::from_millis(100);
+    for _ in 0..2 {
+        let r = slot.call(
+            "probe",
+            short,
+            KcError::Prompt,
+            slow_call(&calls, slow, b""),
+        );
+        assert_eq!(r.unwrap_err(), KcError::Prompt);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    slot.remember(true);
+    assert!(
+        slot.call(
+            "probe",
+            short,
+            KcError::Prompt,
+            slow_call(&calls, slow, b"")
+        )
+        .is_err()
+    );
+    assert!(
+        !slot.wait(std::time::Duration::ZERO),
+        "remembered and waiting"
+    );
+    slot.remember(false);
+    assert!(slot.wait(std::time::Duration::ZERO), "forgotten");
+}
+
+/// A raw keychain whose reads of `slow` answer after a delay, counting raw calls by kind.
+struct SlowRaw {
+    entries: std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    delay: std::time::Duration,
+    gets: AtomicUsize,
+    probes: AtomicUsize,
+}
+
+impl Keychain for SlowRaw {
+    fn probe(&self) -> Result<(), KcError> {
+        self.probes.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.delay);
+        Ok(())
+    }
+    fn get(&self, account: &str) -> Result<Option<Vec<u8>>, KcError> {
+        self.gets.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.delay);
+        Ok(self.entries.lock().unwrap().get(account).cloned())
+    }
+    fn set(&self, account: &str, value: &[u8]) -> Result<(), KcError> {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(account.to_owned(), value.to_vec());
+        Ok(())
+    }
+    fn delete(&self, account: &str) -> Result<bool, KcError> {
+        Ok(self.entries.lock().unwrap().remove(account).is_some())
+    }
+}
+
+/// #76 review: the chain `OsKeychain` is (`keychain::os()`: `Deadlined` over the raw keychain
+/// and a `Remembered`), with a slow fake raw keychain: during the start a re-ask of the same key
+/// reuses the in-flight call (one raw call, not two); a write forgets the remembered read, so
+/// no stale value comes back; after the start every call is plainly bounded again.
+#[test]
+fn the_keychain_chain_reuses_the_in_flight_call_only_during_the_start() {
+    let memo: &'static keychain::Remembered = Box::leak(Box::new(keychain::Remembered::new()));
+    let raw = std::sync::Arc::new(SlowRaw {
+        entries: Default::default(),
+        delay: std::time::Duration::from_millis(150),
+        gets: AtomicUsize::new(0),
+        probes: AtomicUsize::new(0),
+    });
+    raw.entries
+        .lock()
+        .unwrap()
+        .insert("env:identity".into(), b"old".to_vec());
+    let kc = keychain::Deadlined::new(raw.clone(), memo, std::time::Duration::from_millis(20));
+    let past = keychain::timed_out();
+    memo.remember(true);
+    assert_eq!(kc.probe().unwrap_err(), past);
+    assert_eq!(kc.get("env:identity").unwrap_err(), past);
+    assert_eq!(kc.get("env:identity").unwrap_err(), past, "still waiting");
+    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    kc.probe().unwrap();
+    assert_eq!(kc.get("env:identity").unwrap(), Some(b"old".to_vec()));
+    assert_eq!(
+        raw.gets.load(Ordering::SeqCst),
+        1,
+        "one raw read, one dialog"
+    );
+    assert_eq!(raw.probes.load(Ordering::SeqCst), 1);
+    // A write forgets a remembered read of its account: the next read is a new call.
+    assert!(kc.get("env:identity").is_err());
+    kc.set("env:identity", b"new").unwrap();
+    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    assert!(
+        kc.get("env:identity").is_err(),
+        "a new call, not the stale answer"
+    );
+    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    assert_eq!(kc.get("env:identity").unwrap(), Some(b"new".to_vec()));
+    assert_eq!(raw.gets.load(Ordering::SeqCst), 3);
+    // After the start: plainly bounded, every ask a new raw call.
+    memo.remember(false);
+    assert!(kc.get("env:identity").is_err());
+    assert!(kc.get("env:identity").is_err());
+    assert_eq!(raw.gets.load(Ordering::SeqCst), 5);
 }

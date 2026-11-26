@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPrivateDir, spkiPin, Vault } from "@finisher/fin-node";
+import { checkPrivateDir, keychainAtStart, keychainFakeCallsForTest, keychainFakeForTest, keychainWait, spkiPin, Vault } from "@finisher/fin-node";
 import { ServerStatusSuccess } from "@finisher/contracts";
 import { Effect, Exit, Fiber, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -322,11 +322,13 @@ describe("a start waits on a Keychain dialog", () => {
   const opened = { missing: undefined } as unknown as ServerSecrets;
   const deps = {} as OpenSecretsDeps;
   /** A fake clock that moves by each wait slice; `answers` says after how many slices the dialog is answered. */
-  function io(answerAfterMs: number): KeychainWaitIo & { lines: string[]; waits: number } {
+  function io(answerAfterMs: number): KeychainWaitIo & { lines: string[]; waits: number; remembering: boolean[] } {
     let now = 0;
     const out = {
       lines: [] as string[],
       waits: 0,
+      remembering: [] as boolean[],
+      remember: (on: boolean) => void out.remembering.push(on),
       wait: (ms: number) => {
         out.waits++;
         now += ms;
@@ -352,6 +354,20 @@ describe("a start waits on a Keychain dialog", () => {
     expect(w.lines.length).toBe(1);
     expect(w.lines[0]).toMatch(/keychainPrompt/);
     expect(w.lines[0]).toMatch(/the server continues once it is answered/);
+    // fin-node remembers calls only during the start.
+    expect(w.remembering).toEqual([true, false]);
+  });
+
+  test("the hint again when, once a call answered, another one prompts", async () => {
+    const w = io(1_000);
+    let opens = 0;
+    const s = await openSecretsAtStart(deps, undefined, w, () => {
+      opens++;
+      if (opens <= 2) throw prompt();
+      return opened;
+    });
+    expect(s).toBe(opened);
+    expect(w.lines.filter((l) => /keychainPrompt/.test(l)).length).toBe(2);
   });
 
   test("a refused dialog fails the start with the call's own error", async () => {
@@ -398,5 +414,45 @@ describe("a start waits on a Keychain dialog", () => {
     expect(await openSecretsAtStart(deps, undefined, w, () => opened)).toBe(opened);
     expect(w.waits).toBe(0);
     expect(w.lines).toEqual([]);
+    // Stopped remembering even when the open threw.
+    expect(w.remembering).toEqual([true, false, true, false]);
+  });
+});
+
+// #76 review: the real chain (fin-node's `Vault`, its deadline and the calls it remembers) over
+// the `test-hooks` fake keychain, never the OS one. Past a deadline is `keychainPrompt` only on
+// macOS (elsewhere `keychainAbsent`: nothing waits).
+describe.skipIf(process.platform !== "darwin")("a start waits through fin-node on a fake keychain", () => {
+  afterEach(() => keychainFakeForTest!(undefined));
+
+  test("recoverStaged and the identity read re-ask the same call: one raw read of each dialog", async () => {
+    const clock = manualClock();
+    store = openControlStore(serverData, { serverId: "sid-1", checkpoint: false, clock: clock.now });
+    const audit = new Audit(store, clock.now);
+    const deps = { serverData, store, audit, devices: new DeviceStore(store, audit, clock.now), env: { FIN_SECRETS: "keychain" } };
+    // The staged identity's read and the identity's read each show a "dialog" (400 ms, past a 50 ms deadline).
+    keychainFakeForTest!({ slow: ["identity-next", "identity"], delayMs: 400, deadlineMs: 50 });
+    const lines: string[] = [];
+    const secrets = await openSecretsAtStart(deps, undefined, {
+      remember: keychainAtStart,
+      wait: keychainWait,
+      write: (l) => void lines.push(l),
+      now: () => Date.now(),
+      yieldNow: () => new Promise((resolve) => setImmediate(resolve)),
+    });
+    expect(secrets.backend).toEqual({ kind: "keychain" });
+    expect(secrets.identity?.created).toBe(true);
+    const calls = keychainFakeCallsForTest!();
+    const count = (call: string) => calls.filter((c) => c === call).length;
+    const env = store.envId;
+    // Each dialog's read ran once and its re-ask took its answer; the staged read was asked
+    // again after its answer was taken (a new, fast call), never while it waited.
+    expect(count(`get:${env}:identity`)).toBe(1);
+    expect(count(`get:${env}:identity-next`)).toBe(2);
+    expect(count(`set:${env}:identity`)).toBe(1);
+    // Two dialogs, one after the other: the hint for each.
+    expect(lines.filter((l) => /keychainPrompt/.test(l)).length).toBe(2);
+    // After the start nothing is remembered: a read past its deadline is plainly bounded.
+    expect(keychainWait(0)).toBe(true);
   });
 });

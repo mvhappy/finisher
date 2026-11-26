@@ -42,11 +42,24 @@ export interface IdentityKey {
  */
 export declare function identityKey(vault: Vault, expectedSpki?: string): IdentityKey | undefined;
 /**
- * Waits at most `ms` for the keychain call past its deadline that a person may be answering
- * (#76: a Keychain dialog): `true` once none is waiting (it answered, or there is none), so
- * opening the vault or reading the key again takes its answer without a second call.
+ * Remembers keychain calls past their deadline (`true`, as the server starts) or no longer
+ * (`false`, once it started or gave up; every remembered call is forgotten), #76. Only then is a
+ * probe or a read past its deadline kept running, so asking it again takes its answer; every
+ * other call keeps the plain 2 s deadline.
+ */
+export declare function keychainAtStart(on: boolean): void;
+/**
+ * Waits at most `ms` for a keychain call past its deadline that a person may be answering
+ * (#76: a Keychain dialog): `true` once one answered or none is waiting, so opening the vault
+ * or reading the key again takes its answer without a second call.
  */
 export declare function keychainWait(ms: number): boolean;
+/** @internal `test-hooks` builds only: a new, empty fake keychain in place of the OS one (`undefined`: the OS one again). */
+export declare const keychainFakeForTest:
+  | ((fake?: { slow: string[]; delayMs: number; deadlineMs: number } | undefined | null) => void)
+  | undefined;
+/** @internal `test-hooks` builds only: the fake keychain's raw calls so far (`get:<account>`, …). */
+export declare const keychainFakeCallsForTest: (() => string[]) | undefined;
 /** A new identity key (`created: true`), stored nowhere: the caller records its pin, then stores it. */
 export declare function generateIdentityKey(): IdentityKey;
 /** `base64url(SHA-256(SubjectPublicKeyInfo DER))` of a P-256 PKCS#8 PEM (43 characters). */

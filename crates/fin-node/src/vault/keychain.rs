@@ -7,16 +7,19 @@
 //! locked without unlocking it, because `keyring` unlocks a locked collection and unlocking
 //! prompts; a locked or absent Secret Service, or any error, picks the file store, and
 //! `choose` reports why. `keychain` mode insists on the keychain and fails instead. Every later
-//! call checks the lock again and runs under a 2 s deadline (`bounded`); on macOS a call past it
+//! call checks the lock again and runs under a 2 s deadline ([`Deadlined`]); on macOS a call past it
 //! is most likely waiting on a Keychain dialog (`keychainPrompt`, #76). Napi-free,
 //! so `tests/vault.rs` includes it by path and drives `choose` with a fake.
 //!
 //! **A dialog outlives the deadline (#76).** The Keychain's dialog answers the request that
-//! raised it, and an "Always Allow" given after that process exited does not stick. So the
-//! probe and the reads are [`Remembered`]: a call past its deadline is kept, still running on
-//! its thread, and the same call asked again gets its answer once it comes (or `keychainPrompt`
-//! while it has not), never a second call and a second dialog. The server's start waits on it
-//! ([`Remembered::wait`], `keychainWait` in JS); writes and deletes stay plainly bounded.
+//! raised it, and an "Always Allow" given after that process exited does not stick. So while the
+//! server starts ([`Remembered::remember`], `keychainAtStart` in JS) the probe and the reads are
+//! [`Remembered`], each by its own key: a call past its deadline is kept, still running on its
+//! thread, and the same call asked again gets its answer once it comes (or `keychainPrompt` while
+//! it has not), never a second call and a second dialog. The start waits on them
+//! ([`Remembered::wait`], `keychainWait` in JS). Writes and deletes stay plainly bounded and
+//! forget a remembered read of their account (its value would be stale), and once the start is
+//! over every call is plainly bounded again ([`Deadlined`]).
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -36,6 +39,10 @@ pub enum KcError {
     /// change, or for the password of a locked keychain), though a slow or hung `securityd`
     /// (after a wake, say) times out the same way; the code cannot tell which.
     Prompt,
+    /// An error answered by a call that outlived its deadline (a remembered one): most likely
+    /// the person denied or cancelled the Keychain dialog. Still `keychainError`; only its fix
+    /// differs.
+    Refused(String),
     /// Anything else the backend reported.
     Other(String),
 }
@@ -47,7 +54,7 @@ impl KcError {
             KcError::Locked => "keychainLocked",
             KcError::Absent(_) => "keychainAbsent",
             KcError::Prompt => "keychainPrompt",
-            KcError::Other(_) => "keychainError",
+            KcError::Refused(_) | KcError::Other(_) => "keychainError",
         }
     }
 }
@@ -112,6 +119,9 @@ pub fn unavailable(e: &KcError) -> CoreError {
         KcError::Prompt => {
             "If a Keychain dialog is showing on this Mac, unlock or answer it (an access dialog's Always Allow lets the server in from now on); then retry."
         }
+        KcError::Refused(_) => {
+            "The Keychain dialog was denied or cancelled, so the server cannot read its secrets. Restart the server and, when the dialog asks, choose Always Allow (or enter the keychain's password)."
+        }
         _ => {
             "Unlock the system keychain, or let the server keep its secrets in files in its private data folder."
         }
@@ -127,17 +137,6 @@ pub fn unavailable(e: &KcError) -> CoreError {
 /// The keychain account of `name` in `env_id`.
 pub fn account(env_id: &str, name: &str) -> String {
     format!("{env_id}:{name}")
-}
-
-/// The OS keychain through `keyring`.
-pub struct OsKeychain;
-
-fn kc_err(e: keyring::Error) -> KcError {
-    match e {
-        keyring::Error::NoStorageAccess(inner) => KcError::Absent(inner.to_string()),
-        keyring::Error::PlatformFailure(inner) => KcError::Other(inner.to_string()),
-        other => KcError::Other(other.to_string()),
-    }
 }
 
 /// How long one keychain call may take before it counts as unavailable (a hung D-Bus
@@ -160,28 +159,14 @@ pub fn timed_out() -> KcError {
     }
 }
 
-/// Runs `f` on its own thread and waits at most `DEADLINE` for it; past it the call is
-/// [`timed_out`] (the thread is left to finish on its own).
-fn bounded<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, KcError> + Send + 'static,
-) -> Result<T, KcError> {
-    within(DEADLINE, timed_out(), f)
-}
-
-/// [`bounded`] with its deadline and its answer past it given (tests: a short one).
+/// Runs `f` on its own thread and waits at most `deadline` for it; past it the call is `past`
+/// (the thread is left to finish on its own).
 pub fn within<T: Send + 'static>(
     deadline: std::time::Duration,
     past: KcError,
     f: impl FnOnce() -> Result<T, KcError> + Send + 'static,
 ) -> Result<T, KcError> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("fin-keychain".into())
-        .spawn(move || {
-            let _ = tx.send(f());
-        })
-        .map_err(|e| KcError::Other(e.to_string()))?;
-    rx.recv_timeout(deadline).unwrap_or(Err(past))
+    spawn(f)?.recv_timeout(deadline).unwrap_or(Err(past))
 }
 
 /// A keychain answer: a read's value, or `None` (a probe's success, or no entry).
@@ -192,9 +177,16 @@ enum Held {
     Answered(Answer),
 }
 
-/// The one keychain call a person may be answering (module docs): `key` names the call (`probe`,
+struct State {
+    /// Whether calls are remembered: only while the server starts.
+    on: bool,
+    /// Each call past its deadline by its key (`probe`, `get:<account>`).
+    calls: std::collections::BTreeMap<String, Held>,
+}
+
+/// The keychain calls a person may be answering (module docs), each by its key (`probe`,
 /// `get:<account>`), so only the same call asked again takes its answer.
-pub struct Remembered(std::sync::Mutex<Option<(String, Held)>>);
+pub struct Remembered(std::sync::Mutex<State>);
 
 impl Default for Remembered {
     fn default() -> Self {
@@ -202,20 +194,77 @@ impl Default for Remembered {
     }
 }
 
+/// The answer of a call that outlived its deadline: an error then most likely is the person
+/// refusing the dialog ([`KcError::Refused`]).
+fn late(a: Answer) -> Answer {
+    a.map_err(|e| match e {
+        KcError::Other(s) => KcError::Refused(s),
+        e => e,
+    })
+}
+
+/// Takes a waiting call's answer if it came: `true` when it is answered now.
+fn settle(held: &mut Held) -> bool {
+    if let Held::Waiting(rx) = held {
+        match rx.try_recv() {
+            Ok(a) => *held = Held::Answered(late(a)),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                *held = Held::Answered(Err(ended()));
+            }
+        }
+    }
+    true
+}
+
+/// `f` on its own thread, its answer on the channel returned.
+fn spawn<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, KcError> + Send + 'static,
+) -> Result<std::sync::mpsc::Receiver<Result<T, KcError>>, KcError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("fin-keychain".into())
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| KcError::Other(e.to_string()))?;
+    Ok(rx)
+}
+
 impl Remembered {
     pub const fn new() -> Self {
-        Remembered(std::sync::Mutex::new(None))
+        Remembered(std::sync::Mutex::new(State {
+            on: false,
+            calls: std::collections::BTreeMap::new(),
+        }))
     }
 
-    fn slot(&self) -> std::sync::MutexGuard<'_, Option<(String, Held)>> {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// `f` as call `key` under `deadline` (`past`: what a call past it is). When `key` is the
-    /// call still remembered, its answer if it came (then it is forgotten), else `past` again,
-    /// starting nothing. A new call past its deadline is remembered, unless another is already.
+    /// Remembers calls past their deadline from now on (`true`, as the server starts), or no
+    /// longer (`false`, once it started or gave up): every call is forgotten then.
+    #[cfg_attr(test, allow(dead_code))] // the lib's caller is called from JS only
+    pub fn remember(&self, on: bool) {
+        let mut s = self.state();
+        s.on = on;
+        if !on {
+            s.calls.clear();
+        }
+    }
+
+    /// Forgets call `key` (a write or a delete of its account makes its answer stale).
+    pub fn forget(&self, key: &str) {
+        self.state().calls.remove(key);
+    }
+
+    /// `f` as call `key` under `deadline` (`past`: what a call past it is). While remembering,
+    /// when `key` is a remembered call: its answer if it came (then it is forgotten), else `past`
+    /// again, starting nothing; and a new call past its deadline is remembered. Otherwise a plain
+    /// bounded call ([`within`]).
     pub fn call(
         &self,
         key: &str,
@@ -224,37 +273,27 @@ impl Remembered {
         f: impl FnOnce() -> Answer + Send + 'static,
     ) -> Answer {
         {
-            let mut slot = self.slot();
-            if let Some((k, held)) = slot.as_mut()
-                && k == key
-            {
-                if let Held::Waiting(rx) = held {
-                    match rx.try_recv() {
-                        Ok(a) => *held = Held::Answered(a),
-                        Err(std::sync::mpsc::TryRecvError::Empty) => return Err(past),
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                            *held = Held::Answered(Err(ended()));
-                        }
-                    }
+            let mut s = self.state();
+            if !s.on {
+                drop(s);
+                return within(deadline, past, f);
+            }
+            if let Some(held) = s.calls.get_mut(key) {
+                if !settle(held) {
+                    return Err(past);
                 }
-                if let Some((_, Held::Answered(a))) = slot.take() {
+                if let Some(Held::Answered(a)) = s.calls.remove(key) {
                     return a;
                 }
             }
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("fin-keychain".into())
-            .spawn(move || {
-                let _ = tx.send(f());
-            })
-            .map_err(|e| KcError::Other(e.to_string()))?;
+        let rx = spawn(f)?;
         match rx.recv_timeout(deadline) {
             Ok(a) => a,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                let mut slot = self.slot();
-                if slot.is_none() {
-                    *slot = Some((key.to_owned(), Held::Waiting(rx)));
+                let mut s = self.state();
+                if s.on {
+                    s.calls.insert(key.to_owned(), Held::Waiting(rx));
                 }
                 Err(past)
             }
@@ -262,23 +301,34 @@ impl Remembered {
         }
     }
 
-    /// Waits at most `limit` for the remembered call: `true` once none is waiting (it answered,
-    /// or there is none), so asking the same call again takes its answer.
+    /// Waits at most `limit` for any remembered call still waiting: `true` once one answered
+    /// (asking that call again takes its answer) or none waits; `false` while all still wait.
+    #[cfg_attr(test, allow(dead_code))] // the lib's caller is called from JS only
     pub fn wait(&self, limit: std::time::Duration) -> bool {
-        let mut slot = self.slot();
-        let Some((_, held)) = slot.as_mut() else {
-            return true;
-        };
-        let Held::Waiting(rx) = held else {
-            return true;
-        };
-        let answer = match rx.recv_timeout(limit) {
-            Ok(a) => a,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return false,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(ended()),
-        };
-        *held = Held::Answered(answer);
-        true
+        const STEP: std::time::Duration = std::time::Duration::from_millis(10);
+        let end = std::time::Instant::now() + limit;
+        loop {
+            {
+                let mut s = self.state();
+                let mut waiting = false;
+                for held in s.calls.values_mut() {
+                    if let Held::Waiting(_) = held {
+                        if settle(held) {
+                            return true;
+                        }
+                        waiting = true;
+                    }
+                }
+                if !waiting {
+                    return true;
+                }
+            }
+            let now = std::time::Instant::now();
+            if now >= end {
+                return false;
+            }
+            std::thread::sleep(STEP.min(end - now));
+        }
     }
 }
 
@@ -287,8 +337,86 @@ fn ended() -> KcError {
     KcError::Other("the keychain call ended without an answer".into())
 }
 
-/// The process's remembered keychain call ([`Remembered`]).
+/// The process's remembered keychain calls ([`Remembered`]).
 pub static REMEMBERED: Remembered = Remembered::new();
+
+/// The key a read of `account` is remembered by.
+fn get_key(account: &str) -> String {
+    format!("get:{account}")
+}
+
+/// A keychain whose every call runs on its own thread under `deadline` ([`timed_out`] past it),
+/// remembered in `memo` while the server starts (module docs). `raw` is the keychain itself,
+/// which may block (a dialog); tests give a fake one.
+pub struct Deadlined {
+    raw: std::sync::Arc<dyn Keychain>,
+    memo: &'static Remembered,
+    deadline: std::time::Duration,
+}
+
+impl Deadlined {
+    pub fn new(
+        raw: std::sync::Arc<dyn Keychain>,
+        memo: &'static Remembered,
+        deadline: std::time::Duration,
+    ) -> Self {
+        Deadlined {
+            raw,
+            memo,
+            deadline,
+        }
+    }
+}
+
+/// The OS keychain: `keyring` under [`DEADLINE`], remembered in [`REMEMBERED`].
+pub fn os() -> Deadlined {
+    Deadlined::new(std::sync::Arc::new(Keyring), &REMEMBERED, DEADLINE)
+}
+
+impl Keychain for Deadlined {
+    fn probe(&self) -> Result<(), KcError> {
+        let raw = self.raw.clone();
+        self.memo
+            .call("probe", self.deadline, timed_out(), move || {
+                raw.probe().map(|()| None)
+            })
+            .map(|_| ())
+    }
+
+    fn get(&self, account: &str) -> Result<Option<Vec<u8>>, KcError> {
+        let (raw, owned) = (self.raw.clone(), account.to_owned());
+        self.memo
+            .call(&get_key(account), self.deadline, timed_out(), move || {
+                raw.get(&owned)
+            })
+    }
+
+    fn set(&self, account: &str, value: &[u8]) -> Result<(), KcError> {
+        self.memo.forget(&get_key(account));
+        let (raw, account, value) = (self.raw.clone(), account.to_owned(), value.to_vec());
+        within(self.deadline, timed_out(), move || {
+            raw.set(&account, &value)
+        })
+    }
+
+    fn delete(&self, account: &str) -> Result<bool, KcError> {
+        self.memo.forget(&get_key(account));
+        let (raw, account) = (self.raw.clone(), account.to_owned());
+        within(self.deadline, timed_out(), move || raw.delete(&account))
+    }
+}
+
+/// The OS keychain itself through `keyring`: calls may block (a dialog), so only [`Deadlined`]
+/// runs them.
+pub struct Keyring;
+
+fn kc_err(e: keyring::Error) -> KcError {
+    match e {
+        keyring::Error::NoStorageAccess(inner) => KcError::Absent(inner.to_string()),
+        keyring::Error::PlatformFailure(inner) => KcError::Other(inner.to_string()),
+        other => KcError::Other(other.to_string()),
+    }
+}
 
 /// Before every keychain call: on Linux the default collection must be unlocked now (it may
 /// have locked since the vault opened), because `keyring` would unlock it, and that prompts.
@@ -298,54 +426,40 @@ fn unlocked_now() -> Result<(), KcError> {
     Ok(())
 }
 
-impl Keychain for OsKeychain {
+impl Keychain for Keyring {
     fn probe(&self) -> Result<(), KcError> {
-        REMEMBERED
-            .call("probe", DEADLINE, timed_out(), || {
-                unlocked_now()?;
-                // A read of an account no one writes: `NoEntry` is the healthy answer. On Linux it
-                // runs only once the default collection is known to be unlocked, so it cannot prompt.
-                match keyring::Entry::new(SERVICE, "probe:finisher").and_then(|e| e.get_secret()) {
-                    Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
-                    Err(e) => Err(kc_err(e)),
-                }
-            })
-            .map(|_| ())
+        unlocked_now()?;
+        // A read of an account no one writes: `NoEntry` is the healthy answer. On Linux it runs
+        // only once the default collection is known to be unlocked, so it cannot prompt.
+        match keyring::Entry::new(SERVICE, "probe:finisher").and_then(|e| e.get_secret()) {
+            Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(kc_err(e)),
+        }
     }
 
     fn get(&self, account: &str) -> Result<Option<Vec<u8>>, KcError> {
-        let key = format!("get:{account}");
-        let account = account.to_owned();
-        REMEMBERED.call(&key, DEADLINE, timed_out(), move || {
-            unlocked_now()?;
-            match keyring::Entry::new(SERVICE, &account).and_then(|e| e.get_secret()) {
-                Ok(v) => Ok(Some(v)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(kc_err(e)),
-            }
-        })
+        unlocked_now()?;
+        match keyring::Entry::new(SERVICE, account).and_then(|e| e.get_secret()) {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(kc_err(e)),
+        }
     }
 
     fn set(&self, account: &str, value: &[u8]) -> Result<(), KcError> {
-        let (account, value) = (account.to_owned(), value.to_vec());
-        bounded(move || {
-            unlocked_now()?;
-            keyring::Entry::new(SERVICE, &account)
-                .and_then(|e| e.set_secret(&value))
-                .map_err(kc_err)
-        })
+        unlocked_now()?;
+        keyring::Entry::new(SERVICE, account)
+            .and_then(|e| e.set_secret(value))
+            .map_err(kc_err)
     }
 
     fn delete(&self, account: &str) -> Result<bool, KcError> {
-        let account = account.to_owned();
-        bounded(move || {
-            unlocked_now()?;
-            match keyring::Entry::new(SERVICE, &account).and_then(|e| e.delete_credential()) {
-                Ok(()) => Ok(true),
-                Err(keyring::Error::NoEntry) => Ok(false),
-                Err(e) => Err(kc_err(e)),
-            }
-        })
+        unlocked_now()?;
+        match keyring::Entry::new(SERVICE, account).and_then(|e| e.delete_credential()) {
+            Ok(()) => Ok(true),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(e) => Err(kc_err(e)),
+        }
     }
 }
 
