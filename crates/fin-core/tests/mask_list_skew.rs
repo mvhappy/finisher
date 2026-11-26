@@ -226,9 +226,22 @@ fn older_reader_applies_a_track_restore_holding_masks() {
                 json!({ "op": "mask.add", "item": "c3", "id": "$j", "mask": {
                 "source": { "kind": "matte", "matte": "a2" } } }),
             ),
+            op(
+                json!({ "op": "keyframe.set", "item": "c3", "path": "masks.$k.feather",
+                       "at": secs(1), "value": 2.0, "interp": { "type": "linear" } }),
+            ),
+            op(
+                json!({ "op": "keyframe.set", "item": "c3", "path": "masks.$k.feather",
+                       "at": secs(3), "value": 8.0, "interp": { "type": "linear" } }),
+            ),
         ],
     );
     let before = log.state("main");
+    let keyed = |p: &Project| -> Vec<String> {
+        let c3 = &p.timelines[0].tracks[2].items[0];
+        c3.common.keyframes.keys().cloned().collect()
+    };
+    assert_eq!(keyed(&before), ["masks.mk1.feather"]);
     log.commit(
         "main",
         "tx-drop",
@@ -250,4 +263,12 @@ fn older_reader_applies_a_track_restore_holding_masks() {
     assert_eq!(state, known(&before), "every item back");
     let items = &state.timelines[0].tracks[2].items;
     assert_eq!(items.len(), 1);
+    // The entry's keyframes come back with the item as intended residue: the older reader
+    // holds them under a path it cannot resolve (inert until a newer writer reads the list).
+    assert_eq!(keyed(&state), ["masks.mk1.feather"]);
+    assert_eq!(
+        items[0].common.keyframes["masks.mk1.feather"].len(),
+        2,
+        "both keys kept"
+    );
 }

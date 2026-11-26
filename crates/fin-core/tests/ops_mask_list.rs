@@ -341,6 +341,67 @@ fn track_mask_cycle_is_refused() {
     );
 }
 
+/// A matte asset an entry names is in use: `asset.remove` is `ASSET_IN_USE`, as for the
+/// legacy mask; after the drop it goes.
+#[test]
+fn removing_a_matte_asset_in_use_is_refused() {
+    let p = base();
+    let p = apply(&p, vec![add("c1", "$k", matte("a2"))]).project;
+    let rm = op(json!({ "op": "asset.remove", "id": "a2" }));
+    let e = try_apply(&p, vec![rm.clone()]).unwrap_err();
+    assert_eq!(e.code, "ASSET_IN_USE");
+    assert_eq!(e.details["items"], json!(["c1"]));
+    let q = apply(&p, vec![drop_mask("c1", "mk1")]).project;
+    assert!(try_apply(&q, vec![rm]).is_ok());
+}
+
+/// The undo of a delete (`item.restore`) whose item's track mask closes a loop made since.
+#[test]
+fn item_restore_closing_a_cycle_is_refused() {
+    let p = base();
+    let p = apply(&p, vec![add("c3", "$k", track_src("t1"))]).project;
+    let gone = apply(&p, vec![delete("c3")]);
+    let p = apply(&gone.project, vec![add("c1", "$k", track_src("t3"))]);
+    let restore = gone.inverse.clone();
+    let e = apply_internal(&p.project, &tx(restore), &mut MemIds::after(&p.project)).unwrap_err();
+    assert_eq!(e.code, "MASK_CYCLE");
+    assert_eq!(e.details["tracks"], json!(["t1", "t3", "t1"]));
+}
+
+/// A move across tracks whose item's track mask closes a loop through another item's mask.
+#[test]
+fn item_move_closing_a_cycle_through_another_mask_is_refused() {
+    let p = base();
+    let p = apply(
+        &p,
+        vec![op(
+            json!({ "op": "track.add", "id": "$w", "timeline": "tl1", "kind": "video" }),
+        )],
+    )
+    .project;
+    let p = apply(
+        &p,
+        vec![insert("$d", "t4", secs(0), "a1", secs(0), secs(4))],
+    )
+    .project;
+    assert_eq!(item(&p, "c4").id, "c4");
+    let p = apply(
+        &p,
+        vec![
+            add("c1", "$k", track_src("t3")),
+            add("c4", "$k2", track_src("t1")),
+        ],
+    )
+    .project;
+    let mv = op(
+        json!({ "op": "item.move", "item": "c4", "track": "t3", "at": secs(10),
+                        "mode": "overwrite" }),
+    );
+    let e = try_apply(&p, vec![mv]).unwrap_err();
+    assert_eq!(e.code, "MASK_CYCLE");
+    assert_eq!(e.details["tracks"], json!(["t1", "t3", "t1"]));
+}
+
 #[test]
 fn removing_a_matte_track_in_use_is_refused() {
     let p = base();
