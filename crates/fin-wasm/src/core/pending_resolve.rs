@@ -3,6 +3,17 @@
 //! prediction when it predicted the record, else they are rebased past it) and its refusal
 //! (the rest are rebased without it). The construction is described in
 //! [`crate::core::pending_rebase`].
+//!
+//! Past its own record, the head's inverse in the frame is mirrored by that record whenever the
+//! head applied there under the record's ids, whatever the record's ops (#599): a held or
+//! mispredicted head's record is the same edit redone past the records, so what the rest do
+//! inside its range, or to an edge it moved, is kept as the server's serial commit keeps it. A
+//! genuinely different record (shifts of other sizes or another number of them, or the
+//! `apply_in` fallback, mirrored only by equal ops) still drops what it removes (`REMOVED`).
+//! Accepted degradation (fin-core's `Mapping`): an own record removing a range another author
+//! moved since the frame drops a later tx whose position the move carried that range over
+//! (`REMOVED` against the record), though the store commits it: a mirror recovers only what its
+//! earlier step removed, not what its later one does.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +22,7 @@ use fin_core::{
     Applied, ApplyEnv, CommittedTx, CoreError, MemIds, Project, TextMeasurer, apply_committed,
     rebase_tx_env,
 };
+use serde_json::Value;
 
 use crate::core::pending::{Event, Pending, wrong_state};
 use crate::core::pending_names::{bindings_of, localize, ns, rename, replace};
@@ -38,6 +50,34 @@ fn same_modulo_ids(
         return false;
     };
     rename(p, &renames) == r
+}
+
+/// Whether a conflict `e` found past the answered head `head` follows from it (the drop's
+/// `because`), judged by its first conflict (the one its message names; the error's whole
+/// `details` when it lists none). Past a committed head (`real`, its record's ids): when that
+/// conflict names the head (`againstTx`) or one of its entities. Past a refused one (`real`
+/// `None`, the rest rebased as if it had never been): unless it is against another record, as
+/// it is `REMOVED` against the head's inverse, or a conflict with the state with nothing else
+/// to blame. A conflict with another author's record never follows from the head, nor, past a
+/// committed head, one with the state there.
+pub(crate) fn follows_from(
+    e: &CoreError,
+    head: &str,
+    real: Option<&BTreeMap<String, String>>,
+) -> bool {
+    fn names(v: &Value, hit: &dyn Fn(&str) -> bool) -> bool {
+        match v {
+            Value::String(s) => hit(s),
+            Value::Array(a) => a.iter().any(|x| names(x, hit)),
+            Value::Object(m) => m.values().any(|x| names(x, hit)),
+            _ => false,
+        }
+    }
+    let first = e.details["conflicts"].get(0).unwrap_or(&e.details);
+    let Some(real) = real else {
+        return first["againstTx"].as_str().is_none_or(|t| t == head);
+    };
+    names(first, &|s| s == head || real.values().any(|id| id == s))
 }
 
 impl Pending {
@@ -74,8 +114,15 @@ impl Pending {
 
     /// The head applied in the frame (its entities named by `named`, the concat's names, when
     /// given: its record's ids or its exact prediction's), and the steps from there past it:
-    /// `[its form inverted, unmirrored; the records since the frame; extra]`, where a step of its
-    /// own txId holding the inverse's ops (the same edit, redone) mirrors the inverse.
+    /// `[its form inverted; the records since the frame; extra]`. When the head applied under
+    /// those ids, the step of its own txId (its record, or its exact prediction) mirrors the
+    /// inverse whatever its ops (#599): it is the same edit, redone past the records, as the
+    /// server's serial commit has it, so a later tx inside its range, or of an edge it moved, is
+    /// not judged against it. Positions are recovered through the pair when the two have the
+    /// same number of shifts, the paired ones of one size on the same track (fin-core's
+    /// `Mapping::recover`); otherwise (a genuinely different record) one the inverse removed is
+    /// still `REMOVED`. A head that applied only under fresh ids (the fallback) is
+    /// mirrored only by a step holding the inverse's ops; a refused one (`named` `None`), never.
     pub(crate) fn past_head(
         &self,
         named: Option<&BTreeMap<String, String>>,
@@ -84,9 +131,10 @@ impl Pending {
         let head = &self.entries[0];
         let frame = self.frame();
         let stx = head.tx(frame.rev, head.form.clone());
-        let a = match named {
-            Some(nb) => apply_committed(&frame.project, &stx, nb)
-                .or_else(|_| apply_in(&frame.project, &stx, ApplyEnv::default()))?,
+        let under_ids = named.and_then(|nb| apply_committed(&frame.project, &stx, nb).ok());
+        let mirrored = under_ids.is_some();
+        let a = match under_ids {
+            Some(a) => a,
             None => apply_in(&frame.project, &stx, ApplyEnv::default())?,
         };
         let newer: Vec<&CommittedTx> = self.records.iter().filter(|c| c.rev > frame.rev).collect();
@@ -96,9 +144,11 @@ impl Pending {
             s.mirror_of = s.mirror_of.map(|j| j + 1);
         }
         rest.extend(extra);
+        let mut pair = named.is_some();
         for mut s in rest {
-            if named.is_some() && s.tx_id == stx.tx_id && s.ops == steps[0].ops {
+            if pair && s.tx_id == stx.tx_id && (mirrored || s.ops == steps[0].ops) {
                 s.mirror_of = Some(0);
+                pair = false;
             }
             steps.push(s);
         }
@@ -154,7 +204,8 @@ impl Pending {
                 }
                 Err((t, off, e, concat_id)) => {
                     let tx_id = self.entries[t].tx_id.clone();
-                    let because = Some(self.entries[0].tx_id.clone());
+                    let head = &self.entries[0].tx_id;
+                    let because = follows_from(&e, head, real).then(|| head.clone());
                     self.remove(t, Some((localize(e, &concat_id, &tx_id, off), because)));
                 }
             }

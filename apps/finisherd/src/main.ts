@@ -57,6 +57,7 @@ import { LibrariesTag } from "./library/api.ts";
 import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
+import { AnalysesTag, makeAnalyses } from "./analysis/api.ts";
 import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
@@ -173,6 +174,8 @@ export const serve = ({
       });
       // The media cache (6B-1 Task 13) before the registry: an open project pins its entries (a failed open is logged, CACHE_IO).
       const mediaCache = yield* makeMediaCache(serverData, { log: (m) => logSink("warning", m) });
+      // The analysis cache (8C Tasks 14 and 17): adopts what a crash or a copy left, then serves `analysis.*`.
+      const analyses = yield* makeAnalyses(serverData, { log: (m) => logSink("warning", m) });
       // Agent and MCP credentials (5A Task 9; before the job engine, whose matte hooks check them, 6D Task 17 B3): proved through the handshake while live;
       // every request re-checks; expired ones are ended by the sweep, revoked ones at once.
       const credentials = new Credentials(Context.get(control, ControlStoreTag), keys.credentialMaster, Context.get(control, AuditTag), credentialOptions?.clock, (key) => writeKeyFile(join(authDir(serverData), KEY_FILES.credentialMaster), key));
@@ -470,6 +473,7 @@ export const serve = ({
           Layer.succeed(LibrariesTag, library),
           Layer.succeed(LibraryServiceTag, library),
           Layer.succeed(MediaCacheTag, mediaCache),
+          Layer.succeed(AnalysesTag, analyses),
           Layer.succeed(MediaProxyTag, mediaProxy),
           Layer.succeed(CapTokensTag, media.capTokens),
           Layer.succeed(KeysTag, keys),

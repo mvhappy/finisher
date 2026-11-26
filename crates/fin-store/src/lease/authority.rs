@@ -78,19 +78,21 @@ pub trait LeaseAuthority: Send + Sync + Debug {
 
 /// One server's attempts at a lease ([`Contender`]). `floor` gives the highest epoch the
 /// project's data already uses (its segments); it is asked right before each claim, so data
-/// written between attempts raises the next epoch.
+/// written between attempts raises the next epoch. An error refuses that claim
+/// (`LeaseState::Lost`; a takeover's `LEASE_TAKEOVER_REFUSED` `UNAVAILABLE`): a floor that may be
+/// too low is never claimed above (plan Task 7, 7.2).
 pub trait LeaseContender: Send {
     /// One attempt ([`Contender::try_acquire`]).
     fn try_acquire(
         &mut self,
-        floor: &mut dyn FnMut() -> u64,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, LeaseState>;
 
     /// `fin project takeover [--confirm]` ([`Contender::takeover`]).
     fn takeover(
         &mut self,
         confirm: bool,
-        floor: &mut dyn FnMut() -> u64,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, CoreError>;
 }
 
@@ -189,7 +191,7 @@ impl LeaseAuthority for FolderLeaseAuthority {
 impl LeaseContender for Contender {
     fn try_acquire(
         &mut self,
-        floor: &mut dyn FnMut() -> u64,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, LeaseState> {
         self.try_acquire_with(floor)
             .map(|l| Box::new(l) as Box<dyn HeldLease>)
@@ -198,7 +200,7 @@ impl LeaseContender for Contender {
     fn takeover(
         &mut self,
         confirm: bool,
-        floor: &mut dyn FnMut() -> u64,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, CoreError> {
         self.takeover_with(confirm, floor)
             .map(|l| Box::new(l) as Box<dyn HeldLease>)

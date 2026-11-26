@@ -13,6 +13,8 @@ import { ControlStoreTag } from "../control/db.ts";
 import { finError, toFinError } from "../errors.ts";
 import { ModelManager } from "./models.ts";
 import { modelHandlers, modelWatchSlots } from "./models-rpc.ts";
+import { AnalysesTag } from "./api.ts";
+import { type AnalysisRpcDeps, analysisHandlers } from "./rpc.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -72,3 +74,18 @@ export function modelRpcs(w: ModelWiring) {
     "models.rm": (req: { models: ReadonlyArray<string> }, o: object) => Effect.flatMap(with_(), (h) => h["models.rm"](req, o)),
   };
 }
+
+/**
+ * The `analysis.*` read handlers (8C Task 17, read half) over the server's one `Analyses`
+ * service (`makeAnalyses`, opened in `main.ts`); a server without it answers `SERVER_UNAVAILABLE`.
+ */
+export const analysisRpcsLive = (w: Omit<AnalysisRpcDeps, "analyses">) =>
+  Effect.map(Effect.serviceOption(AnalysesTag), (a) =>
+    Option.match(a, {
+      onSome: (analyses) => analysisHandlers({ ...w, analyses }),
+      onNone: () => {
+        const none = () => Effect.fail(finError("SERVER_UNAVAILABLE", "this server has no analysis cache", {}));
+        return { "analysis.get": none, "analysis.marks": none, "analysis.status": none } as unknown as ReturnType<typeof analysisHandlers>;
+      },
+    }),
+  );

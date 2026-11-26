@@ -58,6 +58,7 @@ export const STORED_DEFS = new Map([
   ["Probe", "fin-probe's Probe as stored in the library (probe)"],
   ["Project", "the whole project model (project.create --dry-run's project), as snapshot.get's"],
   ["Shift", "a committed diff's ripple shift (diff.shifts[], log tx.shifts[])"],
+  ["Transcript", "a transcript artifact as the analysis cache stores it (analysis.get's transcript: a slice of its items)"],
   ["VideoInfo", "an asset's video stream as the model stores it (asset.reprobe's video; its display keeps its name)"],
 ]);
 

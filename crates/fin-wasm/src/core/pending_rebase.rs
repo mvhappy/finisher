@@ -22,7 +22,7 @@
 //!   rest continue from their parts of the last prediction, the record's real ids written for
 //!   the placeholders they name, over the frame at `h`. Otherwise (a difference only the server
 //!   makes, or a held queue) they are rebased as when it is refused, with its record among the
-//!   records (mirroring the inverse when it holds the same ops).
+//!   records (its record mirroring the inverse whenever the head applied under its ids, #599).
 //! - **A refusal** of the sent tx (`reject`, [`crate::core::pending_resolve`]): the rest are
 //!   rebased with `rebase_apply` over `[its form inverted, unmirrored; the records since]`, with
 //!   the base-frame preparation (`places`, `anchors`) on their own frame; a tx that then

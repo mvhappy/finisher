@@ -82,6 +82,8 @@ const ROOTS = [
   "RegistryList",
   "RegistryStatus",
   "WaveResult",
+  // 8C Task 17: `analysis.marks`'s marks (`contracts/analysis.ts`).
+  "Marks",
   // #618: the agent enums the journal writer sends on fin-core's wire forms (contracts' `Harness`,
   // `Mode`, `Weights`, `CostBasis`, `ApprovalKind` are these).
   "Harness",

@@ -81,7 +81,7 @@ use super::clock::{ProbeSample, ServerClock};
 use super::record::{self, LeaseRecord, Seen};
 use super::refusal::refused;
 use super::registry::{self, Mine};
-use super::{Lease, LeaseState, Params, ServerLock, server_lock, valid_server_id};
+use super::{Lease, LeaseLost, LeaseState, Params, ServerLock, server_lock, valid_server_id};
 use own_lost::OwnLost;
 
 /// A server that wants the lease of one folder. Keep one across attempts: staleness needs two
@@ -215,7 +215,7 @@ impl Contender {
     /// [`Contender::try_acquire`], asking `floor` for the data's highest epoch before a claim.
     pub(crate) fn try_acquire_with(
         &mut self,
-        floor: &mut dyn FnMut() -> u64,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Lease, LeaseState> {
         match self
             .observe(true)
@@ -254,7 +254,7 @@ impl Contender {
     pub(crate) fn takeover_with(
         &mut self,
         confirm: bool,
-        floor: &mut dyn FnMut() -> u64,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Lease, CoreError> {
         let auto = self.params.auto_takeover;
         let verdict = self

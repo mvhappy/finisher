@@ -50,7 +50,7 @@ use fin_core::layout::TextMeasurer;
 use serde_json::json;
 
 use crate::folder::{Backends, LocalFolder, SegmentStore};
-use crate::lease::authority::FolderLeaseAuthority;
+use crate::lease::authority::{FolderLeaseAuthority, LeaseAuthority};
 use crate::lease::{MonoClock, Params, ServerLock, SystemClock};
 use crate::project_file::{self, ProjectFile};
 use crate::storage_kind::{self, StorageKind};
@@ -110,9 +110,10 @@ impl OpenOptions {
         crate::locality::check(data_dir, "project data", allow)
     }
 
-    /// The folder a store on `project_dir` works on ([`Backends::folder`]). Until the lease
-    /// has its own seam (plan Tasks 6–7) the lease lives beside the files at `project_dir`,
-    /// so a folder that is not that directory on this machine is refused (`DB_ERROR`).
+    /// The folder a store on `project_dir` works on ([`Backends::folder`]). The default lease
+    /// authority keeps its files in `project_dir/.finisher`, so a folder that is not that
+    /// directory on this machine needs an authority of its own ([`Backends::authority`]):
+    /// without one it is refused (`DB_ERROR`).
     pub(crate) fn folder_for(
         &self,
         project_dir: &Path,
@@ -120,11 +121,34 @@ impl OpenOptions {
         match &self.backends.folder {
             None => Ok(Arc::new(LocalFolder::open(project_dir.to_path_buf()))),
             Some(f) if f.local_root() == Some(project_dir) => Ok(f.clone()),
+            Some(f) if self.backends.authority.is_some() => Ok(f.clone()),
             Some(f) => Err(
                 CoreError::new("DB_ERROR", "a custom folder needs a lease authority")
                     .with_details(json!({ "folder": format!("{f:?}") }))
                     .into(),
             ),
+        }
+    }
+
+    /// The lease authority of a store on `project_dir` ([`Backends::authority`]); by default
+    /// lease v3 on the files in `project_dir/.finisher`, under the server-data `lock` (none
+    /// for a store that only observes).
+    pub(crate) fn authority_for(
+        &self,
+        project_dir: &Path,
+        lock: Option<(Params, ServerLock)>,
+    ) -> Arc<dyn LeaseAuthority> {
+        if let Some(a) = &self.backends.authority {
+            return a.clone();
+        }
+        let dot = project_dir.join(".finisher");
+        match lock {
+            Some((params, lock)) => Arc::new(FolderLeaseAuthority::new(&dot, params, Some(lock))),
+            None => Arc::new(FolderLeaseAuthority::new(
+                &dot,
+                self.params(StorageKind::Local),
+                None,
+            )),
         }
     }
 
@@ -283,9 +307,10 @@ impl Store {
         opts: &OpenOptions,
     ) -> Store {
         let params = opts.params(kind);
-        let authority = opts.backends.authority.clone().unwrap_or_else(|| {
-            // `<server-data>/projects/<id>/lease.lock`; the restart shortcut only where an OS
-            // lock means something (local storage).
+        // The server-data lock `<server-data>/projects/<id>/lease.lock`, for the default
+        // authority only; the restart shortcut only where an OS lock means something (local
+        // storage).
+        let lock = opts.backends.authority.is_none().then(|| {
             let data_dir = db_path.parent().unwrap_or(Path::new("."));
             let lock = ServerLock {
                 path: data_dir.join("lease.lock"),
@@ -293,9 +318,9 @@ impl Store {
                     && storage_kind::detect(data_dir, None) == StorageKind::Local
                     && storage_kind::local_disk::is_local_disk(data_dir),
             };
-            let dot = project_dir.join(".finisher");
-            Arc::new(FolderLeaseAuthority::new(&dot, params.clone(), Some(lock)))
+            (params.clone(), lock)
         });
+        let authority = opts.authority_for(project_dir, lock);
         let ctl = tick::LeaseCtl::new(params, authority);
         let commits = Arc::new(crate::rebuild::Commits::default());
         let mut conn = conn;

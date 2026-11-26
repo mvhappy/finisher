@@ -52,12 +52,9 @@ export interface ErrorDetails {
   ALREADY_LINKED: {
     [k: string]: unknown;
   };
-  ANALYSIS_FAILED: {
-    [k: string]: unknown;
-  };
-  ANALYSIS_LANGUAGE_UNSUPPORTED: {
-    [k: string]: unknown;
-  };
+  ANALYSIS_FAILED: AnalysisFailed;
+  ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupported;
+  ANALYZER_NOT_FOUND: AnalyzerNotFound;
   APPLY_INVALID: {
     [k: string]: unknown;
   };
@@ -79,9 +76,8 @@ export interface ErrorDetails {
   APPROVAL_REQUIRED: {
     [k: string]: unknown;
   };
-  ARTIFACT_STALE: {
-    [k: string]: unknown;
-  };
+  ARTIFACT_NOT_FOUND: ArtifactNotFound;
+  ARTIFACT_STALE: ArtifactStale;
   ASSET_CHANGED: {
     [k: string]: unknown;
   };
@@ -1378,9 +1374,7 @@ export interface ErrorDetails {
   WATCH_OVERFLOW: {
     [k: string]: unknown;
   };
-  WORD_RANGE_INVALID: {
-    [k: string]: unknown;
-  };
+  WORD_RANGE_INVALID: WordRangeInvalid;
   WORKER_CRASHED: {
     [k: string]: unknown;
   };
@@ -1402,6 +1396,99 @@ export interface ErrorDetails {
   WORKSPACE_FULL: {
     [k: string]: unknown;
   };
+}
+/**
+ * `ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,
+ * `assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its
+ * `reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the
+ * transcript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its
+ * bytes are not its recorded hash (`rule: contentBlake3`). Analyze again.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AnalysisFailed".
+ */
+export interface AnalysisFailed {
+  artifact?: string | null;
+  at?: string | null;
+  model?: string | null;
+  reason?: string | null;
+  rule?: string | null;
+  stage: string;
+}
+/**
+ * `ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`
+ * lists the tags it takes.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AnalysisLanguageUnsupported".
+ */
+export interface AnalysisLanguageUnsupported {
+  language: string;
+  supported: string[];
+}
+/**
+ * `ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the
+ * named `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AnalyzerNotFound".
+ */
+export interface AnalyzerNotFound {
+  analyzer?: string | null;
+  kind?: string | null;
+  language?: string | null;
+}
+/**
+ * `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By
+ * ref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`
+ * marks those `served`); by an asset of the project, the newest artifact of the kind made
+ * from its fingerprint does, and then serves it. One out of reach answers the same.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ArtifactNotFound".
+ */
+export interface ArtifactNotFound {
+  /**
+   * The ref asked for (`ar:<kind>:<hex16>`).
+   */
+  artifact?: string | null;
+  /**
+   * The asset asked for.
+   */
+  asset?: string | null;
+  /**
+   * The kind asked for with an asset.
+   */
+  kind?: string | null;
+}
+/**
+ * `ARTIFACT_STALE` (pl §13): an artifact is not the one the caller holds. No `reason`: a
+ * caption cites `artifact`, which is not the `current` transcript and was not given
+ * (`caption.resync`); `wordsChanged` (8C Task 19): caption `item`'s `words` no longer stand
+ * for `wordRange` of `artifact`; `content` (`analysis.get`): `expected`, the first page's
+ * content hash sent as `expect`, is not the artifact's now (`actual`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ArtifactStale".
+ */
+export interface ArtifactStale {
+  actual?: string | null;
+  artifact: string;
+  current?: string | null;
+  expected?: string | null;
+  item?: string | null;
+  reason?: string | null;
+  /**
+   * `[first, end)` of the cited transcript.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  wordRange?: [number, number] | null;
+  /**
+   * How many words the caption holds.
+   */
+  words?: number | null;
 }
 /**
  * `ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.
@@ -1722,6 +1809,39 @@ export interface ServerTooOld {
    */
   serverSchema: number;
 }
+/**
+ * `WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller
+ * addressed (a range or a quote); `reason`: `syntax`, `reversed`, `outOfRange`
+ * (`transcriptWords`), `outsideClip` (`clip`), `quoteNotFound` / `quoteAmbiguous`
+ * (`candidates`, a few, and `count`), `remapEmpty` / `remapAmbiguous` (`sourceMs`, `current`,
+ * `remapped`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "WordRangeInvalid".
+ */
+export interface WordRangeInvalid {
+  candidates?: string[] | null;
+  clip?: string | null;
+  count?: number | null;
+  /**
+   * The current transcript's ref.
+   */
+  current?: string | null;
+  reason: string;
+  /**
+   * The caption was remapped from another transcript.
+   */
+  remapped?: boolean | null;
+  /**
+   * The old range's source span `[startMs, endMs]`.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  sourceMs?: [number, number] | null;
+  transcriptWords?: number | null;
+  words: string;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /**
@@ -1735,6 +1855,43 @@ export const stored = <A>(name: string): Schema.Codec<A> =>
     .check(Schema.makeFilter(() => true, { toJsonSchema: () => ({ "x-stored": name }) }))
     .pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false }))) as unknown as Schema.Codec<A>;
 
+export const AnalysisFailedSchema = Schema.Struct({
+  artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stage: Schema.String,
+});
+export const analysisFailedMatches: Same<typeof AnalysisFailedSchema.Type, AnalysisFailed> = true;
+export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
+  language: Schema.String,
+  supported: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const analysisLanguageUnsupportedMatches: Same<typeof AnalysisLanguageUnsupportedSchema.Type, AnalysisLanguageUnsupported> = true;
+export const AnalyzerNotFoundSchema = Schema.Struct({
+  analyzer: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  language: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const analyzerNotFoundMatches: Same<typeof AnalyzerNotFoundSchema.Type, AnalyzerNotFound> = true;
+export const ArtifactNotFoundSchema = Schema.Struct({
+  artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const artifactNotFoundMatches: Same<typeof ArtifactNotFoundSchema.Type, ArtifactNotFound> = true;
+export const ArtifactStaleSchema = Schema.Struct({
+  actual: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  artifact: Schema.String,
+  current: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  wordRange: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
+  words: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const artifactStaleMatches: Same<typeof ArtifactStaleSchema.Type, ArtifactStale> = true;
 export const AssetHashMissingSchema = Schema.Struct({
   assets: Schema.mutable(Schema.Array(Schema.String)),
 });
@@ -1835,9 +1992,26 @@ export const ServerTooOldSchema = Schema.Struct({
   serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const serverTooOldMatches: Same<typeof ServerTooOldSchema.Type, ServerTooOld> = true;
+export const WordRangeInvalidSchema = Schema.Struct({
+  candidates: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  clip: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  current: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+  remapped: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  sourceMs: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Tuple([Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)), Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))])))),
+  transcriptWords: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  words: Schema.String,
+});
+export const wordRangeInvalidMatches: Same<typeof WordRangeInvalidSchema.Type, WordRangeInvalid> = true;
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
+  ANALYSIS_FAILED: AnalysisFailedSchema,
+  ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupportedSchema,
+  ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
+  ARTIFACT_NOT_FOUND: ArtifactNotFoundSchema,
+  ARTIFACT_STALE: ArtifactStaleSchema,
   ASSET_HASH_MISSING: AssetHashMissingSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
@@ -1853,4 +2027,5 @@ export const ERROR_DETAILS_SCHEMA = {
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
   SERVER_TOO_OLD: ServerTooOldSchema,
+  WORD_RANGE_INVALID: WordRangeInvalidSchema,
 } as const;
