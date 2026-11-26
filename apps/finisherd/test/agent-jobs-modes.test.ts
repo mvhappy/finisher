@@ -213,8 +213,9 @@ describe("sessions on a server", () => {
     expect(look).toMatchObject({ kind: "media.look", owner: { kind: "agent", id: s.id } });
     const listen = await jobOf(client, await client.call("media.listen", { projectId, wait: false }));
     expect(listen).toMatchObject({ kind: "media.listen", owner: { kind: "agent", id: s.id } });
-    const wave = ok<{ job?: string; state: string }>(await client.call("media.waveform", { projectId, asset, wait: false }));
-    expect(wave.job === undefined ? "media.waveform" : ok<JobView>(await client.call("jobs.get", { job: wave.job })).kind).toBe("media.waveform");
+    // `job` is null when the waveform is cached or the server's own background job makes it (#571).
+    const wave = ok<{ job: string | null; state: string }>(await client.call("media.waveform", { projectId, asset, wait: false }));
+    expect(wave.job === null ? "media.waveform" : ok<JobView>(await client.call("jobs.get", { job: wave.job })).kind).toBe("media.waveform");
     // Thumbnails of an audio asset are the kind's own refusal, never the mode's.
     for (const tag of ["media.thumbs", "media.pcm", "media.proxy", "media.probeDeep"]) {
       const e = await client.call(tag, { projectId, asset, ...(tag === "media.thumbs" ? { at: ["0"] } : {}), ...(tag === "media.probeDeep" ? {} : { wait: false }) });
