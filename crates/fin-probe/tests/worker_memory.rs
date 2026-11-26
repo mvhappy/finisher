@@ -161,7 +161,10 @@ fn two_tracks_at_the_worker_limit_fit_the_workers_memory() {
         );
         // A frame reader and an audio reader of one source (`open_audio`) hold no more than one
         // full open, and the audio reader's open peaks at half a full one's bound.
-        assert!(vp <= WORKER_HEAP_PEAK && vh + ah <= WORKER_HEAP_HELD, "{name}");
+        assert!(
+            vp <= WORKER_HEAP_PEAK && vh + ah <= WORKER_HEAP_HELD,
+            "{name}"
+        );
         assert!(ap <= WORKER_HEAP_PEAK / 2, "{name}: audio {ap}");
     }
 }
