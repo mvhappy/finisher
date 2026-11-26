@@ -135,6 +135,9 @@ pub(super) struct Faults {
     pub(super) crash_before_publish: bool,
     pub(super) deny_claims: u32,
     pub(super) no_links: bool,
+    /// The next heartbeat writes that land damaged, and whether each also reports an error.
+    pub(super) torn_writes: VecDeque<bool>,
+    pub(super) crash_after_placeholder: bool,
 }
 
 pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
@@ -160,6 +163,29 @@ pub fn fault_record_reads_for_test(dir: &Path, skip: usize, fault: ReadFault, n:
 #[doc(hidden)]
 pub fn crash_before_publishing_record_for_test(dir: &Path) {
     faults(dir, |f| f.crash_before_publish = true);
+}
+
+/// Test hook: the next `n` heartbeat writes of `dir/lease.json` land damaged (one byte off:
+/// a write torn on the share); with `fails` each also reports an error, else it reports
+/// success and only the read-back can tell.
+#[doc(hidden)]
+pub fn tear_record_writes_for_test(dir: &Path, n: usize, fails: bool) {
+    faults(dir, |f| {
+        f.torn_writes = std::iter::repeat_n(fails, n).collect()
+    });
+}
+
+/// Whether the heartbeat write about to happen in `dir` lands torn
+/// ([`tear_record_writes_for_test`]), and if so whether it also fails.
+pub(super) fn torn_write(dir: &Path) -> Option<bool> {
+    faults(dir, |f| f.torn_writes.pop_front())
+}
+
+/// Test hook: the next acquisition that creates `dir/lease.json` without hard links "crashes"
+/// right after it created the (empty) name, before it moved its record in.
+#[doc(hidden)]
+pub fn crash_after_placeholder_for_test(dir: &Path) {
+    faults(dir, |f| f.crash_after_placeholder = true);
 }
 
 /// Test hook: publishing a new `lease.json` in `dir` finds no hard links (FAT, macOS smbfs),

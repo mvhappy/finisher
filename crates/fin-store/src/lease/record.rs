@@ -114,6 +114,9 @@ pub fn decode(bytes: &[u8]) -> Option<LeaseRecord> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Seen {
     Missing,
+    /// Present and empty: the name a publish without hard links created before it moved its
+    /// record in (`acquire::publish`). No record; a crash between the two leaves it.
+    Placeholder,
     /// Present, but not one valid record (bad CRC, torn, newer version): the raw bytes.
     Corrupt(Vec<u8>),
     Valid(LeaseRecord),
@@ -139,6 +142,7 @@ pub(crate) fn read_with(path: &Path, bytes: &dyn Fn() -> io::Result<Vec<u8>>) ->
             return seen;
         }
         match bytes() {
+            Ok(bytes) if bytes.is_empty() => return Ok(Seen::Placeholder),
             Ok(bytes) => {
                 return Ok(match decode(&bytes) {
                     Some(r) => Seen::Valid(r),
@@ -162,7 +166,8 @@ const SETTLE_READS: u32 = 10;
 /// in-place write caught halfway, settles into one valid record.
 const SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// [`read`], re-reading a [`Seen::Corrupt`] up to [`SETTLE_READS`] times. Still corrupt
+/// [`read`], re-reading a [`Seen::Corrupt`] (or an empty read: a holder's record is never
+/// empty, so that read was short) up to [`SETTLE_READS`] times. Still corrupt
 /// after that is returned as such; the holder then cannot tell, and retries (the self-fence
 /// deadline bounds it).
 pub(crate) fn read_settled(path: &Path) -> io::Result<Seen> {
@@ -177,7 +182,7 @@ pub(crate) fn read_settled_with(
     let read = |path: &Path| read_with(path, bytes);
     let mut seen = read(path);
     for _ in 0..SETTLE_READS {
-        if !matches!(seen, Ok(Seen::Corrupt(_))) {
+        if !matches!(seen, Ok(Seen::Corrupt(_) | Seen::Placeholder)) {
             break;
         }
         std::thread::sleep(SETTLE_DELAY);

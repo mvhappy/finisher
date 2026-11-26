@@ -7,7 +7,7 @@ use std::path::Path;
 use super::super::record::{self, LeaseRecord, Seen};
 use super::super::registry;
 use super::super::{Lease, LeaseState, Previous, claim, server_lock};
-use super::publish::{create_record, remove_temps};
+use super::publish::{create_record, remove_temps, replace_placeholder};
 use super::{Contender, Expected};
 use crate::fsio;
 use fin_core::CoreError;
@@ -80,7 +80,7 @@ impl Contender {
             .map_err(|e| lost(format!("cannot list {}: {e}", self.dir.display())))?;
         let floor = match &expected {
             Expected::Record(r) => r.epoch,
-            Expected::Missing | Expected::Corrupt(_) => 0,
+            Expected::Missing | Expected::Placeholder | Expected::Corrupt(_) => 0,
         };
         // 1. Another acquisition in progress.
         let server_now = self
@@ -145,6 +145,9 @@ impl Contender {
         // 3. Unchanged since judged? 4. Then write.
         let wrote = match (&expected, record::read(&path)) {
             (Expected::Missing, Ok(Seen::Missing)) => create_record(&self.dir, &path, &bytes),
+            (Expected::Placeholder, Ok(Seen::Placeholder)) => {
+                replace_placeholder(&self.dir, &path, &bytes)
+            }
             (Expected::Record(r), Ok(Seen::Valid(now))) if now == *r => {
                 fsio::write_in_place(&path, &bytes)
             }
@@ -198,7 +201,7 @@ impl Contender {
         let previous = Previous {
             record: match &expected {
                 Expected::Record(r) => Some(r.server_id.clone()),
-                Expected::Missing | Expected::Corrupt(_) => None,
+                Expected::Missing | Expected::Placeholder | Expected::Corrupt(_) => None,
             },
             damaged: matches!(expected, Expected::Corrupt(_)),
             claims: claims
@@ -230,7 +233,7 @@ fn restore(path: &Path, expected: &Expected) {
     let _ = match expected {
         Expected::Record(r) => fsio::write_in_place(path, &record::encode(r)),
         Expected::Corrupt(b) => fsio::write_in_place(path, b),
-        Expected::Missing => Ok(()),
+        Expected::Missing | Expected::Placeholder => Ok(()),
     };
 }
 
@@ -239,6 +242,7 @@ fn changed(seen: Seen) -> LeaseState {
     let (holder, epoch) = match seen {
         Seen::Valid(r) => (r.holder, r.epoch),
         Seen::Missing => ("unknown (lease.json is missing)".to_string(), 0),
+        Seen::Placeholder => ("unknown (lease.json is empty)".to_string(), 0),
         Seen::Corrupt(_) => ("unknown (lease.json is damaged)".to_string(), 0),
     };
     LeaseState::HeldElsewhere {

@@ -23,8 +23,8 @@
 //! | Sync folders: never automatic, only with confirmation | spec §3.5 table, "On sync folders" |
 //! | Every acquisition takes a fresh epoch through a claim | spec §3.5 "Claims and epochs" |
 //! | After acquiring, claims below the epoch are deleted | spec §3.5 "Claims and epochs" |
-//! | Missing `lease.json` beside any claim = held | spec §3.5 "Record"; §27.9 (Windows not-found cache) |
-//! | Unreadable or bad checksum: held when acquiring; when fencing, the write is refused and the lease lost at the self-fence deadline (`fence`) | spec §3.5 "Record", "nothing is lost until the self-fence deadline"; spike comparison (§3.13 item 3) |
+//! | Missing (or empty: a no-hard-links publish cut short) `lease.json` beside any claim = held | spec §3.5 "Record"; §27.9 (Windows not-found cache) |
+//! | Unreadable or bad checksum: held when acquiring; when fencing, the write is refused and the lease lost at the self-fence deadline (`fence`), unless our own failed write tore it and no claim is above ours: rewritten (`heartbeat`, #55) | spec §3.5 "Record", "nothing is lost until the self-fence deadline"; spike comparison (§3.13 item 3) |
 //! | A record naming a lower epoch (or another server) over ours: lost, never rewritten (the spike rewrote) | spec §3.5 "Heartbeat and fencing" |
 //! | The epoch is checked before every write and after every heartbeat | spec §3.5 "Fencing" |
 //! | Self-fence at last successful heartbeat + 2×TTL, monotonic | spec §3.5 "Fencing" |
@@ -90,8 +90,9 @@ pub use clock::{MonoClock, ServerClock, SystemClock};
 use fence::Fence;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use hooks::{
-    HangPoint, LeaseHooks, ReadFault, crash_before_publishing_record_for_test,
-    deny_claim_creates_for_test, fault_record_reads_for_test, no_hard_links_for_test,
+    HangPoint, LeaseHooks, ReadFault, crash_after_placeholder_for_test,
+    crash_before_publishing_record_for_test, deny_claim_creates_for_test,
+    fault_record_reads_for_test, no_hard_links_for_test, tear_record_writes_for_test,
 };
 pub use previous::Previous;
 use record::LeaseRecord;
@@ -277,6 +278,8 @@ struct Io {
     clock: ServerClock,
     /// What this lease last wrote and verified (or adopted, see [`Inner::verify`]).
     last: LeaseRecord,
+    /// Our last write may have left `lease.json` torn (`heartbeat`, step 3).
+    torn: bool,
 }
 
 struct Status {
@@ -334,6 +337,7 @@ impl Lease {
             io: Mutex::new(Io {
                 clock,
                 last: record,
+                torn: false,
             }),
             status: Mutex::new(Status {
                 lost: None,

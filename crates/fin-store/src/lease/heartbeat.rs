@@ -10,7 +10,13 @@
 //!    that fails, a record that does not read as one valid record even after re-reading (a
 //!    torn SMB read), or a listing that fails is a failed beat. The record is only rewritten
 //!    after this passed, so a deleted `lease.json` is never recreated (`write_in_place` never
-//!    creates either), and nothing is written over a record we could not read;
+//!    creates either), and nothing is written over a record we could not read, with one
+//!    exception: **our own torn record** (#55). After a write of ours failed or did not read
+//!    back as one valid record, a record that still does not decode is most likely that write
+//!    landing in part, and while no claim above our epoch exists (of any age) nobody else can
+//!    be writing it: every acquirer claims above every epoch first. Then the beat writes our
+//!    record over it, as an acquisition does after its own torn write; without that the
+//!    holder would fence itself and the folder would need `takeover --confirm`;
 //! 4. right before writing, in memory: the lease was not dropped, not lost, and the
 //!    self-fence deadline has not passed. Steps 1–3 can stall for any time (a hung share, a
 //!    machine asleep), and a stalled beat must not write as holder after it should have
@@ -18,7 +24,8 @@
 //! 5. rewrite it in place with `heartbeat + 1` and the stamp;
 //! 6. "checked after every heartbeat": read it back (our id and epoch, and at least our new
 //!    heartbeat; failing, torn or an older heartbeat of ours is a failed beat, missing or
-//!    another record is lost) and list claims again; then
+//!    another record is lost; a torn one is rewritten once first, while no claim above our
+//!    epoch exists) and list claims again; then
 //!    the deadline once more, measured from the *previous* success: a beat that finished past
 //!    it revives nothing.
 //!
@@ -32,14 +39,14 @@
 //! in a beat is caught and loses the lease. It ends when the lease is lost or dropped, and
 //! then tells the registry that this process no longer writes the record.
 
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Instant;
 
 use super::clock::lock;
-use super::record::{self, LeaseRecord};
-use super::{Fence, Inner, RETRY_AFTER, registry};
+use super::record::{self, LeaseRecord, Seen};
+use super::{Fence, Inner, RETRY_AFTER, claim, registry};
 use crate::fsio;
 
 enum Failed {
@@ -131,7 +138,16 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     let now = inner.now();
     let stamp = io.clock.now_server_ms(now).ok_or(Failed::Retry)?;
     let fenced = |f| fence_failed(inner, f);
-    inner.verify(&mut io).map_err(fenced)?;
+    let path = inner.path();
+    match inner.verify(&mut io) {
+        Ok(()) => io.torn = false,
+        // Our own write may have torn it (module docs, step 3): written over below.
+        Err(Fence::Unsure(_))
+            if io.torn
+                && matches!(record::read(&path), Ok(Seen::Corrupt(_)))
+                && no_claim_above(inner) => {}
+        Err(f) => return Err(fenced(f)),
+    }
     inner.no_newer_claim(Some(stamp)).map_err(fenced)?;
     #[cfg(any(test, feature = "test-hooks"))]
     inner.hang.at(super::HangPoint::BeatBeforeWrite);
@@ -146,7 +162,6 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
         probe_server_ms: stamp,
         ..io.last.clone()
     };
-    let path = inner.path();
     // `.finisher` replaced by a link: the lease there is not this folder's. Any other failure
     // of the check (a share dropping for a moment) is a failed beat, as a failed write is.
     if let Err(e) = crate::reserved::no_links(path.parent().unwrap_or(&path)) {
@@ -156,14 +171,17 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
         inner.doubt();
         return Err(Failed::Retry);
     }
-    match fsio::write_in_place(&path, &record::encode(&next)) {
+    let bytes = record::encode(&next);
+    match write(inner, &path, &bytes) {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Err(Failed::Lost("lease.json is missing".to_string()));
         }
         // It may have landed anyway (the next fence adopts it: same server id and epoch), or
-        // in part, leaving a torn record: the next commit must not trust the last check.
+        // in part, leaving a torn record (the next beat writes over it, step 3): the next
+        // commit must not trust the last check.
         Err(_) => {
+            io.torn = true;
             inner.doubt();
             return Err(Failed::Retry);
         }
@@ -172,7 +190,18 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     // of ours says it did not (or not yet visibly): a failed beat, not a success that would
     // move the deadline. If it did land, the next beat's fence adopts it (same server id and
     // epoch).
-    match record::read_settled(&path) {
+    // A torn read-back is our write landing badly: rewritten once while no claim above ours
+    // exists and the deadline holds, as an acquisition does.
+    let mut seen = record::read_settled(&path);
+    if matches!(seen, Ok(Seen::Corrupt(_)))
+        && inner.deadline().is_ok()
+        && crate::reserved::no_links(path.parent().unwrap_or(&path)).is_ok()
+        && no_claim_above(inner)
+        && write(inner, &path, &bytes).is_ok()
+    {
+        seen = record::read_settled(&path);
+    }
+    match seen {
         Ok(record::Seen::Valid(r))
             if r.server_id == next.server_id
                 && r.epoch == next.epoch
@@ -192,7 +221,8 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
                 "lease.json is missing right after our heartbeat".to_string(),
             ));
         }
-        Ok(record::Seen::Corrupt(_)) | Err(_) => {
+        Ok(record::Seen::Corrupt(_) | record::Seen::Placeholder) | Err(_) => {
+            io.torn = true;
             inner.doubt();
             return Err(Failed::Retry);
         }
@@ -204,6 +234,7 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     inner.deadline().map_err(|l| Failed::Lost(l.reason))?;
     registry::wrote(&inner.key, &next);
     io.last = next;
+    io.torn = false;
     drop(io);
     let mut s = lock(&inner.status);
     if now > s.last_ok {
@@ -211,4 +242,28 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     }
     s.heartbeats += 1;
     Ok(now)
+}
+
+/// No claim above our epoch, of any age: nobody but us can be writing `lease.json` (every
+/// acquirer claims above every epoch before it writes). A listing that fails says no.
+fn no_claim_above(inner: &Inner) -> bool {
+    claim::list(&inner.dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= inner.epoch))
+}
+
+/// Our record written in place ([`fsio::write_in_place`]); a test may make it land damaged.
+fn write(inner: &Inner, path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(fails) = super::hooks::torn_write(&inner.dir) {
+        let mut torn = bytes.to_vec();
+        torn[30] ^= 0x01;
+        fsio::write_in_place(path, &torn)?;
+        return if fails {
+            Err(io::Error::other("injected torn write"))
+        } else {
+            Ok(())
+        };
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = inner;
+    fsio::write_in_place(path, bytes)
 }
