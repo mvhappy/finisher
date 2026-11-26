@@ -83,8 +83,8 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
     maxAttempts: 2,
     files: [{ name: "in/manifest.json", mode: "read" }, ...INPUT_FILES],
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
-    // A demuxer of both tracks and a frame reader for the first frame (`probe_deep.rs`).
-    memoryCheck: memoryCheck("media.probeDeep", { frames: 2 }),
+    // A demuxer of both tracks, dropped before a frame reader opens for the first frame (`probe_deep.rs`).
+    memoryCheck: memoryCheck("media.probeDeep", { frames: 1 }),
     dedupe: probeDeepDedupe,
     journal: mediaJournal,
     prepare: (ctx) =>

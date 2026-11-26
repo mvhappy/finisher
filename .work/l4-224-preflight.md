@@ -10,10 +10,10 @@ this host fail before spawn: MEDIA_LIMIT {limit: memory, needed, allowed} with n
 - Kinds: proxy, thumbs, frames, probeDeep, pcm, waveform, listen, render; submitters pass host.tables.
 
 ## Next step
-- Unit tests (table-memory), job-level test (refusal before spawn), spec MEDIAIO-2 note.
+- Run test/media-table-memory.test.ts and the touched media/jobs suites (needs the fin-node test build).
 
 ## Blockers/questions
 - media.look not covered (sources chosen in prepare; reads proxies): report to owner.
 
 ## Last verification
-- apps/finisherd tsc: clean.
+- apps/finisherd tsc (src+test): clean. Spec MEDIAIO-2 note updated.
