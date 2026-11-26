@@ -513,3 +513,49 @@ fn a_later_move_of_a_mapped_member_is_linked_mapped() {
     let got = super::commutes_ops(&log, (0, 2), vec![close]).unwrap();
     assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
 }
+
+/// Whether `left` and `right` differ only at or after the earliest place a `watched` item (a
+/// mapped member, an item a member's overwrite cut) takes on each of `tracks`, on either side:
+/// an item reaching past that place counts as after it, and so do the track's transitions. A
+/// track none of them lies on, on either side, is not compared (as `super::only_on`).
+pub fn only_after(
+    left: Option<&Project>,
+    right: Option<&Project>,
+    tracks: &[String],
+    watched: &[String],
+) -> bool {
+    let (Some(l), Some(r)) = (left, right) else {
+        return false;
+    };
+    let on = |p: &Project, t: &str| {
+        let tracks: Vec<&fin_core::Track> = p
+            .timelines
+            .iter()
+            .flat_map(|tl| &tl.tracks)
+            .filter(|x| x.id == t)
+            .collect();
+        tracks
+            .into_iter()
+            .flat_map(|x| &x.items)
+            .filter(|i| watched.contains(&i.id))
+            .map(|i| i.start)
+            .min()
+    };
+    let earliest = |t: &str| on(l, t).into_iter().chain(on(r, t)).min();
+    let froms: Vec<(&String, Option<Rational>)> = tracks.iter().map(|t| (t, earliest(t))).collect();
+    let clear = |p: &Project| {
+        let mut p = p.clone();
+        for t in p.timelines.iter_mut().flat_map(|tl| &mut tl.tracks) {
+            let Some((_, from)) = froms.iter().find(|(x, _)| **x == t.id) else {
+                continue;
+            };
+            match from {
+                Some(f) => t.items.retain(|i| i.end().is_ok_and(|e| e <= *f)),
+                None => t.items.clear(),
+            }
+            t.transitions.clear();
+        }
+        p
+    };
+    clear(l) == clear(r)
+}

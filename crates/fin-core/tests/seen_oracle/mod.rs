@@ -945,8 +945,10 @@ fn check(
     }
     // The members move by the named item's delta, which ours' shifts changed: on their tracks
     // what lies after them (what their moves overwrote, his later records there) follows, so
-    // the sides may differ there, and on nothing else.
-    if !linked_mapped.is_empty() && only_on(left.as_ref(), right.as_ref(), &linked_tracks) {
+    // the sides may differ there, at or after the earliest of them, and on nothing else.
+    let watched: Vec<String> = linked_mapped.iter().chain(&carved).cloned().collect();
+    let (l, r) = (left.as_ref(), right.as_ref());
+    if !linked_mapped.is_empty() && closes::only_after(l, r, &linked_tracks, &watched) {
         return Ok(Case::LinkedMapped);
     }
     if uncarried {
