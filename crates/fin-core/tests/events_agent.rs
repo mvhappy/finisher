@@ -35,6 +35,15 @@ fn blob(b: u8) -> BlobRef {
     }
 }
 
+/// An image a model was shown (#329): its decoded bytes as an `image/png` blob.
+fn png(b: u8) -> BlobRef {
+    BlobRef {
+        hash: BlobHash::from_bytes(&[b; 32]),
+        bytes: 3_000_000 + u64::from(b),
+        media_type: MEDIA_TYPES.get("image/png").unwrap(),
+    }
+}
+
 fn inline(v: Value) -> Option<Content<Body>> {
     Some(Content(Body::Inline(v)))
 }
@@ -97,6 +106,7 @@ fn turn() -> AgentTurn {
         output: blobbed(2),
         system: blobbed(3),
         tools: blobbed(4),
+        images: Some(Content(vec![png(8), png(9)])),
     }
 }
 
@@ -223,7 +233,14 @@ fn redact_drops_agent_content() {
         ("agent.session", &[]),
         (
             "agent.turn",
-            &["bodyBlake3", "messagesDelta", "output", "system", "tools"],
+            &[
+                "bodyBlake3",
+                "messagesDelta",
+                "output",
+                "system",
+                "tools",
+                "images",
+            ],
         ),
         ("agent.toolCall", &["args"]),
         ("agent.toolResult", &["output"]),
@@ -278,7 +295,7 @@ fn redact_drops_agent_content() {
 fn blob_refs_listed() {
     let want: [Vec<BlobRef>; 5] = [
         vec![],
-        vec![blob(2), blob(3), blob(4)],
+        vec![blob(2), blob(3), blob(4), png(8), png(9)],
         vec![blob(5)],
         vec![blob(6)],
         vec![blob(7)],
@@ -294,6 +311,30 @@ fn blob_refs_listed() {
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(blob_refs(spec, &v), want, "{}", spec.name);
     }
+}
+
+#[test]
+fn turn_images_are_additive_content_blobs() {
+    // #329: `images` is optional in v1 (a turn without it, as every earlier one, still reads),
+    // model input content, and every element is a blob path the journal counts.
+    let spec = kind("agent.turn", 1).unwrap();
+    let paths = content_paths(spec);
+    let images = paths
+        .iter()
+        .find(|c| c.to_string() == "images")
+        .expect("images is a content path");
+    assert_eq!(images.kind, Some(ContentKind::ModelInput));
+    let mut t = turn();
+    t.images = None;
+    let v = serde_json::to_value(AnyPayload::from(t.clone())).unwrap();
+    assert!(v.get("images").is_none(), "omitted, never null");
+    assert_eq!(decode_payload(spec, &v).unwrap(), AnyPayload::from(t));
+    let v = serde_json::to_value(AnyPayload::from(turn())).unwrap();
+    assert_eq!(v["images"][0]["mediaType"], "image/png");
+    assert_eq!(
+        blob_refs(spec, &json!({ "images": v["images"].clone() })),
+        [png(8), png(9)]
+    );
 }
 
 #[test]

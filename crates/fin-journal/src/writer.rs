@@ -134,7 +134,7 @@ impl Writer {
             last_id: Ulid::nil(),
             drops_since: now,
             last_drops: None,
-            blobs: Blobs::default(),
+            blobs: Blobs::new(sh.opts.pending_blob_bytes),
             active_blob_bytes: 0,
             policies: BTreeMap::new(),
             pending_purges: Default::default(),

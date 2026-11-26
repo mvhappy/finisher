@@ -7,6 +7,8 @@ use fin_core::events::payloads::*;
 use fin_core::events::{AnyPayload, Basis, Code, Content, IdRef, Purposes, Source};
 use fin_dataset_inputs::{Disk, ReplayTurn, Store, dedup, entries, hash_of, replay};
 use fin_journal::{Consent, Journal, JournalOptions};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 const SESSION: &str = "01JS0000000000000000000001";
@@ -146,6 +148,7 @@ fn turn<'a>(turn_id: &'a str, delta: &'a Value, hash: Option<&'a str>) -> Replay
         system: SYSTEM,
         tools: TOOLS,
         body_blake3: hash,
+        images: &[],
     }
 }
 
@@ -197,6 +200,7 @@ fn replay_matches_finisherds_deltas() {
             system: t["system"].as_str().unwrap(),
             tools: t["tools"].as_str().unwrap(),
             body_blake3: t["bodyBlake3"].as_str(),
+            images: &[],
         })
         .collect();
     let want: Vec<Option<String>> = turns
@@ -207,4 +211,131 @@ fn replay_matches_finisherds_deltas() {
     assert_eq!(replay(&input), want);
     // Past the first, each delta is based on the turn before it.
     assert!(turns[1]["delta"]["baseTurnId"] == turns[0]["turnId"]);
+}
+
+// Images as blobs (#329) --------------------------------------------------------------------
+
+/// A PNG as the replay sees it: the signature and some bytes (it never decodes pixels).
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-some-pixels";
+
+fn image_message(bytes: &[u8]) -> String {
+    format!(
+        r#"{{"role":"user","content":[{{"type":"image_url","image_url":{{"url":"data:image/png;base64,{}"}}}}]}}"#,
+        STANDARD.encode(bytes)
+    )
+}
+
+/// `text` cut around every occurrence of `b64`: the chunks of a v2 delta.
+fn chunks(text: &str, b64: &str) -> Vec<String> {
+    text.split(b64).map(str::to_owned).collect()
+}
+
+#[test]
+fn replay_splices_image_blobs_back_byte_for_byte() {
+    let img = image_message(PNG);
+    let b64 = STANDARD.encode(PNG);
+    let b1 = body(&[M1, &img, &img]);
+    let h1 = hash_of(&b1);
+    let messages = format!("[{M1},{img},{img}]");
+    let mut d = delta(0, None, &[]);
+    d["v"] = json!(2);
+    d["messages"] = json!(chunks(&messages, &b64));
+    // The same image twice in a turn: one blob, referenced twice.
+    d["images"] = json!([0, 0]);
+    let png = [Some(PNG.to_vec())];
+    let with = |images| ReplayTurn {
+        images,
+        ..turn("T1", &d, Some(&h1))
+    };
+    assert_eq!(replay(&[with(&png)]), [Some(b1.clone())]);
+    // A missing blob, an index past the turn's images, other bytes: dropped, never guessed.
+    assert_eq!(replay(&[with(&[None])]), [None]);
+    assert_eq!(replay(&[with(&[])]), [None]);
+    let other = [Some(b"\x89PNG\r\n\x1a\nother".to_vec())];
+    assert_eq!(replay(&[with(&other)]), [None]);
+    // The next turn is based on it: its messages (images included) are the base.
+    let b2 = body(&[M1, &img, &img, M2]);
+    let mut d2 = delta(3, Some("T1"), &[M2]);
+    d2["v"] = json!(1);
+    let out = replay(&[
+        with(&png),
+        turn("T2", &d2, Some(&hash_of(&b2))),
+    ]);
+    assert_eq!(out, [Some(b1.clone()), Some(b2)]);
+    // The raw form: the body itself in chunks.
+    let raw = json!({ "v": 2, "raw": chunks(&b1, &b64), "images": [0, 0] });
+    let out = replay(&[ReplayTurn {
+        images: &png,
+        ..turn("T1", &raw, Some(&h1))
+    }]);
+    assert_eq!(out, [Some(b1.clone())]);
+    // Chunks and images that do not pair up (n images need n + 1 chunks): dropped.
+    let bad = json!({ "v": 2, "raw": chunks(&b1, &b64), "images": [0] });
+    let out = replay(&[ReplayTurn {
+        images: &png,
+        ..turn("T1", &bad, Some(&h1))
+    }]);
+    assert_eq!(out, [None]);
+    // A version this reader does not know is dropped (fail closed).
+    let mut v3 = d.clone();
+    v3["v"] = json!(3);
+    let out = replay(&[ReplayTurn {
+        images: &png,
+        ..turn("T1", &v3, Some(&h1))
+    }]);
+    assert_eq!(out, [None]);
+}
+
+#[test]
+fn replay_matches_finisherds_image_deltas() {
+    // `apps/finisherd/test/agent-journal-images.test.ts` writes this fixture from finisherd's
+    // own `turnContent` (and checks it is current): the Rust replay rebuilds the same bytes,
+    // and drops a turn whose image blob is missing or other bytes.
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay-images.json"),
+    )
+    .unwrap();
+    let fixture: Value = serde_json::from_str(&text).unwrap();
+    let turns = fixture["turns"].as_array().unwrap();
+    let images: Vec<Vec<Option<Vec<u8>>>> = turns
+        .iter()
+        .map(|t| {
+            t["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| Some(STANDARD.decode(b.as_str().unwrap()).unwrap()))
+                .collect()
+        })
+        .collect();
+    let input = |images: &'_ [Vec<Option<Vec<u8>>>]| -> Vec<Option<String>> {
+        let turns: Vec<ReplayTurn<'_>> = turns
+            .iter()
+            .zip(images)
+            .map(|(t, images)| ReplayTurn {
+                turn_id: t["turnId"].as_str().unwrap(),
+                delta: &t["delta"],
+                system: t["system"].as_str().unwrap(),
+                tools: t["tools"].as_str().unwrap(),
+                body_blake3: t["bodyBlake3"].as_str(),
+                images,
+            })
+            .collect();
+        replay(&turns)
+    };
+    let want: Vec<Option<String>> = turns
+        .iter()
+        .map(|t| Some(t["body"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(turns.len(), 3);
+    assert!(turns.iter().any(|t| t["delta"]["v"] == 2));
+    assert!(turns.iter().any(|t| t["delta"]["v"] == 1));
+    assert_eq!(input(&images), want);
+    // The second turn's image blob is gone: it is dropped, and the third, based on it.
+    let i = turns.iter().position(|t| t["delta"]["v"] == 2 && t["delta"]["from"] != 0).unwrap();
+    let mut missing = images.clone();
+    missing[i] = vec![None; missing[i].len()];
+    let out = input(&missing);
+    assert_eq!(out[i], None);
+    assert_eq!(out[..i], want[..i]);
 }

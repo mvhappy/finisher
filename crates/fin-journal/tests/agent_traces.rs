@@ -360,3 +360,36 @@ fn a_follower_keys_ids_with_the_leaders_key_but_blobs_with_its_own() {
     let b = diag.attach_blob(Arc::from(&b"{}"[..]), media).unwrap();
     assert_ne!(a.hash, b.hash);
 }
+
+#[test]
+fn a_turns_images_fit_in_flight_in_the_trace_store_only() {
+    // #329: a built-in loop request shows up to 12 MiB of images, each attached as a blob
+    // before the turn that references them. The trace store holds 32 MiB in flight and
+    // pending; the diagnostics journal keeps plan D's 8 MiB (Decision 18).
+    let o = JournalOptions::agent_traces();
+    assert_eq!((o.channel_bytes, o.pending_blob_bytes), (32 << 20, 32 << 20));
+    let d = JournalOptions::default();
+    assert_eq!((d.channel_bytes, d.pending_blob_bytes), (8 << 20, 8 << 20));
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Journal::open(&events(&dir), training(), traces(&c));
+    let png = MEDIA_TYPES.get("image/png").unwrap();
+    // Four 3.5 MiB images, all attached before the first entry references one.
+    let refs: Vec<BlobRef> = (1..=4u8)
+        .map(|f| {
+            let bytes: Arc<[u8]> = vec![f; 3_670_016].into();
+            j.attach_blob(bytes, png).expect("training is on")
+        })
+        .collect();
+    for r in &refs {
+        j.record(Source::Agent, agent(A, None), tool_result(Some(r.clone())));
+    }
+    j.flush().unwrap();
+    let lines = raw_lines(&events(&dir));
+    let kept: Vec<&serde_json::Value> = lines
+        .iter()
+        .filter_map(|e| e.payload["output"]["blob"].as_object().map(|_| &e.payload))
+        .collect();
+    assert_eq!(kept.len(), 4, "every entry kept its blob");
+    assert_eq!(blob_files(&events(&dir)).len(), 4);
+}
