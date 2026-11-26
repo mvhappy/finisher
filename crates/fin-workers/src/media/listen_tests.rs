@@ -31,11 +31,18 @@ fn original(dir: &Path) -> BoundFile {
         })
         .collect();
     std::fs::write(&path, wav(&pcm, 2, 48_000, WavFormat::Pcm16, None)).unwrap();
-    // The facts as the library's native source lists them (what the host's manifest records).
+    bound(&path)
+}
+
+/// The file at `path` bound, with the facts as the library's native source lists them (what
+/// the host's manifest records).
+fn bound(path: &Path) -> BoundFile {
     use fin_library::Source;
-    let src = fin_library::source::NativeSource::new(&dir);
+    let dir = path.parent().unwrap();
+    let name = path.file_name().unwrap().as_encoded_bytes();
+    let src = fin_library::source::NativeSource::new(dir);
     let root = src.open_dir(&fin_library::RawRel::root()).unwrap();
-    let e = src.stat_child(&root, b"long.wav").unwrap().expect("listed");
+    let e = src.stat_child(&root, name).unwrap().expect("listed");
     let expect = fin_library::Expect {
         size: e.size,
         mtime_ns: e.mtime_ns,
@@ -226,4 +233,28 @@ fn non_finite_samples_are_one_note_per_asset() {
         serde_json::to_value(&notes[0]).unwrap(),
         json!({ "code": "nonFinite", "asset": "a1", "samples": 2 })
     );
+}
+
+/// #788: every decoder of an asset, in every pool of every mix, holds the one sample table its
+/// verdict's source parsed. Cuts back through an MP4 original open a decoder each, in each mix.
+#[test]
+fn every_decoder_of_an_asset_shares_its_one_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (path, _) = crate::media::audio_src::tests::opus_mp4_of(tmp.path(), "a.mp4", None, 6.0);
+    let (m, inputs) = manifest(bound(&path), None, None);
+    let mut opener = Opener::new(&m, &inputs, Mode::Listen);
+    // Five 1 s cuts, each from 1 s before the one before it in the source: a cut back each.
+    let mut plan = cuts(5, s(1));
+    for (k, item) in plan.items.iter_mut().enumerate() {
+        item.source_from = s(4 - k as i64);
+    }
+    let st = run_pass(&mut opener, &plan);
+    assert!(st.integrated.is_some(), "the asset played silent");
+    assert!(opener.missing().is_empty(), "{:?}", opener.missing());
+    let one = opener.decoders_opened();
+    assert!(one >= 5, "{one} decoders");
+    // A second mix (a listen's track pass) opens its own pool over the same table.
+    run_pass(&mut opener, &plan);
+    assert_eq!(opener.decoders_opened(), 2 * one);
+    assert_eq!(opener.decoders_sharing("a1"), 2 * one as usize);
 }

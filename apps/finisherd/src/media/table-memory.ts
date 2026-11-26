@@ -55,6 +55,16 @@ export const TABLE_BYTES = {
 export const TABLE_BASE_BYTES = 512 * MIB;
 
 /**
+ * What a decoder of a mix's pool holds beside its asset's audio table, which the asset's
+ * decoders share (#788, `fin-workers` `mix_sources.rs`): its codec state, its resamplers and the
+ * decoded frames it keeps (about a block's). Measured with a counting allocator, four decoders
+ * sharing one table, each read 20 s forward in 1 s blocks: 0.8 MiB held and 0.9 MiB at peak a
+ * decoder for 48 kHz stereo AAC, 0.4 to 0.5 MiB for mono AAC and Opus. Counted at about twice
+ * that, for more channels and higher rates (the frames a decoder keeps grow with both).
+ */
+export const AUDIO_DECODER_BYTES = 2 * MIB;
+
+/**
  * The decoded frames a worker's open sources keep together (`fin-workers`
  * `open_cache::FRAME_BUDGET`, 1 GiB): added to the base of the kinds that read sources through
  * it (a render, a look, a preview frame).
@@ -92,7 +102,11 @@ export interface SourceTables {
   readonly frames?: number;
   /** Copies of its frame reader's table, when known (else the kind's). */
   readonly copies?: number;
-  /** Its audio readers, when known (else the kind's): a mix's pools (`media/audio-readers.ts`). */
+  /**
+   * Its audio readers, when known (else the kind's): a mix's pools (`media/audio-readers.ts`),
+   * which hold one table of the source between them and `AUDIO_DECODER_BYTES` each (#788), or an
+   * export's one reader.
+   */
   readonly readers?: number;
   /** A render's export, which its verification reads after the mix (`OpenProfile.phases`). */
   readonly export?: boolean;
@@ -223,7 +237,9 @@ const together = (open: ReadonlyArray<Track>): number => heldOf(open) + open.red
 export function tableMemory(sources: ReadonlyArray<SourceTables>, profile: OpenProfile): number {
   const frames = sources.map((s) => frameTracks(s, profile)).sort((a, b) => heldOf(b) - heldOf(a));
   const framesOpen = frames.slice(0, profile.framesOpen ?? frames.length).flat();
-  const audioOf = (s: SourceTables) => n(s.readers ?? profile.audio, audioTrack(s));
+  // A kind's readers each parse their own table; a source's counted readers share one (#788).
+  const audioOf = (s: SourceTables): Track[] =>
+    s.readers === undefined ? n(profile.audio, audioTrack(s)) : s.readers === 0 ? [] : [audioTrack(s), ...n(s.readers, [AUDIO_DECODER_BYTES, 0])];
   const budget = profile.frameBudget === true ? FRAME_BUDGET_BYTES : 0;
   if (profile.phases !== true) return TABLE_BASE_BYTES + budget + together([...framesOpen, ...sources.flatMap(audioOf)]);
   const mix = together(sources.filter((s) => s.export !== true).flatMap(audioOf));

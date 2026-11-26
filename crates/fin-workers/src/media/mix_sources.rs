@@ -5,6 +5,11 @@
 //! - **A pool of decoders per asset** within a mix: a [`DecodedSource`] reads forward only, so
 //!   an item takes, at its first read, an idle decoder not past it (opening one only when none
 //!   is free), and gives it back when it ends.
+//! - **One sample table per asset** for the whole job (#788): every decoder of the asset, in
+//!   every pool of every mix, is opened from the share of the source its verdict opened
+//!   ([`DecodedSource::open_shared`]), so an MP4's table is parsed and held once, however many
+//!   decoders read it; each keeps its own read position, codec state and buffers. The table
+//!   lives as long as the [`Opener`].
 //! - **[`Mode::Listen`]**: an asset with a `pcm48` entry in the manifest's `pcm` that verifies
 //!   (every chunk's size and BLAKE3) is read from it ([`CachedSource`], one per mix: random
 //!   access); otherwise its original is decoded; an entry that verified but no longer opens
@@ -21,6 +26,7 @@ use std::rc::Rc;
 
 use fin_audio::channels::Canonical;
 use fin_audio::{PcmSource, SourceLayout};
+use fin_codecs::audio::AudioShare;
 use fin_core::CoreError;
 use fin_core::eval::AudioPlan;
 use fin_media::jobs::{PcmLayout, PcmRecipe, RenderManifest};
@@ -61,8 +67,8 @@ pub trait MixSources {
 pub(super) enum Verdict {
     /// Its `pcm48` entry, verified.
     Cached,
-    /// Its original, decoded; the feed's layout.
-    Decoded(PcmLayout),
+    /// Its original, decoded; the feed's layout, and what its decoders share (module docs).
+    Decoded(PcmLayout, AudioShare),
     /// Neither: the opener's code.
     Missing(String),
 }
@@ -75,6 +81,9 @@ pub(super) struct Counters {
     decoded: Cell<u64>,
     /// Micros spent in the decoders' reads.
     decode_micros: Cell<u64>,
+    /// What each decoder opened shares (the tests' view of #788's one table per asset).
+    #[cfg(test)]
+    shares: RefCell<Vec<AudioShare>>,
 }
 
 /// One decoder of a pool: the frame its next read may start at, the furthest end read, and
@@ -96,6 +105,7 @@ struct Pool {
     mode: Mode,
     original: FileInput,
     layout: PcmLayout,
+    share: AudioShare,
     decoders: Vec<Pooled>,
     counters: Rc<Counters>,
 }
@@ -147,8 +157,8 @@ impl Pool {
                     .original
                     .open()
                     .map_err(|r| originals_missing(self.mode, &self.asset, r.reason, r.message))?;
-                let src =
-                    DecodedSource::open(file, PcmRecipe::Pcm48).map_err(|e| self.failed(e))?;
+                let src = DecodedSource::open_shared(file, PcmRecipe::Pcm48, &self.share)
+                    .map_err(|e| self.failed(e))?;
                 if src.feed_layout() != self.layout {
                     let during = match self.mode {
                         Mode::Listen => "the listen",
@@ -163,6 +173,8 @@ impl Pool {
                     ));
                 }
                 self.counters.opened.set(self.counters.opened.get() + 1);
+                #[cfg(test)]
+                self.counters.shares.borrow_mut().push(src.share());
                 self.decoders.push(Pooled {
                     src,
                     pos: 0,
@@ -314,7 +326,7 @@ impl<'a> Opener<'a> {
         let v = match opened {
             Ok(src) => {
                 self.note_decoder(&src);
-                Verdict::Decoded(src.feed_layout())
+                Verdict::Decoded(src.feed_layout(), src.share())
             }
             Err(e) if self.mode == Mode::Render => return Err(refused(asset, e)),
             Err(e) => Verdict::Missing(e.code),
@@ -371,7 +383,7 @@ impl<'a> Opener<'a> {
                     Err(_) => verdict = self.decode_verdict(&item.asset)?,
                 }
             }
-            let Verdict::Decoded(layout) = verdict else {
+            let Verdict::Decoded(layout, share) = verdict else {
                 continue;
             };
             let original = self.original(&item.asset)?.clone();
@@ -381,6 +393,7 @@ impl<'a> Opener<'a> {
                     mode: self.mode,
                     original,
                     layout,
+                    share,
                     decoders: Vec::new(),
                     counters: self.counters.clone(),
                 }))
@@ -425,6 +438,17 @@ impl<'a> Opener<'a> {
         self.counters.opened.get()
     }
 
+    /// How many of the decoders opened so far, over every mix, hold `asset`'s one table: the
+    /// one its verdict's source parsed (#788).
+    #[cfg(test)]
+    pub(super) fn decoders_sharing(&self, asset: &str) -> usize {
+        let Some(Verdict::Decoded(_, share)) = self.verdicts.get(asset) else {
+            return 0;
+        };
+        let shares = self.counters.shares.borrow();
+        shares.iter().filter(|s| s.same_table(share)).count()
+    }
+
     /// Output frames decoded so far, over every mix.
     #[cfg(test)]
     pub(super) fn frames_decoded(&self) -> u64 {
@@ -447,7 +471,7 @@ impl<'a> Opener<'a> {
             .filter(|v| {
                 matches!(
                     (v, cached),
-                    (Verdict::Cached, true) | (Verdict::Decoded(_), false)
+                    (Verdict::Cached, true) | (Verdict::Decoded(..), false)
                 )
             })
             .count() as u32

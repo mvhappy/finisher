@@ -13,8 +13,10 @@
 //! a container that states its length and delivers fewer frames is `MEDIA_CORRUPT` (truncated).
 
 mod formats;
+mod share;
 
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
 
 use fin_container::Limits;
 use fin_core::CoreError;
@@ -35,6 +37,7 @@ use super::traits::{AudioConfig, AudioDecoder, DecodedAudio};
 use super::trim::Trim;
 use crate::traits::BackendId;
 use formats::Source;
+pub use share::AudioShare;
 
 /// What a read may cost (spec §6.1 for the container; the audio bounds of Task 12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +108,8 @@ pub struct AudioReader {
     trim: Trim,
     out: u64,
     ended: bool,
+    /// What another reader of the same file can share ([`AudioReader::share`], #788).
+    share: AudioShare,
 }
 
 impl std::fmt::Debug for AudioReader {
@@ -200,7 +205,12 @@ impl AudioReader {
         r: R,
         limits: &AudioLimits,
     ) -> Result<Self, CoreError> {
-        let (src, info, config, runs, presented, total) = mp4::open(r, &limits.container)?;
+        Self::from_mp4(mp4::open(r, &limits.container)?, limits)
+    }
+
+    /// The reader of an opened MP4 track ([`mp4::open`], [`mp4::reopen`]).
+    fn from_mp4(opened: mp4::Opened, limits: &AudioLimits) -> Result<Self, CoreError> {
+        let (src, info, config, runs, presented, total, parsed) = opened;
         let trim = Trim::runs(&runs, presented)?;
         // Untrusted edit lists: priming and padding must fit what the track holds, and what it
         // holds (all of which may be decoded) must fit the budget.
@@ -241,6 +251,10 @@ impl AudioReader {
             max_frames: 0,
             out: 0,
             ended: false,
+            share: AudioShare {
+                limits: *limits,
+                mp4: Some(Arc::new(parsed)),
+            },
         })
     }
 

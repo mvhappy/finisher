@@ -27,6 +27,7 @@ import { listenReaders, type MixItem, mixItems, poolSize, renderReaders } from "
 import { listenTables, lookTables } from "../src/media/prepared-tables.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import {
+  AUDIO_DECODER_BYTES,
   FRAME_BUDGET_BYTES,
   RENDER_FRAMES_OPEN,
   type SourceTables,
@@ -102,8 +103,10 @@ describe("the estimate", () => {
     const build = CAP * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld);
     expect(tableMemory([atCap], { frames: 1, audio: 1, copies: 1 })).toBe(TABLE_BASE_BYTES + held + build);
     expect(tableMemory([atCap], { frames: 1, audio: 1, copies: 1, frameBudget: true })).toBe(TABLE_BASE_BYTES + FRAME_BUDGET_BYTES + held + build);
-    // A source's own counts win over the kind's.
-    expect(tableMemory([{ ...atCap, readers: 3, copies: 0 }], { frames: 1, audio: 1, copies: 1 })).toBe(TABLE_BASE_BYTES + CAP * (TABLE_BYTES.videoHeld + 4 * TABLE_BYTES.audioHeld) + build);
+    // A source's own counts win over the kind's: its three decoders share one table (#788).
+    expect(tableMemory([{ ...atCap, readers: 3, copies: 0 }], { frames: 1, audio: 1, copies: 1 })).toBe(
+      TABLE_BASE_BYTES + CAP * (TABLE_BYTES.videoHeld + 2 * TABLE_BYTES.audioHeld) + 3 * AUDIO_DECODER_BYTES + build,
+    );
   });
 
   test("counts come from the probe facts an asset stores", () => {
@@ -198,9 +201,12 @@ describe("the estimate", () => {
     const profile = { frames: 1, audio: 1, framesOpen: 9, frameBudget: true };
     // Twelve sources: nine frame readers, twelve audio readers.
     expect(tableMemory(Array.from({ length: 12 }, () => src), profile)).toBe(base + 9 * frame + 12 * audio + build);
-    // A source whose mix opens three decoders counts three; one with no picture no frame reader.
-    expect(tableMemory([{ ...src, readers: 3 }], profile)).toBe(base + frame + 3 * audio + build);
-    expect(tableMemory([{ video: 0, audio: 1000, readers: 1 }], profile)).toBe(base + audio + build);
+    // A source whose mix opens three decoders counts one table and three decoders (#788); one
+    // with no picture no frame reader; one the mix does not play no audio reader.
+    const D = AUDIO_DECODER_BYTES;
+    expect(tableMemory([{ ...src, readers: 3 }], profile)).toBe(base + frame + audio + 3 * D + build);
+    expect(tableMemory([{ video: 0, audio: 1000, readers: 1 }], profile)).toBe(base + audio + D + build);
+    expect(tableMemory([{ ...src, readers: 0 }], profile)).toBe(base + frame + build);
   });
 
   test("a render's phases never overlap: the larger counts", () => {
@@ -210,13 +216,18 @@ describe("the estimate", () => {
     const VX = TABLE_BYTES.videoPeak - TABLE_BYTES.videoHeld;
     const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
     const exported = exportTables(1000, 1024 * 1000)!;
-    // The mix's pools: many decoders of one long source, no frames.
-    const mix = 1000 * 50 * AH + 1000 * AX;
+    const D = AUDIO_DECODER_BYTES;
+    // The mix's pools: many decoders of one long source over its one table, no frames.
+    const mix = 1000 * AH + 50 * D + 1000 * AX;
     // The pictures: its frame reader, the export's frame and audio readers, the frame budget.
-    const pictures = FRAME_BUDGET_BYTES + 1000 * (VH + AH) + 1000 * (VH + AH) + 1000 * AH + 1000 * Math.max(VX, AX);
+    const pictures = FRAME_BUDGET_BYTES + 1000 * (VH + AH) + 1000 * (VH + AH) + 1000 * AH + D + 1000 * Math.max(VX, AX);
     expect(tableMemory([{ video: 1000, audio: 1000, readers: 50 }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(mix, pictures));
-    const many = 100_000 * 400 * AH + 100_000 * AX;
-    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 400 }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(many, FRAME_BUDGET_BYTES + 1000 * (VH + 2 * AH) + 100_000 * AH + 1000 * VH + 100_000 * AX));
+    // 400 decoders are 800 MiB beside the table, still under the pictures' frame budget.
+    const many = 100_000 * AH + 400 * D + 100_000 * AX;
+    const manyPictures = FRAME_BUDGET_BYTES + 1000 * (VH + 2 * AH) + 100_000 * AH + 1000 * VH + D + 100_000 * AX;
+    expect(many).toBeLessThan(manyPictures);
+    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 400 }, exported], profile)).toBe(TABLE_BASE_BYTES + manyPictures);
+    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 600 }, exported], profile)).toBe(TABLE_BASE_BYTES + 100_000 * AH + 600 * D + 100_000 * AX);
   });
 
   test("unknown counts never refuse", () => {
@@ -307,7 +318,7 @@ describe("a mix's audio readers", () => {
     expect(checkPrepared("media.listen", [{ ...atCap, readers: 2 }], render)?.code).toBe("MEDIA_LIMIT");
   });
 
-  test("frame-aligned cuts, which end inside the mixes' 1 s blocks, on two tracks: a render passes, a listen as its pools grow (review of 6153dc8cb)", () => {
+  test("frame-aligned cuts, which end inside the mixes' 1 s blocks, on two tracks: a render and a listen pass (review of 6153dc8cb, #788)", () => {
     // 300 cuts of 601 frames (24.04 s) at 25 fps, starting and cut on frames, on A1 and A2 alike.
     const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
     const SRC = 7200 * 25;
@@ -338,21 +349,42 @@ describe("a mix's audio readers", () => {
       const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
       const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
       const needed = tableMemory([src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)!], profile);
-      expect(mib(needed), `render jump ${jump}`).toBe(1631);
+      // The pictures phase: the export's audio reader is a table and a decoder (+2 MiB).
+      expect(mib(needed), `render jump ${jump}`).toBe(1633);
       expect(check("media.render", [src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)], render)).toBeUndefined();
       const heard = tableMemory([src(listenReaders(items).get("a")!)], { audio: 1 });
       const refused = checkPrepared("media.listen", [src(listenReaders(items).get("a")!)], render);
       listened.push([mib(heard), refused?.code ?? "runs"]);
     }
-    // Straight and 10 % jumps as the review computed them. Every cut random with both tracks cut
-    // alike: the whole mix holds two of the asset's items at every moment and each pass its own
-    // pool, 132 decoders with no pcm48 entry (a listen's usual case reads the entry instead).
+    // Every cut random with both tracks cut alike: the whole mix holds two of the asset's items
+    // at every moment and each pass its own pool, 132 decoders with no pcm48 entry (a listen's
+    // usual case reads the entry instead). They share the asset's one table (#788): 512 MiB base,
+    // 12.9 MiB held and 20.9 MiB built (337,500 packets at 40 and 65 bytes), 2 MiB a decoder, so
+    // 810 MiB where a table each was 2,232 MiB (refused on this host); 20 % jumps 730, not 1,717.
     expect(listened).toEqual([
-      [687, "runs"],
-      [1305, "runs"],
-      [1717, "runs"],
-      [2232, "MEDIA_LIMIT"],
+      [570, "runs"],
+      [666, "runs"],
+      [730, "runs"],
+      [810, "runs"],
     ]);
+    expect(Math.round(512 + (337_500 * 105) / MiB + 132 * 2)).toBe(810);
+  });
+
+  test("a thousand cuts of one 2 h source in random order: its decoders share one table, so a listen passes an 8 GiB host (#788)", () => {
+    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
+    // 1,000 cuts of 7.2 s, each from a random second of the source.
+    const items = Array.from({ length: 1000 }, (_, i) => ({ id: `a${i}`, kind: "clip", asset: "a", start: `${i * 36}/5`, duration: "36/5", sourceIn: `${Math.floor(rnd() * 7192)}` }));
+    const tl = { id: "t", tracks: [{ id: "A1", kind: "audio", items }] };
+    const readers = listenReaders(mixItems([tl], tl, 0, 7200)).get("a")!;
+    expect(readers).toBe(118);
+    const needed = tableMemory([{ ...sourceTables(facts, "a")!, readers }], { audio: 1 });
+    // 512 MiB base, the table's 337,500 packets at 105 bytes built, 2 MiB a decoder: 782 MiB, where
+    // a table each was 2,052 MiB, over the 2,048 MiB this host allows.
+    expect(Math.round(needed / MiB)).toBe(782);
+    expect(Math.round((TABLE_BASE_BYTES + readers * 337_500 * TABLE_BYTES.audioHeld + 337_500 * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld)) / MiB)).toBe(2052);
+    expect(checkPrepared("media.listen", [{ ...sourceTables(facts, "a")!, readers }], allowedOn(BATCH_MEMORY, 8 * GiB))).toBeUndefined();
   });
 });
 
