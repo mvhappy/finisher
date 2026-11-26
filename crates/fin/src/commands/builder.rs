@@ -557,7 +557,7 @@ impl<'a> Builder<'a> {
         // Which committed op is which step's: this attempt's own record for a commit it sent,
         // else what the commit proves (`echo_owner`).
         let sent = (!replayed).then_some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
-        let owner = echo_owner::owner(resolved.is_array(), sent, &committed.tx.ops, &self.inputs);
+        let owner = echo_owner::owner(&resolved, sent, &committed.tx.ops, &self.inputs);
         // A retry answered from the log, a lost answer found again or a rebased commit: the
         // plan's values are not the commit's (review #48). Revs are per branch, so the plan's
         // base says nothing of a commit on another branch (the default moved since).
