@@ -31,6 +31,9 @@ use crate::branch::lineage;
 use crate::db::{self, SNAPSHOT_EVERY};
 use crate::{Head, ReadOnlyReason, Store, StoreError, branch_not_found, refresh};
 
+mod refuse;
+pub(crate) use refuse::writable;
+
 /// How old a passed lease check a write may rely on. Safe because a write only touches the
 /// local database: every write to the folder (each segment export) takes its own full check.
 /// A record written in the last second of a lease another server has already taken becomes a
@@ -113,81 +116,6 @@ impl WriteCtx<'_> {
         let info = writable(self.txn, r)?;
         self.guarded(&info)?;
         Ok(info)
-    }
-
-    /// The guard's check of `info`, a branch this write changes through another branch's
-    /// log (a `branchSet` on its parent's).
-    ///
-    /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
-    /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
-    pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
-        self.refuse_subtree(&info.id)?;
-        if !self.dry_run
-            && let Some(a) = self.authority.foreign(self.txn, &info.id)?
-        {
-            return Err(crate::branch::authority::refusal(
-                self.project_id,
-                &info.id,
-                &a,
-            ));
-        }
-        self.refuse_deferred()?;
-        crate::guard::check(&self.guard, info)?;
-        self.refuse_catching_up(&info.id)?;
-        self.refuse_partial(&info.id)
-    }
-
-    /// `PROJECT_READ_ONLY` when branch `id` is read-only by its subtree (`crate::scope`,
-    /// `details {reason, projectId, branch, scope}`); else the lease's refusal held back for
-    /// it, if any. Dry runs are never refused.
-    pub(crate) fn refuse_scoped(&mut self, id: &str) -> Result<(), StoreError> {
-        self.refuse_subtree(id)?;
-        self.refuse_deferred()
-    }
-
-    fn refuse_subtree(&self, id: &str) -> Result<(), StoreError> {
-        match self.scopes.get(id) {
-            Some(s) if !self.dry_run => Err(crate::scope::error(self.project_id, id, s)),
-            _ => Ok(()),
-        }
-    }
-
-    fn refuse_deferred(&mut self) -> Result<(), StoreError> {
-        match self.deferred.take() {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
-    }
-
-    /// `PROJECT_READ_ONLY` (`CATCHING_UP`) when branch `id`, written to or read as a merge,
-    /// pick, drop or fork source, rests on a differing seed (#578, spec §3.8). A dry run is
-    /// not refused: like every read-only reason, it only plans.
-    pub(crate) fn refuse_catching_up(&self, id: &str) -> Result<(), StoreError> {
-        if self.dry_run {
-            return Ok(());
-        }
-        match crate::diffs::catching_up(self.txn, id)? {
-            Some(seed) => {
-                let failed = db::meta(self.txn, crate::diffs::SEED_REBUILD_FAILED)?;
-                Err(crate::import::catching_up_error(
-                    self.project_id,
-                    id,
-                    &seed,
-                    failed.as_deref(),
-                ))
-            }
-            None => Ok(()),
-        }
-    }
-
-    /// `NEWER_FORMAT` `{class: "additive"}` when branch `id` is partial (`crate::partial`):
-    /// older code writes after an additive step only while it has understood every record
-    /// (owner decision 2026-11-23).
-    pub(crate) fn refuse_partial(&mut self, id: &str) -> Result<(), StoreError> {
-        match self.head(id)?.partial {
-            Some(mark) => Err(mark.refusal(id)),
-            None => Ok(()),
-        }
     }
 
     /// The head of `branch` as this write sees it: moved by its own appends, else the
@@ -338,40 +266,6 @@ impl WriteCtx<'_> {
             ),
         })
     }
-}
-
-/// The branch a write appends content to, for reference `r` (Decision 12): `BRANCH_NOT_FOUND`,
-/// `DB_ERROR` for a branch with rows but no index row (reads take it as a root; a write
-/// would grow history the log cannot explain), or `BRANCH_ARCHIVED` (`details {branch, name}`, `fix` to restore it) for an archived one
-/// (Decision 13). Resolved under the write lock, before the write reads a head.
-pub(crate) fn writable(conn: &Connection, r: &str) -> Result<BranchInfo, StoreError> {
-    let info = match crate::branch::index::resolve(conn, r) {
-        Ok(info) => info,
-        Err(e) => {
-            // An orphan (U2 stage 2, spec 4 §4.9.2): `details.reason: orphaned`.
-            if e.code() == "BRANCH_NOT_FOUND"
-                && let Some(orphan) = crate::import::orphan_refusal(conn, r)?
-            {
-                return Err(orphan);
-            }
-            return Err(e);
-        }
-    };
-    if info.parent.is_none() && info.id != crate::MAIN {
-        // Rows without an index row: readable as a root, never written to (`DB_ERROR`, the
-        // fix is a rebuild).
-        return Err(crate::branch::index::missing(&info.id));
-    }
-    if info.archived {
-        return Err(CoreError::new(
-            "BRANCH_ARCHIVED",
-            format!("branch {}#{} is archived", info.name, info.id),
-        )
-        .with_details(serde_json::json!({ "branch": info.id, "name": info.name }))
-        .with_fix(format!("fin branch archive {} --restore", info.id))
-        .into());
-    }
-    Ok(info)
 }
 
 /// Whether a record with `tx_id` is committed.
