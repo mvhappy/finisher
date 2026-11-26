@@ -236,6 +236,10 @@ export function checkOrtPin(pin, cargoToml) {
   if (pin?.license !== "MIT") bad(`licence must be MIT, not ${pin?.license}`);
   if (!/^\d+\.\d+\.\d+$/.test(pin?.version ?? "")) bad("version must be x.y.z");
   if (!Number.isInteger(pin?.apiVersion) || String(pin.apiVersion) !== pin.version?.split(".")[1]) bad("apiVersion must be the release's minor version (the C API version)");
+  // A backup names no host: its base is `${FIN_ORT_BACKUP}` from the environment (#791).
+  const backups = pin?.backups ?? [];
+  if (!Array.isArray(backups) || backups.some((b) => typeof b !== "string" || !b.startsWith("${FIN_ORT_BACKUP}/") || !b.includes("${archive}")))
+    bad("backups must be a list of templates that start with ${FIN_ORT_BACKUP}/ and name ${archive}");
   for (const p of PLATFORMS) {
     const e = pin?.platforms?.[p];
     if (!e) {
