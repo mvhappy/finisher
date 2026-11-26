@@ -512,14 +512,27 @@ other is final, and a code the client knows keeps its own rules whatever the wir
      `SCHEMA_VERSION` stays and the client reads it as final. The client sends its floor only
      while the served snapshot says the server is behind it (`Session.sendFloor`, carried by
      `commitGuarded` and the pending send form), so a server at its version gets the form it
-     always got. S5 asserts it: a plain edit is stored at the server's version, a `skew.probe`
-     edit is `EDIT_TOO_NEW` and the next plain edit is stored, with no `REPLAY_FAILED`, no
-     re-snapshot and the server unharmed; S6 is unchanged. The other writers send their floor
-     too: `fin` beside a tx to a server whose snapshot is behind it (`backend::send_floor`, in
-     `tx.commit`'s `tx.minSchemaVersion`), and both plugin SDKs always (`CommandOut::Tx`'s
-     `minSchemaVersion`: the Rust SDK's `floor_for(SCHEMA_VERSION)`, the TS SDK's
-     `MODEL_FLOOR`, generated with core-types into `plugin-sdk/src/generated/model.ts` beside
-     `MODEL_SCHEMA`). Finality is the copy's core's: `Session.serverRefused` (called by
+     always got (byte for byte: the send form serializes the tx itself, the floor after its
+     fields). S5 asserts it: a plain edit is stored at the server's version, a `skew.probe`
+     edit is `EDIT_TOO_NEW` and the next plain edit is stored (the journal's accepted
+     `log.commit` count rises by exactly one across it), with no `REPLAY_FAILED`, no
+     re-snapshot and the server unharmed. S6 asserts the breaking step: the client ahead reads
+     and follows the older server's record (its state equal to a fresh snapshot) and is
+     read-only before sending, `writable()` and `commitGuarded` both one final
+     `SERVER_TOO_OLD {serverSchema, clientSchema}`, with no commit frame sent, no error event
+     and no re-snapshot. The other writers send their floor too, only where it is read: `fin`
+     beside a tx to a server whose snapshot is behind it (`backend::send_floor` of
+     `Snapshot::served_schema`, the version read off the wire; in `tx.commit`'s
+     `tx.minSchemaVersion`, and with `fonts.plan`'s ops, which the server reads as it will the
+     tx), and both plugin SDKs to a host announcing `wire:tx.minSchemaVersion`
+     (`fin_plugin_api::features::TX_FLOOR`; a host built before it refuses the key, so it gets
+     the form it always read): `CommandOut::Tx`'s `minSchemaVersion`, the Rust SDK's
+     `floor_for(SCHEMA_VERSION)` (`CommandOut::with_floor_for`), the TS SDK's `MODEL_FLOOR`
+     (`toCommandOut(result, host)`), generated with core-types into
+     `plugin-sdk/src/generated/model.ts` beside `MODEL_SCHEMA`. A restamped edit that decodes
+     but names a parameter or effect kind the server has no spec for (`PARAM_UNKNOWN` at
+     apply) is `EDIT_TOO_NEW` naming the path; a failure no op or key explains stays
+     `INVALID_OP`. Finality is the copy's core's: `Session.serverRefused` (called by
      `commitGuarded`, and by `reject` for the pending queue) keeps a final refusal, after which
      `writable()`, `propose`, `sendForm` and `markSent` refuse `SERVER_TOO_OLD` locally;
      `EDIT_TOO_NEW` never makes it final.
