@@ -30,8 +30,9 @@
 //! after listing the parent or looking the path up). On macOS network shares
 //! each retry first refreshes the listings of the folder's parent and the folder (at most once
 //! a second, `scan::refresh_listing`), which shows the new folder at once there; on Windows
-//! that does not help, so only the wait does. Anywhere else (local disks, sync folders: a
-//! typo) a folder without `.finisher/` fails at once.
+//! that does not help, so only the wait does. On a macOS share a folder whose parent is hidden
+//! too is retried the same way, its grandparent's listing refreshed as well (#58). Anywhere
+//! else (local disks, sync folders: a typo) a folder without `.finisher/` fails at once.
 //! Transient errors ([`crate::fsio::is_transient`]: Windows sharing violations and access
 //! denied while another process replaces the file, `EINTR`/`EAGAIN`/`EBUSY`/`ESTALE`) are
 //! retried for the same 15 s.

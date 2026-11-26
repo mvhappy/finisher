@@ -298,3 +298,78 @@ mod links {
         assert_eq!((got[0].m.what, got[0].m.len), (What::File, 1));
     }
 }
+
+/// #58: which missing project files are retried. On a network share a folder or a parent the
+/// cache hides is; a hidden parent only on a macOS share (its grandparent's listing refreshed);
+/// a local folder, a missing grandparent and a missing parent elsewhere fail at once.
+#[test]
+fn a_hidden_parent_is_retried_only_on_a_macos_share() {
+    let w = Duration::from_secs(12);
+    let zero = (Duration::ZERO, false);
+    assert_eq!(missing_retry(0, StorageKind::Network, true, w), (w, true));
+    assert_eq!(missing_retry(1, StorageKind::Network, false, w), (w, false));
+    assert_eq!(missing_retry(2, StorageKind::Network, true, w), (w, true));
+    assert_eq!(missing_retry(2, StorageKind::Network, false, w), zero);
+    assert_eq!(missing_retry(1, StorageKind::Local, false, w), zero);
+    assert_eq!(missing_retry(2, StorageKind::Local, false, w), zero);
+}
+
+/// #58: on a macOS share (the test hook) a project whose parent another host makes after the
+/// open began opens once the parent shows, and meanwhile a probe was made in the grandparent
+/// (its listing refreshed; probes kept, as `project_file`'s test keeps them for the parent).
+/// A project that never shows still fails `PROJECT_NOT_FOUND` after the window. No real smbfs:
+/// the hook stands in for the share.
+#[test]
+fn a_project_in_a_parent_the_share_hides_opens_when_it_shows() {
+    use crate::project_file::{Genesis, ProjectFile, network_for_test, read_project_file};
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("run");
+    let dir = parent.join("p");
+    network_for_test(Some(Duration::from_secs(10)));
+    crate::scan::keep_refresh_probes_for_test(true);
+    let file = ProjectFile::new(
+        "01jbcdefghjkmnpqrstvwxyz00",
+        Genesis {
+            name: "Demo".into(),
+            rate: fin_core::Rational::from_int(30),
+        },
+        "network".into(),
+    );
+    let creator = std::thread::spawn({
+        let (grand, dir) = (tmp.path().to_path_buf(), dir.clone());
+        move || {
+            std::thread::sleep(Duration::from_millis(400));
+            // Before the parent exists: the read has refreshed the grandparent's listing.
+            let probed = std::fs::read_dir(&grand)
+                .unwrap()
+                .any(|e| crate::names::is_temp(&e.unwrap().file_name().to_string_lossy()));
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::project_file::write(&LocalFolder::new(dir, StorageKind::Local), &file).unwrap();
+            probed
+        }
+    });
+    let t = std::time::Instant::now();
+    assert_eq!(read_project_file(&dir).unwrap().name, "Demo");
+    assert!(t.elapsed() >= Duration::from_millis(350));
+    assert!(creator.join().unwrap(), "a probe in the grandparent");
+    crate::scan::keep_refresh_probes_for_test(false);
+    network_for_test(Some(Duration::from_millis(300)));
+    let t = std::time::Instant::now();
+    match read_project_file(&tmp.path().join("never").join("p")) {
+        Err(crate::StoreError::Core(e)) => assert_eq!(e.code, "PROJECT_NOT_FOUND"),
+        other => panic!("{other:?}"),
+    }
+    assert!(t.elapsed() >= Duration::from_millis(300));
+    network_for_test(None);
+}
+
+/// #58 review: a relative root (`run/p`) is resolved before its parent and grandparent are
+/// taken, so the grandparent refreshed is the working directory, not an empty path.
+#[test]
+fn a_relative_roots_grandparent_is_the_working_directory() {
+    let cwd = std::env::current_dir().unwrap();
+    let (root, parent, grand) = root_and_above(Path::new("run/p"));
+    assert_eq!(root, cwd.join("run/p"));
+    assert_eq!(parent.as_deref(), Some(cwd.join("run").as_path()));
+    assert_eq!(grand.as_deref(), Some(cwd.as_path()));
+}

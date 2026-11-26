@@ -60,7 +60,9 @@ fn a_project_a_network_share_does_not_show_yet_is_retried() {
             .count()
     };
     assert_eq!((temps(tmp.path()), temps(&dir)), (0, 0), "no probe left");
-    // A typo above the folder (its parent is missing too) fails at once.
+    // A folder whose parent is missing too fails at once locally (#58: on this macOS share
+    // it is retried, below).
+    network_for_test(None);
     let t = Instant::now();
     not_found(read_project_file(&tmp.path().join("typo").join("p")));
     assert!(t.elapsed() < Duration::from_millis(150));
@@ -73,6 +75,10 @@ fn a_project_a_network_share_does_not_show_yet_is_retried() {
     let t = Instant::now();
     not_found(read_project_file_once(&gone));
     assert!(t.elapsed() < Duration::from_millis(150));
+    // A missing parent too: retried within the bound, then not found (#58).
+    let t = Instant::now();
+    not_found(read_project_file(&tmp.path().join("typo").join("p")));
+    assert!(t.elapsed() >= Duration::from_millis(300));
     network_for_test(None);
 }
 
