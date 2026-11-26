@@ -75,6 +75,35 @@ fn move_vs_delete_removed() {
     assert_eq!(conflict(&e), ("REMOVED".into(), Some("tx-a".into())));
 }
 
+/// #783: our ripple delete of c1, then an overwrite move of c2 to 11 (3 s past c3's end in its
+/// frame), rebased as one tx over another author's overwrite move of c1 to 12. The rebased
+/// delete removes c1 at [12, 16), where the move carried it over 11's read-back (15); our tx's
+/// frame lacked c1, so that is no reference to it: the move lands at the range start.
+#[test]
+fn own_delete_of_a_range_moved_over_a_later_position_keeps_it() {
+    let p = with_clips(&[4, 4, 4]);
+    let r = rebase(
+        &p,
+        vec![move_to("c1", "t1", secs(12), InsertMode::Overwrite)],
+        vec![
+            delete("c1"),
+            move_to("c2", "t1", secs(11), InsertMode::Overwrite),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        r.tx.ops,
+        [
+            delete("c1"),
+            move_to("c2", "t1", secs(12), InsertMode::Overwrite)
+        ]
+    );
+    assert_eq!(
+        spans_on(&r.applied.project, 0),
+        [sp("c3", 8, 4), sp("c2", 12, 4)]
+    );
+}
+
 /// Entity rules never skip by track: an overwrite move onto another track meets the edits
 /// made there to what it carves.
 #[test]

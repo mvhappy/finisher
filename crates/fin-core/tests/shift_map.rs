@@ -331,15 +331,109 @@ fn mirror_pairs_shifts_in_reverse_order() {
 
 #[test]
 fn mirror_is_used_only_forward() {
-    // Steps 0 and 1 are mirrored, but a deletion at step 1 cannot recover through step 0.
+    // Steps 0 and 1 are mirrored, but a deletion at step 1 is not recovered through step 0:
+    // what step 1 removes is what step 0 inserted, which 8 never referenced, so it carries on
+    // from the range start (#783), at no offset into it.
     let m = mapping(
         vec![step(&[("t1", 0, 3)]), step(&[("t1", 13, -3)])],
         &[(0, 1)],
     );
+    assert_eq!(m.map("t1", q(8), Assoc::After), Ok(q(10)));
+}
+
+// ---- A mirrored pair's later map (#783) ----
+
+/// The maps of #783's track t1, c1 [0, 4), c2 [4, 8), c3 [8, 12): the inverse of our ripple
+/// delete of c1 (+4 at 0), another author's overwrite move of c1 to 12 (no shifts), and our
+/// delete rebased past it (removes c1 at [12, 16)).
+fn moved_over() -> Vec<StepMap> {
+    let delete = step(&[("t1", 4, -4)]);
+    vec![
+        delete.invert().unwrap(),
+        StepMap::default(),
+        step(&[("t1", 16, -4)]),
+    ]
+}
+
+#[test]
+fn later_map_of_a_pair_carries_a_position_only_moved_over() {
+    // Our later op moves c2 to 11, in the frame without c1. Through the inverse 11 is 15, which
+    // the move carried c1 over: our op's frame lacked c1, so 15 is no reference to what the
+    // rebased delete removes, and it carries on from the range start, as an edge does.
+    let m = mapping(moved_over(), &[(0, 2)]);
+    assert_eq!(m.map("t1", q(11), Assoc::After), Ok(q(12)));
+    let mut own = mapping(moved_over(), &[]);
+    own.set_own_mirror(0, 2);
+    assert_eq!(own.map("t1", q(11), Assoc::After), Ok(q(12)));
+    assert_eq!(own.map("t1", q(11), Assoc::Before), Ok(q(12)));
+    // Past the range, a position moves as before.
+    assert_eq!(own.map("t1", q(14), Assoc::After), Ok(q(14)));
+    // Unpaired, the removal is another author's: the position is lost.
     assert_eq!(
-        m.map("t1", q(8), Assoc::After),
+        mapping(moved_over(), &[]).map("t1", q(11), Assoc::After),
+        Err(Unmapped::Deleted { step: 2 })
+    );
+    // A pair whose earlier map lies before `start` is not followed: its later map is any step.
+    assert_eq!(
+        mapping(moved_over(), &[(0, 2)]).map_from(1, "t1", q(15), Assoc::After),
+        Err(Unmapped::Deleted { step: 2 })
+    );
+}
+
+#[test]
+fn intervening_removal_inside_a_pair_stays_removed() {
+    // Another author ripple-deletes [14, 17) between the pair: 15 is strictly inside, lost there.
+    let mut maps = moved_over();
+    maps[1] = step(&[("t1", 17, -3)]);
+    maps[2] = step(&[("t1", 4, -4)]);
+    let m = mapping(maps.clone(), &[(0, 2)]);
+    assert_eq!(
+        m.map("t1", q(11), Assoc::After),
         Err(Unmapped::Deleted { step: 1 })
     );
+    let mut own = mapping(maps, &[]);
+    own.set_own_mirror(0, 2);
+    assert_eq!(
+        own.map("t1", q(11), Assoc::After),
+        Err(Unmapped::Deleted { step: 1 })
+    );
+}
+
+#[test]
+fn later_map_removal_without_a_counterpart_stays_removed() {
+    // Our op re-run at the head also removes [12, 16) on t1, where its inverse inserted nothing
+    // (a link group the head has): content our op's frame had, so 15 is lost.
+    let maps = vec![
+        step(&[("t2", 4, -4)]).invert().unwrap(),
+        StepMap::default(),
+        step(&[("t2", 4, -4), ("t1", 16, -4)]),
+    ];
+    let mut own = mapping(maps.clone(), &[]);
+    own.set_own_mirror(0, 2);
+    assert_eq!(
+        own.map("t1", q(15), Assoc::After),
+        Err(Unmapped::Deleted { step: 2 })
+    );
+    assert_eq!(own.map("t2", q(2), Assoc::After), Ok(q(2)));
+    // An exact mirror pairs shifts by count, so the extra one has no counterpart either.
+    assert_eq!(
+        mapping(maps, &[(0, 2)]).map("t1", q(15), Assoc::After),
+        Err(Unmapped::Deleted { step: 2 })
+    );
+    // Nor does a removal larger than the insert it mirrors (11 is 15 through the inverse), but
+    // an own mirror pairs by rank at any size, as its recovery does.
+    let maps = vec![
+        step(&[("t1", 4, -4)]).invert().unwrap(),
+        StepMap::default(),
+        step(&[("t1", 18, -6)]),
+    ];
+    assert_eq!(
+        mapping(maps.clone(), &[(0, 2)]).map("t1", q(11), Assoc::After),
+        Err(Unmapped::Deleted { step: 2 })
+    );
+    let mut own = mapping(maps, &[]);
+    own.set_own_mirror(0, 2);
+    assert_eq!(own.map("t1", q(11), Assoc::After), Ok(q(12)));
 }
 
 #[test]

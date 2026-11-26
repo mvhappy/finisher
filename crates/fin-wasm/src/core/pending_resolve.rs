@@ -10,10 +10,9 @@
 //! inside its range, or to an edge it moved, is kept as the server's serial commit keeps it. A
 //! genuinely different record (shifts of other sizes or another number of them, or the
 //! `apply_in` fallback, mirrored only by equal ops) still drops what it removes (`REMOVED`).
-//! Accepted degradation (fin-core's `Mapping`): an own record removing a range another author
-//! moved since the frame drops a later tx whose position the move carried that range over
-//! (`REMOVED` against the record), though the store commits it: a mirror recovers only what its
-//! earlier step removed, not what its later one does.
+//! An own record removing a range another author moved since the frame keeps a later tx whose
+//! position the move carried that range over: the position carries on from the range start, as
+//! the store's one-transaction rebase has it (fin-core's `Mapping`, #783).
 
 use std::collections::BTreeMap;
 

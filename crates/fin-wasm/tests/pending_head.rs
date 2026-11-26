@@ -286,15 +286,14 @@ fn a_conflict_with_the_head_state_is_not_because_of_the_head() {
     assert_converged(&sess, &s);
 }
 
-/// Accepted degradation (#599, fin-core's `Mapping`): p0 ripple-deletes c1 [0, 4) and is sent;
-/// p1, written past it, moves c2 to 11 (3 s past c3's end there). Another author moves c1 to
-/// 12 (overwrite, past the end), so p0's record deletes c1 at [12, 16). Past that record p1's
-/// target (15 once p0's inverse re-inserts c1) lies in the range the move carried c1 over, and
-/// the record removes it: `REMOVED` against p0 (blamed on its exact prediction, once the move
-/// arrives), though the store commits p1 written at its base. A mirror recovers only a position
-/// its earlier step removed, not one its later step does.
+/// #783: p0 ripple-deletes c1 [0, 4) and is sent; p1, written past it, moves c2 to 11 (3 s past
+/// c3's end there). Another author moves c1 to 12 (overwrite, past the end), so p0's record
+/// deletes c1 at [12, 16). Past that record p1's target (15 once p0's inverse re-inserts c1)
+/// lies in the range the move carried c1 over: p1's frame lacked c1, so it is no reference to
+/// it, and the target carries on from the range start (fin-core's `Mapping`), as the store's
+/// one-transaction rebase of the pair has it.
 #[test]
-fn own_record_removing_a_moved_range_drops_what_lies_there() {
+fn own_record_removing_a_moved_range_keeps_what_lies_there() {
     let mut s = server();
     let mut sess = session(&s);
     let (c1, c2) = (s.id("c1"), s.id("c2"));
@@ -304,29 +303,23 @@ fn own_record_removing_a_moved_range_drops_what_lies_there() {
     let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
     sess.propose(&proposal("p1", &[op(moved.clone())])).unwrap();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
-    let c = commit_form(&mut s, form).unwrap();
-    let log = s.store.ops_since(fin_store::MAIN, 0).unwrap();
-    assert!(
-        removes_moved(&s, &c, &log),
-        "own_commits_drop_nothing exempts it"
-    );
+    commit_form(&mut s, form).unwrap();
     sess.take_events();
     catch_up(&mut sess, &s);
     let ev = events(&mut sess);
-    let expect = vec![(json!("p1"), Value::Null, json!("p0"))];
-    assert_eq!(dropped(&ev), expect, "{ev}");
-    s.try_at("test", "p1", base, vec![moved])
-        .expect("the store commits p1 written at its base");
-    // The store's own rebase of the two as one transaction refuses p1's op the same way, so no
-    // choice of steps on this side keeps it: the fix is fin-core's (lane C).
+    assert_eq!(dropped(&ev), vec![], "{ev}");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    let form = sess.mark_sent("p1").unwrap();
+    commit_form(&mut s, form).expect("the store commits p1 as the session rebased it");
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+    // The store's own rebase of the two as one transaction keeps p1's op the same way.
     let mut s = server();
     let (c1, c2) = (s.id("c1"), s.id("c2"));
-    let base = s.rev();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
-    let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
-    let e = s
+    let at = move_to(&c2, "t1", 12, InsertMode::Overwrite);
+    let c = s
         .try_at("test", "q", base, vec![delete(&c1), moved])
-        .expect_err("the store refuses the pair as one tx");
-    assert_eq!(e.details["conflicts"][0]["reason"], "REMOVED", "{e:?}");
-    assert_eq!(e.details["conflicts"][0]["opIndex"], 1, "{e:?}");
+        .expect("the store commits the pair as one tx");
+    assert_eq!(c.tx.ops[1], at);
 }

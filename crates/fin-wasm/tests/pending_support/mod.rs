@@ -28,9 +28,6 @@ pub struct Server {
     _tmp: tempfile::TempDir,
     pub store: Store,
     pub tag: String,
-    /// The `baseRev` each own tx was sent with ([`commit_form`]): the store records a rebased
-    /// tx at the head it committed over.
-    pub sent_base: BTreeMap<String, u64>,
 }
 
 impl Server {
@@ -117,7 +114,6 @@ pub fn server() -> Server {
         _tmp: tmp,
         store,
         tag: String::new(),
-        sent_base: BTreeMap::new(),
     };
     let video = VideoInfo::coded(1920, 1080, secs(30));
     let audio = AudioInfo {
@@ -239,7 +235,6 @@ pub fn commit_form(s: &mut Server, form: SendForm) -> Result<CommittedTx, CoreEr
         expect_rev: None,
         seen_generation,
     };
-    s.sent_base.insert(form.tx.tx_id.clone(), form.tx.base_rev);
     s.store.commit_expecting(form.tx, None, &opts).map_err(core)
 }
 
@@ -569,28 +564,4 @@ pub fn text_size(s: &Server, px: f64) -> Op {
 /// The fake measurer: every character 0.5 em, every face present.
 pub fn measurer() -> fin_core::layout::testing::FakeMeasurer {
     fin_core::layout::testing::FakeMeasurer::default()
-}
-
-/// Whether own record `c` (of `log`, `s`'s records) has the shape of #599's accepted
-/// degradation (fin-core's `Mapping`): the store rebased it (it was sent at a `baseRev` below
-/// `c.rev - 1`), and another author's record between that base and it changes an item one of
-/// its range-removing ops (a negative shift) changes, such as a move of the range it deletes
-/// (`own_record_removing_a_moved_range_drops_what_lies_there`).
-pub fn removes_moved(s: &Server, c: &CommittedTx, log: &[CommittedTx]) -> bool {
-    let Some(&base) = s.sent_base.get(&c.tx.tx_id) else {
-        return false;
-    };
-    let ops: std::collections::BTreeSet<u32> = (c.diff.shifts.iter())
-        .filter(|x| x.by.is_negative())
-        .map(|x| x.op)
-        .collect();
-    let removed: std::collections::BTreeSet<&str> = (c.diff.changes.iter())
-        .filter(|x| ops.contains(&x.op))
-        .map(|x| x.id.as_str())
-        .collect();
-    let between = |o: &&CommittedTx| o.rev > base && o.rev < c.rev;
-    base + 1 < c.rev
-        && (log.iter().filter(between))
-            .filter(|o| o.tx.author != c.tx.author)
-            .any(|o| (o.diff.changes.iter()).any(|x| removed.contains(x.id.as_str())))
 }

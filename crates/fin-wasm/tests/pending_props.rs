@@ -24,8 +24,7 @@
 //!   size changes, for a session that measures captions where the server does not, so a sent tx
 //!   carrying one is held and its record differs from what the rest were written over; no tx is
 //!   dropped because of, or in conflict with, an own tx the store committed (save one naming a
-//!   placeholder that tx did not bind, and the accepted degradation past an own record that
-//!   removes a range another author moved). Every drop's `because` is judged, also one with no
+//!   placeholder that tx did not bind). Every drop's `because` is judged, also one with no
 //!   record to blame. `queued_equals_serial` runs such a session too, one proposal held by
 //!   another author's caption record committed just before it is sent.
 //!
@@ -486,12 +485,11 @@ fn own_run(acts: &[Act]) {
         dropped_events(sess, &mut drops)
     });
     assert_converged(&sess, &s);
-    // Each own tx the store committed, and whether its record has the accepted degradation's
-    // shape ([`removes_moved`]).
+    // Each own tx the store committed.
     let log = s.store.ops_since(fin_store::MAIN, 0).unwrap();
-    let own: std::collections::BTreeMap<String, bool> = (log.iter())
+    let own: std::collections::BTreeSet<String> = (log.iter())
         .filter(|c| c.tx.author == "test")
-        .map(|c| (c.tx.tx_id.clone(), removes_moved(&s, c, &log)))
+        .map(|c| c.tx.tx_id.clone())
         .collect();
     for d in &drops {
         if d["error"]["message"]
@@ -505,30 +503,18 @@ fn own_run(acts: &[Act]) {
             Some(all) => all.clone(),
             None => vec![details.clone()],
         };
-        // Accepted degradation (#599, fin-core's `Mapping`): an own record, rebased by the
-        // store, that removes a range another author's record before it moved (changed). Its
-        // inverse re-inserts the range where the frame had it, and a mirror recovers only what
-        // the earlier step of the pair removed, so a position the move carried the range over
-        // is `REMOVED` against the record
-        // (`own_record_removing_a_moved_range_drops_what_lies_there`).
-        let residual = |name: &str| {
-            own.get(name) == Some(&true)
-                && conflicts
-                    .iter()
-                    .any(|c| c["reason"] == "REMOVED" && c["againstTx"] == name)
-        };
         // `because` is the tx the drop follows from: never an own one the store committed. A
         // conflict with no record to blame (the state at the head) is judged by it too.
         if let Some(b) = d["because"].as_str() {
             assert!(
-                !own.contains_key(b) || residual(b),
+                !own.contains(b),
                 "dropped because of own committed {b}: {d}"
             );
         }
         for c in &conflicts {
             if let Some(name) = c["againstTx"].as_str() {
                 assert!(
-                    !own.contains_key(name) || residual(name),
+                    !own.contains(name),
                     "dropped against own committed {name}: {d}"
                 );
             }
