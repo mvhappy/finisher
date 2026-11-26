@@ -156,6 +156,7 @@ impl<'a> Colr<'a> {
             peak_layers: 0,
             clip_bytes: Vec::new(),
             peak_clip: 0.0,
+            snapped: Vec::new(),
         };
         let walked = self
             .font
@@ -175,8 +176,10 @@ impl<'a> Colr<'a> {
         // The most bytes its painting can hold: the base and output (20 B a pixel of the
         // image), its deepest layers (16 B each), its clips at their fullest (an upper bound:
         // the two peaks may come at different times, and a clip's box is not cut to the image).
+        // The image is padded a pixel each way: a quad's, at 2×, is then at most four times it.
         let scratch = rect.map_or(0.0, |[l, t, r, b]| {
-            (20.0 + 16.0 * bounds.peak_layers as f64) * (r - l) * (b - t) + bounds.peak_clip
+            let n = (r - l + bounds::PAD) * (b - t + bounds::PAD);
+            (20.0 + 16.0 * bounds.peak_layers as f64) * n + bounds.peak_clip
         });
         Glyph {
             font: self.font.clone(),
@@ -488,6 +491,22 @@ mod tests {
         assert!(big.render().is_none());
         let fits = at(2000.0).render().unwrap();
         assert!(fits.width >= 1600, "{}", fits.width);
+    }
+
+    /// Final review SF1: 200 radial fills inside nested clips whose exact intersection is empty
+    /// but whose snapped boxes are a one-pixel sliver (`Hostile::Straddle`). The bounds pass
+    /// reckons boxes as the painter snaps them, so at every sub-pixel phase its work covers
+    /// the painter's and the glyph is painted, never refused by the painter's own limit.
+    #[test]
+    fn snapped_slivers_are_reckoned() {
+        let data = fin_testfonts::test_colr_hostile(fin_testfonts::Hostile::Straddle);
+        let colr = Colr::new(&data, 0).unwrap();
+        let id = fin_testfonts::colr_glyph_id(fin_testfonts::COLR_V1);
+        for i in 0..10 {
+            let x = 10.0 + f64::from(i) / 10.0;
+            let g = colr.glyph(id, 100.0, (x, 100.0), 400, [1.0; 4]);
+            assert!(g.render().is_some(), "at x {x}");
+        }
     }
 
     #[test]

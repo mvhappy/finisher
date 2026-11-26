@@ -16,7 +16,8 @@ use super::{Affine, MAX_SCRATCH, box_path, outline};
 /// anything is painted; the caption's glyphs are charged in order at rest, and one past what
 /// is left draws nothing in any frame. A unit is about 3–7 ns in release, so a caption's emoji
 /// paint in about half a second at worst whatever its fonts ask (a word drawn as a quad, at
-/// 2×, up to 4× that, once: its bitmap serves every frame); real emoji cost less (Noto Color
+/// 2×, up to 4× that, once: its bitmap serves every frame; a word grown inline is drawn again
+/// each frame at its scale², so ×1.32 a frame for a 1.15 pop); real emoji cost less (Noto Color
 /// Emoji about 1–3 ns a unit), and this fits ~200 typical Noto emoji at 200 px (spec 6 §11.4).
 pub(crate) const MAX_WORK: f64 = (80 << 20) as f64;
 

@@ -368,8 +368,9 @@ fn colr_pixel_work_is_budgeted_per_caption() {
         .0;
         assert_eq!((r.size.width, r.size.height), (0, 0), "{size}");
     }
-    // Nothing is painted, so this is the bounds pass alone, once (an identical glyph is
-    // reckoned once per caption): well under 2 s even unoptimised on a loaded runner.
+    // Nothing is painted, so this is bounds walks alone: one for the at-rest decision (an
+    // identical glyph is reckoned once there) and one per glyph as its word is placed, each
+    // under the operation budget: well under 2 s even unoptimised on a loaded runner.
     assert!(
         t.elapsed() < std::time::Duration::from_secs(2),
         "{:?}",
@@ -511,9 +512,9 @@ fn colr_budget_is_shared_within_a_word() {
         panic!("nothing drawn")
     };
     let n = (f64::from(right - l) / advance).ceil() as usize;
-    // Each reckons between a ninth and an eighth of the budget (9,750 sweep fills of its box,
-    // weight 10): eight fit.
-    assert_eq!(n, 8);
+    // Each reckons between a sixth and a fifth of the budget (9,750 sweep fills of its box,
+    // padded a pixel a side, weight 10): five fit.
+    assert_eq!(n, 5);
     // The ink starts at the word's first glyph and ends inside its Nth.
     let start = plan.paint.origin[0] - r.origin[0];
     assert!(

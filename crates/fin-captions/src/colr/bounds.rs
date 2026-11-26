@@ -32,16 +32,23 @@ pub(super) struct Bounds<'a, 'l> {
     /// held at once (with the 1 B a pixel mask of the one being made).
     pub(super) clip_bytes: Vec<f64>,
     pub(super) peak_clip: f64,
+    /// Each open clip's box snapped as the painter snaps it (outward to whole pixels, then
+    /// within the enclosing clip's snapped box), what its work and bytes are reckoned from.
+    pub(super) snapped: Vec<[f32; 4]>,
 }
 
-/// The area of a pixel box (whole pixels covering it).
-fn area(b: [f32; 4]) -> f64 {
-    let (w, h) = (
-        (b[2].ceil() - b[0].floor()).max(0.0),
-        (b[3].ceil() - b[1].floor()).max(0.0),
-    );
-    f64::from(w) * f64::from(h)
+/// The area of a snapped box, padded by [`PAD`] pixels a side so it is never less than the
+/// painter's: the painter snaps the same box in image-local coordinates (`x - left`, rounded
+/// in `f32`), which may floor or ceil an edge one pixel further out than here; the pad also
+/// covers the same glyph at another sub-pixel phase (its box a pixel wider), as the at-rest
+/// decision reuses one reckoning for every instance of a glyph.
+fn padded(b: [f32; 4]) -> f64 {
+    let (w, h) = ((b[2] - b[0]).max(0.0), (b[3] - b[1]).max(0.0));
+    (f64::from(w) + 2.0 * PAD) * (f64::from(h) + 2.0 * PAD)
 }
+
+/// [`padded`]'s pixels a side.
+pub(super) const PAD: f64 = 1.0;
 
 impl Bounds<'_, '_> {
     fn m(&self) -> Affine {
@@ -57,7 +64,27 @@ impl Bounds<'_, '_> {
             (Some(Some(o)), Some(b)) => Some(intersect(Some(o), b)),
             (None, Some(b)) => Some(b),
         };
-        let a = next.map_or(0.0, area);
+        // As the painter: the path's box snapped outward, within the enclosing clip's (an
+        // empty or unmade path: an empty box).
+        let outer = self.snapped.last().copied();
+        let snap = match b {
+            Some(b) if b.iter().all(|v| v.is_finite()) => {
+                let s = [b[0].floor(), b[1].floor(), b[2].ceil(), b[3].ceil()];
+                outer.map_or(s, |o| {
+                    let c = |v: f32, lo: f32, hi: f32| v.max(lo).min(hi);
+                    let (x0, y0) = (c(s[0], o[0], o[2]), c(s[1], o[1], o[3]));
+                    [
+                        x0,
+                        y0,
+                        c(s[2], o[0], o[2]).max(x0),
+                        c(s[3], o[1], o[3]).max(y0),
+                    ]
+                })
+            }
+            _ => outer.map_or([0.0; 4], |o| [o[0], o[1], o[0], o[1]]),
+        };
+        self.snapped.push(snap);
+        let a = padded(snap);
         self.work += a * super::paint::W_CLIP;
         let held: f64 = self.clip_bytes.iter().sum();
         self.peak_clip = self.peak_clip.max(held + 5.0 * a);
@@ -94,12 +121,19 @@ impl Canvas for Bounds<'_, '_> {
     fn pop_clip(&mut self) {
         self.clips.pop();
         self.clip_bytes.pop();
+        self.snapped.pop();
     }
     fn fill(&mut self, brush: &Brush) {
-        match self.clips.last().copied() {
-            None => self.refused = true,
-            Some(Some(b)) if b[2] > b[0] && b[3] > b[1] => {
-                self.work += area(b) * super::paint::weight(brush);
+        let Some(clip) = self.clips.last().copied() else {
+            self.refused = true;
+            return;
+        };
+        // Charged for its snapped box whatever the exact one (an empty intersection that
+        // straddles a pixel edge is a sliver to the painter), so never less than it does.
+        let snap = *self.snapped.last().expect("a box per clip");
+        self.work += padded(snap) * super::paint::weight(brush);
+        match clip {
+            Some(b) if b[2] > b[0] && b[3] > b[1] => {
                 let u = self.out.get_or_insert(b);
                 *u = [
                     u[0].min(b[0]),
@@ -108,7 +142,7 @@ impl Canvas for Bounds<'_, '_> {
                     u[3].max(b[3]),
                 ];
             }
-            Some(_) => {}
+            _ => {}
         }
     }
     fn push_layer(&mut self, _mode: CompositeMode) {

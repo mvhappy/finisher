@@ -286,6 +286,11 @@ pub enum Hostile {
     /// 39 `PaintColrLayers` of 250 layers each, all one shared sweep gradient filling the clip
     /// box: 9,750 fills, under the operation budget, past the pixel-work budget at large sizes.
     SweepWork,
+    /// The clip box in orange, then 200 radial fills each inside two nested clips (the square
+    /// translated) whose intersection is empty: the inner square starts 3 units (0.3 px at
+    /// 100 px) right of the outer's right edge, the pairs stepping 3 units along 100…700.
+    /// Exactly nothing; snapped to pixels, most pairs are a one-pixel sliver.
+    Straddle,
 }
 
 fn with_clip(mut table: Colr, clip: ClipBox) -> Vec<u8> {
@@ -406,6 +411,23 @@ pub fn test_colr_hostile(case: Hostile) -> Vec<u8> {
             let mut layers: Vec<Paint> = (0..39).map(|_| Paint::colr_layers(250, 39)).collect();
             layers.extend((0..250).map(|_| sweep.clone()));
             with_clip(v1_only(Paint::colr_layers(39, 0), layers), clip())
+        }
+        Hostile::Straddle => {
+            let radial = Paint::radial_gradient(
+                line(Extend::Pad, &[(0.0, 0, 1.0), (1.0, 1, 1.0)]),
+                w(500),
+                w(400),
+                UfWord::new(0),
+                w(500),
+                w(400),
+                UfWord::new(400),
+            );
+            let mut layers = vec![Paint::solid(1, f2(1.0))];
+            layers.extend((0..200i16).map(|k| {
+                let inner = Paint::translate(glyph('a', radial.clone()), w(803), w(0));
+                Paint::translate(glyph('a', inner), w(3 * k - 800), w(0))
+            }));
+            with_clip(v1_only(Paint::colr_layers(201, 0), layers), clip())
         }
         Hostile::SingularSolid => {
             let zero = Fixed::from_f64(0.0);
