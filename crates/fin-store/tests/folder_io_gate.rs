@@ -170,7 +170,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("lease/claim.rs", "list_once", "File::open", 1, Lease),
     ("lease/claim.rs", "list_once", "fs::read_dir", 1, Lease),
     ("lease/claim.rs", "list_once", "fsio::modified_on_server", 1, Lease),
-    ("lease/claim.rs", "owner", "fsio::read_uncached_once", 1, Lease),
+    ("lease/claim.rs", "owner_in", "fsio::read_uncached_once", 1, Lease),
     ("lease/claim.rs", "remove", "fs::remove_file", 1, Lease),
     ("lease/claim.rs", "remove", "reserved::no_links", 1, Lease),
     ("lease/claim.rs", "remove_below", "fs::remove_file", 1, Lease),

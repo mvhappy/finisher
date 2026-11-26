@@ -57,6 +57,7 @@
 
 mod acquire;
 pub mod authority;
+pub mod beat;
 pub mod claim;
 pub mod clock;
 mod fence;
