@@ -36,6 +36,7 @@ import {
 } from "@finisher/contracts";
 import type { WriteGuard } from "@finisher/core-types";
 import { Effect, Stream } from "effect";
+import { Rpc } from "effect/rpc";
 import { answerChallenge, confirmationRequired, undoesOwnMint } from "../auth/challenges.ts";
 import { unauthenticated } from "../auth/handshake.ts";
 import { credentialRevoked, deviceRevoked } from "../auth/revoke.ts";
@@ -228,6 +229,14 @@ const DENIALS = new Map<string, string>([
   ["CONFIRMATION_REQUIRED", "confirmation"],
 ]);
 
+/**
+ * The RPCs `fin` sends without reading the answer, closing the connection right after
+ * (`diagnostics.record`: a run's `cli.command` and `error.panic`). A closed connection interrupts
+ * its calls in flight, and the chain may yield before the handler runs, so these run
+ * uninterruptibly from their start (#297: a run's entry was lost when its connection closed first).
+ */
+export const DETACHED_RPCS: ReadonlySet<string> = new Set(["diagnostics.record"]);
+
 /** `handlers` with the chain in front of each one. */
 export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
   const streams = new Set<string>(STREAM_RPCS);
@@ -375,12 +384,14 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         );
       continue;
     }
-    out[tag] = (payload, options) =>
+    const chained: Handler = (payload, options) =>
       Effect.scoped(
         Effect.flatMap(counted(tag, payload, options.client.id, options.headers, hostCommitOf(options)), (c) =>
           Effect.flatMap(undoing(c, handler(c.payload, optionsOf(options, c)) as Effect.Effect<unknown, FinError>), after(tag, c, options.headers)),
         ),
       );
+    // The server forks a wrapped call's fiber uninterruptible: no window before its first step.
+    out[tag] = DETACHED_RPCS.has(tag) ? (payload, options) => Rpc.wrap({ uninterruptible: true })(chained(payload, options) as Effect.Effect<unknown, FinError>) : chained;
   }
   return out as H;
 }
