@@ -882,7 +882,8 @@ fn offline_rebuild_exports_unexported_commits_first() {
     let args = ["asset", "add", "clip.mp4", "--idem-key", "add-1"];
     let first = fin(&server.sd, &dir, &args);
     assert_eq!(first.json["rev"], 1, "{}", first.stdout);
-    server.stop();
+    // The database must be free before the in-process open (#257).
+    server.stop_and_release();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

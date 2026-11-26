@@ -328,6 +328,37 @@ impl Server {
             let _ = child.wait();
         }
     }
+
+    /// [`Server::stop`], then waits until no process has a project database of its server data
+    /// open (each `projects/<id>/db.lock` free), for a test that opens a project in-process right
+    /// after. A worker the server forked just before the kill holds a copy of the server's
+    /// descriptors, that lock's among them, until it execs or exits; under load that outlasts
+    /// the server's exit (#257).
+    pub fn stop_and_release(&mut self) {
+        self.stop();
+        let Ok(projects) = std::fs::read_dir(self.sd.join("projects")) else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for p in projects.flatten() {
+            let lock = p.path().join("db.lock");
+            let Ok(f) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock)
+            else {
+                continue;
+            };
+            while let Err(std::fs::TryLockError::WouldBlock) = f.try_lock() {
+                assert!(
+                    Instant::now() < deadline,
+                    "{} is still held 30 s after the server stopped",
+                    lock.display()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
 }
 
 impl Drop for Server {
