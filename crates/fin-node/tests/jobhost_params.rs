@@ -3,10 +3,10 @@
 //! `no params type`), and the host's decode of the job's answer (`analyze_result.rs`). The crate
 //! is a napi `cdylib`, so this includes the napi-free modules by path.
 
-#[path = "../src/jobhost/plugin_params.rs"]
-mod plugin_params;
 #[path = "../src/analysis/analyze_result.rs"]
 mod analyze_result;
+#[path = "../src/jobhost/plugin_params.rs"]
+mod plugin_params;
 
 use fin_jobs::kinds::find;
 use fin_plugin_api::protocol::{ANALYZE_KIND, ANALYZE_KIND_VERSION};
@@ -42,7 +42,10 @@ fn analyze_params_registered_natively() {
     assert_eq!((ANALYZE_KIND, ANALYZE_KIND_VERSION), ("plugin.analyze", 1));
     let ok = validate(&run()).expect("a well-formed run validates");
     // `language` is optional and stays absent; the params come back as decoded.
-    assert_eq!(ok["input"], json!({ "fingerprint": "fp1", "durationMs": 10000 }));
+    assert_eq!(
+        ok["input"],
+        json!({ "fingerprint": "fp1", "durationMs": 10000 })
+    );
     assert_eq!(ok["models"], json!([]));
     // An unknown field anywhere is refused, naming it.
     let mut extra = run();
@@ -72,16 +75,36 @@ fn analyze_result_checked_without_echoing_the_plugin() {
     let ok = json!({ "artifacts": [{ "kind": "transcript", "file": "artifact.json", "bytes": 10, "contentBlake3": hash }] });
     assert!(analyze_result::check_analyze_result(&ok.to_string()).is_ok());
     for (bad, rule) in [
-        (json!({ "artifacts": [{ "kind": "transcript", "file": "/etc/secret-host-path", "bytes": 1, "contentBlake3": hash }] }), "output"),
-        (json!({ "artifacts": [{ "kind": "transcript", "file": "../j2/out/artifact.json", "bytes": 1, "contentBlake3": hash }] }), "output"),
-        (json!({ "artifacts": [{ "kind": "transcript", "file": "nul.json", "bytes": 1, "contentBlake3": hash }] }), "output"),
-        (json!({ "artifacts": [{ "kind": "transcript", "file": "artifact.json", "bytes": 1, "contentBlake3": "XYZ" }] }), "output"),
+        (
+            json!({ "artifacts": [{ "kind": "transcript", "file": "/etc/secret-host-path", "bytes": 1, "contentBlake3": hash }] }),
+            "output",
+        ),
+        (
+            json!({ "artifacts": [{ "kind": "transcript", "file": "../j2/out/artifact.json", "bytes": 1, "contentBlake3": hash }] }),
+            "output",
+        ),
+        (
+            json!({ "artifacts": [{ "kind": "transcript", "file": "nul.json", "bytes": 1, "contentBlake3": hash }] }),
+            "output",
+        ),
+        (
+            json!({ "artifacts": [{ "kind": "transcript", "file": "artifact.json", "bytes": 1, "contentBlake3": "XYZ" }] }),
+            "output",
+        ),
         (json!({ "artifacts": [], "secret-host-path": 1 }), "decode"),
         (json!({ "kind": "data" }), "decode"),
     ] {
         let e = analyze_result::check_analyze_result(&bad.to_string()).expect_err("refused");
         assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
-        assert_eq!(e.details, json!({ "reason": "schema", "rule": rule }), "{bad}");
-        assert!(!e.message.contains("secret-host-path") && !e.message.contains("j2"), "{}", e.message);
+        assert_eq!(
+            e.details,
+            json!({ "reason": "schema", "rule": rule }),
+            "{bad}"
+        );
+        assert!(
+            !e.message.contains("secret-host-path") && !e.message.contains("j2"),
+            "{}",
+            e.message
+        );
     }
 }

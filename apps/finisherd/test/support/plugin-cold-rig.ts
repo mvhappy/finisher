@@ -89,9 +89,9 @@ export interface ColdRig {
   run(probe: Record<string, unknown>, o?: { n?: number; models?: ModelPath[]; fingerprint?: string }): AnalyzeRun;
 }
 
-export function recipe(fingerprint: string, n: number, models: ReadonlyArray<string> = []): Recipe {
+export function recipe(fingerprint: string, params: Record<string, unknown>, models: ReadonlyArray<string> = []): Recipe {
   return {
-    spec: { analyzer: "transcribe", analyzerVersion: "1.0.0", models: [...models], params: { n } },
+    spec: { analyzer: "transcribe", analyzerVersion: "1.0.0", models: [...models], params: params as Recipe["spec"]["params"] },
     input: { fingerprint, stream: 0, feed: { recipe: "pcm16m", recipeVersion: 1, renderVersion: 1, audioVersion: 1, decoderClass: "ffmpeg-7" } },
     runtime: { ort: "1.31.0", provider: "cpu" },
   };
@@ -113,7 +113,8 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
   const cache = await AnalysisCache.open(serverData);
   const analyses = analysesOver(cache, serverData, () => {});
   // A fake ONNX Runtime as `fetch-onnxruntime.mjs` places one.
-  const ortDir = join(serverData, "fake-ort", `${process.platform}-${process.arch}`);
+  // Outside server data, as a packaged runtime is (the `plugin` profile refuses any other read there).
+  const ortDir = join(realpathSync(mkdtempSync(join(tmpdir(), "fin-fake-ort-"))), `${process.platform}-${process.arch}`);
   mkdirSync(ortDir, { recursive: true });
   writeFileSync(join(ortDir, "libonnxruntime.so"), "not a library");
   const modelDir = (sha: string) => join(serverData, "plugins", "models", sha);
@@ -150,6 +151,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
     await cache.close();
     await control.close();
     rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(dirname(ortDir), { recursive: true, force: true });
   });
   // The probe, installed by hand, naming the cold kinds it serves.
   const dir = `store/@test/probe/${VERSION}-t`;
@@ -196,8 +198,10 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
     },
     run(probe, o = {}) {
       const models = o.models ?? [];
-      const r = recipe(o.fingerprint ?? "fp1", o.n ?? 1, models.map((m) => m.sha256));
-      return { analyzer: "transcribe", artifact: analysisArtifactRef(r, "transcript"), recipe: r, input: { fingerprint: o.fingerprint ?? "fp1", durationMs: 10_000 }, params: { probe }, models };
+      // The recipe is the run's own: its params (the probe's script and `n`), models and input.
+      const params = { n: o.n ?? 1, probe };
+      const r = recipe(o.fingerprint ?? "fp1", params, models.map((m) => m.sha256));
+      return { analyzer: "transcribe", artifact: analysisArtifactRef(r, "transcript"), recipe: r, input: { fingerprint: o.fingerprint ?? "fp1", durationMs: 10_000 }, params, models };
     },
   };
   return rig;

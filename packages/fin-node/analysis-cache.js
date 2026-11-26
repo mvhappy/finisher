@@ -22,7 +22,7 @@ export function analysisArtifactRef(recipe, kind) {
 /** An `analyze` job's answer decoded and checked by fin-plugin-api's `AnalyzeResult` (8C Task 15). */
 export function analyzeResultCheck(result) {
   try {
-    return JSON.parse(native.analyzeResultCheck(JSON.stringify(result)));
+    return JSON.parse(native.analyzeResultCheck(JSON.stringify(result ?? null)));
   } catch (e) {
     throw toFinError(e);
   }

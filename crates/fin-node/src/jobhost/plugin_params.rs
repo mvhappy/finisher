@@ -6,8 +6,8 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{schema_as, validate_as};
 use fin_plugin_api::protocol::{
-    ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeRun, COMMAND_KIND, COMMAND_KIND_VERSION,
-    CommandRun, HOOK_KIND, HOOK_KIND_VERSION, HookRun,
+    ANALYZE_KIND, ANALYZE_KIND_VERSION, AnalyzeRun, COMMAND_KIND, COMMAND_KIND_VERSION, CommandRun,
+    HOOK_KIND, HOOK_KIND_VERSION, HookRun,
 };
 
 pub static PLUGIN: &[KindParams] = &[

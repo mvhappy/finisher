@@ -19,7 +19,7 @@ import { type JobDirs, jobDirs, PREPARED_MARKER } from "./files.ts";
 import { heldFiles } from "./held-files.ts";
 import { inputReadsOf } from "./materialiser.ts";
 import { exitVerdict, type JobHostExitInfo, type ProcEvent } from "./host.ts";
-import { type FamilySpec, hostMemoryRule, type KindSpec, resolveOrFn } from "./kinds.ts";
+import { type FamilySpec, hostMemoryRule, type KindSpec, memoryOf } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
 import { type AttemptOutcome, attemptWith, EXIT_GRACE_MS, type RunnerEnv } from "./runner.ts";
 import type { JobRow } from "./store.ts";
@@ -205,7 +205,7 @@ class WarmAttempt extends AttemptBase {
     this.#link.bind((e) => this.#onEvent(e));
     this.unbind = control.bind((reason, graceMs) => this.stop(reason, graceMs));
     if (helpers.length > 0) {
-      const rule = kind.memory === undefined ? undefined : resolveOrFn(kind.memory, row.params as never);
+      const rule = memoryOf(kind, row);
       const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(hostMemoryRule(rule, env.host.caps().cgroupMemory), env.totalMem);
       this.#helperGroup = env.host.openGroup({ label: `${kind.kind} ${row.id} helpers`, qos: "normal", ...(memoryBytes === undefined ? {} : { memoryBytes }) });
     }

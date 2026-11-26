@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { blake3Hex } from "@finisher/fin-node";
+import { analysisArtifactRef, blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
@@ -25,7 +25,7 @@ const errorOf = (j: { error?: { code: string; details?: unknown } | undefined })
 describe("plugin.analyze v1", () => {
   test("analyze_never_rpc_submittable", async () => {
     const rig = await coldRig();
-    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => undefined, modelDirs: () => Effect.succeed([]) });
+    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "none", {}), modelDirs: () => Effect.succeed([]) });
     expect(kind.kind).toBe(ANALYZE_KIND);
     expect(kind.rpc).toBeUndefined();
     // A plugin family's kind can never opt in (the registry refuses it): `jobs.submit` answers
@@ -48,6 +48,21 @@ describe("plugin.analyze v1", () => {
     expect(errorOf(wrongRef)?.code).toBe("JOB_PARAMS_INVALID");
     const noAnalyzer = await rig.wait((await rig.submit(ANALYZE_KIND, { ...rig.run(writes()), analyzer: "nope" })).id);
     expect(errorOf(noAnalyzer)?.code).toBe("ANALYZER_NOT_FOUND");
+    // A recipe that is not this run's (review blocker): another analyzer or version, input,
+    // params or models, each with the artifact id that recipe makes, is refused.
+    const run = rig.run(writes());
+    const remade = (r: typeof run.recipe) => ({ ...run, recipe: r, artifact: analysisArtifactRef(r, "transcript") });
+    const spec = run.recipe.spec;
+    for (const forged of [
+      remade({ ...run.recipe, spec: { ...spec, analyzer: "speech" } }),
+      remade({ ...run.recipe, spec: { ...spec, analyzerVersion: "9.9.9" } }),
+      remade({ ...run.recipe, spec: { ...spec, params: { n: 99 } } }),
+      remade({ ...run.recipe, spec: { ...spec, models: [SHA_A] } }),
+      remade({ ...run.recipe, input: { ...run.recipe.input, fingerprint: "fp-other" } }),
+    ]) {
+      const j = await rig.wait((await rig.submit(ANALYZE_KIND, forged)).id);
+      expect(errorOf(j), JSON.stringify(forged.recipe)).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "recipe" } });
+    }
   });
 
   test("a well-formed answer is committed to the cache, serving the job's project", async () => {
@@ -56,7 +71,7 @@ describe("plugin.analyze v1", () => {
     const job = await rig.wait((await rig.submit(ANALYZE_KIND, run, { project: "01project0000000000000000a" })).id);
     expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
     expect(job.result).toMatchObject({ artifact: run.artifact, existed: false });
-    expect(await rig.cache.get(run.artifact, "01project0000000000000000a")).toMatchObject({ ref: run.artifact });
+    expect(await rig.cache.get(run.artifact, "01project0000000000000000a")).toMatchObject({ artifact: run.artifact });
     expect(readFileSync(rig.cache.fileOf(run.artifact)!, "utf8")).toBe(TRANSCRIPT);
   });
 
@@ -85,14 +100,16 @@ describe("plugin.analyze v1", () => {
     // Declares B, writes A, answers, then writes B before it exits: the host reads the file only
     // once the process is gone, so it sees B and commits it.
     const b = TRANSCRIPT.replace("hello", "jello");
-    const late = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run({ text: TRANSCRIPT, blake3: blake3Hex(Buffer.from(b)), rewrite: b }, { n: 2 }))).id);
+    const lateRun = rig.run({ text: TRANSCRIPT, blake3: blake3Hex(Buffer.from(b)), rewrite: b }, { n: 2 });
+    const late = await rig.wait((await rig.submit(ANALYZE_KIND, lateRun)).id);
     expect(late.state, JSON.stringify(late.error)).toBe("succeeded");
-    expect(readFileSync(rig.cache.fileOf(rig.run({}, { n: 2 }).artifact)!, "utf8")).toBe(b);
+    expect(readFileSync(rig.cache.fileOf(lateRun.artifact)!, "utf8")).toBe(b);
     // Declares A, then rewrites B of the same size after answering: the copy is B, refused.
-    const swapped = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(TRANSCRIPT, { rewrite: b }), { n: 3 }), { priority: "normal" })).id);
+    const swappedRun = rig.run(writes(TRANSCRIPT, { rewrite: b }), { n: 3 });
+    const swapped = await rig.wait((await rig.submit(ANALYZE_KIND, swappedRun, { priority: "normal" })).id);
     expect(errorOf(swapped)?.code).toBe("PLUGIN_OUTPUT_INVALID");
     expect(swapped.attempts).toBe(1);
-    expect(await rig.cache.get(rig.run({}, { n: 3 }).artifact)).toBeNull();
+    expect(await rig.cache.get(swappedRun.artifact)).toBeNull();
   });
 
   test("invalid_output_is_plugin_output_invalid_not_retried", async () => {
@@ -120,7 +137,7 @@ describe("plugin.analyze v1", () => {
       write: [{ handle: "model:vad", path: "planted" }, { handle: "runtime:onnxruntime", path: "planted" }],
       ...writes(),
     };
-    const job = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(probe, { models })).id));
+    const job = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(probe, { models }))).id);
     expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
     const seen = rig.observed(job);
     expect(seen.handles).toMatchObject({ "model:vad": { kind: "dir", access: "read" }, "runtime:onnxruntime": { kind: "dir", access: "read" } });
@@ -168,7 +185,7 @@ describe("plugin.analyze v1", () => {
 
   test("the job's memory is its analyzer's declared memoryMiB", async () => {
     const rig = await coldRig();
-    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => undefined, modelDirs: () => Effect.succeed([]) });
+    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "none", {}), modelDirs: () => Effect.succeed([]) });
     const job = { via: { plugin: `${ID}@${VERSION}` } } as never;
     const memory = kind.memory as (p: unknown, j: unknown) => unknown;
     expect(memory(rig.run({}), job)).toEqual({ fixedMiB: 3072 });
@@ -206,7 +223,8 @@ describe("plugin.analyze v1", () => {
     expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
     expect(job.owner).toEqual(SYSTEM);
     expect(job.priority).toBe("background");
-    expect(job.rights).toMatchObject({ principal: SYSTEM, class: "system", grants: GRANTS, scopes: expect.arrayContaining(["project.read", "media.read"]), projects: [] });
+    expect(job.rights).toMatchObject({ principal: SYSTEM, class: "system", grants: GRANTS, scopes: expect.arrayContaining(["project.read", "library.read"]) });
+    expect((job.rights as { scopes: string[] }).scopes).toHaveLength(2);
   });
 
   test("main_ts_under_limit", () => {
