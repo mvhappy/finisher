@@ -4,8 +4,8 @@
 //!
 //! `finisherd` expands at most the in-process probe's samples a track
 //! (`fin_probe::IN_PROCESS_MAX_SAMPLES`, #778). A file over it is refused before its tables are
-//! expanded and handed to the cold `media.exportCheck` worker, which checks it at the container's
-//! default limit (`fin_probe::CONTAINER_MAX_SAMPLES`, what this check read before #778):
+//! expanded and handed to the cold `media.exportCheck` worker, which checks it at the workers'
+//! limit (`fin_probe::WORKER_MAX_SAMPLES`, 16 Mi, the decoders' too since #224):
 //! `MEDIA_LIMIT {inProcessLimit: true, fingerprint, size, limit, max, value}`, as an in-process
 //! probe hands a file to `media.probe`. A file that declares more than the worker's limit is
 //! refused here as the worker would refuse it (`PLAN_MISMATCH {what: container, actual:
@@ -13,7 +13,7 @@
 
 use fin_core::CoreError;
 use fin_media::jobs::{ExportExpect, ExportReport};
-use fin_probe::{CONTAINER_MAX_SAMPLES, FileMeta, IN_PROCESS_MAX_SAMPLES};
+use fin_probe::{FileMeta, IN_PROCESS_MAX_SAMPLES, WORKER_MAX_SAMPLES};
 use serde_json::json;
 
 type Res<T> = std::result::Result<T, CoreError>;
@@ -36,14 +36,14 @@ pub fn check(path: &std::path::Path, report: &ExportReport, cap: u64) -> Res<()>
     let Some(value) = fin_probe::export_limit(&e, IN_PROCESS_MAX_SAMPLES) else {
         return Err(e);
     };
-    if value > u64::from(CONTAINER_MAX_SAMPLES) {
+    if value > u64::from(WORKER_MAX_SAMPLES) {
         // The worker's refusal, at its limit.
         let scale = if e.details["limit"] == "maxEditWork" {
             2
         } else {
             1
         };
-        e.details["max"] = json!(scale * u64::from(CONTAINER_MAX_SAMPLES));
+        e.details["max"] = json!(scale * u64::from(WORKER_MAX_SAMPLES));
         return Err(e);
     }
     let fingerprint = fin_probe::fingerprint_reader(&mut file, FileMeta::of(&meta))

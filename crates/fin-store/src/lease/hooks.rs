@@ -134,7 +134,12 @@ pub(super) struct Faults {
     pub(super) reads: VecDeque<ReadFault>,
     pub(super) crash_before_publish: bool,
     pub(super) deny_claims: u32,
+    pub(super) claim_lands_failing: bool,
     pub(super) no_links: bool,
+    /// The next heartbeat writes that land damaged, and whether each also reports an error.
+    pub(super) torn_writes: VecDeque<bool>,
+    pub(super) crash_after_placeholder: bool,
+    pub(super) refuse_rename: bool,
 }
 
 pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
@@ -162,6 +167,36 @@ pub fn crash_before_publishing_record_for_test(dir: &Path) {
     faults(dir, |f| f.crash_before_publish = true);
 }
 
+/// Test hook: the next `n` heartbeat writes of `dir/lease.json` land torn (a prefix of the new
+/// bytes, up to the first that differs, over the old: a write cut short on the share); with
+/// `fails` each also reports an error, else it reports success and only the read-back can tell.
+#[doc(hidden)]
+pub fn tear_record_writes_for_test(dir: &Path, n: usize, fails: bool) {
+    faults(dir, |f| {
+        f.torn_writes = std::iter::repeat_n(fails, n).collect()
+    });
+}
+
+/// Whether the heartbeat write about to happen in `dir` lands torn
+/// ([`tear_record_writes_for_test`]), and if so whether it also fails.
+pub(super) fn torn_write(dir: &Path) -> Option<bool> {
+    faults(dir, |f| f.torn_writes.pop_front())
+}
+
+/// Test hook: the next acquisition that creates `dir/lease.json` without hard links "crashes"
+/// right after it created the (empty) name, before it moved its record in.
+#[doc(hidden)]
+pub fn crash_after_placeholder_for_test(dir: &Path) {
+    faults(dir, |f| f.crash_after_placeholder = true);
+}
+
+/// Test hook: renaming a staged record over an empty `lease.json` in `dir` is refused
+/// (`EACCES`, a share that will not rename over a file), so it is written in place.
+#[doc(hidden)]
+pub fn refuse_rename_for_test(dir: &Path) {
+    faults(dir, |f| f.refuse_rename = true);
+}
+
 /// Test hook: publishing a new `lease.json` in `dir` finds no hard links (FAT, macOS smbfs),
 /// so it falls back to `create_new` and writing in place.
 #[doc(hidden)]
@@ -175,6 +210,13 @@ pub fn no_hard_links_for_test(dir: &Path) {
 #[doc(hidden)]
 pub fn deny_claim_creates_for_test(dir: &Path, n: u32) {
     faults(dir, |f| f.deny_claims = n);
+}
+
+/// Test hook: the next claim created in `dir` lands but reports a transient error (a lost
+/// reply, #57), so the retry finds its own claim there.
+#[doc(hidden)]
+pub fn claim_lands_failing_for_test(dir: &Path) {
+    faults(dir, |f| f.claim_lands_failing = true);
 }
 
 /// The error [`deny_claim_creates_for_test`] injects.

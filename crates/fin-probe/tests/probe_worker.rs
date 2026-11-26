@@ -8,8 +8,8 @@ use std::path::Path;
 
 use fin_probe::fixtures::{write_fragmented_mp4, write_sample_table_mp4};
 use fin_probe::{
-    CONTENT_HASH_MAX_BYTES, IN_PROCESS_MAX_SAMPLES, WORKER_MAX_SAMPLES, fingerprint,
-    in_process_limit, probe, probe_file_in_worker, probe_svg,
+    CONTENT_HASH_MAX_BYTES, IN_PROCESS_MAX_SAMPLES, PROBE_VERSION, VIDEO_TABLE_MAX_SAMPLES,
+    WORKER_MAX_SAMPLES, fingerprint, in_process_limit, probe, probe_file_in_worker, probe_svg,
 };
 
 fn in_worker(path: &Path) -> Result<fin_probe::Probe, fin_core::CoreError> {
@@ -95,9 +95,24 @@ fn a_file_shorter_than_its_count_is_not_handed_off() {
     assert_eq!(probe(&table).unwrap_err().code, "MEDIA_CORRUPT");
 }
 
-/// A matte's table reads the video track alone, at the container's default limit (review O3).
+/// One limit for every worker (#224): the decoders' default is the worker's, so a file the cold
+/// probe reads, a decoder reads too; the library scan moved to it, so its catalogued probes are
+/// redone (`PROBE_VERSION` 10); `video_table`, in process, stays at 10 M.
 #[test]
-fn video_table_reads_the_video_at_the_default_limit() {
+fn every_worker_reads_up_to_the_worker_limit() {
+    assert_eq!(WORKER_MAX_SAMPLES, 1 << 24);
+    assert_eq!(
+        fin_container::Limits::default().max_samples,
+        WORKER_MAX_SAMPLES
+    );
+    assert_eq!(PROBE_VERSION, 9 + 1);
+    assert_eq!(VIDEO_TABLE_MAX_SAMPLES, 10_000_000);
+}
+
+/// A matte's table reads the video track alone, in process at `VIDEO_TABLE_MAX_SAMPLES` (review
+/// O3; #224).
+#[test]
+fn video_table_reads_the_video_at_its_limit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("over.mp4");
     write_sample_table_mp4(&path, IN_PROCESS_MAX_SAMPLES + 1);
@@ -106,14 +121,11 @@ fn video_table_reads_the_video_at_the_default_limit() {
     assert_eq!((got, same), (fp, true));
     assert_eq!(table.len() as u64, u64::from(IN_PROCESS_MAX_SAMPLES) + 1);
     let huge = dir.path().join("huge.mp4");
-    write_sample_table_mp4(&huge, fin_probe::CONTAINER_MAX_SAMPLES + 1);
+    write_sample_table_mp4(&huge, VIDEO_TABLE_MAX_SAMPLES + 1);
     let fp = fingerprint(&huge).unwrap();
     let e = fin_probe::video_table(&huge, &fp).unwrap_err();
     assert_eq!(
         (e.code.as_str(), &e.details["max"]),
-        (
-            "MEDIA_LIMIT",
-            &serde_json::json!(fin_probe::CONTAINER_MAX_SAMPLES)
-        )
+        ("MEDIA_LIMIT", &serde_json::json!(VIDEO_TABLE_MAX_SAMPLES))
     );
 }

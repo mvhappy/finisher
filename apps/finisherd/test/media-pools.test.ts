@@ -412,14 +412,16 @@ describe("concurrent asks", () => {
 
 describe("batch media memory", () => {
   test("batch_memory_rule_scales", () => {
-    expect(mediaBatchMemory({ width: 1920, height: 1080 })).toEqual({ ramFraction: 0.25, capMiB: 4096 });
+    // Caps sized to a source at the 16 Mi-sample cap (#224): its frame and audio readers'
+    // tables peak near 4 GiB, before any decode or encode.
+    expect(mediaBatchMemory({ width: 1920, height: 1080 })).toEqual({ ramFraction: 0.25, capMiB: 6144 });
     expect(mediaBatchMemory({ width: 1080, height: 1920 })).toEqual(BATCH_MEMORY);
-    expect(mediaBatchMemory({ width: 3840, height: 2160 })).toEqual({ ramFraction: 0.35, capMiB: 6144 });
+    expect(mediaBatchMemory({ width: 3840, height: 2160 })).toEqual({ ramFraction: 0.35, capMiB: 8192 });
     expect(mediaBatchMemory({ width: 1921, height: 1080 })).toEqual(BATCH_MEMORY_LARGE);
     expect(mediaBatchMemory(undefined)).toEqual(BATCH_MEMORY);
-    // min(4 GiB, 25 %) on 8 GiB and 64 GiB; min(6 GiB, 35 %) on 8 GiB.
+    // min(6 GiB, 25 %) on 8 GiB and 64 GiB; min(8 GiB, 35 %) on 8 GiB.
     expect(resolveMemoryRule(BATCH_MEMORY, 8192 * MiB)).toBe(2048 * MiB);
-    expect(resolveMemoryRule(BATCH_MEMORY, 65536 * MiB)).toBe(4096 * MiB);
+    expect(resolveMemoryRule(BATCH_MEMORY, 65536 * MiB)).toBe(6144 * MiB);
     expect(resolveMemoryRule(BATCH_MEMORY_LARGE, 8192 * MiB)).toBe(Math.floor(0.35 * 8192 * MiB));
   });
 

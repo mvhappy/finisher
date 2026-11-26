@@ -130,11 +130,21 @@ pub fn driver_major(driver_info: &str) -> Option<u32> {
     run[..end].parse().ok()
 }
 
+/// Held while a [`Gpu`] opens (its instances, adapters and device made, the adapters it passes
+/// over dropped) and while one drops, so no two do at once in this process. The Vulkan loader
+/// (1.4.341 on Linux) finds the device whose functions `vkGetDeviceProcAddr` loads by walking
+/// every instance under one lock, while another thread's instance or device is made or freed
+/// under another: a device made beside one being torn down read freed memory (SIGSEGV in test
+/// binaries opening GPUs on parallel threads, #287).
+static GPUS: Mutex<()> = Mutex::new(());
+
 /// A device and queue on one adapter. Uncaptured wgpu errors and device loss are recorded,
-/// never a panic; the compositor reports them at the end of the frame they happen in.
+/// never a panic; the compositor reports them at the end of the frame they happen in. What is
+/// made on it (a [`crate::Compositor`] and its resources) is dropped before it, so the backend
+/// destroys the device when the `Gpu` drops ([`GPUS`]).
 pub struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    /// `None` only while it drops ([`GPUS`]).
+    held: Option<(wgpu::Device, wgpu::Queue)>,
     summary: AdapterSummary,
     /// The adapter's LUID on D3D12 ([`Gpu::luid`]); never in the summary or any report.
     luid: Option<u64>,
@@ -193,6 +203,7 @@ fn request_device(
 impl Gpu {
     /// Opens the adapter `choice` names, without a pin ([`open::choose`]).
     pub fn new(choice: AdapterChoice) -> Result<Gpu, CoreError> {
+        let _one = GPUS.lock().unwrap_or_else(PoisonError::into_inner);
         let found = open::choose(choice, &choice.backends(), &mut enumerate)?;
         Gpu::finish(choice, found)
     }
@@ -201,6 +212,7 @@ impl Gpu {
     /// `probe`, the best of up to three enumerations ([`open::probe`], the capability probe's),
     /// else [`Gpu::new`]'s.
     pub fn open(request: GpuRequest, probe: bool) -> Result<Gpu, CoreError> {
+        let _one = GPUS.lock().unwrap_or_else(PoisonError::into_inner);
         let choice = request.choice;
         let found = match request.pin {
             Some(pin) => open::choose_pinned(
@@ -270,8 +282,7 @@ impl Gpu {
             mesa: is_mesa(&info.driver_info),
         };
         Ok(Gpu {
-            device,
-            queue,
+            held: Some((device, queue)),
             summary,
             luid,
             lost,
@@ -302,18 +313,24 @@ impl Gpu {
         self.luid
     }
 
+    fn held(&self) -> &(wgpu::Device, wgpu::Queue) {
+        self.held
+            .as_ref()
+            .expect("a Gpu holds its device until it drops")
+    }
+
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        &self.held().0
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
+        &self.held().1
     }
 
     /// `GPU_DEVICE_LOST` once the device is gone. Polls first (without blocking), which runs
     /// a pending device-lost callback.
     pub(crate) fn check_lost(&self) -> Result<(), CoreError> {
-        let _ = self.device.poll(wgpu::PollType::Poll);
+        let _ = self.device().poll(wgpu::PollType::Poll);
         match &*self.lost.lock().unwrap_or_else(PoisonError::into_inner) {
             None => Ok(()),
             Some(reason) => Err(device_lost(reason)),
@@ -332,6 +349,14 @@ impl Gpu {
             None => Ok(()),
             Some(e) => Err(e),
         }
+    }
+}
+
+impl Drop for Gpu {
+    /// The device and its instance are destroyed here, under [`GPUS`].
+    fn drop(&mut self) {
+        let _one = GPUS.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.held.take());
     }
 }
 

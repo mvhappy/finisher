@@ -9,7 +9,7 @@
 //! frames, which need the video's table expanded, so the demux runs under a sample limit its
 //! caller gives (#778): `finisherd` checks in process at [`crate::IN_PROCESS_MAX_SAMPLES`] and
 //! hands a file over it to the cold `media.exportCheck` worker, which checks at
-//! [`crate::CONTAINER_MAX_SAMPLES`]. A file over the limit is `PLAN_MISMATCH {what: container,
+//! [`crate::WORKER_MAX_SAMPLES`]. A file over the limit is `PLAN_MISMATCH {what: container,
 //! actual: MEDIA_LIMIT, limit, max, value}`, refused before its tables are expanded.
 
 use std::io::{BufReader, Read, Seek};

@@ -1,6 +1,7 @@
 //! `Engine.sweepMattes(minAgeS)` (#363 phase 1): the orphan matte sweep
 //! (`matte_sweep_core.rs`) as one long engine call. Resolves to the `MatteSweepReport` JSON
-//! (`packages/fin-node/media-matte.d.ts`).
+//! (`packages/fin-node/media-matte.d.ts`). `Engine.placeMatte(from, assets)`: the matte hook's
+//! placement, recorded in this server's database first (owner decision 2026-11-26).
 
 #[path = "matte_sweep_core.rs"]
 pub mod sweep;
@@ -8,7 +9,11 @@ pub mod sweep;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use crate::engine::Engine;
+use std::path::Path;
+
+use serde_json::json;
+
+use crate::engine::{Engine, closed, with_store};
 use crate::{encode, reject};
 
 #[napi]
@@ -23,6 +28,48 @@ impl Engine {
         let min_age_s = checked_min_age(min_age_s).map_err(reject)?;
         self.long(env, "sweepMattes", move |s| {
             encode(&sweep::sweep(s, min_age_s).map_err(reject)?)
+        })
+    }
+
+    /// Moves the host's own finished, synced file `from` into the project's `assets/` folder
+    /// `assets` (absolute, on one volume) as `matte-<BLAKE3 of its bytes>.mp4`, as
+    /// `placeContentOnce` does, after recording the digest, durably, in this server's database
+    /// of the project (`placedMattes`): the files the sweep on storage that is not local may
+    /// reclaim. Off the JS thread, queued behind long calls. Resolves `{name, created}` JSON;
+    /// rejects as `placeContentOnce`, and with the record's error (nothing placed then).
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn place_matte<'e>(
+        &self,
+        env: &'e Env,
+        from: String,
+        assets: String,
+    ) -> Result<Object<'e>> {
+        let store = self.inner.clone();
+        self.offload(env, move || {
+            let on_store = |f: &mut dyn FnMut(&mut fin_store::Store)| {
+                with_store(&store, |s| {
+                    f(s);
+                    Ok(())
+                })
+                .map_err(|_| closed("closed"))
+            };
+            let placed = sweep::place_own_matte(
+                Path::new(&from),
+                Path::new(&assets),
+                |d| {
+                    let mut noted = Ok(false);
+                    on_store(&mut |s| noted = s.note_placed_matte(d).map_err(Into::into))?;
+                    noted
+                },
+                |d| {
+                    let mut forgot = Ok(());
+                    let one = std::iter::once(d.to_owned()).collect();
+                    on_store(&mut |s| forgot = s.forget_placed_mattes(&one).map_err(Into::into))?;
+                    forgot
+                },
+            )
+            .map_err(reject)?;
+            encode(&json!({ "name": placed.name, "created": placed.created }))
         })
     }
 }
