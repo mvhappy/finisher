@@ -114,6 +114,7 @@ impl Fin {
         };
         let opts = CommitOpts {
             expect_rev: None,
+            active_only: false,
             seen_generation: Some(self.s.generation_token(branch)),
         };
         let c = self

@@ -1816,6 +1816,7 @@ dependencies = [
  "fin-fonts",
  "fin-graphics",
  "fin-media",
+ "fin-probe",
  "fin-store",
  "fin-testfonts",
  "fin-text",

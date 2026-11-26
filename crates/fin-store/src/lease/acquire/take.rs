@@ -7,7 +7,7 @@ use std::path::Path;
 use super::super::record::{self, LeaseRecord, Seen};
 use super::super::registry;
 use super::super::{Lease, LeaseLost, LeaseState, Previous, claim, server_lock};
-use super::publish::{create_record, remove_temps};
+use super::publish::{create_record, remove_temps, replace_placeholder};
 use super::{Contender, Expected};
 use crate::fsio;
 use fin_core::CoreError;
@@ -81,7 +81,7 @@ impl Contender {
             .map_err(|e| lost(format!("cannot list {}: {e}", self.dir.display())))?;
         let floor = match &expected {
             Expected::Record(r) => r.epoch,
-            Expected::Missing | Expected::Corrupt(_) => 0,
+            Expected::Missing | Expected::Placeholder | Expected::Corrupt(_) => 0,
         };
         // 1. Another acquisition in progress.
         let server_now = self
@@ -115,13 +115,13 @@ impl Contender {
         .unwrap_or(0);
         let claimed = match claim::claim_next(&self.dir, base, &self.server_id) {
             Ok(c) => c,
-            // Someone else claimed it from the same view: back off, creating nothing. (Or an
-            // earlier attempt of ours landed although it reported a transient error: then the
-            // claim names us, and it ages out like any orphan claim.)
+            // Someone else claimed it from the same view: back off, creating nothing. (A claim
+            // of ours that landed while reporting a transient error is adopted by
+            // `claim_next`, #57; one naming us here is from an earlier acquisition.)
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 let who = match claim::owner(&self.dir, base + 1) {
                     Some(id) if id == self.server_id => {
-                        "this server (a claim left by its own retried attempt)".to_string()
+                        "this server (a claim left by an earlier acquisition)".to_string()
                     }
                     _ => "another server (acquiring)".to_string(),
                 };
@@ -148,6 +148,9 @@ impl Contender {
         // 3. Unchanged since judged? 4. Then write.
         let wrote = match (&expected, record::read(&path)) {
             (Expected::Missing, Ok(Seen::Missing)) => create_record(&self.dir, &path, &bytes),
+            (Expected::Placeholder, Ok(Seen::Placeholder)) => {
+                replace_placeholder(&self.dir, &path, &bytes)
+            }
             (Expected::Record(r), Ok(Seen::Valid(now))) if now == *r => {
                 fsio::write_in_place(&path, &bytes)
             }
@@ -179,12 +182,18 @@ impl Contender {
             f(&self.dir);
         }
         // 5. Read back. Anything but our record: remove our claim (a young orphan claim
-        // would hold others off for 45 s). A torn read-back, while no claim above ours exists,
-        // is our write landing badly: rewrite it once rather than leave a damaged record,
-        // which would need a confirmed takeover. Another server cannot be writing it then:
-        // it would hold a claim above ours.
+        // would hold others off for 45 s). A torn read-back that is provably our write landed
+        // in part (every byte ours or what was there before: another server's record, its
+        // claim perhaps hidden from our listing, differs from both), while no claim above ours
+        // is visible, is rewritten once rather than left as a damaged record, which would need
+        // a confirmed takeover.
+        let prev: Vec<u8> = match &expected {
+            Expected::Record(r) => record::encode(r).to_vec(),
+            Expected::Corrupt(b) => b.clone(),
+            Expected::Missing | Expected::Placeholder => Vec::new(),
+        };
         let mut seen = record::read(&path);
-        if matches!(seen, Ok(Seen::Corrupt(_)))
+        if matches!(&seen, Ok(Seen::Corrupt(b)) if record::provably_ours(b, &prev, &bytes))
             && crate::reserved::no_links(&self.dir).is_ok()
             && claim::list(&self.dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= epoch))
             && fsio::write_in_place(&path, &bytes).is_ok()
@@ -196,12 +205,27 @@ impl Contender {
             Ok(seen) => return back_off(changed(seen)),
             Err(e) => return back_off(lost(format!("lease.json is unreadable: {e}"))),
         }
+        // A claim above ours, of any age, means a later acquirer won while we stalled between
+        // our checks and our write (a create that took longer than staleness, an in-place
+        // takeover held up): our record may lie over its record, so it is not trusted, and we
+        // back off. That holder then loses at its next fence, and the next acquirer claims
+        // above both (#55 review F6).
+        match claim::list(&self.dir) {
+            Ok(c) => {
+                if let Some(above) = c.iter().rev().find(|c| c.epoch > epoch) {
+                    let who = claim::owner(&self.dir, above.epoch)
+                        .unwrap_or_else(|| "another server (acquiring)".to_string());
+                    return back_off(busy(who, above.epoch));
+                }
+            }
+            Err(e) => return back_off(lost(format!("cannot list {}: {e}", self.dir.display()))),
+        }
         // 6. What this acquisition replaced, for the owner's ordering rule (module docs of
         // [`super`]), before the claims below ours are gone.
         let previous = Previous {
             record: match &expected {
                 Expected::Record(r) => Some(r.server_id.clone()),
-                Expected::Missing | Expected::Corrupt(_) => None,
+                Expected::Missing | Expected::Placeholder | Expected::Corrupt(_) => None,
             },
             damaged: matches!(expected, Expected::Corrupt(_)),
             claims: claims
@@ -233,7 +257,7 @@ fn restore(path: &Path, expected: &Expected) {
     let _ = match expected {
         Expected::Record(r) => fsio::write_in_place(path, &record::encode(r)),
         Expected::Corrupt(b) => fsio::write_in_place(path, b),
-        Expected::Missing => Ok(()),
+        Expected::Missing | Expected::Placeholder => Ok(()),
     };
 }
 
@@ -242,6 +266,7 @@ fn changed(seen: Seen) -> LeaseState {
     let (holder, epoch) = match seen {
         Seen::Valid(r) => (r.holder, r.epoch),
         Seen::Missing => ("unknown (lease.json is missing)".to_string(), 0),
+        Seen::Placeholder => ("unknown (lease.json is empty)".to_string(), 0),
         Seen::Corrupt(_) => ("unknown (lease.json is damaged)".to_string(), 0),
     };
     LeaseState::HeldElsewhere {

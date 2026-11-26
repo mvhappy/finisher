@@ -38,6 +38,7 @@ mod registry_output;
 mod registry_rpcs;
 mod registry_rpcs_edit;
 mod seen;
+mod transcripts;
 mod values;
 
 use std::ffi::OsString;
@@ -138,6 +139,12 @@ pub(crate) enum Cmd {
     Mask(MaskCmd),
     #[command(subcommand)]
     Caption(CaptionCmd),
+    #[command(subcommand)]
+    Transcript(commands::transcript::TranscriptCmd),
+    #[command(subcommand)]
+    Analysis(commands::analysis::AnalysisCmd),
+    #[command(subcommand)]
+    Models(commands::analysis::models::ModelsCmd),
     #[command(subcommand)]
     Style(StyleCmd),
     #[command(subcommand)]
@@ -453,6 +460,11 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Search(a)) => commands::search::run(backend()?.as_ref(), &a),
         Some(Cmd::Media(c)) => commands::media_caps::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Cache(c)) => commands::cache::run(backend()?.as_ref(), &c),
+        Some(Cmd::Transcript(commands::transcript::TranscriptCmd::Show(a))) => {
+            commands::transcript::show(backend()?.as_ref(), g, &a)
+        }
+        Some(Cmd::Analysis(c)) => commands::analysis::run(backend()?.as_ref(), g, &c),
+        Some(Cmd::Models(c)) => commands::analysis::models::run(backend()?.as_ref(), &c),
         Some(Cmd::Server(c)) => commands::server::run(&c),
         Some(Cmd::Fonts(c)) => commands::fonts::read(backend()?.as_ref(), g, &c),
         Some(Cmd::Diagnostics(c)) => commands::diagnostics::run(backend()?.as_ref(), g, &c),
@@ -495,6 +507,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             | Cmd::Effect(_)
             | Cmd::Mask(_)
             | Cmd::Caption(_)
+            | Cmd::Transcript(_)
             | Cmd::Style(_)),
         ) => no_handler(&c),
         Some(Cmd::Batch) => {

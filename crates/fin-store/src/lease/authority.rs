@@ -18,6 +18,19 @@
 //! What stage 3 (#216, sub-project 4 §4.9.3) adds, recorded so it does not re-cut the trait:
 //! [`LeaseScope::Branch`]; one method on [`LeaseAuthority`] for the shared fence pass over a
 //! set of held leases; idle release as a [`HeldLease`] policy inside the local authority.
+//!
+//! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
+//! holds only its claimant's server id, and `claim::claim_next` adopts a claim whose
+//! `create_new` reported a transient error when the name holds our id (the create landed; the
+//! reply was lost). That is sound only while no other live acquirer writes our id: another
+//! process of this server data is kept out by the server-data lock, and a twin server (a
+//! cloned server data sharing the id) is refused `SERVER_ID_SHARED` once its first write
+//! reads back the other's nonce. Until then, a twin that retries the same claim after a
+//! transient error could adopt its twin's claim. The claim format is not extended with a
+//! per-attempt nonce because older readers take the whole file as the owner's id (`owner`);
+//! so `relayFor` (a holder acting for another server) must never claim under the other
+//! server's id, and anything that lets two processes acquire under one id must add that
+//! nonce first.
 
 use std::any::Any;
 use std::fmt::Debug;

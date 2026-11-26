@@ -24,6 +24,7 @@ import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
 import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { heldFramesRoots } from "../media/held-frames.ts";
 import { ruledFrameReader } from "./builtin/frame-rules.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
@@ -279,7 +280,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // `agents.frames` (#359, #365): what withholding frames cannot stop in a CLI session (spec §4.4).
     if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
       log(
-        "agents.frames withholds frames for some projects: their Claude Code sessions are denied Read of image files under the project's workspace/, Codex runs without view_image, and both are told why; best effort: the CLI's shell can still print an image file's bytes (base64, cat), an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered",
+        "agents.frames withholds frames for some projects: enforced for the built-in agent; best effort for Claude Code and Codex until agent sessions are sandboxed. Their looks are kept in server data, outside the project, an agent's fin look --out is refused, Claude Code is denied Read of image files under the project's workspace/ and the held frames, Codex runs without view_image, and both are told why; not covered: the CLI's shell can still read and print a file it can reach (base64, cat), in auto mode a call the CLI approves itself never reaches Finisher, an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered. Only the built-in agent guarantees it",
       );
     }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);
@@ -395,7 +396,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // window at a call's announcement; the runtime binds it (its journal) and the chains match.
     // One instance for every CLI harness: Claude Code's `Bash` and Codex's `shell`.
     const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath, shellTools: new Set([...shellToolsOf("claudeCode"), ...shellToolsOf("codex")]) });
-    adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, heldRoots: heldFramesRoots(serverData), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // Codex (plan 7E Task 10): the same, on `agents.codex.enabled`; its instances feed `codex.cache`.
     adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).

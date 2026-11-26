@@ -157,6 +157,13 @@ pub struct Claimed {
 /// file server decides, so retrying never gives the name two owners: once the delete is done
 /// one claimant creates it and any other gets `AlreadyExists`. Still failing after the
 /// retries is an error, and the caller tries again on its next attempt.
+///
+/// A `create_new` can land and still report a transient error (a lost reply, #57): the retry
+/// then finds the name taken. If it holds our server id it is that earlier attempt's claim,
+/// and it is ours: kept, not backed off from (an orphan claim of ours would hold every
+/// acquisition off for 45 s). No other acquirer writes our server id: another process of
+/// this server data is kept out by the server-data lock, and two live servers sharing an id
+/// are refused as `SERVER_ID_SHARED`.
 pub fn claim_next(dir: &Path, base: u64, server_id: &str) -> io::Result<Claimed> {
     let epoch = base + 1;
     if epoch > MAX_EPOCH {
@@ -171,6 +178,13 @@ pub fn claim_next(dir: &Path, base: u64, server_id: &str) -> io::Result<Claimed>
             Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
                 attempt += 1;
                 std::thread::sleep(fsio::RETRY_DELAY);
+            }
+            Err(e)
+                if attempt > 0
+                    && e.kind() == io::ErrorKind::AlreadyExists
+                    && owner(dir, epoch).as_deref() == Some(server_id) =>
+            {
+                return Ok(Claimed { epoch });
             }
             result => return result.map(|()| Claimed { epoch }),
         }
@@ -195,6 +209,10 @@ fn create(dir: &Path, path: &Path, server_id: &str) -> io::Result<()> {
     if result.is_err() {
         // The name is ours either way; a claim without content is still a claim.
         let _ = fs::remove_file(path);
+    }
+    #[cfg(any(test, feature = "test-hooks"))]
+    if result.is_ok() && super::hooks::faults(dir, |f| std::mem::take(&mut f.claim_lands_failing)) {
+        return Err(super::hooks::delete_pending());
     }
     result
 }

@@ -1467,6 +1467,13 @@ export type Link =
       kind: "drop";
       recovers?: string;
       undrops?: string[];
+    }
+  | {
+      from: string;
+      kind: "present";
+      mergeId: string;
+      present: string[];
+      sourceAt?: LogPos;
     };
 /**
  * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
@@ -3064,13 +3071,24 @@ export type ParamType =
 export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
 /**
  * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds
+ * `present` (a merge's mark of what it left out as already present, record format 5).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "RecordKind".
  */
 export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+  | "edit"
+  | "undo"
+  | "redo"
+  | "merge"
+  | "cherryPick"
+  | "revert"
+  | "checkpoint"
+  | "branch"
+  | "branchSet"
+  | "drop"
+  | "present";
 /**
  * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
  * its timeline; a track lists its items and a timeline its tracks by id, in order.
@@ -3152,8 +3170,8 @@ export type ProxyAudioCodec = "opus";
  * What a proxy's key says of the source's audio (6C Task 20 review): none, one this build
  * has no decoder for, or one a decoder of a class decodes. It is read from this build's static
  * tables ([`audio_decoder_for_proxy`] over [`AUDIO_BACKENDS`]), not from what the machine can do
- * at run time. So a **build** whose tables gain a decoder for the codec or container (AAC on
- * macOS and Windows with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
+ * at run time. So a **build** whose tables gain a decoder for the codec or container (as AAC
+ * on macOS and Windows did with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
  * made without it is made again. What does **not** change the key: a decoder the tables list
  * but the machine lacks or refuses at run time (Media Foundation's AAC on Windows N without the
  * Media Feature Pack; a profile such as HE-AAC that the listed decoder refuses), and a corrupt

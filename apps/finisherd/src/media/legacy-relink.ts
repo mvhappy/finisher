@@ -1,6 +1,7 @@
 // Converting `legacy` assets (arch D40, plan arch-schema9 Task 15). A layout-2 project made at
 // schema 8 opens writable with each asset's schema-8 path upcast to a `legacy` location and its
-// `fp1` fingerprint (Task 8 point 8). At open (every live branch of a writable project) and from
+// `fp1` fingerprint (Task 8 point 8). At open (every live branch of a writable project: never a
+// merged or archived one, whose record would make it active again, #639) and from
 // `fin asset relink <id>` (`asset.relink`), each `legacy` asset whose file is where schema 8
 // found it, unchanged (its `fp1` still matches), is re-rooted:
 //
@@ -31,7 +32,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
-import { catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
+import { branchMerged, catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
 import type { BigIntStats } from "node:fs";
 
@@ -49,7 +50,7 @@ export interface LegacyRelinkDeps {
 export type RelinkOutcome =
   | { readonly asset: string; readonly relinked: true; readonly location: AssetLocation; readonly fingerprint: string; readonly rev: number; readonly txId: string }
   | { readonly asset: string; readonly unchanged: true }
-  | { readonly asset: string; readonly skipped: "missing" | "changed" | "noRoot" | "moved" };
+  | { readonly asset: string; readonly skipped: "missing" | "changed" | "noRoot" | "moved" | "inactive" };
 
 interface AssetJson {
   readonly kind?: string;
@@ -107,14 +108,15 @@ export class LegacyRelink {
     this.#log = deps.log ?? (() => undefined);
   }
 
-  /** At open: every live branch of a writable project (module docs). Never fails: refusals are logged. */
+  /** At open: every active branch of a writable project (module docs). Never fails: refusals are logged. */
   async atOpen(projectId: string): Promise<void> {
     try {
       const status = await run(this.#deps.registry.status(projectId));
       if (status.readOnly != null) return;
       const held = catchingUp(status);
       const { branches } = await run(this.#deps.registry.branches(projectId, false));
-      for (const b of branches) if (b.state !== "archived" && !held.has(b.id)) await this.branch(projectId, b.id);
+      // Live branches only: a merged one stays merged (#639), an archived one as it is.
+      for (const b of branches) if (b.state === "active" && !held.has(b.id)) await this.branch(projectId, b.id);
     } catch (e) {
       this.#log(`media: legacy assets of a project were not converted: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -131,7 +133,7 @@ export class LegacyRelink {
         continue;
       }
       try {
-        out.push(await this.#one(projectId, branch, id, a));
+        out.push(await this.#one(projectId, branch, id, a, only !== undefined));
       } catch (e) {
         if (only !== undefined) throw e;
         this.#log(`media: legacy asset ${id} was not converted: ${e instanceof Error ? e.message : String(e)}`);
@@ -170,7 +172,8 @@ export class LegacyRelink {
     });
   }
 
-  async #one(projectId: string, branch: string, id: string, a: AssetJson): Promise<RelinkOutcome> {
+  /** `explicit`: asked by `asset.relink`; else (at open) committed only on an active branch, the store's guard (#639). */
+  async #one(projectId: string, branch: string, id: string, a: AssetJson, explicit: boolean): Promise<RelinkOutcome> {
     const roots = rootsOfProject(this.#deps.registry, projectId);
     const path = roots === undefined ? undefined : locationPath(roots, a.location);
     if (path === undefined || typeof a.fingerprint !== "string") return { asset: id, skipped: "missing" };
@@ -188,7 +191,9 @@ export class LegacyRelink {
       const now = snap.project.assets?.[id];
       if (now === undefined || !isDeepStrictEqual(now, a)) return asLocation(now?.location)?.root.kind === "legacy" || now === undefined ? { asset: id, skipped: "moved" } : { asset: id, unchanged: true };
       const tx = { txId: ulid(), author: HASH_AUTHOR, branch, baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops: [op] };
-      const c = await run(Effect.catchIf(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev)), (e) => attempt < 2 && headMoved(e), () => Effect.succeed(undefined)));
+      const commit = Effect.catchIf(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev, !explicit)), branchMerged, () => Effect.succeed("inactive" as const));
+      const c = await run(Effect.catchIf(commit, (e) => attempt < 2 && headMoved(e), () => Effect.succeed(undefined)));
+      if (c === "inactive") return { asset: id, skipped: "inactive" };
       if (c !== undefined) return { asset: id, relinked: true, location, fingerprint: file.fingerprint, rev: c.rev, txId: c.tx.txId };
     }
   }

@@ -76,7 +76,8 @@ export function makePools(sizes: Readonly<Record<string, number>> = {}): Pools {
 
 /**
  * `cpu` = max(1, cores − 1), `gpu` 1, `hwenc` 2 (sub-project 6 resizes it), `net` 4, `probe` 2
- * (the cold `media.probe` workers of up to 3 GiB each, MEDIAIO-2 part 2).
+ * (the cold `media.probe` and `media.exportCheck` workers, MEDIAIO-2 part 2: 3.5 GiB resident
+ * each at most, 5 GiB sampled or commit, `MEDIA_PROBE_MEMORY`, #224).
  */
 export function defaultPools(cores: number): Pools {
   return makePools({ cpu: Math.max(1, Math.floor(cores) - 1), gpu: 1, hwenc: 2, net: 4, probe: 2 });

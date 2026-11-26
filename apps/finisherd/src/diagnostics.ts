@@ -74,6 +74,8 @@ export interface CallMeta {
   readonly expectRev?: number;
   /** The generation the tx's `seenRev` was read at (arch D41, #634): compared under the write lock. */
   readonly seenGeneration?: { readonly incarnation: string; readonly n: number };
+  /** The server's own file facts (#639): refused on a merged branch in the write, `CONFLICT {reason: branchMerged}`. */
+  readonly activeOnly?: boolean;
 }
 
 /**

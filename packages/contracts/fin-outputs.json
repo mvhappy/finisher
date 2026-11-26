@@ -747,6 +747,578 @@
       "title": "agent.wait",
       "type": "object"
     },
+    "analysis.get": {
+      "$defs": {
+        "MsSpan": {
+          "description": "A span of source time, `[startMs, endMs]`.",
+          "properties": {
+            "endMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "startMs",
+            "endMs"
+          ],
+          "type": "object"
+        },
+        "Transcript": {
+          "description": "The transcript artifact (kv [`TRANSCRIPT_KV`]).",
+          "properties": {
+            "language": {
+              "description": "BCP 47 (`en`, `pt-BR`).",
+              "type": "string"
+            },
+            "models": {
+              "$ref": "#/$defs/TranscriptModels"
+            },
+            "segments": {
+              "items": {
+                "$ref": "#/$defs/TranscriptSegment"
+              },
+              "type": "array"
+            },
+            "silences": {
+              "items": {
+                "$ref": "#/$defs/MsSpan"
+              },
+              "type": "array"
+            },
+            "words": {
+              "items": {
+                "$ref": "#/$defs/TranscriptWord"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "language",
+            "models",
+            "words",
+            "segments",
+            "silences"
+          ],
+          "type": "object"
+        },
+        "TranscriptModels": {
+          "description": "The models that made the transcript (ids from the analyzer's manifest).",
+          "properties": {
+            "aligner": {
+              "type": "string"
+            },
+            "asr": {
+              "type": "string"
+            },
+            "corrector": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asr",
+            "aligner",
+            "corrector"
+          ],
+          "type": "object"
+        },
+        "TranscriptSegment": {
+          "description": "A segment (a sentence or a phrase): its time span and its word range `[first, end)`.",
+          "properties": {
+            "endMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "words": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "startMs",
+            "endMs",
+            "words"
+          ],
+          "type": "object"
+        },
+        "TranscriptWord": {
+          "description": "One word: display `text`, its `spoken` form when number verbalisation changed it.",
+          "properties": {
+            "conf": {
+              "description": "Confidence in [0, 1].",
+              "format": "double",
+              "type": "number"
+            },
+            "endMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "filler": {
+              "description": "From the closed per-language filler list (`fin-speech`'s assembler).",
+              "type": "boolean"
+            },
+            "speaker": {
+              "description": "Reserved for diarization (cut from v1, pl §1.3): always absent in kv 1. A present key\nreads as `Some` whatever it holds (`null` included), so [`Transcript::validate`]\nrefuses it and a stored artifact never carries the key.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "spoken": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "timing": {
+              "$ref": "#/$defs/WordTiming"
+            }
+          },
+          "required": [
+            "text",
+            "startMs",
+            "endMs",
+            "conf",
+            "timing",
+            "filler"
+          ],
+          "type": "object"
+        },
+        "WordTiming": {
+          "description": "How a word's times were found.",
+          "oneOf": [
+            {
+              "const": "aligned",
+              "description": "From the aligner's word span (with the start correction).",
+              "type": "string"
+            },
+            {
+              "const": "interpolated",
+              "description": "Interpolated between aligned neighbours (the aligner gave no span).",
+              "type": "string"
+            },
+            {
+              "const": "asr",
+              "description": "The recogniser's own timing (no aligner for the language).",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin analysis get`: one page of a transcript (`transcript`, a slice of it: the items from\n`cursor`; `firstWord`, `firstSegment`, `firstSilence` where they start), its entry's\nfields and the analyzer that made it; `nextCursor` `null` after the last page.",
+      "properties": {
+        "analyzer": {
+          "type": "string"
+        },
+        "analyzerVersion": {
+          "type": "string"
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contentBlake3": {
+          "type": "string"
+        },
+        "createdAt": {
+          "description": "Milliseconds since the Unix epoch.",
+          "format": "unix-ms",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cursor": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "durationMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "firstSegment": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstSilence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstWord": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "nextCursor": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transcript": {
+          "$ref": "#/$defs/Transcript",
+          "x-stored": true
+        },
+        "wordCount": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifact",
+        "kind",
+        "fingerprint",
+        "contentBlake3",
+        "bytes",
+        "durationMs",
+        "createdAt",
+        "analyzer",
+        "analyzerVersion",
+        "wordCount",
+        "cursor",
+        "nextCursor",
+        "firstWord",
+        "firstSegment",
+        "firstSilence",
+        "transcript"
+      ],
+      "title": "analysis.get",
+      "type": "object"
+    },
+    "analysis.marks": {
+      "$defs": {
+        "Mark": {
+          "description": "One mark: the index of its word, segment or silence in the transcript, its span, and for\nwords and fillers the word's display text.",
+          "properties": {
+            "endMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startMs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "startMs",
+            "endMs"
+          ],
+          "type": "object"
+        },
+        "MarkSet": {
+          "description": "The mark sets of a transcript. 8D reserves [`RESERVED_MARK_SETS`] for its artifacts.",
+          "enum": [
+            "words",
+            "segments",
+            "silences",
+            "fillers"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin analysis marks`: the marks of `set` in `[fromMs, toMs)`, `total` of them, every\n`every`-th kept.",
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "contentBlake3": {
+          "type": "string"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "every": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fromMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "type": "array"
+        },
+        "set": {
+          "$ref": "#/$defs/MarkSet"
+        },
+        "toMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifact",
+        "contentBlake3",
+        "set",
+        "fromMs",
+        "toMs",
+        "total",
+        "every",
+        "marks"
+      ],
+      "title": "analysis.marks",
+      "type": "object"
+    },
+    "analysis.status": {
+      "$defs": {
+        "AnalysisCacheTotals": {
+          "description": "The cache's totals.",
+          "properties": {
+            "artifacts": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "byKind": {
+              "additionalProperties": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "capBytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pinnedArtifacts": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "artifacts",
+            "bytes",
+            "capBytes",
+            "pinnedArtifacts",
+            "byKind"
+          ],
+          "type": "object"
+        },
+        "AnalysisMaking": {
+          "description": "An analysis in progress (none until 8C's run half).",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "artifact"
+          ],
+          "type": "object"
+        },
+        "AnalysisReady": {
+          "description": "An artifact the project can read: `served` (by ref) or the newest of its kind made from\nan asset's file (by asset and kind).",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "assets": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "createdAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fingerprint": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "lastUseAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "served": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "artifact",
+            "kind",
+            "fingerprint",
+            "assets",
+            "served",
+            "bytes",
+            "createdAt",
+            "lastUseAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin analysis status`: what the project can read (`ready`), the analyses in progress\n(`making`, empty until 8C's run half), and with `--cache` the cache's totals.",
+      "properties": {
+        "cache": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnalysisCacheTotals"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "making": {
+          "items": {
+            "$ref": "#/$defs/AnalysisMaking"
+          },
+          "type": "array"
+        },
+        "ready": {
+          "items": {
+            "$ref": "#/$defs/AnalysisReady"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ready",
+        "making"
+      ],
+      "title": "analysis.status",
+      "type": "object"
+    },
     "apply": {
       "$defs": {
         "ApplyEdit": {
@@ -888,6 +1460,15 @@
             },
             {
               "$ref": "#/$defs/Edit_CaptionStyleCmd"
+            },
+            {
+              "$ref": "#/$defs/Edit_CaptionResyncCmd"
+            },
+            {
+              "$ref": "#/$defs/Edit_TranscriptCutCmd"
+            },
+            {
+              "$ref": "#/$defs/Edit_TranscriptKeepCmd"
             },
             {
               "$ref": "#/$defs/Edit_StyleAddCmd"
@@ -1084,6 +1665,13 @@
           ],
           "type": "string"
         },
+        "CaptionResyncCmd": {
+          "description": "A step's `cmd`: `caption.resync`.",
+          "enum": [
+            "caption.resync"
+          ],
+          "type": "string"
+        },
         "CaptionSetTextCmd": {
           "description": "A step's `cmd`: `caption.set-text`.",
           "enum": [
@@ -1207,6 +1795,35 @@
             "code",
             "message",
             "details"
+          ],
+          "type": "object"
+        },
+        "Cut": {
+          "description": "A removed piece: its words, `fromWord` to `toWord`, and its `span` on the timeline.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "span": {
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "span"
           ],
           "type": "object"
         },
@@ -1708,7 +2325,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings.",
+              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings, or the transcript they came from.",
               "properties": {
                 "at": {
                   "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -1734,6 +2351,18 @@
                   ],
                   "default": null
                 },
+                "fromTranscript": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FromTranscript"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "`--from-transcript` (8C Task 20a): the clip and the transcript's words imported."
+                },
                 "items": {
                   "items": {
                     "type": "string"
@@ -1742,6 +2371,14 @@
                 },
                 "mode": {
                   "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "description": "`noop` when the clip shows no word (nothing imported).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "style": {
                   "type": "string"
@@ -1842,6 +2479,73 @@
                 "item",
                 "with",
                 "words"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "Edit_CaptionResyncCmd": {
+          "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/CaptionResyncCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`caption.resync`: each caption's resync; `outcome: noop` when none changes.",
+              "properties": {
+                "captions": {
+                  "items": {
+                    "$ref": "#/$defs/Resynced"
+                  },
+                  "type": "array"
+                },
+                "fonts": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FontsEcho"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The font pins the server planned for the new words."
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "captions"
               ],
               "type": [
                 "object",
@@ -4568,6 +5272,154 @@
           ],
           "type": "object"
         },
+        "Edit_TranscriptCutCmd": {
+          "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/TranscriptCutCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "Edit_TranscriptKeepCmd": {
+          "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/TranscriptKeepCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
         "Edit_TransitionRemoveCmd": {
           "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
           "properties": {
@@ -4850,6 +5702,73 @@
             "fonts.unpin"
           ],
           "type": "string"
+        },
+        "FromTranscript": {
+          "description": "`caption.import --from-transcript`: the clip, the transcript read and the words imported\n(`null` when the clip shows none).",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "range": {
+              "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+              "properties": {
+                "fromWord": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sourceMs": {
+                  "items": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "span": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/Rational"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "toWord": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromWord",
+                "toWord",
+                "text",
+                "sourceMs"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "clip",
+            "artifact",
+            "range"
+          ],
+          "type": "object"
         },
         "GraphicInsertCmd": {
           "description": "A step's `cmd`: `graphic.insert`.",
@@ -5169,6 +6088,41 @@
           ],
           "type": "object"
         },
+        "Resynced": {
+          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change.",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "outcome": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "range": {
+              "$ref": "#/$defs/Words"
+            },
+            "remapped": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "item",
+            "artifact",
+            "from",
+            "remapped",
+            "range"
+          ],
+          "type": "object"
+        },
         "SafeArea": {
           "description": "A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at\nthe reference size `width × height`, scaled to the timeline by axis as a named zone is\n(`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.\n\nStructural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a\npack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,\n`left + right < width`, `top + bottom < height`, `zone` at most\n[`MAX_SAFE_AREA_ZONE_BYTES`] bytes.",
           "properties": {
@@ -5406,6 +6360,20 @@
           ],
           "type": "string"
         },
+        "TranscriptCutCmd": {
+          "description": "A step's `cmd`: `transcript.cut`.",
+          "enum": [
+            "transcript.cut"
+          ],
+          "type": "string"
+        },
+        "TranscriptKeepCmd": {
+          "description": "A step's `cmd`: `transcript.keep`.",
+          "enum": [
+            "transcript.keep"
+          ],
+          "type": "string"
+        },
         "TransitionMade": {
           "description": "One transition `transition.set` made; `updated` when the cut had one already.",
           "properties": {
@@ -5473,6 +6441,53 @@
           "required": [
             "track",
             "between"
+          ],
+          "type": "object"
+        },
+        "Words": {
+          "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceMs": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "span": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "text",
+            "sourceMs"
           ],
           "type": "object"
         }
@@ -5547,6 +6562,51 @@
             "txId",
             "bindings",
             "diff",
+            "steps"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every step a transcript builder that changes nothing (plan 8C owner question 8 (a)):\nnothing committed, `rev` the head as read.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "steps": {
+              "description": "Each step's part, in order.",
+              "items": {
+                "$ref": "#/$defs/ApplyEdit"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
             "steps"
           ],
           "type": "object"
@@ -8966,6 +10026,15 @@
               "$ref": "#/$defs/Line_CaptionStyleCmd"
             },
             {
+              "$ref": "#/$defs/Line_CaptionResyncCmd"
+            },
+            {
+              "$ref": "#/$defs/Line_TranscriptCutCmd"
+            },
+            {
+              "$ref": "#/$defs/Line_TranscriptKeepCmd"
+            },
+            {
               "$ref": "#/$defs/Line_StyleAddCmd"
             },
             {
@@ -9018,6 +10087,13 @@
           "description": "A step's `cmd`: `caption.merge`.",
           "enum": [
             "caption.merge"
+          ],
+          "type": "string"
+        },
+        "CaptionResyncCmd": {
+          "description": "A step's `cmd`: `caption.resync`.",
+          "enum": [
+            "caption.resync"
           ],
           "type": "string"
         },
@@ -9144,6 +10220,35 @@
             "code",
             "message",
             "details"
+          ],
+          "type": "object"
+        },
+        "Cut": {
+          "description": "A removed piece: its words, `fromWord` to `toWord`, and its `span` on the timeline.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "span": {
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "span"
           ],
           "type": "object"
         },
@@ -9354,6 +10459,73 @@
             "fonts.unpin"
           ],
           "type": "string"
+        },
+        "FromTranscript": {
+          "description": "`caption.import --from-transcript`: the clip, the transcript read and the words imported\n(`null` when the clip shows none).",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "range": {
+              "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+              "properties": {
+                "fromWord": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sourceMs": {
+                  "items": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "span": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/Rational"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "toWord": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromWord",
+                "toWord",
+                "text",
+                "sourceMs"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "clip",
+            "artifact",
+            "range"
+          ],
+          "type": "object"
         },
         "GraphicInsertCmd": {
           "description": "A step's `cmd`: `graphic.insert`.",
@@ -9956,7 +11128,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings.",
+              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings, or the transcript they came from.",
               "properties": {
                 "at": {
                   "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -9982,6 +11154,18 @@
                   ],
                   "default": null
                 },
+                "fromTranscript": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FromTranscript"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "`--from-transcript` (8C Task 20a): the clip and the transcript's words imported."
+                },
                 "items": {
                   "items": {
                     "type": "string"
@@ -9990,6 +11174,14 @@
                 },
                 "mode": {
                   "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "description": "`noop` when the clip shows no word (nothing imported).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "style": {
                   "type": "string"
@@ -10090,6 +11282,73 @@
                 "item",
                 "with",
                 "words"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "line",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "Line_CaptionResyncCmd": {
+          "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/CaptionResyncCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`caption.resync`: each caption's resync; `outcome: noop` when none changes.",
+              "properties": {
+                "captions": {
+                  "items": {
+                    "$ref": "#/$defs/Resynced"
+                  },
+                  "type": "array"
+                },
+                "fonts": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FontsEcho"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The font pins the server planned for the new words."
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "captions"
               ],
               "type": [
                 "object",
@@ -12816,6 +14075,154 @@
           ],
           "type": "object"
         },
+        "Line_TranscriptCutCmd": {
+          "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/TranscriptCutCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "line",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "Line_TranscriptKeepCmd": {
+          "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/TranscriptKeepCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "line",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
         "Line_TransitionRemoveCmd": {
           "description": "A `batch` line's result: its number, its command's current name and its part;\n`deprecated` when the line named the command by a live alias.",
           "properties": {
@@ -13106,6 +14513,41 @@
           ],
           "type": "object"
         },
+        "Resynced": {
+          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change.",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "outcome": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "range": {
+              "$ref": "#/$defs/Words"
+            },
+            "remapped": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "item",
+            "artifact",
+            "from",
+            "remapped",
+            "range"
+          ],
+          "type": "object"
+        },
         "SafeArea": {
           "description": "A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at\nthe reference size `width × height`, scaled to the timeline by axis as a named zone is\n(`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.\n\nStructural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a\npack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,\n`left + right < width`, `top + bottom < height`, `zone` at most\n[`MAX_SAFE_AREA_ZONE_BYTES`] bytes.",
           "properties": {
@@ -13343,6 +14785,20 @@
           ],
           "type": "string"
         },
+        "TranscriptCutCmd": {
+          "description": "A step's `cmd`: `transcript.cut`.",
+          "enum": [
+            "transcript.cut"
+          ],
+          "type": "string"
+        },
+        "TranscriptKeepCmd": {
+          "description": "A step's `cmd`: `transcript.keep`.",
+          "enum": [
+            "transcript.keep"
+          ],
+          "type": "string"
+        },
         "TransitionMade": {
           "description": "One transition `transition.set` made; `updated` when the cut had one already.",
           "properties": {
@@ -13410,6 +14866,53 @@
           "required": [
             "track",
             "between"
+          ],
+          "type": "object"
+        },
+        "Words": {
+          "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceMs": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "span": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "text",
+            "sourceMs"
           ],
           "type": "object"
         }
@@ -13484,6 +14987,51 @@
             "txId",
             "bindings",
             "diff",
+            "steps"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every step a transcript builder that changes nothing (plan 8C owner question 8 (a)):\nnothing committed, `rev` the head as read.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "steps": {
+              "description": "Each step's part, in order.",
+              "items": {
+                "$ref": "#/$defs/BatchLine"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
             "steps"
           ],
           "type": "object"
@@ -15204,6 +16752,95 @@
     },
     "caption.import": {
       "$defs": {
+        "CaptionImport": {
+          "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings, or the transcript they came from.",
+          "properties": {
+            "at": {
+              "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+              "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "blocks": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fonts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FontsEcho"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "fromTranscript": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FromTranscript"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "`--from-transcript` (8C Task 20a): the clip and the transcript's words imported."
+            },
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "outcome": {
+              "default": null,
+              "description": "`noop` when the clip shows no word (nothing imported).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            },
+            "warnings": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/SrtWarning"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "words": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "style",
+            "words",
+            "items",
+            "mode",
+            "blocks"
+          ],
+          "type": "object"
+        },
         "Change": {
           "description": "One entity an op changed (plan 4C Decision 4). `op`: the index of the op in its transaction\nthat made the change. The optional fields are omitted on the wire when absent (never\n`null`):\n- `track`: for an item, the track it is on (after the op; for a removed item, the track it\n  was taken off), so a footprint and replay's track check see the tracks of ops that record\n  no shift (a lift, a strict or overwrite trim, a roll, a slip, a split); none for assets;\n- `edge`: the edge an `updated` change moved, if that is all it did to the entity;\n- `path`: the parameter an `updated` change set (a registry path), if that is all it did;\n- `by`: the content offset of a start-edge move: every item-relative time of the entity\n  moved by it (plan 4C Decision 13).",
           "properties": {
@@ -15413,6 +17050,73 @@
           ],
           "type": "object"
         },
+        "FromTranscript": {
+          "description": "`caption.import --from-transcript`: the clip, the transcript read and the words imported\n(`null` when the clip shows none).",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "range": {
+              "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+              "properties": {
+                "fromWord": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sourceMs": {
+                  "items": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "span": {
+                  "default": null,
+                  "items": {
+                    "$ref": "#/$defs/Rational"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "toWord": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromWord",
+                "toWord",
+                "text",
+                "sourceMs"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "clip",
+            "artifact",
+            "range"
+          ],
+          "type": "object"
+        },
         "PlannedPin": {
           "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
@@ -15503,7 +17207,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
+      "description": "A transcript builder's answer: the commit, `noop` (nothing to change: no commit, no record;\n`rev` the head as read), or with `--dry-run` the plan; `kind` says which.",
       "oneOf": [
         {
           "description": "A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the\nid the commit minted.",
@@ -15540,7 +17244,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings.",
+              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings, or the transcript they came from.",
               "properties": {
                 "at": {
                   "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -15566,6 +17270,18 @@
                   ],
                   "default": null
                 },
+                "fromTranscript": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FromTranscript"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "`--from-transcript` (8C Task 20a): the clip and the transcript's words imported."
+                },
                 "items": {
                   "items": {
                     "type": "string"
@@ -15574,6 +17290,14 @@
                 },
                 "mode": {
                   "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "description": "`noop` when the clip shows no word (nothing imported).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "style": {
                   "type": "string"
@@ -15631,6 +17355,47 @@
           "type": "object"
         },
         {
+          "description": "Nothing to change: the head as read and what the command resolved.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "resolved": {
+              "$ref": "#/$defs/CaptionImport"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A planned write (`--dry-run`, or offline): the ids a commit would mint.",
           "properties": {
             "bindings": {
@@ -15668,7 +17433,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings.",
+              "description": "`caption.import`: the caption items made (`blocks` of them, overwriting), the words\nread and an SRT's warnings, or the transcript they came from.",
               "properties": {
                 "at": {
                   "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
@@ -15694,6 +17459,18 @@
                   ],
                   "default": null
                 },
+                "fromTranscript": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FromTranscript"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "`--from-transcript` (8C Task 20a): the clip and the transcript's words imported."
+                },
                 "items": {
                   "items": {
                     "type": "string"
@@ -15702,6 +17479,14 @@
                 },
                 "mode": {
                   "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "description": "`noop` when the clip shows no word (nothing imported).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "style": {
                   "type": "string"
@@ -16209,6 +17994,613 @@
         }
       ],
       "title": "caption.merge"
+    },
+    "caption.resync": {
+      "$defs": {
+        "CaptionResync": {
+          "description": "`caption.resync`: each caption's resync; `outcome: noop` when none changes.",
+          "properties": {
+            "captions": {
+              "items": {
+                "$ref": "#/$defs/Resynced"
+              },
+              "type": "array"
+            },
+            "fonts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FontsEcho"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The font pins the server planned for the new words."
+            },
+            "outcome": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "captions"
+          ],
+          "type": "object"
+        },
+        "Change": {
+          "description": "One entity an op changed (plan 4C Decision 4). `op`: the index of the op in its transaction\nthat made the change. The optional fields are omitted on the wire when absent (never\n`null`):\n- `track`: for an item, the track it is on (after the op; for a removed item, the track it\n  was taken off), so a footprint and replay's track check see the tracks of ops that record\n  no shift (a lift, a strict or overwrite trim, a roll, a slip, a split); none for assets;\n- `edge`: the edge an `updated` change moved, if that is all it did to the entity;\n- `path`: the parameter an `updated` change set (a registry path), if that is all it did;\n- `by`: the content offset of a start-edge move: every item-relative time of the entity\n  moved by it (plan 4C Decision 13).",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "change": {
+              "$ref": "#/$defs/ChangeKind"
+            },
+            "edge": {
+              "$ref": "#/$defs/Edge"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/EntityKind"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "change",
+            "op"
+          ],
+          "type": "object"
+        },
+        "ChangeKind": {
+          "enum": [
+            "added",
+            "removed",
+            "updated"
+          ],
+          "type": "string"
+        },
+        "CoreError": {
+          "description": "A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.",
+          "properties": {
+            "class": {
+              "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "description": "An object (arch §19; the output conventions type it so, #571).",
+              "type": "object"
+            },
+            "fix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "details"
+          ],
+          "type": "object"
+        },
+        "Diff": {
+          "description": "What a write changed (`fin_core`'s `Diff`): its changes and shifts, op by op (`fin_core`'s\n`Change` and `Shift`, stored types: the stored boundary, #740).",
+          "properties": {
+            "changes": {
+              "items": {
+                "$ref": "#/$defs/Change"
+              },
+              "type": "array",
+              "x-stored": true
+            },
+            "shifts": {
+              "items": {
+                "$ref": "#/$defs/Shift"
+              },
+              "type": "array",
+              "x-stored": true
+            }
+          },
+          "required": [
+            "changes",
+            "shifts"
+          ],
+          "type": "object"
+        },
+        "Edge": {
+          "description": "Which edge of an item a trim moves.",
+          "enum": [
+            "start",
+            "end"
+          ],
+          "type": "string"
+        },
+        "EntityKind": {
+          "enum": [
+            "asset",
+            "track",
+            "timeline",
+            "item",
+            "transition",
+            "link",
+            "marker",
+            "bin",
+            "effect",
+            "style",
+            "font"
+          ],
+          "type": "string"
+        },
+        "FontSource": {
+          "description": "Where a pinned file comes from: a catalog entry's style (at the catalog version that\npinned it), or an imported font asset.",
+          "oneOf": [
+            {
+              "properties": {
+                "catalog": {
+                  "type": "string"
+                },
+                "entry": {
+                  "type": "string"
+                },
+                "style": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "catalog",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entry",
+                "style",
+                "catalog"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "asset": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "asset",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "asset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "FontsEcho": {
+          "description": "The font pins a write's captions or styles need (`resolved.fonts` of one command, the\ndocument's `fonts` of a batch): `measured` false offline, where nothing is planned.",
+          "properties": {
+            "measured": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "notes": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/CoreError"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "planned": {
+              "items": {
+                "$ref": "#/$defs/PlannedPin"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "planned"
+          ],
+          "type": "object"
+        },
+        "PlannedPin": {
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
+          "properties": {
+            "fontSource": {
+              "$ref": "#/$defs/FontSource"
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "fontSource"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "Resynced": {
+          "description": "A caption resynced: the transcript it now cites (`artifact`), the one it cited (`from`),\nwhether its words were remapped by time and the words it now holds; `outcome: noop` when\nit did not change.",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "outcome": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "range": {
+              "$ref": "#/$defs/Words"
+            },
+            "remapped": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "item",
+            "artifact",
+            "from",
+            "remapped",
+            "range"
+          ],
+          "type": "object"
+        },
+        "Shift": {
+          "description": "Items on `track` at or after `from` moved by `by` (ripple), recorded by op `op` of the\ntransaction.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "by",
+            "op"
+          ],
+          "type": "object"
+        },
+        "Words": {
+          "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceMs": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "span": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "text",
+            "sourceMs"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A transcript builder's answer: the commit, `noop` (nothing to change: no commit, no record;\n`rev` the head as read), or with `--dry-run` the plan; `kind` says which.",
+      "oneOf": [
+        {
+          "description": "A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the\nid the commit minted.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "kind": {
+              "const": "committed",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`caption.resync`: each caption's resync; `outcome: noop` when none changes.",
+              "properties": {
+                "captions": {
+                  "items": {
+                    "$ref": "#/$defs/Resynced"
+                  },
+                  "type": "array"
+                },
+                "fonts": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FontsEcho"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The font pins the server planned for the new words."
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "captions"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing to change: the head as read and what the command resolved.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "resolved": {
+              "$ref": "#/$defs/CaptionResync"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A planned write (`--dry-run`, or offline): the ids a commit would mint.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "planned",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`caption.resync`: each caption's resync; `outcome: noop` when none changes.",
+              "properties": {
+                "captions": {
+                  "items": {
+                    "$ref": "#/$defs/Resynced"
+                  },
+                  "type": "array"
+                },
+                "fonts": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FontsEcho"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The font pins the server planned for the new words."
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "captions"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "dryRun",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "caption.resync"
     },
     "caption.set-text": {
       "$defs": {
@@ -50803,6 +53195,336 @@
       "title": "merge",
       "type": "object"
     },
+    "models.fetch": {
+      "$defs": {
+        "CoreError": {
+          "description": "A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.",
+          "properties": {
+            "class": {
+              "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "description": "An object (arch §19; the output conventions type it so, #571).",
+              "type": "object"
+            },
+            "fix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "details"
+          ],
+          "type": "object"
+        },
+        "ModelInfo": {
+          "description": "One `models.list` row: a model an enabled plugin's manifest names, with what people are\nshown before and after it downloads (size, licence, attribution).",
+          "properties": {
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CoreError"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "lastUsedAt": {
+              "description": "When a job last used it (Unix ms).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "licence": {
+              "description": "The model's SPDX licence id.",
+              "type": "string"
+            },
+            "plugins": {
+              "description": "The enabled plugins whose manifests name it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "provenance": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "received": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Absent: never fetched on this server."
+            }
+          },
+          "required": [
+            "id",
+            "sha256",
+            "bytes",
+            "licence",
+            "plugins",
+            "received"
+          ],
+          "type": "object"
+        },
+        "ModelState": {
+          "description": "Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,\nfetched again by the next trigger).",
+          "enum": [
+            "fetching",
+            "verifying",
+            "ready",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin models ls` and `fin models fetch`: the models enabled plugins name.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelInfo"
+          },
+          "type": "array",
+          "x-stored": true
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "title": "models.fetch",
+      "type": "object"
+    },
+    "models.ls": {
+      "$defs": {
+        "CoreError": {
+          "description": "A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.",
+          "properties": {
+            "class": {
+              "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "description": "An object (arch §19; the output conventions type it so, #571).",
+              "type": "object"
+            },
+            "fix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "details"
+          ],
+          "type": "object"
+        },
+        "ModelInfo": {
+          "description": "One `models.list` row: a model an enabled plugin's manifest names, with what people are\nshown before and after it downloads (size, licence, attribution).",
+          "properties": {
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CoreError"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "lastUsedAt": {
+              "description": "When a job last used it (Unix ms).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "licence": {
+              "description": "The model's SPDX licence id.",
+              "type": "string"
+            },
+            "plugins": {
+              "description": "The enabled plugins whose manifests name it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "provenance": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "received": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Absent: never fetched on this server."
+            }
+          },
+          "required": [
+            "id",
+            "sha256",
+            "bytes",
+            "licence",
+            "plugins",
+            "received"
+          ],
+          "type": "object"
+        },
+        "ModelState": {
+          "description": "Where a model stands: being downloaded, being hashed, usable, or failed (its files deleted,\nfetched again by the next trigger).",
+          "enum": [
+            "fetching",
+            "verifying",
+            "ready",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin models ls` and `fin models fetch`: the models enabled plugins name.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelInfo"
+          },
+          "type": "array",
+          "x-stored": true
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "title": "models.ls",
+      "type": "object"
+    },
     "note": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`fin note`: the note node's id and its file's path, relative to the project folder\n(`AgentNoteSuccess`).",
@@ -60354,7 +63076,7 @@
           "x-fin-class": "meta"
         },
         "RecordKind": {
-          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds\n`present` (a merge's mark of what it left out as already present, record format 5).",
           "enum": [
             "edit",
             "undo",
@@ -60365,7 +63087,8 @@
             "checkpoint",
             "branch",
             "branchSet",
-            "drop"
+            "drop",
+            "present"
           ],
           "type": "string"
         },
@@ -63514,6 +66237,44 @@
                 "from"
               ],
               "type": "object"
+            },
+            {
+              "description": "Merge group `merge_id` of branch `from` left out the source records `present` as\nalready present on this record's branch (its file facts held by the target's own\nrecords), with the undos, redos and reverts it excluded because of them (#639). Counts\nas the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,\nnon-empty ([`Link::present_marks`]); record format 5 ([`super::PRESENT_FORMAT`]).",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "present",
+                  "type": "string"
+                },
+                "mergeId": {
+                  "type": "string"
+                },
+                "present": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "sourceAt": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/LogPos"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "mergeId",
+                "from",
+                "present"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -66077,7 +68838,7 @@
           "x-fin-class": "meta"
         },
         "RecordKind": {
-          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds\n`present` (a merge's mark of what it left out as already present, record format 5).",
           "enum": [
             "edit",
             "undo",
@@ -66088,7 +68849,8 @@
             "checkpoint",
             "branch",
             "branchSet",
-            "drop"
+            "drop",
+            "present"
           ],
           "type": "string"
         },
@@ -67140,7 +69902,7 @@
           "x-fin-class": "meta"
         },
         "RecordKind": {
-          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds\n`present` (a merge's mark of what it left out as already present, record format 5).",
           "enum": [
             "edit",
             "undo",
@@ -67151,7 +69913,8 @@
             "checkpoint",
             "branch",
             "branchSet",
-            "drop"
+            "drop",
+            "present"
           ],
           "type": "string"
         },
@@ -72850,6 +75613,1148 @@
         }
       ],
       "title": "track.set"
+    },
+    "transcript.cut": {
+      "$defs": {
+        "Change": {
+          "description": "One entity an op changed (plan 4C Decision 4). `op`: the index of the op in its transaction\nthat made the change. The optional fields are omitted on the wire when absent (never\n`null`):\n- `track`: for an item, the track it is on (after the op; for a removed item, the track it\n  was taken off), so a footprint and replay's track check see the tracks of ops that record\n  no shift (a lift, a strict or overwrite trim, a roll, a slip, a split); none for assets;\n- `edge`: the edge an `updated` change moved, if that is all it did to the entity;\n- `path`: the parameter an `updated` change set (a registry path), if that is all it did;\n- `by`: the content offset of a start-edge move: every item-relative time of the entity\n  moved by it (plan 4C Decision 13).",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "change": {
+              "$ref": "#/$defs/ChangeKind"
+            },
+            "edge": {
+              "$ref": "#/$defs/Edge"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/EntityKind"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "change",
+            "op"
+          ],
+          "type": "object"
+        },
+        "ChangeKind": {
+          "enum": [
+            "added",
+            "removed",
+            "updated"
+          ],
+          "type": "string"
+        },
+        "Cut": {
+          "description": "A removed piece: its words, `fromWord` to `toWord`, and its `span` on the timeline.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "span": {
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "span"
+          ],
+          "type": "object"
+        },
+        "Diff": {
+          "description": "What a write changed (`fin_core`'s `Diff`): its changes and shifts, op by op (`fin_core`'s\n`Change` and `Shift`, stored types: the stored boundary, #740).",
+          "properties": {
+            "changes": {
+              "items": {
+                "$ref": "#/$defs/Change"
+              },
+              "type": "array",
+              "x-stored": true
+            },
+            "shifts": {
+              "items": {
+                "$ref": "#/$defs/Shift"
+              },
+              "type": "array",
+              "x-stored": true
+            }
+          },
+          "required": [
+            "changes",
+            "shifts"
+          ],
+          "type": "object"
+        },
+        "Edge": {
+          "description": "Which edge of an item a trim moves.",
+          "enum": [
+            "start",
+            "end"
+          ],
+          "type": "string"
+        },
+        "EntityKind": {
+          "enum": [
+            "asset",
+            "track",
+            "timeline",
+            "item",
+            "transition",
+            "link",
+            "marker",
+            "bin",
+            "effect",
+            "style",
+            "font"
+          ],
+          "type": "string"
+        },
+        "PaperEdit": {
+          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "cuts": {
+              "items": {
+                "$ref": "#/$defs/Cut"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "outcome": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ranges": {
+              "items": {
+                "$ref": "#/$defs/Words"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "clip",
+            "mode",
+            "ranges",
+            "cuts",
+            "artifact"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "Shift": {
+          "description": "Items on `track` at or after `from` moved by `by` (ripple), recorded by op `op` of the\ntransaction.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "by",
+            "op"
+          ],
+          "type": "object"
+        },
+        "Words": {
+          "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceMs": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "span": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "text",
+            "sourceMs"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A transcript builder's answer: the commit, `noop` (nothing to change: no commit, no record;\n`rev` the head as read), or with `--dry-run` the plan; `kind` says which.",
+      "oneOf": [
+        {
+          "description": "A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the\nid the commit minted.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "kind": {
+              "const": "committed",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing to change: the head as read and what the command resolved.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "resolved": {
+              "$ref": "#/$defs/PaperEdit"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A planned write (`--dry-run`, or offline): the ids a commit would mint.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "planned",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "dryRun",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "transcript.cut"
+    },
+    "transcript.keep": {
+      "$defs": {
+        "Change": {
+          "description": "One entity an op changed (plan 4C Decision 4). `op`: the index of the op in its transaction\nthat made the change. The optional fields are omitted on the wire when absent (never\n`null`):\n- `track`: for an item, the track it is on (after the op; for a removed item, the track it\n  was taken off), so a footprint and replay's track check see the tracks of ops that record\n  no shift (a lift, a strict or overwrite trim, a roll, a slip, a split); none for assets;\n- `edge`: the edge an `updated` change moved, if that is all it did to the entity;\n- `path`: the parameter an `updated` change set (a registry path), if that is all it did;\n- `by`: the content offset of a start-edge move: every item-relative time of the entity\n  moved by it (plan 4C Decision 13).",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "change": {
+              "$ref": "#/$defs/ChangeKind"
+            },
+            "edge": {
+              "$ref": "#/$defs/Edge"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/EntityKind"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "change",
+            "op"
+          ],
+          "type": "object"
+        },
+        "ChangeKind": {
+          "enum": [
+            "added",
+            "removed",
+            "updated"
+          ],
+          "type": "string"
+        },
+        "Cut": {
+          "description": "A removed piece: its words, `fromWord` to `toWord`, and its `span` on the timeline.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "span": {
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "span"
+          ],
+          "type": "object"
+        },
+        "Diff": {
+          "description": "What a write changed (`fin_core`'s `Diff`): its changes and shifts, op by op (`fin_core`'s\n`Change` and `Shift`, stored types: the stored boundary, #740).",
+          "properties": {
+            "changes": {
+              "items": {
+                "$ref": "#/$defs/Change"
+              },
+              "type": "array",
+              "x-stored": true
+            },
+            "shifts": {
+              "items": {
+                "$ref": "#/$defs/Shift"
+              },
+              "type": "array",
+              "x-stored": true
+            }
+          },
+          "required": [
+            "changes",
+            "shifts"
+          ],
+          "type": "object"
+        },
+        "Edge": {
+          "description": "Which edge of an item a trim moves.",
+          "enum": [
+            "start",
+            "end"
+          ],
+          "type": "string"
+        },
+        "EntityKind": {
+          "enum": [
+            "asset",
+            "track",
+            "timeline",
+            "item",
+            "transition",
+            "link",
+            "marker",
+            "bin",
+            "effect",
+            "style",
+            "font"
+          ],
+          "type": "string"
+        },
+        "PaperEdit": {
+          "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "cuts": {
+              "items": {
+                "$ref": "#/$defs/Cut"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "outcome": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ranges": {
+              "items": {
+                "$ref": "#/$defs/Words"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "clip",
+            "mode",
+            "ranges",
+            "cuts",
+            "artifact"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "Shift": {
+          "description": "Items on `track` at or after `from` moved by `by` (ripple), recorded by op `op` of the\ntransaction.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Rational"
+            },
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "op": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "by",
+            "op"
+          ],
+          "type": "object"
+        },
+        "Words": {
+          "description": "Words `fromWord` to `toWord` (inclusive) as resolved (fin-core's `WordEcho`): their text (one\nspace between words), source span in milliseconds and, for a clip, timeline `span`.",
+          "properties": {
+            "fromWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceMs": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "span": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "toWord": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromWord",
+            "toWord",
+            "text",
+            "sourceMs"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A transcript builder's answer: the commit, `noop` (nothing to change: no commit, no record;\n`rev` the head as read), or with `--dry-run` the plan; `kind` says which.",
+      "oneOf": [
+        {
+          "description": "A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the\nid the commit minted.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "kind": {
+              "const": "committed",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing to change: the head as read and what the command resolved.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "resolved": {
+              "$ref": "#/$defs/PaperEdit"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A planned write (`--dry-run`, or offline): the ids a commit would mint.",
+          "properties": {
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "diff": {
+              "$ref": "#/$defs/Diff"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "planned",
+              "type": "string"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "dryRun",
+            "txId",
+            "bindings",
+            "diff",
+            "resolved"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "transcript.keep"
+    },
+    "transcript.show": {
+      "$defs": {
+        "Models": {
+          "description": "The models a transcript was made with (fin-core's `TranscriptModels`).",
+          "properties": {
+            "aligner": {
+              "type": "string"
+            },
+            "asr": {
+              "type": "string"
+            },
+            "corrector": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asr",
+            "aligner",
+            "corrector"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "ShownWord": {
+          "description": "One word shown: its index in the transcript (`w:<w>`), its text (paths scrubbed), its\nsource span in milliseconds and, for a clip, its `span` on the timeline; `filler` when it\nis one.",
+          "properties": {
+            "filler": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "sourceMs": {
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "span": {
+              "default": null,
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "w": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "w",
+            "text",
+            "sourceMs"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin transcript show`: the transcript's ref, analyzer and models, the clip (`null` for an\nasset) and asset it is of, the words shown (`shown`, `null` for none; `lines`, one per\nword) and `next`, the range of the words past this page (`null` after the last).",
+      "properties": {
+        "analyzer": {
+          "type": "string"
+        },
+        "analyzerVersion": {
+          "type": "string"
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "clip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "language": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/ShownWord"
+          },
+          "type": "array"
+        },
+        "madeWith": {
+          "$ref": "#/$defs/Models",
+          "description": "The models it was made with (fin-core's `TranscriptModels`; `models` is a list\nelsewhere)."
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wordCount": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rev",
+        "artifact",
+        "analyzer",
+        "analyzerVersion",
+        "language",
+        "madeWith",
+        "clip",
+        "asset",
+        "wordCount",
+        "shown",
+        "lines",
+        "next"
+      ],
+      "title": "transcript.show",
+      "type": "object"
     },
     "transition.remove": {
       "$defs": {

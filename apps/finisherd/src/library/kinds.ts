@@ -15,7 +15,8 @@
 //   through `call library.probed {results ≤ 32}`, are checked and land with the attempt's
 //   size and mtime (a row changed since is left alone). A crash isolates the files in flight
 //   (5C-1 Decision 32; the up to 32 begun-but-unacknowledged items are a set); `onSucceeded`
-//   records each `POISON_ITEM` as `probeFailed`, not retried until the file changes.
+//   records each `POISON_ITEM` as `probeFailed`, not retried until the file changes. Memory as
+//   `media.probe`'s (`MEDIA_PROBE_MEMORY`; the worker's address-space limit too, #224).
 // - **`library.hash`** (batch ≤ 64): item values `blake3:<hex>`; `onSucceeded` stores them.
 //
 // Every kind answers `resourceHealthy` from the library's root state (Decision 33), so a crash
@@ -28,6 +29,7 @@ import { FinError, type JobView, type MappedFile } from "@finisher/contracts";
 import { libraryProbeVersion } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { toFinError } from "../errors.ts";
+import { MEDIA_PROBE_MEMORY } from "../media/memory.ts";
 import type { CallCtx, ItemOutcome, KindRegistry, KindSpec, OnCall, PrepareCtx } from "../jobs/kinds.ts";
 import { defaultCombine } from "../jobs/retry.ts";
 import type { BatchApplied, Catalogs, ProbedApplied } from "./catalog/client.ts";
@@ -257,6 +259,10 @@ export function registerLibraryKinds(registry: KindRegistry, deps: LibraryKindsD
     family: LIBRARY_FAMILY,
     scopes: SCOPES,
     resources: (p) => [poolsOf(p).read, "cpu"],
+    // A probe reads up to the workers' 16 Mi samples a track, as `media.probe` does: its rule, and
+    // the worker's address-space limit (#224). A crafted file past them crashes the worker and is
+    // isolated as `POISON_ITEM`.
+    memory: MEDIA_PROBE_MEMORY,
     defaultPriority: "background",
     qos: "utility",
     timeoutS: 3600,

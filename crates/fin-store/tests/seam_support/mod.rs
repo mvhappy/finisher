@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod mem_folder;
+pub mod mem_lease;
 
 use std::io;
 use std::path::Path;

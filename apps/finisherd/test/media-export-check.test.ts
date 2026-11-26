@@ -1,8 +1,8 @@
 // `media.exportCheck` (#778): a render's commit checks the worker's export in process at most to
 // the in-process sample limit (1,048,576 a track), so `finisherd` never expands a worker's tables
-// past it; an export over it is checked by a cold `media.exportCheck` worker at the container's
-// default limit (10,000,000), as the host checked every export before; past that too it is
-// refused in process as before, with no job. On a finished render's commit path (#778 review) the
+// past it; an export over it is checked by a cold `media.exportCheck` worker at the workers' limit
+// (16 Mi since #224; 10,000,000 before); past that too it is refused in process as before, with no
+// job. On a finished render's commit path (#778 review) the
 // check takes a `probe` slot only, at `interactive` priority, within the commit hook's bound less
 // the copy's share; a check that outlasts it fails `WAIT_TIMEOUT` and its job is cancelled, as on
 // the hook's interruption; without a worker the in-process refusal stands.
@@ -25,7 +25,8 @@ import { fastFingerprint } from "./support/media.ts";
 import { writeSampleTableMp4 } from "./support/sample-tables.ts";
 
 const IN_PROCESS = 1 << 20;
-const CONTAINER = 10_000_000;
+/** The workers' sample limit (`fin_probe::WORKER_MAX_SAMPLES`, 16 Mi since #224). */
+const WORKER = 1 << 24;
 const hooks = testHooks!;
 
 async function until(cond: () => boolean, ms = 10_000): Promise<void> {
@@ -127,11 +128,11 @@ describe("the commit's check", () => {
 
   test("past the worker's limit too it is refused in process as before, with no job", async () => {
     const huge = join(work, "huge.mp4");
-    writeSampleTableMp4(huge, CONTAINER + 1);
+    writeSampleTableMp4(huge, WORKER + 1);
     const s = await setup();
     const sized = { ...smallReport, bytes: statSync(huge).size };
     const limit = await s.fail(huge, sized);
-    expect(limit).toMatchObject({ code: "PLAN_MISMATCH", details: { what: "container", actual: "MEDIA_LIMIT", limit: "maxSamples", max: CONTAINER } });
+    expect(limit).toMatchObject({ code: "PLAN_MISMATCH", details: { what: "container", actual: "MEDIA_LIMIT", limit: "maxSamples", max: WORKER } });
     expect(s.submitted()).toBe(0);
   }, 120_000);
 

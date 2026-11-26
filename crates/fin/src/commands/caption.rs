@@ -1,4 +1,5 @@
-//! `fin caption import|set-text|split|merge|style` (plan 4C Task 24).
+//! `fin caption import|set-text|split|merge|style|resync` (plan 4C Task 24; 8C Task 20a for
+//! `import --from-transcript` and `resync`, in `caption_transcript.rs`).
 //!
 //! `import` reads timed words (`--words <file.json>`: `[{text, start, end}]`, times as
 //! rationals or decimals, converted exactly) or SubRip (`--srt <file>`, through
@@ -37,9 +38,11 @@ pub enum CaptionCmd {
     Split(SplitArgs),
     Merge(MergeArgs),
     Style(StyleArgs),
+    Resync(ResyncArgs),
 }
 
-/// Import timed words or SubRip as caption blocks on a caption track; binds $cap1, $cap2, ….
+/// Import timed words, SubRip or a clip's transcript as caption blocks on a caption track;
+/// binds $cap1, $cap2, ….
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportArgs {
@@ -49,21 +52,43 @@ pub struct ImportArgs {
     #[arg(
         long,
         value_name = "file.json",
-        required_unless_present = "srt",
-        conflicts_with = "srt"
+        required_unless_present_any = ["srt", "from_transcript"],
+        conflicts_with_all = ["srt", "from_transcript"]
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
-    #[arg(long, value_name = "file.srt")]
+    #[arg(long, value_name = "file.srt", conflicts_with = "from_transcript")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub srt: Option<String>,
+    /// A clip whose transcript (the server's analysis cache) the captions are made from: the
+    /// words it shows, at their times on the timeline; each block cites its words.
+    #[arg(long = "from-transcript", value_name = "clip")]
+    #[serde(
+        rename = "fromTranscript",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub from_transcript: Option<String>,
+    /// With --from-transcript: only these words of the transcript (`w:a..w:b`).
+    #[arg(long, value_name = "w:a..w:b", requires = "from_transcript")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
     /// A preset (`preset:bold`) or project style.
     #[arg(long, value_name = "style")]
     pub style: String,
-    /// Where the transcript's time 0 lands (default 0).
-    #[arg(long, value_name = "time")]
+    /// Where the transcript's time 0 lands (default 0; with --from-transcript, the clip's).
+    #[arg(long, value_name = "time", conflicts_with = "from_transcript")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+}
+
+/// Re-derive captions' words from their transcript (the one each cites, or the asset's newer
+/// one, remapped by time); one `caption.setWords` each.
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResyncArgs {
+    #[arg(value_name = "capN", required = true, num_args = 1..)]
+    pub items: Vec<String>,
 }
 
 /// Replace a caption's text; its words are re-timed over the caption.
@@ -120,6 +145,7 @@ pub fn name(cmd: &CaptionCmd) -> &'static str {
         CaptionCmd::Split(_) => "caption.split",
         CaptionCmd::Merge(_) => "caption.merge",
         CaptionCmd::Style(_) => "caption.style",
+        CaptionCmd::Resync(_) => "caption.resync",
     }
 }
 
@@ -195,6 +221,23 @@ pub fn read_words(file: &str) -> Result<Vec<Word>, CoreError> {
 }
 
 fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Value, CoreError> {
+    if let Some(clip) = &a.from_transcript {
+        if a.words.is_some() || a.srt.is_some() || a.at.is_some() {
+            return Err(usage(
+                "caption.import --from-transcript takes no --words, --srt or --at",
+                json!({ "alternatives": ["words", "srt", "fromTranscript"] }),
+                "pass one source: --words, --srt or --from-transcript (which lands at the clip)",
+            ));
+        }
+        return from_transcript::plan_import(b, a, clip, suffix);
+    }
+    if a.range.is_some() {
+        return Err(usage(
+            "--range needs --from-transcript",
+            json!({ "field": "range" }),
+            "pass --from-transcript <clip> with --range w:a..w:b",
+        ));
+    }
     let (_, words_file) = one_of("caption.import", ("words", &a.words), ("srt", &a.srt))?;
     // Confined under an agent credential before it is read, whoever built the step (14c).
     crate::agent_paths::check(words_file, b.project.as_deref())?;
@@ -231,14 +274,7 @@ fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Valu
     let names = b.push_composed(composed.ops, suffix)?;
     let mut echo = composed.echo;
     rename_json(&mut echo, &names);
-    let caps: Vec<String> = (1..=echo["blocks"].as_u64().unwrap_or(0))
-        .map(|n| {
-            names
-                .get(&format!("$cap{n}"))
-                .cloned()
-                .unwrap_or(format!("$cap{n}"))
-        })
-        .collect();
+    let caps = cap_names(&echo, &names);
     // The style the captions name: a preset's copy (#316), else the style as given.
     let mut resolved = json!({
         "track": a.track, "at": at, "style": echo["style"], "words": words.len(), "items": caps,
@@ -248,6 +284,18 @@ fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Valu
     }
     merge_echo(&mut resolved, echo);
     Ok(resolved)
+}
+
+/// The ids an import's blocks were bound to (`$cap1`, … renamed by `names`).
+fn cap_names(echo: &Value, names: &BTreeMap<String, String>) -> Vec<String> {
+    (1..=echo["blocks"].as_u64().unwrap_or(0))
+        .map(|n| {
+            names
+                .get(&format!("$cap{n}"))
+                .cloned()
+                .unwrap_or(format!("$cap{n}"))
+        })
+        .collect()
 }
 
 pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value, CoreError> {
@@ -276,6 +324,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
             }))?;
             Ok(json!({ "item": a.item, "with": a.with, "words": caption_words(b, &a.item) }))
         }
+        CaptionCmd::Resync(a) => from_transcript::plan_resync(b, a, suffix),
         CaptionCmd::Style(a) => {
             let overrides: Option<BTreeMap<String, fin_core::ParamValue>> = if a.clear {
                 Some(BTreeMap::new())
@@ -334,3 +383,7 @@ mod tests {
 /// The declared outputs (arch D54, #325).
 #[path = "settings_out.rs"]
 pub mod out;
+
+/// `import --from-transcript` and `resync` (8C Task 20a).
+#[path = "caption_transcript.rs"]
+mod from_transcript;

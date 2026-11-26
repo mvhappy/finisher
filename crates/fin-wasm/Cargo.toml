@@ -67,6 +67,8 @@ fin-audio = { path = "../fin-audio", features = ["testing"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 fin-codecs = { path = "../fin-codecs", features = ["testing"] }
 fin-core = { path = "../fin-core", features = ["test-measurer"] }
+# The sample-table MP4 writer (#224: a proxy past the browser's 10 M samples a track).
+fin-probe = { path = "../fin-probe", features = ["fixtures"] }
 fin-store = { path = "../fin-store" }
 # Task 5: the server's font cache (`fin-text` over it natively, as fin-node reads it) and the
 # generated test fonts the caption case is measured with. Both are in the tree through fin-store.

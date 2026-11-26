@@ -22,11 +22,14 @@ pub struct Limits {
     pub max_depth: u8,
 }
 
-/// The default [`Limits::max_samples`]: every decoder's and the library scan's.
-pub const DEFAULT_MAX_SAMPLES: u32 = 10_000_000;
+/// The default [`Limits::max_samples`] (16 Mi, #224): every worker's that reads a media file's
+/// tables (the cold `media.probe` and `media.exportCheck`, the library scan, every decoder), so
+/// a file one of them reads, the others read too. A process that must stay small (`finisherd`)
+/// passes a lower limit of its own.
+pub const DEFAULT_MAX_SAMPLES: u32 = 1 << 24;
 
 impl Default for Limits {
-    /// 1 M boxes, 10 M samples, 64 MiB, depth 16.
+    /// 1 M boxes, 16 Mi samples, 64 MiB, depth 16.
     fn default() -> Self {
         Limits {
             max_boxes: 1 << 20,
