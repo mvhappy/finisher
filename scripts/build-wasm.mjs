@@ -68,7 +68,7 @@ export function locateWasmBindgen({ root = repoRoot(), env = process.env, locked
   const toolsRoot = env.FIN_TOOLS_ROOT ?? wasmBindgenRoot({ root, env, version: want() });
   const path = join(toolsRoot, "bin", exe);
   if (existsSync(path)) return { path, source: toolsRoot };
-  throw new Error(`wasm-bindgen ${want} not found at ${path}. Fix: ${installCommand(want(), toolsRoot)}  (or point WASM_BINDGEN at it)`);
+  throw new Error(`wasm-bindgen ${want()} not found at ${path}. Fix: ${installCommand(want(), toolsRoot)}  (or point WASM_BINDGEN at it)`);
 }
 
 /** Runs `wasm-bindgen --version`; returns the version when it equals `want`, else throws. */

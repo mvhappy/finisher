@@ -1,7 +1,7 @@
 // The Electron open-codecs ffmpeg of the harness (6F Decision 29, Task 20): downloads the
 // `ffmpeg-v<version>-<platform>-<arch>.zip` asset named in third_party/preview-tools.json from the
 // Electron release, checks the archive's SHA-256 and the extracted library's SHA-256 against the
-// records, and leaves the library in `<target>/electron-ffmpeg/` (never in the repository).
+// records, and leaves the library in `<target>/electron-ffmpeg/<release>/` (never in the repository).
 // `swappedElectron` then copies the installed Electron into `<target>/electron-open-codecs/` and
 // puts that library in place of the shipped one, so the harness can run Electron twice (default
 // build, open-codecs build) without touching `node_modules`.
@@ -68,7 +68,9 @@ async function unzipLibrary(zipPath, libraryName, outDir, root) {
 /** Downloads (once), verifies and extracts the library; returns its path. */
 export async function fetchElectronFfmpeg({ root = repoRoot(), env = process.env, platform = process.platform, arch = process.arch, fetchImpl = fetch } = {}) {
   const asset = assetFor({ records: readRecords(root), platform, arch });
-  const dir = join(targetRoot(root, env), "electron-ffmpeg");
+  // Per release (the library name is the same in every release), so checkouts on different
+  // releases sharing the user cache never undo each other's download.
+  const dir = join(targetRoot(root, env), "electron-ffmpeg", asset.release);
   const lib = join(dir, asset.library);
   if (existsSync(lib)) {
     // A cached library is trusted only while it still equals the record.

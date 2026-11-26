@@ -133,7 +133,7 @@ test("wasm_bindgen_found_by_env_then_tools_root", posix, () => {
   chmodSync(join(bin, "wasm-bindgen"), 0o755);
   const env = { CARGO_TARGET_DIR: targetDir };
   assert.equal(locateWasmBindgen({ root: repoLocal, env, lockedVersion: "0.2.129" }).path, join(bin, "wasm-bindgen"));
-  assert.throws(() => locateWasmBindgen({ root: repoLocal, env, lockedVersion: "0.2.130" }), /wasm-bindgen-0\.2\.130/);
+  assert.throws(() => locateWasmBindgen({ root: repoLocal, env, lockedVersion: "0.2.130" }), /wasm-bindgen 0\.2\.130 not found at .*wasm-bindgen-0\.2\.130/);
 });
 
 test("missing_wasm_bindgen_names_the_exact_install", () => {
