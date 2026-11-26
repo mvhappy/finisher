@@ -57,6 +57,7 @@ const HNS: i128 = 10_000_000;
 /// (`testing::stall_hardware_encoders`).
 static STALL: AtomicBool = AtomicBool::new(false);
 
+#[cfg(feature = "testing")]
 pub(crate) fn stall_hardware(on: bool) {
     STALL.store(on, Ordering::SeqCst);
 }

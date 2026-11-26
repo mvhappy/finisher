@@ -1,8 +1,11 @@
 {
   "breaks": [
     { "code": "ANALYSIS_FAILED", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
+    { "code": "ANALYSIS_FAILED", "from": "internal", "to": "conflict", "issue": "#684" },
     { "code": "ANALYSIS_LANGUAGE_UNSUPPORTED", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
+    { "code": "ANALYSIS_LANGUAGE_UNSUPPORTED", "from": "internal", "to": "validation", "issue": "#684" },
     { "code": "ARTIFACT_STALE", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
+    { "code": "ARTIFACT_STALE", "from": "internal", "to": "conflict", "issue": "#684" },
     { "code": "AUDIO_NON_FINITE", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
     { "code": "AUDIO_STRETCH_EXTREME", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
     { "code": "BRANCH_RECORDS_IGNORED", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
@@ -95,6 +98,7 @@
     { "code": "UNSUPPORTED_PIXEL_FORMAT", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
     { "code": "WATCH_LIMIT", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
     { "code": "WORD_RANGE_INVALID", "from": "uncatalogued", "to": "untyped", "issue": "#100" },
+    { "code": "WORD_RANGE_INVALID", "from": "internal", "to": "validation", "issue": "#684" },
     { "code": "WORKER_PROTOCOL", "from": "uncatalogued", "to": "untyped", "issue": "#100" }
   ]
 }

@@ -12,7 +12,10 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "SERVER_DATA_NOT_LOCAL", Validation),
     Entry::open(F, "IDEM_KEY_REUSED", Validation),
     // A frame the server could not take: not JSON, an unknown RPC, a payload its schema refuses
-    // (5A Decision 13).
+    // (5A Decision 13). `details.reason` names the refusal; among them a paper edit's (8C Task
+    // 19, `compose::paper_edit`, with `item` and `track`): `linkedEdge`, `linkedKind {kind}`,
+    // `transitionAtCut` and (#724) `cutUnderFrame`; `linkedSameTrack` and `linkedNoRoom` until
+    // #724's close-range replaces them. `analysis.get`: `cursor` past the transcript's words.
     Entry::open(F, "INVALID_REQUEST", Validation),
     Entry::open(F, "ALREADY_EXISTS", Validation),
     // The secret store (7A Task 5): no key with that id; a value it will not store (empty,

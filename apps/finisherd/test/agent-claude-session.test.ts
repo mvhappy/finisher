@@ -1418,7 +1418,8 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     // One server folder for both: each writes its own settings.json.
     const frames = (send: boolean) => (d: string) => writeFileSync(join(d, "settings.json"), JSON.stringify({ agents: { frames: { send } } }));
     for (const withheld of [true, false]) {
-      const w = await openWatched(oneTurn, { autoMode: true, before: frames(!withheld) });
+      let serverData = "";
+      const w = await openWatched(oneTurn, { autoMode: true, before: (d) => ((serverData = d), frames(!withheld)(d)) });
       await run(w.provider.startTurn({ runId: "r1", text: "go" }));
       await waitFor(w, "turnCompleted");
       const argv = w.spawns.at(-1)!.argv;
@@ -1432,6 +1433,8 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
         const ws = String(w.spawns.at(-1)!.opts.cwd);
         expect(deny).toContain(`Read(/${dirname(ws)}/**/*.png)`);
         expect(deny).toContain(`Read(/${join(dirname(ws), "shared")}/**/*.png)`);
+        // And the server's held-frames root, where a withheld project's looks go (#365, 2026-11-26).
+        expect(deny).toContain(`Read(/${join(serverData, "media", "held-frames")}/**/*.png)`);
       }
       await w.close();
     }

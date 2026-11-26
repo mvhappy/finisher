@@ -91,8 +91,8 @@ pub use copies::mount_root_for_test as copies_mount_root_for_test;
 pub use create::validate_name;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use create::{
-    crash_next_create_after_db_rename_for_test, delay_next_create_start_for_test,
-    fail_next_create_marker_for_test,
+    crash_next_create_after_db_rename_for_test, creator_lease_wait_for_test,
+    delay_next_create_start_for_test, fail_next_create_marker_for_test,
 };
 pub use db::{SNAPSHOT_EVERY, replay_record};
 #[cfg(any(test, feature = "test-hooks"))]

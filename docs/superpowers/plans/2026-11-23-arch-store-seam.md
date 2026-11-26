@@ -294,9 +294,20 @@ Branches are cut from the integration branch `sp4c-edit-breadth` unless "Sequenc
 - [ ] **7.5 Review (Codex)** of Tasks 6–7: every former `StoreLease`/`Fence` match arm against its replacement; the release-on-drop rule; lock ordering in `tick/phased.rs` (the fence taken out of the store is now an `Arc` clone). Commit subjects: `refactor(store): the lease behind LeaseAuthority (#326, arch D55)`, `docs(specs): the storage seam as built (#326)`.
 - **Review fixes (Codex, 2026-11-23):** (finding 7) the refusal of a non-local folder without an authority exists since Task 3; this task only lifts it when an authority is given. Step 7.3's "As built" and the comment on #216 wait for Task 8's lease half to pass on this branch's tip.
 
+**Built notes (#326, 2026-11-26, branch `arch-326-t7-store-authority`; Tasks 6 and 7 are built):**
+- `tick.rs` already asked the authority after Task 6. Task 7 added: `wait_for_creator_lease` polls `LeaseAuthority::observe` (`OpenOptions::authority_for`, shared with `Store::new`); `folder_for` accepts a folder that is not the store's path when `Backends::authority` is given; the gate's `folder_and_lease_classes_are_empty_after_d55` is enabled (the `create.rs` row is gone); tests in `tests/lease_seam.rs` and `lease/authority_tests.rs`.
+- *Behaviour change:* the per-claim floor is `FnMut() -> Result<u64, LeaseLost>`. The store's floor (`highest_segment_epoch` on `dyn SegmentStore`) is an error when a listing of `.finisher/segments` or a branch directory fails other than `NotFound`, or is cut short: the claim is refused (`LeaseState::Lost`, a takeover's `UNAVAILABLE`) before anything is claimed, and the next attempt retries. A missing directory is empty, and a link where the segments directory belongs still reads as 0, as before. `Contender::try_acquire`/`takeover` (no store) keep the old infallible floor.
+- No `debug_assert` on a custom folder without an authority: the refusal is tested (`a_folder_elsewhere_without_an_authority_is_refused`), and `DB_ERROR` alone says it. A test-hook `creator_lease_wait_for_test` shortens the creator's wait for the timeout test.
+- Review fix: only a link check that finds a link reads `.finisher/segments` as 0 (`reserved::is_linked`); one that fails otherwise (EACCES, EIO) refuses the claim (`the_floor_reads_a_link_as_0_and_refuses_a_failed_check`, `a_segments_directory_that_cannot_be_checked_refuses_the_claim`).
+- Review fix: a branch entry whose type cannot be read (DT_UNKNOWN with a failed `lstat`) refuses the claim instead of being skipped (`a_branch_whose_type_cannot_be_read_refuses_the_claim`).
+- Review fix: the refusal's reason names the directory, relative: "cannot list <dir> in full: <error>; fix the folder's permissions or mount" (even `takeover --confirm` cannot pass it); `lease_seam` asserts it and the takeover's `UNAVAILABLE` for every fault.
+- Step 7.3 ran before Task 8's lease half (`MemLeaseAuthority`) as asked; the specs say the in-memory authority proof is Task 8's. 7.4's NAS run and 7.5's review are not done on this branch.
+
 ---
 
 ## Review batch C: the seam holds a second implementation
+
+*Landed 2026-11-26:* step 7.5's review was an Opus review on claude-m (two rounds; its findings fixed in the branch) instead of Codex; step 7.4 (the NAS run with `fin-store-xhost`) is owed until a host pair has the NAS share mounted, as U2 stage 2's §4.8 row is.
 
 ### Task 8: an in-memory folder and authority, in tests only (#326)
 
@@ -315,6 +326,12 @@ Branches are cut from the integration branch `sp4c-edit-breadth` unless "Sequenc
 - [ ] **8.2 Verify.** `cargo test -p fin-store --test folder_seam`, `pnpm gates`.
 - [ ] **8.3 Review (Codex)**; close #326 after the merge, citing the merge commit; comment on #215 and #216 that their code is written against `fin_store::folder` and `fin_store::lease::authority`.
 - **Review fixes (Codex, 2026-11-23; finding 7, holds):** the proof runs before the traits are declared built, in two halves: the folder half as Step 5.6 on `arch-326-segment-store` (before batch A merges and #215 is told), the lease half (`MemLeaseAuthority`, `two_stores_share_a_project_through_memory`) on `arch-326-lease-authority` before Step 7.3. `arch-326-seam-proof` then holds only what is left (the review and closing #326), or is dropped if nothing is. `MemLeaseAuthority` implements the owner/fence split and `observe`.
+
+**As built (#326, 2026-11-26, branch `arch-326-t8-seam-proof`; the lease half ran after Step 7.3, not before it):**
+- `tests/seam_support/mem_lease.rs`: `MemLeaseAuthority`, one record (holder, epoch, released, last beat) behind a mutex, claimed by compare-and-swap on what was read (the floor is asked outside the lock, right before the claim; an error refuses it: `Lost`, a takeover's `UNAVAILABLE`); epoch = max(last, floor) + 1; a released record is taken at once, a live one is `HeldElsewhere` (a plain takeover `HELD`, `--confirm` takes it), one not beaten for `STALE_AFTER` (45 s on the injected clock) is taken; a held lease beats on each full check; dropping it releases nothing; its fence refuses once the owner is gone or the record moved on. Not modelled: storage kinds (no confirmation rules), claim files (`Previous::claims` empty), damaged records, self-fencing, the server-data lock.
+- `MemFolder` lost its on-disk lease directory (`with_lease_at`, Step 5.6's stand-in): `local_root` is `None`, so a store on it needs an authority beside it.
+- Tests: `tests/lease_seam.rs` `the_mem_authority_*` (through the traits only); `tests/folder_seam.rs` `two_stores_share_a_project_through_memory` (create, follow, a conflict copy in memory, A's close hands the lease to B above A's epoch, B commits and exports, A reopens and imports it; the store's path is never made) and `a_dropped_store_leaves_the_memory_lease_to_go_stale`.
+- No trait gap: everything passed against `folder/mod.rs` and `lease/authority.rs` as Tasks 2–7 left them; no production file changed.
 
 ---
 
