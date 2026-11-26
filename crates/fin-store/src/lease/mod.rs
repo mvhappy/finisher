@@ -140,9 +140,10 @@ pub enum LeaseState {
     /// The holder is confirmed stopped, but this storage kind needs confirmation to take over.
     Stale { holder: String, epoch: u64 },
     /// This server's lease is lost (or could not be acquired: the folder is unreachable).
-    /// `kind`: why, typed ([`LostKind`]); in process only, not in the serialized state.
     Lost {
         reason: String,
+        // Why, typed ([`LostKind`]): in process only, not in the serialized state (nor its
+        // schema and the contracts generated from it).
         #[serde(skip)]
         kind: LostKind,
     },
