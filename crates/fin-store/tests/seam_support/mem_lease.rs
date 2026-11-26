@@ -83,7 +83,7 @@ enum Refused {
 
 impl MemContender {
     /// Claims the record unless another server holds it (`force`: whatever its state); the
-    /// floor is asked outside the lock, and the claim is a compare-and-swap on what was read.
+    /// floor is asked outside the lock, and the claim is a compare-and-swap on the `(epoch, released)` it read (a beat between the read and the swap is not compared: these tests are single-threaded).
     fn claim(
         &self,
         force: bool,
@@ -217,6 +217,7 @@ impl HeldLease for MemHeld {
         checked(&self.shared, &self.owner, self.epoch, false)
     }
 
+    // `max_age` is ignored on purpose: the record is in memory, so a check is always fresh.
     fn check_recent(&self, _max_age: Duration) -> Result<u64, LeaseLost> {
         self.quick_check()
     }
