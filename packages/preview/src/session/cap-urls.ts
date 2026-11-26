@@ -92,13 +92,24 @@ export class CapUrls {
   }
 
   /** Bytes `[from, to)` of `target` (one `Range` request), counted as one of the capped streams. */
-  readRange(target: CapTarget, from: number, to: number, signal?: AbortSignal): Promise<Uint8Array> {
-    return this.#read(target, { from, to }, signal);
+  async readRange(target: CapTarget, from: number, to: number, signal?: AbortSignal): Promise<Uint8Array> {
+    return (await this.#read(target, { from, to }, signal)).bytes;
+  }
+
+  /**
+   * `readRange` and the file's whole length, from the answer's `Content-Range` (6F Task 13: a
+   * proxy's head read tells the demux how long the file is). `to` may pass the end: the server
+   * answers what there is.
+   */
+  async readRangeSized(target: CapTarget, from: number, to: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; total: number }> {
+    const { bytes, total } = await this.#read(target, { from, to }, signal);
+    if (total === undefined) throw finError("MEDIA_FETCH_FAILED", "the media server's range answer has no length", { target: describe(target) });
+    return { bytes, total };
   }
 
   /** The whole file of `target` (graphic assets, `pcm48` chunks). */
-  readAll(target: CapTarget, signal?: AbortSignal): Promise<Uint8Array> {
-    return this.#read(target, null, signal);
+  async readAll(target: CapTarget, signal?: AbortSignal): Promise<Uint8Array> {
+    return (await this.#read(target, null, signal)).bytes;
   }
 
   async #held(target: CapTarget, force: boolean): Promise<Held> {
@@ -161,7 +172,7 @@ export class CapUrls {
     else next();
   }
 
-  async #read(target: CapTarget, range: { from: number; to: number } | null, signal?: AbortSignal): Promise<Uint8Array> {
+  async #read(target: CapTarget, range: { from: number; to: number } | null, signal?: AbortSignal): Promise<{ bytes: Uint8Array; total: number | undefined }> {
     if (range !== null && !(Number.isInteger(range.from) && Number.isInteger(range.to) && range.from >= 0 && range.to > range.from)) {
       throw finError("INVALID_ARGUMENT", "a byte range needs 0 <= from < to", { from: range.from, to: range.to });
     }
@@ -191,7 +202,9 @@ export class CapUrls {
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
       // A server that ignored the Range header sent the whole file: cut the part asked for.
-      return range !== null && res.status === 200 ? bytes.slice(range.from, range.to) : bytes;
+      if (res.status === 200) return { bytes: range === null ? bytes : bytes.slice(range.from, range.to), total: bytes.length };
+      const total = /^bytes \d+-\d+\/(\d+)$/.exec(res.headers?.get("content-range") ?? "")?.[1];
+      return { bytes, total: total === undefined ? undefined : Number(total) };
     } finally {
       this.#release();
     }
