@@ -12,8 +12,9 @@
 //! outside the home list's trees: `~/go/bin` grants itself, never `~/go` with its sources, and
 //! another user's `~/bin` never that home (review B2). The named install roots of toolchain
 //! managers (`data/<os>/toolchain-roots.txt`: conda, sdkman, pyenv, volta, bun, asdf, ghcup,
-//! Homebrew on Linux) are granted whole when a candidate lies in one, so their `bin` finds its
-//! `lib` or `Cellar`. A candidate is dropped, never refused,
+//! elan, pixi, pnpm, Homebrew on Linux) are granted when a candidate lies in one, whole or, for an
+//! entry `root/{a,b}`, those subtrees alone (Homebrew's prefix holds `var/`, conda's per-user
+//! folder its `.condarc`), so their `bin` finds its `lib` or `Cellar`. A candidate is dropped, never refused,
 //! when it does not exist, lies in a denied path of the profile (`agent_deny_read`: server data,
 //! the sensitive home paths), or is or holds the home, the project folder, a library root or a
 //! denied path (`deny_read` takes out only the listed paths, so `~/.local` would grant everything
@@ -85,19 +86,36 @@ pub fn user_toolchains_with(
             .collect(),
     );
     let trees = both(listed.clone());
-    // The named install roots of toolchain managers, where their links lead (a grant is a real path).
-    let managers: Vec<PathBuf> = crate::data::toolchain_roots(os)
+    // The named install roots of toolchain managers and what each grants (its subtrees, or the
+    // whole root), where their links lead (a grant is a real path); a subtree whose link leads
+    // out of its root is left out.
+    let managers: Vec<(PathBuf, Vec<PathBuf>)> = crate::data::toolchain_roots(os)
         .into_iter()
-        .filter_map(|r| match r.strip_prefix("~/") {
-            Some(rel) => Some(rel.split('/').fold(i.home.clone(), |p, c| p.join(c))),
-            None => Some(PathBuf::from(r)).filter(|p| p.is_absolute()),
+        .filter_map(|entry| {
+            let (r, subtrees) = manager_root(entry);
+            let root = match r.strip_prefix("~/") {
+                Some(rel) => rel.split('/').fold(i.home.clone(), |p, c| p.join(c)),
+                None => Some(PathBuf::from(r)).filter(|p| p.is_absolute())?,
+            };
+            let root = canonical(&root)?;
+            let grants = if subtrees.is_empty() {
+                vec![root.clone()]
+            } else {
+                subtrees
+                    .iter()
+                    .filter_map(|s| canonical(&root.join(s)))
+                    .filter(|g| g.starts_with(&root))
+                    .collect()
+            };
+            Some((root, grants))
         })
-        .filter_map(|r| canonical(&r))
         .collect();
     let parent_ok = |root: &Path| {
         !homes.iter().any(|h| root.starts_with(h))
             || trees.iter().any(|t| root.starts_with(t))
-            || managers.iter().any(|m| root.starts_with(m))
+            || managers
+                .iter()
+                .any(|(_, grants)| grants.iter().any(|g| root.starts_with(g)))
     };
     let given = path
         .iter()
@@ -114,10 +132,10 @@ pub fn user_toolchains_with(
         {
             out.push(root);
         }
-        // A manager's whole tree, when the entry lies in it.
-        for m in &managers {
-            if real.starts_with(m) && keep(m) {
-                out.push(m.clone());
+        // A manager's tree (or its listed subtrees), when the entry lies in its root.
+        for (root, grants) in &managers {
+            if real.starts_with(root) {
+                out.extend(grants.iter().filter(|g| keep(g)).cloned());
             }
         }
         if keep(&real) {
@@ -129,6 +147,20 @@ pub fn user_toolchains_with(
     let all = out.clone();
     out.retain(|p| !all.iter().any(|q| q != p && p.starts_with(q)));
     out
+}
+
+/// A roots-list entry: its root and the subtrees `root/{a,b}` names (none: the whole root).
+fn manager_root(entry: &str) -> (&str, Vec<&str>) {
+    match entry.strip_suffix('}').and_then(|e| e.split_once("/{")) {
+        Some((root, list)) => (
+            root,
+            list.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect(),
+        ),
+        None => (entry, Vec::new()),
+    }
 }
 
 /// The folders that hold users' homes: no `bin` below them grants its parent (review B2), since
@@ -387,6 +419,28 @@ mod tests {
                 "/home/linuxbrew/.linuxbrew/bin",
                 "/home/linuxbrew/.linuxbrew/bin",
             ),
+            (
+                "/home/linuxbrew/.linuxbrew/Cellar",
+                "/home/linuxbrew/.linuxbrew/Cellar",
+            ),
+            (
+                "/home/linuxbrew/.linuxbrew/etc",
+                "/home/linuxbrew/.linuxbrew/etc",
+            ),
+            (
+                "/home/linuxbrew/.linuxbrew/opt",
+                "/home/linuxbrew/.linuxbrew/opt",
+            ),
+            // brew services' data (postgres, redis): never granted (re-review S1).
+            (
+                "/home/linuxbrew/.linuxbrew/var",
+                "/home/linuxbrew/.linuxbrew/var",
+            ),
+            // conda's per-user folder: its envs and packages, never its `.condarc` (channel tokens).
+            ("/h/.conda", "/h/.conda"),
+            ("/h/.conda/envs", "/h/.conda/envs"),
+            ("/h/.conda/envs/py/bin", "/h/.conda/envs/py/bin"),
+            ("/h/.conda/pkgs", "/h/.conda/pkgs"),
             ("/h/.pyenv", "/h/.pyenv"),
             ("/h/.pyenv/shims", "/h/.pyenv/shims"),
             // On disk but named by no entry: not granted.
@@ -403,6 +457,7 @@ mod tests {
             "/h/miniconda3/envs/ml/bin",
             "/h/.sdkman/candidates/java/current/bin",
             "/home/linuxbrew/.linuxbrew/bin",
+            "/h/.conda/envs/py/bin",
             "/h/.pyenv/shims",
             "/h/go/bin",
             "/h/.volta/bin",
@@ -413,12 +468,18 @@ mod tests {
         assert_eq!(
             strs(&got),
             [
+                "/h/.conda/envs",
+                "/h/.conda/pkgs",
                 "/h/.pyenv",
                 "/h/.sdkman",
                 "/h/dotfiles/bin",
                 "/h/go/bin",
                 "/h/miniconda3",
-                "/home/linuxbrew/.linuxbrew",
+                // Homebrew's tool subtrees that exist, never its prefix (`var/`).
+                "/home/linuxbrew/.linuxbrew/Cellar",
+                "/home/linuxbrew/.linuxbrew/bin",
+                "/home/linuxbrew/.linuxbrew/etc",
+                "/home/linuxbrew/.linuxbrew/opt",
             ],
             "{got:?}"
         );
@@ -439,10 +500,28 @@ mod tests {
             "~/.bun",
             "~/.asdf",
             "~/.ghcup",
-            "/home/linuxbrew/.linuxbrew",
+            "~/.local/share/pnpm",
+            "~/.elan",
+            "~/.pixi",
+            // Homebrew and conda's per-user folder by their tool subtrees only (re-review S1, O6).
+            "/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc,Homebrew}",
+            "~/.conda/{envs,pkgs}",
         ] {
             assert!(roots.contains(&want), "{want} {roots:?}");
         }
+        let (root, subtrees) = manager_root(
+            "/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc,Homebrew}",
+        );
+        assert_eq!(root, "/home/linuxbrew/.linuxbrew");
+        assert_eq!(
+            subtrees,
+            [
+                "bin", "sbin", "Cellar", "opt", "lib", "share", "include", "etc", "Homebrew"
+            ]
+        );
+        assert!(!subtrees.contains(&"var"));
+        assert_eq!(manager_root("~/.sdkman"), ("~/.sdkman", vec![]));
+        assert!(!roots.contains(&"~/.local"));
         assert!(
             roots
                 .iter()
