@@ -8,4 +8,4 @@ Next step: review, then merge into sp4c-edit-breadth; close #363 citing the merg
 
 Blockers/questions: none.
 
-Last verification (Linux): fin-store file_refs 33/33, placed_mattes 6/6; fin-node media_matte_sweep (test-hooks) 26/26; cargo test -p fin-node pass; clippy -D warnings fin-store+fin-node with/without test-hooks clean; fmt clean; finisherd typecheck clean; vitest media-matte-sweep + media-matte + media-kinds-pin 59/59; gates 57/57. Windows/macOS not run.
+Last verification (Linux, after merging sp4c-edit-breadth): fin-store file_refs 33/33, placed_mattes 6/6; fin-node media_matte_sweep (test-hooks) 31/31; cargo test -p fin-node 337 pass; clippy -D warnings with/without test-hooks clean; fmt clean; finisherd typecheck clean; vitest media-matte-sweep + media-matte + media-kinds-pin 60/60; gates 57/57. Windows/macOS not run.
