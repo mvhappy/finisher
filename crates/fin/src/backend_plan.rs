@@ -1,11 +1,11 @@
 //! `backend`'s reading of a server's plan (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question
-//! 10) and the `server.hello` features that announce it.
+//! 10) and the `server.hello` features that announce it; the snapshot a commit is planned on and
+//! what is sent with the commit (`CommitOpts`, the floor of #720).
 
 use fin_core::upgrade::{RECORD_FLOOR_KEY, floor_for};
-use fin_core::{CommittedTx, CoreError, SCHEMA_VERSION, Tx};
+use fin_core::{CommittedTx, CoreError, Project, SCHEMA_VERSION, Tx};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-
-use super::CommitOpts;
 
 /// The `server.hello` feature of a server that plans `tx.commit {dryRun: true}`
 /// (`@finisher/contracts` `TX_COMMIT_DRY_RUN_CAPABILITY`).
@@ -23,6 +23,48 @@ pub fn send_floor(served: u32) -> Option<u32> {
     (served < SCHEMA_VERSION)
         .then(|| floor_for(SCHEMA_VERSION))
         .flatten()
+}
+
+/// A project at a revision. `generation` (`{incarnation, n}`, read together with `rev`) is
+/// sent back with the commit, so a branch rewound or a database rebuilt in between refuses it
+/// with `HISTORY_REWOUND` instead of rebasing it over a history this command never saw.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub rev: u64,
+    pub project: Project,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<Value>,
+    /// The model schema the server served the project at (`project.schemaVersion` on the wire),
+    /// read before anything upcasts it ([`Snapshot::from_served`]): how far behind this build
+    /// the server is (#720, [`send_floor`]). `None` for a snapshot no server served.
+    #[serde(skip)]
+    pub served_schema: Option<u32>,
+}
+
+/// How a commit is sent, beyond the tx: `expect_rev`, the branch head the edits were written
+/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`); `seen_generation`, the
+/// generation `tx.seenRev` was read at (`seenGeneration`, arch D41, `seen::write`);
+/// `min_schema_version`, the floor sent beside the tx (`tx.minSchemaVersion`) to a server behind
+/// this build (#720, [`send_floor`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitOpts {
+    pub expect_rev: Option<u64>,
+    pub seen_generation: Option<Value>,
+    pub min_schema_version: Option<u32>,
+}
+
+impl Snapshot {
+    /// A `snapshot.get` answer as the server sent it: [`Snapshot::served_schema`] is the
+    /// version on the wire (#720), whatever the project is read as after.
+    pub fn from_served(v: Value) -> Result<Snapshot, serde_json::Error> {
+        let served = v
+            .pointer("/project/schemaVersion")
+            .and_then(Value::as_u64)
+            .and_then(|s| u32::try_from(s).ok());
+        let mut snapshot: Snapshot = serde_json::from_value(v)?;
+        snapshot.served_schema = served;
+        Ok(snapshot)
+    }
 }
 
 /// `tx.commit`'s payload for `tx` (a plan adds `dryRun`): the snapshot's `generation`,

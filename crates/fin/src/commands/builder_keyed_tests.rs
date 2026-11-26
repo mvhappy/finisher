@@ -206,7 +206,12 @@ impl Backend for FontsRace {
     fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
         unreachable!()
     }
-    fn fonts_plan(&self, _branch: &str, _ops: &[Op]) -> Result<FontPlan, CoreError> {
+    fn fonts_plan(
+        &self,
+        _branch: &str,
+        _ops: &[Op],
+        _floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
         match self.fonts_fail {
             true => Err(CoreError::new("OVERLAP", "fonts.plan failed")),
             false => Ok(FontPlan {

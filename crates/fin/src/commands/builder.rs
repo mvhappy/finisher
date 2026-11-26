@@ -439,7 +439,7 @@ impl<'a> Builder<'a> {
         let mut tx = self.tx(self.ops.clone());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         tx.args_hash = self.hash.clone();
-        opts.min_schema_version = crate::backend::send_floor(self.base.project.schema_version);
+        opts.min_schema_version = self.base.served_schema.and_then(crate::backend::send_floor);
         crate::seen::write::for_write(self.backend, &self.branch, &self.base, &mut tx, &mut opts)?;
         let dry = globals.dry_run || self.backend.dry_run_only();
         // Nothing committed under the key when it was looked up: the first failure (a held op
@@ -464,7 +464,7 @@ impl<'a> Builder<'a> {
         let mut earlier = self.replay.take();
         let mut fonts = None;
         if earlier.is_none() {
-            match self.plan_fonts() {
+            match self.plan_fonts(opts.min_schema_version) {
                 Ok((pins, echo)) => {
                     fonts = echo;
                     tx.ops.splice(0..0, pins);
