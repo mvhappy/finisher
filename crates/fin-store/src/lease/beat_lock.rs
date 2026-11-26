@@ -1,34 +1,16 @@
-//! The server-data lock: `<server-data>/projects/<id>/lease.lock`, an OS file lock
-//! ([`File::try_lock`]: `flock` on Unix, `LockFileEx` on Windows) that a [`super::Lease`]
-//! holds for its whole life, including while its heartbeat thread is stuck in I/O (the
-//! handle is in the lease's shared state). It never lives in the project folder (the spec
-//! forbids OS locks there) and is never a PID file.
-//!
-//! What it answers: whether any process using this server data still holds a lease on the
-//! project. A restarted server finds `lease.json` naming its own server id, which the
-//! in-process registry cannot vouch for; without this it would wait out staleness (about a
-//! minute) like any other server. So, in [`super::Contender`]:
-//! - our own record, the lock is free, the record's holder host is this host, and the server
-//!   data is on local storage (an OS lock on a network or sync folder proves nothing) → the
-//!   previous process is gone: re-take at once, at a **fresh** epoch through a claim (the claim
-//!   still settles a race with another server);
-//! - our own record and the lock is held → another process of this server data holds it: held,
-//!   follow;
-//! - the lock cannot be taken for another reason → no shortcut.
-//!
-//! Every acquisition takes the lock first when one is configured; if another process holds
-//! it, the acquisition backs off.
-//!
-//! **`beat.lock`** ([`BeatLock`], spec 4 §4.9.3 "The OS lock"; U2 stage 3 Task 3) is the same
-//! kind of lock for the per-branch leases, beside `lease.lock` until the store switches
-//! (Task 5a): `<server-data>/projects/<id>/beat.lock`, held by the one process of a server data
+//! `beat.lock` ([`BeatLock`], spec 4 §4.9.3 "The OS lock"; U2 stage 3 Task 3): an OS file lock
+//! ([`File::try_lock`]: `flock` on Unix, `LockFileEx` on Windows) in the project's server-data
+//! directory, `<server-data>/projects/<id>/beat.lock`, held by the one process of a server data
 //! that beats the project ([`super::scheduler`]), for as long as anything of its branch leases
-//! lives in that process (`BeatHold`: a fenced table's leases keep it). A record naming our
-//! device hash under another `run` while the lock is ours proves that run's process gone: the
-//! restart shortcut per branch. It is built only from a [`ServerIdentity`] that may serve it,
-//! which only [`crate::server_identity`] makes, after the copy-class renewal (`otherMachine`,
-//! `otherDirectory`, `sharedId`): a copied server data has a new id by then, so it never takes
-//! its source's records as its own (judge, 2026-11-26).
+//! lives in that process (`BeatHold`: a fenced table's leases keep it). It never lives in the
+//! project folder (the spec forbids OS locks there) and is never a PID file.
+//!
+//! A record naming our device hash under another `run` while the lock is ours proves that run's
+//! process gone: the restart shortcut per branch (on local server data only: an OS lock on a
+//! network or sync folder proves nothing). It is built only from a [`ServerIdentity`] that may
+//! serve it, which only [`crate::server_identity`] makes, after the copy-class renewal
+//! (`otherMachine`, `otherDirectory`, `sharedId`): a copied server data has a new id by then,
+//! so it never takes its source's records as its own (judge, 2026-11-26).
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -88,14 +70,6 @@ impl BeatLock {
     }
 }
 
-/// Where the lock lives and whether the restart shortcut may use it.
-#[derive(Debug, Clone)]
-pub struct ServerLock {
-    pub path: PathBuf,
-    /// The server data is on local storage.
-    pub shortcut: bool,
-}
-
 /// A held lock (released when dropped).
 #[derive(Debug)]
 pub(crate) struct Held(#[allow(dead_code)] File);
@@ -103,7 +77,7 @@ pub(crate) struct Held(#[allow(dead_code)] File);
 /// `beat.lock` held by this process for one run (spec 4 §4.9.3: "for its whole life"): shared
 /// by every table of that run on the lock and every lease and fence of those tables, so it
 /// goes only when the last of them does. A fenced table keeps it while its leases live (an
-/// export past its fence among them, as `lease.lock` for #429), and its successor in this
+/// export past its fence among them, #429), and its successor in this
 /// process takes the same hold instead of finding its own lock busy.
 pub(crate) type BeatHold = Arc<Held>;
 
@@ -160,11 +134,4 @@ pub(crate) fn try_lock(path: &Path) -> Attempt {
         Err(TryLockError::WouldBlock) => Attempt::Busy,
         Err(TryLockError::Error(_)) => Attempt::Failed,
     }
-}
-
-/// Whether a record's holder description (`"<host> (finisher <version>)"`) names this host.
-pub(crate) fn same_host(holder: &str) -> bool {
-    holder
-        .rsplit_once(" (finisher ")
-        .is_some_and(|(host, _)| host == super::host_name())
 }

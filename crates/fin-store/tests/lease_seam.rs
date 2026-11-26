@@ -39,7 +39,7 @@ impl Observing {
         params.clock = e.clock.clone();
         params.poll = Duration::from_millis(2);
         Arc::new(Observing {
-            inner: FolderLeaseAuthority::new(dot, params, None),
+            inner: FolderLeaseAuthority::new(dot, params),
             observed: AtomicUsize::new(0),
             sees,
         })
@@ -88,7 +88,7 @@ fn create_keyed(e: &Env, server: &str, opts: OpenOptions) -> Store {
 }
 
 /// A retry of a create that lands between the creator's project file and its lease waits on
-/// the authority it was given (`LeaseAuthority::observe`), not on the folder's `lease.json`:
+/// the authority it was given (`LeaseAuthority::observe`), not on the folder's lease record:
 /// it follows, and the creator keeps the lease.
 #[test]
 fn the_creators_retry_waits_on_the_authority() {
@@ -160,7 +160,10 @@ fn a_folder_elsewhere_is_served_when_an_authority_is_given() {
         .filter(|k| k.starts_with(".finisher/segments/main/"))
         .count();
     assert_eq!(segs, 1, "{:?}", files.keys());
-    assert!(dot.join("lease.json").is_file(), "the authority's record");
+    assert!(
+        dot.join("leases").join("main.json").is_file(),
+        "the authority's record"
+    );
     assert!(!e.dir.exists(), "the store's path was never made");
 }
 
@@ -233,8 +236,8 @@ fn the_mem_authority_acquires_fences_and_releases() {
     let e = env();
     let auth = MemLeaseAuthority::new(e.clock.clone());
     assert!(!auth.observe(&LeaseScope::Project).record_present);
-    let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a", "server a"));
-    let mut b = auth.contender(&LeaseScope::Project, &Holder::new("b", "server b"));
+    let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a"));
+    let mut b = auth.contender(&LeaseScope::Project, &Holder::new("b"));
     let held = a.try_acquire(&mut || Ok(0)).unwrap();
     assert_eq!((held.epoch(), held.check()), (1, Ok(1)));
     assert_eq!(held.previous().record, None);
@@ -263,8 +266,8 @@ fn the_mem_authority_acquires_fences_and_releases() {
 fn the_mem_authority_takes_a_stale_lease_after_its_clock_says_so() {
     let e = env();
     let auth = MemLeaseAuthority::new(e.clock.clone());
-    let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a", "server a"));
-    let mut b = auth.contender(&LeaseScope::Project, &Holder::new("b", "server b"));
+    let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a"));
+    let mut b = auth.contender(&LeaseScope::Project, &Holder::new("b"));
     let held = a.try_acquire(&mut || Ok(0)).unwrap();
     let fence = held.fence();
     e.clock
@@ -289,7 +292,7 @@ fn the_mem_authority_takes_a_stale_lease_after_its_clock_says_so() {
 fn the_mem_authority_claims_nothing_on_a_floor_error() {
     let e = env();
     let auth = MemLeaseAuthority::new(e.clock.clone());
-    let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a", "server a"));
+    let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a"));
     let lost = || Err(fin_store::lease::LeaseLost::unsure("cannot list"));
     match a.try_acquire(&mut lost.clone()) {
         Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("cannot list")),

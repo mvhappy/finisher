@@ -1,8 +1,8 @@
 //! The per-branch lease (spec 4 §4.9.3; U2 stage 3 Task 2): [`BranchContender`], a server that
 //! wants one branch's lease, and [`BranchLease`], what it holds.
 //!
-//! §3.5's mechanism carries over per branch (the module docs of [`super::acquire`] for the
-//! project lease): claims and epochs, staleness over two counting rounds ≥ 5 s apart with the
+//! §3.5's mechanism carries over per branch (the module docs of [`super`] for its rules): claims
+//! and epochs, staleness over two counting rounds ≥ 5 s apart with the
 //! evidence unchanged for 25 s, release, takeover, storage-kind parameters. What differs:
 //!
 //! - **Files.** `leases/<branch>.json` (record v4, [`super::record::BranchRecord`]),
@@ -15,7 +15,7 @@
 //!     moves is fresh evidence every time, so a live holder is never stale);
 //!   - its beat names another run → that server restarted: held until this contender has seen
 //!     the same record and the same new run for self-fence + beat (25 s), then stale
-//!     ([`super::acquire::evidence::judge_dead_run`]), so the restarted server has the first
+//!     ([`super::evidence::judge_dead_run`]), so the restarted server has the first
 //!     chance (its own shortcut is Task 3's);
 //!   - no beat → judged by the record's `stampServerMs`, like a claim beside a missing record;
 //!   - bytes that are not one valid beat of that server (torn by a crash mid-rewrite, damaged,
@@ -51,15 +51,16 @@ use fin_core::CoreError;
 mod held;
 mod observe;
 mod ours;
+mod parts;
 mod restart;
 mod take;
 
 pub use held::BranchLease;
 pub(crate) use restart::{Restart, restart};
 
-use super::acquire::evidence::Evidence;
 use super::activity::Activity;
 use super::clock::{ProbeSample, ServerClock};
+use super::evidence::Evidence;
 use super::names;
 use super::record::BranchRecord;
 use super::refusal::refused;
@@ -99,7 +100,16 @@ pub struct BranchContender {
     keep: Option<Keep>,
     /// The branch's activity, handed to the lease taken ([`BranchContender::with_activity`]).
     activity: Activity,
+    /// This attempt found our own newest claim beside a missing record that no lease of this
+    /// server holds: its epoch, and whether this process held it (module docs).
+    own_lost: Option<(u64, bool)>,
+    #[cfg(any(test, feature = "test-hooks"))]
+    after_write: Option<AfterWrite>,
 }
+
+/// Test hook run after the record is written ([`BranchContender::after_write_for_test`]).
+#[cfg(any(test, feature = "test-hooks"))]
+type AfterWrite = Box<dyn FnOnce(&Path) + Send + Sync>;
 
 /// An owner's slot for its table ([`BranchContender::keeping_table`]).
 pub(crate) type Keep = Arc<std::sync::Mutex<Option<Arc<Handle>>>>;
@@ -175,7 +185,18 @@ impl BranchContender {
             shortcut: false,
             keep: None,
             activity: Activity::new(),
+            own_lost: None,
+            #[cfg(any(test, feature = "test-hooks"))]
+            after_write: None,
         }
+    }
+
+    /// Test hook: `f(leases)` runs once, right after the next acquisition writes its record
+    /// and before it reads it back (another writer, or a torn write).
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn after_write_for_test(&mut self, f: impl FnOnce(&Path) + Send + Sync + 'static) {
+        self.after_write = Some(Box::new(f));
     }
 
     /// The same, keeping the table it joins in `slot`.
@@ -243,6 +264,12 @@ impl BranchContender {
                 self.take(expected, floor, &sched)
             }
             Verdict::Stale { holder, epoch, .. } => Err(LeaseState::Stale { holder, epoch }),
+            Verdict::Held { .. } if let Some((epoch, here)) = self.own_lost.take() => {
+                Err(LeaseState::lost(
+                    super::LostKind::Unavailable,
+                    own_lost(epoch, here, &self.params),
+                ))
+            }
             Verdict::Held {
                 holder, epoch, age, ..
             } => Err(LeaseState::HeldElsewhere {
@@ -253,9 +280,9 @@ impl BranchContender {
         }
     }
 
-    /// `fin project takeover --branch <b> [--confirm]`, as the project's
-    /// ([`super::Contender::takeover`]): with `confirm` on a sync folder it takes the branch
-    /// whatever its state; with `confirm` anywhere it replaces a damaged record.
+    /// `fin project takeover --branch <b> [--confirm]` (spec §3.5 "Takeover"): with `confirm` on
+    /// a sync folder it takes the branch whatever its state; with `confirm` anywhere it replaces
+    /// a damaged record.
     pub fn takeover(&mut self, confirm: bool) -> Result<BranchLease, CoreError> {
         let (dot, branch) = (self.dot.clone(), self.branch.clone());
         self.takeover_with(confirm, &mut || segment_floor(&dot, &branch))
@@ -376,6 +403,25 @@ fn segment_floor(dot: &Path, branch: &str) -> Result<u64, LeaseLost> {
             "cannot list segments/{branch} in full: {e}; fix the folder's permissions or mount"
         ))
     })
+}
+
+/// Why our own newest claim at `epoch`, beside a missing record, is lost to this server
+/// (`here`: this process held it; else an earlier run's, no process of this server data holding
+/// a lease). Others see the branch as held.
+fn own_lost(epoch: u64, here: bool, p: &Params) -> String {
+    let what = if here {
+        format!("this server's lease at epoch {epoch} was lost (its record was deleted)")
+    } else {
+        format!(
+            "the branch's record is missing beside this server's claim at epoch {epoch} from an earlier run (no process of this server data holds a lease)"
+        )
+    };
+    if p.auto_takeover {
+        let stale = p.stale_after.as_secs();
+        format!("{what}; it is re-acquired once that claim is stale (~{stale} s)")
+    } else {
+        format!("{what}; on a sync folder `fin project takeover --confirm` re-takes it")
+    }
 }
 
 /// The holder of a released record, as status and refusals name it.

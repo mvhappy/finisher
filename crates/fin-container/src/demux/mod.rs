@@ -15,6 +15,7 @@ mod itunes;
 mod matrix;
 mod reader;
 mod samples;
+mod shared;
 mod table;
 mod webm;
 
@@ -37,6 +38,7 @@ use self::edit_list::Edit;
 pub use self::header::{HeaderFacts, HeaderVideo, header_facts};
 use self::reader::{BoxHeader, Reader, decode};
 use self::samples::Samples;
+pub use self::shared::ParsedFile;
 use self::table::{Boxes, Sample};
 use crate::error::{corrupt, invalid, io, limit, unsupported_container};
 use crate::{CodecConfig, Limits, TrackRef};
@@ -171,7 +173,8 @@ pub struct Demuxer<R: Read + Seek> {
     info: MediaInfo,
     /// Shared, not copied, with a decoder session that reads it ([`Demuxer::video_arc`], #627).
     video: Option<Arc<VideoTrack>>,
-    audio: Option<AudioTrack>,
+    /// Shared with the demuxers [`ParsedFile::demuxer`] opens of the same file (#788).
+    audio: Option<Arc<AudioTrack>>,
 }
 
 fn child<'a>(boxes: &'a [BoxHeader], kind: &[u8; 4]) -> Option<&'a BoxHeader> {
@@ -207,7 +210,7 @@ impl<R: Read + Seek> Demuxer<R> {
             limits: *limits,
             info,
             video: video.map(Arc::new),
-            audio,
+            audio: audio.map(Arc::new),
         })
     }
 
@@ -227,7 +230,7 @@ impl<R: Read + Seek> Demuxer<R> {
     }
 
     pub fn audio(&self) -> Option<&AudioTrack> {
-        self.audio.as_ref()
+        self.audio.as_deref()
     }
 
     /// Reads sample `decode_index` of `track` into `buf` (replacing its contents).

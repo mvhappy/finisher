@@ -88,7 +88,8 @@ fn two_server_datas_one_folder() {
         panic!("{:?}", b.lease_state());
     };
     assert_eq!(epoch, 1);
-    assert!(holder.contains("finisher"), "{holder}");
+    // The record names its holder by its device hash (spec 4 §4.9.2 "Privacy", U2 stage 3).
+    assert_eq!(holder, a.device_hash_for_test());
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     assert_eq!(refused(&mut b, "b1"), "LEASE_HELD");
     e.flush(&mut a);
@@ -149,8 +150,9 @@ fn conflict_copy_makes_read_only() {
 }
 
 #[test]
-fn lease_json_conflict_copy_makes_read_only_on_sync() {
-    // Spec §3.5: a sync conflict copy of lease.json is a suspected split brain.
+fn main_lease_record_conflict_copy_makes_read_only_on_sync() {
+    // Spec §3.5: a sync conflict copy of a lease record is a suspected split brain; `main`'s
+    // (`leases/main.json`) scopes to `main`'s subtree, the whole project (spec 4 §4.9.2).
     let e = env();
     let a = e.create("a");
     drop(a);
@@ -160,12 +162,10 @@ fn lease_json_conflict_copy_makes_read_only_on_sync() {
     let mut a = e.open("a");
     assert!(a.storage_kind().is_sync());
     assert_eq!(a.read_only(), None, "this process re-takes its own lease");
-    let lease = e.dir.join(".finisher").join("lease.json");
+    let leases = e.dir.join(".finisher").join("leases");
     fs::copy(
-        &lease,
-        e.dir
-            .join(".finisher")
-            .join("lease (Bob's conflicted copy 2026-11-04).json"),
+        leases.join("main.json"),
+        leases.join("main (Bob's conflicted copy 2026-11-04).json"),
     )
     .unwrap();
     e.poll(&mut a);
@@ -296,7 +296,7 @@ fn a_file_incomplete_for_long_on_a_local_root_is_a_warning() {
 fn a_probe_conflict_copy_is_only_listed() {
     let e = env();
     let mut a = e.create("a");
-    let probe = format!("lease.probe-{}", a.server_id());
+    let probe = format!("lease.probe-{}", a.device_hash_for_test());
     fs::write(
         e.dir
             .join(".finisher")

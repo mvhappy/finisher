@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use fin_store::lease::{FakeClock, MonoClock, Params, record};
+use fin_store::lease::{FakeClock, MonoClock, Params};
 use fin_store::storage_kind::StorageKind;
 use fin_store::{
     CompactReport, MAIN, Store, StoreAccess, StoreError, TickOptions, TickPoint, TickReport,
@@ -242,13 +242,10 @@ fn a_lease_change_while_deletes_are_held_stops_them() {
     assert_eq!((originals(&e.dir), manifests(&e.dir)), (3, 1));
 }
 
-/// Another server takes `lease.json` over (the next epoch), written into the folder without
-/// going through the store: only a full lease check sees it.
+/// Another server takes `main`'s lease record over (the next epoch), written into the folder
+/// without going through the store: only a full lease check sees it.
 fn take_over_lease_file(dir: &Path) {
-    let path = dir.join(".finisher").join("lease.json");
-    let mut r = record::decode(&fs::read(&path).unwrap()).unwrap();
-    (r.server_id, r.epoch) = ("serverb".into(), r.epoch + 1);
-    fin_store::fsio::write_in_place(&path, &record::encode(&r)).unwrap();
+    fin_store::lease::take_over_branch_record_for_test(&dir.join(".finisher"), MAIN);
 }
 
 #[test]

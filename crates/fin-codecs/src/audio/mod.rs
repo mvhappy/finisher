@@ -30,7 +30,7 @@ pub mod testing;
 mod traits;
 mod trim;
 
-pub use reader::{AudioLimits, AudioReader};
+pub use reader::{AudioLimits, AudioReader, AudioShare};
 pub use registry::{AudioOpenToken, open_audio_decoder, open_audio_encoder};
 pub use traits::{
     AudioConfig, AudioDecoder, AudioEncoder, AudioEncoderConfig, DecodedAudio, EncodedLength,

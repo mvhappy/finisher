@@ -21,6 +21,8 @@
 //!    record reads held until it lands); then the idle releases ([`idle`]): a held lease whose
 //!    branch showed no activity for its window, retried at the next beat when its write fails
 //!    (the lease reads as held meanwhile). This step runs every poll, not only after a beat.
+//!    A poll reads the clock once: its beat and its step 5 judge the same instant, so a release
+//!    falling due at a beat's time comes after that beat, never in the poll before it.
 //!
 //! **One self-fence deadline**: the last beat that passed every step (or, before the first,
 //! the acquisition that filled an empty table) + 2×TTL, for every lease of the table at once.
@@ -32,7 +34,7 @@
 //! **`beat.lock`** ([`super::BeatLock`]): a table is made only by the process that holds its
 //! server data's `beat.lock`, so the beat file has one writer per server data; another process
 //! of the same server data finds it busy and follows. The process holds it for its whole life
-//! (§4.9.3): one hold (`server_lock::BeatHold`) is shared by every table of the run on that
+//! (§4.9.3): one hold (`beat_lock::BeatHold`) is shared by every table of the run on that
 //! lock and so by every lease and fence of them, and goes only with the last. A fenced table
 //! keeps it while its leases live; its successor in this process shares it.
 
@@ -56,8 +58,8 @@ pub(crate) use let_go::{LetGo, Released};
 use let_go::{Pending, releases};
 pub(crate) use pass::Mend;
 
+use super::beat_lock::{self, BeatHold, BeatLock};
 use super::clock::{ServerClock, lock};
-use super::server_lock::{self, BeatHold, BeatLock};
 use super::{JOIN_WAIT, LeaseLost, LostKind, Params, RETRY_AFTER, names};
 
 /// What makes one table: the folder (`.finisher/`, as spelled), the device hash and the run.
@@ -112,7 +114,7 @@ struct Shared {
     beat_lock: Option<BeatHold>,
     /// Where a twin is marked.
     server_data: Option<PathBuf>,
-    /// The restart shortcut may use this table's `beat.lock` (module docs of `server_lock`).
+    /// The restart shortcut may use this table's `beat.lock` (module docs of `beat_lock`).
     shortcut: bool,
     /// One fence pass at a time ([`pass`]), so fences asking together share one.
     passing: Mutex<()>,
@@ -170,6 +172,7 @@ struct State {
 struct Hooks {
     before_read_back: Option<Box<dyn FnOnce() + Send>>,
     during_pass: Option<Box<dyn FnOnce() + Send>>,
+    during_fence_pass: Option<Box<dyn FnOnce() + Send>>,
     before_mend_write: Option<Box<dyn FnOnce() + Send>>,
     before_release_write: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -205,7 +208,7 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
     }
     let (held, shortcut) = match lock {
         None => (None, false),
-        Some(l) => match server_lock::hold_beat(&l.path, who.run) {
+        Some(l) => match beat_lock::hold_beat(&l.path, who.run) {
             Ok(Some(h)) => (Some(h), l.shortcut && l.id == who.server_id),
             Ok(None) => (None, false),
             Err(()) => return Err(Busy),
@@ -234,6 +237,24 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
     });
     t.insert(key, Arc::downgrade(&h));
     Ok(h)
+}
+
+/// Whether a table of this process for server `own` and run `run`, on any path, still has
+/// `(branch, epoch)` (held, or let go and awaiting its release) and is not fenced: then a lease
+/// of this process may still write that record. A record of ours and our run that no table has
+/// is a leftover of this process (its project folder renamed, so the registry's key by path no
+/// longer finds it): nothing of ours writes it any more (`super::branch` observe).
+pub(crate) fn held_anywhere(own: &str, run: &str, branch: &str, epoch: u64) -> bool {
+    let entry = (branch.to_string(), epoch);
+    let live: Vec<Arc<Handle>> = lock(tables())
+        .iter()
+        .filter(|(k, _)| k.1 == own && k.2 == run)
+        .filter_map(|(_, h)| h.upgrade())
+        .collect();
+    live.iter().any(|h| {
+        let s = lock(&h.shared.state);
+        s.lost.is_none() && s.leases.contains(&entry)
+    })
 }
 
 impl Handle {
@@ -483,6 +504,17 @@ fn run(shared: &Arc<Shared>, folder: &Path) {
         }
     }
     drop(n);
+    // Fenced: its leases' records are no longer written by this process (`Idle::stopped`).
+    let fenced: Vec<Arc<dyn Idle>> = {
+        let s = lock(&shared.state);
+        match &s.lost {
+            Some(_) => s.idle.values().map(|w| w.idle.clone()).collect(),
+            None => Vec::new(),
+        }
+    };
+    for idle in fenced {
+        idle.stopped();
+    }
     shared.exited();
 }
 
@@ -509,7 +541,8 @@ fn beat_until_stopped(s: &Shared) {
         if s.deadline().is_err() {
             return;
         }
-        if s.now() >= next {
+        let now = s.now();
+        if now >= next {
             let outcome = beating::beat(s);
             let mut st = lock(&s.state);
             match outcome {
@@ -534,8 +567,8 @@ fn beat_until_stopped(s: &Shared) {
             s.wake.notify_all();
         }
         // 5. The due releases: leases let go, then the idle ones.
-        releases(s);
-        idle::releases(s);
+        releases(s, now);
+        idle::releases(s, now);
         lock(&s.state).steps += 1;
         s.wake.notify_all();
     }

@@ -3,7 +3,7 @@
 // probes (`test/agent-cli-paths-native.test.ts`) run without fin-node. `cli-home.ts` resolves
 // the home and re-exports these.
 import { pathForPlatform as pathOf } from "./platform-path.ts";
-import { CLAUDE_SUBFOLDERS, CODEX_SUBFOLDERS, pathOnly, TOP_LEVEL_ALLOWED } from "./cli-secrets.ts";
+import { CLAUDE_SUBFOLDERS, CODEX_SUBFOLDERS, pathOnly, type Subfolder, TOP_LEVEL_ALLOWED } from "./cli-secrets.ts";
 import type { Harness } from "@finisher/contracts";
 
 
@@ -78,9 +78,24 @@ export function ownSecrets(harness: Harness, home: string, dir: string, dirSet: 
 
 /**
  * A CLI home's top level (`cli-secrets.ts`): every regular file a secret but the allow-list, and
- * every subfolder walked whole, each under its own budget, but those classified path-only.
+ * every subfolder walked whole, each under its own budget, but those classified path-only (and
+ * those with nested entries, listed at their top as `nested` says).
  */
-const topOf = (dir: string, harness: "claudeCode" | "codex"): ScanDir => ({ dir, top: true, except: TOP_LEVEL_ALLOWED, pathOnly: pathOnly(harness === "codex" ? CODEX_SUBFOLDERS : CLAUDE_SUBFOLDERS) });
+const topOf = (dir: string, harness: "claudeCode" | "codex"): ScanDir => {
+  const table = harness === "codex" ? CODEX_SUBFOLDERS : CLAUDE_SUBFOLDERS;
+  const nested = nestedOf(table);
+  return { dir, top: true, except: TOP_LEVEL_ALLOWED, pathOnly: pathOnly(table), ...(nested === undefined ? {} : { nested }) };
+};
+/** A table's nested entries (`Subfolder.sub`, owner decision #793) as `ScanDir.nested`, or undefined where it has none. */
+function nestedOf(table: Readonly<Record<string, Subfolder>>): Record<string, NestedScan> | undefined {
+  const out: Record<string, NestedScan> = {};
+  for (const [name, f] of Object.entries(table)) {
+    if (f.walk !== "whole" || f.sub === undefined) continue;
+    const nested = nestedOf(f.sub);
+    out[name] = { pathOnly: pathOnly(f.sub), ...(nested === undefined ? {} : { nested }) };
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
 /** A Claude config dir's scan (review 7D codexo-7: its subfolders by `CLAUDE_SUBFOLDERS`). */
 function claudeDirs(dir: string, _platform: NodeJS.Platform): ScanDir[] {
   return [topOf(dir, "claudeCode")];
@@ -100,6 +115,18 @@ export interface ScanDir {
   readonly except?: readonly string[];
   /** Top only: its subfolders are walked whole (each its own budget) but these, left to path protection; absent, none is. */
   readonly pathOnly?: readonly string[];
+  /**
+   * Top with `pathOnly` only: subfolders listed at their top instead of walked whole (owner decision
+   * #793, `Subfolder.sub`): every regular file in one a secret, every subfolder walked whole but its
+   * own `pathOnly` (and its own `nested` likewise). Names fold as the platform does.
+   */
+  readonly nested?: Readonly<Record<string, NestedScan>>;
+}
+
+/** A subfolder of a top-level listing that is itself listed at its top (`ScanDir.nested`). */
+export interface NestedScan {
+  readonly pathOnly: readonly string[];
+  readonly nested?: Readonly<Record<string, NestedScan>>;
 }
 
 /**
@@ -221,7 +248,26 @@ function merged(a: ScanDir, b: ScanDir): ScanDir {
   const except = (a.except ?? []).filter((x) => (b.except ?? []).includes(x));
   // Either claim descending makes it descend; both, only into what neither leaves to path protection.
   const pathOnly = a.pathOnly === undefined ? b.pathOnly : b.pathOnly === undefined ? a.pathOnly : a.pathOnly.filter((x) => b.pathOnly!.includes(x));
-  return { dir: a.dir, top: true, ...(prefixes === undefined ? {} : { prefixes }), ...(except.length === 0 ? {} : { except }), ...(pathOnly === undefined ? {} : { pathOnly }) };
+  const nested = mergedNested(a, b);
+  return { dir: a.dir, top: true, ...(prefixes === undefined ? {} : { prefixes }), ...(except.length === 0 ? {} : { except }), ...(pathOnly === undefined ? {} : { pathOnly }), ...(nested === undefined ? {} : { nested }) };
+}
+
+type Claim = Pick<ScanDir, "pathOnly" | "nested">;
+/** How a top claim covers its subfolder `x`: not at all (path-only, or no descent), at its top (`nested`), or whole. */
+const coverOf = (c: Claim, x: string): "none" | "top" | "whole" => (c.pathOnly === undefined || c.pathOnly.includes(x) ? "none" : c.nested?.[x] !== undefined ? "top" : "whole");
+/** Two claims' nested entries: a subfolder either walks whole is whole; both at its top, merged alike; one, that one's. */
+function mergedNested(a: Claim, b: Claim): Record<string, NestedScan> | undefined {
+  const out: Record<string, NestedScan> = {};
+  for (const x of new Set([...Object.keys(a.nested ?? {}), ...Object.keys(b.nested ?? {})])) {
+    const [ca, cb] = [coverOf(a, x), coverOf(b, x)];
+    if (ca === "whole" || cb === "whole" || (ca === "none" && cb === "none")) continue;
+    const [na, nb] = [a.nested?.[x], b.nested?.[x]];
+    if (ca === "top" && cb === "top") {
+      const nested = mergedNested(na!, nb!);
+      out[x] = { pathOnly: na!.pathOnly.filter((y) => nb!.pathOnly.includes(y)), ...(nested === undefined ? {} : { nested }) };
+    } else out[x] = ca === "top" ? na! : nb!;
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
 }
 
 /** Every known CLI home and credential store Finisher guards (review 7D-3 S1, 7D codexo-2): the stores above, as roots. */

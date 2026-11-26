@@ -149,7 +149,7 @@ impl Store {
         Ok(out)
     }
 
-    /// [`crate::lease::Lease::check`], the full check before a folder delete: the epoch, if
+    /// [`crate::lease::authority::HeldLease::check`], the full check before a folder delete: the epoch, if
     /// this server holds the lease right now.
     pub fn full_lease_check(&self) -> Result<u64, StoreError> {
         Ok(self.export.lease.check()?)

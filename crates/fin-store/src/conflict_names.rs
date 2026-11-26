@@ -132,6 +132,29 @@ pub fn classify_device_file(name: &str) -> Option<Provider> {
     classify_with(name, ours)
 }
 
+/// A conflict copy of a file in `leases/` (U2 stage 3, spec 4 §4.9.2 "Fork and conflict-copy
+/// scope"): a branch's record or claim, or a server's beat (`crate::lease::names`). A name that
+/// is one of them is not a copy.
+pub fn classify_leases_file(name: &str) -> Option<Provider> {
+    let ours = |c: &str| crate::lease::names::parse_leases_entry(c).is_some();
+    if ours(name) {
+        return None;
+    }
+    classify_with(name, ours)
+}
+
+/// The lease file in `leases/` a conflict copy `name` stands for (its provider's marker
+/// removed), if it is one.
+pub(crate) fn original_leases_file(name: &str) -> Option<crate::lease::names::LeaseFile> {
+    if crate::lease::names::parse_leases_entry(name).is_some() {
+        return None;
+    }
+    copy_of(name, |c| {
+        crate::lease::names::parse_leases_entry(c).is_some()
+    })
+    .and_then(|(_, n)| crate::lease::names::parse_leases_entry(&n))
+}
+
 /// A conflict copy of a lease probe file: each server writes only its own probe, so a copy
 /// is harmless (listed, never read-only).
 pub fn is_probe_copy(name: &str) -> bool {

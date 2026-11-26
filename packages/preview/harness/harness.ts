@@ -3,6 +3,7 @@
 // Later tasks add their own namespaces beside the smoke ones, each in its own module loaded on its
 // first call (so a page that never calls one fetches nothing of it). No static imports: every URL
 // here is relative to the document (6F Decision 30).
+import type { AudioRows } from "./audio-rows.ts";
 import type { ClientPath } from "./client-path.ts";
 
 /** WebGPU as far as the smoke rows use it (no `@webgpu/types` dependency). */
@@ -82,6 +83,8 @@ export interface Harness {
   codecHints(): Promise<Record<string, boolean | string>>;
   /** The client-path run's page side (#317, arch D49): `client-path.ts`. */
   clientPath: ClientPath;
+  /** 6F Task 14's audio rows: `audio-rows.ts`. */
+  audio: AudioRows;
 }
 
 declare global {
@@ -293,5 +296,6 @@ function lazy<T extends object>(load: () => Promise<T>): T {
 }
 
 const clientPath = lazy(() => import("./client-path.ts").then((m) => m.clientPath));
+const audio = lazy(() => import("./audio-rows.ts").then((m) => m.audioRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath };
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, audio };

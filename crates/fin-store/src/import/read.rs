@@ -10,11 +10,12 @@ use std::time::{Instant, SystemTime};
 use fin_core::CoreError;
 use serde_json::json;
 
-use super::{ImportReport, hydrate, rewind};
+use super::{ImportReport, hydrate};
 use crate::chain::SegRef;
 use crate::export::Fence;
 use crate::folder::{FolderKey, SegmentStore};
 use crate::lease::MonoClock;
+use crate::lease::tops::LeaseTops;
 use crate::project_file::ProjectFile;
 use crate::scan::{Entry, ForeignContent, NotArrivedWhy, Scanner};
 use crate::segment::Segment;
@@ -37,7 +38,7 @@ pub(crate) struct ImportPlan {
     fence: Fence,
     forked: bool,
     lease_seen: Option<LeaseSeen>,
-    lease_top: Option<u64>,
+    lease_top: LeaseTops,
     clock: Arc<dyn MonoClock>,
     /// [`crate::tick::Phase::io_gen`] when planned.
     pub(super) io_gen: u64,
@@ -69,7 +70,7 @@ pub(super) struct Folder {
     /// The lease held right after the scan (a full check).
     pub(super) held: Option<u64>,
     pub(super) lease_seen: LeaseSeen,
-    pub(super) lease_top: Option<u64>,
+    pub(super) lease_top: LeaseTops,
 }
 
 /// What [`ImportPlan::read`] hands back to [`Store::import_apply`].
@@ -105,7 +106,7 @@ impl Store {
             fence: self.export.lease.fence(),
             forked: self.import.forked,
             lease_seen: self.import.lease_seen.clone(),
-            lease_top: self.import.lease_top,
+            lease_top: self.import.lease_top.clone(),
             clock: self.ctl.params.clock.clone(),
             io_gen: self.phase.io_gen,
             cancel: self.import.cancel.clone(),
@@ -234,9 +235,9 @@ impl ImportPlan {
         // Lease files for the rewind rule, never under the database lock (module docs).
         let lease_seen: LeaseSeen = (present.keys().cloned().collect(), held);
         let lease_top = if self.forked || self.lease_seen.as_ref() != Some(&lease_seen) {
-            rewind::lease_top(&dot)
+            LeaseTops::read(&dot)
         } else {
-            self.lease_top
+            self.lease_top.clone()
         };
         Ok(Folder {
             report,
