@@ -80,7 +80,19 @@ pub struct Planned<R> {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StepsOutput<L> {
     Committed(CommittedSteps<L>),
+    /// Every step a transcript builder that changes nothing (plan 8C owner question 8 (a)):
+    /// nothing committed, `rev` the head as read.
+    Noop(NoopSteps<L>),
     Planned(PlannedSteps<L>),
+}
+
+/// The steps of a `batch` or `apply` none of which changes anything.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoopSteps<L> {
+    pub rev: u64,
+    /// Each step's part, in order.
+    pub steps: Vec<L>,
 }
 
 /// The steps' commit; `fonts`, the pins planned for their captions and styles.

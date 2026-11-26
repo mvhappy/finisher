@@ -6567,6 +6567,51 @@
           "type": "object"
         },
         {
+          "description": "Every step a transcript builder that changes nothing (plan 8C owner question 8 (a)):\nnothing committed, `rev` the head as read.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "steps": {
+              "description": "Each step's part, in order.",
+              "items": {
+                "$ref": "#/$defs/ApplyEdit"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
+            "steps"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The steps' plan.",
           "properties": {
             "bindings": {
@@ -14942,6 +14987,51 @@
             "txId",
             "bindings",
             "diff",
+            "steps"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every step a transcript builder that changes nothing (plan 8C owner question 8 (a)):\nnothing committed, `rev` the head as read.",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "noop",
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "steps": {
+              "description": "Each step's part, in order.",
+              "items": {
+                "$ref": "#/$defs/BatchLine"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rev",
             "steps"
           ],
           "type": "object"

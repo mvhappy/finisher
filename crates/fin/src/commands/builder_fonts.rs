@@ -10,17 +10,24 @@ use super::Builder;
 use crate::commands::Globals;
 
 impl Builder<'_> {
-    /// A lone transcript builder (`transcript cut|keep`, `caption resync`, `caption import
+    /// A transcript builder (`transcript cut|keep`, `caption resync`, `caption import
     /// --from-transcript`) whose `resolved.outcome` is `noop` (plan 8C owner question 8 (a)):
     /// `{kind: "noop", rev, resolved}`, `rev` the head as read, nothing committed or planned,
-    /// as [`Builder::unchanged_repin`] answers. Not when a step failed or a key already
-    /// committed (that commit is the answer), nor when it planned ops.
+    /// as [`Builder::unchanged_repin`] answers; a `batch` or `apply` whose every step is one
+    /// answers `{kind: "noop", rev, steps}`. Not when a step failed or a key already committed
+    /// (that commit is the answer), nor when anything planned ops.
     pub(super) fn noop(&self, resolved: &Value) -> Option<Value> {
         let failed = self.deferred.is_some() || self.unplanned.is_some();
-        let lone = !resolved.is_array() && self.inputs.len() == 1;
-        let noop = resolved["outcome"] == "noop" && self.ops.is_empty();
-        (lone && noop && !failed && self.replay.is_none())
-            .then(|| json!({ "kind": "noop", "rev": self.base.rev, "resolved": resolved }))
+        if failed || self.replay.is_some() || !self.ops.is_empty() {
+            return None;
+        }
+        match resolved.as_array() {
+            Some(steps) => (!steps.is_empty()
+                && steps.iter().all(|s| s["resolved"]["outcome"] == "noop"))
+            .then(|| json!({ "kind": "noop", "rev": self.base.rev, "steps": steps })),
+            None => (self.inputs.len() == 1 && resolved["outcome"] == "noop")
+                .then(|| json!({ "kind": "noop", "rev": self.base.rev, "resolved": resolved })),
+        }
     }
 
     /// `fin fonts repin` to the file the pin already holds (#712): `{kind: "unchanged",

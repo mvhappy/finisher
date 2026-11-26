@@ -142,7 +142,11 @@ fn transcript_shows_global_indices_and_times_with_its_analyzer() {
         return;
     };
     let c1 = f.c1.clone();
-    let art = f.seed('a', &counting(), 1);
+    // "edge" (4.7–5.2 s) crosses c1's end: shown (its midpoint is inside), held inside it.
+    let mut t = counting();
+    t.words.insert(4, word("edge", 4700, 5200));
+    t.segments[0].words = [0, 6];
+    let art = f.seed('a', &t, 1);
     let doc = ok(f.fin(&["transcript", "show", &c1]));
     assert_eq!(doc["artifact"], art);
     assert_eq!(doc["analyzer"], "transcribe");
@@ -152,24 +156,25 @@ fn transcript_shows_global_indices_and_times_with_its_analyzer() {
         (doc["clip"].as_str(), doc["asset"].as_str()),
         (Some(c1.as_str()), Some(f.a.0.as_str()))
     );
-    // c1 shows source 0–5 s: four words; "five" (6.5 s) is past it.
-    assert_eq!(doc["shown"], "w:0..w:3");
-    assert_eq!(doc["lines"].as_array().unwrap().len(), 4);
+    // c1 shows source 0–5 s: five words; "five" (6.5 s) is past it.
+    assert_eq!(doc["shown"], "w:0..w:4");
+    assert_eq!(doc["lines"].as_array().unwrap().len(), 5);
+    assert_eq!(doc["lines"][4]["span"], json!(["47/10", "5"]));
     assert_eq!(
         doc["lines"][1],
         json!({ "w": 1, "text": "two", "sourceMs": [1500, 1900], "span": ["3/2", "19/10"] })
     );
     // An asset shows every word, with no timeline times.
-    let all = ok(f.fin(&["transcript", "show", &f.a.0.clone(), "--range", "w:3..w:4"]));
+    let all = ok(f.fin(&["transcript", "show", &f.a.0.clone(), "--range", "w:4..w:5"]));
     assert_eq!(all["clip"], Value::Null);
     assert_eq!(
         all["lines"][1],
-        json!({ "w": 4, "text": "five", "sourceMs": [6500, 6900] })
+        json!({ "w": 5, "text": "five", "sourceMs": [6500, 6900] })
     );
     let timed = ok(f.fin(&["transcript", "show", &c1, "--from", "2s", "--to", "4s"]));
     assert_eq!(timed["shown"], "w:2..w:3");
     assert_error(
-        &f.fin(&["transcript", "show", &c1, "--range", "w:4"]),
+        &f.fin(&["transcript", "show", &c1, "--range", "w:5"]),
         3,
         "WORD_RANGE_INVALID",
     );
@@ -346,6 +351,31 @@ fn a_paper_edit_that_removes_nothing_exits_0_without_a_commit() {
     assert_eq!(doc["rev"].as_u64(), Some(before));
     assert_eq!(doc["resolved"]["outcome"], "noop");
     assert_eq!(ok(f.fin(&["view"]))["rev"].as_u64(), Some(before));
+    // A batch whose every line changes nothing commits nothing either.
+    let line = json!({ "cmd": "transcript.cut", "args": { "clip": c1, "noFillers": true } });
+    let mut cmd = support::fin_cmd(&f.server.sd, &f.dir, &["batch"]);
+    cmd.stdin(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    use std::io::Write as _;
+    let lines = format!("{line}\n{line}\n");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(lines.as_bytes())
+        .unwrap();
+    let batch = ok(support::finish(
+        &["batch"],
+        child.wait_with_output().unwrap(),
+    ));
+    assert_eq!(
+        (batch["kind"].as_str(), batch["rev"].as_u64()),
+        (Some("noop"), Some(before)),
+        "{batch}"
+    );
+    assert_eq!(batch["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(ok(f.fin(&["view"]))["rev"].as_u64(), Some(before));
+    assert_error(&f.fin(&["transcript", "cut", &c1]), 2, "USAGE");
     let kept = ok(f.fin(&["transcript", "keep", &c1, "w:0..w:3", "--dry-run"]));
     // Keeping every word the clip shows removes nothing, under --dry-run too.
     assert_eq!(kept["kind"], "noop", "{kept}");

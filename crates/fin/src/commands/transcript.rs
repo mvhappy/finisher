@@ -30,6 +30,7 @@ use super::Builder;
 use super::builder::rename_json;
 use crate::addr;
 use crate::backend::Backend;
+use crate::output::usage;
 use crate::transcripts::{Fetched, TranscriptOf, fetch};
 
 /// The most words one `fin transcript show` prints (Decision 23; fc §6.3's page cap).
@@ -128,6 +129,14 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TranscriptCmd, suffix: &str) -> Result<Va
         TranscriptCmd::Keep(a) => (a, PaperMode::Keep),
         TranscriptCmd::Show(_) => unreachable!("show is a read"),
     };
+    let named = !a.ranges.is_empty() || !a.quote.is_empty();
+    if !named && !(mode == PaperMode::Cut && a.no_fillers) {
+        return Err(usage(
+            format!("transcript {} names no words", name(cmd)),
+            json!({ "clip": a.clip }),
+            "name ranges (w:3..w:9) or --quote \"…\" (cut also takes --no-fillers alone)",
+        ));
+    }
     let clip = b.id(&a.clip);
     let fetched = clip_transcript(b, &clip)?;
     let t = &fetched.transcript;
@@ -186,17 +195,26 @@ fn scrub_ctx() -> ScrubCtx {
     }
 }
 
-/// Source time `ms` on the timeline of clip `item`: `start + (ms/1000 − sourceIn) / speed`.
-fn on_timeline(item: &Item, ms: u64) -> Result<Rational, CoreError> {
+/// Source time `s` (seconds) on the timeline of clip `item`: `start + (s − sourceIn) / speed`,
+/// held inside the clip (as fin-core's `echo` holds a word an edge cuts).
+fn at_on_timeline(item: &Item, s: Rational) -> Result<Rational, CoreError> {
     let ItemBody::Clip {
         source_in, speed, ..
     } = &item.body
     else {
         unreachable!("a clip");
     };
-    let s = Rational::new(i64::try_from(ms).unwrap_or(i64::MAX), 1000)?;
-    item.start
-        .checked_add(s.checked_sub(*source_in)?.checked_div(*speed)?)
+    let end = item.start.checked_add(item.duration)?;
+    let at = (item.start).checked_add(s.checked_sub(*source_in)?.checked_div(*speed)?)?;
+    Ok(at.clamp(item.start, end))
+}
+
+/// Source time `ms` on the timeline of clip `item` ([`at_on_timeline`]).
+fn on_timeline(item: &Item, ms: u64) -> Result<Rational, CoreError> {
+    at_on_timeline(
+        item,
+        Rational::new(i64::try_from(ms).unwrap_or(i64::MAX), 1000)?,
+    )
 }
 
 /// The words of `t` shown: a clip's (by midpoint in its range) or all, narrowed by `a`.
@@ -235,8 +253,8 @@ fn shown(
             2000,
         );
         let at = match (item, mid) {
-            (Some(it), _) => on_timeline(it, (w.start_ms + w.end_ms) / 2).ok(),
-            (None, m) => m.ok(),
+            (Some(it), Ok(m)) => at_on_timeline(it, m).ok(),
+            (_, m) => m.ok(),
         };
         at.is_some_and(|x| from.is_none_or(|f| x >= f) && to.is_none_or(|e| x < e))
     });

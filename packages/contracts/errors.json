@@ -118,7 +118,7 @@
     },
     "ArtifactStale": {
       "additionalProperties": false,
-      "description": "`ARTIFACT_STALE` (pl §13): an artifact is not the one the caller holds. No `reason`: a\ncaption cites `artifact`, which is not the `current` transcript and was not given\n(`caption.resync`); `wordsChanged` (8C Task 19): caption `item`'s `words` no longer stand\nfor `wordRange` of `artifact`; `content` (`analysis.get`): `expected`, the first page's\ncontent hash sent as `expect`, is not the artifact's now (`actual`).",
+      "description": "`ARTIFACT_STALE` (pl §13): an artifact is not the one the caller holds. No `reason`: a\ncaption cites `artifact`, which is not the `current` transcript and was not given\n(`caption.resync`), or which the project cannot read (`fin caption resync`, caption `item`); `wordsChanged` (8C Task 19): caption `item`'s `words` no longer stand\nfor `wordRange` of `artifact`; `content` (`analysis.get`): `expected`, the first page's\ncontent hash sent as `expect`, is not the artifact's now (`actual`).",
       "properties": {
         "actual": {
           "type": [
