@@ -48,6 +48,7 @@ use std::time::Duration;
 
 use fin_core::CoreError;
 
+use super::activity::Activity;
 use super::branch::{self, BranchContender, Keep};
 use super::clock::lock;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -197,6 +198,11 @@ pub trait HeldLease: Send + Sync + Debug {
 
     /// The fence for I/O run without the owner ([`LeaseFence`]).
     fn fence(&self) -> Arc<dyn LeaseFence>;
+
+    /// Hands the lease its branch's activity signal ([`Activity`]), which the store keeps per
+    /// branch: a branch lease is released after its idle window (spec 4 §4.9.3 "Idle release").
+    /// A lease with no idle release (the project lease, the test leases) ignores it.
+    fn set_activity(&self, _activity: &Activity) {}
 
     /// The concrete lease, for what only one implementation has (the local [`Lease`]'s
     /// heartbeat counters and test hooks, `Store::lease`).

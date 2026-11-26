@@ -147,6 +147,9 @@ pub(super) struct Faults {
     pub(super) branch_reads: HashMap<String, VecDeque<ReadFault>>,
     /// Reads of a branch record in `dir` attempted so far ([`branch_record_reads_for_test`]).
     pub(super) branch_read_count: u64,
+    /// Release writes of a branch record still to fail, by branch
+    /// ([`fail_branch_record_writes_for_test`]).
+    pub(super) branch_write_fails: HashMap<String, u32>,
 }
 
 pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
@@ -183,6 +186,25 @@ pub fn fault_branch_record_reads_for_test(
             .collect();
         f.branch_reads.insert(branch.to_string(), script);
     });
+}
+
+/// Test hook: the next `n` release writes of branch `branch`'s record in `leases/` `dir` fail
+/// before touching the file (an SMB write refused); the put-back that follows is real.
+#[doc(hidden)]
+pub fn fail_branch_record_writes_for_test(dir: &Path, branch: &str, n: u32) {
+    faults(dir, |f| f.branch_write_fails.insert(branch.to_string(), n));
+}
+
+/// Whether the release write of `branch`'s record in `dir` about to happen fails
+/// ([`fail_branch_record_writes_for_test`]).
+pub(super) fn branch_write_fails(dir: &Path, branch: &str) -> bool {
+    faults(dir, |f| match f.branch_write_fails.get_mut(branch) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    })
 }
 
 /// Test hook: the reads of branch records in `leases/` `dir` attempted so far (each re-read of

@@ -16,8 +16,11 @@
 //!    lease of the table is lost and the id is marked shared (`server-id.shared`), so every
 //!    store open under it refuses writes until the next open renews it;
 //! 5. the due releases: each lease dropped while held (`LetGo`) whose fence no longer exists
-//!    anywhere is released (its entry stays in the table, beaten for, until then); Task 5 adds
-//!    the idle releases. This step runs every poll, not only after a beat.
+//!    anywhere is released (its entry stays in the table, beaten for, until then), and so is a
+//!    holder's release whose write failed (the authority retries it from the next beat on; the
+//!    record reads held until it lands); then the idle releases ([`idle`]): a held lease whose
+//!    branch showed no activity for its window, retried at the next beat when its write fails
+//!    (the lease reads as held meanwhile). This step runs every poll, not only after a beat.
 //!
 //! **One self-fence deadline**: the last beat that passed every step (or, before the first,
 //! the acquisition that filled an empty table) + 2×TTL, for every lease of the table at once.
@@ -38,14 +41,17 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod beating;
+mod idle;
 mod let_go;
 mod pass;
 #[cfg(any(test, feature = "test-hooks"))]
 mod test_hooks;
 
+pub(crate) use idle::Idle;
+use idle::Watch;
 pub(crate) use let_go::{LetGo, Released};
 use let_go::{Pending, releases};
 pub(crate) use pass::Mend;
@@ -129,6 +135,8 @@ struct State {
     seen: HashMap<(String, u64), Instant>,
     /// Each held lease's repair of its own torn record ([`Mend`]).
     menders: HashMap<(String, u64), Arc<dyn Mend>>,
+    /// Each held lease's idle window and release ([`idle`]).
+    idle: HashMap<(String, u64), Watch>,
     /// Leases lost by the per-branch bound, still in `leases`, owed a release once let go.
     owed: BTreeSet<(String, u64)>,
     /// Leases a pass lost, and why (out of `leases`, or `owed`).
@@ -144,6 +152,12 @@ struct State {
     released: u64,
     /// Leases let go whose record step 5 found another's: nothing written.
     not_ours: u64,
+    /// Held leases step 5 released after their idle window.
+    idle_released: u64,
+    /// Release writes (idle, or a holder's that failed) that failed and wait for a retry.
+    failed_releases: u64,
+    /// Times step 5 ran (a test waits for it).
+    steps: u64,
     fail_next: u32,
     stop: bool,
     exited: bool,
@@ -155,6 +169,7 @@ struct Hooks {
     before_read_back: Option<Box<dyn FnOnce() + Send>>,
     during_pass: Option<Box<dyn FnOnce() + Send>>,
     before_mend_write: Option<Box<dyn FnOnce() + Send>>,
+    before_release_write: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl State {
@@ -164,6 +179,7 @@ impl State {
         self.trust.remove(entry);
         self.seen.remove(entry);
         self.menders.remove(entry);
+        self.idle.remove(entry);
         self.owed.remove(entry);
         self.evicted.remove(entry);
     }
@@ -225,13 +241,15 @@ impl Handle {
     }
 
     /// Adds `(branch, epoch)`, acquired at `stamped` (monotonic), with the repair of its own torn
-    /// record, starting the thread if it is not running. A fenced table refuses (`Err`: why).
+    /// record and its idle release, starting the thread if it is not running. A fenced table
+    /// refuses (`Err`: why).
     pub(crate) fn register(
         &self,
         branch: &str,
         epoch: u64,
         stamped: Instant,
         mend: Arc<dyn Mend>,
+        idle: Arc<dyn Idle>,
     ) -> Result<(), String> {
         let mut s = lock(&self.shared.state);
         if let Some(l) = &s.lost {
@@ -243,6 +261,7 @@ impl Handle {
         let entry = (branch.to_string(), epoch);
         s.seen.insert(entry.clone(), stamped);
         s.menders.insert(entry.clone(), mend);
+        s.idle.insert(entry.clone(), Watch::new(idle, stamped));
         s.leases.insert(entry);
         drop(s);
         let mut thread = lock(&self.thread);
@@ -272,8 +291,9 @@ impl Handle {
     }
 
     /// Keeps `(branch, epoch)`, dropped while held or owed a release ([`Handle::owes`]), until
-    /// step 5 releases it (module docs); a fenced or stopping table only removes it.
-    pub(crate) fn let_go(&self, branch: &str, epoch: u64, lease: Box<dyn LetGo>) {
+    /// step 5 releases it (module docs), not before `after` (a holder's release whose write
+    /// failed waits for the next beat); a fenced or stopping table only removes it.
+    pub(crate) fn let_go(&self, branch: &str, epoch: u64, lease: Box<dyn LetGo>, after: Duration) {
         let entry = (branch.to_string(), epoch);
         let mut s = lock(&self.shared.state);
         if s.lost.is_some() || s.stop || !s.leases.contains(&entry) {
@@ -284,7 +304,11 @@ impl Handle {
         s.owed.remove(&entry);
         s.evicted.remove(&entry);
         s.menders.remove(&entry);
-        let not_before = self.shared.now();
+        s.idle.remove(&entry);
+        if !after.is_zero() {
+            s.failed_releases += 1;
+        }
+        let not_before = self.shared.now() + after;
         s.let_go.push(Pending {
             entry,
             lease,
@@ -483,8 +507,11 @@ fn beat_until_stopped(s: &Shared) {
             }
             s.wake.notify_all();
         }
-        // 5. The due releases (Task 5 adds the idle ones).
+        // 5. The due releases: leases let go, then the idle ones.
         releases(s);
+        idle::releases(s);
+        lock(&s.state).steps += 1;
+        s.wake.notify_all();
     }
 }
 

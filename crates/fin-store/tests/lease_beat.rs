@@ -86,6 +86,8 @@ fn params(kind: StorageKind, c: &Arc<FakeClock>) -> Params {
     Params {
         clock: c.clone(),
         poll: ms(2),
+        // Not about idle release (`lease_idle`): its leases never idle out here.
+        idle_after: Duration::from_secs(1 << 40),
         ..Params::for_kind(kind)
     }
 }
