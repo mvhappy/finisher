@@ -6,12 +6,14 @@
 // stored or listed), so no remembered allow lifts it (`RuleSet`: a managed ask never is) and a role,
 // local, project or user `allow` never does (an allow lifts no ask). **Only an explicit managed
 // `allow`** lifts it: a rule of the managed file whose command is exactly `workspace.gc` (or
-// `rpc:workspace.gc`; a glob is not explicit), its `where` holding. For an agent principal a `deny`
+// `rpc:workspace.gc`; a glob is not explicit), its `where` holding (never one naming `costOver`,
+// which no call can be shown to meet: #185, `rules-unknown-where.ts`). For an agent principal a `deny`
 // of any layer still wins and another layer's ask on the command still stands; an MCP or plugin
 // principal sees no command rules (`commandRules`), only this ask and the managed allow that lifts it. The ask is the chain's: a running session's
 // durable card (its arguments, and so its grant, the list), else `APPROVAL_REQUIRED`, as for any
 // rule ask of a principal with no active run (`approvals.ts` `agentAsk`).
 import type { Rule } from "@finisher/contracts";
+import { unknownWhereOf } from "./rules-unknown-where.ts";
 
 export const BUILTIN_GC_RULE: Rule = Object.freeze({ id: "builtin.workspace-gc", effect: "ask", command: "workspace.gc", layer: "managed", source: "builtin", createdAt: 0 });
 
@@ -27,5 +29,5 @@ const EXPLICIT: ReadonlySet<string> = new Set(["workspace.gc", "rpc:workspace.gc
 
 /** Whether an explicit managed allow lifts the built-in ask (module docs); `holds`: whether a rule's `where` holds for this call. */
 export function managedLift(rules: readonly Rule[], holds: (where: Rule["where"]) => boolean): boolean {
-  return rules.some((r) => r.layer === "managed" && r.effect === "allow" && EXPLICIT.has(r.command) && holds(r.where));
+  return rules.some((r) => r.layer === "managed" && r.effect === "allow" && EXPLICIT.has(r.command) && unknownWhereOf(r.where) === undefined && holds(r.where));
 }

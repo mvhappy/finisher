@@ -357,7 +357,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
     const roots = d.roots === undefined ? {} : { roots: d.roots };
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots, log });
+    // A rule naming `where.costOver` is said at start, and once per load after (#185): it fails closed, never silently.
+    rules.sayUnknownWhere();
     // The provider permissions before the adapters: the built-in frame reader is decided by them too (#570).
     const permissions = providerPermissions({ rules, dirOf });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
