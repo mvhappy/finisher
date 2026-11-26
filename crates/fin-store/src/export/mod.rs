@@ -180,6 +180,8 @@ pub(crate) struct ExportState {
     pub(crate) lease: StoreLease,
     /// Missing segments re-written ([`restore`]).
     pub(crate) restore: RestoreState,
+    /// Per branch: what its records so far need ([`rows::chain_need`]).
+    chain_need: std::collections::HashMap<String, rows::ChainNeed>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fail_at: Option<FailPoint>,
 }
@@ -391,6 +393,11 @@ enum Step {
     Failed(CoreError),
 }
 
+/// [`rows::chain_need`] with the store's cache.
+fn chain_need(store: &mut Store, branch: &str, first: u64) -> Result<u32, StoreError> {
+    rows::chain_need(&store.conn, &mut store.export.chain_need, branch, first)
+}
+
 /// Under the lock: the next segment of `branch` to write (or adopt), from its unexported rows
 /// up to seq `last`.
 fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, StoreError> {
@@ -412,7 +419,7 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
     });
     Ok(Planned::Io(Box::new(StepIo {
         branch: branch.to_string(),
-        prep: Prep::of(store, branch, first)?,
+        prep: Prep::of(store, branch, first)?.after(chain_need(store, branch, first)?),
         rows,
         prev,
         folder: store.folder.clone(),
@@ -537,7 +544,11 @@ impl Store {
         };
         let lease_epoch = self.export.lease.check()?;
         let prev = prev_segment(&self.conn, branch, first)?;
-        let a = Prep::of(self, branch, first)?.encode(branch, &rows, lease_epoch, prev)?;
+        let need = chain_need(self, branch, first)?;
+        let a =
+            Prep::of(self, branch, first)?
+                .after(need)
+                .encode(branch, &rows, lease_epoch, prev)?;
         let name = a.name.clone();
         self.export.attempt = Some(a);
         Ok(Some(name))

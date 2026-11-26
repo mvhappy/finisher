@@ -62,4 +62,25 @@ pub const CODES: &[Entry] = &[
     // A client and server whose protocol versions do not meet (the handshake, the console).
     // Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "PROTOCOL_MISMATCH", Internal),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "CONTROL_DB_TOO_NEW", Internal),
+    Entry::open(F, "DEFECT", Internal),
+    Entry::open(F, "ERROR_BROKEN_PIPE", Internal),
+    Entry::open(F, "INVALID_ARGS", Internal),
+    Entry::open(F, "JOURNAL_BUSY", Internal),
+    Entry::open(F, "JOURNAL_TIMEOUT", Internal),
+    Entry::open(F, "KEY_FILE_INVALID", Internal),
+    Entry::open(F, "PIPE_BUSY", Internal),
+    Entry::open(F, "PIPE_NOT_FOUND", Internal),
+    Entry::open(F, "PIPE_SQUATTED", Internal),
+    Entry::open(F, "PIPE_UNSUPPORTED", Internal),
+    Entry::open(F, "SECRETS_FILE_STORE", Internal),
+    Entry::open(F, "SECRETS_KEYCHAIN_UNAVAILABLE", Internal),
+    Entry::open(F, "SOCKET_PATH_TOO_LONG", Internal),
+    // Found by the wider scan (#100 review): a private file (a credential, a hook's secret) whose
+    // folder or file is not private (fin-node `private_file`); a named pipe's security
+    // descriptor that does not parse (Windows). `internal`, as raised.
+    Entry::open(F, "PRIVATE_FILE_UNSAFE", Internal),
+    Entry::open(F, "INVALID_SID", Internal),
 ];

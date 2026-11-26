@@ -265,7 +265,7 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
             let encoded = match &l.replaces {
                 Some(r) => p.encode_pack(&l.branch, &rows, l.epoch, prev.clone(), r.clone()),
                 None => p
-                    .encode(&l.branch, &rows, u64::MAX, prev.clone())
+                    .encode_as_written(&l.branch, &rows, u64::MAX, prev.clone())
                     .ok()
                     .filter(|a| a.last_seq == l.last)
                     .map(|a| (a.name, a.bytes, a.hash)),

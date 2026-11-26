@@ -36,4 +36,7 @@ pub const CODES: &[Entry] = &[
     // Devices (5B Decision 13): too many pairing or token requests; wait for `Retry-After`.
     Entry::open(F, "PAIRING_RATE_LIMITED", Unavailable),
     Entry::open(F, "TOKEN_RATE_LIMITED", Unavailable),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "DEVICE_TAG_COLLISION", Internal),
 ];

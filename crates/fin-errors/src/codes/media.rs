@@ -92,6 +92,20 @@ pub const CODES: &[Entry] = &[
     // SVG asset, a warning elsewhere. Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "FONT_UNPINNED", Internal),
     Entry::typed::<FontMissing>(F, Internal),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "AUDIO_NON_FINITE", Internal),
+    Entry::open(F, "AUDIO_STRETCH_EXTREME", Internal),
+    Entry::open(F, "COLOUR_PROFILE_UNSUPPORTED", Internal),
+    Entry::open(F, "DECODE_FAILED", Internal),
+    Entry::open(F, "EXPORT_ASPECT_FIT", Internal),
+    Entry::open(F, "EXPORT_QUALITY_LOW", Internal),
+    Entry::open(F, "LOUDNESS_TARGET_UNREACHABLE", Internal),
+    Entry::open(F, "MEDIA_FETCH_FAILED", Internal),
+    Entry::open(F, "PREVIEW_SESSION_CLOSED", Internal),
+    Entry::open(F, "SOURCE_OUT_OF_RANGE", Internal),
+    Entry::open(F, "UNSUPPORTED_PIXEL_FORMAT", Internal),
+    Entry::open(F, "WORKER_PROTOCOL", Internal),
 ];
 
 /// `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are

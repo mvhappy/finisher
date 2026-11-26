@@ -14,6 +14,11 @@
 //! made before (4B Decision 4's "the version follows the content"): format 1 (edits only,
 //! what 4A reads), 2 (any 4B kind) and 3 (a `drop` record, sub-project 5 spec §8.3). An
 //! older reader meets a format 4 file as `NEWER_FORMAT`.
+//! The one version rule stays a function of the records (#59): [`version_for_branch`] is the
+//! most [`reader_version_of`] its records need, from [`floor_for_branch`], and export's cut at
+//! a raise (`export::rows::chain_need`) reads records through the same two, so a segment's
+//! label and the chain's need cannot drift apart. Under one format both are 4 for every
+//! record, so export never cuts a stage 2 chain.
 //!
 //! Decoding tells a file that has not fully arrived ([`SegError::Incomplete`]: retried on the
 //! next poll) from a damaged one ([`SegError::Corrupt`]). A truncated file is always
@@ -146,15 +151,49 @@ pub fn encode(header: &Header, records: &[&[u8]]) -> (Vec<u8>, String) {
     encode_frame(MAGIC, header, records)
 }
 
-/// `(formatVersion, minReaderVersion)` for a segment holding `records`: always
-/// `(`[`FORMAT_VERSION`]`, `[`MIN_READER_VERSION`]`)` (one format, module docs).
-pub fn version_for(_records: &[&[u8]]) -> (u32, u32) {
-    (FORMAT_VERSION, MIN_READER_VERSION)
+/// `(formatVersion, minReaderVersion)` for a `main` segment holding `records`
+/// ([`version_for_branch`]): always `(`[`FORMAT_VERSION`]`, `[`MIN_READER_VERSION`]`)`.
+pub fn version_for(records: &[&[u8]]) -> (u32, u32) {
+    version_for_branch(crate::MAIN, records)
 }
 
-/// [`version_for`] on `branch`: the same one format for every branch.
-pub fn version_for_branch(_branch: &str, records: &[&[u8]]) -> (u32, u32) {
-    version_for(records)
+/// [`version_for`] on `branch`: the most any of its records needs ([`reader_version_of`]),
+/// at least [`floor_for_branch`]. The one version rule: export's cut at a raise
+/// (`export::rows::chain_need`) reads records through the same two functions. Under one
+/// format (module docs) it is 4/4 for every branch and every record.
+pub fn version_for_branch(branch: &str, records: &[&[u8]]) -> (u32, u32) {
+    let v = kinds(records)
+        .into_iter()
+        .map(|k| reader_version_of(branch, k))
+        .fold(floor_for_branch(branch), u32::max);
+    (v, v)
+}
+
+// A version is its own format: `version_for_branch` labels a file `(v, v)`.
+const _: () = assert!(FORMAT_VERSION == MIN_READER_VERSION);
+
+/// The `minReaderVersion` a single record of `kind` (`None`: unreadable) needs on `branch`:
+/// [`MIN_READER_VERSION`] for every kind on every branch (one format; later evolution goes by
+/// arch D39's schema floors, never by a segment version).
+pub(crate) fn reader_version_of(_branch: &str, _kind: Option<fin_core::RecordKind>) -> u32 {
+    MIN_READER_VERSION
+}
+
+/// The least any segment of `branch` is: [`MIN_READER_VERSION`] on every branch.
+pub(crate) fn floor_for_branch(_branch: &str) -> u32 {
+    MIN_READER_VERSION
+}
+
+/// Each record's kind, `None` where it cannot be read.
+fn kinds(records: &[&[u8]]) -> Vec<Option<fin_core::RecordKind>> {
+    #[derive(Deserialize)]
+    struct Kind {
+        kind: fin_core::RecordKind,
+    }
+    records
+        .iter()
+        .map(|r| serde_json::from_slice::<Kind>(r).ok().map(|k| k.kind))
+        .collect()
 }
 
 /// Decodes and verifies a segment of any format this code reads.
@@ -447,4 +486,44 @@ fn parse_trailer(line: &[u8]) -> Option<Trailer<'_>> {
         alg,
         digest,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every record kind, read from the type's schema so a new one is covered.
+    fn all_kinds() -> Vec<fin_core::RecordKind> {
+        let schema = serde_json::to_value(schemars::schema_for!(fin_core::RecordKind)).unwrap();
+        let names = schema["enum"].as_array().expect("a string enum").clone();
+        names
+            .into_iter()
+            .map(|n| serde_json::from_value(n).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn one_record_needs_what_its_segment_is() {
+        let kinds = all_kinds();
+        assert_eq!(kinds.len(), 10);
+        for branch in [crate::MAIN, "br1_abcd"] {
+            for &k in &kinds {
+                let bytes = serde_json::to_vec(&serde_json::json!({ "kind": k })).unwrap();
+                // One format: every kind needs 4 on every branch, `main` included.
+                let want = MIN_READER_VERSION;
+                assert_eq!(reader_version_of(branch, Some(k)), want, "{branch} {k:?}");
+                assert_eq!(
+                    version_for_branch(branch, &[&bytes]),
+                    (want, want),
+                    "{branch} {k:?}"
+                );
+            }
+            assert_eq!(reader_version_of(branch, None), 4);
+            assert_eq!(version_for_branch(branch, &[b"{}"]), (4, 4));
+            assert_eq!(
+                version_for_branch(branch, &[]),
+                (floor_for_branch(branch), floor_for_branch(branch))
+            );
+        }
+    }
 }
