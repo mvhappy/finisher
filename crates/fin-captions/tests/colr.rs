@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fin_captions::{CaptionRaster, FontBytes, raster};
+use fin_captions::{CaptionRaster, FontBytes, Scaled, raster, raster_with};
 use fin_core::eval::{CaptionPaint, CaptionPlan, PaintBox, PaintStroke, WordPlan};
 use fin_core::layout::{Align, FaceRef, Measured, TextMeasurer, TextRequest, TextStyle};
 use fin_core::time::Rational;
@@ -75,6 +75,18 @@ fn draw_in(
     paint: CaptionPaint,
     scale: f64,
 ) -> Result<(CaptionRaster, ShapedText), fin_core::CoreError> {
+    let (plan, shaped, fonts) = setup(data, words, size, paint);
+    let r = raster(&plan, &shaped, &fonts, scale)?;
+    Ok((r, shaped))
+}
+
+/// `words` in the font `data` at `size` px, measured and shaped: the still plan to draw.
+fn setup(
+    data: Vec<u8>,
+    words: &[&str],
+    size: f64,
+    paint: CaptionPaint,
+) -> (CaptionPlan, ShapedText, MapBytes) {
     let info = fin_text::font_info(&data).unwrap().remove(0);
     let sha = sha256_hex(&data);
     let mut bytes = MapBytes::default();
@@ -124,8 +136,7 @@ fn draw_in(
     };
     drop(m);
     let fonts = Arc::try_unwrap(fonts).ok().expect("the measurer is gone");
-    let r = raster(&plan, &shaped, &fonts, scale)?;
-    Ok((r, shaped))
+    (plan, shaped, fonts)
 }
 
 fn hash(r: &CaptionRaster) -> String {
@@ -357,6 +368,8 @@ fn colr_pixel_work_is_budgeted_per_caption() {
         .0;
         assert_eq!((r.size.width, r.size.height), (0, 0), "{size}");
     }
+    // Nothing is painted, so this is the bounds pass alone, once (an identical glyph is
+    // reckoned once per caption): well under 2 s even unoptimised on a loaded runner.
     assert!(
         t.elapsed() < std::time::Duration::from_secs(2),
         "{:?}",
@@ -373,4 +386,108 @@ fn colr_pixel_work_is_budgeted_per_caption() {
     .unwrap()
     .0;
     assert!(r.size.width > 0);
+}
+
+/// Which of `plan`'s words `r` shows a colour glyph for: a quad's bitmap with ink, or ink in the
+/// block's column through the word box's centre (one line, left-aligned, from the paint's
+/// origin; `scale` output px per frame px).
+fn drawn_words(r: &CaptionRaster, plan: &CaptionPlan, scale: f64) -> Vec<bool> {
+    let layout = plan.layout.as_ref().unwrap();
+    (0..plan.words.len())
+        .map(|i| {
+            if let Some(q) = r.quads.iter().find(|q| q.word == i) {
+                return q.rgba8.chunks(4).any(|p| p[3] > 0);
+            }
+            let b = &layout.words[i];
+            let x = plan.paint.origin[0] + (f64::from(b.x) + f64::from(b.width) / 2.0) / 64.0;
+            let col = ((x - r.origin[0]) * scale).floor();
+            (col >= 0.0 && col < f64::from(r.size.width))
+                && (0..r.size.height).any(|y| px(r, col as u32, y)[3] > 0)
+        })
+        .collect()
+}
+
+/// Review SF1, SF2: twelve one-emoji words, each within the caption's budget but not all:
+/// exactly the first ten may draw, at every frame of an animation, whether a word is grown (as
+/// a quad or inline), highlighted or faded out. Words 0–8 are faded out in every frame: they
+/// still take their share (what draws is decided at rest, every word counted), so word 9 draws
+/// and word 10 never does, not even as a quad (the block's words and the quads share the
+/// budget); and only one glyph is painted, which keeps the test quick.
+#[test]
+fn colr_budget_is_shared_and_holds_across_frames() {
+    use fin_testfonts::{Work, test_colr_work};
+    let words = ["\u{1F600}"; 12];
+    let (mut plan, shaped, fonts) = setup(
+        test_colr_work(Work::Solid, 60),
+        &words,
+        400.0,
+        paint(FILL, false),
+    );
+    for w in &mut plan.words[..9] {
+        w.opacity = 0.0;
+    }
+    let still = plan.words.clone();
+    let mut quads = 0;
+    // (word, scale, opacity, active, modes): at rest; word 9 grown (as a quad and inline);
+    // word 10 grown and highlighted; word 9 faded out.
+    let both: &[Scaled] = &[Scaled::Quads, Scaled::Inline];
+    for (w, scale, opacity, active, modes) in [
+        (9, 1.0, 1.0, false, &[Scaled::Quads][..]),
+        (9, 1.1, 1.0, true, both),
+        (10, 1.1, 1.0, true, &[Scaled::Quads][..]),
+        (9, 1.0, 0.0, false, &[Scaled::Quads][..]),
+    ] {
+        plan.words = still.clone();
+        plan.words[w].scale = scale;
+        plan.words[w].opacity = opacity;
+        plan.words[w].active = active;
+        let want: Vec<bool> = (0..12).map(|i| i == 9 && opacity > 0.0).collect();
+        for &scaled in modes {
+            let r = raster_with(&plan, &shaped, &fonts, 1.0, scaled).unwrap();
+            let got = drawn_words(&r, &plan, 1.0);
+            assert_eq!(got, want, "word {w} ×{scale} α{opacity} {scaled:?}");
+            quads += r.quads.len();
+        }
+    }
+    // Word 9 grown was a quad (its neighbours faded or undrawn: room); word 10's quad would
+    // draw nothing, so there is none.
+    assert_eq!(quads, 1);
+}
+
+/// Review SF2: one word of ten 9,750-fill glyphs at 10 px, each within the budget but not the
+/// ten: the first N are painted, the ink ending at the Nth glyph (block and quads sharing the
+/// budget: `colr_budget_is_shared_and_holds_across_frames`).
+#[test]
+fn colr_budget_is_shared_within_a_word() {
+    use fin_testfonts::{Hostile, test_colr_hostile};
+    let word = "\u{1F600}".repeat(10);
+    let (plan, shaped, fonts) = setup(
+        test_colr_hostile(Hostile::SweepWork),
+        &[word.as_str()],
+        10.0,
+        paint(FILL, false),
+    );
+    let ink = |r: &CaptionRaster| {
+        let w = r.size.width;
+        let cols: Vec<u32> = (0..w)
+            .filter(|&x| (0..r.size.height).any(|y| px(r, x, y)[3] > 0))
+            .collect();
+        (cols.first().copied(), cols.last().map(|l| l + 1))
+    };
+    let advance = f64::from(plan.layout.as_ref().unwrap().words[0].width) / 64.0 / 10.0;
+    let r = raster(&plan, &shaped, &fonts, 1.0).unwrap();
+    let (Some(l), Some(right)) = ink(&r) else {
+        panic!("nothing drawn")
+    };
+    let n = (f64::from(right - l) / advance).ceil() as usize;
+    // Each reckons between a ninth and an eighth of the budget (9,750 sweep fills of its box,
+    // weight 10): eight fit.
+    assert_eq!(n, 8);
+    // The ink starts at the word's first glyph and ends inside its Nth.
+    let start = plan.paint.origin[0] - r.origin[0];
+    assert!(
+        f64::from(l) < start + advance,
+        "ink from {l}, the word from {start}"
+    );
+    assert!(f64::from(right) <= start + n as f64 * advance + 1.0);
 }

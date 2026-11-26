@@ -20,8 +20,8 @@ pub(super) struct Bounds<'a, 'l> {
     /// clip whose coordinates are not finite, or clips decoding more than
     /// [`MAX_POINTS`](super::paint::MAX_POINTS) outline points.
     pub(super) refused: bool,
-    /// The painting's pixel work, reckoned: each fill's and clip's box (px), and the layers
-    /// (each one pass over the image, known only at the end).
+    /// The painting's pixel work, reckoned in weighted units (`paint::weight`): each fill's
+    /// and clip's box, and the layers (each a pass over the image, known only at the end).
     pub(super) work: f64,
     pub(super) layers: usize,
     pub(super) points: usize,
@@ -51,7 +51,7 @@ impl Bounds<'_, '_> {
             (None, Some(b)) => Some(b),
         };
         if let Some(b) = next {
-            self.work += area(b);
+            self.work += area(b) * super::paint::W_CLIP;
         }
         self.clips.push(next);
     }
@@ -85,11 +85,11 @@ impl Canvas for Bounds<'_, '_> {
     fn pop_clip(&mut self) {
         self.clips.pop();
     }
-    fn fill(&mut self, _brush: &Brush) {
+    fn fill(&mut self, brush: &Brush) {
         match self.clips.last().copied() {
             None => self.refused = true,
             Some(Some(b)) if b[2] > b[0] && b[3] > b[1] => {
-                self.work += area(b);
+                self.work += area(b) * super::paint::weight(brush);
                 let u = self.out.get_or_insert(b);
                 *u = [
                     u[0].min(b[0]),

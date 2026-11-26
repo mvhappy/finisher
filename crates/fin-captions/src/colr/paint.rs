@@ -10,12 +10,36 @@ use super::blend::composite;
 use super::walk::{Brush, Canvas, Stop};
 use super::{Affine, MAX_SCRATCH, box_path, outline};
 
-/// The most pixel work one caption's `COLR` glyphs may do together: the sum, over their fills,
-/// clips and layers, of the pixels each touches (a fill or clip its box, a layer the image).
-/// The bounds pass reckons each glyph's before it is painted, and a glyph past what is left
-/// draws nothing; about 0.1 µs a pixel at worst (a sweep gradient), so a caption stays under
-/// a second of painting whatever its fonts ask.
-pub(crate) const MAX_WORK: f64 = (6 << 20) as f64;
+/// The most work one caption's `COLR` glyphs may do together, in weighted pixels: the sum,
+/// over their fills, clips and layers, of the pixels each touches (a fill or clip its box, a
+/// layer the image) times the weight of its kind. The bounds pass reckons each glyph's before
+/// anything is painted; the caption's glyphs are charged in order at rest, and one past what
+/// is left draws nothing in any frame. A unit is about 3–7 ns in release, so a caption's emoji
+/// paint in about half a second at worst whatever its fonts ask (a word drawn as a quad, at
+/// 2×, up to 4× that, once: its bitmap serves every frame); real emoji cost less (Noto Color
+/// Emoji about 1–3 ns a unit), and this fits ~100 Noto smileys at 200 px (spec 6 §11.4).
+pub(crate) const MAX_WORK: f64 = (80 << 20) as f64;
+
+/// What one pixel of each kind of work weighs in [`MAX_WORK`]'s units: about its release cost
+/// relative to the cheapest (a solid fill or a clip mask, about 4–6 ns a pixel), measured with
+/// `fin-testfonts`' `test_colr_work` (spec 6 §11.4).
+pub(crate) const W_SOLID: f64 = 1.0;
+pub(crate) const W_CLIP: f64 = 1.0;
+/// A layer: its push, and its pop composited over the image.
+pub(crate) const W_LAYER: f64 = 2.0;
+pub(crate) const W_LINEAR: f64 = 10.0;
+pub(crate) const W_RADIAL: f64 = 12.0;
+pub(crate) const W_SWEEP: f64 = 10.0;
+
+/// The weight of a pixel of `brush`.
+pub(crate) fn weight(brush: &Brush) -> f64 {
+    match brush {
+        Brush::Solid { .. } => W_SOLID,
+        Brush::Linear { .. } => W_LINEAR,
+        Brush::Radial { .. } => W_RADIAL,
+        Brush::Sweep { .. } => W_SWEEP,
+    }
+}
 /// The most outline points one glyph's clips may decode (each clip glyph's outline counts).
 pub(crate) const MAX_POINTS: usize = 1 << 18;
 /// The largest a clip path's coordinate may be, in px from the image (zeno's fixed point
@@ -102,9 +126,9 @@ impl Painter<'_, '_> {
         !self.failed
     }
 
-    /// Does `px` pixels of work; past the glyph's reckoned work the glyph fails.
-    fn work(&mut self, px: usize) -> bool {
-        self.work += px as f64;
+    /// Does `px` pixels of work of weight `w`; past the glyph's reckoned work the glyph fails.
+    fn work(&mut self, px: usize, w: f64) -> bool {
+        self.work += px as f64 * w;
         if self.work > self.limit {
             self.failed = true;
         }
@@ -161,7 +185,7 @@ impl Painter<'_, '_> {
         if self.failed
             || matches!(self.clips.last(), Some(None))
             || !self.take(5 * a)
-            || !self.work(a)
+            || !self.work(a, W_CLIP)
         {
             self.clips.push(None);
             return;
@@ -235,38 +259,36 @@ impl Painter<'_, '_> {
 /// at `t` (already extended): interpolated in linear light, premultiplied, then encoded back
 /// to premultiplied sRGB.
 fn line(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
-    {
-        let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
-            return [0.0; 4];
-        };
-        let lin = if t <= first.0 {
-            first.1
-        } else if t >= last.0 {
-            last.1
-        } else {
-            let mut out = last.1;
-            for w in stops.windows(2) {
-                let ((ao, ca), (bo, cb)) = (w[0], w[1]);
-                if t >= ao && t <= bo {
-                    let span = bo - ao;
-                    out = if span <= 0.0 {
-                        cb
-                    } else {
-                        let u = (t - ao) / span;
-                        [0, 1, 2, 3].map(|k| ca[k] + (cb[k] - ca[k]) * u)
-                    };
-                    break;
-                }
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+        return [0.0; 4];
+    };
+    let lin = if t <= first.0 {
+        first.1
+    } else if t >= last.0 {
+        last.1
+    } else {
+        let mut out = last.1;
+        for w in stops.windows(2) {
+            let ((ao, ca), (bo, cb)) = (w[0], w[1]);
+            if t >= ao && t <= bo {
+                let span = bo - ao;
+                out = if span <= 0.0 {
+                    cb
+                } else {
+                    let u = (t - ao) / span;
+                    [0, 1, 2, 3].map(|k| ca[k] + (cb[k] - ca[k]) * u)
+                };
+                break;
             }
-            out
-        };
-        let a = lin[3];
-        if a <= 0.0 {
-            return [0.0; 4];
         }
-        let e = |v: f32| encoded((v / a).clamp(0.0, 1.0)) * a;
-        [e(lin[0]), e(lin[1]), e(lin[2]), a]
+        out
+    };
+    let a = lin[3];
+    if a <= 0.0 {
+        return [0.0; 4];
     }
+    let e = |v: f32| encoded((v / a).clamp(0.0, 1.0)) * a;
+    [e(lin[0]), e(lin[1]), e(lin[2]), a]
 }
 
 pub(super) fn extend(t: f32, e: Extend) -> f32 {
@@ -350,7 +372,7 @@ impl Canvas for Painter<'_, '_> {
             return; // a clip that could not be made
         }
         let [x0, y0, x1, y1] = self.rect();
-        if self.failed || !self.work((x1 - x0) * (y1 - y0)) {
+        if self.failed || !self.work((x1 - x0) * (y1 - y0), weight(brush)) {
             return;
         }
         // A solid colour needs no inverse: it fills its clip under any transform (review S8).
@@ -471,7 +493,7 @@ impl Canvas for Painter<'_, '_> {
         }
         let (src, mode) = self.layers.pop().expect("an open layer");
         self.used = self.used.saturating_sub(16 * src.len());
-        if self.failed || !self.work(self.n()) {
+        if self.failed || !self.work(self.n(), W_LAYER) {
             return;
         }
         let dst = &mut self.layers.last_mut().expect("the base layer").0;
@@ -480,6 +502,27 @@ impl Canvas for Painter<'_, '_> {
         }
         for (d, s) in dst.iter_mut().zip(&src) {
             *d = composite(*s, *d, mode);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{encoded, encoded_exact};
+
+    /// Review SF3: the table's ends are exact, it rises over a fine sweep, and it stays within
+    /// 1e-4 of the exact encode.
+    #[test]
+    fn encode_table_is_exact_at_the_ends_monotone_and_close() {
+        assert_eq!(encoded(0.0), encoded_exact(0.0));
+        assert_eq!(encoded(1.0), encoded_exact(1.0));
+        let mut last = encoded(0.0);
+        for i in 1..=1_000_000 {
+            let l = i as f32 / 1_000_000.0;
+            let (e, x) = (encoded(l), encoded_exact(l));
+            assert!(e >= last, "falls at {l}: {last} then {e}");
+            assert!((e - x).abs() < 1e-4, "{l}: {e} against {x}");
+            last = e;
         }
     }
 }

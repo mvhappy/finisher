@@ -424,3 +424,59 @@ pub fn test_colr_hostile(case: Hostile) -> Vec<u8> {
     };
     assemble_with(&SPEC, None, None, Some(shape), &tables)
 }
+
+/// The paint [`test_colr_work`] repeats: one kind of work of the painter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    /// A solid fill of the clip box.
+    Solid,
+    /// A padded linear gradient over the clip box.
+    Linear,
+    /// A padded radial gradient over the clip box.
+    Radial,
+    /// A sweep gradient over the clip box.
+    Sweep,
+    /// The square as a glyph clip, filled solid.
+    Clip,
+    /// A source-over `PaintComposite` of two solid fills (two layers).
+    Composite,
+}
+
+/// `TestColr` whose [`COLR_V1`] paints `n` times (`n` ≤ 255) the paint of `kind` inside its
+/// clip box (50…950, −50…850): to measure the painter's cost per pixel of each kind of work.
+pub fn test_colr_work(kind: Work, n: u8) -> Vec<u8> {
+    let stops = || line(Extend::Pad, &[(0.0, 0, 1.0), (0.5, 3, 1.0), (1.0, 1, 1.0)]);
+    let paint = match kind {
+        Work::Solid => Paint::solid(0, f2(1.0)),
+        Work::Linear => Paint::linear_gradient(stops(), w(100), w(0), w(900), w(0), w(100), w(100)),
+        Work::Radial => Paint::radial_gradient(
+            stops(),
+            w(500),
+            w(400),
+            UfWord::new(0),
+            w(500),
+            w(400),
+            UfWord::new(500),
+        ),
+        Work::Sweep => Paint::sweep_gradient(stops(), w(500), w(400), f2(0.0), f2(1.0)),
+        Work::Clip => glyph('a', Paint::solid(0, f2(1.0))),
+        Work::Composite => Paint::composite(
+            Paint::solid(0, f2(1.0)),
+            CompositeMode::SrcOver,
+            Paint::solid(1, f2(1.0)),
+        ),
+    };
+    let layers = vec![paint; usize::from(n)];
+    let colr = with_clip(
+        v1_only(Paint::colr_layers(n, 0), layers),
+        ClipBox::format_1(w(50), w(-50), w(950), w(850)),
+    );
+    let cpal = cpal();
+    assemble_with(
+        &SPEC,
+        None,
+        None,
+        Some(shape),
+        &[(b"COLR", &colr), (b"CPAL", &cpal)],
+    )
+}

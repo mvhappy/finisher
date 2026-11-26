@@ -277,9 +277,12 @@ pub(crate) struct Faces<'a> {
         Option<Colr<'a>>,
     )>,
     ctx: ScaleContext,
-    /// The pixel work the caption's `COLR` glyphs have left (`colr`: one budget for the block
-    /// and its quads).
-    colr_work: std::cell::Cell<f64>,
+    /// The weighted work the caption's `COLR` glyphs have left, spent at rest by
+    /// [`Faces::colr_at_rest`] (`colr`, "Limits").
+    colr_work: f64,
+    /// Each distinct `COLR` glyph's reckoned work (`None`: it paints nothing), by face slot, id,
+    /// size and weight.
+    colr_reckoned: std::collections::HashMap<(usize, u16, u32, u16), Option<f64>>,
 }
 
 impl<'a> Faces<'a> {
@@ -288,16 +291,86 @@ impl<'a> Faces<'a> {
             fonts,
             refs: Vec::new(),
             ctx: ScaleContext::new(),
-            colr_work: std::cell::Cell::new(crate::colr::MAX_WORK),
+            colr_work: crate::colr::MAX_WORK,
+            colr_reckoned: std::collections::HashMap::new(),
         }
     }
 
     /// `word`'s outlines placed for `pen` (glyphs left to right), each planned in `plan`.
+    /// The face `g` is drawn from: its index in `refs`, opened on first use.
+    fn slot(&mut self, g: &Glyph) -> Result<usize, CoreError> {
+        let file = self
+            .fonts
+            .iter()
+            .position(|(s, _)| *s == g.font)
+            .expect("font_bytes holds every glyph's file");
+        let key = (file, g.face);
+        if let Some(i) = self.refs.iter().position(|(k, ..)| *k == key) {
+            return Ok(i);
+        }
+        let data: &'a [u8] = &self.fonts[file].1;
+        let f = FontRef::from_index(data, g.face as usize)
+            .ok_or_else(|| unreadable(&g.font, g.face))?;
+        let strikes = Strikes::new(data, g.face);
+        self.refs.push((key, f, strikes, Colr::new(data, g.face)));
+        Ok(self.refs.len() - 1)
+    }
+
+    /// Which of `word`'s `COLR` glyphs may be painted (`colr`, "Limits"): decided at rest (the
+    /// word at scale 1 at `pen`, the output scale, no quads), every word whatever its state
+    /// (faded out or not yet shown too), in word then glyph order over the whole caption, each
+    /// glyph's reckoned work taken from the caption's budget while it lasts. Nothing here
+    /// depends on the frame's motion or on the raster's mode, so a glyph drawn in one frame is
+    /// drawn in every frame. An identical glyph (face, id, size, weight) is reckoned once.
+    /// `true` for a glyph that is not a `COLR` one.
+    pub(crate) fn colr_at_rest(
+        &mut self,
+        word: &ShapedWord,
+        pen: &Pen,
+    ) -> Result<Vec<bool>, CoreError> {
+        let mut out = Vec::with_capacity(word.glyphs.len());
+        for g in &word.glyphs {
+            let slot = self.slot(g)?;
+            let (_, _, strikes, colr) = &self.refs[slot];
+            let ppem = (f64::from(g.size) * pen.scale) as f32;
+            let Some(c) = colr.as_ref().filter(|c| c.has(g.id)) else {
+                out.push(true);
+                continue;
+            };
+            if strikes
+                .as_ref()
+                .is_some_and(|s| s.find(g.id, ppem).is_some())
+            {
+                out.push(true);
+                continue;
+            }
+            let key = (slot, g.id, ppem.to_bits(), g.weight);
+            let work = match self.colr_reckoned.get(&key) {
+                Some(w) => *w,
+                None => {
+                    let w = c
+                        .glyph(g.id, ppem, pen_at(g, pen)?, g.weight, pen.foreground)
+                        .reckoned();
+                    self.colr_reckoned.insert(key, w);
+                    w
+                }
+            };
+            let left = self.colr_work;
+            let fits = work.is_some_and(|w| w <= left);
+            if let (true, Some(w)) = (fits, work) {
+                self.colr_work = left - w;
+            }
+            out.push(fits);
+        }
+        Ok(out)
+    }
+
     pub(crate) fn word(
         &mut self,
         word: &ShapedWord,
         pen: &Pen,
         fill: bool,
+        allowed: &[bool],
         plan: &mut Plan,
         scratch: &mut Scratch,
     ) -> Result<WordOutlines<'a>, CoreError> {
@@ -324,31 +397,14 @@ impl<'a> Faces<'a> {
                         || g.weight != first.weight
                 })
                 .map_or(word.glyphs.len(), |n| at + n);
-            let file = self
-                .fonts
-                .iter()
-                .position(|(s, _)| *s == first.font)
-                .expect("font_bytes holds every glyph's file");
-            let key = (file, first.face);
-            let slot = match self.refs.iter().position(|(k, ..)| *k == key) {
-                Some(i) => i,
-                None => {
-                    let data: &'a [u8] = &self.fonts[file].1;
-                    let f = FontRef::from_index(data, first.face as usize)
-                        .ok_or_else(|| unreadable(&first.font, first.face))?;
-                    let strikes = Strikes::new(data, first.face);
-                    self.refs
-                        .push((key, f, strikes, Colr::new(data, first.face)));
-                    self.refs.len() - 1
-                }
-            };
+            let slot = self.slot(first)?;
             let (_, font, strikes, colr) = &self.refs[slot];
             let mut ppem = (f64::from(first.size) * pen.scale) as f32;
             if pen.grow != 1.0 {
                 ppem = (f64::from(first.size) * pen.scale * pen.grow) as f32;
             }
             let mut scaler = scaler(&mut self.ctx, *font, ppem, first.weight);
-            for g in &word.glyphs[at..end] {
+            for (g, &ok) in word.glyphs[at..end].iter().zip(&allowed[at..end]) {
                 // A glyph with a bitmap is that bitmap (and no stroke), never its outline.
                 match strikes.as_ref().and_then(|s| s.find(g.id, ppem)) {
                     Some(Found::Image(strike)) => {
@@ -367,7 +423,7 @@ impl<'a> Faces<'a> {
                             && let Some(e) = emoji::place_colr(
                                 c.glyph(g.id, ppem, pen_at(g, pen)?, first.weight, pen.foreground),
                                 plan,
-                                &self.colr_work,
+                                ok,
                             )?
                         {
                             grow(&mut out.ink.fill, e.rect().map(f64::from));

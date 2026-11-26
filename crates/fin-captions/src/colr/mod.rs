@@ -41,11 +41,16 @@
 //!
 //! **Limits.** The image is planned like a bitmap emoji: past the caption's raster limits the
 //! caption fails `MEDIA_LIMIT`, as for a bitmap emoji or an outline. The painting itself is
-//! bounded: [`walk::MAX_OPS`] paint operations; [`paint::MAX_WORK`] pixels of work **per
-//! caption**, shared by its `COLR` glyphs (the block's and its quads'): each fill and clip counts
-//! its box, each layer the image; the bounds pass reckons a glyph's before it is painted, and
-//! a glyph past what is left draws nothing (so a caption's painting stays well under a second
-//! whatever its fonts ask); [`paint::MAX_POINTS`] outline points decoded for its clips;
+//! bounded: [`walk::MAX_OPS`] paint operations; [`paint::MAX_WORK`] units of work **per
+//! caption**, shared by its `COLR` glyphs: each fill and clip counts its box, each layer the
+//! image, times the weight of its kind (a sweep, linear or radial pixel about ten of a solid
+//! one, [`paint::weight`]), so the budget tracks time, not area. The bounds pass reckons each
+//! glyph's work, and which glyphs draw is decided once per caption, at rest (every word at
+//! scale 1, faded out or not, no quads), in order while the budget lasts: a glyph past it
+//! draws nothing in any frame, never blinking as words grow, fade or turn into quads. A
+//! caption's painting stays about half a second at worst whatever its fonts ask (a quad, at
+//! 2×, up to four times its share, once: its bitmap serves every frame);
+//! [`paint::MAX_POINTS`] outline points decoded for its clips;
 //! [`MAX_SCRATCH`] bytes held at once (16 B a pixel per layer and for the base, 4 B per clip
 //! plane and 1 B for its mask while made, both its box's, and the 4 B output); clip path
 //! coordinates within [`paint::MAX_COORD`] px. Past any of them the glyph draws nothing. A
@@ -160,7 +165,7 @@ impl<'a> Colr<'a> {
             });
         // The work it will do: its fills and clips, and a pass over the image per layer.
         let work = rect.map_or(0.0, |[l, t, r, b]| {
-            bounds.work + bounds.layers as f64 * (r - l) * (b - t)
+            bounds.work + bounds.layers as f64 * paint::W_LAYER * (r - l) * (b - t)
         });
         Glyph {
             font: self.font.clone(),
@@ -190,15 +195,10 @@ pub(crate) struct Glyph<'a> {
 }
 
 impl Glyph<'_> {
-    /// Takes its reckoned pixel work from `budget` (what the caption's `COLR` glyphs have left,
-    /// [`paint::MAX_WORK`] to start); `false` (and it paints nothing) when it is past it.
-    pub(crate) fn charge(&mut self, budget: &std::cell::Cell<f64>) -> bool {
-        if self.rect.is_none() || self.work > budget.get() {
-            self.rect = None;
-            return false;
-        }
-        budget.set(budget.get() - self.work);
-        true
+    /// Its reckoned work in weighted pixels (module docs, "Limits"); `None` when it paints
+    /// nothing.
+    pub(crate) fn reckoned(&self) -> Option<f64> {
+        self.rect.map(|_| self.work)
     }
 
     /// The painted image over its box; `None` when it paints nothing or fails (module docs).
