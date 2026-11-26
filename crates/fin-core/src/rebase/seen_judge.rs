@@ -32,7 +32,9 @@
 //! entity it put back is still compared below it, where it existed (an undo of a removal
 //! hides no earlier change); where it did not, it reads absent both before and after. A record
 //! of another author that only appended to a track ([`super::seen_pos::exempt`]) leaves a
-//! position at or past the new end unhit, and the position follows to the old end.
+//! position at or past the new end unhit, and the position follows to the old end; a closed
+//! range's is read back through the shifts instead (`Plan::range`), so its span still covers
+//! what the close removes or trims at the seen frame.
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -43,6 +45,7 @@ use std::collections::BTreeSet;
 use crate::apply::canonicalize_mode;
 use crate::error::CoreError;
 use crate::model::Project;
+use crate::ops::Op;
 use crate::record::invalid_format;
 use crate::time::Rational;
 use crate::tx::{CommittedTx, Diff, Tx};
@@ -132,6 +135,7 @@ impl<'a> Judge<'a> {
             }
             let mut plan = Plan {
                 entities: found,
+                range: matches!(sent, Op::TrackCloseRange(_)),
                 slot: slots
                     .get(k)
                     .and_then(Option::as_ref)
@@ -280,10 +284,13 @@ impl<'a> Judge<'a> {
             // A span keeps its length through another author's record.
             let plan = &mut self.plans[k];
             follow(plan, &b, &a);
+            // A closed range's position is unhit there too, but read back through the shifts,
+            // not followed to the old end (`Plan::range`).
+            let range = plan.range;
             let ends = plan.spans.iter_mut();
             for (((t, p), end), old) in plan.positions.iter_mut().zip(ends).zip(&exempt) {
                 let len = end.map(|e| e.checked_sub(*p)).transpose()?;
-                match old {
+                match old.as_ref().filter(|_| !range) {
                     Some(old) => *p = *old,
                     None => back(c, t, p)?,
                 }

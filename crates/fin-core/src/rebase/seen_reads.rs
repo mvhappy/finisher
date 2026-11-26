@@ -173,6 +173,11 @@ pub(super) struct Plan {
     /// Per position, the end of the span it covers without moving what lies there
     /// (`seen_legs::spans`), in the same frame: read back on its own (`seen_frame`).
     pub spans: Vec<Option<Rational>>,
+    /// A closed range's (#724): where another author only appended
+    /// ([`super::seen_pos::exempt`]) its positions are unhit, as any, but read back through
+    /// the record's shifts, never followed to the old end, so its span keeps its place down to
+    /// the seen frame and every item the close removes or trims there is read (close seed 10).
+    pub range: bool,
     /// The list a slot is in.
     pub slot: Option<String>,
     /// Items whose neighbours it reads.
@@ -215,7 +220,7 @@ pub(super) struct At {
     pub cut: Option<String>,
     /// The track's end, when the position is at or past it.
     pub past_end: Option<Rational>,
-    /// The items the span from it covers (an overwrite's), with their extents.
+    /// The items the span from it covers (an overwrite's, a closed range's), with their extents.
     pub covered: Vec<(String, Rational, Rational)>,
 }
 

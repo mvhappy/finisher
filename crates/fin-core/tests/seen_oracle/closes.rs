@@ -238,3 +238,96 @@ fn a_linked_overwrite_move_onto_the_closed_track_is_linked_mapped() {
     let got = super::commutes_ops(&log, (0, 1), vec![close]).unwrap();
     assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
 }
+
+/// Close seed 10's minimal form: `t2`: `c1` (12 frames); `t4`: `c2|c3` (27, 17). Bob
+/// overwrite-moves c3 to `t2` (r0, when `move_c3`), alice lifts c2 (r1), bob ripple-moves c1
+/// to `t4` at `c1_at` (r2). Ours closes `t4` [13/30, 4/3) at base 3 (2 without r0), seen 0.
+fn seed_10(move_c3: bool, c1_at: &str) -> (super::Log, usize) {
+    use crate::common::gen4c::{Shape, base4c};
+    use crate::common::moves::move_to;
+    use fin_core::InsertMode::{Overwrite, Ripple};
+    let s = Shape {
+        lens: vec![vec![], vec![12], vec![27, 17]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let p = base4c(&s);
+    let on = |i: &str| super::item_on(&p, i).map(|(t, _)| t);
+    assert_eq!((on("c2"), on("c3")), (Some("t4".into()), Some("t4".into())));
+    let mut log = super::Log::new(p);
+    if move_c3 {
+        log.commit("bob", "r0", vec![move_to("c3", "t2", r("1"), Overwrite)]);
+    }
+    log.commit("alice", "r1", vec![lift("c2")]);
+    log.commit("bob", "r2", vec![move_to("c1", "t4", r(c1_at), Ripple)]);
+    let base = log.records.len();
+    (log, base)
+}
+
+fn r(s: &str) -> Rational {
+    s.parse().unwrap()
+}
+
+fn lift(id: &str) -> Op {
+    fin_core::ItemDelete {
+        item: id.into(),
+        mode: fin_core::DeleteMode::Lift,
+    }
+    .into()
+}
+
+fn close_t4() -> Vec<Op> {
+    vec![
+        TrackCloseRange {
+            track: "t4".into(),
+            from: r("13/30"),
+            to: r("4/3"),
+        }
+        .into(),
+    ]
+}
+
+/// The judged conflicts of [`close_t4`] over `log`'s window from 0: (reason, against).
+fn refusal(log: &super::Log, base: usize) -> Vec<(String, Option<String>)> {
+    let got = log.judge(0, base as u64, close_t4()).unwrap_or_default();
+    got.iter()
+        .map(|c| (c.reason.clone(), c.against_tx.clone()))
+        .collect()
+}
+
+/// Close seed 10: r2 only appended to the emptied `t4`, yet the close's range is not followed
+/// to the old end there; read back through r2's shift it is [1/30, 14/15) at the seen frame,
+/// which trims c3's head, and r0 moved c3 away since: refused, naming r0. Passed before: the
+/// range followed to 0, so its span at the seen frame ended where c3 starts.
+#[test]
+fn a_close_reads_every_item_of_its_range_at_the_seen_frame() {
+    let (log, base) = seed_10(true, "0");
+    let got = super::commutes_ops(&log, (0, base), close_t4()).unwrap();
+    assert!(matches!(got, super::Case::Refused), "{got:?}");
+    let moved = "MOVED_SINCE_SEEN".to_string();
+    assert_eq!(refusal(&log, base), vec![(moved, Some("r0".into()))]);
+}
+
+/// The counter-case: c3 untouched, and bob appends c1 after it on `t4`. What the range reads
+/// at the seen frame (c2, which alice lifted herself, and c3's head) is where it was: passes.
+#[test]
+fn a_close_over_items_unmoved_since_seen_passes() {
+    let (log, base) = seed_10(false, "2");
+    assert_eq!(refusal(&log, base), vec![]);
+    let got = super::commutes_ops(&log, (0, base), close_t4()).unwrap();
+    assert!(!matches!(got, super::Case::Refused), "{got:?}");
+}
+
+/// c3 untouched, but bob's c1 lands at 0 on `t4`: his ripple moves c3, which the range trims,
+/// under it since seen (D41): refused, naming r2, as before the fix.
+#[test]
+fn a_close_over_items_a_ripple_moved_since_seen_is_refused() {
+    let (log, base) = seed_10(false, "0");
+    let got = super::commutes_ops(&log, (0, base), close_t4()).unwrap();
+    assert!(matches!(got, super::Case::Refused), "{got:?}");
+    let moved = "MOVED_SINCE_SEEN".to_string();
+    assert_eq!(refusal(&log, base), vec![(moved, Some("r2".into()))]);
+}
