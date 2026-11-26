@@ -513,6 +513,7 @@ describe("first use", () => {
     const proxies = makeProxyService({
       registry: { ensure: () => Effect.void, resolveBranch: (_, b) => Effect.succeed(b), snapshot: () => Effect.succeed(snapshot), dirOf: () => work },
       engine: {
+        promote: () => {},
         submit: (owner, req) => {
           submitted.push({ owner, req: req as never });
           return Effect.succeed({ id: `j${submitted.length}` } as JobView);
@@ -575,6 +576,7 @@ function fakeService(over: { submit?: (n: number) => JobView; capabilities?: Pro
       dirOf: () => work,
     },
     engine: {
+      promote: () => {},
       submit: (owner, req) =>
         Effect.sync(() => {
           submitted.push({ owner, req: req as never });

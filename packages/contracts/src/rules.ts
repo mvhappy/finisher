@@ -150,6 +150,9 @@ export type Rule = typeof Rule.Type;
 export const ProjectRulesStatus = Schema.Literals(["none", "trusted", "untrusted", "changed"]);
 export type ProjectRulesStatus = typeof ProjectRulesStatus.Type;
 
+/** The most `where` conditions a listed rule flags as `unknownWhere` (#185). */
+const UNKNOWN_WHERE_MAX = 16;
+
 /** A rule as listed: where it applies (`local` rules; its session is `session` on the wire, #571) and whether it applies now. */
 export const ListedRule = Schema.Struct({
   ...Rule.fields,
@@ -165,6 +168,13 @@ export const ListedRule = Schema.Struct({
   remembered: Schema.optionalKey(Schema.Literal(true)),
   /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
   refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
+  /**
+   * Its `where` conditions this server cannot evaluate yet (#185): today `costOver`, with no per-call
+   * cost estimate. Kept and failing closed: a `deny` or `ask` applies as if each held, an `allow`
+   * never fires. `agent.rules.add` refuses them (`INVALID_REQUEST {field: where.costOver, reason:
+   * notSupported}`). Open names, so a client still reads a later server that flags another condition.
+   */
+  unknownWhere: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))).check(Schema.isMaxLength(UNKNOWN_WHERE_MAX))),
   /**
    * A project file's rule naming one file by its host-absolute path (owner decision 2026-11-24,
    * #672): `own` when a `remember` on this server wrote it (its record proves it; `agent.rules.localize`

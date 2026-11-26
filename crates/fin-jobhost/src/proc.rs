@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use fin_jobs::codec::{self, Line, MAX_LINE};
+use fin_jobs::qos::QosClass;
 use fin_jobs::{HostMsg, JobError, WorkerMsg};
 
 use crate::exit::{ExitReason, MAX_STDERR_LINE, RawExit, Tail};
@@ -84,6 +85,10 @@ pub(crate) struct ProcState {
     pub job: Option<String>,
     pub watch: Option<Watch>,
     pub watch_gen: u64,
+    /// Its QoS class for the hung clock (spec 5 §6.2, Gitea #84): `hung_ms` scales with it.
+    pub qos: QosClass,
+    /// The hung check's chain: a `promote` starts a new one at the shorter limit.
+    pub hung_gen: u64,
     pub last_progress: Instant,
     /// The reason it will be reported with, once the host decided to kill it.
     pub kill: Option<ExitReason>,
@@ -147,6 +152,8 @@ impl Proc {
                 job: None,
                 watch: None,
                 watch_gen: 0,
+                qos: QosClass::Default,
+                hung_gen: 0,
                 last_progress: started,
                 kill: None,
                 exited: false,

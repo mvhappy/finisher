@@ -56,6 +56,17 @@ pub enum Qos {
     Background,
 }
 
+impl Qos {
+    /// The class its deadlines scale with: a `background` process lowers itself after
+    /// `hello` (macOS) or runs at nice 10 (elsewhere, scale 1).
+    pub fn class(self) -> fin_jobs::qos::QosClass {
+        match self {
+            Qos::Background => fin_jobs::qos::QosClass::Background,
+            Qos::Normal | Qos::Utility => fin_jobs::qos::QosClass::Default,
+        }
+    }
+}
+
 /// One process to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnRequest {

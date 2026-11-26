@@ -500,6 +500,7 @@ describe("a client request while the first use makes the feed", () => {
               if (states.get(ids[0]!) === "queued" || states.get(ids[0]!) === "running") (states.set(ids[0]!, "succeeded"), held.add(p.key));
               return [view(ids[0]!)];
             }),
+      promote: () => {},
       failQueued: (id: string) =>
         Effect.sync(() => {
           failedQueued.push(id);

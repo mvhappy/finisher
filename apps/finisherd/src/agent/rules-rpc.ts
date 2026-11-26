@@ -20,7 +20,9 @@
 // adopted rule without `projectId` declines it on this server (`declined: true`), the file untouched.
 // Root lines (#687 P5, `portable-roots.ts`): listed with `rootState` (`unmapped`, `changed`) and, to
 // people, `rootPath`; a root deny not mapped here is listed though it applies to nothing; the
-// listing's `rootsHash` is what `agent.project.trust`'s `expectedRootsHash` binds.
+// listing's `rootsHash` is what `agent.project.trust`'s `expectedRootsHash` binds. `where.costOver`
+// (#185, `rules-unknown-where.ts`): `agent.rules.add` refuses it (the chain's stage 4 first, before any
+// challenge; here again), a listed rule naming it is flagged `unknownWhere`.
 import { type FinError, isPerson, type ListedRule, type Principal, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
@@ -33,6 +35,7 @@ import { type CommandNaming, NAMING } from "./command-of.ts";
 import { hostPathFlag, localize } from "./localize.ts";
 import { originOf } from "./portable-names.ts";
 import { removeRemembered } from "./remember.ts";
+import { refuseUnknownWhere, unknownWhereOf } from "./rules-unknown-where.ts";
 import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
@@ -71,6 +74,7 @@ const sync = <A>(f: () => A) => Effect.try({ try: f, catch: toFinError });
  */
 export function listed(r: Rule | LocalRule, applies: boolean, remembered = false, naming: CommandNaming = NAMING): ListedRule {
   const l = r as LocalRule;
+  const unknownWhere = unknownWhereOf(r.where);
   return {
     id: r.id,
     effect: r.effect,
@@ -83,6 +87,7 @@ export function listed(r: Rule | LocalRule, applies: boolean, remembered = false
     ...(l.projectId === undefined ? {} : { projectId: l.projectId }),
     ...(l.sessionId === undefined ? {} : { sessionId: l.sessionId }),
     ...(l.refused === undefined ? {} : { refused: l.refused }),
+    ...(unknownWhere === undefined ? {} : { unknownWhere }),
     applies,
     ...(remembered ? { remembered: true as const } : {}),
     ...naming.renameOf(r.command),
@@ -164,6 +169,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
     ) =>
       guard("agent.rules.add", Effect.gen(function* () {
         const p = by(options);
+        yield* sync(() => refuseUnknownWhere(req.where));
         const session = req.sessionId === undefined ? undefined : yield* sessionInReach(store, p, req.sessionId);
         if (session !== undefined && req.projectId !== undefined && req.projectId !== session.projectId) {
           return yield* Effect.fail(finError("INVALID_REQUEST", "the session is not in that project", { field: "projectId", reason: "otherProject" }, "name the session alone, or its own project"));

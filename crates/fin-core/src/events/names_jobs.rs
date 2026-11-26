@@ -39,6 +39,7 @@ const OTHER_JOB_KINDS: &[&str] = &[
     "test.badHello",
     "test.pluginMinor",
     "test.fail",
+    "test.qos",
     "test.stage",
     "library.scan",
     "library.probe",

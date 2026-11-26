@@ -294,6 +294,17 @@ pub fn measure_for_test(server_data: String, request_json: String) -> Result<Str
     crate::encode(&m.measure(&req).map_err(crate::reject)?)
 }
 
+/// Writes an export of `frames` frames as a render worker writes one (AV1 320x180 at
+/// 30000/1001 fps, Opus with its priming) to the new file `path`; returns the worker's report of
+/// it (`ExportReport` JSON; #778).
+#[napi(catch_unwind)]
+pub fn write_export_fixture_for_test(path: String, frames: u32) -> Result<String> {
+    guarded(
+        || crate::encode(&fixtures::write_export_mp4(Path::new(&path), frames)),
+        || {},
+    )
+}
+
 /// Writes a small MP4 (320x180 video at `fps`, optional stereo AAC audio) to `path`.
 #[napi(catch_unwind)]
 pub fn write_fixture_mp4_for_test(

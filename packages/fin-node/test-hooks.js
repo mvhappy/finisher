@@ -19,6 +19,7 @@ export const testHooks = native.writeFixtureMp4ForTest
       writeFixtureMp4: typedHook((path, { seconds = 2, fps = 25, audio = true, sampleRate = 48000 } = {}) => {
         native.writeFixtureMp4ForTest(path, seconds, fps, audio, sampleRate);
       }),
+      writeExportFixture: typedHook((path, frames) => JSON.parse(native.writeExportFixtureForTest(path, frames))),
       writeFixture: typedHook((kind, path) => {
         native.writeFixtureForTest(kind, path);
       }),
