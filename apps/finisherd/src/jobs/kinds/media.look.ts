@@ -12,7 +12,6 @@
 //   (review B1). The name of every destination is built from the host's own params and plan
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
-import { realpathSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
@@ -54,6 +53,7 @@ import { mediaFramesKind } from "./media.frames.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
 import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
@@ -153,28 +153,26 @@ function refusal(e: unknown, jobDir: string): FinError {
 }
 
 const exists = (path: string): Promise<boolean> =>
-  stat(path).then(
+  ORIGINAL_FS.stat(path).then(
     (s) => s.isFile(),
-    () => false,
+    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
+    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
   );
 
 /**
  * A confined warm media worker's read roots (plan 7C Decision 19): its project's `sources/` and
- * the libraries' roots, canonical (synchronous: once per warm worker spawned). A root that does
- * not resolve is left out; a job reading below it then runs cold.
+ * the libraries' roots, canonical, each resolved under the shared limiter for originals (#218: a
+ * library on a stalled volume never holds the loop or a pool thread past its deadline); the font
+ * cache (server data) as it is. A root that does not resolve is left out; a job reading below it
+ * then runs cold.
  */
-export function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">, job: JobView): ReadonlyArray<string> {
+export async function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">, job: JobView): Promise<ReadonlyArray<string>> {
   const project = projectOfJob(job);
   const dir = project === undefined ? undefined : deps.projects.dirOf(project);
+  const originals = [...(dir === undefined ? [] : [join(dir, "sources")]), ...(deps.libraryRoots?.() ?? [])];
   // The font cache too: `prepare` lists it in every job's reads (Task 12 review S1).
-  const roots = [...(dir === undefined ? [] : [join(dir, "sources")]), ...(deps.libraryRoots?.() ?? []), join(deps.serverData, "fonts")];
-  return roots.flatMap((r) => {
-    try {
-      return [realpathSync(r)];
-    } catch {
-      return [];
-    }
-  });
+  const resolved = await Promise.all([...originals.map((r) => ORIGINAL_FS.realpath(r).catch(() => undefined)), realpath(join(deps.serverData, "fonts")).catch(() => undefined)]);
+  return resolved.filter((r): r is string => r !== undefined);
 }
 
 /**

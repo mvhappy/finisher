@@ -61,12 +61,13 @@
 // not the listed pass's bytes, else a `media.templateSizeCheck` at that side, whole. `checkSized` is the export's: direct, waited for.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contracts";
 import type { TemplateCheckResult, TemplateChecked } from "@finisher/core-types";
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
+import { ORIGINAL_FS, type OriginalFs } from "./original-fs.ts";
 import { Context, Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, TEMPLATE_CHECK_MEMORY } from "../jobs/kinds/media.templateCheck.ts";
@@ -188,6 +189,8 @@ export interface TemplateCheckDeps {
   /** Tests watch a look's reads of an original: its in-place hash (`stagedBlake3`) and its staging probe (`probe`). */
   readonly hash?: (path: string) => Promise<string>;
   readonly stage?: (path: string, stage: string) => Promise<string>;
+  /** The limiter a look's reads of an original run under (#218; tests: its deadlines). */
+  readonly originals?: OriginalFs;
   /** The server's looks' queue, shared with the SVG checks (`wiring.ts`); else a queue of its own, of `queueMax` (tests; `LOOK_CHECKS_QUEUED`). */
   readonly looks?: LookCheckQueue;
   readonly queueMax?: number;
@@ -243,8 +246,9 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const ensuring = new Map<string, Promise<void>>();
   /** Looks' back-off after a check that kept no verdict, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
-  const hashOriginal = deps.hash ?? stagedBlake3;
-  const stageProbe = deps.stage ?? probe;
+  const originals = deps.originals ?? ORIGINAL_FS;
+  const hashOriginal = (path: string) => originals.call(path, () => (deps.hash ?? stagedBlake3)(path), { kind: "read" });
+  const stageProbe = (path: string, stage: string) => originals.call(path, () => (deps.stage ?? probe)(path, stage), { kind: "probe" });
   /** Looks' checks, whole and one at a time (module docs): each reads a whole file on the libuv pool. */
   const looks = deps.looks ?? makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
@@ -446,7 +450,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       // Bytes with a kept verdict start nothing: a pass is pointed to, a refusal stays out.
       // Only a regular file is read (`lstat`: a FIFO or a device is never opened here).
       const now = await quiet(async () => {
-        const st = await lstat(path);
+        const st = await originals.lstat(path);
         return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? hashOriginal(path) : undefined;
       });
       if (now === undefined) return;
@@ -499,7 +503,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       // Only the bytes the listed pass checked are checked at a class: another file's sized
       // verdict would never be listed (a regular file only, as `ensureNow`).
       const now = await quiet(async () => {
-        const st = await lstat(path);
+        const st = await originals.lstat(path);
         return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? hashOriginal(path) : undefined;
       });
       if (now !== pass.blake3) return backOff(fingerprint, side);

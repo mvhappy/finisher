@@ -19,14 +19,14 @@
 // - `prepare` hands the worker what the capability report left out (`extra.avoid`,
 //   `media/avoid.ts`): it decodes and encodes with neither a dropped decoder nor an excluded
 //   encoder (the host refuses a codec with no encoder left, `encodeRefusal`).
-import { lstat, realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ProxyParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { avoidExtra } from "../../media/avoid.ts";
+import { ORIGINAL_FS } from "../../media/original-fs.ts";
 import { mediaBatchMemory } from "../../media/memory.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
@@ -34,7 +34,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PoolName } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
-import { bindInputs, INPUT_FILES, libraryRequest, workerLibraryFile } from "../materialiser.ts";
+import { bindInputs, canonicalPaths, INPUT_FILES, libraryRequest, workerLibraryFile } from "../materialiser.ts";
 
 export const MEDIA_PROXY = "media.proxy";
 
@@ -186,18 +186,6 @@ export function proxyDedupe(p: ProxyParams): string {
 const invalid = (field: string, why: string): FinError =>
   finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for a proxy through media.proxy or the proxy540 stage");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out: string[] = [];
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.push(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker reports it).
-    }
-  }
-  return out.sort();
-}
 
 // `ignoreBOM`: a name may begin with U+FEFF; stripping it would name (and grant) a sibling.
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -227,7 +215,7 @@ function component(b64: unknown): string | null | undefined {
  * instead would let the job read its siblings (fail closed; the worker reports the open).
  */
 export async function libraryFileReads(file: { readonly root: string; readonly rel: unknown }): Promise<string[]> {
-  const [root] = await canonical([file.root]);
+  const [root] = await canonicalPaths([file.root]);
   if (root === undefined) return [];
   const raw = (file.rel as { components?: unknown } | null | undefined)?.components;
   if (!Array.isArray(raw) || raw.length === 0) return [];
@@ -236,9 +224,11 @@ export async function libraryFileReads(file: { readonly root: string; readonly r
   const path = join(root, ...names);
   try {
     // No link anywhere below the root (the opener refuses one; a grant would follow it).
-    const st = await lstat(path);
-    return st.isFile() && (await realpath(path)) === path ? [path] : [];
-  } catch {
+    const st = await ORIGINAL_FS.lstat(path);
+    return st.isFile() && (await ORIGINAL_FS.realpath(path)) === path ? [path] : [];
+  } catch (e) {
+    // A stalled or busy mount (#218) is the job's failure, not a file to leave out.
+    if (toFinError(e).code === "MEDIA_BUSY") throw e;
     return [];
   }
 }

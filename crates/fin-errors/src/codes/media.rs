@@ -44,7 +44,10 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "FORMAT_TEMPLATE_INVALID", Validation),
     Entry::open(F, "AUDIO_EFFECT_UNAVAILABLE", Validation),
     // No container-parse permit freed within its wait (audit-p review S3): other probes hold
-    // them, or a stalled volume does; retry (`details.permits`, `waitedMs`, `path`).
+    // them, or a stalled volume does; retry (`details.permits`, `waitedMs`, `stalled`, `path`).
+    // Also finisherd's limiter for originals (#218): a call on a stalled volume, or under a mount
+    // where one is stuck (`reason: "stalled"`, `path`, `mount`), or no place in its budget in time
+    // (`reason: "busy"`, `waitedMs`, `budget`).
     Entry::open(F, "MEDIA_BUSY", Unavailable),
     // The compositor's GPU (sub-project 6 spec §17): no adapter, not even a software one; the
     // device was lost; an allocation failed. 5C retries the last two on a fresh worker.

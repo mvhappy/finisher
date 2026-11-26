@@ -244,9 +244,10 @@ export interface FamilySpec {
   /**
    * Under a sandbox (plan 7C Decision 19): the roots a warm worker spawned for `job` may read,
    * fixed at its start and shared by every job of its key (one project): canonical, outside
-   * server data. A job whose `reads` fall outside them runs cold.
+   * server data. A job whose `reads` fall outside them runs cold. It may answer later (#218: a
+   * root on a user's volume resolves under the limiter for originals); the worker starts once it has.
    */
-  readonly warmReads?: (job: JobView) => ReadonlyArray<string>;
+  readonly warmReads?: (job: JobView) => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
   /** How the family's jobs get their inputs (#327): the local materialiser, or a cell's. */
   readonly materialiser?: JobInputMaterialiser;
   /** Decision 5a. */
