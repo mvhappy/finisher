@@ -197,7 +197,7 @@ fn a_conflict_with_another_record_is_not_because_of_the_head() {
 /// p1: p2, rebased as if p1 had never been, is `REMOVED` against p1, `because` it.
 #[test]
 fn a_drop_past_a_refused_head_is_because_of_it() {
-    let mut s = server();
+    let s = server();
     let mut sess = session(&s);
     let a1 = s.id("a1");
     sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 3))]))
