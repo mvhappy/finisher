@@ -4,14 +4,14 @@
 #618: contracts' Harness/Weights/ApprovalKind (and Mode, CostBasis on the same journal path) come from fin-core's generated schemas; ApprovalDecision's subset is pinned.
 
 ## Status
-- Registered Weights/ApprovalKind in export_schema.rs; codegen ROOTS gain the five enums; contracts import the generated schemas.
-- agent-wire-enums.test.ts pins identity, runtime parity with fin-core.schema.json, and the ApprovalDecision subset.
+- Done; awaiting the coordinator's review and merge into sp4c-edit-breadth.
 
 ## Next step
-- Regenerate, run contracts/core-types tests and finisherd typecheck, commit, push.
+- Coordinator: review, merge, close #618 citing the merge commit.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- New test failed before the change (5/6), as expected.
+- pnpm regen ok; contracts vitest 229 pass; core-types vitest 26 pass; tsc contracts and finisherd clean.
+- finisherd journal tests: only pre-existing failures (also on the base), none from this change.
