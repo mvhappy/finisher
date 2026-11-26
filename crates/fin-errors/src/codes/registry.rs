@@ -219,6 +219,10 @@ impl Details for RegistryAmbiguous {
 pub struct RegistryUnreachable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The role being fetched, when a transport error is wrapped in a TUF one
+    /// (`fin-registry` `tuf/error.rs` adds it to whatever the inner error maps to).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

@@ -2203,6 +2203,11 @@ export interface RegistryStale {
 export interface RegistryUnreachable {
   path?: string | null;
   reason?: string | null;
+  /**
+   * The role being fetched, when a transport error is wrapped in a TUF one
+   * (`fin-registry` `tuf/error.rs` adds it to whatever the inner error maps to).
+   */
+  role?: string | null;
 }
 /**
  * `REGISTRY_UNTRUSTED`: the root's SHA-256 is `got`, not the pinned `expected`.
@@ -2822,6 +2827,7 @@ export const registryStaleMatches: Same<typeof RegistryStaleSchema.Type, Registr
 export const RegistryUnreachableSchema = Schema.Struct({
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const registryUnreachableMatches: Same<typeof RegistryUnreachableSchema.Type, RegistryUnreachable> = true;
 export const RegistryUntrustedSchema = Schema.Struct({

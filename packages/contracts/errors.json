@@ -1716,6 +1716,13 @@
             "string",
             "null"
           ]
+        },
+        "role": {
+          "description": "The role being fetched, when a transport error is wrapped in a TUF one\n(`fin-registry` `tuf/error.rs` adds it to whatever the inner error maps to).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
