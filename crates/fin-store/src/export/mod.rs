@@ -62,6 +62,7 @@
 //!
 //! Both count as "in the folder" when chaining `prevSegmentHash`.
 
+mod close;
 mod policy;
 mod prepare;
 mod restore;
@@ -88,6 +89,8 @@ use rows::{
     Row, last_pending, mark_exported, pending_branches, pending_rows, prev_segment, still_pending,
 };
 use step::{Outcome, StepIo};
+
+pub(crate) use close::close;
 
 /// A read-back that finds nothing is retried this many times, [`READBACK_DELAY`] apart.
 pub(crate) const READBACK_RETRIES: u32 = 4;
@@ -190,28 +193,6 @@ pub(crate) struct ExportState {
     chain_need: std::collections::HashMap<String, rows::ChainNeed>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fail_at: Option<FailPoint>,
-}
-
-/// [`Store::close`]: a forced export pass, then the lease is released
-/// ([`crate::lease::authority::HeldLease::release`]: `main`'s branch lease) if this pass left
-/// nothing unexported. With records
-/// still unexported (a folder failure, read-only, not caught up) it is not: they stay this
-/// server's to export on its next open (the restart shortcut), and others wait out staleness
-/// as before.
-pub(crate) fn close(store: &mut Store, now: Instant) -> Result<ExportReport, StoreError> {
-    // A twin exports nothing and releases nothing (spec 4 §4.9.1, `crate::devices::twin`).
-    if store.shared_refusal().is_some() {
-        store.drop_shared();
-        return Ok(ExportReport::default());
-    }
-    let report = export_pending(store, now, true)?;
-    let flushed =
-        report.error.is_none() && pending_branches(&store.conn).is_ok_and(|b| b.is_empty());
-    // A test lease is taken and dropped too (it has nothing to mark).
-    if flushed && let Some(lease) = std::mem::take(&mut store.export.lease).0 {
-        lease.release();
-    }
-    Ok(report)
 }
 
 /// One export pass (module docs) on a store the caller has. `Err` only for DB failures, a
