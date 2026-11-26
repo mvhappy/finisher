@@ -41,6 +41,36 @@ export interface IdentityKey {
  * `IDENTITY_MISMATCH` when its pin is not `expectedSpki`, `SECRET_CORRUPT` when it is damaged.
  */
 export declare function identityKey(vault: Vault, expectedSpki?: string): IdentityKey | undefined;
+/**
+ * Remembers keychain calls past their deadline (`true`, as the server starts) or no longer
+ * (`false`, once it started or gave up; every remembered call is forgotten), #76. Only then is a
+ * probe or a read past its deadline kept running, so asking it again takes its answer; every
+ * other call keeps the plain 2 s deadline.
+ */
+export declare function keychainAtStart(on: boolean): void;
+/**
+ * Waits at most `ms` for a keychain call past its deadline that a person may be answering
+ * (#76: a Keychain dialog): `answered` once one answered (opening the vault or reading the key
+ * again takes its answer without a second call), `waiting` while all still wait, `idle` when
+ * none is remembered as waiting (a write past its deadline, say: nothing to wait for).
+ */
+export declare function keychainWait(ms: number): "answered" | "waiting" | "idle";
+/**
+ * @internal `test-hooks` builds only: a new fake keychain in place of the OS one (`undefined`:
+ * the OS one again). The first read of each name in `slow` (and the first write of each in
+ * `slowWrites`) answers after `delayMs`, past `deadlineMs`; a slow read of a name in `deny`
+ * answers a refused dialog; `seed` maps accounts (`<envId>:<name>`) to UTF-8 values.
+ */
+export declare const keychainFakeForTest:
+  | ((
+      fake?:
+        | { slow: string[]; deny?: string[]; slowWrites?: string[]; seed?: Record<string, string>; delayMs: number; deadlineMs: number }
+        | undefined
+        | null,
+    ) => void)
+  | undefined;
+/** @internal `test-hooks` builds only: the fake keychain's raw calls so far (`get:<account>`, …). */
+export declare const keychainFakeCallsForTest: (() => string[]) | undefined;
 /** A new identity key (`created: true`), stored nowhere: the caller records its pin, then stores it. */
 export declare function generateIdentityKey(): IdentityKey;
 /** `base64url(SHA-256(SubjectPublicKeyInfo DER))` of a P-256 PKCS#8 PEM (43 characters). */
