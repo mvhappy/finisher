@@ -78,6 +78,46 @@ fn a_send_form_to_a_server_at_this_version_carries_no_floor() {
     assert!(sent["tx"].get(RECORD_FLOOR_KEY).is_none(), "{sent}");
 }
 
+/// The form as a client before #720 serialized it (a derived `SendForm {tx, generation?,
+/// seenGeneration?}`): the tx's own bytes, keys in its field order.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreFloorForm<'a, G: serde::Serialize> {
+    tx: &'a fin_core::Tx,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<&'a G>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seen_generation: Option<&'a G>,
+}
+
+/// Review finding 2: a server at this build's version gets the pre-#720 form byte for byte (not
+/// only JSON-equal: no re-sorted keys); a server behind gets the same bytes with the floor after
+/// the tx's own fields.
+#[test]
+fn the_send_form_is_the_pre_floor_bytes_plus_the_floor() {
+    let s = server();
+    for (version, floor) in [(SCHEMA_VERSION, None), (older(), Some(floor()))] {
+        let mut sess = at(&s, version);
+        sess.propose(&proposal("t1", &[marker(&s, "$m")])).unwrap();
+        let form = sess.mark_sent("t1").unwrap();
+        let pre = serde_json::to_string(&PreFloorForm {
+            tx: &form.tx,
+            generation: form.generation.as_ref(),
+            seen_generation: form.seen_generation.as_ref(),
+        })
+        .unwrap();
+        let want = match floor {
+            None => pre,
+            Some(f) => {
+                let tx = serde_json::to_string(&form.tx).unwrap();
+                let with = format!("{},\"{RECORD_FLOOR_KEY}\":{f}}}", &tx[..tx.len() - 1]);
+                pre.replacen(&tx, &with, 1)
+            }
+        };
+        assert_eq!(serde_json::to_string(&form).unwrap(), want, "{version}");
+    }
+}
+
 fn edit_too_new() -> CoreError {
     CoreError::new("EDIT_TOO_NEW", "server update needed for this edit")
         .with_details(

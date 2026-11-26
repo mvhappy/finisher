@@ -2,10 +2,8 @@
 //! snapshot's generation, the generation its `seenRev` was read at, and, for a client one model
 //! step ahead of its server (#720), the floor sent in the tx beside its `schemaVersion`.
 
-use fin_core::upgrade::RECORD_FLOOR_KEY;
 use fin_core::{SCHEMA_VERSION, Tx};
 use serde::Serialize;
-use serde::ser::Error as _;
 
 use crate::core::pending::Pending;
 use crate::core::session::Generation;
@@ -39,10 +37,21 @@ impl SendForm {
     }
 }
 
+/// The tx as sent: its own fields in its own order, with the floor after them when set. With no
+/// floor these are exactly the tx's bytes, so a server at this build's version gets the form a
+/// client before #720 sent, byte for byte.
+#[derive(Serialize)]
+struct WireTx<'a> {
+    #[serde(flatten)]
+    tx: &'a Tx,
+    #[serde(rename = "minSchemaVersion", skip_serializing_if = "Option::is_none")]
+    floor: Option<u32>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Wire<'a> {
-    tx: serde_json::Value,
+    tx: WireTx<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generation: Option<&'a Generation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,12 +60,11 @@ struct Wire<'a> {
 
 impl Serialize for SendForm {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut tx = serde_json::to_value(&self.tx).map_err(S::Error::custom)?;
-        if let (Some(floor), serde_json::Value::Object(map)) = (self.floor, &mut tx) {
-            map.insert(RECORD_FLOOR_KEY.into(), floor.into());
-        }
         Wire {
-            tx,
+            tx: WireTx {
+                tx: &self.tx,
+                floor: self.floor,
+            },
             generation: self.generation.as_ref(),
             seen_generation: self.seen_generation.as_ref(),
         }
