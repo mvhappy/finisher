@@ -8,4 +8,4 @@ Next step: parent runs the env-gated test tests/dir_cache.rs::a_real_nfs_listing
 
 Blockers/questions: fin-errors raised.rs fails on the base (FIN_TEST_ALONE in fin-workers, #364 work), not this branch.
 
-Last verification: fin-store lib (storage_kind, tick::tests, scan::tests) 40 ok; tests dir_cache, integration_lease, storage_kind, folder_io_gate, segments_missing, scan, folder_seam, compact ok; fin-errors catalogue ok; clippy -D warnings ok; pnpm regen ok.
+Last verification: fin-store lib (storage_kind, tick::tests, scan::tests) 40 ok; tests dir_cache, integration_lease, storage_kind, folder_io_gate, segments_missing, scan, folder_seam, compact ok; fin-errors catalogue ok; clippy -D warnings ok; pnpm regen ok (no diff after commit); contracts vitest error-catalogue + index 25 ok.
