@@ -84,7 +84,13 @@ export interface ProjectRegistryShape {
     rev?: number,
   ) => Effect.Effect<AudioPlan, FinError>;
   /** `fonts.plan`: the pins to prepend to a tx of `ops` on `branch` (nothing is committed). */
-  readonly fontsPlan: (projectId: string, branch: string, ops: ReadonlyArray<unknown>) => Effect.Effect<FontsPlan, FinError>;
+  /** `stamp`: the tx's `schemaVersion` and `minSchemaVersion` when the client sent them (#720). */
+  readonly fontsPlan: (
+    projectId: string,
+    branch: string,
+    ops: ReadonlyArray<unknown>,
+    stamp?: { readonly schemaVersion?: number | undefined; readonly minSchemaVersion?: number | undefined },
+  ) => Effect.Effect<FontsPlan, FinError>;
   /**
    * A `media.look` job's inputs (plan 6A Task 12): `snapshot.json`, `manifest.json` and, with
    * `paramsJson`, `params.json` written into `inputDir` (the job's existing `in/`), and the rev

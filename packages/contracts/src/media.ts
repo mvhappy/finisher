@@ -206,6 +206,13 @@ export const FontsPlanPayload = Schema.Struct({
   projectId: Schema.String,
   branch: Schema.String,
   ops: Schema.Array(Schema.Unknown),
+  /**
+   * The model schema the ops are written in and its reader floor, as the tx about to be committed
+   * carries them (#720): a client one additive step ahead of the server sends both, and its ops
+   * are read as `tx.commit` reads the tx. Absent: the server's own schema (the form before #720).
+   */
+  schemaVersion: Schema.optional(Schema.Int),
+  minSchemaVersion: Schema.optional(Schema.Int),
 });
 export const FontsPlanSchema = Schema.Unknown;
 export type FontsPlanResult = FontsPlan;

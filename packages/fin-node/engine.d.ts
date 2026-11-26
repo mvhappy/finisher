@@ -218,8 +218,11 @@ export declare class Engine {
    * Resolves to the `FontsPlan` JSON (`{ ops, notes }`): the `font.pin` ops to prepend to a tx
    * of `opsJson` (a JSON `Op[]`) on `branch`. The ops are applied to a copy of the head first,
    * so a tx that cannot apply rejects here as at commit. The tx itself is never changed.
+   * `schemaVersion` and `minSchemaVersion`: the tx's, when the client sends them (#720): ops of a
+   * client one additive model step ahead whose floor this server meets are read as `commit` reads
+   * its tx (strictly; `EDIT_TOO_NEW` for what only the newer model names).
    */
-  fontsPlan(branch: string, opsJson: string): Promise<string>;
+  fontsPlan(branch: string, opsJson: string, schemaVersion?: number | null, minSchemaVersion?: number | null): Promise<string>;
   /**
    * Sets the project's collection flag in `finisher.project.json` (needs the writer lease:
    * `PROJECT_READ_ONLY` otherwise) and in the server's journal; `never` purges the project's

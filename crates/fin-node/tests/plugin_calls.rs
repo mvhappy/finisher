@@ -166,8 +166,9 @@ fn a_plugin_tx_one_step_ahead_with_a_met_floor_applies_at_the_hosts_version() {
     assert_eq!(above["invalid"]["code"], "SCHEMA_VERSION", "{above}");
 }
 
-/// #720: what the Rust SDK sends (`CommandOut::tx`: its version and its floor) is accepted by a
-/// host one step behind it, plain ops committed at the host's version. The host one step
+/// #720: what the Rust SDK sends to a host announcing `wire:tx.minSchemaVersion` (its version and
+/// its floor, `CommandOut::with_floor_for`) is accepted by a host one step behind it, plain ops
+/// committed at the host's version; this host announces it. The host one step
 /// behind this build is older code whose rule is relative to its version, so the outcome is
 /// shifted up one step and given to this build's host, as a host at `SCHEMA_VERSION` reads a
 /// plugin built one step ahead of it.
@@ -177,8 +178,11 @@ fn the_rust_sdks_outcome_one_step_ahead_applies_at_the_hosts_version() {
         json!({ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }),
     )
     .unwrap();
-    let mut sent =
-        serde_json::to_value(fin_plugin_api::protocol::CommandOut::tx(vec![op])).unwrap();
+    let host = fin_plugin_api::host_features();
+    let reads = host.contains(&fin_plugin_api::features::TX_FLOOR.id());
+    assert!(reads, "this host announces it reads the floor");
+    let out = fin_plugin_api::protocol::CommandOut::tx(vec![op]).with_floor_for(reads);
+    let mut sent = serde_json::to_value(out).unwrap();
     assert_eq!(sent["schemaVersion"], SCHEMA_VERSION);
     let floor = fin_core::upgrade::floor_for(SCHEMA_VERSION).expect("the last step is additive");
     assert_eq!(sent["minSchemaVersion"], floor, "{sent}");
@@ -209,6 +213,13 @@ fn a_plugin_tx_one_step_ahead_with_an_unknown_op_or_key_is_edit_too_new() {
             json!([glow]),
             json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead, "op": "marker.add",
                     "key": "glow" }),
+        ),
+        // Review finding 4: decodes, but names a parameter the host has no spec for at apply.
+        (
+            json!([{ "op": "timeline.set", "timeline": "tl1", "path": "futureParam",
+                     "value": 1 }]),
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead,
+                    "key": "futureParam" }),
         ),
     ] {
         let out = outcome(json!({

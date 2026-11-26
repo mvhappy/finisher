@@ -99,6 +99,51 @@ describe("a client one model step ahead", () => {
     expect(await e.head("main")).toBe(0);
   });
 
+  // Review finding 3: what no op and no key explains is a malformed tx, not a newer one.
+  test("a_malformed_tx_ahead_keeps_invalid_op", async () => {
+    const e = await open();
+    const missing = JSON.parse(tx("t1", 0, [marker("a")], { floor: SCHEMA_VERSION })) as Record<string, unknown>;
+    delete missing.txId;
+    const wrong = { ...(JSON.parse(tx("t1", 0, [marker("a")], { floor: SCHEMA_VERSION })) as object), baseRev: "zero" };
+    for (const bad of [missing, wrong]) {
+      const refused = await rejection(e.commit(JSON.stringify(bad)));
+      expect(refused.code, JSON.stringify(bad)).toBe("INVALID_OP");
+    }
+    expect(await e.head("main")).toBe(0);
+  });
+
+  // Review finding 4: an edit that decodes but names a parameter this model has no spec for fails
+  // at apply; from a client ahead that is EDIT_TOO_NEW naming the path, for that edit only.
+  test("an_unknown_param_at_apply_is_edit_too_new_naming_the_path", async () => {
+    const e = await open();
+    const set = { op: "timeline.set", timeline: "tl1", path: "futureParam", value: 1 };
+    const refused = await rejection(e.commit(tx("t1", 0, [set], { floor: SCHEMA_VERSION })));
+    expect(refused.code, refused.message).toBe("EDIT_TOO_NEW");
+    expect(refused.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, key: "futureParam" });
+    expect(refused.message).toContain("futureParam");
+    // At this server's own version it stays the plain refusal.
+    expect((await rejection(e.commit(tx("t2", 0, [set], { version: SCHEMA_VERSION })))).code).toBe("PARAM_UNKNOWN");
+    expect(await e.head("main")).toBe(0);
+  });
+
+  // Review finding 5: `fontsPlan`, the pre-check `fin` runs before its commit, reads a client
+  // ahead's ops as the commit does, so it answers EDIT_TOO_NEW, not "ops do not decode".
+  test("fonts_plan_reads_ops_ahead_as_the_commit_does", async () => {
+    const e = await open();
+    const plan = (ops: unknown[], version?: number, floor?: number) => e.fontsPlan("main", JSON.stringify(ops), version ?? null, floor ?? null);
+    expect(JSON.parse(await plan([marker("a")], NEXT, SCHEMA_VERSION))).toEqual({ ops: [], notes: [] });
+    const unknown = await rejection(plan([marker("a"), { op: "skew.probe", value: "seen" }], NEXT, SCHEMA_VERSION));
+    expect(unknown.code, unknown.message).toBe("EDIT_TOO_NEW");
+    expect(unknown.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, op: "skew.probe" });
+    const key = await rejection(plan([{ ...marker("a"), glow: true }], NEXT, SCHEMA_VERSION));
+    expect(key.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, op: "marker.add", key: "glow" });
+    const param = await rejection(plan([{ op: "timeline.set", timeline: "tl1", path: "futureParam", value: 1 }], NEXT, SCHEMA_VERSION));
+    expect(param.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, key: "futureParam" });
+    // Without the stamp (a client at this version, or one before #720) nothing changes.
+    expect((await rejection(plan([{ op: "skew.probe", value: "seen" }]))).code).toBe("INVALID_OP");
+    expect((await rejection(plan([{ op: "skew.probe", value: "seen" }], NEXT))).code).toBe("INVALID_OP");
+  });
+
   test("a_current_tx_with_its_floor_is_committed", async () => {
     const e = await open();
     const c = JSON.parse(await e.commit(tx("t1", 0, [marker("a")], { version: SCHEMA_VERSION, floor: SCHEMA_VERSION - 1 })));
