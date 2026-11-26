@@ -3,6 +3,7 @@
 // so a duplicate cannot hide behind an object spread; and `assembleHandlers` refuses one.
 import { FinRpcs } from "@finisher/contracts";
 import { expect, test } from "vitest";
+import { analysisHandlers } from "../src/analysis/rpc.ts";
 import { modelRpcs } from "../src/analysis/wiring.ts";
 import { assembleHandlers, type HandlerCtx } from "../src/handler-ctx.ts";
 import { HANDLER_MODULES } from "../src/generated/handlers-index.ts";
@@ -10,8 +11,8 @@ import { HANDLER_MODULES } from "../src/generated/handlers-index.ts";
 /**
  * A stand-in context: every property, call and construction gives another stand-in. Building a
  * table only closes over its dependencies (the handlers run per call), so the stand-in is enough
- * to read each table's tags. `ctx.models` is a table itself (looked up in `makeHandlerCtx`): the
- * real one, over no control store.
+ * to read each table's tags. `ctx.models` and `ctx.analysis` are tables themselves (made in
+ * `makeHandlerCtx`): the real ones, over no control store and a stand-in cache.
  */
 function standIn(): never {
   const target = function () {};
@@ -22,7 +23,9 @@ function standIn(): never {
   }) as never;
 }
 const models = modelRpcs({ serverData: undefined, db: undefined, guard: (_tag, self) => self });
-const ctx: HandlerCtx = new Proxy(standIn() as object, { get: (target, key) => (key === "models" ? models : Reflect.get(target, key)) }) as never;
+const analysis = analysisHandlers({ analyses: standIn(), assets: standIn(), guard: (_tag, self) => self });
+const tables: Record<string | symbol, unknown> = { models, analysis };
+const ctx: HandlerCtx = new Proxy(standIn() as object, { get: (target, key) => (Object.hasOwn(tables, key) ? tables[key] : Reflect.get(target, key)) }) as never;
 
 test("handler_tags_are_disjoint_and_complete", () => {
   const owner = new Map<string, string>();
