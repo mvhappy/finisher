@@ -26,6 +26,7 @@ import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 import { memoryCheck } from "../../media/table-memory.ts";
+import { listenTables } from "../../media/prepared-tables.ts";
 
 export const MEDIA_LISTEN = "media.listen";
 
@@ -67,7 +68,8 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
     stallS: 600,
     maxAttempts: 2,
     memory: BATCH_MEMORY,
-    // Each source's audio readers as its submitter counted the mix's and the tracks' pools (else one).
+    // Checked after `prepare`: each decoded source's audio readers, its pools in the whole mix and
+    // in each outer track's pass (`media/prepared-tables.ts`).
     memoryCheck: memoryCheck("media.listen", { audio: 1 }),
     files: [
       { name: "in/snapshot.json", mode: "read" },
@@ -94,7 +96,10 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
         const cache = deps.cache();
         if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachPcm(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         yield* bindInputs(ctx, { projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy, ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }) });
-        return { extra: { planSamples: done.planSamples, rev: done.rev } };
+        // The sources it decodes (not those its pcm48 entries give), for the memory preflight
+        // after `prepare` (#224).
+        const tables = yield* Effect.tryPromise({ try: () => listenTables(inDir, p.timeline, String(p.from), String(p.to)), catch: toFinError });
+        return { extra: { planSamples: done.planSamples, rev: done.rev, ...tables } };
       }),
     onSucceeded: (ctx) => Effect.succeed(ctx.result),
   };

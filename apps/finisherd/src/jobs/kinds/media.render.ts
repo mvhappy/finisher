@@ -270,9 +270,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     stallS: RENDER_STALL_S,
     maxAttempts: 2,
     memory: renderMemory,
-    // Frame readers of the sources open at once (through the open cache's frames) and of the export
-    // it verifies; each source's audio readers as its submitter counted its mix's pools (else one).
-    memoryCheck: memoryCheck("media.render", { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true }),
+    // Two phases, the larger counted: each source's audio readers as its submitter counted its
+    // mix's pools; then frame readers of the sources open at once (through the open cache's
+    // frames) and the export it verifies.
+    memoryCheck: memoryCheck("media.render", { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true }),
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },

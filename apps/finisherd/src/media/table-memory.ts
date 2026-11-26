@@ -43,12 +43,14 @@ export const TABLE_BYTES = {
 
 /**
  * What a job needs beside its sources' tables: the decoder's and the encoder's frames, the
- * worker's own code and buffers. **Not measured** (spec 6 §14's budget rows are pending): an
- * estimate that errs low, so that the estimate is never the tables alone. Erring low only means
- * a job near its limit is accepted and the workers' own limits stay its backstop; it never
- * refuses a job that fits. A normal source needs far less in tables (a 2 h 4K source at 60 fps
- * under 200 MiB), so the estimate of a normal job stays under every batch rule of an 8 GiB host
- * (2 GiB, 2.8 GiB above 1080p).
+ * worker's own code and buffers. **Not measured** (spec 6 §14's budget rows are pending): a low
+ * guess, so that the estimate is never the tables alone. The estimate as a whole is a model,
+ * not a bound: the tables are counted from measured costs, the readers from the workers' code,
+ * the base guessed low, so it can come out above or below what the worker uses. It refuses a job
+ * only when the modelled need passes the allowance; a job it accepts can still meet the workers'
+ * own limits, the backstop. A normal source needs little in tables (a 2 h 4K source at 60 fps
+ * well under 200 MiB), so the estimate of a normal job stays under every batch rule of an 8 GiB
+ * host (2 GiB, 2.8 GiB above 1080p).
  */
 export const TABLE_BASE_BYTES = 512 * MIB;
 
@@ -61,14 +63,14 @@ export const FRAME_BUDGET_BYTES = 1024 * MIB;
 
 /**
  * The audio samples (packets) a second of audio is counted as, per sample of its rate: the
- * stored facts name no codec, so a short packet, Opus's 10 ms (480 at 48 kHz). Not a bound: Opus
- * goes down to 2.5 ms, and AMR's, Vorbis's and E-AC-3's packets vary; AAC's 1,024, MP3's 1,152
- * and AC-3's 1,536 come out high. A PCM table in a MOV is not expanded at all (`fin-container`
- * `demux/samples.rs`), so its count is high too, which matters only at lengths no source has.
- * The facts give the movie's duration, not the audio track's own: an edit list that presents a
- * little of a long track undercounts it (the workers' limits stay its backstop).
+ * stored facts name no codec, so the common case, AAC's 1,024. Not a bound: Opus's 20 ms (960 at
+ * 48 kHz) counts about 7 % low and its shorter packets far lower, as do AMR's and Vorbis's short
+ * ones; MP3's 1,152 and AC-3's 1,536 count high. A PCM table in a MOV is not expanded at all
+ * (`fin-container` `demux/samples.rs`), so its count is high, which matters only at lengths no
+ * source has. The facts give the movie's duration, not the audio track's own: an edit list that
+ * presents a little of a long track counts it low (the workers' limits stay its backstop).
  */
-export const AUDIO_PACKET_SAMPLES = 480;
+export const AUDIO_PACKET_SAMPLES = 1024;
 
 /**
  * The sources whose frame readers a render keeps open at once (`fin-workers`
@@ -92,6 +94,8 @@ export interface SourceTables {
   readonly copies?: number;
   /** Its audio readers, when known (else the kind's): a mix's pools (`media/audio-readers.ts`). */
   readonly readers?: number;
+  /** A render's export, which its verification reads after the mix (`OpenProfile.phases`). */
+  readonly export?: boolean;
 }
 
 /** The submitter's state a media job carries for its memory preflight (`SubmitSpec.host`). */
@@ -111,6 +115,13 @@ export interface OpenProfile {
   readonly framesOpen?: number;
   /** It reads sources through the open cache: its frames (`FRAME_BUDGET_BYTES`) go on the base. */
   readonly frameBudget?: boolean;
+  /**
+   * A render's two phases, which never overlap (`render.rs`): the audio mixed first, its pools
+   * dropped when the mix returns, then the frames through the open cache and the export's
+   * verification. Its need is the larger phase's: the sources' audio readers in the first; the
+   * frame readers, the frame budget and the export's readers in the second.
+   */
+  readonly phases?: boolean;
 }
 
 /** A positive rational spelled `"n"` or `"n/d"`, as a number. */
@@ -146,13 +157,14 @@ export function sourceTables(facts: unknown, asset?: string): SourceTables | und
 }
 
 /**
- * A render's export as a source its verification opens: its `frames` (a video sample each) and
- * its `samples` of 48 kHz audio in packets of `AUDIO_PACKET_SAMPLES` (render facts' `range`).
+ * A render's export as a source its verification opens (a frame reader, an audio reader): its
+ * `frames` (a video sample each) and its `samples` of 48 kHz audio in packets of
+ * `AUDIO_PACKET_SAMPLES` (render facts' `range`).
  */
 export function exportTables(frames: number, samples: number): SourceTables | undefined {
   const video = count(frames);
   const audio = Math.ceil(count(samples) / AUDIO_PACKET_SAMPLES);
-  return video === 0 && audio === 0 ? undefined : { video, audio };
+  return video === 0 && audio === 0 ? undefined : { video, audio, frames: 1, readers: 1, export: true };
 }
 
 /** `TablesHost` of the sources counted (`undefined` when none is). */
@@ -180,7 +192,8 @@ export function tablesOf(state: unknown): ReadonlyArray<SourceTables> {
     if (o === undefined) return [];
     const opt = (k: "frames" | "copies" | "readers") => (typeof o[k] === "number" && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0 ? { [k]: o[k] as number } : {});
     const asset = typeof o.asset === "string" ? { asset: o.asset } : {};
-    return [{ ...asset, video: count(o.video), audio: count(o.audio), ...opt("frames"), ...opt("copies"), ...opt("readers") }];
+    const exported = o.export === true ? { export: true } : {};
+    return [{ ...asset, video: count(o.video), audio: count(o.audio), ...opt("frames"), ...opt("copies"), ...opt("readers"), ...exported }];
   });
 }
 
@@ -196,19 +209,26 @@ const audioTrack = (s: SourceTables): Track => [s.audio * TABLE_BYTES.audioHeld,
 function frameTracks(s: SourceTables, p: OpenProfile): Track[] {
   const b = TABLE_BYTES;
   const video: Track = [s.video * b.videoHeld, s.video * (b.videoPeak - b.videoHeld)];
-  const frames = s.frames ?? p.frames;
+  // A source with no picture (audio alone) has no frame reader.
+  const frames = s.video === 0 ? 0 : (s.frames ?? p.frames);
   return [...n(frames, video), ...n(frames, audioTrack(s)), ...n(s.copies ?? p.copies, [s.video * b.copy, 0])];
 }
 
 const heldOf = (ts: ReadonlyArray<Track>): number => ts.reduce((a, [h]) => a + h, 0);
 
+/** Tables open together: all held, and the largest one's build above that. */
+const together = (open: ReadonlyArray<Track>): number => heldOf(open) + open.reduce((m, [, x]) => Math.max(m, x), 0);
+
 /** The bytes a job that opens `profile` of each of `sources` needs at its worst moment. */
 export function tableMemory(sources: ReadonlyArray<SourceTables>, profile: OpenProfile): number {
   const frames = sources.map((s) => frameTracks(s, profile)).sort((a, b) => heldOf(b) - heldOf(a));
-  const audio = sources.flatMap((s) => n(s.readers ?? profile.audio, audioTrack(s)));
-  const open = [...frames.slice(0, profile.framesOpen ?? frames.length).flat(), ...audio];
-  const base = TABLE_BASE_BYTES + (profile.frameBudget === true ? FRAME_BUDGET_BYTES : 0);
-  return base + heldOf(open) + open.reduce((m, [, x]) => Math.max(m, x), 0);
+  const framesOpen = frames.slice(0, profile.framesOpen ?? frames.length).flat();
+  const audioOf = (s: SourceTables) => n(s.readers ?? profile.audio, audioTrack(s));
+  const budget = profile.frameBudget === true ? FRAME_BUDGET_BYTES : 0;
+  if (profile.phases !== true) return TABLE_BASE_BYTES + budget + together([...framesOpen, ...sources.flatMap(audioOf)]);
+  const mix = together(sources.filter((s) => s.export !== true).flatMap(audioOf));
+  const pictures = budget + together([...framesOpen, ...sources.filter((s) => s.export === true).flatMap(audioOf)]);
+  return TABLE_BASE_BYTES + Math.max(mix, pictures);
 }
 
 /** Bytes for a person: MiB under 10 GiB, else GiB to one place. */

@@ -259,10 +259,10 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     // Its sources' sample counts, and its export's, for the job's memory preflight (#224).
     const [lo, hi] = [rational(facts.range.from), rational(facts.range.to)];
     const secs = (r: { n: bigint; d: bigint }): number => Number(r.n) / Number(r.d);
-    const readers = lo === undefined || hi === undefined ? new Map<string, number>() : renderReaders(mixItems(timelines, tl, secs(lo), secs(hi)));
+    const readers = lo === undefined || hi === undefined ? new Map<string, number>() : renderReaders(mixItems(timelines, tl, secs(lo), secs(hi)), secs(lo));
     const tables = tablesHost([
-      // A source's audio readers are its pool's (at least one when the mix did not see it: a nested use it missed).
-      ...facts.refs.assets.map((id) => withReaders(sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id), readers.get(id) ?? 1)),
+      // A source's audio readers are its pool's; one the mix does not play (a picture only) has none.
+      ...facts.refs.assets.map((id) => withReaders(sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id), readers.get(id) ?? 0)),
       exportTables(facts.range.frames, facts.range.samples),
     ]);
     const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId, ...(tables === undefined ? {} : { host: tables }) });

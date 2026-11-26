@@ -13,8 +13,6 @@ import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, show } from "./look.ts";
-import { listenReaders, mixItems } from "./audio-readers.ts";
-import { sourceTables, tablesHost, withReaders } from "./table-memory.ts";
 import { listenWire } from "./wire-names.ts";
 
 /** How long `wait` waits for the job (an hour-long timeline decodes in about a minute). */
@@ -79,12 +77,8 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
       );
     }
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
-    // The sample counts of the clips' sources, for the job's memory preflight (#224).
-    const assets = ((snap.project as { assets?: Record<string, unknown> } | null)?.assets ?? {}) as Record<string, unknown>;
-    const secs = (r: Rat): number => Number(r.n) / Number(r.d);
-    const readers = listenReaders(mixItems(timelines, tl, secs(from), secs(to)));
-    const tables = tablesHost([...readers].map(([id, n]) => withReaders(sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id), n)));
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId, ...(tables === undefined ? {} : { host: tables }) });
+    // Its memory preflight runs after the kind's `prepare`, which knows the pcm48 entries (#224).
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
     // The job by its id (#571 item 4).
     if (req.wait === false) return { job: job.id };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: LISTEN_WAIT_MS }).pipe(

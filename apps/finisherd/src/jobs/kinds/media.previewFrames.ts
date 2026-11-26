@@ -33,7 +33,7 @@ import type { KindSpec } from "../kinds.ts";
 import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES, rootsJsonOf } from "../materialiser.ts";
-import { lookTables } from "../../media/look-tables.ts";
+import { lookTables } from "../../media/prepared-tables.ts";
 import { LOOK_FRAMES_OPEN, memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_PREVIEW_FRAMES = "media.previewFrames";

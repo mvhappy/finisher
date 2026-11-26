@@ -201,6 +201,7 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
   "ASSET_CHANGED",
   // A source past the workers' sample cap, or whose tables need more memory than this machine
   // gives the job (#224's preflight, `{limit: memory}`): the same again until the file changes.
+  // Remembered until finisherd restarts, even if the host's memory limit changes meanwhile.
   "MEDIA_LIMIT",
 ]);
 

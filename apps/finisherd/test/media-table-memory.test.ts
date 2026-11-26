@@ -24,10 +24,11 @@ import { mediaThumbsKind } from "../src/jobs/kinds/media.thumbs.ts";
 import { mediaWaveformKind } from "../src/jobs/kinds/media.waveform.ts";
 import { memoryAllowance } from "../src/jobs/runner.ts";
 import { listenReaders, type MixItem, mixItems, poolSize, renderReaders } from "../src/media/audio-readers.ts";
-import { lookTables } from "../src/media/look-tables.ts";
+import { listenTables, lookTables } from "../src/media/prepared-tables.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import {
   FRAME_BUDGET_BYTES,
+  RENDER_FRAMES_OPEN,
   type SourceTables,
   TABLE_BASE_BYTES,
   TABLE_BYTES,
@@ -106,15 +107,15 @@ describe("the estimate", () => {
   });
 
   test("counts come from the probe facts an asset stores", () => {
-    expect(sourceTables(asset(2, 60), "a1")).toEqual({ asset: "a1", video: 432_000, audio: 720_000 });
+    expect(sourceTables(asset(2, 60), "a1")).toEqual({ asset: "a1", video: 432_000, audio: 337_500 });
     expect(sourceTables({ duration: "10", video: { rate: "30000/1001" } })).toEqual({ video: 300, audio: 0 });
-    expect(sourceTables({ duration: "60", audio: { sampleRate: 44_100, channels: 1 } })).toEqual({ video: 0, audio: 5513 });
+    expect(sourceTables({ duration: "60", audio: { sampleRate: 44_100, channels: 1 } })).toEqual({ video: 0, audio: 2584 });
     // Unknown: no duration, no track counted, not a media asset's facts.
     expect(sourceTables({ video: { rate: "30" } })).toBeUndefined();
     expect(sourceTables({ duration: "10" })).toBeUndefined();
     expect(sourceTables({ kind: "image", image: { width: 10, height: 10 } })).toBeUndefined();
     expect(sourceTables(null)).toBeUndefined();
-    expect(exportTables(7200 * 30, 7200 * 48_000)).toEqual({ video: 216_000, audio: 720_000 });
+    expect(exportTables(7200 * 30, 7200 * 48_000)).toEqual({ video: 216_000, audio: 337_500, frames: 1, readers: 1, export: true });
   });
 
   test("a job's host is read defensively", () => {
@@ -188,17 +189,34 @@ describe("the estimate", () => {
     expect(e?.fix).toContain("fewer long sources at once");
   });
 
-  test("a render counts frame readers of those open at once, and each source's audio readers", () => {
+  test("frame readers of those open at once, and each source's audio readers", () => {
     const src: SourceTables = { video: 1000, audio: 1000 };
     const frame = 1000 * (TABLE_BYTES.videoHeld + TABLE_BYTES.audioHeld);
     const audio = 1000 * TABLE_BYTES.audioHeld;
     const build = 1000 * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld);
     const base = TABLE_BASE_BYTES + FRAME_BUDGET_BYTES;
     const profile = { frames: 1, audio: 1, framesOpen: 9, frameBudget: true };
-    // Twelve sources: nine frame readers (eight open and the export's), twelve audio readers.
+    // Twelve sources: nine frame readers, twelve audio readers.
     expect(tableMemory(Array.from({ length: 12 }, () => src), profile)).toBe(base + 9 * frame + 12 * audio + build);
-    // A source whose mix opens three decoders counts three.
+    // A source whose mix opens three decoders counts three; one with no picture no frame reader.
     expect(tableMemory([{ ...src, readers: 3 }], profile)).toBe(base + frame + 3 * audio + build);
+    expect(tableMemory([{ video: 0, audio: 1000, readers: 1 }], profile)).toBe(base + audio + build);
+  });
+
+  test("a render's phases never overlap: the larger counts", () => {
+    const VH = TABLE_BYTES.videoHeld;
+    const AH = TABLE_BYTES.audioHeld;
+    const AX = TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld;
+    const VX = TABLE_BYTES.videoPeak - TABLE_BYTES.videoHeld;
+    const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
+    const exported = exportTables(1000, 1024 * 1000)!;
+    // The mix's pools: many decoders of one long source, no frames.
+    const mix = 1000 * 50 * AH + 1000 * AX;
+    // The pictures: its frame reader, the export's frame and audio readers, the frame budget.
+    const pictures = FRAME_BUDGET_BYTES + 1000 * (VH + AH) + 1000 * (VH + AH) + 1000 * AH + 1000 * Math.max(VX, AX);
+    expect(tableMemory([{ video: 1000, audio: 1000, readers: 50 }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(mix, pictures));
+    const many = 100_000 * 400 * AH + 100_000 * AX;
+    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 400 }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(many, FRAME_BUDGET_BYTES + 1000 * (VH + 2 * AH) + 100_000 * AH + 1000 * VH + 100_000 * AX));
   });
 
   test("unknown counts never refuse", () => {
@@ -215,6 +233,10 @@ describe("a mix's audio readers", () => {
 
   test("cuts forward walk one decoder; overlaps and cuts back add one each", () => {
     expect(poolSize([item("a", 0, 10, 0), item("a", 10, 20, 30), item("a", 20, 30, 60)])).toBe(1);
+    // An item's decoder is freed at the end of the 1 s block it ended in: a cut inside one opens another.
+    expect(poolSize([item("a", 0, 10.5, 0), item("a", 10.5, 20, 30)])).toBe(2);
+    expect(poolSize([item("a", 0, 10.5, 0), item("a", 10.5, 20, 30), item("a", 20, 30, 60)])).toBe(2);
+    expect(poolSize([item("a", 0.25, 10.25, 0), item("a", 10.25, 20, 30)], 0.25)).toBe(1);
     expect(poolSize([item("a", 0, 10, 0), item("a", 5, 15, 100)])).toBe(2);
     expect(poolSize([item("a", 0, 10, 50), item("a", 10, 20, 0)])).toBe(2);
     // A freed decoder past the read point is not reused; one at or before it is.
@@ -229,16 +251,81 @@ describe("a mix's audio readers", () => {
 
   test("the timeline's clips in range, nested ones through their window", () => {
     const clip = (asset: string, start: string, duration: string, sourceIn = "0") => ({ kind: "clip", asset, start, duration, sourceIn, id: `${asset}${start}` });
-    const inner = { id: "t2", tracks: [{ id: "i1", items: [clip("deep", "0", "100", "7")] }] };
+    const inner = { id: "t2", tracks: [{ id: "i1", kind: "audio", items: [clip("deep", "0", "100", "7")] }] };
     const tl = {
       id: "t1",
-      tracks: [{ id: "v1", items: [clip("a", "0", "10"), clip("b", "10", "10", "5")] }, { id: "v2", items: [{ kind: "nested", timeline: "t2", start: "20", duration: "5", sourceIn: "30", id: "n" }] }],
+      // A nested timeline sounds on any track; a clip only on an audio track.
+      tracks: [
+        { id: "v1", kind: "audio", items: [clip("a", "0", "10"), clip("b", "10", "10", "5")] },
+        { id: "v2", kind: "video", items: [clip("pic", "0", "30"), { kind: "nested", timeline: "t2", start: "20", duration: "5", sourceIn: "30", id: "n" }] },
+      ],
     };
     expect(mixItems([tl, inner], tl, 0, 10)).toEqual([{ asset: "a", track: "v1", start: 0, end: 10, sourceIn: 0, sourceOut: 10 }]);
     expect(mixItems([tl, inner], tl, 15, 25)).toEqual([
       { asset: "b", track: "v1", start: 15, end: 20, sourceIn: 10, sourceOut: 15 },
       { asset: "deep", track: "v2", start: 20, end: 25, sourceIn: 37, sourceOut: 42 },
     ]);
+  });
+
+  test("only what the mix plays: linked video clips, muted and unsoloed tracks are not read", () => {
+    const clip = (asset: string, start: string) => ({ kind: "clip", asset, start, duration: "10", sourceIn: start, id: `${asset}${start}` });
+    const cuts = (id: string, kind: string, extra: object = {}) => ({ id, kind, items: [clip("a", "0"), clip("a", "10")], ...extra });
+    const linked = { id: "t", tracks: [cuts("V1", "video"), cuts("A1", "audio")] };
+    expect(renderReaders(mixItems([linked], linked, 0, 20))).toEqual(new Map([["a", 1]]));
+    expect(listenReaders(mixItems([linked], linked, 0, 20))).toEqual(new Map([["a", 2]]));
+    const muted = { id: "t", tracks: [cuts("A1", "audio", { mute: true }), cuts("A2", "audio")] };
+    expect(mixItems([muted], muted, 0, 20).map((i) => i.track)).toEqual(["A2", "A2"]);
+    const soloed = { id: "t", tracks: [cuts("A1", "audio"), cuts("A2", "audio", { solo: true }), cuts("A3", "audio", { solo: true, mute: true })] };
+    expect(mixItems([soloed], soloed, 0, 20).map((i) => i.track)).toEqual(["A2", "A2"]);
+  });
+
+  test("an interview edit of one 2 h source passes an 8 GiB host's rules (review of e425fa4f0)", () => {
+    // 300 cuts of 24 s of one 25 fps source with 48 kHz audio, linked or not, straight or jumping.
+    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
+    const render = allowedOn(BATCH_MEMORY, 8 * GiB);
+    for (const jump of [0, 0.1, 0.2, 1]) {
+      const at: Array<{ si: number; t: number }> = [];
+      let s = 0;
+      for (let i = 0; i < 300; i++) {
+        const si = rnd() < jump ? Math.floor(rnd() * (7200 - 24)) : s + 24 <= 7200 ? s : 0;
+        s = si + 24;
+        at.push({ si, t: i * 24 });
+      }
+      const mk = (pre: string) => at.map((x, i) => ({ id: `${pre}${i}`, kind: "clip", asset: "a", start: `${x.t}`, duration: "24", sourceIn: `${x.si}` }));
+      for (const av of [false, true]) {
+        const tl = { id: "t", tracks: [...(av ? [{ id: "V1", kind: "video", items: mk("v") }] : []), { id: "A1", kind: "audio", items: mk("a") }] };
+        const items = mixItems([tl], tl, 0, 7200);
+        const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
+        expect(check("media.render", [src(renderReaders(items).get("a")!), exportTables(7200 * 25, 7200 * 48_000)], render), `render jump ${jump} av ${av}`).toBeUndefined();
+        expect(checkPrepared("media.listen", [src(listenReaders(items).get("a")!)], render), `listen jump ${jump} av ${av}`).toBeUndefined();
+      }
+    }
+    // A source at the cap is still refused there.
+    expect(check("media.render", [{ ...atCap, readers: 1 }], render)?.code).toBe("MEDIA_LIMIT");
+    expect(checkPrepared("media.listen", [{ ...atCap, readers: 2 }], render)?.code).toBe("MEDIA_LIMIT");
+  });
+});
+
+describe("a listen's sources, after prepare", () => {
+  test("decoded assets with their pools; one its pcm48 entry gives holds no table", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-listen-tables-"));
+    try {
+      const clip = (asset: string, start: string, sourceIn: string) => ({ kind: "clip", asset, start, duration: "10", sourceIn, id: `${asset}${start}` });
+      const tl = { id: "t", tracks: [{ id: "A1", kind: "audio", items: [clip("a", "0", "50"), clip("a", "10", "0"), clip("b", "0", "0")] }, { id: "A2", kind: "audio", items: [clip("c", "0", "0")] }] };
+      const snapshot = { branch: "main", rev: 1, project: { timelines: [tl], assets: { a: asset(1, 30), b: asset(1, 30), c: asset(1, 30) } } };
+      writeFileSync(join(dir, "snapshot.json"), JSON.stringify(snapshot));
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ version: 1, assets: [], pcm: { b: { key: "k", input: "cache:k" } } }));
+      const counted = (id: string, readers: number) => ({ asset: id, video: 108_000, audio: 168_750, readers });
+      // `a` cuts back: two decoders in the mix and two in A1's pass; `c` one in each.
+      expect(await listenTables(dir, "t", "0", "20")).toEqual({ tables: [counted("a", 4), counted("c", 2)] });
+      expect(await listenTables(dir, "nope", "0", "20")).toEqual({});
+      writeFileSync(join(dir, "snapshot.json"), "{");
+      expect(await listenTables(dir, "t", "0", "20")).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -252,7 +339,7 @@ describe("a look's and a preview frame's sources, after prepare", () => {
       writeFileSync(join(dir, "snapshot.json"), JSON.stringify(snapshot));
       expect(await lookTables(dir)).toEqual({
         tables: [
-          { asset: "a", video: 108_000, audio: 360_000, frames: 1, copies: 1 },
+          { asset: "a", video: 108_000, audio: 168_750, frames: 1, copies: 1 },
           { asset: "b", video: 432_000, audio: 0, frames: 1, copies: 0 },
         ],
       });

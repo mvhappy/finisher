@@ -50,7 +50,7 @@ import type { RenderHooks } from "../../media/render-hooks.ts";
 import type { ProxyKindDeps } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
-import { lookTables } from "../../media/look-tables.ts";
+import { lookTables } from "../../media/prepared-tables.ts";
 import { LOOK_FRAMES_OPEN, memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_FAMILY = "media";
