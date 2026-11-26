@@ -331,4 +331,46 @@ fn hostile_colr_fonts() {
     assert_eq!(r.size.width, 80);
     assert_eq!(px(&r, 40, 40), [255, 204, 0, 255]);
     assert_t0("colr-hostile-degenerate", &one(Hostile::DegenerateLinear));
+    // A layer list whose last index is past every index (it wraps on wasm32): the glyph is
+    // refused, not drawn as the square alone.
+    let r = one(Hostile::LayerOverflow);
+    assert_eq!((r.size.width, r.size.height), (0, 0));
+}
+
+/// Review BL1: 9,750 sweep fills (under the operation budget), at 1000 px and ten in a word at
+/// 300 px: the bounds pass reckons their pixel work past the caption's budget (`MAX_WORK`), so
+/// nothing is painted and the caption is quick; one glyph at a small size fits and is painted.
+#[test]
+fn colr_pixel_work_is_budgeted_per_caption() {
+    use fin_testfonts::{Hostile, test_colr_hostile};
+    let t = std::time::Instant::now();
+    let word = "\u{1F600}".repeat(10);
+    for (words, size) in [(["\u{1F600}"], 1000.0), ([word.as_str()], 300.0)] {
+        let r = draw_in(
+            test_colr_hostile(Hostile::SweepWork),
+            &words,
+            size,
+            paint(FILL, false),
+            1.0,
+        )
+        .unwrap()
+        .0;
+        assert_eq!((r.size.width, r.size.height), (0, 0), "{size}");
+    }
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        t.elapsed()
+    );
+    // 9,750 fills of a 9 × 9 box: within the budget, painted.
+    let r = draw_in(
+        test_colr_hostile(Hostile::SweepWork),
+        &["\u{1F600}"],
+        10.0,
+        paint(FILL, false),
+        1.0,
+    )
+    .unwrap()
+    .0;
+    assert!(r.size.width > 0);
 }

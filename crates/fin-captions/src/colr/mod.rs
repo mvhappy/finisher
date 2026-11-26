@@ -41,10 +41,15 @@
 //!
 //! **Limits.** The image is planned like a bitmap emoji: past the caption's raster limits the
 //! caption fails `MEDIA_LIMIT`, as for a bitmap emoji or an outline. The painting itself is
-//! bounded: [`walk::MAX_OPS`] paint operations, [`paint::MAX_WORK`] pixels of work (each fill
-//! and clip counts the image's area), [`MAX_SCRATCH`] bytes held at once (16 B a pixel per
-//! layer, 4 B per clip plane, 1 B for a mask while it is made, and the 4 B output), clip path
-//! coordinates within [`paint::MAX_COORD`] px; past any of them the glyph draws nothing.
+//! bounded: [`walk::MAX_OPS`] paint operations; [`paint::MAX_WORK`] pixels of work **per
+//! caption**, shared by its `COLR` glyphs (the block's and its quads'): each fill and clip counts
+//! its box, each layer the image; the bounds pass reckons a glyph's before it is painted, and
+//! a glyph past what is left draws nothing (so a caption's painting stays well under a second
+//! whatever its fonts ask); [`paint::MAX_POINTS`] outline points decoded for its clips;
+//! [`MAX_SCRATCH`] bytes held at once (16 B a pixel per layer and for the base, 4 B per clip
+//! plane and 1 B for its mask while made, both its box's, and the 4 B output); clip path
+//! coordinates within [`paint::MAX_COORD`] px. Past any of them the glyph draws nothing. A
+//! gradient's stops are made linear once per fill, and encoding back to sRGB reads a table.
 
 mod blend;
 mod bounds;
@@ -63,6 +68,8 @@ use zeno::{Command, Scratch};
 use crate::emoji::Image;
 use bounds::Bounds;
 use paint::Painter;
+
+pub(crate) use paint::MAX_WORK;
 
 /// The most bytes one glyph's painting may hold at once (module docs, "Limits").
 pub(crate) const MAX_SCRATCH: usize = 64 << 20;
@@ -136,6 +143,9 @@ impl<'a> Colr<'a> {
             clips: Vec::new(),
             out: None,
             refused: false,
+            work: 0.0,
+            layers: 0,
+            points: 0,
         };
         let walked = self
             .font
@@ -148,6 +158,10 @@ impl<'a> Colr<'a> {
                 let r = [l.floor(), t.floor(), r.ceil(), b.ceil()].map(f64::from);
                 (r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1]).then_some(r)
             });
+        // The work it will do: its fills and clips, and a pass over the image per layer.
+        let work = rect.map_or(0.0, |[l, t, r, b]| {
+            bounds.work + bounds.layers as f64 * (r - l) * (b - t)
+        });
         Glyph {
             font: self.font.clone(),
             gid,
@@ -156,6 +170,7 @@ impl<'a> Colr<'a> {
             palette: self.palette.clone(),
             foreground,
             rect,
+            work,
         }
     }
 }
@@ -170,9 +185,22 @@ pub(crate) struct Glyph<'a> {
     foreground: [f32; 4],
     /// `[left, top, right, bottom]` in absolute output px, whole; `None`: paints nothing.
     pub(crate) rect: Option<[f64; 4]>,
+    /// The pixel work the bounds pass reckoned for it: what the painting may do.
+    work: f64,
 }
 
 impl Glyph<'_> {
+    /// Takes its reckoned pixel work from `budget` (what the caption's `COLR` glyphs have left,
+    /// [`paint::MAX_WORK`] to start); `false` (and it paints nothing) when it is past it.
+    pub(crate) fn charge(&mut self, budget: &std::cell::Cell<f64>) -> bool {
+        if self.rect.is_none() || self.work > budget.get() {
+            self.rect = None;
+            return false;
+        }
+        budget.set(budget.get() - self.work);
+        true
+    }
+
     /// The painted image over its box; `None` when it paints nothing or fails (module docs).
     pub(crate) fn render(&self) -> Option<Image> {
         let [l, t, r, b] = self.rect?;
@@ -198,7 +226,10 @@ impl Glyph<'_> {
             clips: Vec::new(),
             layers: vec![(vec![[0.0; 4]; n], CompositeMode::SrcOver)],
             used: held,
-            work: 0,
+            // The painter's boxes are the bounds pass's, snapped to whole pixels: a little slack.
+            work: 0.0,
+            limit: self.work * 1.05 + (n as f64) * 2.0,
+            points: 0,
             failed: false,
             scratch: Scratch::new(),
         };
@@ -418,6 +449,24 @@ mod tests {
         );
         // Outside a cone (c0 r 0 at 0, c1 r 1 at 10): no circle holds a point behind c0.
         assert_eq!(radial_t(-5.0, 0.0, (0.0, 0.0), 0.0, (10.0, 0.0), 1.0), None);
+    }
+
+    /// `MAX_SCRATCH`: a glyph whose image alone (its base layer and output, 20 B a pixel) would
+    /// hold more than 64 MiB is not painted (the version 0 glyph at 2300 px: 1840² px); at
+    /// 2000 px (1600² px) it is. Asked directly, past the caption's work budget (which a
+    /// caption would apply first).
+    #[test]
+    fn scratch_is_capped() {
+        let data = fin_testfonts::test_colr();
+        let colr = Colr::new(&data, 0).unwrap();
+        let id = fin_testfonts::colr_glyph_id(fin_testfonts::COLR_V0);
+        let at = |size: f32| colr.glyph(id, size, (0.0, 0.0), 400, [1.0; 4]);
+        let big = at(2300.0);
+        let [l, t, r, b] = big.rect.unwrap();
+        assert!((r - l) * (b - t) * 20.0 > MAX_SCRATCH as f64);
+        assert!(big.render().is_none());
+        let fits = at(2000.0).render().unwrap();
+        assert!(fits.width >= 1600, "{}", fits.width);
     }
 
     #[test]

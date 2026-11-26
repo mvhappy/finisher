@@ -16,9 +16,24 @@ pub(super) struct Bounds<'a, 'l> {
     /// Each open clip's box (absolute output px), each within the one before; `None`: empty.
     pub(super) clips: Vec<Option<[f32; 4]>>,
     pub(super) out: Option<[f32; 4]>,
-    /// A fill with no clip around it (unbounded: the spec draws nothing for such a glyph), or
-    /// a clip whose coordinates are not finite.
+    /// A fill with no clip around it (unbounded: the spec draws nothing for such a glyph), a
+    /// clip whose coordinates are not finite, or clips decoding more than
+    /// [`MAX_POINTS`](super::paint::MAX_POINTS) outline points.
     pub(super) refused: bool,
+    /// The painting's pixel work, reckoned: each fill's and clip's box (px), and the layers
+    /// (each one pass over the image, known only at the end).
+    pub(super) work: f64,
+    pub(super) layers: usize,
+    pub(super) points: usize,
+}
+
+/// The area of a pixel box (whole pixels covering it).
+fn area(b: [f32; 4]) -> f64 {
+    let (w, h) = (
+        (b[2].ceil() - b[0].floor()).max(0.0),
+        (b[3].ceil() - b[1].floor()).max(0.0),
+    );
+    f64::from(w) * f64::from(h)
 }
 
 impl Bounds<'_, '_> {
@@ -35,6 +50,9 @@ impl Bounds<'_, '_> {
             (Some(Some(o)), Some(b)) => Some(intersect(Some(o), b)),
             (None, Some(b)) => Some(b),
         };
+        if let Some(b) = next {
+            self.work += area(b);
+        }
         self.clips.push(next);
     }
 }
@@ -51,8 +69,14 @@ impl Canvas for Bounds<'_, '_> {
     }
     fn push_clip_glyph(&mut self, gid: GlyphId) {
         let m = self.m();
-        let b = outline(&self.font, self.location, gid, &m).and_then(|p| path_bounds(&p));
-        self.clip(b);
+        let path = outline(&self.font, self.location, gid, &m);
+        self.points = self
+            .points
+            .saturating_add(path.as_ref().map_or(0, Vec::len));
+        if self.points > super::paint::MAX_POINTS {
+            self.refused = true;
+        }
+        self.clip(path.and_then(|p| path_bounds(&p)));
     }
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
         let b = path_bounds(&box_path(&clip_box, &self.m()));
@@ -65,6 +89,7 @@ impl Canvas for Bounds<'_, '_> {
         match self.clips.last().copied() {
             None => self.refused = true,
             Some(Some(b)) if b[2] > b[0] && b[3] > b[1] => {
+                self.work += area(b);
                 let u = self.out.get_or_insert(b);
                 *u = [
                     u[0].min(b[0]),
@@ -76,6 +101,8 @@ impl Canvas for Bounds<'_, '_> {
             Some(_) => {}
         }
     }
-    fn push_layer(&mut self, _mode: CompositeMode) {}
+    fn push_layer(&mut self, _mode: CompositeMode) {
+        self.layers += 1;
+    }
     fn pop_layer(&mut self) {}
 }

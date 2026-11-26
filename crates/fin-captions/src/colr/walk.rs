@@ -1,8 +1,10 @@
 //! The `COLR` paint graph walked here, not by skrifa (#203 review B1, S2, D1): read through
 //! `skrifa::raw` (read-fonts) and handed to a [`Canvas`] as clips, transforms, fills and layers.
 //!
-//! - **Budget.** Every paint visited and every layer entered counts one operation; past
-//!   [`MAX_OPS`] the glyph is refused. A shared sub-graph (a `PaintColrLayers` fan-out, a
+//! - **Budget.** Every paint visited (a layer of a `PaintColrLayers` is visited as its paint;
+//!   a version 0 layer counts as one) counts one operation; past [`MAX_OPS`] the glyph is
+//!   refused. The pixel work the visits ask for is bounded per caption separately
+//!   (`paint::MAX_WORK`, reckoned by the bounds pass). A shared sub-graph (a `PaintColrLayers` fan-out, a
 //!   `PaintComposite` whose source and backdrop are one paint) is walked again at each use, so a
 //!   tiny font could otherwise ask for 2^60 fills; skrifa bounds only the depth. Depth is bounded
 //!   by [`MAX_DEPTH`], and a glyph or layer that reaches itself again is a cycle: refused.
@@ -211,8 +213,12 @@ impl Walk<'_, '_> {
         };
         match p {
             Paint::ColrLayers(l) => {
-                let first = l.first_layer_index() as usize;
-                for i in first..first + usize::from(l.num_layers()) {
+                // `first + num` past `usize` (wasm32: u32::MAX + n) is no layer list: refused.
+                let first = usize::try_from(l.first_layer_index()).map_err(|_| Refused::Read)?;
+                let end = first
+                    .checked_add(usize::from(l.num_layers()))
+                    .ok_or(Refused::Read)?;
+                for i in first..end {
                     let (child, id) = self.colr.v1_layer(i)?;
                     self.enter(id)?;
                     self.walk(&child, depth + 1, c)?;

@@ -280,6 +280,12 @@ pub enum Hostile {
     DegenerateLinear,
     /// The square filled with a solid yellow under a singular (all-zero) transform.
     SingularSolid,
+    /// The square in orange, then a `PaintColrLayers(2, u32::MAX)`: its last index past every
+    /// index (wraps on a 32-bit `usize`).
+    LayerOverflow,
+    /// 39 `PaintColrLayers` of 250 layers each, all one shared sweep gradient filling the clip
+    /// box: 9,750 fills, under the operation budget, past the pixel-work budget at large sizes.
+    SweepWork,
 }
 
 fn with_clip(mut table: Colr, clip: ClipBox) -> Vec<u8> {
@@ -378,6 +384,28 @@ pub fn test_colr_hostile(case: Hostile) -> Vec<u8> {
             );
             let layers = vec![glyph('a', Paint::solid(1, f2(1.0))), degenerate];
             with_clip(v1_only(Paint::colr_layers(2, 0), layers), clip())
+        }
+        Hostile::LayerOverflow => {
+            let layers = vec![
+                glyph('a', Paint::solid(1, f2(1.0))),
+                Paint::colr_layers(2, u32::MAX),
+            ];
+            with_clip(v1_only(Paint::colr_layers(2, 0), layers), clip())
+        }
+        Hostile::SweepWork => {
+            let sweep = Paint::sweep_gradient(
+                line(
+                    Extend::Repeat,
+                    &[(0.0, 0, 1.0), (0.5, 3, 1.0), (1.0, 1, 1.0)],
+                ),
+                w(500),
+                w(400),
+                f2(0.0),
+                f2(1.0),
+            );
+            let mut layers: Vec<Paint> = (0..39).map(|_| Paint::colr_layers(250, 39)).collect();
+            layers.extend((0..250).map(|_| sweep.clone()));
+            with_clip(v1_only(Paint::colr_layers(39, 0), layers), clip())
         }
         Hostile::SingularSolid => {
             let zero = Fixed::from_f64(0.0);

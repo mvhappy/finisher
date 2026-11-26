@@ -161,13 +161,19 @@ pub(crate) fn place<'a>(
 /// `glyph` (a `COLR` glyph with a box) planned in `plan` like a strike's image (4 B a pixel);
 /// `None` when it paints nothing.
 pub(crate) fn place_colr<'a>(
-    glyph: crate::colr::Glyph<'a>,
+    mut glyph: crate::colr::Glyph<'a>,
     plan: &mut Plan,
+    budget: &std::cell::Cell<f64>,
 ) -> Result<Option<Planned<'a>>, CoreError> {
     let Some([left, top, right, bottom]) = glyph.rect else {
         return Ok(None);
     };
+    // Its box is planned first (past the raster limits the caption fails, as for a bitmap),
+    // then its painting's work is taken from the caption's budget (past it: nothing drawn).
     plan.add_weighted("emoji", [left, top, right, bottom], 4.0)?;
+    if !glyph.charge(budget) {
+        return Ok(None);
+    }
     Ok(Some(Planned {
         left: left as i32,
         top: top as i32,

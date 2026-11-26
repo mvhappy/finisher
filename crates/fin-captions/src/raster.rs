@@ -277,6 +277,9 @@ pub(crate) struct Faces<'a> {
         Option<Colr<'a>>,
     )>,
     ctx: ScaleContext,
+    /// The pixel work the caption's `COLR` glyphs have left (`colr`: one budget for the block
+    /// and its quads).
+    colr_work: std::cell::Cell<f64>,
 }
 
 impl<'a> Faces<'a> {
@@ -285,6 +288,7 @@ impl<'a> Faces<'a> {
             fonts,
             refs: Vec::new(),
             ctx: ScaleContext::new(),
+            colr_work: std::cell::Cell::new(crate::colr::MAX_WORK),
         }
     }
 
@@ -363,6 +367,7 @@ impl<'a> Faces<'a> {
                             && let Some(e) = emoji::place_colr(
                                 c.glyph(g.id, ppem, pen_at(g, pen)?, first.weight, pen.foreground),
                                 plan,
+                                &self.colr_work,
                             )?
                         {
                             grow(&mut out.ink.fill, e.rect().map(f64::from));

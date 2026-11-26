@@ -10,9 +10,14 @@ use super::blend::composite;
 use super::walk::{Brush, Canvas, Stop};
 use super::{Affine, MAX_SCRATCH, box_path, outline};
 
-/// The most pixel work one glyph's painting may do: the sum, over its fills and clips, of the
-/// pixels each touches (its image's area each).
-pub(crate) const MAX_WORK: usize = 64 << 20;
+/// The most pixel work one caption's `COLR` glyphs may do together: the sum, over their fills,
+/// clips and layers, of the pixels each touches (a fill or clip its box, a layer the image).
+/// The bounds pass reckons each glyph's before it is painted, and a glyph past what is left
+/// draws nothing; about 0.1 µs a pixel at worst (a sweep gradient), so a caption stays under
+/// a second of painting whatever its fonts ask.
+pub(crate) const MAX_WORK: f64 = (6 << 20) as f64;
+/// The most outline points one glyph's clips may decode (each clip glyph's outline counts).
+pub(crate) const MAX_POINTS: usize = 1 << 18;
 /// The largest a clip path's coordinate may be, in px from the image (zeno's fixed point
 /// holds far more; a path past it is a glyph scaled out of all proportion: refused).
 pub(crate) const MAX_COORD: f32 = (1 << 20) as f32;
@@ -26,14 +31,18 @@ pub(super) struct Painter<'a, 'l> {
     pub(super) width: usize,
     pub(super) height: usize,
     pub(super) transforms: Vec<Affine>,
-    /// Open clips' coverage (0…1), each already times the one before.
-    pub(super) clips: Vec<Vec<f32>>,
+    /// Open clips: coverage (0…1) over its pixel box `[x0, y0, x1, y1]` only (row by row; zero
+    /// outside it), each already times the one before; `None` a clip that could not be made.
+    pub(super) clips: Vec<Option<(Vec<f32>, [usize; 4])>>,
     /// Open layers (premultiplied 0…1) with the mode each is composited down with.
     pub(super) layers: Vec<(Vec<[f32; 4]>, CompositeMode)>,
     /// Bytes held (layers, clips, the output to come), against [`MAX_SCRATCH`].
     pub(super) used: usize,
-    /// Pixel work done, against [`MAX_WORK`].
-    pub(super) work: usize,
+    /// Pixel work done, against `limit` (what the bounds pass reckoned for this glyph).
+    pub(super) work: f64,
+    pub(super) limit: f64,
+    /// Outline points decoded, against [`MAX_POINTS`].
+    pub(super) points: usize,
     pub(super) failed: bool,
     pub(super) scratch: Scratch,
 }
@@ -47,13 +56,32 @@ fn linear(c: f32) -> f32 {
     }
 }
 
-/// Linear light 0…1 to sRGB-encoded (`libm`).
-fn encoded(l: f32) -> f32 {
+/// Linear light 0…1 to sRGB-encoded, exactly (`libm`).
+fn encoded_exact(l: f32) -> f32 {
     if l <= 0.003_130_8 {
         l * 12.92
     } else {
         1.055 * libm::powf(l, 1.0 / 2.4) - 0.055
     }
+}
+
+/// The steps of [`encoded`]'s table over 0…1.
+const ENCODE_STEPS: usize = 4096;
+
+/// Linear light 0…1 to sRGB-encoded, per gradient pixel: [`encoded_exact`] at 4,097 points
+/// (made once with `libm`, the same bits everywhere), linearly between them (off by less than
+/// 1e-4, far below an 8-bit step). Three `powf` a pixel were most of a gradient's cost.
+fn encoded(l: f32) -> f32 {
+    static TABLE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        (0..=ENCODE_STEPS)
+            .map(|i| encoded_exact(i as f32 / ENCODE_STEPS as f32))
+            .collect()
+    });
+    let x = l.clamp(0.0, 1.0) * ENCODE_STEPS as f32;
+    let i = (x as usize).min(ENCODE_STEPS - 1);
+    let f = x - i as f32;
+    table[i] + (table[i + 1] - table[i]) * f
 }
 
 impl Painter<'_, '_> {
@@ -74,20 +102,28 @@ impl Painter<'_, '_> {
         !self.failed
     }
 
-    /// Does one pass over the image; past [`MAX_WORK`] the glyph fails.
-    fn work(&mut self) -> bool {
-        self.work = self.work.saturating_add(self.n());
-        if self.work > MAX_WORK {
+    /// Does `px` pixels of work; past the glyph's reckoned work the glyph fails.
+    fn work(&mut self, px: usize) -> bool {
+        self.work += px as f64;
+        if self.work > self.limit {
             self.failed = true;
         }
         !self.failed
     }
 
-    /// Opens a clip of `path` (box-local px): its coverage times the enclosing clip's. The
-    /// mask is rasterised at the image's size only (zeno clips to it); a path with a coordinate
-    /// that is not finite or past [`MAX_COORD`] fails the glyph.
+    /// The current clip's pixel box (the image without one).
+    fn rect(&self) -> [usize; 4] {
+        match self.clips.last() {
+            None => [0, 0, self.width, self.height],
+            Some(Some(c)) => c.1,
+            Some(None) => [0, 0, 0, 0],
+        }
+    }
+
+    /// Opens a clip of `path` (box-local px): its coverage times the enclosing clip's, over the
+    /// path's box within the enclosing clip's only (the mask, the plane and the work are that
+    /// box's); a path with a coordinate that is not finite or past [`MAX_COORD`] fails the glyph.
     fn clip(&mut self, path: Option<Vec<Command>>) {
-        let n = self.n();
         let finite = |p: &zeno::Point| {
             p.x.is_finite() && p.y.is_finite() && p.x.abs() <= MAX_COORD && p.y.abs() <= MAX_COORD
         };
@@ -102,30 +138,61 @@ impl Painter<'_, '_> {
         if !sane {
             self.failed = true;
         }
-        // The plane, and the 8-bit mask while it is made.
-        if self.failed || !self.take(5 * n) || !self.work() {
-            self.clips.push(Vec::new());
+        if let Some(p) = &path {
+            self.points = self.points.saturating_add(p.len());
+            if self.points > MAX_POINTS {
+                self.failed = true;
+            }
+        }
+        // The pixel box: the path's (control points: a cover) within the enclosing clip's.
+        let [ox0, oy0, ox1, oy1] = self.rect();
+        let rect = match path.as_deref().and_then(super::path_bounds) {
+            Some([l, t, r, b]) if sane => {
+                let c = |v: f32, lo: usize, hi: usize| (v.max(lo as f32).min(hi as f32)) as usize;
+                let (x0, y0) = (c(l.floor(), ox0, ox1), c(t.floor(), oy0, oy1));
+                let (x1, y1) = (c(r.ceil(), ox0, ox1).max(x0), c(b.ceil(), oy0, oy1).max(y0));
+                [x0, y0, x1, y1]
+            }
+            _ => [ox0, oy0, ox0, oy0],
+        };
+        let (rw, rh) = (rect[2] - rect[0], rect[3] - rect[1]);
+        let a = rw * rh;
+        // The plane, and the 8-bit mask while it is made: both the box's.
+        if self.failed
+            || matches!(self.clips.last(), Some(None))
+            || !self.take(5 * a)
+            || !self.work(a)
+        {
+            self.clips.push(None);
             return;
         }
-        let mut cover = vec![0.0f32; n];
-        if let Some(path) = path {
+        let mut cover = vec![0.0f32; a];
+        if let Some(path) = path
+            && a > 0
+        {
             let (data, _) = zeno::Mask::with_scratch(&path, &mut self.scratch)
                 .style(Style::Fill(Fill::NonZero))
-                .size(self.width as u32, self.height as u32)
+                .offset(zeno::Vector::new(-(rect[0] as f32), -(rect[1] as f32)))
+                .size(rw as u32, rh as u32)
                 .render();
             for (c, v) in cover.iter_mut().zip(&data) {
                 *c = f32::from(*v) / 255.0;
             }
         }
-        self.used = self.used.saturating_sub(n);
-        if let Some(outer) = self.clips.last()
-            && outer.len() == n
-        {
-            for (c, o) in cover.iter_mut().zip(outer) {
-                *c *= *o;
+        self.used = self.used.saturating_sub(a);
+        if let Some(Some((outer, [ox0, oy0, ox1, _]))) = self.clips.last() {
+            let ow = ox1 - ox0;
+            for y in 0..rh {
+                let o = (rect[1] + y - oy0) * ow + (rect[0] - ox0);
+                for (c, v) in cover[y * rw..(y + 1) * rw]
+                    .iter_mut()
+                    .zip(&outer[o..o + rw])
+                {
+                    *c *= *v;
+                }
             }
         }
-        self.clips.push(cover);
+        self.clips.push(Some((cover, rect)));
     }
 
     /// Palette entry `index` (`0xFFFF`: the foreground) at `alpha`: straight sRGB and alpha.
@@ -158,27 +225,34 @@ impl Painter<'_, '_> {
         ]
     }
 
-    /// The colour line `stops` at `t` (already extended): interpolated in linear light,
-    /// premultiplied, then encoded back to premultiplied sRGB.
-    fn line(&self, stops: &[Stop], t: f32) -> [f32; 4] {
+    /// `stops` in linear light, premultiplied, once per fill.
+    fn line_of(&self, stops: &[Stop]) -> Vec<(f32, [f32; 4])> {
+        stops.iter().map(|s| (s.offset, self.stop(s))).collect()
+    }
+}
+
+/// The colour line `stops` (offsets and linear premultiplied colours, [`Painter::line_of`])
+/// at `t` (already extended): interpolated in linear light, premultiplied, then encoded back
+/// to premultiplied sRGB.
+fn line(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
+    {
         let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
             return [0.0; 4];
         };
-        let lin = if t <= first.offset {
-            self.stop(first)
-        } else if t >= last.offset {
-            self.stop(last)
+        let lin = if t <= first.0 {
+            first.1
+        } else if t >= last.0 {
+            last.1
         } else {
-            let mut out = self.stop(last);
+            let mut out = last.1;
             for w in stops.windows(2) {
-                let (a, b) = (&w[0], &w[1]);
-                if t >= a.offset && t <= b.offset {
-                    let (ca, cb) = (self.stop(a), self.stop(b));
-                    let span = b.offset - a.offset;
+                let ((ao, ca), (bo, cb)) = (w[0], w[1]);
+                if t >= ao && t <= bo {
+                    let span = bo - ao;
                     out = if span <= 0.0 {
                         cb
                     } else {
-                        let u = (t - a.offset) / span;
+                        let u = (t - ao) / span;
                         [0, 1, 2, 3].map(|k| ca[k] + (cb[k] - ca[k]) * u)
                     };
                     break;
@@ -266,17 +340,18 @@ impl Canvas for Painter<'_, '_> {
         self.clip(Some(path));
     }
     fn pop_clip(&mut self) {
-        if self.clips.pop().is_some() {
-            self.used = self.used.saturating_sub(4 * self.n());
+        if let Some(Some((c, _))) = self.clips.pop() {
+            self.used = self.used.saturating_sub(4 * c.len());
         }
     }
     fn fill(&mut self, brush: &Brush) {
-        if self.failed || !self.work() {
-            return;
-        }
         let (w, h) = (self.width, self.height);
-        if self.clips.last().is_some_and(|c| c.len() != w * h) {
+        if matches!(self.clips.last(), Some(None)) {
             return; // a clip that could not be made
+        }
+        let [x0, y0, x1, y1] = self.rect();
+        if self.failed || !self.work((x1 - x0) * (y1 - y0)) {
+            return;
         }
         // A solid colour needs no inverse: it fills its clip under any transform (review S8).
         let inv = match brush {
@@ -290,12 +365,23 @@ impl Canvas for Painter<'_, '_> {
             Brush::Solid { index, alpha } => Some(self.colour(*index, *alpha)),
             _ => None,
         };
+        let lin = match brush {
+            Brush::Linear { stops, .. }
+            | Brush::Radial { stops, .. }
+            | Brush::Sweep { stops, .. } => self.line_of(stops),
+            Brush::Solid { .. } => Vec::new(),
+        };
         let mut layer = std::mem::take(&mut self.layers.last_mut().expect("the base layer").0);
-        let clip = self.clips.last();
-        for py in 0..h {
-            for px in 0..w {
+        if layer.len() != w * h {
+            self.layers.last_mut().expect("the base layer").0 = layer;
+            return; // a layer that could not be made
+        }
+        let clip = self.clips.last().and_then(|c| c.as_ref()).map(|c| &c.0);
+        let cw = x1 - x0;
+        for py in y0..y1 {
+            for px in x0..x1 {
                 let i = py * w + px;
-                let cover = clip.map_or(1.0, |c| c[i]);
+                let cover = clip.map_or(1.0, |c| c[(py - y0) * cw + (px - x0)]);
                 if cover <= 0.0 {
                     continue;
                 }
@@ -306,7 +392,7 @@ impl Canvas for Painter<'_, '_> {
                         Brush::Linear {
                             p0,
                             p1,
-                            stops,
+                            stops: _,
                             extend: e,
                         },
                     ) => {
@@ -317,7 +403,7 @@ impl Canvas for Painter<'_, '_> {
                             continue; // a guard: the walk refuses degenerate lines
                         }
                         let t = ((x - p0.0) * dx + (y - p0.1) * dy) / len2;
-                        self.line(stops, extend(t, *e))
+                        line(&lin, extend(t, *e))
                     }
                     (
                         None,
@@ -326,13 +412,13 @@ impl Canvas for Painter<'_, '_> {
                             r0,
                             c1,
                             r1,
-                            stops,
+                            stops: _,
                             extend: e,
                         },
                     ) => {
                         let (x, y) = inv.apply(px as f32 + 0.5, py as f32 + 0.5);
                         match radial_t(x, y, *c0, *r0, *c1, *r1) {
-                            Some(t) => self.line(stops, extend(t, *e)),
+                            Some(t) => line(&lin, extend(t, *e)),
                             None => continue,
                         }
                     }
@@ -342,7 +428,7 @@ impl Canvas for Painter<'_, '_> {
                             c,
                             start,
                             end,
-                            stops,
+                            stops: _,
                             extend: e,
                         },
                     ) => {
@@ -358,7 +444,7 @@ impl Canvas for Painter<'_, '_> {
                         } else {
                             (deg - start) / span
                         };
-                        self.line(stops, extend(t, *e))
+                        line(&lin, extend(t, *e))
                     }
                     (None, Brush::Solid { .. }) => unreachable!("solid colours are taken above"),
                 };
@@ -385,7 +471,7 @@ impl Canvas for Painter<'_, '_> {
         }
         let (src, mode) = self.layers.pop().expect("an open layer");
         self.used = self.used.saturating_sub(16 * src.len());
-        if self.failed || !self.work() {
+        if self.failed || !self.work(self.n()) {
             return;
         }
         let dst = &mut self.layers.last_mut().expect("the base layer").0;
