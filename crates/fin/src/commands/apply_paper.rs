@@ -4,7 +4,7 @@
 //! transaction: `quotes` are its `--quote`s, `words` its ranges. The clip's own transcript is
 //! read (`transcripts::fetch`, every page, validated); a quote is matched in the words the clip
 //! shows; `compose::paper_edit` plans the splits and ripple deletes, whose `$cut<k>` gain the
-//! edit's index (`$cut2_0`). `resolved` is `transcript.cut`'s part (`{clip, mode, ranges:
+//! edit's index (`$cut1_0`). `resolved` is `transcript.cut`'s part (`{clip, mode, ranges:
 //! [{fromWord, toWord, text, sourceMs, span?}], cuts: [{fromWord, toWord, span}], artifact,
 //! outcome?}`); an edit that removes nothing is `outcome: noop`, and an apply whose every edit is
 //! one answers `{kind: noop}`.

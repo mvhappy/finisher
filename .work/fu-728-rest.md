@@ -11,4 +11,4 @@ Blockers/questions:
 - O3 reach half waits on 8C Tasks 17-run/18; #728 stays open for it.
 - merge_source fix (merged+retyped block) needs a schema gate: owner.
 
-Last verification: fin-core all pass (transcript_captions 33); clippy, fmt clean.
+Last verification: fin-core all pass; fin cli_transcript, cli_apply_paper (9), catalogue_details pass with server; clippy, fmt clean.
