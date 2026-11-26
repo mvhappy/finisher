@@ -368,7 +368,7 @@ impl Store {
             #[cfg(any(test, feature = "test-hooks"))]
             fail_after_apply: false,
             #[cfg(any(test, feature = "test-hooks"))]
-            before_commit: None,
+            hooks: Default::default(),
             namespace: None,
         }
     }
@@ -390,7 +390,17 @@ impl Store {
         crate::history::ensure_incarnation(&self.conn)?;
         crate::project_file::db_genesis_hash(&self.conn)?;
         self.note_unexported_at_rest();
-        self.try_acquire();
+        // Leases are acquired on demand (spec 4 §4.9.3): an open takes only the restart
+        // shortcut's re-takes (our own records of an earlier run with rows unexported); a
+        // create takes `main`'s, as any new branch's creator takes its lease.
+        if !self.file_old && !self.newer_format() && self.shared_refusal().is_none() {
+            self.restart_leases();
+            self.acquire_unexported();
+            if file.is_none() {
+                let _ = self.acquire(MAIN);
+            }
+            self.observe_main();
+        }
         if self.rebuilt.is_some() {
             self.queue_rebuilt();
         }
@@ -399,7 +409,8 @@ impl Store {
             && (file.genesis.is_none() || self.sync_marker.is_some())
             && !file.is_newer()
             && !file.is_old()
-            && self.export.lease.quick_check().is_ok()
+            // A write of the project file: under `main`'s lease, taken for it.
+            && self.acquire(MAIN).is_ok()
         {
             self.backfill_genesis(file)?;
         }

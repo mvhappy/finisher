@@ -45,8 +45,7 @@ pub(super) fn resolve_branches(
     #[cfg(any(test, feature = "test-hooks"))] fail_rewind: &mut bool,
     heads: &mut HashMap<String, Head>,
     by_branch: &mut HashMap<String, Vec<SegRef>>,
-    held: Option<u64>,
-    holds: bool,
+    held_by_branch: &std::collections::BTreeMap<String, u64>,
     tops: &LeaseTops,
     kind: StorageKind,
 ) -> Result<PassOut, StoreError> {
@@ -114,6 +113,9 @@ pub(super) fn resolve_branches(
             .unwrap_or_default();
         let line = known::line(txn, &branch)?;
         let fork = known::fork_point(txn, &branch)?;
+        // The epoch rule's own lease is the branch's (spec 4 §4.9.3: epochs are per branch).
+        let held = held_by_branch.get(&branch).copied();
+        let holds = held.is_some();
         let key = Key {
             segs: segs.iter().map(|s| s.hash().to_string()).collect(),
             line,
@@ -137,7 +139,8 @@ pub(super) fn resolve_branches(
         let mut res = resolve(&segs, &build(ctx, &key.line)?);
         resolves += 1;
         let mut rewound = vec![];
-        if let Some(lost) = rewind::eligible(ctx, &branch, &res, held, key.lease_top, kind)? {
+        let held_of = |b: &str| held_by_branch.get(b).copied();
+        if let Some(lost) = rewind::eligible(ctx, &branch, &res, &held_of, key.lease_top, kind)? {
             rewound.push(rewind::run(ctx, &branch, &lost, &segs)?);
             let cause = orphaned::Cause::applied_line(lost.winner_epoch());
             rewound.extend(orphaned::orphan(ctx, by_branch, lost.children(), &cause)?);

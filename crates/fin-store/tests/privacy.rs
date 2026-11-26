@@ -382,6 +382,8 @@ fn a_copy_waits_for_its_sources_files() {
         }
         renew(|n| e.data(n), how);
         let mut b = e.open(if how == Renewal::Copy { "b" } else { "a" });
+        // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+        b.acquire_for_test(fin_store::MAIN);
         let wait = match how {
             Renewal::Copy => Some(ReadOnlyReason::CatchingUp),
             Renewal::Reset => None,

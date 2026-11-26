@@ -5,9 +5,11 @@
 //! store's [write guard](crate::guard) inside the transaction, dry runs included.
 //!
 //! A real write checks, in this order: the dedupe on its first txId, the read-only state, the
-//! lease fence (the full check runs before the database lock is taken, trusted for
-//! [`TRUSTS_CHECK`]), the dedupe again under the lock, the fence's answer; then runs the
-//! operation, re-checks the lease in memory at the same epoch, and commits. A **dry run**
+//! leases of the branches it changes, acquired if not held and fenced (the full check runs
+//! before the database lock is taken, trusted for [`TRUSTS_CHECK`]; [`leases`]), the dedupe
+//! again under the lock, each branch's answer as the operation reaches it; then re-checks every
+//! fenced lease in memory at the same epoch, and commits. A branch's records carry its own
+//! lease's epoch (spec 4 §4.9.3 "Epochs are per branch"). A **dry run**
 //! (Decision 26) plans against the local database in a transaction that is rolled back, with
 //! no read-only, lease or fence check, so it also works on a follower. It is IMMEDIATE too:
 //! planning writes (ids, filled diffs, index rows), and a DEFERRED transaction that read first
@@ -21,7 +23,7 @@
 //! transaction, so those derived diffs persist even around a dry run on a follower. They are
 //! what a replay computes, so that changes no state.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fin_core::branch::BranchInfo;
 use fin_core::{CommittedTx, CoreError, Diff, Link, Op, Project, Tx};
@@ -31,7 +33,9 @@ use crate::branch::lineage;
 use crate::db::{self, SNAPSHOT_EVERY};
 use crate::{Head, ReadOnlyReason, Store, StoreError, branch_not_found, refresh};
 
+mod leases;
 mod refuse;
+pub(crate) use leases::refusal as lease_refusal;
 pub(crate) use refuse::writable;
 
 /// How old a passed lease check a write may rely on. Safe because a write only touches the
@@ -70,8 +74,16 @@ pub(crate) struct Draft {
 /// What an operation inside [`Store::write`] works with.
 pub(crate) struct WriteCtx<'a> {
     pub txn: &'a Transaction<'a>,
-    /// The lease epoch rows are written at; `None` in a dry run (rows at 0, rolled back).
-    pub epoch: Option<u64>,
+    /// Whether rows are written at lease epochs: not in a dry run or a write whose refusal is
+    /// held back (rows at 0, rolled back).
+    leased: bool,
+    /// Per branch of the write's set ([`leases`]): the epoch its rows are written at, or its
+    /// lease's refusal.
+    epochs: BTreeMap<String, Result<u64, CoreError>>,
+    /// Branches this round changed that are not in its set: the write runs again with them.
+    needs: BTreeSet<String>,
+    /// A lease refusal this round handed out: the write is refused even if `f` caught it.
+    met: Option<CoreError>,
     /// Read by the history operations to shape their reports.
     pub dry_run: bool,
     /// `committedAt` of every record of this write (unix ms).
@@ -226,13 +238,8 @@ impl WriteCtx<'_> {
         )?;
         record.placements = placements;
         let link = db::committed_link(&record)?;
-        let tip = db::insert_tx(
-            self.txn,
-            &d.branch,
-            &record,
-            &d.diff,
-            self.epoch.unwrap_or(0),
-        )?;
+        let epoch = self.epoch_of(&d.branch)?;
+        let tip = db::insert_tx(self.txn, &d.branch, &record, &d.diff, epoch)?;
         crate::branch::index::absorb(self.txn, &d.branch, seq, &record, &tip)?;
         self.touched.record(&d.branch, link.as_deref());
         // A snapshot of the new head's own state: the head rests on it now.
@@ -275,33 +282,75 @@ fn committed(conn: &Connection, tx_id: &str) -> Result<bool, StoreError> {
         .exists(params![tx_id])?)
 }
 
+/// The write path's test hooks ([`Store::before_next_commit_for_test`],
+/// [`Store::before_next_lease_check_for_test`]).
+#[cfg(any(test, feature = "test-hooks"))]
+#[derive(Default)]
+pub(crate) struct WriteHooks {
+    before_commit: Option<Box<dyn FnOnce() + Send>>,
+    before_lease_check: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// One round of a write ([`leases`]): its answer, or the branches it changed outside its set.
+enum Round<R> {
+    Done(Option<R>),
+    Needs(BTreeSet<String>),
+}
+
 impl Store {
     /// Runs `f` as one write (module docs). A record with txId `first_tx_id` already
     /// committed answers `Ok(None)` before anything else, without running `f`. Real writes:
-    /// the read-only check (`PROJECT_READ_ONLY`), `lease.fence_write`, an IMMEDIATE
-    /// transaction, `f`, `lease.quick_check()` at the same epoch (`PROJECT_READ_ONLY`,
-    /// reason `LEASE_LOST`), commit; then the heads `f` moved are cached. `dry_run`: an
-    /// IMMEDIATE transaction with no read-only, lease or fence check (`epoch: None`), `f`,
-    /// rollback; nothing is cached or consumed. Any error rolls everything back. Each `Ok`
-    /// return notes its [`WriteOutcome`]; an error leaves none.
+    /// the read-only check (`PROJECT_READ_ONLY`), the leases of `targets` (references of the
+    /// branches the write changes; [`leases`] finds any others) acquired and fenced, an
+    /// IMMEDIATE transaction, `f`, every fenced lease checked in memory at its epoch
+    /// (`PROJECT_READ_ONLY`, reason `LEASE_LOST`, `details.branch`), commit; then the heads `f`
+    /// moved are cached. `dry_run`: an IMMEDIATE transaction with no read-only, lease or fence
+    /// check (rows at epoch 0), `f`, rollback; nothing is cached or consumed. Any error rolls
+    /// everything back. `f` may run more than once (each run but the last rolled back). Each
+    /// `Ok` return notes its [`WriteOutcome`]; an error leaves none.
     pub(crate) fn write<R>(
         &mut self,
         first_tx_id: &str,
         dry_run: bool,
-        f: impl FnOnce(&mut WriteCtx<'_>) -> Result<R, StoreError>,
+        targets: &[&str],
+        mut f: impl FnMut(&mut WriteCtx<'_>) -> Result<R, StoreError>,
     ) -> Result<Option<R>, StoreError> {
         self.write_outcome = None;
         self.seen_through = None;
+        let mut want = if dry_run {
+            BTreeSet::new()
+        } else {
+            self.resolve_targets(targets)
+        };
+        for _ in 0..leases::ROUNDS {
+            match self.write_round(first_tx_id, dry_run, &want, &mut f)? {
+                Round::Done(out) => return Ok(out),
+                Round::Needs(more) => want.extend(more),
+            }
+        }
+        let b = want.iter().next().map_or(crate::MAIN, String::as_str);
+        let why = "the branches this write changes could not be leased together";
+        Err(leases::lost(&self.project_id, b, why).into())
+    }
+
+    fn write_round<R>(
+        &mut self,
+        first_tx_id: &str,
+        dry_run: bool,
+        want: &BTreeSet<String>,
+        f: &mut impl FnMut(&mut WriteCtx<'_>) -> Result<R, StoreError>,
+    ) -> Result<Round<R>, StoreError> {
         // A retry of a committed write is answered whatever the state (it writes nothing).
         if committed(&self.conn, first_tx_id)? {
             self.write_outcome = Some(WriteOutcome::Deduped);
-            return Ok(None);
+            return Ok(Round::Done(None));
         }
         let mut deferred = None;
-        // The lease reason behind `deferred`, kept after `f` takes the refusal.
+        // The reason behind `deferred`, kept after `f` takes the refusal.
         let mut held_back = None;
-        let fenced = if dry_run {
-            None
+        let mut fenced = leases::Fenced::default();
+        let leased = if dry_run {
+            false
         } else {
             // A twin answers `SERVER_ID_SHARED`, not the lease it released (spec 4 §4.9.1).
             if let Some(e) = self.shared_refusal() {
@@ -310,7 +359,13 @@ impl Store {
             if let Some(reason) = self.project_read_only() {
                 return Err(crate::import::read_only_error(&self.project_id, reason));
             }
-            if let Some(reason) = self.lease_read_only() {
+            // A device claims its id namespace before its first id (spec 4 §4.9.1).
+            if self.namespace.is_none() {
+                self.ensure_namespace()?;
+            }
+            // Acquisitions read the folder: before the database write lock is taken.
+            let refused = self.acquire_set(want)?;
+            if let Some(reason) = self.gate_read_only() {
                 let e = crate::import::read_only_error(&self.project_id, reason);
                 if !self.branch_reasons_possible() {
                     return Err(e);
@@ -320,20 +375,14 @@ impl Store {
                 // and which branch this write changes is known only inside `f`: it runs
                 // rolled back.
                 deferred = Some(e);
-            }
-            if deferred.is_none() {
-                // A device claims its id namespace before its first id (spec 4 §4.9.1).
-                if self.namespace.is_none() {
-                    self.ensure_namespace()?;
-                }
-                // The full fence reads the folder (seconds on a slow share), so it runs
-                // before the database write lock is taken; its answer is applied after the
-                // dedupe below. The fence marks the write in flight on `main`'s activity and
-                // keeps it marked until the commit lands or rolls back (no idle release between).
-                Some(self.export.lease.fence_write(TRUSTS_CHECK))
             } else {
-                None
+                // The full fences read the folder (seconds on a slow share): before the lock
+                // too; each answer is applied as `f` reaches its branch. A fence marks the write
+                // in flight on its branch's activity and keeps it marked until the commit lands
+                // or rolls back (no idle release between).
+                fenced = self.fence_set(want, refused);
             }
+            deferred.is_none()
         };
         // A plan on a device that has claimed nothing (a follower) mints under the tag its
         // claim would take (spec 4 §4.9.1), set in its rolled-back transaction only.
@@ -349,24 +398,21 @@ impl Store {
         if committed(&txn, first_tx_id)? {
             drop(txn);
             self.write_outcome = Some(WriteOutcome::Deduped);
-            return Ok(None);
+            return Ok(Round::Done(None));
         }
         if let Some(tag) = &planned {
             db::set_meta(&txn, crate::counters::NAMESPACE_TAG, tag)?;
         }
-        let fence = fenced
-            .transpose()
-            .map_err(|e| crate::import::lease_lost_error(&self.project_id, &e))?;
-        let epoch = fence
-            .as_ref()
-            .map(crate::lease::activity::WriteFence::epoch);
         let measurer = self.measurer.clone();
         let mut ctx = WriteCtx {
             measurer,
             guard: self.guard.clone(),
             when_lost: self.when_lost,
             txn: &txn,
-            epoch,
+            leased,
+            epochs: std::mem::take(&mut fenced.epochs),
+            needs: BTreeSet::new(),
+            met: None,
             dry_run,
             now: crate::commit::now_ms(),
             cache: self.heads.get_mut(),
@@ -390,38 +436,42 @@ impl Store {
             txn.rollback()?;
             return Err(e);
         }
+        if let Some(e) = ctx.met.take() {
+            drop(ctx);
+            txn.rollback()?;
+            return Err(e.into());
+        }
+        if !ctx.needs.is_empty() {
+            // Branches outside the set: acquired, then the write runs again ([`leases`]).
+            let needs = std::mem::take(&mut ctx.needs);
+            drop(ctx);
+            txn.rollback()?;
+            return Ok(Round::Needs(needs));
+        }
         ctx.settle()?;
         let WriteCtx {
             staged,
             seen_through,
             ..
         } = ctx;
-        let Some(epoch) = epoch else {
+        if !leased {
             txn.rollback()?;
             if !dry_run {
-                // A real write without an epoch had its lease refusal held back: `f` met it
-                // and may have caught it, but the write is refused all the same, never a
-                // silent plan.
+                // A real write without leases had its refusal held back: `f` met it and may
+                // have caught it, but the write is refused all the same, never a silent plan.
                 let reason = held_back.unwrap_or(ReadOnlyReason::LeaseLost);
                 return Err(crate::import::read_only_error(&self.project_id, reason));
             }
             self.write_outcome = Some(WriteOutcome::Planned);
-            return Ok(Some(out));
-        };
-        // In memory only, under the lock: still the same lease, not lost since (the
-        // heartbeat or another check may have seen a newer claim) and not past its self-fence
-        // deadline.
-        match self.export.lease.quick_check() {
-            Ok(e) if e == epoch => {}
-            Ok(e) => {
-                let cause = CoreError::new(
-                    "LEASE_LOST",
-                    format!("the lease changed from epoch {epoch} to {e} during the write"),
-                );
-                return Err(crate::import::lease_lost_error(&self.project_id, &cause));
-            }
-            Err(e) => return Err(crate::import::lease_lost_error(&self.project_id, &e)),
+            return Ok(Round::Done(Some(out)));
         }
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(f) = self.hooks.before_lease_check.take() {
+            f();
+        }
+        // In memory only, under the lock: still the same leases, not lost since (a beat or
+        // another check may have seen a newer claim) and not past their self-fence deadline.
+        leases::recheck_set(&self.export.leases, &self.project_id, &fenced)?;
         #[cfg(any(test, feature = "test-hooks"))]
         if std::mem::take(&mut self.fail_after_apply) {
             // Dropping `txn` rolls back, exactly as a crash before the commit would.
@@ -434,16 +484,18 @@ impl Store {
         // Held through the commit: a credential ended meanwhile waits for it (`crate::guard`).
         let _live = crate::guard::live_credential(&self.guard)?;
         #[cfg(any(test, feature = "test-hooks"))]
-        if let Some(f) = self.before_commit.take() {
+        if let Some(f) = self.hooks.before_commit.take() {
             f();
         }
         txn.commit()?;
-        self.ctl.note_committed();
-        drop(fence);
+        for b in staged.keys() {
+            self.ctl.note_committed(b);
+        }
+        drop(fenced);
         self.heads.get_mut().extend(staged);
         self.write_outcome = Some(WriteOutcome::Written);
         self.seen_through = seen_through;
-        Ok(Some(out))
+        Ok(Round::Done(Some(out)))
     }
 }
 
@@ -452,7 +504,14 @@ impl Store {
     /// before the SQLite commit (a write in flight, `crate::guard`).
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn before_next_commit_for_test(&mut self, f: impl FnOnce() + Send + 'static) {
-        self.before_commit = Some(Box::new(f));
+        self.hooks.before_commit = Some(Box::new(f));
+    }
+
+    /// Test hook: the next real write runs `f` under its database lock right before it checks
+    /// its leases in memory (between its fences and its commit, U2 stage 3 Task 6).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn before_next_lease_check_for_test(&mut self, f: impl FnOnce() + Send + 'static) {
+        self.hooks.before_lease_check = Some(Box::new(f));
     }
 }
 

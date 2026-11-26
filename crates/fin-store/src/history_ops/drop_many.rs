@@ -111,7 +111,9 @@ impl Store {
         let chunks = cut(&r, chunk)?;
         let first = record_id(&r.tx_id, 1);
         loop {
-            if let Some(committed) = self.write(&first, r.dry_run, |ctx| plan(ctx, &r, &chunks))? {
+            if let Some(committed) =
+                self.write(&first, r.dry_run, &[&r.into], |ctx| plan(ctx, &r, &chunks))?
+            {
                 return Ok(DropManyReport {
                     group_id: r.tx_id.clone(),
                     committed,

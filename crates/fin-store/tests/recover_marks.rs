@@ -98,6 +98,8 @@ fn split(
         e.advance(2);
         waited += 2;
         e.poll(&mut b);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        b.acquire_for_test(fin_store::MAIN);
     }
     e.advance(10);
     e.poll(&mut b);

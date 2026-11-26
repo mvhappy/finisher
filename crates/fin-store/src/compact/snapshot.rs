@@ -124,7 +124,7 @@ pub(super) fn place<A: StoreAccess, T>(
     };
     // Without the store: the fence, then the snapshot encoded, hashed and written.
     planned.at(Point::CompactSnapshotWrite);
-    let lease_epoch = match planned.check(0) {
+    let lease_epoch = match planned.check_in(branch, 0) {
         Fence::Held(e) => e,
         Fence::Lost(why) => return Ok(Some(Err(Step::Stopped(why)))),
     };

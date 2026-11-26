@@ -273,7 +273,7 @@ pub(super) fn orphans<A: StoreAccess>(
     }
     for d in &packs {
         planned.at(Point::CompactDelete);
-        if let Fence::Lost(why) = planned.check(d.epoch) {
+        if let Fence::Lost(why) = planned.check_in(branch, d.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
         let key = v.seg_dir.child(&d.name)?;

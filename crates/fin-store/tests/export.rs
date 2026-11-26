@@ -636,6 +636,8 @@ fn old_temp_files_are_removed() {
     commit(&mut s, "a");
     s.close().unwrap();
     let mut s = Store::open(&e.data, &e.dir).unwrap();
+    // The sweep runs under a held lease: taken as a write would (U2 stage 3 Task 6).
+    assert!(s.acquire_for_test(fin_store::MAIN));
     let dir = seg_dir(&e.dir);
     let old_mtime = dir.join(temp_name());
     let growing = dir.join(temp_name());

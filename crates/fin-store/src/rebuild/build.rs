@@ -226,7 +226,7 @@ fn build(
         (plan.kind, None),
         plan.opts,
     );
-    store.export.lease = export::StoreLease::default();
+    store.export.leases = export::StoreLeases::default();
     // The import pass stops between segments and records once cancelled.
     store.import.cancel = cancel.map(RebuildCancel::flag);
     let expected = db::meta(&store.conn, "genesisHash")?.unwrap_or_default();

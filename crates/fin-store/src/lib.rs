@@ -320,9 +320,9 @@ pub struct Store {
     phase: tick::Phase,
     #[cfg(any(test, feature = "test-hooks"))]
     fail_after_apply: bool,
-    /// Test hook ([`Store::before_next_commit_for_test`]).
+    /// Test hooks ([`Store::before_next_commit_for_test`] and its siblings).
     #[cfg(any(test, feature = "test-hooks"))]
-    before_commit: Option<Box<dyn FnOnce() + Send>>,
+    hooks: write::WriteHooks,
 }
 
 impl Store {

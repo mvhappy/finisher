@@ -1,6 +1,6 @@
 //! Export cadence, the lease seen by export, and the temp-file sweep.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -66,100 +66,163 @@ impl ExportPolicy {
     }
 }
 
-/// The lease as the store sees it: commit and export ask [`StoreLease::check`] for the epoch
-/// right before writing, and refuse when it fails. There is no way to get an epoch without
-/// that check. `None`: this server does not hold the lease (it follows, or lost it), and
-/// nothing is written. The store is the lease's only owner: replacing it with `None` lets the
-/// lease go (dropping a [`HeldLease`] releases nothing).
+/// The leases as the store sees them, one per branch it holds (spec 4 §4.9.3; U2 stage 3 Task
+/// 6): a commit fences its branch set ([`StoreLeases::fence_write`]) and an export each
+/// segment's branch ([`StoreLeases::fence`]) right before writing, and refuse when the check
+/// fails. There is no way to get an epoch without that check. A branch with no lease here is
+/// not held: nothing of it is written until a write acquires it. The store is the leases' only
+/// owner: removing one lets it go (dropping a [`HeldLease`] releases nothing).
 #[derive(Debug, Default)]
-pub(crate) struct StoreLease(pub(crate) Option<Box<dyn HeldLease>>);
+pub(crate) struct StoreLeases(BTreeMap<String, Box<dyn HeldLease>>);
 
-/// Why there is no epoch while no lease is held (`LEASE_LOST`; the reason reaches clients in
-/// its details).
-fn not_held() -> CoreError {
+/// Why there is no epoch while `branch`'s lease is not held (`LEASE_LOST`; the reason reaches
+/// clients in its details).
+fn not_held(branch: &str) -> CoreError {
     CoreError::from(LeaseLost::lost(
         crate::lease::LostKind::Unavailable,
-        "this server does not hold the lease",
+        format!("this server does not hold the lease of branch {branch}"),
     ))
 }
 
-impl StoreLease {
-    pub(crate) fn held(lease: Box<dyn HeldLease>) -> StoreLease {
-        StoreLease(Some(lease))
+impl StoreLeases {
+    /// `branch`'s lease, held or lost since (not yet dropped).
+    pub(crate) fn get(&self, branch: &str) -> Option<&dyn HeldLease> {
+        self.0.get(branch).map(AsRef::as_ref)
     }
 
-    /// The in-memory part of [`StoreLease::check`] ([`HeldLease::quick_check`]): for use under
+    /// `lease` is in force for `branch` now (replacing any other).
+    pub(crate) fn insert(&mut self, branch: &str, lease: Box<dyn HeldLease>) {
+        self.0.insert(branch.to_string(), lease);
+    }
+
+    /// Lets go of `branch`'s lease (returned to release it).
+    pub(crate) fn remove(&mut self, branch: &str) -> Option<Box<dyn HeldLease>> {
+        self.0.remove(branch)
+    }
+
+    /// Lets go of every lease (returned to release them).
+    pub(crate) fn take_all(&mut self) -> BTreeMap<String, Box<dyn HeldLease>> {
+        std::mem::take(&mut self.0)
+    }
+
+    /// Every branch with a lease here, held or lost since, in id order.
+    pub(crate) fn branches(&self) -> Vec<String> {
+        self.0.keys().cloned().collect()
+    }
+
+    /// Whether `branch`'s lease is held now (in memory).
+    pub(crate) fn holds(&self, branch: &str) -> bool {
+        self.quick_check(branch).is_ok()
+    }
+
+    /// Whether any lease is held now (in memory).
+    pub(crate) fn any_held(&self) -> bool {
+        self.0.values().any(|l| l.quick_check().is_ok())
+    }
+
+    /// The branches held now (in memory), in id order.
+    pub(crate) fn held(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|(_, l)| l.quick_check().is_ok())
+            .map(|(b, _)| b.clone())
+            .collect()
+    }
+
+    /// The in-memory part of [`StoreLeases::check`] ([`HeldLease::quick_check`]): for use under
     /// a database lock and per temp-file delete. No folder I/O.
-    pub(crate) fn quick_check(&self) -> Result<u64, CoreError> {
-        match &self.0 {
+    pub(crate) fn quick_check(&self, branch: &str) -> Result<u64, CoreError> {
+        match self.0.get(branch) {
             Some(l) => l.quick_check().map_err(CoreError::from),
-            None => Err(not_held()),
+            None => Err(not_held(branch)),
         }
     }
 
-    /// [`HeldLease::fence_write`]: the write marked in flight on the lease's activity, then a
-    /// full check up to `max_age` old trusted (commits only). Hold the [`WriteFence`] through
-    /// the commit.
-    pub(crate) fn fence_write(&self, max_age: Duration) -> Result<WriteFence, CoreError> {
-        match &self.0 {
+    /// [`HeldLease::fence_write`] of `branch`: the write marked in flight on the lease's
+    /// activity, then a full check up to `max_age` old trusted (commits only). Hold the
+    /// [`WriteFence`] through the commit.
+    pub(crate) fn fence_write(
+        &self,
+        branch: &str,
+        max_age: Duration,
+    ) -> Result<WriteFence, CoreError> {
+        match self.0.get(branch) {
             Some(l) => l.fence_write(Some(max_age)).map_err(CoreError::from),
-            None => Err(not_held()),
+            None => Err(not_held(branch)),
         }
     }
 
-    /// The current epoch if this server may write now, else why not (`LEASE_LOST`).
-    pub(crate) fn check(&self) -> Result<u64, CoreError> {
-        match &self.0 {
+    /// `branch`'s current epoch if this server may write it now, else why not (`LEASE_LOST`).
+    pub(crate) fn check(&self, branch: &str) -> Result<u64, CoreError> {
+        match self.0.get(branch) {
             Some(l) => l.check().map_err(CoreError::from),
-            None => Err(not_held()),
+            None => Err(not_held(branch)),
         }
     }
 
-    /// The fence of the lease in force, for folder I/O run without the store ([`Fence`]).
-    pub(crate) fn fence(&self) -> Fence {
-        Fence(self.0.as_ref().map(|l| l.fence()))
+    /// The fence of `branch`'s lease in force, for folder I/O run without the store ([`Fence`]).
+    pub(crate) fn fence(&self, branch: &str) -> Fence {
+        Fence {
+            branch: branch.to_string(),
+            lease: self.0.get(branch).map(|l| l.fence()),
+        }
     }
 
-    /// The lease in force unless it is a test lease (`Store::set_test_lease`): the one a poll
+    /// `branch`'s lease unless it is a test lease (`Store::set_test_lease`): the one a poll
     /// re-checks, a lost one is dropped, and a newer format or a twin lets go of.
-    pub(crate) fn real(&self) -> Option<&dyn HeldLease> {
-        let l = self.0.as_deref()?;
+    pub(crate) fn real(&self, branch: &str) -> Option<&dyn HeldLease> {
+        let l = self.0.get(branch)?.as_ref();
         #[cfg(any(test, feature = "test-hooks"))]
         if l.as_any().is::<crate::lease::authority::FixedLease>() {
             return None;
         }
         Some(l)
     }
+
+    /// Whether any lease here is a real one ([`StoreLeases::real`]).
+    pub(crate) fn any_real(&self) -> bool {
+        self.0.keys().any(|b| self.real(b).is_some())
+    }
 }
 
-/// [`StoreLease`]'s checks taken out of the store: a tick's folder I/O runs without the store
-/// lock (`crate::tick`), and every write in it is fenced by the lease that was in force when it
-/// was planned. One that the store let go (or replaced) since fails ([`LeaseFence`]).
+/// [`StoreLeases`]'s checks of one branch taken out of the store: a tick's folder I/O runs
+/// without the store lock (`crate::tick`), and every write in it is fenced by the lease of its
+/// branch that was in force when it was planned. One that the store let go (or replaced) since
+/// fails ([`LeaseFence`]).
 #[derive(Clone)]
-pub(crate) struct Fence(Option<Arc<dyn LeaseFence>>);
+pub(crate) struct Fence {
+    branch: String,
+    lease: Option<Arc<dyn LeaseFence>>,
+}
 
 impl Fence {
-    /// [`StoreLease::check`] (folder I/O).
+    /// [`StoreLeases::check`] (folder I/O).
     pub(crate) fn check(&self) -> Result<u64, CoreError> {
-        match &self.0 {
+        match &self.lease {
             Some(f) => f.check().map_err(CoreError::from),
-            None => Err(not_held()),
+            None => Err(not_held(&self.branch)),
         }
     }
 
-    /// [`StoreLease::quick_check`] (in memory).
+    /// [`StoreLeases::quick_check`] (in memory).
     pub(crate) fn quick_check(&self) -> Result<u64, CoreError> {
-        match &self.0 {
+        match &self.lease {
             Some(f) => f.quick_check().map_err(CoreError::from),
-            None => Err(not_held()),
+            None => Err(not_held(&self.branch)),
         }
     }
 
-    /// Whether `lease` (the store's now) is still the lease this fence was taken from.
-    pub(crate) fn is_current(&self, lease: &StoreLease) -> bool {
-        match (&self.0, &lease.0) {
+    /// The branch this fence is of.
+    pub(crate) fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    /// Whether the store's lease of this fence's branch now (in `leases`) is still the lease
+    /// this fence was taken from.
+    pub(crate) fn is_current(&self, leases: &StoreLeases) -> bool {
+        match (&self.lease, leases.get(&self.branch)) {
             (None, None) => true,
-            (Some(f), Some(l)) => f.is(l.as_ref()),
+            (Some(f), Some(l)) => f.is(l),
             _ => false,
         }
     }

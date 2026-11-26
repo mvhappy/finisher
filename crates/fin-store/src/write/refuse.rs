@@ -27,6 +27,7 @@ impl WriteCtx<'_> {
             ));
         }
         self.refuse_deferred()?;
+        self.refuse_lease(&info.id)?;
         crate::guard::check(&self.guard, info)?;
         self.refuse_catching_up(&info.id)?;
         self.refuse_partial(&info.id)
@@ -44,6 +45,45 @@ impl WriteCtx<'_> {
         match self.scopes.get(id) {
             Some(s) if !self.dry_run => Err(crate::scope::error(self.project_id, id, s)),
             _ => Ok(()),
+        }
+    }
+
+    /// The lease's refusal of branch `id` (`LEASE_HELD`, `LEASE_LOST`), after the subtree and
+    /// `REMOTE_OWNER` (spec 4 §4.9.3 precedence). A branch outside the write's set is noted for
+    /// the next round ([`super::leases`]).
+    pub(crate) fn refuse_lease(&mut self, id: &str) -> Result<(), StoreError> {
+        if !self.leased {
+            return Ok(());
+        }
+        match self.epochs.get(id) {
+            Some(Ok(_)) => Ok(()),
+            Some(Err(e)) => {
+                self.met.get_or_insert_with(|| e.clone());
+                Err(e.clone().into())
+            }
+            None => {
+                self.needs.insert(id.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    /// The epoch branch `id`'s rows are written at: its lease's (0 in a dry run or a round
+    /// rolled back for a branch outside its set).
+    pub(crate) fn epoch_of(&mut self, id: &str) -> Result<u64, StoreError> {
+        if !self.leased {
+            return Ok(0);
+        }
+        match self.epochs.get(id) {
+            Some(Ok(e)) => Ok(*e),
+            Some(Err(e)) => {
+                self.met.get_or_insert_with(|| e.clone());
+                Err(e.clone().into())
+            }
+            None => {
+                self.needs.insert(id.to_string());
+                Ok(0)
+            }
         }
     }
 

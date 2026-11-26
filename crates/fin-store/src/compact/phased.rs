@@ -49,8 +49,9 @@ fn cannot_run(store: &mut Store) -> Option<String> {
         forget(store);
         return Some(format!("the project is read-only ({})", r.code()));
     }
-    // In memory only: every write and delete takes the full check first.
-    if let Err(e) = store.export.lease.quick_check() {
+    // In memory only: every write and delete takes the full check first. The project's own
+    // files go under `main`'s lease (until U2 stage 3 Task 7), each branch's under its own.
+    if let Err(e) = store.export.leases.quick_check(crate::MAIN) {
         forget(store);
         return Some(e.message);
     }
@@ -63,6 +64,10 @@ fn branch_due(store: &Store, branch: &str, now: Instant, force: bool) -> bool {
     // branch is compacted as it is exported: its records were committed while authorised
     // (spec 4 §4.9.4 "Branch authority").
     if store.import.scopes.contains_key(branch) {
+        return false;
+    }
+    // Only a branch this server holds (its packs carry its lease's epoch).
+    if !store.holds(branch) {
         return false;
     }
     let pending = store.compact.seen.values().any(|s| s.blocks(branch));
@@ -406,7 +411,7 @@ fn phase1<A: StoreAccess>(
         return Ok(Some(false));
     };
     // Without the store: the full lease check, the fresh read.
-    if let super::Fence::Lost(_) = planned.check(0) {
+    if let super::Fence::Lost(_) = planned.check_in(branch, 0) {
         return Ok(Some(true));
     }
     let scanned = vplan.scan();

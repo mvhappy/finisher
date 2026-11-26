@@ -90,7 +90,7 @@ fn writes_reach_the_folder_only_through_the_trait() {
     let r = a.compact(true).unwrap();
     assert_eq!(r.manifests.len(), 1, "{r:?}");
     e.advance(6);
-    let r = e.poll(&mut a).compact;
+    let r = e.poll_try(&mut a).compact;
     assert_eq!((r.finished.len(), r.deleted), (1, 4), "{r:?}");
     a.set_collect(CollectPolicy::Never).unwrap();
     let after = walk(&e.dir);
@@ -210,7 +210,7 @@ fn a_follower_reads_the_folder_only_through_the_trait() {
     commit(&mut a, "t1", vec![asset("/m/t1.mov")]);
     assert_eq!(e.flush(&mut a), 1);
     failing.arm_reads(true);
-    let r = e.poll(&mut b);
+    let r = e.poll_try(&mut b);
     let err = r
         .imports
         .iter()
@@ -223,7 +223,7 @@ fn a_follower_reads_the_folder_only_through_the_trait() {
     );
     assert_eq!(b.head(fin_store::MAIN), head, "nothing imported");
     failing.arm_reads(false);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
 }
 
@@ -275,7 +275,7 @@ fn a_link_planted_during_a_scan_discards_its_reads() {
     failing.fail_validate_after(-1);
     let reads = fin_store::scan::reads();
     failing.fail_validate_after(per_scan - 1);
-    let r = e.poll(&mut b);
+    let r = e.poll_try(&mut b);
     failing.fail_validate_after(-1);
     assert!(fin_store::scan::reads() > reads, "the files were read");
     assert!(
@@ -286,7 +286,7 @@ fn a_link_planted_during_a_scan_discards_its_reads() {
         r.imports
     );
     assert_eq!(b.head(fin_store::MAIN), head, "nothing read was applied");
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
 }
 
@@ -360,12 +360,14 @@ fn two_stores_share_a_project_through_memory() {
     }
     // No database for b: it is rebuilt from the folder in memory, then b follows.
     let mut b = Store::open_with(&e.data("b"), &e.dir, opts()).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    b.acquire_for_test(fin_store::MAIN);
     assert_eq!(held_epoch(&b), None, "b follows");
     assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
     commit(&mut a, "t2", vec![asset("/m/t2.mov")]);
     assert_eq!(e.flush(&mut a), 1);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
     assert_eq!(
         b.ops_since(fin_store::MAIN, 0).unwrap(),
@@ -376,7 +378,7 @@ fn two_stores_share_a_project_through_memory() {
     let copy =
         fin_store::folder::FolderKey::parse("finisher.project (conflicted copy).json").unwrap();
     mem.put_once(&copy, b"{}").unwrap();
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     let codes: Vec<_> = b.status().warnings.into_iter().map(|w| w.code).collect();
     assert!(
         codes.contains(&"PROJECT_FILE_CONFLICT".to_owned()),
@@ -385,19 +387,21 @@ fn two_stores_share_a_project_through_memory() {
     mem.remove(&copy).unwrap();
     // A lets the lease go; B takes it at once, through the authority, above A's epoch.
     a.close().unwrap();
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     let epoch = held_epoch(&b).expect("b takes the released lease");
     assert!(epoch > 1, "{epoch}");
     assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
     e.advance(10);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(b.read_only(), None);
     commit(&mut b, "u0", vec![asset("/m/u0.mov")]);
     assert_eq!(e.flush(&mut b), 1);
     // A comes back on its own database and follows: it imports B's record.
     let mut a = Store::open_with(&e.data("a"), &e.dir, opts()).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    a.acquire_for_test(fin_store::MAIN);
     assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseHeld));
-    e.poll(&mut a);
+    e.poll_try(&mut a);
     assert_eq!(a.head(fin_store::MAIN), b.head(fin_store::MAIN));
     assert_eq!(
         a.ops_since(fin_store::MAIN, 0).unwrap(),
@@ -441,17 +445,17 @@ fn a_dropped_store_leaves_the_memory_lease_to_go_stale() {
     drop(a);
     let refused = CoreError::from(b.takeover(false).unwrap_err());
     assert_eq!(refused.details["reason"], "HELD", "{refused:?}");
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(
         b.read_only(),
         Some(ReadOnlyReason::LeaseHeld),
         "not stale yet"
     );
     e.advance(MemLeaseAuthority::STALE_AFTER.as_secs() + 1);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(held_epoch(&b), Some(2), "{:?}", b.lease_state());
     e.advance(10);
-    e.poll(&mut b);
+    e.poll_try(&mut b);
     assert_eq!(b.read_only(), None);
     commit(&mut b, "u0", vec![asset("/m/u0.mov")]);
     assert_eq!(e.flush(&mut b), 1);

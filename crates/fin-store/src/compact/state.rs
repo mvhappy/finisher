@@ -450,7 +450,29 @@ impl Store {
     /// grace period (`force` never shortens it). Abandoned manifests are checked again. Only
     /// the lease holder compacts; otherwise the report says why nothing ran.
     pub fn compact(&mut self, force: bool) -> Result<CompactReport, StoreError> {
+        self.acquire_for_compaction()?;
         super::run(self, crate::commit::now_ms(), force)
+    }
+
+    /// An asked-for run is a write: it takes `main`'s lease (the project's own files) and,
+    /// where it can, the lease of each branch with segments in the folder, as a write takes its
+    /// branch's (spec 4 §4.9.3; until U2 stage 3 Task 7). A branch held elsewhere is left out.
+    fn acquire_for_compaction(&mut self) -> Result<(), StoreError> {
+        let mut want: std::collections::BTreeSet<String> = self
+            .import
+            .segrefs()
+            .map(|s| s.header().branch.clone())
+            .filter(|b| !self.import.scopes.contains_key(b))
+            .collect();
+        want.insert(crate::MAIN.to_string());
+        let mut acquired = false;
+        for b in &want {
+            acquired |= self.acquire(b) == Ok(true);
+        }
+        if acquired && self.ctl.gate_needs_no_wait() {
+            self.import_pass()?;
+        }
+        Ok(())
     }
 
     /// Compaction as status shows it.

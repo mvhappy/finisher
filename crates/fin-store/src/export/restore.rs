@@ -144,12 +144,13 @@ fn plan(
     let mut jobs = vec![];
     for hash in waiting {
         match reproduce(store, &hash)? {
-            // A branch read-only by its subtree writes nothing (`crate::scope`).
+            // A branch read-only by its subtree, or whose lease this server does not hold,
+            // writes nothing (`crate::scope`; spec 4 §4.9.3).
             Found::Job(job)
                 if job
                     .dir
                     .name()
-                    .is_some_and(|b| store.import.scopes.contains_key(b)) => {}
+                    .is_some_and(|b| store.import.scopes.contains_key(b) || !store.holds(b)) => {}
             Found::Job(job) => jobs.push(job),
             Found::Tried(ids) => {
                 let r = &mut store.export.restore;
@@ -160,7 +161,14 @@ fn plan(
             }
         }
     }
-    Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), store.twin_mark(), jobs)))
+    // Every job's branch is held: the fence is `main`'s if held, else the first held one's
+    // (until U2 stage 3 Task 7 fences each segment by its branch).
+    let held = store.export.leases.held();
+    let by = held.iter().find(|b| *b == crate::MAIN).or(held.first());
+    let fence = by.map(|b| store.export.leases.fence(b));
+    Ok(fence
+        .filter(|_| !jobs.is_empty())
+        .map(|f| (f, store.twin_mark(), jobs)))
 }
 
 /// A lost file as the database knows it: its own `segments` row, or, for an original a

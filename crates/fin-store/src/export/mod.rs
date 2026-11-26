@@ -81,7 +81,7 @@ use crate::segment;
 use crate::tick::StoreAccess;
 use crate::{Store, StoreError};
 
-pub(crate) use policy::{ExportPolicy, Fence, StoreLease};
+pub(crate) use policy::{ExportPolicy, Fence, StoreLeases};
 use policy::{SWEEP_EVERY, TempSweep};
 use prepare::Prep;
 pub(crate) use restore::{RestoreState, SHOWN_FOR as RESTORED_SHOWN_FOR};
@@ -98,10 +98,12 @@ pub(crate) const READBACK_DELAY: std::time::Duration = std::time::Duration::from
 /// A file under our name that will not verify this many times is given up (another name).
 pub(crate) const MAX_FAILED_READS: u32 = 3;
 
-/// Whether the database holds rows not yet exported, from any run (a database that cannot say
-/// counts as yes: nothing is released on a guess).
-pub(crate) fn any_unexported(conn: &rusqlite::Connection) -> bool {
-    pending_branches(conn).map_or(true, |b| !b.is_empty())
+/// The branches with rows not yet exported, from any run; `None` when the database cannot say
+/// (every branch counts as having some: nothing is released on a guess).
+pub(crate) fn unexported_branches(
+    conn: &rusqlite::Connection,
+) -> Option<std::collections::BTreeSet<String>> {
+    pending_branches(conn).ok().map(|b| b.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -186,7 +188,7 @@ pub(crate) struct ExportState {
     salt: Option<(String, u64, i64)>,
     pub(crate) error: Option<CoreError>,
     attempt: Option<Attempt>,
-    pub(crate) lease: StoreLease,
+    pub(crate) leases: StoreLeases,
     /// Missing segments re-written ([`restore`]).
     pub(crate) restore: RestoreState,
     /// Per branch: what its records so far need ([`rows::chain_need`]).
@@ -299,8 +301,8 @@ pub(crate) fn export_with<A: StoreAccess>(
     }
     let error = report.error.clone();
     let Some(()) = access.with(|s| {
-        if error.is_none() && pending_branches(&s.conn).is_ok_and(|b| b.is_empty()) {
-            s.ctl.note_exported();
+        if error.is_none() {
+            s.note_exported_branches();
         }
         s.export.pending_since = error.as_ref().map(|_| now);
         s.export.error = error;
@@ -315,15 +317,33 @@ fn begin(
     store: &mut Store,
     now: Instant,
 ) -> Option<(Fence, Option<TempSweep>, Arc<dyn SegmentStore>)> {
-    if store.read_only().is_some() || store.export.lease.quick_check().is_err() {
+    // Read-only for the project (or `main`'s subtree, the whole project), not caught up after
+    // an acquisition, or holding no lease: nothing is exported. Each branch's own lease and
+    // subtree are looked at per branch ([`after_sweep`]).
+    let gated = matches!(store.ctl.gate, crate::tick::Gate::Pending { .. });
+    if store.project_read_only().is_some()
+        || store.import.scopes.contains_key(crate::MAIN)
+        || gated
+        || !store.holding()
+    {
         return None;
     }
+    let held = store.export.leases.held();
+    let sweep_by = held
+        .iter()
+        .find(|b| *b == crate::MAIN)
+        .or(held.first())?
+        .clone();
     let due = store
         .export
         .last_sweep
         .is_none_or(|t| now.saturating_duration_since(t) >= SWEEP_EVERY);
     let sweep = due.then(|| std::mem::take(&mut store.export.temps));
-    Some((store.export.lease.fence(), sweep, store.folder.clone()))
+    Some((
+        store.export.leases.fence(&sweep_by),
+        sweep,
+        store.folder.clone(),
+    ))
 }
 
 /// Under the lock, after the sweep: the branches to export now, each with its last pending
@@ -343,8 +363,8 @@ fn after_sweep(
     if branches.is_empty() {
         store.export.pending_since = None;
         store.export.error = None;
-        // Nothing unexported: `main`'s lease may go idle (U2 stage 3 Task 5a).
-        store.ctl.note_exported();
+        // Nothing unexported: every lease may go idle.
+        store.note_exported_branches();
         return Ok(None);
     }
     let since = *store.export.pending_since.get_or_insert(now);
@@ -361,6 +381,11 @@ fn after_sweep(
         // append, and fail-closed refuses new writes, never the export of committed ones
         // (spec 4 §4.9.4 "Branch authority").
         if store.import.scopes.contains_key(&b) {
+            continue;
+        }
+        // A branch is exported only under its own lease (spec 4 §4.9.5 "Segments": a segment's
+        // epoch is its branch's): one not held waits for its next acquisition.
+        if !store.holds(&b) {
             continue;
         }
         if let Some(last) = last_pending(&store.conn, &b)? {
@@ -419,7 +444,7 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
         folder: store.folder.clone(),
         dir: FolderKey::segments(branch)?,
         retry,
-        fence: store.export.lease.fence(),
+        fence: store.export.leases.fence(branch),
         twin: store.twin_mark(),
         #[cfg(any(test, feature = "test-hooks"))]
         fail_at: store.export.fail_at,
@@ -536,7 +561,7 @@ impl Store {
         let Some(first) = rows.first().map(|r| r.seq) else {
             return Ok(None);
         };
-        let lease_epoch = self.export.lease.check()?;
+        let lease_epoch = self.export.leases.check(branch)?;
         let prev = prev_segment(&self.conn, branch, first)?;
         let need = chain_need(self, branch, first)?;
         let a =
@@ -546,5 +571,20 @@ impl Store {
         let name = a.name.clone();
         self.export.attempt = Some(a);
         Ok(Some(name))
+    }
+}
+
+impl Store {
+    /// Every branch with nothing left to export may go idle (its activity says so).
+    pub(crate) fn note_exported_branches(&mut self) {
+        let pending = unexported_branches(&self.conn);
+        let Some(pending) = pending else {
+            return;
+        };
+        for b in self.export.leases.branches() {
+            if !pending.contains(&b) {
+                self.ctl.note_exported(&b);
+            }
+        }
     }
 }

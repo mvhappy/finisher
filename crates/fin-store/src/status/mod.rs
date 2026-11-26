@@ -63,7 +63,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::import::{ImportReport, ReadOnlyReason};
-use crate::lease::LeaseState;
+use crate::lease::{LeaseState, LostKind};
 use crate::scan::NotArrivedWhy;
 use crate::storage_kind::StorageKind;
 use crate::tick::Gate;
@@ -349,9 +349,10 @@ impl Store {
     /// `REMOTE_OWNER` (`crate::branch::authority`), else the lease's (spec 4 §4.9.3
     /// precedence).
     pub fn read_only_for(&self, branch: &str) -> Option<ReadOnlyReason> {
+        let id = self.branch_or_raw(branch);
         self.project_read_only()
             .or_else(|| self.branch_read_only(branch).map(|s| s.reason))
-            .or_else(|| self.lease_read_only())
+            .or_else(|| self.lease_read_only_of(&id))
     }
 
     /// The branch's own reason, if it has one (`branch` an id or a name): its subtree's,
@@ -429,19 +430,39 @@ impl Store {
         None
     }
 
-    /// The lease's reason (stage 2: per project).
+    /// The lease's reason for the project (`status.readOnly`): `main`'s (until U2 stage 3
+    /// Task 8 gives every branch its own in status).
     pub(crate) fn lease_read_only(&self) -> Option<ReadOnlyReason> {
-        if self.holding() {
-            return match self.ctl.gate {
-                Gate::Open => None,
-                Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
-            };
+        self.lease_read_only_of(crate::MAIN)
+    }
+
+    /// `branch`'s lease reason (spec 4 §4.9.3; U2 stage 3 Task 6). Held: `CATCHING_UP` while
+    /// the ordering rule blocks. Not held: what its last attempt found (`LEASE_HELD` held or
+    /// stale elsewhere; `LEASE_LOST` lost by evidence, the self-fence, an unreachable folder),
+    /// and nothing when it was never taken or was released (the next write takes it).
+    pub(crate) fn lease_read_only_of(&self, branch: &str) -> Option<ReadOnlyReason> {
+        if self.holds(branch) {
+            return self.gate_read_only();
         }
-        match (self.export.lease.real(), &self.ctl.seen) {
-            (None, LeaseState::HeldElsewhere { .. } | LeaseState::Stale { .. }) => {
+        match self.lease_state_of(branch) {
+            LeaseState::HeldElsewhere { .. } | LeaseState::Stale { .. } => {
                 Some(ReadOnlyReason::LeaseHeld)
             }
-            _ => Some(ReadOnlyReason::LeaseLost),
+            LeaseState::Lost {
+                kind: LostKind::NotTaken | LostKind::Released | LostKind::IdleReleased,
+                ..
+            } => self.gate_read_only(),
+            LeaseState::Lost { .. } => Some(ReadOnlyReason::LeaseLost),
+            LeaseState::Held { .. } => self.gate_read_only(),
+        }
+    }
+
+    /// `CATCHING_UP` while the ordering rule blocks after an acquisition (one gate until U2
+    /// stage 3 Task 7).
+    pub(crate) fn gate_read_only(&self) -> Option<ReadOnlyReason> {
+        match self.ctl.gate {
+            Gate::Open => None,
+            Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
         }
     }
 

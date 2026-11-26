@@ -122,6 +122,8 @@ fn poll_until_held(e: &Env, s: &mut Store) {
         e.advance(2);
         waited += 2;
         e.poll(s);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
 }
 
@@ -200,6 +202,9 @@ fn fresh_reader_during_grace_window_sees_no_fork() {
         fin_store::compaction_grace(StorageKind::Local),
         Duration::from_secs(600)
     );
+    // A session stays bound to `main` throughout: its lease is not idle-released (U2 stage 3
+    // Tasks 5–6).
+    let _bound = HeldLease::activity(a.lease().unwrap()).unwrap().bind();
     e.advance_held(&a, 9 * 60);
     assert_eq!(e.poll(&mut a).compact.deleted, 0);
     assert_eq!(originals(&e.dir).len(), 4);
@@ -920,11 +925,8 @@ fn phase_one_leaves_the_predecessor_of_a_malformed_file_alone() {
     assert_eq!(reasons(&a), aside);
     let g = e.open("g");
     // A's real lease, replaced by its test lease before any commit, was let go and
-    // released (U2 stage 3 Task 5a): G takes it and catches up.
-    assert_eq!(
-        (g.head(MAIN), g.read_only()),
-        (5, Some(ReadOnlyReason::CatchingUp))
-    );
+    // released (U2 stage 3 Task 5a); G takes nothing until it writes (Task 6).
+    assert_eq!((g.head(MAIN), g.read_only()), (5, None));
     assert_eq!(reasons(&g), aside);
 }
 
@@ -950,11 +952,8 @@ fn a_malformed_file_landing_between_phases_stays_malformed() {
     assert_eq!(reasons(&a), aside);
     let g = e.open("g");
     // A's real lease, replaced by its test lease before any commit, was let go and
-    // released (U2 stage 3 Task 5a): G takes it and catches up.
-    assert_eq!(
-        (g.head(MAIN), g.read_only()),
-        (5, Some(ReadOnlyReason::CatchingUp))
-    );
+    // released (U2 stage 3 Task 5a); G takes nothing until it writes (Task 6).
+    assert_eq!((g.head(MAIN), g.read_only()), (5, None));
     assert_eq!(reasons(&g), aside);
 }
 
@@ -1117,11 +1116,8 @@ fn a_lying_pack_is_never_chained_from() {
     assert_eq!((a.read_only(), a.head(MAIN)), (None, 4));
     let g = e.open("g");
     // A's real lease, replaced by its test lease before any commit, was let go and
-    // released (U2 stage 3 Task 5a): G takes it and catches up.
-    assert_eq!(
-        (g.head(MAIN), g.read_only()),
-        (4, Some(ReadOnlyReason::CatchingUp))
-    );
+    // released (U2 stage 3 Task 5a); G takes nothing until it writes (Task 6).
+    assert_eq!((g.head(MAIN), g.read_only()), (4, None));
 }
 
 #[test]
@@ -1191,6 +1187,8 @@ fn an_abandoned_manifest_stays_abandoned_across_restarts() {
     assert_eq!(after_grace(&e, &mut a).abandoned.len(), 1);
     drop(a);
     let mut a = e.open("a");
+    // The holder takes `main` back as its next write would (U2 stage 3 Task 6).
+    assert!(a.acquire_for_test(MAIN));
     e.poll(&mut a);
     let st = a.status();
     assert_eq!(
@@ -1230,10 +1228,7 @@ fn a_malformed_file_arriving_after_deletion_stays_malformed() {
     assert_eq!(aside[0].1, "MALFORMED");
     let g = e.open("g");
     // A's real lease, replaced by its test lease before any commit, was let go and
-    // released (U2 stage 3 Task 5a): G takes it and catches up.
-    assert_eq!(
-        (g.head(MAIN), g.read_only()),
-        (5, Some(ReadOnlyReason::CatchingUp))
-    );
+    // released (U2 stage 3 Task 5a); G takes nothing until it writes (Task 6).
+    assert_eq!((g.head(MAIN), g.read_only()), (5, None));
     assert_eq!(reasons(&g), aside);
 }

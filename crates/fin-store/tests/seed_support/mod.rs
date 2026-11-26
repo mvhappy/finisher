@@ -139,6 +139,8 @@ pub fn poll_until_held_with(e: &Env, s: &mut Store, light: bool) {
         } else {
             e.poll(s);
         }
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
 }
 

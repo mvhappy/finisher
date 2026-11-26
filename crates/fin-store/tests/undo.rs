@@ -481,6 +481,8 @@ fn undo_on_follower_is_read_only() {
     let t = is::tag(&s);
     edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let mut f = Store::open(&e.data, &e.dir).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    f.acquire_for_test(MAIN);
     assert!(f.read_only().is_some());
     let err = code(f.undo(req("u1", "alice", MAIN)).unwrap_err());
     assert_eq!(err.code, "PROJECT_READ_ONLY");
@@ -506,6 +508,8 @@ fn undo_dry_run_on_follower_plans() {
 
     // On a follower (no lease) too.
     let mut f = Store::open(&e.data, &e.dir).unwrap();
+    // An attempt, as a write's (U2 stage 3 Task 6: leases are acquired on demand).
+    f.acquire_for_test(MAIN);
     assert!(f.read_only().is_some());
     let on_f = f.undo(dry(req("u1", "alice", MAIN))).unwrap();
     assert_eq!(on_f.committed, planned.committed);

@@ -276,6 +276,8 @@ pub fn claim_next_in(
 
 fn create(dir: &Path, path: &Path, server_id: &str) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
+    super::hooks::before_claim(dir);
+    #[cfg(any(test, feature = "test-hooks"))]
     if super::hooks::faults(dir, |f| {
         let deny = f.deny_claims > 0;
         f.deny_claims = f.deny_claims.saturating_sub(1);

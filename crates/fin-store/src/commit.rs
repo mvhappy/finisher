@@ -177,9 +177,9 @@ impl Store {
         // Everything in `plan` runs under the write lock, against the head as stored: another
         // `Store` on this database may have committed since our cache was filled.
         loop {
-            if let Some(c) =
-                self.write(&tx.tx_id, dry_run, |ctx| plan(ctx, &tx, generation, opts))?
-            {
+            if let Some(c) = self.write(&tx.tx_id, dry_run, &[&tx.branch], |ctx| {
+                plan(ctx, &tx, generation, opts)
+            })? {
                 return Ok(c);
             }
             // Deduped: answer with the committed tx. Gone again (rewound by an import between

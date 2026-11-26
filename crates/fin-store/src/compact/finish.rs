@@ -54,7 +54,7 @@ pub(super) fn run<A: StoreAccess>(
     let dir = FolderKey::compaction();
     // Without the store: the fence (a manifest written at an epoch above ours: someone holds
     // a newer lease), the manifest again, the branch afresh, the snapshot it names.
-    if let Fence::Lost(why) = planned.check(m.epoch) {
+    if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
         return Ok(Some(Step::Stopped(why)));
     }
     let key = dir.child(&name.to_string())?;
@@ -87,7 +87,7 @@ pub(super) fn run<A: StoreAccess>(
     for file in &files {
         planned.at(Point::CompactDelete);
         // The fence, right before every delete: the folder belongs to whoever holds the lease.
-        if let Fence::Lost(why) = planned.check(m.epoch) {
+        if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
         let file = v.seg_dir.child(file)?;
@@ -108,7 +108,7 @@ pub(super) fn run<A: StoreAccess>(
         ))));
     }
     with!(access, |s| hit(s, super::CompactFail::BeforeManifestDelete))?;
-    if let Fence::Lost(why) = planned.check(m.epoch) {
+    if let Fence::Lost(why) = planned.check_in(&m.branch, m.epoch) {
         return Ok(Some(Step::Stopped(why)));
     }
     if let Err(step) = with!(access, |s| delete_now(
@@ -163,7 +163,7 @@ pub(super) fn delete_now(
     if !planned.fresh(store) {
         return Ok(Err(Step::Overtaken));
     }
-    if let Fence::Lost(why) = planned.held(store, min_epoch) {
+    if let Fence::Lost(why) = planned.held_at(store, dir, min_epoch) {
         return Ok(Err(Step::Stopped(why)));
     }
     if let Err(e) = folder.validate(std::slice::from_ref(dir)) {

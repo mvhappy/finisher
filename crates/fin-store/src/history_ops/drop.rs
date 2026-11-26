@@ -45,7 +45,7 @@ impl Store {
         // Validates the lists before anything is read (and the write builds its link again).
         Link::new_drop(r.from.clone(), r.drops.clone(), r.undrops.clone())?;
         loop {
-            if let Some(c) = self.write(&r.tx_id, r.dry_run, |ctx| plan(ctx, &r))? {
+            if let Some(c) = self.write(&r.tx_id, r.dry_run, &[&r.into], |ctx| plan(ctx, &r))? {
                 return Ok(c);
             }
             // Deduped; gone again (an import rewound it since): the drop runs again.

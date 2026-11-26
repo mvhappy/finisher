@@ -13,9 +13,7 @@
 
 use std::path::PathBuf;
 
-use crate::export::StoreLease;
 use crate::lease::LeaseState;
-use crate::tick::Gate;
 use crate::{Store, StoreError};
 
 /// This server's id and server data, taken with the store, so folder I/O outside the store
@@ -69,16 +67,15 @@ impl Store {
 
     /// Drops the lease of a twin (module docs).
     pub(crate) fn drop_shared(&mut self) {
-        if self.export.lease.real().is_some() {
-            // Dropping the lease stops and joins its heartbeat thread; nothing is released.
-            self.export.lease = StoreLease::default();
-            self.ctl.check_error = None;
-            self.ctl.gate = Gate::Open;
-            self.phase.io_gen += 1;
-        }
-        self.ctl.seen = LeaseState::lost(
+        let state = LeaseState::lost(
             crate::lease::LostKind::Twin,
             "another live server uses this server's id: the lease was let go until the next open renews the id",
         );
+        if self.export.leases.any_real() {
+            // Every branch's lease is let go (dropped from its table's beat); nothing is released.
+            self.let_go_all(&state);
+        }
+        self.ctl
+            .set_seen_all(&self.export.leases.branches(), &state);
     }
 }

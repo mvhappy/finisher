@@ -24,7 +24,9 @@
 //!     otherwise the lost range holds only older epochs, as when a follower that applied a
 //!     late line takes the lease before the winner's files reach it. Without this a
 //!     holder would stay `CHAIN_FORK` while heartbeating and freeze the project. Its own
-//!     older unexported rows are set aside as a diverged tail.
+//!     older unexported rows are set aside as a diverged tail. Epochs are per branch (U2
+//!     stage 3 Task 6): the lost range's rows on the branch, and each orphaned child's, are
+//!     compared with the epoch this server holds that branch at.
 //! (c) The winner's epoch is backed by the lease state of its branch: the branch's record
 //!     `leases/<b>.json` or one of its claims `leases/<b>.claim-*` is at or above it (in a
 //!     folder without `leases/`: `lease.json` or a `lease.claim-*`). A higher epoch nobody
@@ -109,10 +111,11 @@ pub(super) fn eligible(
     ctx: &Ctx,
     branch: &str,
     res: &Resolution,
-    held: Option<u64>,
+    held_of: &dyn Fn(&str) -> Option<u64>,
     lease_top: Option<u64>,
     kind: StorageKind,
 ) -> Result<Option<Lost>, StoreError> {
+    let held = held_of(branch);
     let Some(fork) = res.fork.as_ref() else {
         return Ok(None);
     };
@@ -166,24 +169,27 @@ pub(super) fn eligible(
             transfer,
         }));
     }
-    // (b), the orphaned children's rows included.
+    // (b), the orphaned children's rows included: each branch's rows against the epoch this
+    // server holds it at (epochs are per branch, spec 4 §4.9.3).
+    let mut at_ours: i64 = 0;
     if let Some(e) = held {
-        let e = to_i64(e)?;
-        let mut at_ours: i64 = txn.query_row(
+        at_ours += txn.query_row(
             "SELECT COUNT(*) FROM txs WHERE branch = ?1 AND seq >= ?2 AND epoch >= ?3",
-            params![branch, to_i64(from_seq)?, e],
-            |r| r.get(0),
+            params![branch, to_i64(from_seq)?, to_i64(e)?],
+            |r| r.get::<_, i64>(0),
         )?;
-        for c in &children {
+    }
+    for c in &children {
+        if let Some(e) = held_of(&c.id) {
             at_ours += txn.query_row(
                 "SELECT COUNT(*) FROM txs WHERE branch = ?1 AND epoch >= ?2",
-                params![c.id, e],
+                params![c.id, to_i64(e)?],
                 |r| r.get::<_, i64>(0),
             )?;
         }
-        if at_ours > 0 {
-            return Ok(None);
-        }
+    }
+    if at_ours > 0 {
+        return Ok(None);
     }
     // (c)
     if lease_top.is_none_or(|top| top < winner_epoch) {

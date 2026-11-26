@@ -390,8 +390,9 @@ impl crate::Store {
     ) -> Result<fin_core::CommittedTx, StoreError> {
         let branch = branch.to_string();
         let tx_id = tx_id.to_string();
-        self.write(&tx_id.clone(), false, move |ctx| {
-            let draft = super::create::metadata_draft(ctx, &branch, &tx_id, "test", link)?;
+        let target = branch.clone();
+        self.write(&tx_id.clone(), false, &[&target], move |ctx| {
+            let draft = super::create::metadata_draft(ctx, &branch, &tx_id, "test", link.clone())?;
             ctx.append(draft)
         })?
         .ok_or_else(|| fin_core::CoreError::new("INVALID_OP", "a retry").into())

@@ -31,6 +31,8 @@ fn poll_until_held(e: &Env, s: &mut Store, max: u64) {
         e.advance(2);
         waited += 2;
         e.poll(s);
+        // Leases are acquired on demand (U2 stage 3 Task 6): try as a write would.
+        s.acquire_for_test(fin_store::MAIN);
     }
 }
 
@@ -51,8 +53,11 @@ fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
 }
 
 fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
-    let base = s.head(branch);
-    s.commit(tx(id, branch, base, ops)).unwrap()
+    write_retrying(s, |s| {
+        let base = s.head(branch);
+        s.commit(tx(id, branch, base, ops.clone()))
+            .map_err(CoreError::from)
+    })
 }
 
 /// Makes branch `name` off `from` at its head; returns its id.
@@ -72,17 +77,19 @@ fn branch(s: &mut Store, tx_id: &str, name: &str, from: &str) -> String {
 }
 
 fn rename(s: &mut Store, tx_id: &str, b: &str, name: &str) {
-    s.set_branch(BranchSet {
-        tx_id: tx_id.into(),
-        author: "test".into(),
-        branch: b.into(),
-        name: Some(name.into()),
-        archived: None,
-        dry_run: false,
-        args_hash: None,
-        expect_head: None,
-    })
-    .unwrap();
+    write_retrying(s, |s| {
+        s.set_branch(BranchSet {
+            tx_id: tx_id.into(),
+            author: "test".into(),
+            branch: b.into(),
+            name: Some(name.into()),
+            archived: None,
+            dry_run: false,
+            args_hash: None,
+            expect_head: None,
+        })
+        .map_err(CoreError::from)
+    });
 }
 
 /// Every segment file of every branch directory.
