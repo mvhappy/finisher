@@ -301,20 +301,35 @@ impl SegmentStore for LocalFolder {
 
     fn refresh_root(&self, left: &mut RootProbes) {
         left.sweep();
-        let root = &self.root;
-        if let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let (root, parent, grand) = root_and_above(&self.root);
+        if let Some(parent) = parent {
             // A parent the cache hides too (#58): its own parent's listing shows it.
             if !parent.is_dir()
-                && let Some(grand) = parent.parent().filter(|p| !p.as_os_str().is_empty())
+                && let Some(grand) = grand
             {
-                left.0.extend(crate::scan::refresh_listing(grand));
+                left.0.extend(crate::scan::refresh_listing(&grand));
             }
-            left.0.extend(crate::scan::refresh_listing(parent));
+            left.0.extend(crate::scan::refresh_listing(&parent));
         }
         if root.is_dir() {
-            left.0.extend(crate::scan::refresh_listing(root));
+            left.0.extend(crate::scan::refresh_listing(&root));
         }
     }
+}
+
+/// `root` made absolute (against the working directory, as [`SegmentStore::missing_file_retry`]
+/// judges it), with its parent and grandparent: a relative root such as `run/p` still has a
+/// grandparent to refresh (#58 review).
+fn root_and_above(root: &Path) -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
+    let abs = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let up = |p: &Path| {
+        p.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    };
+    let parent = up(&abs);
+    let grand = parent.as_deref().and_then(up);
+    (abs, parent, grand)
 }
 
 /// How long a missing project file is retried, and whether listings are refreshed meanwhile,
