@@ -10,8 +10,11 @@
 //! (it runs the lease's own looks, mending our own torn record), and then the release's own
 //! looks and write ([`Idle::release`]). Written, the lease is lost (`released`) and leaves the
 //! table; a takeover found right after the write makes it another server's (`NotOurs`). A write
-//! that failed leaves the lease held (its record put back, its fence passing) and is retried at
-//! the next beat, as long as the branch stays idle; until it lands the lease reads as held.
+//! that failed leaves the lease held (its record put back) and is retried at the next beat, as
+//! long as the branch stays idle; until it lands the lease reads as held. The fresh pass's trust
+//! is withdrawn right before the write and again right after it ([`Shared::untrust`]): a write
+//! that landed but could not be read back counts as failed while its record may read released
+//! to other servers, so the lease's next fence runs a pass of its own and finds that.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,10 +33,13 @@ pub(crate) trait Idle: Send + Sync {
     /// Under the lease's I/O: unless the lease is let go or lost, or `go` (run under that I/O)
     /// says no, its release (looks, write, the claims again after it). `None`: nothing was
     /// written and the lease is as it was. A written release (or one overtaken by a takeover)
-    /// loses the lease; a failed write leaves it held. `before_write` runs right before the write.
+    /// loses the lease; a failed write leaves it held. `untrust` runs, under that I/O, once `go`
+    /// said yes and again once the release returns (module docs); `before_write` runs right
+    /// before the write.
     fn release(
         &self,
         go: &mut dyn FnMut() -> bool,
+        untrust: &mut dyn FnMut(),
         before_write: &mut dyn FnMut(),
     ) -> Option<Released>;
 }
@@ -97,7 +103,7 @@ pub(super) fn releases(s: &Shared) {
                 && s.deadline().is_ok()
                 && fence_in(s, branch, epoch, None) == FenceVerdict::Held
         };
-        let done = idle.release(&mut go, &mut || release_hook(s));
+        let done = idle.release(&mut go, &mut || s.untrust(&entry), &mut || release_hook(s));
         let mut st = lock(&s.state);
         let retry = |st: &mut super::State| {
             if let Some(w) = st.idle.get_mut(&entry) {

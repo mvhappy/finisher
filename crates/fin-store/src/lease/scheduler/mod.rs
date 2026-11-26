@@ -148,6 +148,8 @@ struct State {
     counter: u64,
     beats: u64,
     failed: u64,
+    /// Bumped by every [`Shared::untrust`]: a pass running across one stores no trust.
+    distrusts: u64,
     /// Leases let go whose release step 5 wrote (or found written).
     released: u64,
     /// Leases let go whose record step 5 found another's: nothing written.
@@ -339,6 +341,11 @@ impl Handle {
         self.shared.deadline()
     }
 
+    /// [`Shared::untrust`] for `(branch, epoch)` (the holder's release, around its write).
+    pub(crate) fn untrust(&self, branch: &str, epoch: u64) {
+        self.shared.untrust(&(branch.to_string(), epoch));
+    }
+
     /// Why the table is fenced, if it is.
     pub fn lost(&self) -> Option<String> {
         lock(&self.shared.state).lost.clone()
@@ -405,6 +412,16 @@ impl Drop for Handle {
 impl Shared {
     fn now(&self) -> Instant {
         self.params.clock.now()
+    }
+
+    /// `entry`'s trust withdrawn, and none stored by a pass running now ([`pass`]): called under
+    /// the lease's I/O right before a release write and again right after it, so the lease's next
+    /// fence runs a pass of its own whatever the write did (one that landed but counts as failed
+    /// leaves the lease held while its record reads released).
+    fn untrust(&self, entry: &(String, u64)) {
+        let mut s = lock(&self.state);
+        s.trust.remove(entry);
+        s.distrusts += 1;
     }
 
     fn lose(&self, reason: String) {

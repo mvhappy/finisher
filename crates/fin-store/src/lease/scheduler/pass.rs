@@ -28,7 +28,11 @@
 //! table's pass lock, so leases asking together share it rather than each running its own. A
 //! fresh check (no `max_age`) runs one over its own lease only: the listing and its record. A
 //! pass that could not read a branch held, or a failed beat, leaves nothing of it to trust, nor
-//! does a pass that was still running when a beat failed (§3.5). Passes never run under the
+//! does a pass that was still running when a beat failed (§3.5). A release write (idle, the
+//! holder's, a let-go one) withdraws its lease's trust right before it and again right after it,
+//! and no pass running across either stores trust: a write that landed but counts as failed (its
+//! read-back failed) leaves the lease held with its record reading released to other servers, so
+//! its next fence must run a pass and find that ([`Shared::untrust`]). Passes never run under the
 //! table's state lock (nor, the store's contract, under its database lock).
 
 use std::sync::Arc;
@@ -150,12 +154,13 @@ pub(super) fn step(s: &Shared) -> Result<(), ()> {
 /// `own`'s I/O if any (its lease's check).
 fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
     let started = s.now();
-    // A beat failing from here on fails this pass too (`apply`).
-    let (failed_beats, menders) = {
+    // A beat failing, or a release write, from here on leaves this pass nothing to trust
+    // (`apply`).
+    let (since, menders) = {
         let st = lock(&s.state);
         let menders: Vec<Option<Arc<dyn Mend>>> =
             held.iter().map(|e| st.menders.get(e).cloned()).collect();
-        (st.failed, menders)
+        ((st.failed, st.distrusts), menders)
     };
     #[cfg(any(test, feature = "test-hooks"))]
     let hook = lock(&s.hooks).during_pass.take();
@@ -201,7 +206,7 @@ fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
     if let Some(f) = hook {
         f();
     }
-    apply(s, started, failed_beats, &pass);
+    apply(s, started, since, &pass);
     pass
 }
 
@@ -287,15 +292,16 @@ pub(super) fn release_hook(s: &Shared) {
     let _ = s;
 }
 
-/// Stores `pass` (begun at `started`, after `failed_beats` failed beats) in the table: for the
-/// leases found held, when (the bound's clock) and trust unless a beat failed meanwhile (§3.5:
-/// the next fence runs a full check); no trust for those it could not read held; evidence
+/// Stores `pass` (begun at `started`, after `since`: the failed beats and the release writes so
+/// far) in the table: for the leases found held, when (the bound's clock) and trust unless a
+/// beat failed meanwhile (§3.5: the next fence runs a full check) or a release was written
+/// meanwhile (its record may read released already: [`Shared::untrust`]); no trust for those it could not read held; evidence
 /// evicts its lease (and any release owed to it). A lease let go is only dropped: its `Drop`
 /// ran, so nothing would ever unregister an eviction kept for it, and its fences refuse
 /// already. Then every held lease no pass has read held for 2×TTL is lost alone ([`bound`]).
-fn apply(s: &Shared, started: Instant, failed_beats: u64, pass: &FencePass) {
+fn apply(s: &Shared, started: Instant, since: (u64, u64), pass: &FencePass) {
     let mut st = lock(&s.state);
-    let trusted = st.failed == failed_beats;
+    let trusted = (st.failed, st.distrusts) == since;
     for (scope, e, v) in &pass.verdicts {
         let super::super::authority::LeaseScope::Branch(b) = scope else {
             continue;

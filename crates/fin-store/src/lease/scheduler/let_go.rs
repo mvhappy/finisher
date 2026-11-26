@@ -59,7 +59,10 @@ pub(super) fn releases(s: &Shared) {
         if s.deadline().is_err() || lock(&s.state).stop {
             return;
         }
+        // No fence of the lease is left; its trust goes anyway, as every release's does.
+        s.untrust(&p.entry);
         let done = p.lease.release(&mut || super::pass::release_hook(s));
+        s.untrust(&p.entry);
         let mut st = lock(&s.state);
         // A pass that evicted it meanwhile (out of `let_go` while released here) left an
         // eviction no one else would clear: it goes with the entry.

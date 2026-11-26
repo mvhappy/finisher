@@ -354,6 +354,54 @@ fn a_failed_idle_release_is_retried_at_the_next_beat() {
     assert_eq!((t.idle_released(), t.failed_releases()), (1, 1));
 }
 
+/// An idle release whose write lands but cannot be read back (an EIO, an empty SMB placeholder)
+/// counts as failed and leaves the lease held, but the record may read released to other servers
+/// already: the fence pass step 5 ran before the write must not be trusted after it. A store's
+/// fence within the next second runs a pass of its own, which finds the record released.
+#[test]
+fn a_landed_idle_release_leaves_no_fence_pass_to_trust() {
+    let f = folder();
+    let a = Activity::new();
+    let (l, t) = f.take_with("main", &a);
+    let leases = f.leases();
+    t.before_next_release_write(move || {
+        fin_store::lease::fault_branch_record_reads_for_test(
+            &leases,
+            "main",
+            0,
+            fin_store::lease::ReadFault::Error(std::io::ErrorKind::Other),
+            1,
+        );
+    });
+    f.beats(&t, 6);
+    eventually("the first release attempt", || t.failed_releases() == 1);
+    assert!(f.record("main").released, "the release write landed");
+    assert!(held(&*l), "{:?}", l.state());
+    let w = a.writing();
+    let r = l.check_recent(s(1));
+    drop(w);
+    assert!(r.is_err(), "fence passed over a released record: {r:?}");
+}
+
+/// The holder's release the same way: the lease is let go before its write, so no fence of it
+/// passes afterwards, whatever a pass before the write found.
+#[test]
+fn no_fence_passes_after_a_failed_holder_release() {
+    let f = folder();
+    let a = Activity::new();
+    let (l, t) = f.take_with("main", &a);
+    let _keep = f.take("br1");
+    let fence = l.fence();
+    fail_branch_record_writes_for_test(&f.leases(), "main", 1);
+    assert!(!l.release(), "the write failed");
+    assert!(fence.check().is_err());
+    assert!(fence.quick_check().is_err());
+    // A fence of the lease left keeps its release waiting (no write past a fence, #429).
+    drop(fence);
+    f.beat(&t);
+    eventually("the retry lands", || f.record("main").released);
+}
+
 /// `HeldLease::release` whose write fails: the authority keeps the release and retries it (the
 /// caller releases once and never re-sends); the record reads held until it lands, and the beat
 /// keeps it alive meanwhile.

@@ -177,7 +177,12 @@ impl BranchLease {
             return false;
         }
         inner.let_go.store(true, Ordering::SeqCst);
-        match inner.ours.release(&mut || {}) {
+        // Its fences refuse (let go) whatever the write does; no trust is left either way.
+        let (branch, epoch) = (&inner.ours.branch, inner.ours.mine.epoch);
+        inner.sched.untrust(branch, epoch);
+        let done = inner.ours.release(&mut || {});
+        inner.sched.untrust(branch, epoch);
+        match done {
             Released::Written => {
                 inner.set_lost("released".to_string());
                 true
@@ -287,17 +292,22 @@ impl Idle for Parts {
 
     /// Under `io`, so no check of the lease runs meanwhile and the store's writes (marked in
     /// flight before their fence) are seen by `go`. Written, or overtaken by a takeover, the
-    /// lease is lost; a failed write leaves it held, its record put back.
+    /// lease is lost; a failed write leaves it held, its record put back (best effort). The
+    /// trust `go`'s pass stored is withdrawn before the write and again after it (`untrust`), so
+    /// a write that landed but counts as failed is found by the lease's next fence.
     fn release(
         &self,
         go: &mut dyn FnMut() -> bool,
+        untrust: &mut dyn FnMut(),
         before_write: &mut dyn FnMut(),
     ) -> Option<Released> {
         let _io = lock(&self.io);
         if !self.held() || !go() || !self.held() {
             return None;
         }
+        untrust();
         let done = self.ours.release(before_write);
+        untrust();
         match done {
             Released::Written => {
                 let idle = self.ours.params.idle_after.as_secs();
