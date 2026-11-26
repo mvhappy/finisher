@@ -307,6 +307,8 @@ Branches are cut from the integration branch `sp4c-edit-breadth` unless "Sequenc
 
 ## Review batch C: the seam holds a second implementation
 
+*Landed 2026-11-26:* step 7.5's review was an Opus review on claude-m (two rounds; its findings fixed in the branch) instead of Codex; step 7.4 (the NAS run with `fin-store-xhost`) is owed until a host pair has the NAS share mounted, as U2 stage 2's §4.8 row is.
+
 ### Task 8: an in-memory folder and authority, in tests only (#326)
 
 **Branch.** `arch-326-seam-proof`, after Task 7.
