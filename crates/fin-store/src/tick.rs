@@ -373,10 +373,10 @@ impl Store {
             .as_mut()
     }
 
-    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none or
-    /// unreadable), asked by an acquisition right before its claim: with every lease file gone,
-    /// the segments still carry the epochs used, so a new one never repeats them.
-    fn segment_floor(&self) -> impl FnMut() -> u64 + use<> {
+    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none; a listing
+    /// cut short refuses the claim), asked by an acquisition right before its claim: with every
+    /// lease file gone, the segments still carry the epochs used, so none is repeated.
+    fn segment_floor(&self) -> impl FnMut() -> Result<u64, LeaseLost> + use<> {
         let folder = self.folder.clone();
         move || folder.highest_segment_epoch()
     }

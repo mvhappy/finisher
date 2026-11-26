@@ -1287,11 +1287,14 @@ fn settle(sess: &mut Session, s: &mut Server) -> Vec<(String, String)> {
     dropped
 }
 
-/// The head, its store-minted ids made comparable across servers.
+/// The head, its store-minted ids made comparable across servers (the device tag only as an
+/// id's suffix: a random tag can occur in other text, such as the asset's fingerprint).
 fn shape(s: &Server) -> String {
     let mut head = s.head();
     head.id = String::new();
-    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+    serde_json::to_string(&head)
+        .unwrap()
+        .replace(&format!("_{}", s.tag), "_TAG")
 }
 
 /// T1 then T2 under `then`; with `queued`, T2 is proposed while T1 is pending, else once T1

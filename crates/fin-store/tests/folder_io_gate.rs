@@ -74,7 +74,6 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("create.rs", "build", "fsio::sync_dir", 1, ServerData),
     ("create.rs", "create_with", "fs::create_dir_all", 1, ServerData),
     ("create.rs", "run", "fs::remove_dir_all", 1, ServerData),
-    ("create.rs", "wait_for_creator_lease", ".exists", 1, Lease),
     ("dblock.rs", "file", "OpenOptions::new", 1, ServerData),
     ("dblock.rs", "file", "fs::create_dir_all", 1, ServerData),
     ("folder/local.rs", "entries", "fs::read_dir", 1, LocalImpl),
@@ -1014,7 +1013,6 @@ fn no_new_direct_folder_io() {
 /// Arch D55's end state: outside the local implementations (`folder/local.rs`, `lease/**`,
 /// `fsio*`) and table C's modules, no direct folder I/O is left.
 #[test]
-#[ignore = "#326: enabled by Task 7"]
 fn folder_and_lease_classes_are_empty_after_d55() {
     let left: Vec<String> = ALLOWED
         .iter()

@@ -255,12 +255,12 @@ fn a1_opus() {
     a1("opus", &p, &params, &job.out().join("export.mp4"), &report);
 }
 
-/// vo-aacenc (Linux only until 6C Tasks 15–16), whose priming is 1600 samples (6C §27
-/// decision 12 as corrected by 6E Task 9).
+/// vo-aacenc (Linux's AAC encoder; macOS and Windows have their own rows below), whose priming
+/// is 1600 samples (6C §27 decision 12 as corrected by 6E Task 9).
 #[test]
 fn a1_aac_linux() {
     if !cfg!(target_os = "linux") {
-        eprintln!("a1_aac_linux: skipped, AAC export is Linux-only until 6C Tasks 15–16");
+        eprintln!("a1_aac_linux: skipped, vo-aacenc is Linux's AAC encoder");
         return;
     }
     if !gpu_or_skip("a1_aac_linux") {

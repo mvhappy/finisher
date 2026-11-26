@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 pub mod agent_host;
+pub mod analysis;
 pub mod auth;
 pub mod console;
 pub mod fontserver;
