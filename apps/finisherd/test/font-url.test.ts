@@ -30,6 +30,7 @@ import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { fastFingerprint } from "./support/media.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
+import { OriginalFs } from "../src/media/original-fs.ts";
 
 const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
 const NOBODY = agentOf("01agentnoneeeeeeeeeeeeeeee", []);
@@ -145,6 +146,8 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     log: (m) => logs.push(m),
     ...(options.copyDeadlineMs === undefined ? {} : { copyDeadlineMs: options.copyDeadlineMs }),
     ...(options.openOriginal === undefined ? {} : { openOriginal: options.openOriginal }),
+    // Its own limiter for originals (#218), every path its own place: one test's stall is no other's.
+    originals: new OriginalFs({ mounts: () => [] }),
   });
   const pid = engine.projectId;
   const req = (sha256: string, extra: { projectId?: string; branch?: string } = {}) => ({ projectId: extra.projectId ?? pid, sha256, ...(extra.branch === undefined ? {} : { branch: extra.branch }) });

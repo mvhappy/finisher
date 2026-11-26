@@ -182,6 +182,40 @@ describe("the limiter's bounds", () => {
     expect(win.mountOf("C:\\Users\\u\\a.mov")).toBe("C:\\Users\\u\\a.mov");
   });
 
+  test("while every place is held by a stuck call, a call is refused busy at once, and so are the calls waiting", async () => {
+    const fs = new OriginalFs({ budget: 1, deadlines: { meta: 80 }, mounts: () => ["/mnt/a"] });
+    let answer!: () => void;
+    const first = failed(fs.call("/mnt/a/x", () => new Promise<void>((r) => (answer = r))));
+    const waiting = failed(fs.call("/mnt/b/y", async () => "never", { deadlineMs: 5_000 }));
+    const t0 = Date.now();
+    expect((await first).details).toMatchObject({ reason: "stalled", waitedMs: 80 });
+    expect((await waiting).details).toMatchObject({ reason: "busy", path: "/mnt/b/y" });
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    const t1 = Date.now();
+    expect((await failed(fs.call("/mnt/c/z", async () => 1))).details).toMatchObject({ reason: "busy", waitedMs: 0 });
+    expect(Date.now() - t1).toBeLessThan(50);
+    answer();
+    await until(() => fs.running === 0);
+    await expect(fs.call("/mnt/c/z", async () => 1)).resolves.toBe(1);
+  });
+
+  test("a call over several originals (mark: false) takes a place and a deadline, marks no mount and names no path", async () => {
+    const lines: string[] = [];
+    const fs = new OriginalFs({ budget: 2, deadlines: { batch: 60 }, mounts: () => ["/mnt/a"], log: (m) => lines.push(m) });
+    let answer!: (v: string) => void;
+    const e = await failed(fs.call("the inputs of job j1", () => new Promise<string>((r) => (answer = r)), { kind: "batch", mark: false }));
+    expect(e.code).toBe("MEDIA_BUSY");
+    expect(e.details).toEqual({ reason: "stalled", waitedMs: 60 });
+    expect(fs.stuck()).toEqual([]);
+    expect(fs.running).toBe(1);
+    // Other calls run meanwhile, and the label reaches the log only.
+    await expect(fs.call("/mnt/a/x", async () => "ok")).resolves.toBe("ok");
+    expect(lines.join("\n")).toContain("the inputs of job j1 did not answer in 60 ms");
+    answer("late");
+    await until(() => fs.running === 0);
+    expect(lines.at(-1)).toContain("the inputs of job j1 answered after its deadline");
+  });
+
   test("a mount stuck and answering again go to the server log, path and mount included", async () => {
     const lines: string[] = [];
     const fs = new OriginalFs({ budget: 1, deadlines: { meta: 50 }, mounts: () => ["/mnt/nas"], log: (m) => lines.push(m) });

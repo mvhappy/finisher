@@ -134,6 +134,8 @@ export interface LocalMaterialiserDeps {
   readonly bind?: (inDir: string, request: string) => Promise<string>;
   /** Canonicalises the grants (a path that is gone is dropped: the worker reports it). */
   readonly canonical?: (paths: ReadonlyArray<string>) => Promise<string[]>;
+  /** The limiter the binding runs under (#218; tests: their own); default the process's. */
+  readonly originals?: OriginalFs;
 }
 
 /** The local materialiser: inputs are bound where they are on this host (module docs). */
@@ -161,7 +163,9 @@ export function localJobInputMaterialiser(deps: LocalMaterialiserDeps): JobInput
             ...(cacheRoot === undefined ? {} : { cacheRoot }),
             libraries,
           };
-          const answer = JSON.parse(await bind(job.inDir, JSON.stringify(body))) as { reads: string[]; absent: AbsentInput[] };
+          // The binding stats and opens the originals on the libuv pool: one place under the limiter for originals (#218).
+          const bound = await (deps.originals ?? ORIGINAL_FS).call(`the inputs of job ${job.id}`, () => bind(job.inDir, JSON.stringify(body)), { kind: "batch", mark: false });
+          const answer = JSON.parse(bound) as { reads: string[]; absent: AbsentInput[] };
           // A library whose grant is narrower than its root (a proxy's file alone).
           let reads = answer.reads;
           for (const [id, f] of Object.entries(request.libraries ?? {})) {

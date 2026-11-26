@@ -19,6 +19,7 @@ import { type CheckEngine, type EnsureOutcome, makeSvgChecks } from "../src/medi
 import type { SvgVerdict } from "../src/media/svg-check-verdict.ts";
 import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_OBSERVATIONS_KEPT, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type FileId, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
+import { OriginalFs } from "../src/media/original-fs.ts";
 
 let dir: string;
 beforeAll(() => {
@@ -56,6 +57,8 @@ function fixture(given: Record<string, unknown>, verdicts: Map<string, SvgVerdic
   const ensured: Array<[string, string, string | undefined]> = [];
   const digested: number[] = [];
   const deps: SvgVerdictDeps = {
+    // Its own limiter for originals (#218), every path its own place: a stalled test file is no other test's.
+    originals: new OriginalFs({ mounts: () => [] }),
     registry: {
       ensure: () => Effect.void,
       resolveBranch: (_p, b) => (b === "main" ? Effect.succeed("main") : Effect.fail(finError("BRANCH_NOT_FOUND", `no branch ${b}`, { branch: b }))),

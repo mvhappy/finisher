@@ -18,7 +18,6 @@
 // - A linked folder is not scanned, indexed or searchable, and grants nothing by itself: reach
 //   stays the vetted-originals rule (6E Task 25). `LIBRARY_OVERLAP` does not apply to it: a
 //   library may be added around or inside one later, and the rows stay as they are.
-import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { FinError, MediaFolderMapRequest, MediaFolderMapResult } from "@finisher/contracts";
@@ -30,6 +29,7 @@ import { media0002 } from "../control/migrations/media/0002.ts";
 import { media0003 } from "../control/migrations/media/0003.ts";
 import { isUlid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
 
 registerChain("media", [media0001, media0002, media0003], { formatVersion: 3, minReaderVersion: 1 });
 
@@ -87,10 +87,16 @@ export function folderIdOf(id: unknown): string {
 async function canonicalFolder(root: unknown): Promise<string> {
   if (typeof root !== "string" || root.includes("\0") || !isAbsolute(root)) throw invalid("root", "relative", "must be an absolute path");
   if (!root.isWellFormed()) throw invalid("root", "notUtf8", "has no UTF-8 spelling");
-  const st = await stat(root).catch(() => undefined);
+  // The folder holds originals (a NAS, a share): its stat and its real path (`realPathUtf8`) each
+  // run under the shared limiter (#218); a stalled volume answers `MEDIA_BUSY` (retryable), naming no path.
+  const busy = (e: unknown) => {
+    if (isBusy(e)) throw forClient(e);
+  };
+  const st = await ORIGINAL_FS.stat(root).catch((e: unknown) => (busy(e), undefined));
   if (st === undefined) throw invalid("root", "notFound", "there is no such folder");
   if (!st.isDirectory()) throw invalid("root", "notDirectory", "must be a folder");
   const real = await realPathUtf8(root).catch((e: unknown) => {
+    busy(e);
     throw e instanceof PathNotUtf8 ? invalid("root", "notUtf8", "its real path has no UTF-8 spelling") : invalid("root", "notFound", "there is no such folder");
   });
   if (real !== root) throw invalid("root", "notCanonical", "changed while it was checked");
