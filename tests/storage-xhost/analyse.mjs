@@ -120,7 +120,7 @@ export function analyseRound(procs, { tolMs = 1000 } = {}) {
     for (const [, , h] of s.records) {
       const f = folderRec.get(h) ?? { epochs: new Set(), writers: new Set() };
       f.epochs.add(s.epoch);
-      f.writers.add(s.writer);
+      f.writers.add(owner(s.writer));
       folderRec.set(h, f);
     }
   }
