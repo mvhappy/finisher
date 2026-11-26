@@ -174,7 +174,7 @@ describe("the identity key", () => {
     // Every path that needs the missing identity key says the same (#76 review).
     expect(identityUnavailable("keychainPrompt")).toEqual({ details: { reason: "keychainPrompt" }, fix: prompt });
     expect(identityUnavailable(undefined)).toEqual({ details: {}, fix: "Unlock the system keychain, then restart the server." });
-    // A file store chosen at a first start sticks: a restart does not move it, FIN_SECRETS=keychain does.
+    // A file store chosen at a first start sticks: a restart keeps it, and FIN_SECRETS=keychain starts a new store in the keychain.
     for (const reason of ["keychainLocked", "keychainPrompt"]) {
       const fix = String(secretsWarnings({ kind: "file", reason: reason as "keychainLocked" })[0]!.fix);
       expect(fix).toMatch(/^The secrets stay in these files when the server restarts\. .*FIN_SECRETS=keychain: that starts a new store in the keychain, with a new identity key \(paired devices pair again\) and stored provider keys to set again; the old files under secrets\/ stay on disk\.$/);
