@@ -177,17 +177,21 @@ describe.skipIf(process.platform === "win32")("the session's PATH names what the
     // The session's processes have a `HOME` of their own (`tmp/home`), so volta's and asdf's shims
     // would look there: the session names the user's root when the grants hold it (re-review S2).
     const home = join(tmp, "home");
-    for (const d of [".volta", ".asdf"]) mkdirSync(join(home, d), { recursive: true });
+    for (const d of [".volta", ".asdf", ".elan", ".rustup"]) mkdirSync(join(home, d), { recursive: true });
     const input = { home, toolchains: [] } as unknown as Parameters<typeof withUserToolchains>[1];
-    const granted = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, userToolchains: () => [join(home, ".volta"), join(home, ".asdf")] }, process.platform);
+    const granted = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, userToolchains: () => [".volta", ".asdf", ".elan", ".rustup"].map((d) => join(home, d)) }, process.platform);
     expect(granted.env.VOLTA_HOME).toBe(join(home, ".volta"));
     expect(granted.env.ASDF_DATA_DIR).toBe(join(home, ".asdf"));
+    // elan's and rustup's proxies (`lean`, `cargo`) find their homes the same way (re-review round 3).
+    expect(granted.env.ELAN_HOME).toBe(join(home, ".elan"));
+    expect(granted.env.RUSTUP_HOME).toBe(join(home, ".rustup"));
     // Not granted (no PATH entry lies in it): not named.
     const not = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, userToolchains: () => [] }, process.platform);
     expect(not.env.VOLTA_HOME).toBeUndefined();
     expect(not.env.ASDF_DATA_DIR).toBeUndefined();
-    // The session's environment check admits both without needing them, and an adapter cannot set them.
-    for (const k of ["VOLTA_HOME", "ASDF_DATA_DIR"]) {
+    expect(not.env.RUSTUP_HOME).toBeUndefined();
+    // The session's environment check admits them without needing them, and an adapter cannot set them.
+    for (const k of ["VOLTA_HOME", "ASDF_DATA_DIR", "ELAN_HOME", "RUSTUP_HOME"]) {
       expect(optionalSessionKeys("linux").has(k), k).toBe(true);
       expect(sessionKeys("codex", "linux").has(k), k).toBe(false);
       expect(() => assertSpawnEnv({ [k]: "/x" }, { id: "s", harness: "codex" }, "linux"), k).toThrow(/a session variable/);

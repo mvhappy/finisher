@@ -98,15 +98,7 @@ pub fn user_toolchains_with(
                 None => Some(PathBuf::from(r)).filter(|p| p.is_absolute())?,
             };
             let root = canonical(&root)?;
-            let grants = if subtrees.is_empty() {
-                vec![root.clone()]
-            } else {
-                subtrees
-                    .iter()
-                    .filter_map(|s| canonical(&root.join(s)))
-                    .filter(|g| g.starts_with(&root))
-                    .collect()
-            };
+            let grants = subtree_grants(&root, subtrees, canonical);
             Some((root, grants))
         })
         .collect();
@@ -149,18 +141,43 @@ pub fn user_toolchains_with(
     out
 }
 
-/// A roots-list entry: its root and the subtrees `root/{a,b}` names (none: the whole root).
-fn manager_root(entry: &str) -> (&str, Vec<&str>) {
+/// A roots-list entry: its root and the subtrees `root/{a,b}` names (`None`: the whole root).
+fn manager_root(entry: &str) -> (&str, Option<Vec<&str>>) {
     match entry.strip_suffix('}').and_then(|e| e.split_once("/{")) {
         Some((root, list)) => (
             root,
-            list.split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect(),
+            Some(
+                list.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+            ),
         ),
-        None => (entry, Vec::new()),
+        None => (entry, None),
     }
+}
+
+/// What a manager root (a real path) grants: the whole root, or exactly the named subtrees that
+/// exist as named. Empty braces grant nothing; a subtree that is the root, climbs out of it or
+/// is a link anywhere along its path (to a sibling such as `var`) is left out (re-review round 3).
+fn subtree_grants(
+    root: &Path,
+    subtrees: Option<Vec<&str>>,
+    canonical: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let Some(subtrees) = subtrees else {
+        return vec![root.to_path_buf()];
+    };
+    subtrees
+        .iter()
+        .filter(|s| {
+            Path::new(s)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        })
+        .map(|s| root.join(s))
+        .filter(|p| p != root && canonical(p).as_deref() == Some(p.as_path()))
+        .collect()
 }
 
 /// The folders that hold users' homes: no `bin` below them grants its parent (review B2), since
@@ -427,6 +444,12 @@ mod tests {
                 "/home/linuxbrew/.linuxbrew/etc",
                 "/home/linuxbrew/.linuxbrew/etc",
             ),
+            // brew's openssl reads its certificates here; the rest of `etc` (service configs,
+            // `redis.conf`'s password) is never granted (re-review round 3).
+            (
+                "/home/linuxbrew/.linuxbrew/etc/openssl@3",
+                "/home/linuxbrew/.linuxbrew/etc/openssl@3",
+            ),
             (
                 "/home/linuxbrew/.linuxbrew/opt",
                 "/home/linuxbrew/.linuxbrew/opt",
@@ -478,11 +501,36 @@ mod tests {
                 // Homebrew's tool subtrees that exist, never its prefix (`var/`).
                 "/home/linuxbrew/.linuxbrew/Cellar",
                 "/home/linuxbrew/.linuxbrew/bin",
-                "/home/linuxbrew/.linuxbrew/etc",
+                "/home/linuxbrew/.linuxbrew/etc/openssl@3",
                 "/home/linuxbrew/.linuxbrew/opt",
             ],
             "{got:?}"
         );
+    }
+
+    /// A `root/{a,b}` entry grants exactly those subtrees as named: empty braces grant nothing
+    /// (never the whole root), and a subtree that is the root itself (`.`), climbs out (`..`)
+    /// or is a link (to a sibling such as `var`, or anywhere else) is left out (re-review
+    /// round 3).
+    #[test]
+    fn a_subtree_entry_grants_only_its_named_subtrees() {
+        let fs = fs(&[
+            ("/r", "/r"),
+            ("/r/bin", "/r/bin"),
+            ("/r/etc/ssl", "/r/etc/ssl"),
+            ("/r/data", "/r/var"),
+            ("/r/var", "/r/var"),
+        ]);
+        let root = Path::new("/r");
+        let grants = |e: &str| -> Vec<String> {
+            let got = subtree_grants(root, manager_root(e).1, &fs);
+            strs(&got).into_iter().map(String::from).collect()
+        };
+        assert_eq!(grants("/r/{bin,etc/ssl}"), ["/r/bin", "/r/etc/ssl"]);
+        assert!(grants("/r/{}").is_empty());
+        assert!(grants("/r/{ , }").is_empty());
+        assert!(grants("/r/{.,..,data,missing}").is_empty());
+        assert_eq!(grants("/r"), ["/r"]);
     }
 
     /// The manager roots are a named list (owner's named-caches style), never "any hidden
@@ -502,25 +550,24 @@ mod tests {
             "~/.ghcup",
             "~/.local/share/pnpm",
             "~/.elan",
-            "~/.pixi",
-            // Homebrew and conda's per-user folder by their tool subtrees only (re-review S1, O6).
-            "/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc,Homebrew}",
+            // Homebrew, pixi and conda's per-user folder by their tool subtrees only (re-reviews).
+            "~/.pixi/{bin,envs}",
             "~/.conda/{envs,pkgs}",
         ] {
             assert!(roots.contains(&want), "{want} {roots:?}");
         }
-        let (root, subtrees) = manager_root(
-            "/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc,Homebrew}",
-        );
+        let brew = roots
+            .iter()
+            .find(|r| r.starts_with("/home/linuxbrew/"))
+            .expect("Homebrew's entry");
+        let (root, subtrees) = manager_root(brew);
         assert_eq!(root, "/home/linuxbrew/.linuxbrew");
-        assert_eq!(
-            subtrees,
-            [
-                "bin", "sbin", "Cellar", "opt", "lib", "share", "include", "etc", "Homebrew"
-            ]
-        );
-        assert!(!subtrees.contains(&"var"));
-        assert_eq!(manager_root("~/.sdkman"), ("~/.sdkman", vec![]));
+        let subtrees = subtrees.expect("Homebrew's subtrees");
+        assert!(subtrees.contains(&"Cellar") && subtrees.contains(&"etc/openssl@3"));
+        assert!(!subtrees.contains(&"var") && !subtrees.contains(&"etc"));
+        let pixi = roots.iter().find(|r| r.starts_with("~/.pixi")).unwrap();
+        assert_eq!(manager_root(pixi).1, Some(vec!["bin", "envs"]));
+        assert_eq!(manager_root("~/.sdkman"), ("~/.sdkman", None));
         assert!(!roots.contains(&"~/.local"));
         assert!(
             roots

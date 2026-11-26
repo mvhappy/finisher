@@ -98,7 +98,7 @@ const hasFolded = (names: Iterable<string>, k: string) => {
  * grants hold it (owner answer O11, `agent/sandbox-toolchain.ts`): the session's processes have a
  * `HOME` of their own, where volta and asdf would otherwise look. Each to its root under the home.
  */
-export const TOOLCHAIN_ROOT_ENV: Readonly<Record<string, string>> = { VOLTA_HOME: ".volta", ASDF_DATA_DIR: ".asdf" };
+export const TOOLCHAIN_ROOT_ENV: Readonly<Record<string, string>> = { VOLTA_HOME: ".volta", ASDF_DATA_DIR: ".asdf", ELAN_HOME: ".elan", RUSTUP_HOME: ".rustup" };
 
 /** Every name `sessionEnv` adds on top of `childEnv`'s allow-list, by harness. */
 export function sessionKeys(harness: Harness, platform: NodeJS.Platform = process.platform): Set<string> {
@@ -377,6 +377,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   }
   if (opts.expect !== undefined) {
     for (const k of keys) if (!cliNames.has(k) && k !== homeVar && env[k] !== opts.expect[k]) fail("not the sandbox's value", k);
+    for (const k of optional) if (env[k] !== undefined && env[k] !== opts.expect[k]) fail("not the sandbox's value", k);
     if (opts.expect[SCOPE_ENV] !== undefined && env[SCOPE_ENV] !== opts.expect[SCOPE_ENV]) fail("not the sandbox's value", SCOPE_ENV);
   }
 }

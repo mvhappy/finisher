@@ -36,7 +36,8 @@ export async function withUserToolchains(
   const extra = (deps.userToolchains ?? sandboxUserToolchains)(input, (path ?? "").split(":"));
   const toolchains = [...new Set([...(input.toolchains ?? []), ...extra])];
   const named = path === undefined ? undefined : pathThroughGrants(path, toolchains);
-  // volta's and asdf's shims find the user's root, which the grants hold, not the session's `HOME`.
+  // volta's, asdf's, elan's and rustup's shims and proxies find the user's root, which the grants
+  // hold, through these variables, not the session's `HOME`.
   const roots: Record<string, string> = {};
   for (const [k, rel] of Object.entries(TOOLCHAIN_ROOT_ENV)) {
     const r = input.home === undefined ? undefined : realOrUndefined(join(input.home, rel));

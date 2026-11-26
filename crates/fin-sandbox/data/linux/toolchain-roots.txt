@@ -5,8 +5,10 @@
 # `../Cellar`, pyenv's shims run `../libexec`. volta's and asdf's shims find their root through
 # `VOLTA_HOME` and `ASDF_DATA_DIR`, which the session gets when the root is granted (its `HOME` is
 # the session's own). `root/{a,b}` grants only those subtrees of `root` (the ones that exist):
-# Homebrew's prefix holds `var/`, brew services' databases, and conda's per-user folder its
-# `.condarc`, where channel tokens may sit. A named list, as the caches are (owner, 2026-11-26):
+# Homebrew's prefix holds `var/`, brew services' databases, and `etc/` their configs (only
+# openssl's certificates are granted); conda's per-user folder and pixi's hold their `.condarc`
+# and `config.toml`, where channel tokens and index URLs with credentials may sit. A subtree is
+# granted as named: never through a link, and empty braces grant nothing. A named list, as the caches are (owner, 2026-11-26):
 # never "any folder under the home", so `~/go`, `~/dotfiles` and `~/code` grant their `bin` alone,
 # and `~/.local` stays ungranted. The profile's guards still drop a root that is or holds the home,
 # the project, a library root or a denied path.
@@ -22,6 +24,6 @@
 ~/.asdf
 ~/.ghcup
 ~/.elan
-~/.pixi
+~/.pixi/{bin,envs}
 ~/.local/share/pnpm
-/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc,Homebrew}
+/home/linuxbrew/.linuxbrew/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3,etc/ca-certificates,Homebrew}
