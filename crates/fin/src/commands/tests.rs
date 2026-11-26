@@ -539,7 +539,7 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     ]);
     let asset = json!({ "cmd": "asset.add", "args": {} });
     let inputs = [asset, clip.clone(), clip];
-    let owner = super::echo_owner::derive(&ops, &inputs);
+    let owner = super::echo_owner::derive(&ops, &inputs, super::echo_owner::Suffix::Line);
     echo::from_commit(&mut batch, &inputs, &committed(&ops), None, &owner);
     assert_eq!(batch[0]["resolved"], planned);
     assert_eq!(

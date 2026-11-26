@@ -44,8 +44,7 @@ impl Builder<'_> {
             Some(ServerPlan { commit: c, .. }) => {
                 let sent = Some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
                 let ops = &c.tx.ops;
-                let owner =
-                    super::super::echo_owner::owner(resolved.is_array(), sent, ops, &self.inputs);
+                let owner = super::super::echo_owner::owner(&resolved, sent, ops, &self.inputs);
                 super::super::keyframe::echo_key(&mut resolved, &c, &owner);
                 (c.bindings, c.diff)
             }
