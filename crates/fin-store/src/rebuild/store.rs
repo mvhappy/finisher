@@ -157,16 +157,7 @@ impl Store {
     }
 
     fn try_reconnect(&mut self, dir: &Path, db_path: &Path) -> Result<(), StoreError> {
-        if !db_path.exists()
-            && let Some(newest) = files::copies(dir, files::REPLACED).pop()
-        {
-            for ext in ["", "-wal", "-shm"] {
-                let _ = crate::fsio::rename_noreplace(
-                    Path::new(&format!("{}{ext}", newest.display())),
-                    Path::new(&format!("{}{ext}", db_path.display())),
-                );
-            }
-        }
+        files::restore_if_missing(dir, db_path);
         #[cfg(any(test, feature = "test-hooks"))]
         if FAIL_RECONNECT.with(|f| f.replace(false)) {
             return Err(CoreError::new("TEST_FAULT", "injected reconnect failure").into());
