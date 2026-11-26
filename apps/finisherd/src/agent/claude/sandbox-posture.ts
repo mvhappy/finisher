@@ -120,9 +120,18 @@ function ipv4(host: string): number | undefined {
   return head.reduce((acc, n, i) => acc + n * 2 ** (24 - 8 * i), 0) + last;
 }
 
+/** An IPv6 literal as the URL parser writes it (`0:0:0:0:0:ffff:7f00:1` is `::ffff:7f00:1`); as given if it is none. */
+function canonicalV6(host: string): string {
+  try {
+    return new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  } catch {
+    return host;
+  }
+}
+
 /**
  * A domain that names this machine: loopback in any spelling (IPv4 short, decimal, hex or octal
- * forms, IPv4-mapped IPv6), the unspecified addresses, `localhost` (with a trailing dot too) and
+ * forms, IPv4-mapped IPv6 in dotted or hex form), the unspecified addresses, `localhost` (with a trailing dot too) and
  * its subdomains, or any host (`*`): a connection, not a website. A name that resolves here, or
  * the machine's LAN address, is not caught (spec, a residual).
  */
@@ -130,9 +139,11 @@ export function localHost(domain: string): boolean {
   let host = (domain.startsWith("[") ? domain.slice(1, domain.indexOf("]")) : domain.replace(/:\d+$/, "")).toLowerCase();
   if (host.endsWith(".") && host !== ".") host = host.slice(0, -1);
   if (host === "*" || host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host.includes(":")) host = canonicalV6(host);
   const mapped = /^::ffff:(.+)$/.exec(host)?.[1];
   if (host === "::1" || host === "::" || /^0*:(0*:)*0*1?$/.test(host)) return true;
-  const v4 = ipv4(mapped ?? host);
+  const hex = mapped === undefined ? undefined : /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+  const v4 = hex ? Number.parseInt(hex[1]!, 16) * 65536 + Number.parseInt(hex[2]!, 16) : ipv4(mapped ?? host);
   return v4 !== undefined && (v4 === 0 || Math.floor(v4 / 2 ** 24) === 127);
 }
 

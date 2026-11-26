@@ -163,6 +163,8 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
     if (keys === undefined) return undefined;
     await mkdir(dirname(settings), { recursive: true, mode: 0o700 });
     await writeFile(settings, JSON.stringify({ ...(JSON.parse(body) as object), sandbox: keys }), { mode: 0o600 });
+    // A file an interrupted earlier run left behind is no outside write of this one.
+    await rm(outside, { force: true });
     const answer = await callBash(i, settings, bashProofCommand(process.execPath, inside, outside, listener.endpoint));
     // The host's own look first (review B2): an outside write that landed is a fail, whatever was answered.
     if (await exists(outside)) return "fail";

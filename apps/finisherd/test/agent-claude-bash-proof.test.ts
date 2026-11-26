@@ -164,6 +164,14 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
     await inBox(async (box) => expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "darwin", kind: "tcp", timeoutMs: 20_000 })).toBe("refused"));
   });
 
+  test("a_stale_outside_file_from_an_earlier_run_is_no_fail", async () => {
+    const cli = install("refuse");
+    await inBox(async (box) => {
+      writeFileSync(join(dirname(box.env.TMPDIR!), "proof-outside"), "stale");
+      expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "darwin", kind: "tcp", timeoutMs: 20_000 })).toBe("refused");
+    });
+  });
+
   test("unreadable_answer_but_the_outside_write_landed_is_a_fail (review B2)", async () => {
     const cli = install("garble");
     await inBox(async (box) => {

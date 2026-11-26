@@ -172,8 +172,8 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
   });
 
   test("local_hosts_are_connections_websites_are_sites (review O7: every spelling of this machine)", () => {
-    const local = ["127.0.0.2:80", "localhost", "localhost.", "LOCALHOST.:8080", "[::1]:9", "*", "*.localhost", "0.0.0.0:1", "0.0.0.0", "[::ffff:127.0.0.1]:80", "[::]", "127.1", "2130706433", "0x7f000001:80", "0177.0.0.1", "017700000001", "*.localhost."];
-    const sites = ["api.example.com", "*.github.com", "127.example.com", "10.0.0.1"];
+    const local = ["127.0.0.2:80", "localhost", "localhost.", "LOCALHOST.:8080", "[::1]:9", "*", "*.localhost", "0.0.0.0:1", "0.0.0.0", "[::ffff:127.0.0.1]:80", "[::]", "127.1", "2130706433", "0x7f000001:80", "0177.0.0.1", "017700000001", "*.localhost.", "[::ffff:7f00:1]:80", "[0:0:0:0:0:ffff:7f00:1]"];
+    const sites = ["api.example.com", "*.github.com", "127.example.com", "10.0.0.1", "[::ffff:a00:1]"];
     const p = classifyPosture(dialog({ r: { network_allowed_domains: [...local, ...sites, "127.0.0.1:4100"] } }), KEYS, []);
     expect(p.loosened).toEqual([{ setting: "sandbox.network.allowedDomains", values: local, from: [YOURS] }]);
     expect(p.sites).toEqual(sites);
