@@ -107,6 +107,19 @@ pub(super) fn prune(dir: &Path, prefix: &str, new: Option<&Path>, protected: &[S
     }
 }
 
+/// Before reconnecting after a swap (`Store::reconnect`): a failed swap moves the old
+/// database back; should it not have, the newest `replaced-*` copy returns, with its sides.
+pub(super) fn restore_if_missing(dir: &Path, db_path: &Path) {
+    if db_path.exists() {
+        return;
+    }
+    if let Some(newest) = copies(dir, REPLACED).pop() {
+        for ext in ["", "-wal", "-shm"] {
+            let _ = fsio::rename_noreplace(&side(&newest, ext), &side(db_path, ext));
+        }
+    }
+}
+
 fn rename_if_present(from: &Path, to: &Path) -> Result<bool, StoreError> {
     match fsio::rename_noreplace(from, to) {
         Ok(()) => Ok(true),
