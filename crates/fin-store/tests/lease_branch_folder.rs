@@ -30,7 +30,6 @@ const PROJECT: &str = "01jprojectprojectprojectpr";
 const PROJECT_Q: &str = "01jprojecqprojecqprojecqpr";
 const ME: &str = "01jserveraserveraserveraaa";
 const OTHER: &str = "01jserverbserverbserverbbb";
-const RUN_A: &str = "01jrunarunarunarunarunaaaa";
 const RUN_B: &str = "01jrunbrunbrunbrunbrunbbbb";
 
 /// Where a folder moved away from its path is found by its handle (`lease::folder`).
@@ -48,6 +47,9 @@ struct Env {
     c: Arc<FakeClock>,
     a: FolderLeaseAuthority,
     beat: Duration,
+    /// This test's process run: the registry's and the tables' answers are process-wide, and
+    /// tests run in parallel in one process.
+    run: String,
 }
 
 fn authority(dot: &Path, c: &Arc<FakeClock>, project: &str, run: &str) -> FolderLeaseAuthority {
@@ -73,7 +75,9 @@ fn env() -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let (p, dot) = project(tmp.path(), "P");
     let c = FakeClock::new();
-    let a = authority(&dot, &c, PROJECT, RUN_A);
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let run = format!("01jrun{:020}", RUNS.fetch_add(1, Ordering::SeqCst));
+    let a = authority(&dot, &c, PROJECT, &run);
     let beat = Params::for_kind(StorageKind::Local).heartbeat;
     Env {
         tmp,
@@ -82,6 +86,7 @@ fn env() -> Env {
         c,
         a,
         beat,
+        run,
     }
 }
 
@@ -472,4 +477,138 @@ fn a_torn_record_in_a_copy_at_the_path_is_never_mended() {
         "the copy's record untouched"
     );
     assert_eq!(rec(&e.away_dot()), mine, "the folder acquired untouched");
+}
+
+// --- what this process knows of its own leases (#631) ----------------------------------------
+//
+// The in-process registry is about the folder acquired, not the path: another folder put at
+// that path never inherits a lease's "held here" or "stopped here". A record naming our device
+// hash and this very run is this process's own write wherever it is found, so with no live
+// lease of it left here it is re-taken at once (U2 stage 3 Task 5a; finisherd #32).
+
+impl Env {
+    fn try_take(&self) -> Result<Box<dyn HeldLease>, fin_store::lease::LeaseState> {
+        self.a
+            .contender(
+                &LeaseScope::Branch("main".into()),
+                &Holder::new(ME, "t").with_activity(&Activity::new()),
+            )
+            .try_acquire(&mut || Ok(0))
+    }
+
+    /// `main` taken with rows unexported, then dropped: let go, left unreleased (stopped here).
+    fn stopped(&self) -> Arc<Handle> {
+        let busy = Activity::new();
+        busy.set_unexported(true);
+        let (l, t) = self.take(&busy);
+        drop(l);
+        eventually("its entry leaves the table", || t.held() == 0);
+        assert!(!rec(&self.dot).released);
+        t
+    }
+
+    /// The project folder renamed away and a new one put at its path (its `leases/` made).
+    fn swap_in_a_new_folder(&self) {
+        fs::rename(&self.p, self.away()).unwrap();
+        fs::create_dir_all(self.dot.join(names::LEASES_DIR)).unwrap();
+    }
+}
+
+fn held_elsewhere(r: Result<Box<dyn HeldLease>, fin_store::lease::LeaseState>) {
+    match r {
+        Err(fin_store::lease::LeaseState::HeldElsewhere { .. }) => {}
+        Err(other) => panic!("expected HeldElsewhere, got {other:?}"),
+        Ok(l) => panic!("expected HeldElsewhere, acquired epoch {}", l.epoch()),
+    }
+}
+
+#[test]
+fn a_stopped_lease_gives_no_shortcut_to_another_runs_record_at_its_path() {
+    // Folder X held at epoch 1 and stopped. Folder Y, put at the same path, holds a record of
+    // our device hash at epoch 1 under another run (another process of this server, or a copy
+    // it made): judged like anyone's, not re-taken at once.
+    let e = env();
+    let _t = e.stopped();
+    e.swap_in_a_new_folder();
+    let me = names::own_id(PROJECT, ME);
+    let theirs = BranchRecord::new(&me, RUN_B, 1, &me, 0);
+    fs::write(record_path(&e.dot), record::encode_branch(&theirs)).unwrap();
+    held_elsewhere(e.try_take());
+    assert_eq!(rec(&e.dot), theirs, "untouched");
+}
+
+#[test]
+fn a_same_run_copy_at_the_path_after_the_original_stopped_is_re_taken_at_once_at_a_fresh_epoch() {
+    // A copy of folder X (our record, this run, epoch 1) put at its path once X's lease
+    // stopped: this process wrote that record and no lease of it lives here, so it is re-taken
+    // at once, at a fresh epoch, never trusted as held.
+    let e = env();
+    let busy = Activity::new();
+    busy.set_unexported(true);
+    let (l, t) = e.take(&busy);
+    let copy = e.tmp.path().join("copy");
+    copy_dir(&e.p, &copy);
+    drop(l);
+    eventually("its entry leaves the table", || t.held() == 0);
+    let ours = fs::read(record_path(&e.dot)).unwrap();
+    fs::rename(&e.p, e.away()).unwrap();
+    fs::rename(&copy, &e.p).unwrap();
+    assert_eq!(
+        fs::read(record_path(&e.dot)).unwrap(),
+        ours,
+        "the copy names our epoch 1"
+    );
+    let l = e.try_take().expect("re-taken at once");
+    assert_eq!(l.epoch(), 2);
+    assert_eq!(rec(&e.dot).epoch, 2);
+    assert!(!rec(&e.away_dot()).released, "the original left as it was");
+    assert_eq!(rec(&e.away_dot()).epoch, 1);
+}
+
+#[test]
+fn a_lease_stopping_never_marks_another_folders_lease_at_its_path_stopped() {
+    // Folder X held at epoch 1; folder Y put at the path and held by this process at the
+    // same epoch 1 (`forget_process_for_test` stands in for epochs that coincide). X's lease
+    // stopping leaves Y's live here: a second acquisition on Y finds it held, never a leftover.
+    let e = env();
+    let busy = Activity::new();
+    busy.set_unexported(true);
+    let (x, _tx) = e.take(&busy);
+    e.swap_in_a_new_folder();
+    fin_store::lease::forget_process_for_test(&e.dot);
+    let (y, _ty) = e.take(&Activity::new());
+    assert_eq!((x.epoch(), y.epoch()), (1, 1));
+    drop(x);
+    held_elsewhere(e.try_take());
+    assert_eq!(y.check(), Ok(1), "Y's lease still holds");
+    assert!(record_path(&e.away_dot()).exists());
+}
+
+#[test]
+fn a_stopped_lease_is_re_taken_at_once_in_the_same_folder() {
+    let e = env();
+    let _t = e.stopped();
+    // No wait for staleness: the record is ours, from this process, in this very folder.
+    assert_eq!(e.try_take().unwrap().epoch(), 2);
+}
+
+#[test]
+fn a_live_lease_still_holds_its_own_folder() {
+    let e = env();
+    let (_l, _t) = e.take(&Activity::new());
+    held_elsewhere(e.try_take());
+}
+
+#[test]
+fn a_stopped_lease_reached_through_a_renamed_parent_is_re_taken_at_once() {
+    // The very folder (same inode) through a renamed parent: the registry, keyed by path and
+    // identity, does not know it there, but the record names this run and no table of this
+    // process holds it, so it is this process's leftover (Task 5a), re-taken at a fresh epoch.
+    let e = env();
+    let _t = e.stopped();
+    let q = e.tmp.path().join("Q");
+    fs::rename(&e.p, &q).unwrap();
+    let a = authority(&q.join(".finisher"), &e.c, PROJECT, &e.run);
+    let l = take(&a, Holder::new(ME, "t").with_activity(&Activity::new()));
+    assert_eq!(l.epoch(), 2);
 }

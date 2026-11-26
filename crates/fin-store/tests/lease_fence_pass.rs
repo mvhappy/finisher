@@ -930,3 +930,49 @@ fn a_lease_s_own_check_mends_its_torn_record() {
     assert_eq!(held[1].check_recent(WINDOW).unwrap(), held[1].epoch());
     assert_eq!(f.record("br1"), mine, "check_recent wrote it back held");
 }
+
+/// Our own torn held record beside a claim above our epoch, even an old one (an acquirer that
+/// crashed long ago, which loses no lease): never written over (ported from the project
+/// lease's `lease_torn` when it went).
+#[test]
+fn our_own_torn_record_is_not_mended_beside_a_claim_above() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let torn = torn_ours(&f, "br1");
+    overwrite(&f, "br1", &torn);
+    let claim = f
+        .leases()
+        .join(names::Claims::Branch("br1").name(held[1].epoch() + 1));
+    fs::write(&claim, names::own_id(PROJECT, OTHER)).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&claim)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - s(100))
+        .unwrap();
+    beat_after(&f.c, &t, s(5));
+    let path = f.leases().join(names::branch_record("br1"));
+    assert_eq!(fs::read(path).unwrap(), torn, "never written over");
+    assert!(held[1].check_recent(WINDOW).is_err());
+}
+
+/// An empty held record (damage no write of ours could leave) is never written over by a pass.
+#[test]
+fn an_empty_held_record_is_not_mended() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    overwrite(&f, "br1", b"");
+    let path = f.leases().join(names::branch_record("br1"));
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(0)
+        .unwrap();
+    beat_after(&f.c, &t, s(5));
+    beat_after(&f.c, &t, s(5));
+    assert_eq!(fs::read(path).unwrap(), b"");
+    assert!(held[1].check_recent(WINDOW).is_err());
+}

@@ -27,6 +27,9 @@ impl BranchContender {
         sched: &Arc<Handle>,
     ) -> Result<BranchLease, LeaseState> {
         self.evidence = None;
+        // Our own newest claim beside a missing record, lost to this server (`own_lost`): no
+        // acquisition in progress, so step 1 does not back off for it (as the project's).
+        let own_claim = self.own_lost.take().map(|(epoch, _)| epoch);
         let mono = self.params.clock.clone();
         let lost = |reason: String| LeaseState::lost(super::super::LostKind::Unavailable, reason);
         let busy = |holder: String, epoch| LeaseState::HeldElsewhere {
@@ -60,7 +63,7 @@ impl BranchContender {
         if let Some(rival) = claims
             .iter()
             .rev()
-            .find(|c| c.epoch > floor && in_progress(c))
+            .find(|c| c.epoch > floor && Some(c.epoch) != own_claim && in_progress(c))
         {
             return Err(busy(self.owner(rival.epoch), rival.epoch));
         }
@@ -89,6 +92,8 @@ impl BranchContender {
             Err(e) => return Err(lost(format!("cannot create a lease claim: {e}"))),
         };
         let epoch = claimed.epoch;
+        #[cfg(any(test, feature = "test-hooks"))]
+        let after_write = self.after_write.take();
         let back_off = |state: LeaseState| {
             claim::remove_in(&self.dir, self.claims(), epoch);
             Err(state)
@@ -132,6 +137,10 @@ impl BranchContender {
                 restore(&path, &expected);
                 return back_off(lost(format!("cannot write {}: {e}", path.display())));
             }
+        }
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(f) = after_write {
+            f(&self.dir);
         }
         // 5. Read back; a torn read-back provably ours, with no claim above ours, is
         // rewritten once (as the project's).

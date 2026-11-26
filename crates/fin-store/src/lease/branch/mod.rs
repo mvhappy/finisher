@@ -103,7 +103,13 @@ pub struct BranchContender {
     /// This attempt found our own newest claim beside a missing record that no lease of this
     /// server holds: its epoch, and whether this process held it (module docs).
     own_lost: Option<(u64, bool)>,
+    #[cfg(any(test, feature = "test-hooks"))]
+    after_write: Option<AfterWrite>,
 }
+
+/// Test hook run after the record is written ([`BranchContender::after_write_for_test`]).
+#[cfg(any(test, feature = "test-hooks"))]
+type AfterWrite = Box<dyn FnOnce(&Path) + Send + Sync>;
 
 /// An owner's slot for its table ([`BranchContender::keeping_table`]).
 pub(crate) type Keep = Arc<std::sync::Mutex<Option<Arc<Handle>>>>;
@@ -180,7 +186,17 @@ impl BranchContender {
             keep: None,
             activity: Activity::new(),
             own_lost: None,
+            #[cfg(any(test, feature = "test-hooks"))]
+            after_write: None,
         }
+    }
+
+    /// Test hook: `f(leases)` runs once, right after the next acquisition writes its record
+    /// and before it reads it back (another writer, or a torn write).
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn after_write_for_test(&mut self, f: impl FnOnce(&Path) + Send + Sync + 'static) {
+        self.after_write = Some(Box::new(f));
     }
 
     /// The same, keeping the table it joins in `slot`.
