@@ -82,7 +82,8 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   ok(await local.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "test", from: "main", name: "work" }));
   const branch = ok<{ branches: Array<{ id: string; name: string }> }>(await local.call("branch.list", { projectId })).branches.find((b) => b.name === "work")!.id;
   const seen: unknown[] = [];
-  local.stream("ops.subscribe", { projectId, branch, fromRev: 0, generation: await generationOf(local, projectId, branch) }, (v) => void seen.push(v));
+  // The branch's head is its own `branch` record, rev 1 (forked at 0): subscribe after it.
+  local.stream("ops.subscribe", { projectId, branch, fromRev: 1, generation: await generationOf(local, projectId, branch) }, (v) => void seen.push(v));
 
   const reader = await agentWith(["server.read", "project.read"], projectId);
   const onMain = tx("01dryrun000000000000000000", 0, [addAsset("$a", "a.mov")]);
@@ -90,7 +91,7 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   const t: Record<string, unknown> = { ...onMain, branch };
   const generation = await generationOf(reader, projectId, branch);
   const planned = ok<{ rev: number; tx: { txId: string }; bindings: Record<string, string> }>(await reader.call("tx.commit", { projectId, tx: t, generation, dryRun: true }));
-  expect(planned.rev).toBe(1);
+  expect(planned.rev).toBe(2);
   expect(planned.tx.txId).toBe(t.txId);
   expect(planned.bindings.$a).toMatch(/^a1_[a-z0-9]+$/);
   expect(planned).not.toHaveProperty("deduped");
@@ -99,25 +100,25 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   expect(code(await reader.call("tx.commit", { projectId, tx: t, generation, dryRun: false }))).toBe("SCOPE_DENIED");
 
   // Nothing kept: the head is where it was, and subscribers saw nothing.
-  expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(0);
+  expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(1);
   await new Promise((r) => setTimeout(r, 200));
   expect(seen).toEqual([]);
 
   const writer = await agentWith(["server.read", "project.read", "project.write"], projectId);
   const real = ok<{ rev: number; bindings: Record<string, string> }>(await writer.call("tx.commit", { projectId, tx: t, generation }));
-  expect(real.rev).toBe(1);
+  expect(real.rev).toBe(2);
   expect(real.bindings).toEqual(planned.bindings);
   await expect.poll(() => seen.length).toBe(1);
-  expect(seen[0]).toMatchObject({ rev: 1, tx: { txId: t.txId }, bindings: planned.bindings });
-  expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(1);
+  expect(seen[0]).toMatchObject({ rev: 2, tx: { txId: t.txId }, bindings: planned.bindings });
+  expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(2);
 
   // #617: a plan of the committed txId (by its author: another's is IDEM_KEY_REUSED) answers
   // that commit, marked `deduped: true`; the commit's own retry is answered from the log unmarked.
   expect(code(await reader.call("tx.commit", { projectId, tx: t, generation, dryRun: true }))).toBe("IDEM_KEY_REUSED");
   const again = ok<{ rev: number; bindings: Record<string, string>; deduped?: boolean }>(await writer.call("tx.commit", { projectId, tx: t, generation, dryRun: true }));
-  expect(again).toMatchObject({ rev: 1, tx: { txId: t.txId }, bindings: planned.bindings, deduped: true });
+  expect(again).toMatchObject({ rev: 2, tx: { txId: t.txId }, bindings: planned.bindings, deduped: true });
   const retried = ok<{ rev: number }>(await writer.call("tx.commit", { projectId, tx: t, generation }));
-  expect(retried.rev).toBe(1);
+  expect(retried.rev).toBe(2);
   expect(retried).not.toHaveProperty("deduped");
 });
 

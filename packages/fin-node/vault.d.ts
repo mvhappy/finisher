@@ -46,10 +46,10 @@ export declare function spkiPin(pem: string): string;
 /**
  * `serverId` with why it was just renewed (5B): `otherMachine` (a copy from another machine, a
  * cloned machine), `otherInstance` (another container or VM instance, spec 4 §4.9.1),
- * `otherDirectory` (copied or moved to another place) or `sharedId` (another live server was
- * found using this id); absent otherwise.
+ * `otherDirectory` (copied or moved to another place), `sharedId` (another live server was
+ * found using this id) or `reset` (`fin server reset-id`); absent otherwise.
  */
 export declare function serverIdentity(serverData: string): {
   id: string;
-  renewed?: "otherMachine" | "otherInstance" | "otherDirectory" | "sharedId";
+  renewed?: "otherMachine" | "otherInstance" | "otherDirectory" | "sharedId" | "reset";
 };

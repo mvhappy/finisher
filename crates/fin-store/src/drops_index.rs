@@ -5,7 +5,7 @@
 //!
 //! Derived from `txs` like `record_links`: every append (a write, an import, a rebuild's
 //! re-import) adds a record's rows in the same transaction ([`insert`]); after a row deletion
-//! (a rewind, a diverged tail, a cascade) [`forget_gone`] drops the rows of records that are
+//! (a rewind, a diverged tail, an orphaning) [`forget_gone`] drops the rows of records that are
 //! gone (`crate::derived::recompute`); verify compares the table with the records
 //! ([`drift`]). [`marks_parsed`] reads the same marks from the records themselves, for the
 //! derived state's reference computation (`crate::derived::compute`), which must follow from

@@ -74,6 +74,7 @@ impl History {
             merge_id: tx_id.into(),
             from: "side".into(),
             origin: format!("{tx_id}-origin"),
+            source_at: None,
         }));
         *self.log.own_copies.last_mut().unwrap() = true;
     }

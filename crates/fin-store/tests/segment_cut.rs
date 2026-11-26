@@ -1,8 +1,10 @@
 //! Export cuts a segment before a record that raises the chain's `minReaderVersion` (#59;
-//! sub-project 4 spec §4.8 item 3): the records before it go out as their own lower-version
-//! segment, so an older follower reads them and stops at the first file it cannot read. Each
-//! version is cut for once: records after a raise that need no more stay in its segment, and a
-//! chain already at a version is not cut for it again (no older reader gets that far).
+//! sub-project 4 spec §4.8 item 3), so a segment's label is never below what a record in it
+//! needs and an older follower reads the records before a raise. Under one format (U2 stage 2,
+//! spec 4 §4.9.2, decision C) every record needs format 4 and every segment is labelled 4/4,
+//! so the label always covers its records, export's chain need equals it, and nothing is cut:
+//! a batch of any kinds, on any branch, is one segment, and compaction packs across what used
+//! to be a raise. These are #59's cases re-blessed to that.
 
 mod integration_support;
 
@@ -57,40 +59,33 @@ fn shape(dir: &std::path::Path) -> Vec<((u32, u32), Vec<String>)> {
         .collect()
 }
 
+fn versions(s: &segment::Segment) -> (u32, u32) {
+    (s.header.format_version, s.header.min_reader_version)
+}
+
 fn ids(prefix: &str, n: usize) -> Vec<String> {
     (0..n).map(|i| format!("{prefix}{i}")).collect()
 }
 
 #[test]
-fn export_cuts_before_the_first_raising_record() {
+fn a_checkpoint_after_edits_stays_in_their_segment() {
     let e = env();
     let mut a = e.create("a");
     edits(&mut a, "n", 3);
     checkpoint(&mut a, "k");
     edits(&mut a, "m", 2);
-    e.flush(&mut a);
-    let got = shape(&e.dir);
-    let mut raised = vec!["k".to_string()];
-    raised.extend(ids("m", 2));
-    assert_eq!(got, [((1, 1), ids("n", 3)), ((2, 2), raised)]);
+    assert_eq!(e.flush(&mut a), 1);
+    let mut all_ids = ids("n", 3);
+    all_ids.push("k".into());
+    all_ids.extend(ids("m", 2));
+    assert_eq!(shape(&e.dir), [((4, 4), all_ids)]);
 
-    // The chain holds: seqs follow on, the second names the first as its predecessor.
+    // A reader before format 4 meets the file as newer; a current follower applies it all.
     let all = segments(&e.dir);
-    let (first, second) = (&all[0].2, &all[1].2);
-    assert_eq!((first.header.first_seq, first.header.last_seq), (1, 3));
-    assert_eq!((second.header.first_seq, second.header.last_seq), (4, 6));
-    assert_eq!(first.header.prev_segment_hash, None);
-    assert_eq!(second.header.prev_segment_hash.as_ref(), Some(&first.hash));
-
-    // A 4A reader (reader version 1) reads the edits and stops at the checkpoint's file.
-    let v1 = segment::decode_with_reader(&fs::read(&all[0].0).unwrap(), 1).unwrap();
-    assert_eq!(v1.records.len(), 3);
     assert_eq!(
-        segment::decode_with_reader(&fs::read(&all[1].0).unwrap(), 1),
-        Err(SegError::Newer { min_reader: 2 })
+        segment::decode_with_reader(&fs::read(&all[0].0).unwrap(), 3),
+        Err(SegError::Newer { min_reader: 4 })
     );
-
-    // A current follower applies every record.
     let mut f = e.open("f");
     f.import().unwrap();
     assert_eq!(f.head(MAIN), 6);
@@ -98,59 +93,43 @@ fn export_cuts_before_the_first_raising_record() {
 }
 
 #[test]
-fn export_without_a_raise_is_one_segment() {
+fn every_flush_is_one_format_4_segment_after_a_reopen_too() {
     let e = env();
     let mut a = e.create("a");
-    edits(&mut a, "n", 4);
+    edits(&mut a, "n", 2);
     assert_eq!(e.flush(&mut a), 1);
-    assert_eq!(shape(&e.dir), [((1, 1), ids("n", 4))]);
-
-    // Starting at a raise, the records after it (needing no more) stay in its segment.
-    checkpoint(&mut a, "k");
-    edits(&mut a, "m", 2);
+    checkpoint(&mut a, "k1");
+    edits(&mut a, "p", 1);
     assert_eq!(e.flush(&mut a), 1);
-    let mut raised = vec!["k".to_string()];
-    raised.extend(ids("m", 2));
-    assert_eq!(shape(&e.dir)[1], ((2, 2), raised));
+    // Reopened (a cold chain-need cache), it is the same.
+    a.close().unwrap();
+    let mut b = e.open("a");
+    edits(&mut b, "s", 1);
+    checkpoint(&mut b, "k2");
+    assert_eq!(e.flush(&mut b), 1);
+    let got = shape(&e.dir);
+    assert!(got.iter().all(|s| s.0 == (4, 4)), "{got:?}");
+    let mut second = vec!["k1".to_string()];
+    second.extend(ids("p", 1));
+    let mut third = ids("s", 1);
+    third.push("k2".into());
+    assert_eq!(
+        got.into_iter().map(|s| s.1).collect::<Vec<_>>(),
+        [ids("n", 2), second, third]
+    );
 }
 
 #[test]
-fn every_raise_in_a_batch_is_cut() {
+fn a_batch_of_every_kind_on_main_is_one_segment() {
     let e = env();
     let mut a = e.create("a");
     edits(&mut a, "n", 2);
     e.flush(&mut a);
-    // One batch on `main`: edits, a `branch` record (format 2), an edit, a `drop` (format 3).
+    // One batch on `main`: edits, a branch (its `branch` record is on the child's log), an
+    // edit, a `drop` (what was format 3), edits.
     edits(&mut a, "p", 2);
-    let br = a
-        .create_branch(BranchCreate {
-            tx_id: "b".into(),
-            author: "test".into(),
-            name: Some("feature".into()),
-            from: MAIN.into(),
-            at: None,
-            dry_run: false,
-            args_hash: None,
-        })
-        .unwrap()
-        .branch
-        .id;
-    let head = a.head(&br);
-    let a1 = tg(&a, "a1");
-    a.commit(Tx {
-        tx_id: "x".into(),
-        author: "test".into(),
-        branch: br.clone(),
-        base_rev: head,
-        schema_version: SCHEMA_VERSION,
-        args_hash: None,
-        via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
-        ops: vec![insert(0, &a1)],
-    })
-    .unwrap();
+    let br = feature(&mut a, "b", "feature", MAIN);
+    edit_on(&mut a, "x", &br);
     edits(&mut a, "q", 1);
     a.drop(DropReq {
         tx_id: "d".into(),
@@ -166,48 +145,53 @@ fn every_raise_in_a_batch_is_cut() {
     .unwrap();
     edits(&mut a, "r", 2);
     e.flush(&mut a);
-    let got = shape(&e.dir).split_off(1);
-    let mut v2 = vec!["b".to_string()];
-    v2.extend(ids("q", 1));
-    let mut v3 = vec!["d".to_string()];
-    v3.extend(ids("r", 2));
-    assert_eq!(got, [((1, 1), ids("p", 2)), ((2, 2), v2), ((3, 3), v3)]);
+    let mut batch = ids("p", 2);
+    batch.extend(ids("q", 1));
+    batch.push("d".into());
+    batch.extend(ids("r", 2));
+    assert_eq!(shape(&e.dir).split_off(1), [((4, 4), batch)]);
 }
 
-#[test]
-fn no_cut_once_the_chain_needs_that_version() {
+/// Every pack's versions, by first seq, after one segment per step: `e` an edit, `k` a
+/// checkpoint; `|` compacts.
+fn pack_versions(steps: &str) -> Vec<(u32, u32)> {
     let e = env();
     let mut a = e.create("a");
-    edits(&mut a, "n", 2);
-    checkpoint(&mut a, "k1");
-    e.flush(&mut a);
-    assert_eq!(
-        shape(&e.dir),
-        [((1, 1), ids("n", 2)), ((2, 2), vec!["k1".to_string()])]
-    );
-    // An edit-only batch is format 1 again (its version follows its content)…
-    edits(&mut a, "p", 1);
-    assert_eq!(e.flush(&mut a), 1);
-    assert_eq!(shape(&e.dir)[2], ((1, 1), ids("p", 1)));
-    // …but a later checkpoint raises nothing: the chain already needs format 2, so an older
-    // reader stopped at `k1`, and the batch is one segment.
-    edits(&mut a, "q", 2);
-    checkpoint(&mut a, "k2");
-    edits(&mut a, "r", 1);
-    assert_eq!(e.flush(&mut a), 1);
-    let mut one = ids("q", 2);
-    one.push("k2".into());
-    one.extend(ids("r", 1));
-    assert_eq!(shape(&e.dir)[3], ((2, 2), one));
-    // Reopened (a cold cache), it cuts the same way.
-    a.close().unwrap();
-    let mut b = e.open("a");
-    edits(&mut b, "s", 1);
-    checkpoint(&mut b, "k3");
-    e.flush(&mut b);
-    let mut two = ids("s", 1);
-    two.push("k3".into());
-    assert_eq!(shape(&e.dir)[4], ((2, 2), two));
+    a.set_compaction_grace_for_test(std::time::Duration::ZERO);
+    let mut written = 0;
+    for (i, step) in format!("{steps}|").chars().enumerate() {
+        match step {
+            '|' => {
+                // Phase 1, then (no grace) phase 2, which a next phase 1 waits for.
+                for _ in 0..2 {
+                    written += a.compact(true).unwrap().packs_written as usize;
+                }
+            }
+            'k' => checkpoint(&mut a, &format!("k{i}")),
+            _ => edits(&mut a, &format!("t{i}_"), 1),
+        }
+        if step != '|' {
+            assert_eq!(e.flush(&mut a), 1);
+        }
+    }
+    let packs: Vec<(u32, u32)> = segments(&e.dir)
+        .iter()
+        .filter(|s| s.2.header.pack)
+        .map(|s| versions(&s.2))
+        .collect();
+    assert_eq!(written, packs.len());
+    packs
+}
+
+/// #59's pack cases: with one format no segment raises the chain, so a run never stops
+/// before a checkpoint and nothing is stranded before or after a pack.
+#[test]
+fn compaction_packs_across_what_was_a_raise() {
+    assert_eq!(pack_versions("ee"), [(4, 4)]);
+    assert_eq!(pack_versions("eek"), [(4, 4)]);
+    assert_eq!(pack_versions("ekeek"), [(4, 4)]);
+    assert_eq!(pack_versions("ekee|ek"), [(4, 4), (4, 4)]);
+    assert_eq!(pack_versions("ee|ek"), [(4, 4), (4, 4)]);
 }
 
 /// `(versions, txIds)` of every segment in `branch`'s directory, by first seq.
@@ -269,7 +253,7 @@ fn edit_on(s: &mut Store, id: &str, branch: &str) {
 }
 
 #[test]
-fn a_drop_on_a_branch_is_cut_at_the_branch_floor() {
+fn a_drop_on_a_branch_stays_in_its_batch() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t0", vec![asset("/m/a.mov")]);
@@ -278,7 +262,7 @@ fn a_drop_on_a_branch_is_cut_at_the_branch_floor() {
     let br2 = feature(&mut a, "b2", "child", &br1);
     edit_on(&mut a, "y1", &br2);
     e.flush(&mut a);
-    // One batch on br1 (format 2 so far): an edit, a drop (format 3), an edit.
+    // One batch on br1: an edit, a drop (what was format 3), an edit.
     edit_on(&mut a, "x2", &br1);
     a.drop(DropReq {
         tx_id: "d".into(),
@@ -295,19 +279,16 @@ fn a_drop_on_a_branch_is_cut_at_the_branch_floor() {
     edit_on(&mut a, "x3", &br1);
     e.flush(&mut a);
     let got = shape_of(&e.dir, &br1);
-    let (before, batch) = got.split_at(got.len() - 2);
-    assert!(before.iter().all(|s| s.0 == (2, 2)), "{before:?}");
+    assert!(got.iter().all(|s| s.0 == (4, 4)), "{got:?}");
     assert_eq!(
-        batch,
-        [
-            ((2, 2), vec!["x2".to_string()]),
-            ((3, 3), vec!["d".to_string(), "x3".to_string()])
-        ]
+        got.last().unwrap().1,
+        ["x2".to_string(), "d".to_string(), "x3".to_string()]
     );
 }
 
 /// The cached chain need is dropped once the record it was taken at is gone: A's exported
-/// checkpoint loses to B's edit at its seq, and A's next checkpoint raises the chain again.
+/// checkpoint loses to B's edit at its seq. Under one format the re-read need is 4 again, so
+/// A's next edit and checkpoint are one segment.
 #[test]
 fn a_rewound_chain_is_read_again() {
     let e = env();
@@ -317,7 +298,7 @@ fn a_rewound_chain_is_read_again() {
         |a| {
             checkpoint(a, "k1");
             e.flush(a);
-            // Exported after the checkpoint: the cache now holds format 2 at `k1`.
+            // Exported after the checkpoint: the cache now holds the need at `k1`.
             commit(a, "x1", vec![asset("/m/x1.mov")]);
         },
         winner,
@@ -352,8 +333,7 @@ fn a_rewound_chain_is_read_again() {
             )
         })
         .collect();
-    assert_eq!(
-        at3,
-        [((1, 1), ids("p", 1)), ((2, 2), vec!["k2".to_string()])]
-    );
+    let mut one = ids("p", 1);
+    one.push("k2".into());
+    assert_eq!(at3, [((4, 4), one)]);
 }

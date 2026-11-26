@@ -95,6 +95,36 @@ pub(crate) fn replace_all(conn: &Connection, ix: &BranchIndex) -> Result<(), Sto
     Ok(())
 }
 
+/// The row a create (or an import, `crate::import::first`) stages for the new branch `id`
+/// before its first record is appended (U2 stage 2): no `createdSeq` until the record is
+/// folded, so [`absorb`] lets the record replace it. `record`: the record's `txHash` when
+/// known (an import resolves the branch from the segments that name it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn staged(
+    id: &str,
+    name: &str,
+    parent: &str,
+    fork_seq: u64,
+    fork_hash: Option<String>,
+    record: Option<String>,
+    epoch: u64,
+) -> BranchInfo {
+    BranchInfo {
+        id: id.to_string(),
+        name: name.to_string(),
+        parent: Some(parent.to_string()),
+        fork_seq,
+        fork_hash,
+        created_seq: None,
+        created_by: String::new(),
+        created_at: 0,
+        record,
+        epoch,
+        archived: false,
+        merged: false,
+    }
+}
+
 /// Folds the record at `seq` of `branch` (its bytes hash to `tx_hash`) into the table as a
 /// write appends it ([`BranchIndex::absorb`]). A write makes only new ids (the counters are
 /// past every id the log and the quarantine hold), so an id collision here is damage.
@@ -109,19 +139,49 @@ pub(crate) fn absorb(
         return Ok(());
     }
     let mut ix = load(conn)?;
-    match ix.absorb(branch, seq, rec, tx_hash)? {
-        Absorbed::Nothing => Ok(()),
-        Absorbed::Made(id) | Absorbed::Set(id) => {
-            let info = ix.get(&id).ok_or_else(|| missing(&id))?;
-            save(conn, info)
-        }
-        Absorbed::Replaced { id, .. } | Absorbed::Lost { id, .. } => Err(CoreError::new(
-            "DB_ERROR",
-            format!("record {} makes branch {id}, which exists", rec.tx_id),
-        )
-        .with_details(serde_json::json!({ "branch": id, "txId": rec.tx_id }))
-        .into()),
+    if rec.kind == RecordKind::Branch {
+        // A create stages the child's row before appending its first record (`create`):
+        // the record makes the branch, so the staged row gives way to it.
+        ix.forget_staged(branch);
     }
+    let made = match ix.absorb(branch, seq, rec, tx_hash)? {
+        Absorbed::Nothing => None,
+        Absorbed::Made(id) => {
+            save(conn, ix.get(&id).ok_or_else(|| missing(&id))?)?;
+            Some(id)
+        }
+        Absorbed::Set(id) => {
+            save(conn, ix.get(&id).ok_or_else(|| missing(&id))?)?;
+            None
+        }
+        Absorbed::Replaced { id, .. } | Absorbed::Lost { id, .. } => {
+            return Err(collided(&id, rec));
+        }
+    };
+    // The authority kept beside the index (`super::authority`): a new branch's appender at
+    // once; a `branchSet` (rare: a rename, an archive, a transfer) derives it again.
+    match (rec.kind, made) {
+        (RecordKind::Branch, Some(id)) => {
+            let appender = match rec.link().ok() {
+                Some(fin_core::Link::Branch { appender, .. }) => appender,
+                _ => None,
+            };
+            super::authority::note_branch(conn, &id, appender)
+        }
+        (RecordKind::BranchSet, _) => super::authority::refresh(conn),
+        _ => Ok(()),
+    }
+}
+
+/// A write's record that makes an id the index already holds: damage (a write makes only new
+/// ids).
+fn collided(id: &str, rec: &Record) -> StoreError {
+    CoreError::new(
+        "DB_ERROR",
+        format!("record {} makes branch {id}, which exists", rec.tx_id),
+    )
+    .with_details(serde_json::json!({ "branch": id, "txId": rec.tx_id }))
+    .into()
 }
 
 /// The `txHash` at `seq` on `branch`'s lineage as `ix` knows it (`None` at 0, or when that
@@ -202,15 +262,17 @@ pub(crate) fn unfit(why: &str) -> String {
 /// `BRANCH_AMBIGUOUS` for a name several active branches hold (spec 4 §4.9.1);
 /// `BRANCH_NOT_FOUND` otherwise.
 pub(crate) fn resolve(conn: &Connection, r: &str) -> Result<BranchInfo, StoreError> {
+    // A foreign archive in effect archives the branch (spec 4 §4.9.4).
+    let archive = |info| super::authority::with_archive(conn, info);
     if let Some(info) = get(conn, r)? {
-        return Ok(info);
+        return archive(info);
     }
     let ix = load(conn)?;
     if let Some(e) = ix.ambiguity(r) {
         return Err(e.into());
     }
     if let Some(info) = ix.resolve(r) {
-        return Ok(info.clone());
+        return archive(info.clone());
     }
     if db::latest_rev(conn, r)?.is_some() {
         return Ok(BranchInfo {

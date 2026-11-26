@@ -956,3 +956,60 @@ pub fn assert_replays(s: &Store) -> Result<(), TestCaseError> {
     }
     Ok(())
 }
+
+/// Where a `branch` or `branchSet` record may sit (spec 4 §4.9.6 stage 2 "Done"): on the log of
+/// the branch it names, except a foreign archive (`branchSet {archived: true, at}` with no
+/// `appender`, on its writer's log, §4.9.4). `None` for any other record.
+fn misplaced(log: &str, bytes: &[u8]) -> Option<String> {
+    let r = fin_core::upcast_record(serde_json::from_slice(bytes).ok()?).ok()?;
+    let link = r.link().ok()?;
+    let (named, foreign_archive) = match &link {
+        fin_core::Link::Branch { branch_id, .. } => (branch_id, false),
+        fin_core::Link::BranchSet {
+            branch_id,
+            archived,
+            appender,
+            at,
+            ..
+        } => (
+            branch_id,
+            *archived == Some(true) && appender.is_none() && at.is_some(),
+        ),
+        _ => return None,
+    };
+    (named != log && !foreign_archive).then(|| format!("{} naming {named} on {log}", r.tx_id))
+}
+
+/// No `branch` or `branchSet` record on any log but its own branch's (foreign archives
+/// excepted), in the database and in every segment of the folder `dir`.
+pub fn assert_own_logs(s: &Store, dir: &std::path::Path) -> Result<(), TestCaseError> {
+    let conn = Connection::open(s.db_path()).unwrap();
+    let mut st = conn
+        .prepare("SELECT branch, record_bytes FROM txs WHERE kind IN ('branch', 'branchSet')")
+        .unwrap();
+    let rows: Vec<(String, Vec<u8>)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for (log, bytes) in &rows {
+        prop_assert_eq!(misplaced(log, bytes), None, "in the database");
+    }
+    let segs = dir.join(".finisher").join("segments");
+    for d in std::fs::read_dir(&segs).into_iter().flatten() {
+        let d = d.unwrap().path();
+        let log = d.file_name().unwrap().to_string_lossy().into_owned();
+        for f in std::fs::read_dir(&d).into_iter().flatten() {
+            let p = f.unwrap().path();
+            if p.extension().is_none_or(|x| x != "fseg") {
+                continue;
+            }
+            let seg = fin_store::segment::decode(&std::fs::read(&p).unwrap()).unwrap();
+            prop_assert_eq!(&seg.header.branch, &log, "{}", p.display());
+            for line in &seg.records {
+                prop_assert_eq!(misplaced(&log, line), None, "in {}", p.display());
+            }
+        }
+    }
+    Ok(())
+}

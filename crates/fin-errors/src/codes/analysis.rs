@@ -12,8 +12,9 @@ pub const CODES: &[Entry] = &[
     // changedWhileHashing | missing`). The model's files are deleted and fetched again.
     Entry::open(F, "MODEL_HASH_MISMATCH", Conflict),
     // A model download failed (8C Decision 10): `details.model`, `reason` (`http404`,
-    // `network`, `privateAddress`, `origin`, `redirect`, `badRange`, `tooLarge`, …). Model
-    // downloads connect directly: proxies are not used, and the fix says so.
+    // `network`, `privateAddress`, `origin`, `redirect`, `badRange`, `tooLarge`, `proxy`,
+    // `proxyAuth`, `proxyConfig`, …). Model downloads honour HTTPS_PROXY, ALL_PROXY and
+    // NO_PROXY, then the macOS and Windows proxy settings (#17); the fix names what to check.
     Entry::open(F, "MODEL_DOWNLOAD_FAILED", Unavailable),
     // Models an analysis needs are not on this server and `analysis.models.autoFetch` is off
     // (8C Decision 11): `details.models`; the fix names the fetch command.

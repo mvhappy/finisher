@@ -280,7 +280,7 @@ describe("log.commit from history calls", () => {
     await twice(() => e.commit(tx("c-retry", 2, [insert(30)])));
     await twice(() => e.branchCreate(req({ txId: "b1", name: "feature", from: "main" })));
     await twice(() => e.branchCreate(req({ txId: "b2", name: "other", from: "main" })));
-    await e.commit(tx("t-b1", 3, [insert(10)], tag.id("br1")));
+    await e.commit(tx("t-b1", 4, [insert(10)], tag.id("br1")));
     await twice(() => e.branchSet(req({ txId: "bs1", branch: tag.id("br1"), name: "feature-2" })));
     await twice(() => e.checkpoint(req({ txId: "cp1", branch: "main", name: "v1" })));
     await twice(() => e.merge(req({ txId: "m1", from: tag.id("br1"), into: "main" })));
@@ -361,13 +361,13 @@ describe("log.commit from history calls", () => {
     const first = (id: string) => j.idRefForTest(`${id}-1`);
     expect(j.idRefForTest(U(1))).toBe(U(1));
     await e.branchCreate(req({ txId: U(5), name: "feature", from: "main" }));
-    await e.commit(tx(U(6), 2, [{ op: "clip.delete", clip: tag.id("c1") }], tag.id("br1")));
-    await e.commit(tx(U(7), 3, [{ op: "clip.delete", clip: tag.id("c1") }]));
+    await e.commit(tx(U(6), 3, [{ op: "clip.delete", clip: tag.id("c1") }], tag.id("br1")));
+    await e.commit(tx(U(7), 2, [{ op: "clip.delete", clip: tag.id("c1") }]));
     // Refused (CONFLICT), then planned, then nothing merged (skipped), then a merge that copies.
     expect((await rejection(e.merge(req({ txId: "m-a", from: "feature", into: "main" })))).code).toBe("CONFLICT");
     await e.merge(req({ txId: "m-a", from: "feature", into: "main", skipConflicting: true, dryRun: true }));
     await e.merge(req({ txId: "m-a", from: "feature", into: "main", skipConflicting: true }));
-    await e.commit(tx(U(8), 3, [insert(30)], tag.id("br1")));
+    await e.commit(tx(U(8), 4, [insert(30)], tag.id("br1")));
     await e.merge(req({ txId: "m-b", from: "feature", into: "main", skipConflicting: true }));
     await e.merge(req({ txId: "m-b", from: "feature", into: "main", skipConflicting: true }));
     await e.recover(req({ txId: "r-a", create: "all" }));
@@ -394,7 +394,8 @@ describe("log.commit from history calls", () => {
     expect(cp.payload).toMatchObject({ record: "checkpoint", outcome: "accepted" });
     expect(cp.payload.ops).toBeUndefined();
     expect(branch.payload).toMatchObject({ record: "branch", outcome: "accepted" });
-    expect(branch.ctx?.branch).toBe("main");
+    // The branch record is the first record of the new branch's own log (U2 stage 2).
+    expect(branch.ctx?.branch).toBe(tag.id("br1"));
     expect(set.payload).toMatchObject({ record: "branchSet", outcome: "accepted" });
     expect(taken.payload).toMatchObject({ record: "checkpoint", outcome: "refused", code: "NAME_TAKEN" });
     // `branch.list` and `resolveBranch` are not writes.

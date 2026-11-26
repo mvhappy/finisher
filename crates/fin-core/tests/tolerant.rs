@@ -302,3 +302,47 @@ proptest! {
         prop_assert_eq!(tolerant, strict);
     }
 }
+
+/// Model-owner review of U2 stage 2, change 1: records evolve only by arch D39's floors, so a
+/// later additive member of a `{seq, hash}` position (a `branchSet`'s `at`, a `merge`'s
+/// `sourceAt`) is read like any other unknown key: the record one version up decodes, the
+/// member is counted (`Partial`), and the position reads as `{seq, hash}`. At this version
+/// stored records stay lenient (`strict` module) and decode the same.
+#[test]
+fn an_unknown_member_of_a_log_position_is_counted_not_refused() {
+    use fin_core::{Link, LogPos};
+    let pos = LogPos {
+        seq: 4,
+        hash: "ab".repeat(32),
+    };
+    let mut set = committed(&project(), 5, vec![]).unwrap().0;
+    set.set_link(Link::BranchSet {
+        branch_id: "br1".into(),
+        name: None,
+        archived: Some(true),
+        recovers: None,
+        appender: None,
+        from: None,
+        at: Some(pos.clone()),
+    });
+    let mut merge = committed(&project(), 5, vec![marker("$m", 1, "one")])
+        .unwrap()
+        .0;
+    merge.set_link(Link::Merge {
+        merge_id: "m1".into(),
+        from: "br1".into(),
+        origin: "tx2".into(),
+        source_at: Some(pos.clone()),
+    });
+    for (r, key) in [(&set, "at"), (&merge, "sourceAt")] {
+        let mut v = future(r);
+        v[key]["novel"] = json!(1);
+        let (read, partial) = read_record(v).unwrap();
+        assert_eq!(partial.map(|p| p.ignored_keys), Some(1), "{key}");
+        assert_eq!(read.link().unwrap(), r.link().unwrap(), "{key}");
+
+        let mut now: Value = serde_json::from_slice(&encode_record(r)).unwrap();
+        now[key]["novel"] = json!(1);
+        assert_eq!(read_record(now).unwrap(), (r.clone(), None), "{key}");
+    }
+}

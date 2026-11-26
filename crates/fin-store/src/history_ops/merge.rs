@@ -190,6 +190,24 @@ fn taken(conn: &rusqlite::Connection, tx_id: &str, merge_id: &str) -> Result<(),
     .into())
 }
 
+/// `{seq, hash}` of the head of `from` a merge copies up to: `up_to` when given and below the
+/// head, else the head.
+fn source_at(
+    ctx: &mut WriteCtx<'_>,
+    from: &str,
+    up_to: Option<u64>,
+) -> Result<fin_core::LogPos, StoreError> {
+    let head = ctx.head(from)?.rev;
+    let seq = up_to.map_or(head, |u| u.min(head));
+    let hash = crate::branch::lineage::hash_at(ctx.txn, from, seq)?.ok_or_else(|| {
+        CoreError::new(
+            "DB_ERROR",
+            format!("branch {from} has no record at seq {seq} to merge from"),
+        )
+    })?;
+    Ok(fin_core::LogPos { seq, hash })
+}
+
 fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError> {
     let txn = ctx.txn;
     // The mergeId names the group; it must not also be a record's txId.
@@ -224,9 +242,29 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
         limits,
         None,
     )?;
+    // The source head the copies merge (spec 4 §4.9.2 `sourceAt`): `sourceUpTo` resolved.
+    let source_at = if plan.planned.is_empty() {
+        None
+    } else {
+        Some(source_at(ctx, &from, r.source_up_to)?)
+    };
     let mut committed = Vec::with_capacity(plan.planned.len());
     for (n, p) in plan.planned.into_iter().enumerate() {
         taken(txn, &p.intent.tx_id, &r.tx_id)?;
+        let link = match p.link {
+            Link::Merge {
+                merge_id,
+                from,
+                origin,
+                ..
+            } => Link::Merge {
+                merge_id,
+                from,
+                origin,
+                source_at: source_at.clone(),
+            },
+            other => other,
+        };
         let intent = Tx {
             args_hash: if n == 0 { r.args_hash.clone() } else { None },
             ..p.intent
@@ -234,7 +272,7 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
         committed.push(ctx.append_placed(
             Draft {
                 branch: into.clone(),
-                link: p.link,
+                link,
                 intent,
                 inverse: p.applied.inverse,
                 bindings: p.applied.bindings,

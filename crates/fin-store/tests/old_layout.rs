@@ -45,27 +45,52 @@ fn old_project(edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>
     e
 }
 
-fn version_1(f: &mut serde_json::Map<String, serde_json::Value>) {
-    f.insert("formatVersion".into(), 1.into());
-    f.insert("minReaderVersion".into(), 1.into());
+fn version(v: u32) -> impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) {
+    move |f| {
+        f.insert("formatVersion".into(), v.into());
+        f.insert("minReaderVersion".into(), v.into());
+    }
 }
 
+fn version_1(f: &mut serde_json::Map<String, serde_json::Value>) {
+    version(1)(f);
+}
+
+/// U2 stage 2 (spec §4.9.5): project file 3/3, with `replicaOf` absent until sub-project 12
+/// writes it, and read when present.
 #[test]
-fn new_projects_write_format_2() {
-    assert_eq!((FORMAT_VERSION, MIN_READER_VERSION), (2, 2));
+fn new_projects_write_format_3() {
+    assert_eq!((FORMAT_VERSION, MIN_READER_VERSION), (3, 3));
     let e = env();
-    let _a = e.create("a");
+    let a = e.create("a");
+    drop(a);
     let f = read_project_file(&e.dir).unwrap();
-    assert_eq!((f.format_version, f.min_reader_version), (Some(2), Some(2)));
+    assert_eq!((f.format_version, f.min_reader_version), (Some(3), Some(3)));
     assert!(!f.is_old());
+    assert_eq!(f.replica_of, None);
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(e.dir.join("finisher.project.json")).unwrap()).unwrap();
+    assert!(raw.get("replicaOf").is_none(), "not written");
+    let hash = "ab".repeat(32);
+    edit_project_file(&e.dir, |f| {
+        f.insert("replicaOf".into(), hash.clone().into());
+    });
+    assert_eq!(read_project_file(&e.dir).unwrap().replica_of, Some(hash));
 }
 
 /// The project file and `.finisher/` stay byte-identical through opens by the server that
 /// made the project and by another one, polls past the staleness window, refused writes and
-/// takeovers; reads, verify, `tx.get` and recovery's listing work.
+/// takeovers; reads, verify, `tx.get` and recovery's listing work. Format 1 (before U2) and
+/// format 2 (U2 stage 1, every folder made before stage 2) alike.
 #[test]
-fn version_1_opens_old_layout_and_touches_nothing() {
-    let e = old_project(version_1);
+fn versions_1_and_2_open_old_layout_and_touch_nothing() {
+    for v in [1, 2] {
+        old_layout_touches_nothing(v);
+    }
+}
+
+fn old_layout_touches_nothing(v: u32) {
+    let e = old_project(version(v));
     let file = fs::read(e.dir.join("finisher.project.json")).unwrap();
     let before = dot_files(&e.dir);
     for server in ["a", "b"] {

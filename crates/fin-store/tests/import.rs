@@ -299,7 +299,9 @@ fn second_store_imports_first_stores_segments() {
     assert_eq!((r.quarantined, r.fork, r.newer), (0, None, false));
     assert!(r.waiting.is_empty() && r.foreign.is_empty() && r.error.is_none());
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
-    // The exact bytes and hashes, already exported, and the segment is known as imported.
+    // The exact bytes and hashes, already exported. B's database is a copy of A's, so it
+    // knows A's server id (`meta serverIds`) and the segment is its own lineage's: exported
+    // (spec 4 §4.9.2 "Privacy", the own-records test by device hashes of every known id).
     let (ra, rb) = (rows(&a), rows(&b));
     assert_eq!(ra.len(), 3);
     for (x, y) in ra.iter().zip(&rb) {
@@ -311,7 +313,7 @@ fn second_store_imports_first_stores_segments() {
     let segs = segments(&e.dir);
     assert_eq!(
         segment_rows(&b),
-        [(segs[0].1.hash.clone(), "imported".into())]
+        [(segs[0].1.hash.clone(), "exported".into())]
     );
 
     // Nothing new: nothing applied.
@@ -545,9 +547,9 @@ fn newer_segment_makes_read_only_newer_format() {
     export(&mut a);
     let prev = segments(&e.dir)[0].1.hash.clone();
     let mut h = header(&a, 0, 2, 2, Some(prev.clone()));
-    // 5E reads formats 1 to 3: 4 is newer.
-    h.format_version = 4;
-    h.min_reader_version = 4;
+    // This Finisher reads formats 1 to 4 (`READER_VERSION`): one past it is newer.
+    h.format_version = segment::READER_VERSION + 1;
+    h.min_reader_version = segment::READER_VERSION + 1;
     let path = {
         let (bytes, hash) = segment::encode(&h, &[b"{\"future\":true}".as_slice()]);
         let name = SegmentName::new(0, 2, 2, hash12(&hash).unwrap()).unwrap();
@@ -797,7 +799,7 @@ fn equal_epoch_lines_fork_and_block_commits() {
     let fork = r.fork.expect("a fork");
     assert_eq!(fork.reason, ForkReason::EqualEpoch);
     assert!(r.applied.is_empty());
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     let t = tx(&f, "f1", vec![asset("/m/f.mov")]);
     let err = code(f.commit(t).unwrap_err());
     assert_eq!(
@@ -865,7 +867,7 @@ fn conflict_copy_duplicates_are_harmless_and_unknown_records_are_quarantined() {
     assert_eq!(q.iter().map(|r| r.3.clone()).collect::<Vec<_>>(), recs);
     let ff = r.foreign.iter().find(|f| f.path == other).unwrap();
     assert_eq!((ff.known, ff.quarantined), (0, 2));
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ConflictCopy));
     // Dedupe across polls.
     assert_eq!(f.import().unwrap().quarantined, 2);
     assert_eq!(quarantine(&f).len(), 2);
@@ -875,7 +877,7 @@ fn conflict_copy_duplicates_are_harmless_and_unknown_records_are_quarantined() {
     let r = f.import().unwrap();
     assert_eq!(r.quarantined, 0);
     assert_eq!(
-        f.read_only(),
+        f.read_only_for(MAIN),
         Some(ReadOnlyReason::ConflictCopy),
         "the Dropbox copy is still there"
     );
@@ -970,7 +972,9 @@ fn follower_imports_across_a_pack() {
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
     let known = segment_rows(&b);
     assert!(known.contains(&(pack, "imported".into())), "{known:?}");
-    assert!(known.contains(&(segs[2].1.hash.clone(), "imported".into())));
+    // B's database is a copy of A's (it knows A's id): A's segment is its lineage's own, a pack
+    // never is (spec 4 §4.9.2 "Privacy").
+    assert!(known.contains(&(segs[2].1.hash.clone(), "exported".into())));
     // B takes over and continues the chain from t5's segment.
     b.set_test_lease(1, true);
     commit(&mut b, "b1", vec![insert(4, &a1)]);

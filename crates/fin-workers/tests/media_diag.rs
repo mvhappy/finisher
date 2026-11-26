@@ -13,7 +13,7 @@ use fin_core::events::payloads::AdapterPinSource;
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::jobs::{LookResult, MediaCapabilities};
-use media_support::{Fixture, av1_decoder, gpu_or_skip, host_env, r};
+use media_support::{Fixture, av1_decoder, av1_hw_that_fails_to_open, gpu_or_skip, host_env, r};
 use serde_json::json;
 use support::{Job, Proc, Run, no_calls, spawn_with};
 
@@ -173,6 +173,39 @@ fn a_look_that_decodes_nothing_says_none() {
         run.diags("render.stats")
             .iter()
             .all(|s| s["phase"] != "decode")
+    );
+}
+
+/// #133: the look's `media.hw` is the decoder that opened, not the first candidate's: a
+/// hardware AV1 decoder that fails to open gives way to dav1d (`av1_hw_that_fails_to_open`).
+#[test]
+fn a_looks_hw_is_the_decoder_that_opened() {
+    if !gpu_or_skip("a_looks_hw_is_the_decoder_that_opened") {
+        return;
+    }
+    let (fake, extra) = av1_hw_that_fails_to_open();
+    let mut env = host_env();
+    env.push(fake);
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    p.hello();
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let mut start = job.start(
+        "media.look",
+        serde_json::to_value(fx.params(&[r("0")])).unwrap(),
+        &["in/snapshot.json", "in/manifest.json", "out/"],
+    );
+    start.diagnostics = true;
+    start.job.extra = Some(extra);
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    let res = result(&run);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let media = res.stats.media.expect("a media object with diagnostics on");
+    assert_eq!(
+        (media.codec.as_str(), media.backend.as_str(), media.hw),
+        ("av1", "dav1d", false),
+        "{media:?}"
     );
 }
 

@@ -197,6 +197,7 @@ fn merge_chain(n: usize) -> (MemLog, fin_core::history::LogRec) {
                 format!("b{}", k - 1)
             },
             origin: prev.record.tx_id.clone(),
+            source_at: None,
         };
         prev = log.copy(&b, &format!("c{k}"), "carol", link, &prev);
     }
@@ -222,6 +223,7 @@ fn merge_link(origin: &str) -> Link {
         merge_id: format!("m-{origin}"),
         from: "elsewhere".into(),
         origin: origin.into(),
+        source_at: None,
     }
 }
 
