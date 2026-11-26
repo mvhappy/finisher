@@ -22,6 +22,20 @@ fn gpu() -> Option<Gpu> {
     }
 }
 
+/// Whether `gpu` is a CPU adapter. One opened under `FIN_GPU=software` with
+/// `FIN_REQUIRE_GPU=1` (CI's lavapipe and WARP) must be: otherwise the test fails rather than
+/// skips. `FIN_REQUIRE_GPU=1` alone does not require it (validation hosts set it on GPUs).
+fn software(gpu: &Gpu) -> bool {
+    let required = std::env::var("FIN_REQUIRE_GPU").as_deref() == Ok("1")
+        && AdapterChoice::from_env().expect("FIN_GPU") == AdapterChoice::Software;
+    assert!(
+        gpu.is_software() || !required,
+        "FIN_REQUIRE_GPU=1 and FIN_GPU=software, but {:?} is not a CPU adapter",
+        gpu.info().name
+    );
+    gpu.is_software()
+}
+
 /// `got` within T1 of the reference's scale of `src`.
 fn gpu_within_t1(name: &str, src: &SourceFrame, out: Size, got: &Nv12Frame) {
     let want = scale_nv12(src, out);
@@ -38,7 +52,7 @@ fn a_software_adapter_halves_on_the_cpu_and_scales_the_rest_on_the_gpu() {
     let p = pattern(7, 1920, 1080, 11);
     let (i420, nv12) = (Planes::i420(&p, 0), Planes::nv12(&p));
     let out = Size::new(960, 540);
-    if !gpu.info().software {
+    if !software(&gpu) {
         eprintln!(
             "notice: {} is not a CPU adapter: every scale is on the GPU",
             gpu.info().name
@@ -122,7 +136,7 @@ fn a_software_adapter_halves_on_the_cpu_and_scales_the_rest_on_the_gpu() {
 #[test]
 fn rotated_and_display_sized_sources_match_the_gpu_path() {
     let Some(gpu) = gpu() else { return };
-    if !gpu.info().software {
+    if !software(&gpu) {
         eprintln!("notice: {} is not a CPU adapter, skipping", gpu.info().name);
         return;
     }

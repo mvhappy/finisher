@@ -42,13 +42,24 @@ impl Planes {
     }
 
     fn nv12(p: &Yuv420) -> Planes {
-        let cw = p.width.div_ceil(2) as usize;
-        let uv = p.u.iter().zip(&p.v).flat_map(|(u, v)| [*u, *v]).collect();
+        Planes::nv12_padded(p, 0)
+    }
+
+    /// NV12 with `pad` bytes past each row (even: a UV row is whole pairs).
+    fn nv12_padded(p: &Yuv420, pad: usize) -> Planes {
+        let (w, cw) = (p.width as usize, p.width.div_ceil(2) as usize);
+        let uv: Vec<u8> = p.u.iter().zip(&p.v).flat_map(|(u, v)| [*u, *v]).collect();
+        let padded = |plane: &[u8], pw: usize| -> Vec<u8> {
+            plane
+                .chunks(pw)
+                .flat_map(|row| row.iter().copied().chain(std::iter::repeat_n(0xEE, pad)))
+                .collect()
+        };
         Planes {
             format: PixelFormat::Nv12,
             size: Size::new(p.width, p.height),
-            planes: [p.y.clone(), uv, Vec::new()],
-            strides: [p.width as usize, 2 * cw, 0],
+            planes: [padded(&p.y, w), padded(&uv, 2 * cw), Vec::new()],
+            strides: [w + pad, 2 * cw + pad, 0],
         }
     }
 
@@ -235,11 +246,44 @@ fn every_matrix_range_and_siting() {
                 for (kind, pic) in [("noise", &p), ("blocks", &b)] {
                     let name = format!("{kind} {matrix:?} {range:?} {siting:?}");
                     worst = worst.max(check(&name, &Planes::i420(pic, 0), colour, 3));
+                    let nv12 = Planes::nv12_padded(pic, 6);
+                    worst = worst.max(check(&format!("{name} nv12+6"), &nv12, colour, 3));
                 }
             }
         }
     }
     eprintln!("all tags: max |Δ| {worst}");
+}
+
+/// The SDR primaries and transfers the ingest leaves alone (`Conversion::None`): Rec.709,
+/// BT.601 and unknown primaries under every transfer but PQ and HLG.
+#[test]
+fn sdr_primaries_and_transfers_without_a_conversion() {
+    let p = noise(130, 74, 21);
+    let mut worst = 0;
+    for primaries in [
+        Primaries::Bt709,
+        Primaries::Bt601_625,
+        Primaries::Bt601_525,
+        Primaries::Unknown,
+    ] {
+        for transfer in [
+            Transfer::Bt709,
+            Transfer::Srgb,
+            Transfer::Linear,
+            Transfer::Unknown,
+        ] {
+            let colour = ColourTags {
+                primaries,
+                transfer,
+                ..tags(Matrix::Bt601, Range::Limited, ChromaSiting::Left)
+            };
+            let name = format!("{primaries:?} {transfer:?}");
+            worst = worst.max(check(&name, &Planes::i420(&p, 0), colour, 2));
+            worst = worst.max(check(&name, &Planes::nv12_padded(&p, 4), colour, 2));
+        }
+    }
+    eprintln!("SDR primaries and transfers: max |Δ| {worst}");
 }
 
 #[test]

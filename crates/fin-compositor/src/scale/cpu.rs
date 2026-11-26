@@ -30,6 +30,7 @@
 //! under them, so the bytes are the same on any number of threads.
 
 use std::num::NonZeroUsize;
+use std::sync::OnceLock;
 
 use fin_media::colour::convert::luma_coefficients;
 use fin_media::colour::tonemap::Conversion;
@@ -48,11 +49,14 @@ const ROWS_PER_THREAD: usize = 16;
 /// Whether `src` scaled to `out` is the shape this path computes (module docs): otherwise
 /// `scale_nv12` takes the GPU path.
 pub fn qualifies(src: &SourceFrame, out: Size) -> bool {
+    readable(src).is_ok() && out.width >= 2 && out.height >= 2 && shape(src, out)
+}
+
+/// [`qualifies`] past what `Compositor::check_scale` has already checked (`readable`, the
+/// 2 × 2 floor): the format, the exact halving and the colour.
+pub(crate) fn shape(src: &SourceFrame, out: Size) -> bool {
     let tags = &src.colour;
     matches!(src.format, PixelFormat::I420 | PixelFormat::Nv12)
-        && readable(src).is_ok()
-        && out.width >= 2
-        && out.height >= 2
         && src.size.width / 2 == out.width
         && src.size.height / 2 == out.height
         && src.size.width.is_multiple_of(2)
@@ -67,16 +71,27 @@ pub fn qualifies(src: &SourceFrame, out: Size) -> bool {
 /// `src` halved to `out` as NV12 on up to [`MAX_THREADS`] threads, or `None` when the shape
 /// does not [qualify](qualifies).
 pub fn half_nv12(src: &SourceFrame, out: Size) -> Option<Nv12Frame> {
-    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let threads = threads.min(MAX_THREADS);
-    half_nv12_threads(src, out, threads)
+    half_nv12_threads(src, out, threads())
+}
+
+/// The machine's threads up to [`MAX_THREADS`], looked up once (on Linux the lookup reads
+/// cgroup files).
+pub(crate) fn threads() -> usize {
+    static THREADS: OnceLock<usize> = OnceLock::new();
+    *THREADS.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .min(MAX_THREADS)
+    })
 }
 
 /// [`half_nv12`] on at most `threads` threads (at least one); the bytes never depend on it.
 pub fn half_nv12_threads(src: &SourceFrame, out: Size, threads: usize) -> Option<Nv12Frame> {
-    if !qualifies(src, out) {
-        return None;
-    }
+    qualifies(src, out).then(|| halve(src, out, threads))
+}
+
+/// `src` halved to `out` on at most `threads` threads; `src` and `out` [qualify](qualifies).
+pub(crate) fn halve(src: &SourceFrame, out: Size, threads: usize) -> Nv12Frame {
     let (w, h) = (out.width as usize, out.height as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let mut y = vec![0u8; w * h];
@@ -104,7 +119,7 @@ pub fn half_nv12_threads(src: &SourceFrame, out: Size, threads: usize) -> Option
             }
         });
     }
-    Some(Nv12Frame { size: out, y, uv })
+    Nv12Frame { size: out, y, uv }
 }
 
 /// One chroma plane of the source: sample `(k, j)` is byte `j · stride + k · step + offset`.

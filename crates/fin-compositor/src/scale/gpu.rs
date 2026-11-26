@@ -66,10 +66,9 @@ impl Compositor {
         out: Size,
     ) -> Result<Nv12Frame, CoreError> {
         self.check_scale(gpu, src, out)?;
-        if self.scales_on_cpu(gpu, src, out)
-            && let Some(frame) = cpu::half_nv12(src, out)
-        {
-            return Ok(frame);
+        // `check_scale` has checked `readable` and the 2 × 2 floor: the rest of the shape is left.
+        if self.cpu_path(gpu, src, out) {
+            return Ok(cpu::halve(src, out, cpu::threads()));
         }
         let buffers = self.scoped(gpu, out, |c| c.encode_scale(gpu, src, out, Planes::Nv12))?;
         let (cw, ch) = (out.width.div_ceil(2), out.height.div_ceil(2));
@@ -137,12 +136,18 @@ impl Compositor {
     /// [qualifies](cpu::qualifies), and the source fits the GPU's texture size (past it the
     /// GPU path's `MEDIA_LIMIT` stands).
     pub fn scales_on_cpu(&self, gpu: &Gpu, src: &SourceFrame, out: Size) -> bool {
+        // A query on its own, so `check_scale`'s checks are repeated here.
+        readable(src).is_ok() && out.width >= 2 && out.height >= 2 && self.cpu_path(gpu, src, out)
+    }
+
+    /// [`Compositor::scales_on_cpu`] for a source and size `check_scale` has passed.
+    fn cpu_path(&self, gpu: &Gpu, src: &SourceFrame, out: Size) -> bool {
         let max = gpu.device().limits().max_texture_dimension_2d;
         self.cpu_scale()
-            && gpu.info().software
+            && gpu.is_software()
             && src.size.width <= max
             && src.size.height <= max
-            && cpu::qualifies(src, out)
+            && cpu::shape(src, out)
     }
 
     fn check_scale(&mut self, gpu: &Gpu, src: &SourceFrame, out: Size) -> Result<(), CoreError> {
