@@ -169,7 +169,7 @@ pub struct PreviewStalled {
     pub asset: Option<String>,
     /// How long it stalled, in milliseconds (0 when not measured).
     pub millis: f64,
-    /// Why: `underrun`, `cursors`, `making`, `source` or `read`.
+    /// Why: audio's `underrun`, `cursors`, `making`, `source` or `read`; video's `decoders`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The item that is silent (`cursors`).

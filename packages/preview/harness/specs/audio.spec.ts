@@ -76,7 +76,7 @@ async function avProject(h: RunningHarness, seconds: number): Promise<{ projectI
   const dir = projects.find((p) => p.projectId === projectId)?.dir;
   if (dir === undefined) throw new Error(`project.list has no folder for ${projectId}`);
   const clip = join(dir, "clip.mp4");
-  const args = ["run", "-q", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", clip, "--frames", String(30 * seconds), "--size", "160x90", "--rate", "30", "--audio"];
+  const args = ["run", "-q", "--locked", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", clip, "--frames", String(30 * seconds), "--size", "160x90", "--rate", "30", "--audio"];
   execFileSync("cargo", args, { cwd: repo, stdio: ["ignore", "ignore", "inherit"], timeout: 900_000 });
   const probe = await h.call<Record<string, unknown>>("asset.probe", { projectId, path: clip });
   if (probe.audio === undefined) throw new Error(`the clip probed without audio: ${JSON.stringify(probe)}`);

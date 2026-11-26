@@ -113,6 +113,13 @@ export class PcmSpan {
     const skip = Math.max(0, n - cap);
     const next = hi + n;
     // The frames about to be overwritten leave the span first: a reader that copied them sees it.
+    // Accepted risk: ECMAScript orders these plain `Float32Array` writes after the SeqCst store
+    // of `lo` only for readers that synchronise with it, and a reader's plain copy is not ordered
+    // before its own SeqCst re-read of `lo` either, so in theory a copy could see a new sample and
+    // the old `lo`. The frames overwritten sit a span's capacity behind the head (the window keeps
+    // about 1 s behind the playhead plus the margin, so ≈ 4 s or more from anything read), and
+    // engines do not reorder across these atomics in practice; the seqlock this replaced had
+    // the same gap.
     if (next - cap > this.lo) put(this.#h, LO, next - cap);
     for (let c = 0; c < this.channels; c++) {
       const src = planes[c]!;

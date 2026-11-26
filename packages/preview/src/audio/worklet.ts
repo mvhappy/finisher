@@ -299,7 +299,8 @@ export class MixerCore {
 
   /** The counters (`STATS` order), read now into `statsCopy`. */
   stats(): Uint32Array {
-    if (this.#loaded) {
+    // A failed mixer is not called at all; the counters stay as they were.
+    if (this.#loaded && !this.#failed) {
       this.x.fin_mix_stats(this.#statsPtr);
       this.#views();
       this.statsCopy.set(this.#stats);

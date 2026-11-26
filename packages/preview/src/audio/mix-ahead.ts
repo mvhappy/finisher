@@ -117,8 +117,13 @@ export class MixAhead {
     this.seek(sample);
   }
 
-  /** Restarts at timeline sample `sample`: the output span empties there. */
+  /**
+   * Restarts at timeline sample `sample`: the output span empties there. The span's frame
+   * numbers are 32-bit (`pcm-ring.ts`), so mix-ahead plays timelines up to 2³² samples
+   * (≈ 24.85 h at 48 kHz); a seek past that is refused.
+   */
   seek(sample: number): void {
+    if (!(sample >= 0 && sample < 2 ** 32)) throw { code: "INVALID_ARGUMENT", message: "mix-ahead plays timeline samples below 2^32 (24.85 h at 48 kHz)", details: { sample } };
     this.core.seek(sample);
     this.out.reset(sample);
   }

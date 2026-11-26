@@ -112,25 +112,44 @@ describe("AudioFeeder", () => {
     feeder.close();
   });
 
-  test("a span that outgrows its capacity keeps the frames being played: a 1.5× item, the playhead stepped 50 ms", async () => {
+  test("a span that outgrows its capacity keeps its frames: a 1.5× item coming into the window, the playhead stepped 50 ms", async () => {
     const a1 = new RampReader(2, 200 * RATE);
-    const spans: number[][] = [];
-    const feeder = new AudioFeeder({ open: async () => a1, onSpans: (_a, s) => spans.push(s.map((x) => x.capacity)) });
+    const published: number[][] = [];
+    const feeder = new AudioFeeder({ open: async () => a1, onSpans: (_a, s) => published.push(s.map((x) => x.capacity)) });
     await feeder.setPlan(plan([item("c1", "a1", 10, 40, 0, "3/2")]));
-    const dst = new Float32Array(2 * QUANTUM);
+    const dst = new Float32Array(2 * 15 * RATE);
     let checked = 0;
-    for (let k = 0; k < 60; k++) {
-      const t = 9 + k * 0.05;
+    let kept = 0;
+    // From t ≈ 3 the item enters the window a little at a time: its first span is the 12 s
+    // minimum, which its want outgrows near t = 9.5 (6.5 s × 1.5 + 2 × 1.125 s).
+    for (let k = 0; k < 200; k++) {
+      const t = 3.05 + k * 0.05;
+      const ring = feeder.ring("a1")!;
+      const held = ring.spans.length > 0 ? { lo: ring.spans[0]!.lo, hi: ring.spans[0]!.hi } : undefined;
       feeder.setPlayhead(t);
+      const want = feeder.cursors()[0];
+      // Every frame filled before that the want still covers is there after the layout (a
+      // grown span carries them over), before any refill.
+      if (held !== undefined && want !== undefined && held.hi > Math.max(held.lo, want.lo)) {
+        const from = Math.max(held.lo, want.lo);
+        expect(fillWindow(ring, from, held.hi - from, dst), `t ${t.toFixed(2)}: [${from}, ${held.hi})`).toBe(held.hi - from);
+        expect(dst[0]).toBe(from);
+        kept++;
+      }
       if (t >= 10) {
-        // The frame playing now, right after the layout (before any refill).
+        // The frame playing now.
         const at = Math.floor((t - 10) * 1.5 * RATE);
-        expect(fillWindow(feeder.ring("a1")!, at, QUANTUM, dst), `t ${t.toFixed(2)}: source frame ${at}`).toBe(QUANTUM);
+        expect(fillWindow(ring, at, QUANTUM, dst), `t ${t.toFixed(2)}: source frame ${at}`).toBe(QUANTUM);
         expect(dst[0]).toBe(at);
         checked++;
       }
       await feeder.pump();
     }
+    // The span grew once: the 12 s one, then a bigger one, published.
+    expect(published).toHaveLength(2);
+    expect(published[0]).toEqual([12 * RATE]);
+    expect(published[1]![0]!).toBeGreaterThan(12 * RATE);
+    expect(kept).toBeGreaterThan(100);
     expect(checked).toBeGreaterThan(30);
     feeder.close();
   });
@@ -296,6 +315,28 @@ describe("sources", () => {
     expect(known.total).toBe(frames);
     // A video asset is not read from pcm48 (its Opus proxy is).
     await expect(sourcesFor({ rpc, caps, projectId: "p1", branch: "main", assets: { v1: { channels: 2, video: true } } })("v1")).rejects.toMatchObject({ code: "PROXY_UNAVAILABLE" });
+  });
+});
+
+describe("a pcm48 entry of whole chunks with no known length", () => {
+  test("ends at the missing chunk after the last; nothing missing below that is ever the end", async () => {
+    const per = PCM48_CHUNK_BYTES / 8;
+    const reads: string[] = [];
+    const caps = {
+      readAll: async (t: { key: string; file: string }) => {
+        reads.push(t.file);
+        const i = Number(/chunk-(\d{6})\.f32/.exec(t.file)![1]);
+        if (i > 1) throw { code: "NOT_FOUND", message: "no such media file" };
+        return new Uint8Array(PCM48_CHUNK_BYTES);
+      },
+    };
+    const r = new Pcm48Reader(caps, "k", 2);
+    const tail = await r.read(2 * per - 5, 2 * per + 5, new AbortController().signal);
+    expect(tail[0]!.length).toBe(5);
+    expect(r.total).toBe(2 * per);
+    // Known now: nothing past it is asked for again.
+    expect((await r.read(2 * per, 2 * per + 5, new AbortController().signal))[0]!.length).toBe(0);
+    expect(reads.filter((f) => f === "chunk-000002.f32")).toHaveLength(1);
   });
 });
 

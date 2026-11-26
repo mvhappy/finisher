@@ -1820,7 +1820,7 @@ export interface PreviewStalled {
    */
   millis: number;
   /**
-   * Why: `underrun`, `cursors`, `making`, `source` or `read`.
+   * Why: audio's `underrun`, `cursors`, `making`, `source` or `read`; video's `decoders`.
    */
   reason?: string | null;
   /**

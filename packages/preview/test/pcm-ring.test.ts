@@ -72,6 +72,28 @@ describe("PcmRing", () => {
     expect(fillWindow({ channels: 1, spans: [span] }, 40, 20, dst)).toBe(10);
   });
 
+  test("a held span that outgrows its interval is replaced by a bigger buffer holding its frames", () => {
+    const S = 48_000;
+    const ring = new PcmRing("a1", 2, S);
+    const a = ring.layout([{ lo: S, hi: 2 * S }]).spans[0]!;
+    expect(a.capacity).toBe(2 * S); // one second, half again, in whole seconds
+    a.append([ramp(S, S), ramp(S, S, -1)], S);
+    const grown = ring.layout([{ lo: S + 100, hi: 4 * S }]);
+    expect(grown.changed).toBe(true);
+    const big = grown.spans[0]!;
+    expect(big).not.toBe(a);
+    expect(big.capacity).toBeGreaterThanOrEqual(3 * S);
+    expect(ring.spans).toEqual([big]);
+    // The frames of the interval it held are in the new buffer, read through the ring.
+    expect([big.lo, big.hi]).toEqual([S + 100, 2 * S]);
+    const n = S - 100;
+    const dst = new Float32Array(2 * n);
+    expect(fillWindow(ring, S + 100, n, dst)).toBe(n);
+    expect(dst[0]).toBe(S + 100);
+    expect(dst[n - 1]).toBe(2 * S - 1);
+    expect(dst[2 * n - 1]).toBe(-(2 * S - 1));
+  });
+
   test("layout keeps a span holding frames of its interval, reuses free ones and grows small ones", () => {
     const ring = new PcmRing("a1", 2, 1000);
     const a = ring.layout([{ lo: 0, hi: 800 }]);

@@ -44,8 +44,9 @@ export const chunkName = (i: number): string => `chunk-${String(i).padStart(6, "
 /**
  * An asset's `pcm48` entry: interleaved little-endian `f32` chunks of [`PCM48_CHUNK_BYTES`], read
  * whole through capability URLs and kept planar. Its length is `media.pcm`'s `frames`; from a
- * server that does not say, it is found when a read reaches the short last chunk. A chunk that is
- * not there (`NOT_FOUND`) is an error, never the end: the feeder reports it
+ * server that does not say, it is found when a read reaches the short last chunk (or, for a feed
+ * of whole chunks, the missing chunk after the last). Below a known length a chunk that is not
+ * there (`NOT_FOUND`) is an error, never the end: the feeder reports it
  * (`PREVIEW_STALLED {reason: read}`) and those frames stay missing (underruns), not silence.
  */
 export class Pcm48Reader implements SourceReader {
@@ -89,6 +90,13 @@ export class Pcm48Reader implements SourceReader {
       },
       (e: unknown) => {
         this.#kept.delete(i);
+        // With no known length, a feed whose frames fill its chunks exactly has no short last
+        // chunk: the chunk after the last is not there, and that boundary is the end. Only then;
+        // a chunk missing below a known length is an error.
+        if ((e as Partial<FinErrorLike>).code === "NOT_FOUND" && this.#total < 0 && i > 0) {
+          this.#total = i * this.#chunkFrames;
+          return null;
+        }
         throw e;
       },
     );

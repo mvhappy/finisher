@@ -593,7 +593,7 @@
           "type": "number"
         },
         "reason": {
-          "description": "Why: `underrun`, `cursors`, `making`, `source` or `read`.",
+          "description": "Why: audio's `underrun`, `cursors`, `making`, `source` or `read`; video's `decoders`.",
           "type": [
             "string",
             "null"
