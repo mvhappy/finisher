@@ -757,6 +757,7 @@ export interface ErrorDetails {
   PREVIEW_SESSION_CLOSED: {
     [k: string]: unknown;
   };
+  PREVIEW_STALLED: PreviewStalled;
   PRICING_UNKNOWN: {
     [k: string]: unknown;
   };
@@ -3465,6 +3466,45 @@ export interface PoisonItem {
   item: string;
 }
 /**
+ * `PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio
+ * could not keep up (the audio rings ran dry, more read cursors than span slots, a source still
+ * being made or unreadable). A notice the engine raises, never thrown: the scheduler holds video
+ * rather than play silence silently.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PreviewStalled".
+ */
+export interface PreviewStalled {
+  /**
+   * The asset, when one is to blame.
+   */
+  asset?: string | null;
+  /**
+   * The code of the failure behind it (`source`, `read`).
+   */
+  cause?: string | null;
+  /**
+   * The item that is silent (`cursors`).
+   */
+  item?: string | null;
+  /**
+   * The job making the asset's audio (`making`).
+   */
+  job?: string | null;
+  /**
+   * How long it stalled, in milliseconds (0 when not measured).
+   */
+  millis: number;
+  /**
+   * Why: audio's `underrun`, `cursors`, `making`, `source` or `read`; video's `decoders`.
+   */
+  reason?: string | null;
+  /**
+   * `video` or `audio`.
+   */
+  what: string;
+}
+/**
  * `PROXY_UNAVAILABLE` (6B-1 Task 14): the `tier` proxy of `asset` is being made, by `job` when
  * the caller may see it.
  *
@@ -5330,6 +5370,16 @@ export const PoisonItemSchema = Schema.Struct({
   item: Schema.String,
 });
 export const poisonItemMatches: Same<typeof PoisonItemSchema.Type, PoisonItem> = true;
+export const PreviewStalledSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cause: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  item: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  millis: Schema.Number,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  what: Schema.String,
+});
+export const previewStalledMatches: Same<typeof PreviewStalledSchema.Type, PreviewStalled> = true;
 export const ProxyUnavailableSchema = Schema.Struct({
   asset: Schema.String,
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -5772,6 +5822,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PLUGIN_TIMEOUT: PluginTimeoutSchema,
   PLUGIN_TX_INVALID: PluginTxInvalidSchema,
   POISON_ITEM: PoisonItemSchema,
+  PREVIEW_STALLED: PreviewStalledSchema,
   PROXY_UNAVAILABLE: ProxyUnavailableSchema,
   REGISTRY_AMBIGUOUS: RegistryAmbiguousSchema,
   REGISTRY_EXISTS: RegistryExistsSchema,

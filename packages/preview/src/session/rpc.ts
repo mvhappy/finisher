@@ -16,8 +16,11 @@
  * member to `CapTarget` (`cap-urls.ts`); `CapUrls` mints through its `mint` option
  * (`CapUrlsOptions`, `cap-urls.ts`), so nothing else in the pool changes.
  */
-import type { CommittedTx, PatchRecord } from "@finisher/core-types";
+import type { CommittedTx, PatchRecord, ProxyCodec, ProxyTier } from "@finisher/core-types";
 import type {
+  JobsWatchPayload,
+  JobWatchEventSchema,
+  MediaProxyPayload,
   MediaPreviewFramesPayload,
   MediaPreviewFramesSuccess,
   MediaUrlPayload,
@@ -50,6 +53,22 @@ export type ProjectRefResult = typeof ProjectRefSuccess.Type;
 /** `generation` is required: the one read with the snapshot the tx was made against. */
 export type TxCommitParams = typeof TxCommitPayload.Type;
 export type MediaPreviewFramesParams = typeof MediaPreviewFramesPayload.Type;
+export type MediaProxyParams = typeof MediaProxyPayload.Type;
+/**
+ * The fields of a `media.proxy` answer the decoder pool reads (6F Task 13). `MediaProxySuccess`
+ * is pinned as an encoded answer in the contracts, so its schema type is opaque here.
+ */
+export interface MediaProxyResult {
+  readonly asset: string;
+  readonly tier: ProxyTier;
+  readonly codec: ProxyCodec;
+  readonly key: string;
+  readonly state: "ready" | "making";
+  readonly job?: string | null;
+}
+export type JobsWatchParams = typeof JobsWatchPayload.Type;
+/** One `jobs.watch` item as the wire carries it (the job's view under `jobView`, #571). */
+export type JobWatchEvent = typeof JobWatchEventSchema.Encoded;
 /** Untyped in the contracts (`{timeline, rev, frames: [{at, key, file, plan, …}], …}`, `media.ts`). */
 export type MediaPreviewFramesResult = typeof MediaPreviewFramesSuccess.Type;
 
@@ -83,6 +102,10 @@ export interface PreviewRpc {
    */
   opsSubscribe(params: OpsSubscribeParams, signal: AbortSignal): AsyncIterable<CommittedTx>;
   mediaUrl(params: MediaUrlParams): Promise<MediaUrlResult>;
+  /** `media.proxy`: a proxy's cache entry, or the job making it (`wait: false`; 6F Task 13). */
+  mediaProxy(params: MediaProxyParams): Promise<MediaProxyResult>;
+  /** `jobs.watch {ids}`: each job's view, then its events, as `opsSubscribe` streams; `signal` ends it. */
+  jobsWatch(params: JobsWatchParams, signal: AbortSignal): AsyncIterable<JobWatchEvent>;
 }
 
 /**
