@@ -18,8 +18,9 @@
 //!   slot reads the list's members ([`list`]). A trim, slide or caption merge reads the
 //!   neighbours of the items it writes ([`around`]), which its edit meets, in every state, and,
 //!   before the base, the lengths of their neighbours in its author's frame where that read
-//!   does not meet them (`seen_frame::lengths`, `neighbours_differ`); a style made from
-//!   another reads that one's value.
+//!   does not meet them (`seen_frame::lengths`, `neighbours_differ`), and, where the item
+//!   does not lie, the range its edit sweeps, by position (`seen_sweep`, #789); a style made
+//!   from another reads that one's value.
 //! - **Item-relative values** (a time-form key's time, a split's offset, a caption's words, a
 //!   mask's keys) count from an item the op writes, so no address of their own is read: the
 //!   written entity's value holds what moves or re-resolves them (the item's content offset,
@@ -170,6 +171,9 @@ pub(super) struct Plan {
     /// Per position, the end of the span it covers without moving what lies there
     /// (`seen_legs::span`), in the same frame: read back on its own (`seen_frame`).
     pub spans: Vec<Option<Rational>>,
+    /// Per position, the item whose swept range it is (`seen_sweep`, #789): read only where
+    /// that item does not lie there.
+    pub sweep: Vec<Option<String>>,
     /// The list a slot is in.
     pub slot: Option<String>,
     /// Items whose neighbours it reads.
@@ -200,7 +204,7 @@ pub(super) struct Entity {
 }
 
 /// What a position reads ([`at`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct At {
     pub track: bool,
     /// The item covering it, and how far into it.
@@ -214,6 +218,10 @@ pub(super) struct At {
     pub past_end: Option<Rational>,
     /// The items the span from it covers (an overwrite's), with their extents.
     pub covered: Vec<(String, Rational, Rational)>,
+    /// A swept range's (`seen_sweep`): the item starting at its end.
+    pub next: Option<String>,
+    /// A swept range's item lies there: the neighbour read holds, nothing else is read.
+    pub lies: bool,
 }
 
 /// One op's reads in one state, in [`Plan`] order.
@@ -242,11 +250,13 @@ impl Reads {
                 .map(|(id, role)| entity(project, id, *role))
                 .collect(),
             positions: if addresses {
-                plan.positions
-                    .iter()
-                    .zip(&plan.spans)
-                    .map(|((t, p), end)| at(project, t, *p, *end))
-                    .collect()
+                let sweep = |i: usize| plan.sweep.get(i).and_then(Option::as_deref);
+                let ats = plan.positions.iter().zip(&plan.spans).enumerate();
+                ats.map(|(i, ((t, p), end))| match (sweep(i), end) {
+                    (Some(item), Some(e)) => super::seen_sweep::read(project, item, t, *p, *e),
+                    _ => at(project, t, *p, *end),
+                })
+                .collect()
             } else {
                 Vec::new()
             },
@@ -486,6 +496,8 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, to: Option<Rati
             cut: None,
             past_end: None,
             covered: Vec::new(),
+            next: None,
+            lies: false,
         };
     };
     let ends = |i: &Item| i.end().ok();
@@ -517,6 +529,8 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, to: Option<Rati
                 .map(|(i, e)| (i.id.clone(), i.start, e))
                 .collect()
         }),
+        next: None,
+        lies: false,
     }
 }
 

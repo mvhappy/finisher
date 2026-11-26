@@ -1,6 +1,6 @@
 //! The seen-rev judgment's positions through the window (`seen_judge`, D41). A position an
 //! op names is read in the frame of each state the judge compares: from the base down, it is
-//! read back through each record's shifts ([`back`]), or, where a record of another author only
+//! read back through each record's shifts ([`back_as`]), or, where a record of another author only
 //! appended to its track and it is at or past the new end, it follows to the old end
 //! ([`exempt`]): an append after an append passes. What of a record moved the positions is
 //! [`geometry`].
@@ -27,13 +27,9 @@ pub(super) fn exempt(
 }
 
 /// Position `p` on `track` read back through record `c`'s shifts there, latest first
-/// ([`read_back`]).
-pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(), CoreError> {
-    back_as(c, track, p, Assoc::After)
-}
-
-/// [`back`] with `assoc`: `Assoc::Before` for the end of a span, which stays before a range
-/// re-inserted at it.
+/// ([`read_back`]), with `assoc`: `Assoc::After` for a position, `Assoc::Before` for the end
+/// of a span, which stays before a range re-inserted at it (a swept range's are read
+/// outwards, `seen_sweep`).
 pub(super) fn back_as(
     c: &CommittedTx,
     track: &str,
@@ -168,7 +164,7 @@ mod tests {
 
     fn read(c: &CommittedTx, p: i64) -> Rational {
         let mut p = Rational::from_int(p);
-        back(c, "t1", &mut p).unwrap();
+        back_as(c, "t1", &mut p, Assoc::After).unwrap();
         p
     }
 
@@ -188,8 +184,8 @@ mod tests {
         // Read back one by one, the pair carries 2 and 3 to the range's end.
         let alone = |s: Shift| record(vec![s]);
         let mut p = Rational::from_int(3);
-        back(&alone(shift("t1", 2, 3, 1)), "t1", &mut p).unwrap();
-        back(&alone(shift("t1", 5, -3, 0)), "t1", &mut p).unwrap();
+        back_as(&alone(shift("t1", 2, 3, 1)), "t1", &mut p, Assoc::After).unwrap();
+        back_as(&alone(shift("t1", 5, -3, 0)), "t1", &mut p, Assoc::After).unwrap();
         assert_eq!(p, Rational::from_int(5));
         // Another range re-inserted is read back as before.
         let other = record(vec![shift("t1", 5, -3, 0), shift("t1", 2, 2, 1)]);
