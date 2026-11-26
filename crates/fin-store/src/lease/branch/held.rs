@@ -7,18 +7,19 @@
 //! held lets it go: its fence refuses from then on, and its entry waits in the table until no
 //! fence of it remains, when the beat thread writes its release ([`Dropped`]; never in `drop`
 //! itself, which would release under an export still past its fence, #429).
-//! Its fence ([`BranchLease::check`]) is the
-//! project lease's looks over the branch's own files (`super::super::fence`): the record must
-//! still name this server's device hash, run and epoch, and no claim of the branch above the
-//! epoch may be younger than stale-after. A look that cannot tell refuses the write only
-//! ([`LeaseLost::transient`]). Task 4's shared fence pass replaces this per-lease check.
+//! Its fence ([`BranchLease::check`]) is its table's shared fence pass
+//! (`super::super::scheduler::pass`): one listing of `leases/` and a read of each held record,
+//! run now over the whole table; [`HeldLease::check_recent`] trusts a pass that covered it
+//! within `max_age` (§3.5's 1 s), and [`BranchLease::quick_check`] stays in memory (the
+//! deadline, and evidence a pass found). A pass that cannot tell refuses the write only
+//! ([`LeaseLost::transient`]). The release's looks ([`Ours`]) stay the lease's own.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use super::super::authority::{HeldLease, LeaseFence};
+use super::super::authority::{FenceVerdict, HeldLease, LeaseFence};
 use super::super::clock::{ServerClock, lock};
 use super::super::names;
 use super::super::record::BranchRecord;
@@ -119,7 +120,7 @@ impl BranchLease {
 
     /// The fence (module docs): the epoch, if this lease is held right now.
     pub fn check(&self) -> Result<u64, LeaseLost> {
-        self.inner.check()
+        self.inner.check(None)
     }
 
     /// The in-memory part of [`BranchLease::check`]: lost before, or past the self-fence
@@ -134,7 +135,7 @@ impl BranchLease {
     pub fn release(self) -> bool {
         let inner = &self.inner;
         let _io = lock(&inner.io);
-        if inner.check_locked().is_err() {
+        if inner.check_locked(None).is_err() {
             return false;
         }
         inner.set_lost("released".to_string());
@@ -182,8 +183,8 @@ impl LetGo for Dropped {
     fn release(&self) -> bool {
         match self.ours.verify().and_then(|()| self.ours.no_newer_claim()) {
             Ok(()) => self.ours.mark_released(),
-            Err(Look::Lost(_)) => true,
-            Err(Look::Unsure(_)) => false,
+            Err(Look::Lost) => true,
+            Err(Look::Unsure) => false,
         }
     }
 }
@@ -199,9 +200,14 @@ impl std::fmt::Debug for BranchLease {
 }
 
 impl Inner {
-    /// Lost before, or the table's one deadline passed (or it found a twin).
+    /// Lost before, the table's one deadline passed (or it found a twin), or a fence pass found
+    /// evidence against it.
     fn deadline(&self) -> Result<(), LeaseLost> {
-        let table = self.sched.deadline();
+        let (branch, epoch) = (&self.ours.branch, self.ours.mine.epoch);
+        let table = self
+            .sched
+            .deadline()
+            .and_then(|()| self.sched.evicted(branch, epoch).map_or(Ok(()), Err));
         let mut s = lock(&self.status);
         if let (None, Err(reason)) = (&s.lost, table) {
             s.lost = Some(reason);
@@ -232,17 +238,19 @@ impl Inner {
         }
     }
 
-    fn check(&self) -> Result<u64, LeaseLost> {
+    fn check(&self, max_age: Option<Duration>) -> Result<u64, LeaseLost> {
         let _io = lock(&self.io);
-        self.check_locked()
+        self.check_locked(max_age)
     }
 
-    fn check_locked(&self) -> Result<u64, LeaseLost> {
+    /// The fence: a pass that covered this lease up to `max_age` old (`None`: one run now).
+    fn check_locked(&self, max_age: Option<Duration>) -> Result<u64, LeaseLost> {
         self.deadline()?;
-        match self.ours.verify().and_then(|()| self.ours.no_newer_claim()) {
-            Ok(()) => {}
-            Err(Look::Lost(reason)) => return Err(self.set_lost(reason)),
-            Err(Look::Unsure(reason)) => {
+        let (branch, epoch) = (&self.ours.branch, self.ours.mine.epoch);
+        match self.sched.fence(branch, epoch, max_age) {
+            FenceVerdict::Held => {}
+            FenceVerdict::Lost(reason) => return Err(self.set_lost(reason)),
+            FenceVerdict::Unsure(reason) => {
                 return Err(LeaseLost {
                     reason,
                     transient: true,
@@ -250,7 +258,7 @@ impl Inner {
             }
         }
         self.deadline()?;
-        Ok(self.ours.mine.epoch)
+        Ok(epoch)
     }
 }
 
@@ -267,9 +275,10 @@ impl HeldLease for BranchLease {
         BranchLease::quick_check(self)
     }
 
-    /// A full check every time until Task 4's shared fence pass gives a recent one to trust.
-    fn check_recent(&self, _max_age: Duration) -> Result<u64, LeaseLost> {
-        BranchLease::check(self)
+    /// A shared fence pass that covered this lease up to `max_age` old is trusted; past that,
+    /// one runs (over the whole table, so leases asking together share it).
+    fn check_recent(&self, max_age: Duration) -> Result<u64, LeaseLost> {
+        self.inner.check(Some(max_age))
     }
 
     fn state(&self) -> LeaseState {
@@ -311,7 +320,7 @@ impl BranchFence {
 impl LeaseFence for BranchFence {
     fn check(&self) -> Result<u64, LeaseLost> {
         self.let_go()?;
-        let epoch = self.0.check()?;
+        let epoch = self.0.check(None)?;
         self.let_go().map(|()| epoch)
     }
 

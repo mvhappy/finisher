@@ -217,6 +217,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("lease/heartbeat.rs", "write", "fsio::read_uncached_once", 1, Lease),
     ("lease/heartbeat.rs", "write", "fsio::write_in_place", 2, Lease),
     ("lease/record.rs", "injected", "fsio::read_uncached_once", 2, Lease),
+    ("lease/record.rs", "injected_branch", "fsio::read_uncached_once", 1, Lease),
     ("lease/record.rs", "read", "fsio::read_uncached_once", 1, Lease),
     ("lease/record.rs", "read_branch_settled", "fsio::read_uncached_once", 1, Lease),
     ("lease/record.rs", "read_settled", "fsio::read_uncached_once", 1, Lease),

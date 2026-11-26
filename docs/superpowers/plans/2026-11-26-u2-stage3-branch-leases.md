@@ -181,14 +181,21 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 **Files:** `lease/authority.rs` (the new method), `lease/fence.rs` (131), `lease/scheduler/mod.rs`, `lease/handle.rs` (55), `tests/seam_support/mem_lease.rs` (the double implements it); tests `tests/lease_fence_pass.rs` (new).
 
-- [ ] **Failing tests:**
+- [x] **Failing tests:**
   - **one listing per fence pass whatever N** (§4.9.6): a counting hook on the folder authority sees one uncached listing of `leases/` and N record reads per pass for N = 1, 5, 20;
   - for each held `(b, e)`: the record must still name `(S, run, e)` and no claim of `b` above `e` may be younger than 45 s; a branch failing it is lost by evidence **alone** (the others stay held and keep their epochs);
   - not evidence, only a failed pass for that branch: a failed or torn read (10 re-reads 20 ms apart, §3.5), a listing error (`LEASE_CHECK` for every held branch);
   - a fence on `(b, e)` trusts a pass that passed within 1 s (§3.5's window) and covered `b`; older → one pass runs (outside the database lock), not one per branch;
   - the in-memory double passes the same tests through the traits.
 - [ ] **Implement.** `LeaseAuthority::fence_pass(&self, held: &[(LeaseScope, u64)]) -> FencePass` (per-branch verdicts, the listing's server time); the scheduler stores the last pass; `HeldLease::check_recent` reads it. Each held lease's `check` is "a pass that covers me, fresh"; `quick_check` stays in memory.
-- [ ] **Done:** `cargo test -p fin-store --test lease_fence_pass --test lease_beat`, and the lease regression set (`lease_seam` covers the double).
+- [x] **Done:** `cargo test -p fin-store --test lease_fence_pass --test lease_beat`, and the lease regression set (`lease_seam` covers the double).
+
+**Built notes (Task 4).**
+- *The pass* is `lease/scheduler/pass.rs`: one `claim::list_branches` (every branch's claims from one listing of `leases/`) and one `record::read_branch_settled` per held record; a verdict per lease (`FenceVerdict::{Held, Lost, Unsure}`), the listing's server time and `check_error` (`LEASE_CHECK`, every verdict `Unsure`). `FolderLeaseAuthority::fence_pass` runs it through the table it keeps; a branch it holds no lease of is `Lost`, the project scope `Unsure` (its own fence). The counting hooks are `claim::listings_for_test` and `lease::branch_record_reads_for_test` (with `fault_branch_record_reads_for_test`), at the listing and the record read themselves.
+- *Stored pass:* per table entry, when a pass last found it held (the pass's start), not one pass value: a pass over a subset (a fence's, the authority's) still serves the leases it covered. Passes are serialised per table (`passing`), so fences asking together share one; `check_recent(max_age)` trusts an entry's time within `max_age`, `check` always runs one. Evidence evicts the entry (out of the table, its trust and any let-go release step 5 still owed it: never written over the new holder) and the lease learns it in memory (`quick_check`).
+- *Not evidence in the beat:* a pass that could not tell for **any** branch (a failed or torn read, a listing error) fails the beat (retried after 1 s; the deadline runs from the last beat that passed every step, §3.5), and a failed beat clears every entry's trust. Per branch, its fences refuse (`transient`) until a pass covers it again; the others' fences still trust the pass. Deviation from a per-branch deadline: one persistently unreadable record self-fences the table's leases at 2×TTL, as one damaged record fenced the project lease; a per-branch deadline would leave the branch held (our beat live) yet unwritable for everyone.
+- *The double* (`tests/seam_support/mem_lease.rs`) keeps one record per scope and the same pass state (counters, a listing or read that fails once, trust); the trait-level tests in `tests/lease_fence_pass.rs` run on both. `Branch(b)`'s release looks (`branch/ours.rs`) stay the lease's own and lost their messages (nothing reads them).
+- *Gate:* `tests/folder_io_gate.rs` lists the branch read hook's read (`injected_branch`).
 
 ## Task 5: idle release, the activity signal, the release retry
 

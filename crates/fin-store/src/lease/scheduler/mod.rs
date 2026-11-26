@@ -6,8 +6,9 @@
 //! thread per table beats `leases/<hash>.beat` ([`super::beat`]) every
 //! [`Params::heartbeat`] (5 s; 60 s on a sync folder) while the table is not empty:
 //! 1. re-probes server time if due (as the project lease's heartbeat);
-//! 2. runs the shared fence pass (Task 4; a pass that always passes until then: each lease's
-//!    own check still looks at its record and claims);
+//! 2. runs the shared fence pass ([`pass`]): evidence against a branch loses it alone; a pass
+//!    that could not tell for any branch (a failed or torn read, a listing error) is a failed
+//!    beat, retried after 1 s, as §3.5's;
 //! 3. checks in memory that the one self-fence deadline has not passed;
 //! 4. rewrites the beat with `beat + 1` and reads it back. The same device hash under another
 //!    `run` is a live twin (§4.9.1 "Twins detected at run time"): `SERVER_ID_SHARED`, every
@@ -38,6 +39,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 mod let_go;
+mod pass;
 
 pub(crate) use let_go::LetGo;
 use let_go::{Pending, releases};
@@ -102,6 +104,8 @@ struct Shared {
     server_data: Option<PathBuf>,
     /// The restart shortcut may use this table's `beat.lock` (module docs of `server_lock`).
     shortcut: bool,
+    /// One fence pass at a time ([`pass`]), so fences asking together share one.
+    passing: Mutex<()>,
     state: Mutex<State>,
     wake: Condvar,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -113,6 +117,10 @@ struct State {
     leases: BTreeSet<(String, u64)>,
     /// Leases dropped while held, waiting for their release (step 5); still in `leases`.
     let_go: Vec<Pending>,
+    /// When a fence pass last found each lease held (monotonic, the pass's start).
+    trust: HashMap<(String, u64), Instant>,
+    /// Leases a pass found evidence against, and why (out of `leases`).
+    evicted: HashMap<(String, u64), String>,
     /// The last beat that passed every step, or the acquisition that filled an empty table.
     last_ok: Option<Instant>,
     lost: Option<String>,
@@ -167,6 +175,7 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
         beat_lock: held,
         server_data: lock.map(|l| l.server_data.clone()),
         shortcut,
+        passing: Mutex::default(),
         state: Mutex::default(),
         wake: Condvar::new(),
         #[cfg(any(test, feature = "test-hooks"))]
@@ -237,6 +246,8 @@ impl Handle {
         let mut s = lock(&self.shared.state);
         if s.lost.is_some() || s.stop || !s.leases.contains(&entry) {
             s.leases.remove(&entry);
+            s.trust.remove(&entry);
+            s.evicted.remove(&entry);
             return;
         }
         let not_before = self.shared.now();
@@ -249,9 +260,11 @@ impl Handle {
 
     /// Removes `(branch, epoch)` (the lease was released or lost).
     pub(crate) fn unregister(&self, branch: &str, epoch: u64) {
-        lock(&self.shared.state)
-            .leases
-            .remove(&(branch.to_string(), epoch));
+        let entry = (branch.to_string(), epoch);
+        let mut s = lock(&self.shared.state);
+        s.leases.remove(&entry);
+        s.trust.remove(&entry);
+        s.evicted.remove(&entry);
     }
 
     /// The one self-fence deadline (module docs): `Err` once it passed or the table is fenced.
@@ -442,6 +455,8 @@ fn beat_until_stopped(s: &Shared) {
                     next = stamped + s.params.heartbeat;
                 }
                 Err(Failed::Retry) => {
+                    // §3.5: the next fence runs a pass rather than trust one from before.
+                    st.trust.clear();
                     st.failed += 1;
                     next = s.now() + RETRY_AFTER;
                 }
@@ -481,7 +496,8 @@ fn beat(s: &Shared) -> Result<Instant, Failed> {
     let Some(stamp) = stamp else {
         return Err(Failed::Retry);
     };
-    // 2. The shared fence pass: Task 4.
+    // 2. The shared fence pass.
+    pass::step(s).map_err(|()| Failed::Retry)?;
     // 3. The deadline, in memory, right before writing.
     let previous = in_memory(s)?;
     let counter = lock(&s.state).counter;
