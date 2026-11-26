@@ -1,6 +1,7 @@
 //! Files whose sample tables are large and whose bytes are few (readiness audit MEDIAIO-2): a
 //! few bytes of `stts`, `stsc` and `stsz` declare `n` one-byte samples, or one `trun` with no
-//! per-sample fields does, so a probe's limits are tested without committing big media.
+//! per-sample fields does, or a WebM's blocks are a few bytes each, so a probe's limits are
+//! tested without committing big media.
 
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -25,8 +26,10 @@ fn be(parts: &[u32]) -> Vec<u8> {
 const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
 
 /// One track whose table declares `n` samples of one byte each, all in one chunk at `mdat`,
-/// one tick apiece (`n` 0: an empty table, for a fragmented file).
-fn trak(id: u32, video: bool, n: u32, mdat: u32) -> Vec<u8> {
+/// one tick apiece (`n` 0: an empty table, for a fragmented file). With `ctts`, the table has a
+/// one-entry `ctts` (every offset 0), so the container expands an audio track's as it does an
+/// AAC track's rather than keeping a uniform table as runs (#224: the worst a table can cost).
+fn trak(id: u32, video: bool, n: u32, mdat: u32, ctts: bool) -> Vec<u8> {
     // creation, modification, track id, reserved, duration, reserved ×2 (version 0)
     let mut tkhd = be(&[0, 0, id, 0, 0, 0, 0]);
     tkhd.extend_from_slice(&[0; 8]); // layer, group, volume, reserved
@@ -59,9 +62,14 @@ fn trak(id: u32, video: bool, n: u32, mdat: u32) -> Vec<u8> {
         ]
         .concat()
     } else {
+        let ctts = match ctts {
+            true => full(b"ctts", 0, &be(&[1, n, 0])),
+            false => Vec::new(),
+        };
         [
             full(b"stsd", 0, &[be(&[1]), entry].concat()),
             full(b"stts", 0, &be(&[1, n, 1])),
+            ctts,
             full(b"stsc", 0, &be(&[1, 1, n, 1])),
             full(b"stsz", 0, &be(&[1, n])),
             full(b"stco", 0, &be(&[1, mdat])),
@@ -87,12 +95,13 @@ fn mvhd() -> Vec<u8> {
 }
 
 /// `head`, then an `mdat` of `n` zero bytes.
-fn write_with_mdat(path: &Path, head: &[Vec<u8>], n: u32) {
+fn write_with_mdat(path: &Path, head: &[Vec<u8>], n: u64) {
     let mut f = BufWriter::new(std::fs::File::create(path).unwrap());
     for b in head {
         f.write_all(b).unwrap();
     }
-    f.write_all(&(n + 8).to_be_bytes()).unwrap();
+    let size = u32::try_from(n + 8).expect("an mdat under 4 GiB");
+    f.write_all(&size.to_be_bytes()).unwrap();
     f.write_all(b"mdat").unwrap();
     let zeros = vec![0u8; 1 << 20];
     let mut left = n as usize;
@@ -105,45 +114,78 @@ fn write_with_mdat(path: &Path, head: &[Vec<u8>], n: u32) {
 }
 
 /// An MP4 whose video and audio tracks each declare `n` one-byte samples over one `mdat` of `n`
-/// bytes: a file of about `n` bytes whose tables expand to `2n` samples.
+/// bytes: a file of about `n` bytes whose video table expands to `n` samples (the audio's, of
+/// one size and no `ctts`, is kept as runs).
 pub fn write_sample_table_mp4(path: &Path, n: u32) {
+    write_tables(path, n, false);
+}
+
+/// [`write_sample_table_mp4`] whose audio table has a one-entry `ctts`, so both tracks expand to
+/// `n` samples each (#224: the worst two tracks of tables cost).
+pub fn write_sample_table_av_mp4(path: &Path, n: u32) {
+    write_tables(path, n, true);
+}
+
+fn write_tables(path: &Path, n: u32, audio_ctts: bool) {
     let ftyp = bx(b"ftyp", b"isom\0\0\0\0isom");
     let moov = |mdat: u32| {
-        bx(
-            b"moov",
-            &[mvhd(), trak(1, true, n, mdat), trak(2, false, n, mdat)].concat(),
-        )
+        let tracks = [
+            trak(1, true, n, mdat, false),
+            trak(2, false, n, mdat, audio_ctts),
+        ];
+        bx(b"moov", &[vec![mvhd()], tracks.to_vec()].concat().concat())
     };
     // The chunk offset is the mdat body's, after ftyp, moov and the mdat header.
     let at = (ftyp.len() + moov(0).len() + 8) as u32;
-    write_with_mdat(path, &[ftyp, moov(at)], n);
+    write_with_mdat(path, &[ftyp, moov(at)], n.into());
 }
 
 /// A fragmented MP4 of one video track whose single `trun` declares `n` samples with no
 /// per-sample fields (one byte and one tick each, from `trex`) over an `mdat` of `n` bytes.
 pub fn write_fragmented_mp4(path: &Path, n: u32) {
+    write_fragments(path, n, false);
+}
+
+/// [`write_fragmented_mp4`] with an audio track too: one `moof` whose two `traf`s each declare
+/// `n` one-byte samples, the video's then the audio's in an `mdat` of `2n` bytes.
+pub fn write_fragmented_av_mp4(path: &Path, n: u32) {
+    write_fragments(path, n, true);
+}
+
+fn write_fragments(path: &Path, n: u32, audio: bool) {
     let ftyp = bx(b"ftyp", b"iso6\0\0\0\0iso6");
     // track, sample description, duration, size, flags
-    let trex = full(b"trex", 0, &be(&[1, 1, 1, 1, 0]));
-    let moov = bx(
-        b"moov",
-        &[mvhd(), trak(1, true, 0, 0), bx(b"mvex", &trex)].concat(),
-    );
-    let moof = |offset: u32| {
-        let traf = bx(
+    let trex = |id: u32| full(b"trex", 0, &be(&[id, 1, 1, 1, 0]));
+    let mut moov = vec![mvhd(), trak(1, true, 0, 0, false)];
+    let mut mvex = trex(1);
+    if audio {
+        moov.push(trak(2, false, 0, 0, false));
+        mvex.extend(trex(2));
+    }
+    moov.push(bx(b"mvex", &mvex));
+    let moov = bx(b"moov", &moov.concat());
+    let traf = |id: u32, offset: u32| {
+        bx(
             b"traf",
             &[
-                full(b"tfhd", 0, &be(&[1])),
+                full(b"tfhd", 0, &be(&[id])),
                 full(b"tfdt", 0, &be(&[0])),
                 full(b"trun", 0x1, &be(&[n, offset])),
             ]
             .concat(),
-        );
-        bx(b"moof", &[full(b"mfhd", 0, &be(&[1])), traf].concat())
+        )
+    };
+    let moof = |offset: u32| {
+        let mut body = vec![full(b"mfhd", 0, &be(&[1])), traf(1, offset)];
+        if audio {
+            body.push(traf(2, offset + n));
+        }
+        bx(b"moof", &body.concat())
     };
     // The data offset is from the moof's start to the mdat body.
     let offset = (moof(0).len() + 8) as u32;
-    write_with_mdat(path, &[ftyp, moov, moof(offset)], n);
+    let tracks = 1 + u64::from(audio);
+    write_with_mdat(path, &[ftyp, moov, moof(offset)], tracks * u64::from(n));
 }
 
 /// A QuickTime file of one 48 kHz stereo 16-bit PCM track (`sowt`) of `frames` samples of 4 bytes

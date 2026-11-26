@@ -5,7 +5,7 @@
 //   batches of fingerprints) and a project's `media.pcm` share it. The source is a project asset
 //   (`asset`: `prepare` writes the one-asset manifest and fails `ASSET_CHANGED` when the
 //   fingerprint moved) or a library file (`file`), as `media.proxy`'s.
-// - Priority `background`, `qos: background`, pool `cpu`; memory `batch`'s `min(4 GiB, 25 %)`.
+// - Priority `background`, `qos: background`, pool `cpu`; memory `batch`'s `min(6 GiB, 25 %)`.
 // - Identity (`dedupe`): the cache key. `crashRestarts`: a worker crash mid-decode is retried from
 //   sample 0 (an attempt spent), and only a crash of the last attempt poisons the source, which
 //   `rememberPoison` then keeps until its key changes (a new fingerprint, `AUDIO_VERSION` or

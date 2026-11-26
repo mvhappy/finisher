@@ -111,3 +111,17 @@ fn open_video_reads_no_audio() {
         Demuxer::open_video(Cursor::new(bytes), &tight(30)).unwrap();
     }
 }
+
+/// `open_audio` reads the audio track as `open` does and never the video (an audio reader's,
+/// #224: a source's video reader holds the video table).
+#[test]
+fn open_audio_reads_no_video() {
+    for bytes in [with_audio(30, 312), webm()] {
+        let all = Demuxer::open(Cursor::new(bytes.clone()), &Limits::default()).unwrap();
+        let audio = Demuxer::open_audio(Cursor::new(bytes), &Limits::default()).unwrap();
+        assert_eq!(audio.audio(), all.audio());
+        assert_eq!(audio.info().audio, all.info().audio);
+        assert!(audio.video().is_none() && audio.info().video.is_none());
+        assert_eq!(audio.info().ignored.len(), all.info().ignored.len() + 1);
+    }
+}

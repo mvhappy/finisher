@@ -12,7 +12,7 @@
 //!
 //! `media.exportCheck` v1 (#778, [`run_export_check`]) is its sibling, cold and single-use under
 //! the same address-space limit: `checkExportOutput`'s check of an export over the in-process
-//! limit (`fin_probe::check_export`) at the container's default sample limit, of the input
+//! limit (`fin_probe::check_export`) at the worker's sample limit (as `media.probe`), of the input
 //! `asset:probe`, whose fingerprint must be the params'. The answer is `null`, or the check's
 //! refusal (`PLAN_MISMATCH {reason: exportReport}`).
 
@@ -28,10 +28,12 @@ use serde_json::{Value, json};
 use super::bound::{Inputs, unbound};
 use super::{Warm, inputs, job_error};
 
-/// The address space the probe may map (Linux `RLIMIT_AS`): the worker's largest tables (16 Mi
-/// samples a track, two tracks, about 165 bytes a sample at the peak of an open: 2.6 GiB) and
-/// what an idle cold media worker maps (164 MiB), with room for the allocator. Past it an
-/// allocation fails and the worker aborts, which the host reports as a crash.
+/// The address space the probe may map (Linux `RLIMIT_AS`), checked against the owner's 16 Mi cap
+/// (#224): a cold worker reading the worst shapes at it (two tracks of 16 Mi samples in an MP4's
+/// tables, a fragmented MP4, a WebM) maps at most 2,863 MiB at its peak (`tests/media_probe_cap.rs`,
+/// release; glibc remaps a large reallocation rather than copying it), so 4 GiB leaves over
+/// 1.1 GiB to spare. Past it an allocation fails and the worker aborts, which the host reports as
+/// `MEDIA_LIMIT {reason: memory}`.
 pub const ADDRESS_SPACE: u64 = 4 << 30;
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, w: &Warm, warm: bool) -> Result<Value, JobError> {
@@ -139,7 +141,7 @@ pub fn run_export_check(
         &mut file,
         meta.size,
         &p.expect,
-        fin_probe::CONTAINER_MAX_SAMPLES,
+        fin_probe::WORKER_MAX_SAMPLES,
     )
     .map_err(job_error)?;
     Ok(Value::Null)

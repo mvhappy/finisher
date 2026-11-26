@@ -14,7 +14,8 @@
 //   file), at most [`PROBE_POOL`] at once (the `probe` pool), in the caller's project.
 // - **Limits** (as `media.svgCheck`'s): the worker's own address-space limit on Linux (`RLIMIT_AS`,
 //   4 GiB, set before it opens the file: `media_probe.rs`), the worker's sample limit (16 Mi a
-//   track; past it `MEDIA_LIMIT`), and the host's memory rule below. One attempt.
+//   track, `fin_probe::WORKER_MAX_SAMPLES`, every decoder's too; past it `MEDIA_LIMIT`), and the
+//   host's memory rule below. One attempt.
 import type { MediaProbeParams } from "@finisher/core-types";
 import type { Probe } from "@finisher/contracts";
 import { dirname } from "node:path";
@@ -30,11 +31,17 @@ export const MEDIA_PROBE = "media.probe";
 /** The probe's time limit (s): an open at the worker's sample limit takes a few seconds. */
 export const MEDIA_PROBE_TIMEOUT_S = 60;
 /**
- * Memory: the largest tables the worker reads (16 Mi samples on each of two tracks, about 165
- * bytes a sample at an open's peak) are about 2.6 GiB resident; the worker's address-space limit
- * (4 GiB) is the deterministic bound on Linux.
+ * Memory, sized to the 16 Mi-sample cap (#224, the owner's decision of 2026-11-26): a cold worker
+ * reading two tracks at it in the worst shapes (an MP4's tables, a fragmented MP4, a WebM) peaks
+ * at 2,701 MiB resident on Linux (`fin-workers` `tests/media_probe_cap.rs`), so 3.5 GiB where the
+ * kernel limits it (Linux cgroups). Its heap peaks at 3,264 MiB with a reallocation counted as a
+ * copy (`fin_probe::WORKER_HEAP_PEAK` bounds it at 3.5 GiB), what a Windows job object's commit
+ * charge sees, and a sampler may miss a brief peak: 5 GiB there and where the host only samples
+ * (macOS, Linux without delegated cgroups). The worker's own address-space limit (4 GiB on Linux)
+ * bounds it first. With the `probe` pool's 2 slots (`media.exportCheck` shares them) at most twice
+ * that at once.
  */
-export const MEDIA_PROBE_MEMORY: MemoryRule = { fixedMiB: 3072, sampledMiB: 4096, commitMiB: 4096 };
+export const MEDIA_PROBE_MEMORY: MemoryRule = { fixedMiB: 3584, sampledMiB: 5120, commitMiB: 5120 };
 /** The `asset:` id a non-library file is bound as (`fin_media::jobs::MEDIA_PROBE_ASSET`). */
 export const MEDIA_PROBE_ASSET = "probe";
 

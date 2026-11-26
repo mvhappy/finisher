@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
+import { mediaExportCheckKind } from "../src/jobs/kinds/media.exportCheck.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PROBE, MEDIA_PROBE_MEMORY, mediaProbeDedupe, mediaProbeKind, PROBE_POOL, probeRequest } from "../src/jobs/kinds/media.probe.ts";
 import { defaultPools } from "../src/jobs/pools.ts";
@@ -64,10 +65,12 @@ async function setup(opts: { mediaProbeWaitMs?: number } = {}) {
 }
 
 describe("the kind", () => {
-  test("cold, cpu, one attempt, 60 s, 3 GiB resident; its params are fin-media's", () => {
+  test("cold, cpu, one attempt, 60 s, 3.5 GiB resident; its params are fin-media's", () => {
     const k = mediaProbeKind();
     expect(k).toMatchObject({ kind: MEDIA_PROBE, version: 1, family: "media", resources: ["cpu", "probe"], warm: false, timeoutS: 60, maxAttempts: 1, memory: MEDIA_PROBE_MEMORY });
-    expect(MEDIA_PROBE_MEMORY).toEqual({ fixedMiB: 3072, sampledMiB: 4096, commitMiB: 4096 });
+    // Sized to the 16 Mi-sample cap (#224): two tracks at it peak at 2,701 MiB resident, 3,264 MiB
+    // of heap with reallocations counted as copies.
+    expect(MEDIA_PROBE_MEMORY).toEqual({ fixedMiB: 3584, sampledMiB: 5120, commitMiB: 5120 });
     expect(k.files).toEqual([{ name: "in/inputs.json", mode: "read" }, { name: "in/inputs.local.json", mode: "read" }]);
     const ok: MediaProbeParams = { fingerprint: "fp2:ab", source: "a".repeat(64), hash: true };
     expect(validateJobParams(MEDIA_PROBE, 1, ok)).toMatchObject({ ok: true });
@@ -75,9 +78,12 @@ describe("the kind", () => {
     expect(validateJobParams(MEDIA_PROBE, 1, { ...ok, path: "/etc/passwd" })).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_PROBE, 1, { fingerprint: "" })).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_PROBE, 1, { ...ok, source: "/m/a.mp4" })).toMatchObject({ ok: false });
-    // One job per file and content, at most two at once (review S1).
+    // One job per file and content, at most two at once (review S1), with media.exportCheck's
+    // (#224: two at the cap fit twice the rule).
     expect(k.resources).toEqual(["cpu", "probe"]);
-    expect(defaultPools(8).size("probe")).toBe(PROBE_POOL);
+    expect(mediaExportCheckKind().resources).toEqual(["probe"]);
+    expect(PROBE_POOL).toBe(2);
+    for (const cores of [1, 8, 64]) expect(defaultPools(cores).size("probe")).toBe(PROBE_POOL);
     expect(mediaProbeDedupe(ok)).toBe(JSON.stringify([MEDIA_PROBE, "fp2:ab", "a".repeat(64), true]));
     expect(mediaProbeDedupe({ ...ok, source: "b".repeat(64) })).not.toBe(mediaProbeDedupe(ok));
     expect(probeSource({ via: "path" }, "/m/a.mp4")).toMatch(/^[0-9a-f]{64}$/);

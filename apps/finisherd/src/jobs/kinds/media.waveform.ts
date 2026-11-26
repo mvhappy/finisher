@@ -7,7 +7,7 @@
 //   `in/pcm.json {key, input}` (`cache:<key>`, #327) and the materialiser binds the entry's
 //   directory (absent when it is gone) and grants the worker its files, read only. The worker verifies the entry and reads the original instead when it is not
 //   usable (evicted meanwhile, changed), so no pin is held: the bytes are the same either way.
-// - Priority `background`, `qos: background`, pool `cpu`; memory `batch`'s `min(4 GiB, 25 %)`.
+// - Priority `background`, `qos: background`, pool `cpu`; memory `batch`'s `min(6 GiB, 25 %)`.
 // - Identity (`dedupe`): the cache key. `crashRestarts` and `rememberPoison` as `media.pcm`: a worker
 //   crash on this one item is retried from the start while attempts remain, and poisons it only
 //   once they are spent.
