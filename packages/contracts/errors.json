@@ -367,6 +367,52 @@
       ],
       "type": "object"
     },
+    "MaskCycle": {
+      "additionalProperties": false,
+      "description": "`MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks\nand the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,\n`item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.",
+      "properties": {
+        "timeline": {
+          "description": "The timeline the tracks are in.",
+          "type": "string"
+        },
+        "tracks": {
+          "description": "The loop, first track repeated last (`t1 → t2 → t1`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks",
+        "timeline"
+      ],
+      "type": "object"
+    },
+    "MaskSourceInUse": {
+      "additionalProperties": false,
+      "description": "`MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads\nas a matte; the first such mask is named. Drop it (`fin mask drop`) first.",
+      "properties": {
+        "item": {
+          "description": "The item holding the mask.",
+          "type": "string"
+        },
+        "mask": {
+          "description": "The mask list entry (`mk<n>`).",
+          "type": "string"
+        },
+        "track": {
+          "description": "The track asked to be removed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "mask",
+        "track"
+      ],
+      "type": "object"
+    },
     "MountCacheUnsafe": {
       "additionalProperties": false,
       "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
@@ -2690,6 +2736,22 @@
         "type": "object"
       },
       "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "MASK_CYCLE",
+      "details": {
+        "$ref": "#/$defs/MaskCycle"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "MASK_SOURCE_IN_USE",
+      "details": {
+        "$ref": "#/$defs/MaskSourceInUse"
+      },
+      "feature": "core"
     },
     {
       "class": "validation",

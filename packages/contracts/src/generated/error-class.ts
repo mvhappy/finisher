@@ -223,6 +223,8 @@ export const ERROR_CLASS = {
   LOUDNESS_TARGET_UNREACHABLE: "internal",
   LUT_INVALID: "validation",
   MANIFEST_TOO_LARGE: "usage",
+  MASK_CYCLE: "validation",
+  MASK_SOURCE_IN_USE: "validation",
   MATTE_MISSING: "validation",
   MATTE_PRODUCER_UNAVAILABLE: "unavailable",
   MEDIA_BUSY: "unavailable",

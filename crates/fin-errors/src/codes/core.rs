@@ -91,6 +91,9 @@ pub const CODES: &[Entry] = &[
     // A caption item would hold more than `fin_core::captions::MAX_CAPTION_WORDS` (5,000)
     // words (`details.item`, `words`, `max`, `opIndex`; review finding #14).
     Entry::open(F, "CAPTION_TOO_LONG", Validation),
+    // Masks (arch D47, #314): track mattes that read each other; a removal of a matte track.
+    Entry::typed::<MaskCycle>(F, Validation),
+    Entry::typed::<MaskSourceInUse>(F, Validation),
     Entry::open(F, "CONFLICT", Conflict),
     // An agent's undo, redo or copy whose item lost both neighbours (owner decision 2026-11-09,
     // SP4 §4.3): it arrives as `CONFLICT {reason: NEIGHBOURS_GONE}` (nothing changed; read the
@@ -156,4 +159,37 @@ pub struct RevGap {
 
 impl Details for RevGap {
     const CODE: &'static str = "REV_GAP";
+}
+
+/// `MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks
+/// and the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,
+/// `item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskCycle {
+    /// The loop, first track repeated last (`t1 → t2 → t1`).
+    pub tracks: Vec<String>,
+    /// The timeline the tracks are in.
+    pub timeline: String,
+}
+
+impl Details for MaskCycle {
+    const CODE: &'static str = "MASK_CYCLE";
+}
+
+/// `MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads
+/// as a matte; the first such mask is named. Drop it (`fin mask drop`) first.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaskSourceInUse {
+    /// The item holding the mask.
+    pub item: String,
+    /// The mask list entry (`mk<n>`).
+    pub mask: String,
+    /// The track asked to be removed.
+    pub track: String,
+}
+
+impl Details for MaskSourceInUse {
+    const CODE: &'static str = "MASK_SOURCE_IN_USE";
 }

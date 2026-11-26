@@ -656,6 +656,8 @@ export interface ErrorDetails {
   MANIFEST_TOO_LARGE: {
     [k: string]: unknown;
   };
+  MASK_CYCLE: MaskCycle;
+  MASK_SOURCE_IN_USE: MaskSourceInUse;
   MATTE_MISSING: {
     [k: string]: unknown;
   };
@@ -1642,6 +1644,45 @@ export interface LoginPathUnread {
   shell: string;
 }
 /**
+ * `MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks
+ * and the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,
+ * `item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MaskCycle".
+ */
+export interface MaskCycle {
+  /**
+   * The timeline the tracks are in.
+   */
+  timeline: string;
+  /**
+   * The loop, first track repeated last (`t1 → t2 → t1`).
+   */
+  tracks: string[];
+}
+/**
+ * `MASK_SOURCE_IN_USE` (arch D47, #314): `track.remove` of a track another track's item reads
+ * as a matte; the first such mask is named. Drop it (`fin mask drop`) first.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MaskSourceInUse".
+ */
+export interface MaskSourceInUse {
+  /**
+   * The item holding the mask.
+   */
+  item: string;
+  /**
+   * The mask list entry (`mk<n>`).
+   */
+  mask: string;
+  /**
+   * The track asked to be removed.
+   */
+  track: string;
+}
+/**
  * `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
  * client serve the lease files and listings from a cache longer than the lease's timing allows
  * (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
@@ -2008,6 +2049,17 @@ export const LoginPathUnreadSchema = Schema.Struct({
   shell: Schema.String,
 });
 export const loginPathUnreadMatches: Same<typeof LoginPathUnreadSchema.Type, LoginPathUnread> = true;
+export const MaskCycleSchema = Schema.Struct({
+  timeline: Schema.String,
+  tracks: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const maskCycleMatches: Same<typeof MaskCycleSchema.Type, MaskCycle> = true;
+export const MaskSourceInUseSchema = Schema.Struct({
+  item: Schema.String,
+  mask: Schema.String,
+  track: Schema.String,
+});
+export const maskSourceInUseMatches: Same<typeof MaskSourceInUseSchema.Type, MaskSourceInUse> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
   fsType: Schema.String,
   options: Schema.mutable(Schema.Array(Schema.String)),
@@ -2111,6 +2163,8 @@ export const ERROR_DETAILS_SCHEMA = {
   JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
+  MASK_CYCLE: MaskCycleSchema,
+  MASK_SOURCE_IN_USE: MaskSourceInUseSchema,
   MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
   PENDING_FULL: PendingFullSchema,
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
