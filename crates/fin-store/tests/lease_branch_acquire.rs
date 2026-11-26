@@ -719,6 +719,40 @@ fn a_sync_follower_writes_no_probe_while_the_holder_could_be_live() {
     o.advance(s(20));
     assert!(k.try_acquire().is_err());
     assert!(probe.exists());
+    o.advance(s(5));
+    match k.try_acquire() {
+        Err(LeaseState::Stale { epoch, .. }) => assert_eq!(epoch, 1),
+        other => panic!("{:?}", other.map(|l| l.epoch())),
+    }
+    // A confirmed takeover probes whatever it saw (it stamps its record in server time).
+    let mut third = contender(&dot, THIRD, sync(&o));
+    assert_eq!(third.takeover(true).unwrap().epoch(), 2);
+    assert!(dot.join(names::probe(&hash(THIRD))).exists());
+}
+
+/// Our record deleted under us on local storage: lost at once; our own claim left makes the
+/// branch held to us too, and the reason names the epoch lost. A takeover is refused as for
+/// any live-looking holder; once the claim is stale it is re-taken at a new epoch.
+#[test]
+fn a_deleted_record_on_local_storage_is_re_taken_once_its_claim_is_stale() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let l = contender(&dot, ME, local(&c)).try_acquire().unwrap();
+    let t = l.scheduler().clone();
+    fs::remove_file(record_path(&dot)).unwrap();
+    assert!(l.check().is_err(), "evidence: lost at once");
+    drop(l);
+    drop(t);
+    let mut k = contender(&dot, ME, local(&c));
+    let reason = lost_reason(k.try_acquire());
+    assert!(reason.contains("epoch 1"), "{reason}");
+    let e = k.takeover(false).unwrap_err();
+    assert_eq!(e.details["reason"], "HELD", "{e:?}");
+    assert_eq!(e.details["epoch"], 1, "{e:?}");
+    c.advance(s(46));
+    assert!(k.try_acquire().is_err(), "the first stale round");
+    c.advance(s(5));
+    assert_eq!(k.try_acquire().unwrap().epoch(), 2);
 }
 
 #[test]
