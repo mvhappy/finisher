@@ -4,7 +4,7 @@
 // (`PLAYWRIGHT_BROWSERS_PATH`); nothing downloaded is ever committed.
 import { defineConfig } from "@playwright/test";
 import { join } from "node:path";
-import { targetRoot } from "../../../scripts/fetch-electron-ffmpeg.mjs";
+import { checkoutTarget } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 import type { HarnessOptions } from "./fixtures.ts";
 
 export default defineConfig<HarnessOptions>({
@@ -15,8 +15,9 @@ export default defineConfig<HarnessOptions>({
   fullyParallel: false,
   retries: 0,
   reporter: [["list"]],
-  // `FIN_PREVIEW_TARGET`, else the cache root (scripts/cache-root.mjs), never inside the checkout.
-  outputDir: join(targetRoot(), "harness-results"),
+  // `FIN_PREVIEW_TARGET`, else this checkout's part of the cache root (scripts/cache-root.mjs),
+  // never inside the checkout: Playwright empties it when it starts.
+  outputDir: join(checkoutTarget(), "harness-results"),
   projects: [
     { name: "chromium", use: { shell: "chromium" } },
     { name: "electron", use: { shell: "electron" } },

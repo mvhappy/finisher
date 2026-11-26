@@ -8,7 +8,7 @@
 // Publication dates never change, so every answer is cached in `crate-age-cache.json` under the
 // cache root (scripts/cache-root.mjs: `CARGO_TARGET_DIR`, else the user cache dir, never the
 // checkout); only new name@version pairs hit the network, about one request per second.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ageCachePath } from "./cache-root.mjs";
@@ -155,12 +155,26 @@ export function readCache(path) {
 }
 
 /** Writes through a temp file and a rename, so a concurrent run (the cache root can be shared
- * between checkouts) never reads a half-written file. */
-export function writeCache(path, cache) {
+ * between checkouts) never reads a half-written file. On Windows the rename fails with
+ * `EPERM`/`EBUSY` while another process has the file open: tried once more after 50 ms, and on
+ * failure the temp file is removed (the cache is only a cache). `rename` is injectable for
+ * tests. */
+export function writeCache(path, cache, rename = renameSync) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(cache, null, 1) + "\n");
-  renameSync(tmp, path);
+  try {
+    try {
+      rename(tmp, path);
+    } catch (e) {
+      if (!["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      rename(tmp, path);
+    }
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 export function option(argv, flag, fallback) {

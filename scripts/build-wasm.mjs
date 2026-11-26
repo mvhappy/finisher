@@ -7,14 +7,16 @@
 //
 // The wasm-bindgen CLI is a build tool pinned to exactly the locked `wasm-bindgen` crate (the CLI
 // refuses a schema mismatch; third_party/preview-tools.json records its age and licence). It is
-// found through `WASM_BINDGEN` or `<tools root>/bin/wasm-bindgen` (`FIN_TOOLS_ROOT`, else `tools/`
-// under the cache root of scripts/cache-root.mjs, never inside the checkout) and is
+// found through `WASM_BINDGEN` or `<tools root>/bin/wasm-bindgen` (`FIN_TOOLS_ROOT`, else
+// `tools/wasm-bindgen-<locked version>/` under the cache root of scripts/cache-root.mjs, never
+// inside the checkout, one per version so checkouts sharing the cache never replace each
+// other's) and is
 // never installed behind your back: a missing or mismatching CLI fails with the install command.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { toolsRoot as defaultToolsRoot } from "./cache-root.mjs";
+import { wasmBindgenRoot } from "./cache-root.mjs";
 
 const MiB = 1024 * 1024;
 export const BUDGETS = { main: 12 * MiB, worklet: 2 * MiB };
@@ -62,11 +64,11 @@ export function locateWasmBindgen({ root = repoRoot(), env = process.env, locked
     if (!existsSync(env.WASM_BINDGEN)) throw new Error(`WASM_BINDGEN=${env.WASM_BINDGEN} does not exist`);
     return { path: env.WASM_BINDGEN, source: "WASM_BINDGEN" };
   }
-  const toolsRoot = defaultToolsRoot({ root, env });
+  const want = () => locked ?? lockedVersion(root, "wasm-bindgen");
+  const toolsRoot = env.FIN_TOOLS_ROOT ?? wasmBindgenRoot({ root, env, version: want() });
   const path = join(toolsRoot, "bin", exe);
   if (existsSync(path)) return { path, source: toolsRoot };
-  const want = locked ?? lockedVersion(root, "wasm-bindgen");
-  throw new Error(`wasm-bindgen ${want} not found at ${path}. Fix: ${installCommand(want, toolsRoot)}  (or point WASM_BINDGEN at it)`);
+  throw new Error(`wasm-bindgen ${want} not found at ${path}. Fix: ${installCommand(want(), toolsRoot)}  (or point WASM_BINDGEN at it)`);
 }
 
 /** Runs `wasm-bindgen --version`; returns the version when it equals `want`, else throws. */

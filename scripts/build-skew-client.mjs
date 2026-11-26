@@ -27,7 +27,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { toolsRoot } from "./cache-root.mjs";
+import { lockedVersion } from "./build-wasm.mjs";
+import { wasmBindgenRoot } from "./cache-root.mjs";
 import { check, readPin, withoutGitVars } from "./check-skew-pin.mjs";
 import { rootArg } from "./walk.mjs";
 
@@ -236,7 +237,14 @@ export async function buildSkewClient({ root, env = process.env, log = console.l
     const add = git(root, ["worktree", "add", "--detach", src, pin.commit]);
     if (!add.ok) throw new Error(`SKEW_BUILD_FAILED: git worktree add: ${add.err}`);
     // No GIT_* (e.g. from a hook): the old tree's git calls work on its own worktree.
-    const child = { ...withoutGitVars(env), CARGO_TARGET_DIR: join(out, "target"), FIN_TOOLS_ROOT: toolsRoot({ root, env }) };
+    // The old tree's own locked wasm-bindgen, from the shared versioned tools root.
+    let tools;
+    try {
+      tools = wasmBindgenRoot({ root, env, version: lockedVersion(src, "wasm-bindgen") });
+    } catch {
+      tools = env.FIN_TOOLS_ROOT; // no wasm-bindgen locked there: its build says what it needs
+    }
+    const child = { ...withoutGitVars(env), CARGO_TARGET_DIR: join(out, "target"), ...(tools ? { FIN_TOOLS_ROOT: tools } : {}) };
     delete child.FIN_WASM_DIR; // the old tree's dist/wasm, never a caller's override
     delete child.RUSTUP_TOOLCHAIN; // the old tree's rust-toolchain.toml decides
     step(src, child, "pnpm", ["install", "--frozen-lockfile", "--offline"]);

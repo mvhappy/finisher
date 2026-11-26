@@ -7,16 +7,24 @@
 // build, open-codecs build) without touching `node_modules`.
 //
 // `<target>` is `FIN_PREVIEW_TARGET`, else `preview/` under the cache root of
-// scripts/cache-root.mjs (never inside the checkout). Test tooling only.
+// scripts/cache-root.mjs (never inside the checkout). The library, verified by its SHA-256, is
+// shared there; the Electron copy (and Playwright's results, playwright.config.ts) go under
+// [`checkoutTarget`], which adds the checkout's id when the cache root is shared between
+// checkouts, so one checkout's rebuild never deletes the copy another's Electron runs from.
+// Test tooling only.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { cacheRoot } from "./cache-root.mjs";
+import { cacheRoot, checkoutPart } from "./cache-root.mjs";
 
 export const repoRoot = () => resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const targetRoot = (root = repoRoot(), env = process.env) => resolve(env.FIN_PREVIEW_TARGET ?? join(cacheRoot({ root, env }), "preview"));
+/** This checkout's own part of the target: `FIN_PREVIEW_TARGET`, else `preview/` under the
+ * cache root, with the checkout's id when that root is shared. */
+export const checkoutTarget = (root = repoRoot(), env = process.env) =>
+  resolve(env.FIN_PREVIEW_TARGET ?? checkoutPart("preview", { root, env }));
 export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function readRecords(root = repoRoot()) {
@@ -111,7 +119,7 @@ export async function swappedElectron({ exe, root = repoRoot(), env = process.en
   const asset = assetFor({ records: readRecords(root), platform, arch });
   const lib = await fetchElectronFfmpeg({ root, env, platform, arch });
   const dist = distOf(exe, platform);
-  const copy = join(targetRoot(root, env), "electron-open-codecs");
+  const copy = join(checkoutTarget(root, env), "electron-open-codecs");
   const target = libraryPath(copy, platform, asset.library);
   const copied = join(copy, relative(dist, exe));
   if (!existsSync(copied) || !existsSync(target) || sha256Of(readFileSync(target)) !== asset.librarySha256) {

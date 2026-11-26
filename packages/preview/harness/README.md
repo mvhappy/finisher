@@ -36,7 +36,8 @@ Stage 2 (a drawn frame) comes with 6F Task 16.
   `sun_path` (103 bytes on macOS). A `TMPDIR` too deep even for that fails with a hint.
   The open-codecs ffmpeg, the swapped Electron copy and Playwright's results go under
   `FIN_PREVIEW_TARGET` too, else under `preview/` of the cache root (`CARGO_TARGET_DIR`, else the
-  user cache dir; `scripts/cache-root.mjs`), never inside the checkout.
+  user cache dir; `scripts/cache-root.mjs`), never inside the checkout; in the user cache dir
+  the copy and the results get a folder per checkout.
 - Hosts (#593): macOS and Windows run the Chromium and Electron rows; the open-codecs Electron
   row skips off Linux until 6F Tasks 24–25. On Windows the server data's temp folder inherits
   its parent's access: a TEMP that grants another account or an AppContainer capability (some
