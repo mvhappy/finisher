@@ -403,7 +403,8 @@ pub fn finish(args: &[&str], out: Output) -> Run {
 
 /// Writers are strict (arch D51, #323): the error a failed run printed carries details its code's
 /// catalogue row takes (a typed code's declared fields and no other, an untyped code's any
-/// object). A code the catalogue does not list is `internal` and not checked.
+/// object). A code the catalogue does not list is refused (#100, #669): every code `fin` prints
+/// has a row, so none falls back to `internal` (exit 6) unseen.
 pub fn check_error_details(args: &[&str], doc: &Value) {
     let Some(error) = doc.get("error") else {
         return;
@@ -412,7 +413,9 @@ pub fn check_error_details(args: &[&str], doc: &Value) {
         return;
     };
     let Some(row) = fin_errors::find(code) else {
-        return;
+        panic!(
+            "{args:?}: error code {code} has no row in the error catalogue (crates/fin-errors/src/codes/): {doc}"
+        );
     };
     let details = error.get("details").cloned().unwrap_or(Value::Null);
     if let Err(reason) = (row.check)(&details) {
