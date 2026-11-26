@@ -10,7 +10,8 @@
 //! one answers `{kind: noop}`.
 //!
 //! The transcript is read, never made (D4): with none cached the edit fails with the server's
-//! `ARTIFACT_NOT_FOUND {asset, kind}`, plus the clip, and a fix naming `fin transcript`.
+//! `ARTIFACT_NOT_FOUND {asset, kind}`, the clip in its message, and a fix naming `fin transcript`.
+//! Its errors pass `fixes::for_cli` as every other step's do.
 
 use fin_core::CoreError;
 use fin_core::compose::PaperMode;
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use super::apply_spec::{Paper, PaperBy};
 use crate::commands::Builder;
 use crate::commands::builder::with_detail;
+use crate::commands::fixes;
 use crate::commands::transcript::{self, PaperArgs, TranscriptCmd};
 use crate::transcripts::NO_ANALYZER_FIX;
 
@@ -57,7 +59,7 @@ pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize) -> Result<Value, CoreE
     b.inputs.push(input);
     let held = b.holds_error();
     let planned = transcript::plan(b, &as_transcript(p), &index.to_string());
-    let resolved = match planned.map_err(|e| missing(e, &p.clip)) {
+    let resolved = match planned.map_err(|e| missing(fixes::for_cli(e), &p.clip)) {
         Ok(r) => r,
         Err(e) => {
             b.defer_step(with_detail(e, "line", json!(index)))?;
@@ -72,14 +74,12 @@ pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize) -> Result<Value, CoreE
     Ok(resolved)
 }
 
-/// No transcript of the clip's asset: the server's `ARTIFACT_NOT_FOUND`, with the clip and a
-/// fix naming `fin transcript`; any other failure as it came.
+/// No transcript of the clip's asset: the server's `ARTIFACT_NOT_FOUND {asset, kind}` (its
+/// row's details: the clip is named in the message) with a fix naming `fin transcript`; any
+/// other failure as it came.
 fn missing(mut e: CoreError, clip: &str) -> CoreError {
     if e.code != "ARTIFACT_NOT_FOUND" {
         return e;
-    }
-    if let Some(map) = e.details.as_object_mut() {
-        map.insert("clip".into(), json!(clip));
     }
     e.message = format!("clip {clip} has no transcript: {}", e.message);
     e.with_fix(format!(

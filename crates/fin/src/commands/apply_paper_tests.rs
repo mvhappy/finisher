@@ -12,8 +12,12 @@ fn no_transcript_names_fin_transcript() {
         .with_fix("analyze the asset first");
     let e = missing(refused, "c1");
     assert_eq!(e.code, "ARTIFACT_NOT_FOUND");
-    assert_eq!(e.details["clip"], "c1");
-    assert_eq!(e.details["asset"], "a1");
+    assert_eq!(
+        e.details,
+        json!({ "asset": "a1", "kind": "transcript" }),
+        "the row's details"
+    );
+    assert!(e.message.contains("clip c1"), "{e:?}");
     let fix = e.fix.as_deref().unwrap();
     assert!(fix.contains("fin transcript show c1"), "{e:?}");
     assert!(fix.contains(NO_ANALYZER_FIX), "{e:?}");

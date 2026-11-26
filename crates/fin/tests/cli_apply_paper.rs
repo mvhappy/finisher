@@ -329,8 +329,15 @@ fn paper_without_transcript_fix_names_fin_transcript() {
         "{}",
         run.stdout
     );
+    let inner = &e["details"]["error"];
     assert_eq!(
-        e["details"]["error"]["details"]["clip"], c3,
+        inner["details"]["kind"], "transcript",
+        "the row's details: {}",
+        run.stdout
+    );
+    assert!(inner["details"].get("clip").is_none(), "{}", run.stdout);
+    assert!(
+        inner["message"].as_str().is_some_and(|m| m.contains(&c3)),
         "{}",
         run.stdout
     );

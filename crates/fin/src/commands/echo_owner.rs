@@ -108,7 +108,8 @@ pub(super) fn may_allocate(cmd: &str) -> &'static [&'static str] {
         "caption.import" | "caption.split" => &["$cap"],
         "transition.set" => &["$transition"],
         // A paper edit's split parts, its links again and its transient stand-ins (8C Task 19).
-        "transcript.cut" | "transcript.keep" => &["$cut", "$link", "$gap"],
+        // `fin apply`'s `paper` edit is `transcript.cut|keep` by another spelling (7G Task 5).
+        "transcript.cut" | "transcript.keep" | "paper" => &["$cut", "$link", "$gap"],
         _ => &[],
     }
 }

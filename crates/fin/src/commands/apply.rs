@@ -193,8 +193,9 @@ pub fn spec_schema() -> Value {
 
 /// A paper edit's schema (Decision 8): one of `quotes` and `words`.
 fn paper_schema() -> Value {
-    let strings =
-        json!({ "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } });
+    // Not blank: the envelope refuses an empty or all-space string.
+    let text = json!({ "type": "string", "pattern": "\\S" });
+    let strings = json!({ "type": "array", "minItems": 1, "items": text });
     json!({
         "title": "paper",
         "description": "words of one clip cut or kept by its transcript, as fin transcript cut|keep",
@@ -204,7 +205,7 @@ fn paper_schema() -> Value {
         "oneOf": [{ "required": ["quotes"] }, { "required": ["words"] }],
         "properties": {
             "cmd": { "const": "paper" },
-            "clip": { "type": "string", "minLength": 1 },
+            "clip": text,
             "quotes": strings,
             "words": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^w:[0-9]+(\\.\\.w:[0-9]+)?$" } },
             "mode": { "enum": ["cut", "keep"] },
