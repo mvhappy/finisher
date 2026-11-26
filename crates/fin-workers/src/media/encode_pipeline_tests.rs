@@ -3,6 +3,7 @@
 //! output on the next one, and every frame comes out once.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend};
@@ -17,6 +18,8 @@ struct Src {
     dir: tempfile::TempDir,
     frames_sent: Vec<u64>,
     outputs: u32,
+    /// The job's cancel, as `Frames::cancel` hands it to the session.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Src {
@@ -26,6 +29,7 @@ impl Src {
             dir: tempfile::tempdir().unwrap(),
             frames_sent: Vec::new(),
             outputs: 0,
+            cancel: None,
         }
     }
 
@@ -51,6 +55,10 @@ impl Frames for Src {
     fn output(&mut self) -> Result<File, CoreError> {
         self.outputs += 1;
         fin_shm::create_output(&self.path())
+    }
+
+    fn cancel(&self) -> Option<Arc<AtomicBool>> {
+        self.cancel.clone()
     }
 }
 
@@ -179,6 +187,40 @@ fn a_hung_encoder_restarts_the_output_on_the_next() {
     )
     .unwrap();
     assert_eq!(d.video().unwrap().table.len(), 12);
+}
+
+/// #113: a cancel while the encoder is stuck mid-stream ends a proxy or a matte encode at once,
+/// `JOB_CANCELLED`, well inside the 2 s hang deadline (it would wait that out, then fall back).
+#[test]
+fn a_cancel_ends_a_stuck_encoder_at_once() {
+    for purpose in [EncodePurpose::Proxy, EncodePurpose::Matte] {
+        let hung = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
+            .behaving(EncodeBehaviour::HangAfter(5))
+            .arc();
+        // The only candidate: uncancelled, the wait ends at the deadline, `ENCODER_HUNG`.
+        let caps = probe(vec![hung]);
+        let mut c = cfg(VideoCodec::H264, purpose);
+        c.rate = Rational::from_int(1000); // the shortest deadline the policy allows (2 s)
+        let token = Arc::new(AtomicBool::new(false));
+        let mut src = Src::new();
+        src.cancel = Some(token.clone());
+        let setter = {
+            let token = token.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                token.store(true, Ordering::SeqCst);
+            })
+        };
+        let started = std::time::Instant::now();
+        let e = encode(&caps, &c, &TRACK, 60, &mut src).unwrap_err();
+        let took = started.elapsed();
+        setter.join().unwrap();
+        assert_eq!(e.code, "JOB_CANCELLED", "{purpose:?}: {e:?}");
+        assert!(
+            took < Duration::from_millis(1000),
+            "{purpose:?}: the cancel took {took:?}"
+        );
+    }
 }
 
 #[test]
