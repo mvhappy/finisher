@@ -591,31 +591,96 @@ fn resync_remap_ambiguous_has_a_floor_in_ms() {
     assert!(ambiguous(resync(word("world", 750, 1150))));
 }
 
-/// The resync blind spot (#728, judge 2026-11-26), kept: a two-word caption whose outer edges a
-/// trim held inward keeps only its inner edges exact, which (touching words) are one point, so
-/// no line through untouched words is certain. A line through the inner point and a held edge
-/// that holds the other edge inward fits, and the words are timed on it: a resync of the same
-/// artifact is a noop, a remap retimes them by that line, not the import's (slope 1), off by
-/// at most the held amounts. Telling
-/// them apart needs the caption's clip or line, which its source does not hold.
+/// The resync blind spots (#728, judge 2026-11-26), kept: a two-word caption whose outer
+/// edges a trim held inward keeps only its inner edges exact, so no line through untouched
+/// words is certain. Touching words give one inner point, and a line through it and a held
+/// edge that holds the other edge inward fits: a resync of the same artifact is a noop, a remap
+/// retimes the words by that line. Apart, the inner edges are two points no held edge's line
+/// fits, and the words are timed by the span (the held edges). Either is off by at most the
+/// held amounts; telling them apart needs the caption's clip or line, which its source does
+/// not hold.
 #[test]
 fn resync_two_word_caption_held_at_both_edges_is_timed_by_a_held_edge() {
-    let p = one_clip();
+    let held = |orig: &fin_core::analysis::Transcript, words: Vec<Word>| {
+        let p = one_clip();
+        let c = captions_from_transcript(&p, "c1", orig, &art('a'), None, "t3", "st1").unwrap();
+        let p = apply(&p, c.ops).project;
+        let src = block(&p, "cap1").source.clone();
+        apply(&p, vec![set_words("cap1", words, src)]).project
+    };
+    let remap = |p: &Project, orig: &fin_core::analysis::Transcript| {
+        let c = caption_resync(p, "cap1", orig, &art('b'), Some((&art('a'), orig))).unwrap();
+        ops_json(&c.ops)[0]["words"].clone()
+    };
+    // The import times caption = source - 1/10 s; the trim held "one" from 1/10 (not 0) and
+    // "two" to 3/4 (not 4/5).
     let orig = transcript(vec![word("one", 100, 500), word("two", 500, 900)]);
+    let p = held(&orig, vec![w("one", "1/10", "2/5"), w("two", "2/5", "3/4")]);
+    let same = caption_resync(&p, "cap1", &orig, &art('a'), None).unwrap();
+    assert_eq!(same.echo["outcome"], json!("noop"));
+    // The line through (500 ms, 2/5) and (900 ms, 3/4) puts "one" at 1/20, not 0.
+    assert_eq!(
+        remap(&p, &orig),
+        json!([{"text": "one", "start": "1/20", "end": "2/5"},
+               {"text": "two", "start": "2/5", "end": "3/4"}])
+    );
+    // Apart (import: "one" 0..3/10, "two" 2/5..4/5): timed by the held edges.
+    let orig = transcript(vec![word("one", 100, 400), word("two", 500, 900)]);
+    let p = held(
+        &orig,
+        vec![w("one", "1/10", "3/10"), w("two", "2/5", "3/4")],
+    );
+    assert_eq!(
+        remap(&p, &orig),
+        json!([{"text": "one", "start": "1/10", "end": "11/32"},
+               {"text": "two", "start": "17/40", "end": "3/4"}])
+    );
+}
+
+/// A one-word caption retimed by hand passes as untouched (#728, judge 2026-11-26), kept: its
+/// two edges are both a line's points and the edges a resync may hold, so a retime is another
+/// line; the span line is the same line, so untouched and retimed resync alike.
+#[test]
+fn resync_one_word_retimed_equals_span_timing() {
+    let p = one_clip();
+    let orig = transcript(vec![word("one", 100, 500)]);
     let c = captions_from_transcript(&p, "c1", &orig, &art('a'), None, "t3", "st1").unwrap();
     let p = apply(&p, c.ops).project;
     let src = block(&p, "cap1").source.clone();
-    // As the import would hold words a trim cut into: "one" from 1/10, "two" to 3/4.
-    let held = vec![w("one", "1/10", "2/5"), w("two", "2/5", "3/4")];
-    let p = apply(&p, vec![set_words("cap1", held, src)]).project;
+    let p = apply(
+        &p,
+        vec![set_words("cap1", vec![w("one", "1/10", "3/10")], src)],
+    )
+    .project;
     let same = caption_resync(&p, "cap1", &orig, &art('a'), None).unwrap();
     assert_eq!(same.echo["outcome"], json!("noop"));
-    // The line through (500 ms, 2/5) and (900 ms, 3/4) puts "one" at 1/20, not the import's 0.
-    let moved = caption_resync(&p, "cap1", &orig, &art('b'), Some((&art('a'), &orig))).unwrap();
+    let c = caption_resync(&p, "cap1", &orig, &art('b'), Some((&art('a'), &orig))).unwrap();
     assert_eq!(
-        ops_json(&moved.ops)[0]["words"],
-        json!([{"text": "one", "start": "1/20", "end": "2/5"},
-               {"text": "two", "start": "2/5", "end": "3/4"}])
+        ops_json(&c.ops)[0]["words"],
+        json!([{"text": "one", "start": "1/10", "end": "3/10"}])
+    );
+}
+
+/// A caption every word of which was retyped keeps no word matching its source, so `foreign`
+/// has no edge to place the source's span by and merged content is not told from a retyping
+/// (#728, judge 2026-11-26), kept: it is timed by its span. The loss is `caption.merge`
+/// keeping one side's source (`ops/util/caption.rs` `merge_source`); dropping it changes what
+/// stored merges replay to, an owner decision for a schema bump.
+#[test]
+fn resync_fully_retyped_caption_is_timed_by_its_span() {
+    let p = with_captions(); // "Hello" 0..2/5, "world" 1/2..4/5 from 100..900 ms
+    let src = block(&p, "cap1").source.clone();
+    let typed = vec![
+        w("foo", "0", "3/10"),
+        w("bar", "3/10", "3/5"),
+        w("baz", "3/5", "4/5"),
+    ];
+    let p = apply(&p, vec![set_words("cap1", typed, src)]).project;
+    let c = caption_resync(&p, "cap1", &hello(), &art('a'), None).unwrap();
+    assert_eq!(
+        ops_json(&c.ops)[0]["words"],
+        json!([{"text": "Hello", "start": "0", "end": "2/5"},
+               {"text": "world", "start": "1/2", "end": "4/5"}])
     );
 }
 
