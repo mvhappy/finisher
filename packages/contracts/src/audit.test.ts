@@ -22,6 +22,17 @@ describe("audit details", () => {
     expect(auditDetailsValid("consent.change", { bytes: 1 })).toBe(false);
   });
 
+  test("media_folder_map_takes_the_folder_id_and_moved_never_its_root (#641)", () => {
+    const folderId = "01jf0000000000000000000007";
+    expect(auditDetailsValid("media.folder.map", { folderId })).toBe(true);
+    expect(auditDetailsValid("media.folder.map", { folderId, moved: true, rpc: "media.folder.map" })).toBe(true);
+    for (const bad of [{ root: "/srv/shoot" }, { rootPath: "/srv/shoot" }, { path: "a.mov" }, { folderId: "shoot" }, { moved: false }, { libraryId: folderId }]) {
+      expect(auditDetailsValid("media.folder.map", bad), JSON.stringify(bad)).toBe(false);
+    }
+    // The fields are the folder kind's own.
+    expect(auditDetailsValid("library.add", { folderId })).toBe(false);
+  });
+
   test("plugin_and_registry_kinds_take_ids_a_version_and_a_risk_only", () => {
     const kinds = AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry."));
     expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "plugin.update", "plugin.remove", "plugin.enable", "plugin.disable", "plugin.revoke", "plugin.grant", "registry.add", "registry.remove", "registry.trust", "registry.forget", "registry.verifyFail"]));

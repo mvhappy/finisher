@@ -45,6 +45,7 @@ import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Tickets } from "../auth/tickets.ts";
+import type { Audit } from "../control/audit.ts";
 import type { ListenerPolicy } from "../http/policy.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
@@ -163,7 +164,7 @@ export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "che
   return vetted === undefined ? gate : Object.assign(gate, { dry: ((_p, _r, tx) => vetted.checkFolders(tx)) satisfies CommitCheck });
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">): MediaWiring {
   const capTokens = new CapTokens();
   // The limiter for originals (#218) logs a mount stuck and answering again, path and mount included.
   ORIGINAL_FS.setLog(log);
@@ -172,7 +173,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // Bound by `start`: the library registry's roots and the project registry.
   let libraryDirs: () => ReadonlyArray<{ readonly id: string; readonly root: string }> = () => [];
   let registry: Pick<ProjectRegistryShape, "dirOf" | "rootsChanged" | "branches"> | undefined;
-  const folders = control === undefined ? undefined : new LinkedFolders(control, Date.now, () => registry?.rootsChanged?.());
+  const folders = control === undefined ? undefined : new LinkedFolders(control, Date.now, () => registry?.rootsChanged?.(), audit);
   const roots = (projectId: string) => {
     const project = registry?.dirOf(projectId);
     return project === undefined ? undefined : { project, libraries: libraryDirs() };

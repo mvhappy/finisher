@@ -10,7 +10,8 @@
 //   id at a registered root is refused (review of batch 2, B1).
 // - **Mapped** by the owner (`map`, `media.folder.map {id, root}`): another server's id under
 //   this server's folder, or a known id at a new folder, which relinks every asset under it
-//   at once. The id is a ULID in either case, kept lower-case; the root an existing directory
+//   at once, audited (`media.folder.map {folderId, moved?}`, #641; never the root, as
+//   `library.*`). The id is a ULID in either case, kept lower-case; the root an existing directory
 //   given by its canonical path (the chain's `folderRoot` hands on the folder it checked) and
 //   written as given: a root whose real path is another (a link, or one retargeted after the
 //   check) is refused, never resolved again, and so is one whose real path has no UTF-8
@@ -23,6 +24,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { FinError, MediaFolderMapRequest, MediaFolderMapResult } from "@finisher/contracts";
 import { Effect } from "effect";
 import { PathNotUtf8, realPathUtf8 } from "../chain/resolve.ts";
+import type { Audit } from "../control/audit.ts";
 import { registerChain } from "../control/migrations.ts";
 import { media0001 } from "../control/migrations/media/0001.ts";
 import { media0002 } from "../control/migrations/media/0002.ts";
@@ -113,11 +115,16 @@ export class LinkedFolders {
   readonly #remap: StatementSync;
   readonly #byKey: StatementSync;
   readonly #changed: () => void;
+  readonly #audit: Pick<Audit, "append"> | undefined;
 
-  /** `changed`: runs after a folder is registered or mapped (arch D40: the roots locations resolve under). */
-  constructor(db: DatabaseSync, clock: () => number = Date.now, changed: () => void = () => undefined) {
+  /**
+   * `changed`: runs after a folder is registered or mapped (arch D40: the roots locations
+   * resolve under). `audit`: where the owner's mappings are recorded (`media.folder.map`).
+   */
+  constructor(db: DatabaseSync, clock: () => number = Date.now, changed: () => void = () => undefined, audit?: Pick<Audit, "append">) {
     this.#clock = clock;
     this.#changed = changed;
+    this.#audit = audit;
     this.#get = db.prepare(`SELECT ${COLUMNS} FROM linked_folders WHERE id = ?`);
     this.#list = db.prepare(`SELECT ${COLUMNS} FROM linked_folders ORDER BY createdAt, id`);
     this.#insert = db.prepare(`INSERT INTO linked_folders (${COLUMNS}) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
@@ -161,8 +168,9 @@ export class LinkedFolders {
 
   /**
    * `media.folder.map {id, root}`: maps `id` to the folder at `root` on this server, adding the
-   * row or moving a known one (every asset under it follows). `INVALID_REQUEST {field, reason}`
-   * for an id that is not a ULID or a root that is not an existing folder.
+   * row or moving a known one (every asset under it follows), audited when either happened
+   * (`media.folder.map {folderId, moved?}`). `INVALID_REQUEST {field, reason}` for an id that
+   * is not a ULID or a root that is not an existing folder.
    */
   map(req: { readonly id: unknown; readonly root: unknown }, by: FolderActor): Effect.Effect<LinkedFolder, FinError> {
     return Effect.tryPromise({
@@ -171,12 +179,21 @@ export class LinkedFolders {
         const root = await canonicalFolder(req.root);
         // The owner's mapping of an id records already name is written even at a root another
         // id holds: refusing it would leave those records offline here.
-        if (this.get(id) === undefined) this.#add({ id, root }, by);
-        else if (this.#remap.run(root, folderKeyOf(root), id).changes > 0) this.#changed();
+        const known = this.get(id);
+        if (known === undefined) {
+          if (this.#add({ id, root }, by)) this.#audited(id, by, false);
+        } else if (known.root !== root && this.#remap.run(root, folderKeyOf(root), id).changes > 0) {
+          this.#changed();
+          this.#audited(id, by, true);
+        }
         return this.get(id)!;
       },
       catch: toFinError,
     });
+  }
+
+  #audited(folderId: string, by: FolderActor, moved: boolean): void {
+    this.#audit?.append({ kind: "media.folder.map", principal: { kind: by.kind, id: by.id }, outcome: "ok", details: moved ? { folderId, moved: true } : { folderId } });
   }
 }
 
