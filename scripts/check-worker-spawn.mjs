@@ -1,6 +1,7 @@
 // Workers never start processes (5C-1 plan Decision 24, spec §6.2): no process-creating API in
 // `crates/fin-workers/src/` or `crates/fin-jobs/src/`, outside `test_family/` (the `test`
-// family's `test.spawn` breaks the rule on purpose) and `watchdog.rs` (not a worker). Comments
+// family's `test.spawn` breaks the rule on purpose), `watchdog.rs` (not a worker) and the
+// test-only modules of `TEST_ONLY` while they are declared under `#[cfg(test)]`. Comments
 // and string literals are ignored; `.clone()` and `fn clone` are not `clone(2)`. Each finding
 // is `WORKER_SPAWN <path>:<line>: <api>`; Decision 22 holds the rule at run time.
 import { readFileSync } from "node:fs";
@@ -21,6 +22,22 @@ export const FORBIDDEN = [
   ["ShellExecute", /\bShellExecute\w*/],
   ["clone", /\b(?:libc|nix::sched|sched)::clone3?\b|\bSYS_clone3?\b|(?<![\w.:])(?<!fn )clone3?\s*\(/],
 ];
+
+/** Test-only modules that start a process of the test binary itself (#364: a unit test rerun
+ * alone so it measures its own memory): skipped only while the crate root declares the module
+ * under `#[cfg(test)]` right before it, so it can never reach a shipped worker. Path → [crate
+ * root, module name]. */
+export const TEST_ONLY = {
+  "crates/fin-workers/src/test_alone.rs": ["crates/fin-workers/src/main.rs", "test_alone"],
+};
+
+/** Whether `rootText` (the crate root's source) declares `name` only under `#[cfg(test)]`. */
+export function testOnly(rootText, name) {
+  const lines = code(rootText).split("\n").map((l) => l.trim());
+  const decl = new RegExp(`^(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${name}\\s*;$`);
+  const at = lines.flatMap((l, i) => (decl.test(l) ? [i] : []));
+  return at.length > 0 && at.every((i) => i > 0 && lines[i - 1] === "#[cfg(test)]");
+}
 
 /** Whether `path` (repo-relative, "/") is checked. */
 export function checked(path) {
@@ -96,6 +113,18 @@ export function findings(path, text) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
   const violations = [];
-  for (const path of walk(root)) if (checked(path)) violations.push(...findings(path, readFileSync(join(root, path), "utf8")));
+  const read = (path) => {
+    try {
+      return readFileSync(join(root, path), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  for (const path of walk(root)) {
+    if (!checked(path)) continue;
+    const only = TEST_ONLY[path];
+    if (only !== undefined && testOnly(read(only[0]), only[1])) continue;
+    violations.push(...findings(path, read(path)));
+  }
   report(violations);
 }

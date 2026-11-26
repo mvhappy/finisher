@@ -41,6 +41,28 @@ test("ignores test_family/, watchdog.rs and other crates", () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test("skips a TEST_ONLY module only while its crate root declares it under #[cfg(test)] (#364)", () => {
+  const alone = "crates/fin-workers/src/test_alone.rs";
+  const root = "crates/fin-workers/src/main.rs";
+  const run = (rootText) => gate(fixtureRoot({ [alone]: FORBIDDEN.command, [root]: rootText }));
+  assert.equal(run("mod media;\n#[cfg(test)]\nmod test_alone;\n").code, 0);
+  assert.equal(run("#[cfg(test)]\npub(crate) mod test_alone;\n").code, 0);
+  for (const rootText of [
+    "mod test_alone;\n",
+    "// #[cfg(test)]\nmod test_alone;\n",
+    '#[cfg(feature = "x")]\nmod test_alone;\n',
+    "#[cfg(test)]\nmod test_alone;\n#[cfg(not(test))]\nmod test_alone;\n",
+    "",
+  ]) {
+    const r = run(rootText);
+    assert.equal(r.code, 1, `${JSON.stringify(rootText)}: ${r.out}`);
+    assert.match(r.out, /WORKER_SPAWN crates\/fin-workers\/src\/test_alone\.rs:\d+: std::process::Command/);
+  }
+  // Any other file of that name is checked as usual.
+  const other = gate(fixtureRoot({ "crates/fin-jobs/src/test_alone.rs": FORBIDDEN.command, "crates/fin-jobs/src/lib.rs": "#[cfg(test)]\nmod test_alone;\n" }));
+  assert.equal(other.code, 1, other.out);
+});
+
 test("ignores comments, strings and clone() that is not clone(2)", () => {
   const r = gate(
     fixtureRoot({
