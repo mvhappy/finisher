@@ -12,6 +12,7 @@ use std::sync::Arc;
 use fin_jobs::codec::{self, CodecError};
 use fin_jobs::worker::{Channel, Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, StartJob, WorkerMsg};
+use fin_plugin_api::features::TX_FLOOR;
 use fin_plugin_api::protocol::{
     COMMAND_KIND, COMMAND_KIND_VERSION, CommandOut, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
     HookRun, PluginContext,
@@ -121,23 +122,33 @@ impl<P: Plugin> PluginFamily<P> {
             return Err(error_to_job(cancelled()));
         }
         match call {
-            Call::Command(c) => encode(self.plugin.command(&host, c).map(stamp)),
+            Call::Command(c) => {
+                let floor = host.has_feature(TX_FLOOR.id().as_str());
+                encode(self.plugin.command(&host, c).map(|o| stamp(o, floor)))
+            }
             Call::Hook(h) => encode(self.plugin.hook(&host, h)),
         }
     }
 }
 
-/// A transaction without a model schema gets this build's and its floor (#720): its ops are
-/// fin-core's as this plugin was built (audit PLUG-1).
-fn stamp(out: CommandOut) -> CommandOut {
-    match out {
+/// A transaction without a model schema gets this build's: its ops are fin-core's as this
+/// plugin was built (audit PLUG-1). Its floor goes beside it only to a host that announces it
+/// reads one (`host_reads_floor`, `wire:tx.minSchemaVersion`, #720): a host built before the key
+/// refuses it, so it gets the form it always read.
+fn stamp(out: CommandOut, host_reads_floor: bool) -> CommandOut {
+    let out = match out {
         CommandOut::Tx {
             ops,
             schema_version: None,
-            ..
-        } => CommandOut::tx(ops),
+            min_schema_version,
+        } => CommandOut::Tx {
+            ops,
+            schema_version: Some(fin_core::model::SCHEMA_VERSION),
+            min_schema_version,
+        },
         out => out,
-    }
+    };
+    out.with_floor_for(host_reads_floor)
 }
 
 /// A handler's answer as the job's result value.

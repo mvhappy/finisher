@@ -175,14 +175,41 @@ fn command_out_round_trips() {
         CommandOut::Tx { schema_version, .. } => assert_eq!(schema_version, Some(6)),
         other => panic!("{other:?}"),
     }
-    // With its floor (#720): what a host one step behind must meet; absent when it is the
-    // version itself (after a breaking step).
-    let mut want =
-        json!({ "kind": "tx", "ops": [], "schemaVersion": fin_core::model::SCHEMA_VERSION });
-    if let Some(floor) = fin_core::upgrade::floor_for(fin_core::model::SCHEMA_VERSION) {
+    // Without its floor (#720): the form a host built before `minSchemaVersion` reads, byte
+    // for byte; the floor is added only for a host announcing `wire:tx.minSchemaVersion`.
+    let v = fin_core::model::SCHEMA_VERSION;
+    assert_eq!(
+        serde_json::to_string(&CommandOut::tx(vec![])).unwrap(),
+        format!(r#"{{"kind":"tx","ops":[],"schemaVersion":{v}}}"#)
+    );
+    assert_eq!(
+        CommandOut::tx(vec![]).with_floor_for(false),
+        CommandOut::tx(vec![])
+    );
+    let mut want = json!({ "kind": "tx", "ops": [], "schemaVersion": v });
+    if let Some(floor) = fin_core::upgrade::floor_for(v) {
         want["minSchemaVersion"] = json!(floor);
     }
-    assert_eq!(serde_json::to_value(CommandOut::tx(vec![])).unwrap(), want);
+    assert_eq!(
+        serde_json::to_value(CommandOut::tx(vec![]).with_floor_for(true)).unwrap(),
+        want
+    );
+    // A floor a plugin set itself reaches only a host that reads it; data is left as is.
+    let own = CommandOut::Tx {
+        ops: vec![],
+        schema_version: Some(6),
+        min_schema_version: Some(5),
+    };
+    assert_eq!(own.clone().with_floor_for(true), own);
+    assert!(matches!(
+        own.with_floor_for(false),
+        CommandOut::Tx {
+            min_schema_version: None,
+            ..
+        }
+    ));
+    let data = CommandOut::Data { value: json!(1) };
+    assert_eq!(data.clone().with_floor_for(true), data);
     let floored = json!({ "kind": "tx", "ops": [], "schemaVersion": 6, "minSchemaVersion": 5 });
     match round::<CommandOut>(floored) {
         CommandOut::Tx {

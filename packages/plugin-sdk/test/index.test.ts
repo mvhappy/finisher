@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { decodeLine, EXIT_HOST_GONE, Envelope, encodeLine, type Incoming, LineTooLong, MAX_LINE_BYTES } from "../src/envelope.ts";
 import { fromJobError } from "../src/errors.ts";
 import { InputFile, OutputFile, refuseLink } from "../src/files.ts";
-import { ENVELOPE_VERSION, EXIT_PROTOCOL, MODEL_FLOOR, MODEL_SCHEMA, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
+import { ENVELOPE_VERSION, EXIT_PROTOCOL, MODEL_FLOOR, MODEL_SCHEMA, PluginError, TX_FLOOR_FEATURE, toCommandOut, toPluginError } from "../src/index.ts";
 import { JobFiles } from "../src/roots.ts";
 import { bundle } from "../tools/bundle.mjs";
 
@@ -146,9 +146,16 @@ describe("results", () => {
   test("{tx} and {data} become a CommandOut; nothing is null data", () => {
     // Ops are stamped with the model schema this SDK was built against (PLUG-1).
     expect(MODEL_SCHEMA).toBe(SCHEMA_VERSION);
-    // With the floor a host one step behind must meet (#720), when it is below the version.
+    // Without a host that reads the floor (#720): exactly the form a host built before
+    // `minSchemaVersion` reads (its `CommandOut` denies unknown fields).
+    expect(JSON.stringify(toCommandOut({ tx: [] }))).toBe(`{"kind":"tx","ops":[],"schemaVersion":${SCHEMA_VERSION}}`);
+    const older = { hasFeature: (id: string) => id === "call:log" };
+    expect(JSON.stringify(toCommandOut({ tx: [] }, older))).toBe(`{"kind":"tx","ops":[],"schemaVersion":${SCHEMA_VERSION}}`);
+    // With the floor a host one step behind must meet, for a host announcing it reads it.
+    expect(TX_FLOOR_FEATURE).toBe("wire:tx.minSchemaVersion");
+    const reads = { hasFeature: (id: string) => id === TX_FLOOR_FEATURE };
     const floor = MODEL_FLOOR === undefined ? {} : { minSchemaVersion: MODEL_FLOOR };
-    expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION, ...floor });
+    expect(toCommandOut({ tx: [] }, reads)).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION, ...floor });
     expect(toCommandOut({ data: { a: 1 } })).toEqual({ kind: "data", value: { a: 1 } });
     expect(toCommandOut(undefined)).toEqual({ kind: "data", value: null });
     expect(() => toCommandOut(7 as never)).toThrow(PluginError);
@@ -162,7 +169,7 @@ describe("results", () => {
     if (MODEL_FLOOR === undefined) throw new Error("the last model step is additive: the floor is below the version");
     expect(MODEL_FLOOR).toBeLessThan(MODEL_SCHEMA);
     const ops = [{ op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "m" }] as unknown as Op[];
-    const sent = toCommandOut({ tx: ops });
+    const sent = toCommandOut({ tx: ops }, { hasFeature: (id) => id === TX_FLOOR_FEATURE });
     expect(sent).toEqual({ kind: "tx", ops, schemaVersion: MODEL_SCHEMA, minSchemaVersion: MODEL_FLOOR });
     const ahead = { ...sent, schemaVersion: MODEL_SCHEMA + 1, minSchemaVersion: MODEL_FLOOR + 1 };
     const timeline = { id: "tl1", name: "Main", rate: "30", resolution: { width: 1920, height: 1080 }, tracks: [] };

@@ -59,17 +59,29 @@ export interface PluginDefinition {
 
 // `MODEL_SCHEMA` (core-types' `SCHEMA_VERSION`) and `MODEL_FLOOR` (its floor, #720) are generated
 // with core-types (`generated/model.ts`): the SDK bundles without core-types at run time. Every
-// transaction a command returns is stamped with both (audit PLUG-1; owner ruling option 1).
+// transaction a command returns is stamped with `MODEL_SCHEMA` (audit PLUG-1), and with
+// `MODEL_FLOOR` for a host that announces it reads it (owner ruling option 1, below).
 export { MODEL_FLOOR, MODEL_SCHEMA };
 
-/** The `CommandOut` a handler's return value is sent as. */
-export function toCommandOut(r: CommandResult): CommandOut {
+/**
+ * The host feature (`fin-plugin-api` `features::TX_FLOOR`, #720) saying the host reads a `tx`
+ * result's `minSchemaVersion`. A host built before it refuses the key (its `CommandOut` denies
+ * unknown fields), so the floor goes only to a host announcing this.
+ */
+export const TX_FLOOR_FEATURE = "wire:tx.minSchemaVersion";
+
+/**
+ * The `CommandOut` a handler's return value is sent as. `host`: the job's host, asked whether it
+ * reads the floor (`TX_FLOOR_FEATURE`); without it, the form every host reads.
+ */
+export function toCommandOut(r: CommandResult, host?: { hasFeature(id: string): boolean }): CommandOut {
   if (r === undefined || r === null) return { kind: "data", value: null };
   // The ops are in this SDK's model schema; the host reads older ones only where each step up
   // is an identity (PLUG-1).
   // With the floor, a host one step behind that meets it reads them strictly (#720).
   if (typeof r === "object" && "tx" in r && Array.isArray(r.tx)) {
-    return MODEL_FLOOR === undefined ? { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA } : { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA, minSchemaVersion: MODEL_FLOOR };
+    const floor = MODEL_FLOOR !== undefined && host?.hasFeature(TX_FLOOR_FEATURE) === true ? MODEL_FLOOR : undefined;
+    return floor === undefined ? { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA } : { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA, minSchemaVersion: floor };
   }
   if (typeof r === "object" && "data" in r) return { kind: "data", value: r.data ?? null };
   throw protocolError("a command returned neither {tx} nor {data}", { reason: "badResult" });
@@ -230,7 +242,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const handler = Object.hasOwn(commands, run.command) ? commands[run.command] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no command ${JSON.stringify(run.command)}`, { reason: "unknownCommand", command: run.command });
     const host = new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
-    return void finish(j, { value: toCommandOut(await handler(run.args, host)) });
+    return void finish(j, { value: toCommandOut(await handler(run.args, host), host) });
   }
 
   async function serveHook(j: Running, run: HookRun | null, extra: unknown, start: PluginStart): Promise<void> {

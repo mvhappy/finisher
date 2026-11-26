@@ -42,11 +42,11 @@ pub enum CommandOut {
         /// any other is `SCHEMA_VERSION`. Absent: the host's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema_version: Option<u32>,
-        /// The oldest model schema that reads these ops (#720, owner ruling option 1): the
-        /// floor the SDKs stamp beside `schema_version` (`fin_core::upgrade::floor_for` of it),
-        /// so a host one step behind the plugin that meets it reads the ops strictly and
-        /// commits them at its own version. Absent: `schema_version` itself.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// The oldest model schema that reads these ops (#720, owner ruling option 1),
+        /// `fin_core::upgrade::floor_for` of `schema_version`: a host one step behind the plugin
+        /// that meets it reads the ops strictly and commits them at its own version. The SDKs
+        /// set it only for a host announcing [`crate::features::TX_FLOOR`] (one built before it
+        /// refuses the key); absent: `schema_version` itself.
         min_schema_version: Option<u32>,
     },
     /// Data returned to the caller as is.
@@ -54,13 +54,44 @@ pub enum CommandOut {
 }
 
 impl CommandOut {
-    /// A transaction of `ops` stamped with this build's model schema and its floor.
+    /// A transaction of `ops` stamped with this build's model schema, without its floor: the
+    /// form every host reads (the SDKs add the floor for a host that announces
+    /// [`crate::features::TX_FLOOR`], [`CommandOut::with_floor_for`]).
     pub fn tx(ops: Vec<fin_core::Op>) -> CommandOut {
-        let version = fin_core::model::SCHEMA_VERSION;
         CommandOut::Tx {
             ops,
-            schema_version: Some(version),
-            min_schema_version: fin_core::upgrade::floor_for(version),
+            schema_version: Some(fin_core::model::SCHEMA_VERSION),
+            min_schema_version: None,
+        }
+    }
+
+    /// This result as sent to a host (#720): a `tx` at this build's model schema carries its
+    /// floor (`floor_for(SCHEMA_VERSION)`) when `host_reads_floor` (the host announces
+    /// [`crate::features::TX_FLOOR`]), and never otherwise, so a host built before the key
+    /// gets exactly the form it always read. A `tx` at another schema keeps the floor it set
+    /// only for such a host too; `data` is unchanged.
+    pub fn with_floor_for(self, host_reads_floor: bool) -> CommandOut {
+        match self {
+            CommandOut::Tx {
+                ops,
+                schema_version,
+                min_schema_version,
+            } => {
+                let ours = schema_version == Some(fin_core::model::SCHEMA_VERSION);
+                let floor = match (host_reads_floor, min_schema_version) {
+                    (false, _) => None,
+                    (true, None) if ours => {
+                        fin_core::upgrade::floor_for(fin_core::model::SCHEMA_VERSION)
+                    }
+                    (true, set) => set,
+                };
+                CommandOut::Tx {
+                    ops,
+                    schema_version,
+                    min_schema_version: floor,
+                }
+            }
+            data => data,
         }
     }
 }

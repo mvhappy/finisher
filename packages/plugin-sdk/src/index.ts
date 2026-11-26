@@ -26,6 +26,7 @@ export {
   MODEL_SCHEMA,
   type PluginDefinition,
   runPlugin,
+  TX_FLOOR_FEATURE,
   toCommandOut,
   toHookOut,
 } from "./runtime.ts";
