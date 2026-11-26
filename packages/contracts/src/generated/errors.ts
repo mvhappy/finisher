@@ -1653,6 +1653,10 @@ export interface LoginPathUnread {
  */
 export interface MaskCycle {
   /**
+   * The op of the transaction that closed the loop (every op error carries it).
+   */
+  opIndex?: number | null;
+  /**
    * The timeline the tracks are in.
    */
   timeline: string;
@@ -1677,6 +1681,10 @@ export interface MaskSourceInUse {
    * The mask list entry (`mk<n>`).
    */
   mask: string;
+  /**
+   * The `track.remove` op of the transaction (every op error carries it).
+   */
+  opIndex?: number | null;
   /**
    * The track asked to be removed.
    */
@@ -2050,6 +2058,7 @@ export const LoginPathUnreadSchema = Schema.Struct({
 });
 export const loginPathUnreadMatches: Same<typeof LoginPathUnreadSchema.Type, LoginPathUnread> = true;
 export const MaskCycleSchema = Schema.Struct({
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   timeline: Schema.String,
   tracks: Schema.mutable(Schema.Array(Schema.String)),
 });
@@ -2057,6 +2066,7 @@ export const maskCycleMatches: Same<typeof MaskCycleSchema.Type, MaskCycle> = tr
 export const MaskSourceInUseSchema = Schema.Struct({
   item: Schema.String,
   mask: Schema.String,
+  opIndex: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   track: Schema.String,
 });
 export const maskSourceInUseMatches: Same<typeof MaskSourceInUseSchema.Type, MaskSourceInUse> = true;

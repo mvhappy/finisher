@@ -371,6 +371,15 @@
       "additionalProperties": false,
       "description": "`MASK_CYCLE` (arch D47, #314): on the graph after an op, the tracks of items with track masks\nand the tracks those masks read close a loop (`mask.add`, `mask.update`, `item.move`,\n`item.restore`, `track.restore`, `timeline.restore`). Nothing changed: drop one of the masks.",
       "properties": {
+        "opIndex": {
+          "description": "The op of the transaction that closed the loop (every op error carries it).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "timeline": {
           "description": "The timeline the tracks are in.",
           "type": "string"
@@ -400,6 +409,15 @@
         "mask": {
           "description": "The mask list entry (`mk<n>`).",
           "type": "string"
+        },
+        "opIndex": {
+          "description": "The `track.remove` op of the transaction (every op error carries it).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "track": {
           "description": "The track asked to be removed.",

@@ -171,6 +171,9 @@ pub struct MaskCycle {
     pub tracks: Vec<String>,
     /// The timeline the tracks are in.
     pub timeline: String,
+    /// The op of the transaction that closed the loop (every op error carries it).
+    #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
+    pub op_index: Option<u64>,
 }
 
 impl Details for MaskCycle {
@@ -188,6 +191,9 @@ pub struct MaskSourceInUse {
     pub mask: String,
     /// The track asked to be removed.
     pub track: String,
+    /// The `track.remove` op of the transaction (every op error carries it).
+    #[serde(rename = "opIndex", default, skip_serializing_if = "Option::is_none")]
+    pub op_index: Option<u64>,
 }
 
 impl Details for MaskSourceInUse {
