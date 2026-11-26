@@ -38,10 +38,11 @@
 //
 // Copies run outside the lock, each as one call under the shared limiter for originals (#218,
 // `original-fs.ts`): its stat, open, reads and checks of the original take one place in the
-// process's budget for originals and end within `COPY_DEADLINE_MS` of starting (its wait for a
-// place bounded the same; `SERVER_TIMEOUT`, retryable, as any refusal of the limiter here: the
-// answer names no path). A filesystem call cannot be cancelled: a copy past its deadline keeps its
-// place until its call returns, its mount is stuck meanwhile (every copy under it is answered
+// process's budget for originals and end within `COPY_DEADLINE_MS` (25 s, inside the preview
+// client's 30 s call) of the request, its wait for a place included (`SERVER_TIMEOUT`, retryable,
+// as any refusal of the limiter here: the answer names no path). A filesystem call cannot be
+// cancelled: a copy past its deadline keeps its place until its call returns, its place (the
+// folder holding the file, `original-fs.ts`) is stuck meanwhile (every copy under it is answered
 // `SERVER_TIMEOUT` at once, without a call), and an abandoned copy that comes back stops at its
 // next step, its handle closed. Only the sweep (staged files no live token
 // names, and `.tmp` files no copy in flight owns), the rename and the mint run under the lock, so
@@ -64,8 +65,8 @@ import { assetFile } from "./roots.ts";
 export const GRAPHIC_ASSET_KINDS: ReadonlySet<string> = new Set(["image", "svg", "lottieTemplate", "lut", "matte"]);
 /** The largest original served. */
 export const MAX_ASSET_URL_BYTES = 64 * 1024 * 1024;
-/** How long a URL's copy may take (and wait for a place) before it is `SERVER_TIMEOUT`. */
-export const COPY_DEADLINE_MS = 30_000;
+/** How long a URL's copy may take (and wait for a place) before it is `SERVER_TIMEOUT`: within the preview client's 30 s call. */
+export const COPY_DEADLINE_MS = 25_000;
 /** A staged file's name: the SHA-256 of its bytes, in lower-case hex. */
 const STAGED = /^[0-9a-f]{64}$/;
 /** fin-probe's fast fingerprint: files under this are hashed whole, else 64 KiB at three places. */

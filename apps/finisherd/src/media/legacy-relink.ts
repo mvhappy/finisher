@@ -8,8 +8,9 @@
 //   else a new linked folder at the file's parent: `vetted.ts` `noteProbe`, whose pending folder
 //   the commit gate registers);
 // - one `asset.update` per asset, by the system author `system:media`, with the new `location`,
-//   the file's `fp2` and, for a file of at most 64 MiB, its `contentHash` (a larger one is left to
-//   `hash-fill.ts`); every probe field as the record holds it (the file is the same, so the
+//   the file's `fp2` and, for a file of at most `RELINK_HASH_MAX` (8 MiB), its `contentHash` (a
+//   larger one is left to `hash-fill.ts`'s pass after the commit), so the stat and the reads
+//   (under the limiter for originals, #218) end within `RELINK_MS`, inside `fin`'s 30 s call; every probe field as the record holds it (the file is the same, so the
 //   stream and length policies pass, and `sameContent` does not fire: the fingerprints differ);
 // - a file that is not found, or whose `fp1` no longer matches (6E's refresh owns a changed
 //   file), stays `legacy`; an undo of the update restores the `legacy` location (internal apply).
@@ -21,7 +22,7 @@
 //   open, a branch catching up on a seed rebuild (#578, `CATCHING_UP`) is skipped; the store's
 //   `rebuilt` event runs the open's conversion again (`wiring.ts`, #762).
 import { open, stat } from "node:fs/promises";
-import { isBusy, ORIGINAL_FS, readDeadlineFor } from "./original-fs.ts";
+import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { FinError } from "@finisher/contracts";
 import type { AssetLocation } from "@finisher/core-types";
@@ -29,7 +30,7 @@ import { Effect } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import { MAX_ASSET_URL_BYTES, contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
+import { contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
 import { catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
 import type { BigIntStats } from "node:fs";
@@ -64,17 +65,22 @@ interface Snap {
 
 const run = <A>(e: Effect.Effect<A, FinError>): Promise<A> => Effect.runPromise(e);
 
-/** The file's sampled `fp2` and, up to 64 MiB, its whole hash, when its `fp1` is still `fp1`; else why not. */
+/** How long one asset's stat and reads may take (`asset.relink` answers within `fin`'s 30 s call). */
+export const RELINK_MS = 25_000;
+/** The largest file hashed whole while it is relinked; a larger one is hashed by `hash-fill.ts` after the commit. */
+export const RELINK_HASH_MAX = 8 * 1024 * 1024;
+
+/** The file's sampled `fp2` and, up to `RELINK_HASH_MAX`, its whole hash, when its `fp1` is still `fp1`; else why not. */
 async function readFile(path: string, fp1: string): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
-  // Under the shared limiter (#218): the stat, then the open and its reads as one call whose
-  // deadline is sized to what it reads (up to 64 MiB hashed whole). A stalled volume throws `MEDIA_BUSY`, never "missing".
+  // Under the shared limiter (#218), within `RELINK_MS` in all: the stat, then the open and its
+  // reads as one call. A stalled volume throws `MEDIA_BUSY`, never "missing".
+  const asked = Date.now();
   const s = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true })).catch((e: unknown) => {
     if (isBusy(e)) throw e;
     return undefined;
   });
   if (s === undefined || !s.isFile()) return "missing";
-  const reads = s.size <= BigInt(MAX_ASSET_URL_BYTES) ? s.size : 0n;
-  return ORIGINAL_FS.call(path, () => readOriginal(path, fp1, s), { deadlineMs: readDeadlineFor(reads) });
+  return ORIGINAL_FS.call(path, () => readOriginal(path, fp1, s), { deadlineMs: Math.max(1, RELINK_MS - (Date.now() - asked)) });
 }
 
 async function readOriginal(path: string, fp1: string, s: BigIntStats): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
@@ -83,7 +89,7 @@ async function readOriginal(path: string, fp1: string, s: BigIntStats): Promise<
   try {
     if (!(await fingerprintMatches(fp1, fh, s.size, s.mtimeNs, { maxWholeBytes: 0 }))) return "changed";
     const fingerprint = await sampledFingerprintOf(fh, s.size, s.mtimeNs, "fp2");
-    const contentHash = s.size <= BigInt(MAX_ASSET_URL_BYTES) ? await contentHashOf(fh, s.size) : undefined;
+    const contentHash = s.size <= BigInt(RELINK_HASH_MAX) ? await contentHashOf(fh, s.size) : undefined;
     return { fingerprint, ...(contentHash === undefined ? {} : { contentHash }) };
   } catch {
     return "changed";

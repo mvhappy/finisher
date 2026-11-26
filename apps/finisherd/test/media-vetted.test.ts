@@ -464,7 +464,8 @@ describe("the vetted-originals record (6E Task 25)", () => {
     // The share holding the first file stops answering: its mount is stuck.
     ORIGINAL_FS.setMounts(() => ["/", join(work, "nas")]);
     let answer!: () => void;
-    void ORIGINAL_FS.call(join(work, "nas", "hung.png"), () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
+    // A call on the share's mount point marks the share.
+    void ORIGINAL_FS.call(join(work, "nas"), () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
     try {
       while (!ORIGINAL_FS.stuck().some((x) => x.mount === join(work, "nas"))) await new Promise((r) => setTimeout(r, 10));
       // Replayed: the first row cannot be checked against its file now, so it is dropped; the second still is.

@@ -66,8 +66,10 @@ describe.skipIf(!fifoOk)("under a stuck mount", () => {
     fifo = join(nas, "hung.mov");
     execFileSync("mkfifo", [fifo]);
     ORIGINAL_FS.setMounts(() => ["/", nas, healthy]);
-    // A real pool thread blocked in `open` on the FIFO, past its deadline: the mount is stuck.
-    void ORIGINAL_FS.call(fifo, () => open(fifo, "r"), { deadlineMs: 100, discard: (h) => h.close() }).catch(() => undefined);
+    // A call on the mount point (a stat of a share's root, as a linked folder's or a destination's
+    // check makes) holds a real pool thread, blocked in `open` on the FIFO, past its deadline: the
+    // mount is stuck (a call on a mount point marks that mount).
+    void ORIGINAL_FS.call(nas, () => open(fifo, "r"), { deadlineMs: 100, discard: (h) => h.close() }).catch(() => undefined);
     await until(() => ORIGINAL_FS.stuck().some((s) => s.mount === nas));
   });
 

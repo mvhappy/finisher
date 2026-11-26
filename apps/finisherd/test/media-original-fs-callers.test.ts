@@ -39,22 +39,24 @@ async function until(f: () => boolean, ms = 5_000): Promise<void> {
 describe("svg checks", () => {
   test("a look's staging stalled on a dead mount ends unchecked at its deadline; the next file under it fails at once", async () => {
     const mount = join(work, "nas");
-    mkdirSync(mount, { recursive: true });
-    writeFileSync(join(mount, "a.svg"), svg);
-    writeFileSync(join(mount, "b.svg"), svg);
+    const folder = join(mount, "logos");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.svg"), svg);
+    writeFileSync(join(folder, "b.svg"), svg);
     const originals = new OriginalFs({ budget: 2, deadlines: { meta: 300, read: 300, probe: 300 }, mounts: () => [mount] });
     let staged = 0;
     const checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), originals, stage: () => (staged++, never<string>()) });
 
     const t0 = Date.now();
-    const one = await checks.ensure("fp1:a", join(mount, "a.svg"));
+    const one = await checks.ensure("fp1:a", join(folder, "a.svg"));
     expect(one.kind).toBe("unchecked");
     expect(Date.now() - t0).toBeLessThan(3_000);
-    expect(originals.stuck()).toEqual([{ mount, calls: 1 }]);
+    // The folder holding it is stuck (on any mount), not the whole share.
+    expect(originals.stuck()).toEqual([{ mount: folder, calls: 1 }]);
 
-    // Neither hashed nor staged: every call under the stuck mount fails at once.
+    // Neither hashed nor staged: every call under the stuck folder fails at once.
     const t1 = Date.now();
-    const two = await checks.ensure("fp1:b", join(mount, "b.svg"));
+    const two = await checks.ensure("fp1:b", join(folder, "b.svg"));
     expect(two.kind).toBe("unchecked");
     expect(Date.now() - t1).toBeLessThan(250);
     expect(staged).toBe(1);
@@ -69,7 +71,8 @@ describe("a media job's read grants", () => {
     mkdirSync(healthy, { recursive: true });
     writeFileSync(join(healthy, "ok.mov"), "x");
     const originals = new OriginalFs({ budget: 2, deadlines: { meta: 100 }, mounts: () => [mount, healthy] });
-    void originals.call(join(mount, "hung.mov"), never).catch(() => undefined);
+    // A call on the share's mount point marks the share.
+    void originals.call(mount, never).catch(() => undefined);
     await until(() => originals.stuck().length === 1);
 
     const e = (await canonicalPaths([join(healthy, "ok.mov"), join(mount, "clip.mov")], originals).catch((x: unknown) => x)) as FinError;

@@ -8,10 +8,10 @@
 // - **A budget**: at most `budget` calls at once (default half the pool, `budgetFor`), counting a
 //   stuck one until it returns, so originals never take more than that share of the pool and
 //   crypto, zlib, `dns.lookup` and the server's own files keep the rest.
-// - **Lanes**: a call's lane is its mount (`mounts.ts` `mountOf`, the agent path worker's rule,
-//   #530: a UNC share or a drive other than the system drive, its root; elsewhere the longest
-//   mount point of the host's table, never one folding to `/`), else the root file system (or the
-//   system drive). One lane holds at most `perMount` places (default half the budget), so one dead
+// - **Lanes**: a call's lane is the mount it is at or under (`mounts.ts` `mountOf`, the agent path
+//   worker's rule, #530: a UNC share or a drive other than the system drive, its root; elsewhere
+//   the longest mount point of the host's table, never one folding to `/`; a call on a mount point
+//   itself is that mount's), else the root file system (or the system drive). One lane holds at most `perMount` places (default half the budget), so one dead
 //   mount never takes every place; calls over several originals whose paths only the callee knows
 //   (`mark: false`: a native engine call) share one lane of `anonymous` places (default a quarter).
 //   A call whose lane, or the budget, is full waits in a queue (no head-of-line blocking across
@@ -20,12 +20,22 @@
 // - **One deadline per call, from when it is asked** (`META_DEADLINE_MS` a metadata call,
 //   `READ_DEADLINE_MS` a whole-file read, `readDeadlineFor` a long one, `PROBE_DEADLINE_MS` a
 //   probe, `BATCH_DEADLINE_MS` a native call over many originals): its wait for a place and its
-//   run share it, so a caller's own timeout (`fin`'s 30 s call) is never passed. Past it the
-//   caller fails `MEDIA_BUSY` at once (`busy` while it waited, `stalled` while it ran). The native
-//   call cannot be cancelled, so it keeps its place until it returns.
+//   run share it. Past it the caller fails `MEDIA_BUSY` at once (`busy` while it waited, `stalled`
+//   while it ran). The native call cannot be cancelled, so it keeps its place until it returns.
+//   Each caller's bound against its own client's timeout: a request held by `fin` (`asset.probe`'s
+//   45 s probe, within its held wait) answers before `fin` gives up; `asset.relink` keeps its
+//   stat and read within 25 s (`legacy-relink.ts`, `fin`'s 30 s call); asset and font URLs copy
+//   within 25 s (the preview client's 30 s call); a metadata call is 10 s. Not so: the 120 s of a
+//   native call over many originals (render facts in an export's preflight, a render's or a
+//   matte's inputs, a job's input binding): a preflight on a dead share can outlast a 30 s `fin`
+//   call, which then reports its own `SERVER_TIMEOUT` (jobs' prepares have no client waiting).
 // - **Stuck places**: a call still running a whole deadline after it *started* (so a long wait for
-//   a place never marks a live mount) marks its place stuck: its mount, or on the root file system
-//   (where a link may lead anywhere, a project folder linked onto a share) the folder holding it.
+//   a place never marks a live mount) marks its place stuck (`placeOf`): a call on a mount point
+//   marks that mount; any other marks the folder holding it (on every mount: a link may lead
+//   anywhere, a project folder linked onto a share, a junction on a data drive), or the file itself
+//   where that folder is too broad (a root, a top-level folder, a mount point, the user's home or
+//   above it). A wholly dead mount is bounded by its lane: once its `perMount` places are stuck,
+//   its calls fail at once. A root is never marked.
 //   Every later call at or under a stuck place, and every queued one, fails
 //   `MEDIA_BUSY {reason: "stalled"}` at once, so a dead mount costs the calls that reached it first,
 //   not one per file on it, while other mounts run as before. When every stuck call under it has
@@ -39,9 +49,10 @@
 // for a stuck one.
 import type { FinError } from "@finisher/contracts";
 import { lstat, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { finError } from "../errors.ts";
-import { hostMountPoints, mountOf, type PlatformSep, under, winForm } from "../mounts.ts";
+import { foldFor, hostMountPoints, mountOf, type PlatformSep, under, winForm } from "../mounts.ts";
 
 /** A metadata call's deadline (`realpath`, `lstat`, `stat`, `open`): a healthy share answers in ms. */
 export const META_DEADLINE_MS = 10_000;
@@ -84,6 +95,8 @@ export interface OriginalFsOptions {
   readonly mounts?: () => readonly string[] | undefined;
   /** The system drive on Windows (tests); default `%SystemDrive%`. */
   readonly systemDrive?: string;
+  /** The user's home (tests); default `os.homedir()`: no folder at or above it is marked. */
+  readonly home?: string;
   /** The server log (also `setLog`). */
   readonly log?: (message: string) => void;
 }
@@ -139,6 +152,7 @@ export class OriginalFs {
   #table: { readonly at: number; readonly v: readonly string[] | undefined } | undefined;
   readonly #sep: PlatformSep;
   readonly #systemDrive: string | undefined;
+  readonly #home: string;
   #log: (message: string) => void;
   #running = 0;
   /** The calls past a whole deadline that have not returned (each holds its place). */
@@ -157,6 +171,7 @@ export class OriginalFs {
     this.#mounts = this.#defaultMounts;
     this.#sep = { platform: this.#platform, path: { sep: this.#platform === "win32" ? "\\" : "/" } };
     this.#systemDrive = o.systemDrive;
+    this.#home = o.home ?? homedir();
     this.#log = o.log ?? (() => undefined);
   }
 
@@ -260,6 +275,10 @@ export class OriginalFs {
       let place = "";
       if (anon) {
         this.#say(`originals: ${path} did not answer in ${deadlineMs} ms; its place stays taken until it does`);
+        failed = () => false;
+      } else if (this.#isRoot(this.placeOf(path))) {
+        // A root is never marked (every path is under it): the lane's cap bounds what waits there.
+        this.#say(`originals: ${JSON.stringify(path)} did not answer in ${deadlineMs} ms; its place stays taken until it does`);
         failed = () => false;
       } else {
         place = this.placeOf(path);
@@ -383,28 +402,67 @@ export class OriginalFs {
     return this.#systemDrive === undefined ? mountOf(path, this.#platform, mounts) : mountOf(path, this.#platform, mounts, this.#systemDrive);
   }
 
-  /** Whether `path` lies on a mount of its own (not the root file system or the system drive). */
-  #onMount(path: string, m: string): boolean {
-    return !this.#under(m, path);
+  /** The mount `path` is at or under (a table's mount point, a UNC share or a drive other than the system drive), or none: the root file system or the system drive. */
+  #mountAt(path: string): string | undefined {
+    if (this.#platform === "win32") {
+      const root = win32.parse(winForm(path)).root;
+      // A share's root in one spelling (`\\server\share\`), whether the path ends at it or goes on.
+      if (root.startsWith("\\\\")) return root.endsWith("\\") ? root : `${root}\\`;
+      const system = (this.#systemDrive ?? process.env.SystemDrive ?? "C:").slice(0, 2).toLowerCase();
+      return /^[A-Za-z]:/.test(root) && root.slice(0, 2).toLowerCase() !== system ? root : undefined;
+    }
+    const m = this.mountOf(path);
+    if (m !== path) return m;
+    // `mountOf` keeps the place itself when no mount holds it, and when it is a mount point.
+    const fold = foldFor(this.#platform);
+    const f = fold(path);
+    return f !== "/" && (this.#table_() ?? []).some((t) => fold(t) === f) ? m : undefined;
   }
 
-  /** `path`'s lane: its mount, else the root file system (or the system drive's root). */
-  #laneOf(path: string): string {
-    const m = this.mountOf(path);
-    if (this.#onMount(path, m)) return m;
+  /** The root `path` lies under (`/`, or its drive's or share's root). */
+  #rootOf(path: string): string {
     return this.#platform === "win32" ? win32.parse(winForm(path)).root || "\\" : "/";
   }
 
-  /** What a stuck call on `path` marks (module docs): its mount, else the folder holding it (never a root). */
-  placeOf(path: string): string {
-    const m = this.mountOf(path);
-    if (this.#onMount(path, m)) return m;
+  #isRoot(place: string): boolean {
     const p = this.#platform === "win32" ? win32 : posix;
+    const plain = this.#platform === "win32" ? winForm(place) : place;
+    return p.parse(plain).root === plain;
+  }
+
+  /** `path`'s lane: the mount it is at or under, else the root file system (or the system drive's root). */
+  #laneOf(path: string): string {
+    return this.#mountAt(path) ?? this.#rootOf(path);
+  }
+
+  /** What a stuck call on `path` marks (module docs, "Stuck places"). */
+  placeOf(path: string): string {
+    const p = this.#platform === "win32" ? win32 : posix;
+    const fold = foldFor(this.#platform);
     const plain = this.#platform === "win32" ? winForm(path) : path;
+    const mount = this.#mountAt(path);
+    // A call on a mount point marks that mount, never its parent (which holds every other mount).
+    if (mount !== undefined && fold(winFormIf(this.#platform, mount)).replace(/[\\/]+$/, "") === fold(plain).replace(/[\\/]+$/, "")) return mount;
     const dir = p.dirname(plain);
-    return dir === plain || p.parse(dir).root === dir ? plain : dir;
+    if (dir === plain || this.#tooBroad(dir, mount)) return plain;
+    return dir;
+  }
+
+  /** A folder too broad to mark for one file: a root, a top-level folder, a mount point, the user's home or above it. */
+  #tooBroad(dir: string, mount: string | undefined): boolean {
+    const p = this.#platform === "win32" ? win32 : posix;
+    const fold = foldFor(this.#platform);
+    const f = fold(dir).replace(/[\\/]+$/, "");
+    const root = p.parse(dir).root;
+    if (dir === root || p.dirname(dir) === root) return true;
+    if (mount !== undefined && fold(winFormIf(this.#platform, mount)).replace(/[\\/]+$/, "") === f) return true;
+    if ((this.#table_() ?? []).some((t) => fold(t).replace(/[\\/]+$/, "") === f)) return true;
+    return this.#home !== "" && this.#under(this.#home, dir);
   }
 }
+
+/** `p` in its plain Windows form on Windows (`mounts.ts` `winForm`), as it is elsewhere. */
+const winFormIf = (platform: NodeJS.Platform, p: string): string => (platform === "win32" ? winForm(p) : p);
 
 const FIX = "try again in a moment; if it keeps happening, a media volume may be stalled (check network shares and removable drives)";
 

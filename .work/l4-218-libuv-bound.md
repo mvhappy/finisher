@@ -5,8 +5,8 @@
 on a user's path in finisherd; fin-probe's permit lets go of a holder stalled past its hold.
 
 ## Status
-- Review of a35528e65 addressed (lanes, anonymous lane, one deadline from asking, folder
-  marking, vetted fail-closed, nits); awaiting the coordinator.
+- Re-check of 44da7237c addressed (B1 mount points, B2 folder marking on every mount, S1
+  relink within 25 s, N1 copy deadlines 25 s, N2 no folder at/above home); awaiting review.
 
 ## Next step
 Coordinator review.
@@ -15,4 +15,5 @@ Coordinator review.
 - None.
 
 ## Last verification
-- See the latest commit message and report.
+- pnpm --filter finisherd typecheck: clean.
+- vitest (root config) on the affected files: results in the commit after this one's report.

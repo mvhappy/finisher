@@ -27,10 +27,10 @@ afterAll(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-/** A FIFO in its own folder (each folder a mount, as the test's table says). */
+/** A FIFO in a folder `clips/` of its own mount (each top folder a mount, as the test's table says). */
 function fifoIn(mount: string): string {
-  mkdirSync(join(work, mount), { recursive: true });
-  const p = join(work, mount, "hung.mov");
+  mkdirSync(join(work, mount, "clips"), { recursive: true });
+  const p = join(work, mount, "clips", "hung.mov");
   execFileSync("mkfifo", [p]);
   fifos.push(p);
   return p;
@@ -70,7 +70,7 @@ describe.skipIf(!fifoOk)("a hung original", () => {
   test("fails at its deadline, then fast under its mount, runs elsewhere, and recovers when it returns", async () => {
     const fs = new OriginalFs({ budget: 2, mounts: mountsOf("a", "b") });
     const hung = fifoIn("a");
-    const sibling = join(work, "a", "other.mov");
+    const sibling = join(work, "a", "clips", "other.mov");
     const elsewhere = join(work, "b", "fine.mov");
     writeFileSync(sibling, "x");
     mkdirSync(join(work, "b"), { recursive: true });
@@ -81,10 +81,11 @@ describe.skipIf(!fifoOk)("a hung original", () => {
     const e = await failed(fs.call(hung, () => openHung(hung), { deadlineMs: 200, discard: closeLate }));
     expect(Date.now() - t0).toBeLessThan(2_000);
     expect(e.code).toBe("MEDIA_BUSY");
-    expect(e.details).toMatchObject({ reason: "stalled", path: hung, mount: join(work, "a") });
+    // The folder holding it is stuck (`placeOf`), not the whole mount.
+    expect(e.details).toMatchObject({ reason: "stalled", path: hung, mount: join(work, "a", "clips") });
     // Its thread is still taken: it keeps its place in the budget.
     expect(fs.running).toBe(1);
-    expect(fs.stuck()).toEqual([{ mount: join(work, "a"), calls: 1 }]);
+    expect(fs.stuck()).toEqual([{ mount: join(work, "a", "clips"), calls: 1 }]);
 
     // (c) A later call under the same mount fails at once, never reaching the file system.
     let reached = false;
@@ -92,7 +93,7 @@ describe.skipIf(!fifoOk)("a hung original", () => {
     const fast = await failed(fs.call(sibling, async () => ((reached = true), "x")));
     expect(Date.now() - t1).toBeLessThan(100);
     expect(fast.code).toBe("MEDIA_BUSY");
-    expect(fast.details).toMatchObject({ reason: "stalled", mount: join(work, "a") });
+    expect(fast.details).toMatchObject({ reason: "stalled", mount: join(work, "a", "clips") });
     expect(reached).toBe(false);
     // A call on another mount runs as before.
     expect((await fs.stat(elsewhere)).size).toBe(1);
@@ -108,12 +109,12 @@ describe.skipIf(!fifoOk)("a hung original", () => {
     const fs = new OriginalFs({ budget: 1, mounts: mountsOf("q") });
     const hung = fifoIn("q");
     const first = failed(fs.call(hung, () => openHung(hung), { deadlineMs: 150, discard: closeLate }));
-    const queued = failed(fs.call(join(work, "q", "next.mov"), async () => "never", { deadlineMs: 5_000 }));
+    const queued = failed(fs.call(join(work, "q", "clips", "next.mov"), async () => "never", { deadlineMs: 5_000 }));
     const t0 = Date.now();
     expect((await first).details).toMatchObject({ reason: "stalled" });
     const q = await queued;
     expect(Date.now() - t0).toBeLessThan(1_000);
-    expect(q.details).toMatchObject({ reason: "stalled", mount: join(work, "q") });
+    expect(q.details).toMatchObject({ reason: "stalled", mount: join(work, "q", "clips") });
     release(hung);
     await until(() => fs.running === 0);
   });
@@ -181,14 +182,16 @@ describe("the limiter's lanes", () => {
   test("a dead mount with more calls than the budget never stops a call on another mount", async () => {
     const fs = new OriginalFs({ budget: 8, deadlines: { meta: 200 }, mounts: () => ["/", "/mnt/nas"], platform: "linux" });
     expect(fs.perMount).toBe(4);
-    const hung = Array.from({ length: 10 }, (_, i) => failed(fs.call(`/mnt/nas/clip${i}.mov`, never)));
+    const hung = Array.from({ length: 10 }, (_, i) => failed(fs.call(`/mnt/nas/clips/clip${i}.mov`, never)));
     // Four places on the dead share, the rest of its calls waiting: a local file runs at once.
     expect(fs.lane("/mnt/nas/x").running).toBe(4);
     await expect(fs.call("/home/u/local.png", async () => "ok")).resolves.toBe("ok");
     const answers = await Promise.all(hung);
     expect(answers.every((e) => e.code === "MEDIA_BUSY")).toBe(true);
-    // Once its four are stuck, the share's calls fail at once; others still run.
-    expect((await failed(fs.call("/mnt/nas/later.mov", async () => 1))).details).toMatchObject({ reason: "stalled", waitedMs: 0 });
+    // Once its four are stuck, the share's calls fail at once (its folder stuck; any other folder
+    // of it busy, its lane all stuck); others still run.
+    expect((await failed(fs.call("/mnt/nas/clips/later.mov", async () => 1))).details).toMatchObject({ reason: "stalled", waitedMs: 0 });
+    expect((await failed(fs.call("/mnt/nas/other/x.mov", async () => 1))).details).toMatchObject({ reason: "busy", waitedMs: 0 });
     await expect(fs.call("/home/u/local.png", async () => "still")).resolves.toBe("still");
     expect(fs.running).toBe(4);
   });
@@ -291,15 +294,68 @@ describe("the limiter's bounds", () => {
     expect(lines.at(-1)).toContain("the inputs of job j1 answered after its deadline");
   });
 
-  test("a mount stuck and answering again go to the server log, path and mount included", async () => {
+  test("a place stuck and answering again go to the server log, path and place included", async () => {
     const lines: string[] = [];
-    const fs = new OriginalFs({ budget: 1, deadlines: { meta: 50 }, mounts: () => ["/mnt/nas"], log: (m) => lines.push(m) });
+    const fs = new OriginalFs({ budget: 1, deadlines: { meta: 50 }, mounts: () => ["/mnt/nas"], log: (m) => lines.push(m), platform: "linux" });
     let answer!: () => void;
-    const e = await failed(fs.call("/mnt/nas/a.mov", () => new Promise<void>((r) => (answer = r))));
-    expect(e.details).toMatchObject({ path: "/mnt/nas/a.mov", mount: "/mnt/nas" });
-    expect(lines.join("\n")).toContain(`"/mnt/nas/a.mov" did not answer in 50 ms; "/mnt/nas" is stuck`);
+    const e = await failed(fs.call("/mnt/nas/clips/a.mov", () => new Promise<void>((r) => (answer = r))));
+    expect(e.details).toMatchObject({ path: "/mnt/nas/clips/a.mov", mount: "/mnt/nas/clips" });
+    expect(lines.join("\n")).toContain(`"/mnt/nas/clips/a.mov" did not answer in 50 ms; "/mnt/nas/clips" is stuck`);
     answer();
     await until(() => fs.stuck().length === 0);
-    expect(lines.at(-1)).toContain(`"/mnt/nas" answers again`);
+    expect(lines.at(-1)).toContain(`"/mnt/nas/clips" answers again`);
+  });
+});
+
+describe("where a stuck call's place is (#218 review)", () => {
+  const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+  const stuckOn = async (fs: OriginalFs, path: string) => {
+    void fs.call(path, never).catch(() => undefined);
+    await until(() => fs.stuck().length > 0 || fs.lane(path).stuck > 0);
+  };
+
+  test("a call on a mount point is that mount's (its lane and its place), never its parent's", async () => {
+    const fs = new OriginalFs({ budget: 8, deadlines: { meta: 80 }, mounts: () => ["/", "/mnt/nas", "/mnt/usb"], platform: "linux", home: "/home/u" });
+    expect(fs.lane("/mnt/nas").key).toBe("/mnt/nas");
+    expect(fs.placeOf("/mnt/nas")).toBe("/mnt/nas");
+    expect(fs.placeOf("/mnt/nas/")).toBe("/mnt/nas");
+    await stuckOn(fs, "/mnt/nas");
+    expect(fs.stuck()).toEqual([{ mount: "/mnt/nas", calls: 1 }]);
+    await expect(fs.call("/mnt/usb/a.mov", async () => "ok")).resolves.toBe("ok");
+    expect((await failed(fs.call("/mnt/nas/clips/a.mov", async () => 1))).details).toMatchObject({ reason: "stalled", mount: "/mnt/nas" });
+    const mac = new OriginalFs({ platform: "darwin", mounts: () => ["/", "/Volumes/NAS", "/Volumes/USB"], home: "/Users/u" });
+    expect(mac.placeOf("/Volumes/NAS")).toBe("/Volumes/NAS");
+  });
+
+  test("on any mount a link marks the folder holding the file, not the mount (Linux /home, a Windows data drive)", async () => {
+    // Fedora's /home is a mount of its own; ~/proj/media links onto a dead share.
+    const fs = new OriginalFs({ budget: 8, deadlines: { meta: 80 }, mounts: () => ["/", "/home", "/mnt/nas"], platform: "linux", home: "/home/u" });
+    await stuckOn(fs, "/home/u/proj/media/a.mov");
+    expect(fs.stuck()).toEqual([{ mount: "/home/u/proj/media", calls: 1 }]);
+    await expect(fs.call("/home/u/other/b.mov", async () => "ok")).resolves.toBe("ok");
+    // A junction on D:\ (not the system drive) onto a dead share.
+    const w = new OriginalFs({ budget: 8, deadlines: { meta: 80 }, platform: "win32", systemDrive: "C:", home: "C:\\Users\\u" });
+    await stuckOn(w, "D:\\Media\\proj\\linked\\a.mov");
+    expect(w.stuck()).toEqual([{ mount: "D:\\Media\\proj\\linked", calls: 1 }]);
+    await expect(w.call("D:\\Media\\other\\b.mov", async () => "ok")).resolves.toBe("ok");
+    // A call on a share's root is that share's.
+    expect(w.placeOf("\\\\nas\\media")).toBe(w.lane("\\\\nas\\media\\x.mov").key);
+  });
+
+  test("never a folder too broad for one file: a root, a top-level folder, a mount point, the home or above", async () => {
+    const fs = new OriginalFs({ budget: 8, deadlines: { meta: 80 }, mounts: () => ["/", "/mnt/nas"], platform: "linux", home: "/home/u" });
+    expect(fs.placeOf("/home/u/clip.mov")).toBe("/home/u/clip.mov");
+    expect(fs.placeOf("/home/u/Videos/b.mov")).toBe("/home/u/Videos");
+    expect(fs.placeOf("/a.mov")).toBe("/a.mov");
+    expect(fs.placeOf("/data/a.mov")).toBe("/data/a.mov");
+    expect(fs.placeOf("/mnt/nas/a.mov")).toBe("/mnt/nas/a.mov");
+    // A file directly in the home is stuck alone: the rest of the home runs.
+    await stuckOn(fs, "/home/u/clip.mov");
+    await expect(fs.call("/home/u/Videos/b.mov", async () => "ok")).resolves.toBe("ok");
+    // A call on the root itself marks nothing (every path is under it); its lane's cap bounds it.
+    const root = new OriginalFs({ budget: 8, deadlines: { meta: 80 }, mounts: () => ["/"], platform: "linux", home: "/home/u" });
+    await stuckOn(root, "/");
+    expect(root.stuck()).toEqual([]);
+    await expect(root.call("/home/u/a.mov", async () => "ok")).resolves.toBe("ok");
   });
 });

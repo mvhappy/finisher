@@ -40,8 +40,8 @@ import { isBusy, ORIGINAL_FS, type OriginalFs } from "./original-fs.ts";
 
 /** fin-fonts' `MAX_FILE_SIZE`: a larger font file is never read. */
 export const MAX_FONT_FILE_BYTES = 64 * 1024 * 1024;
-/** How long one copy of a font asset's file may take. */
-export const FONT_COPY_DEADLINE_MS = 30_000;
+/** How long one copy of a font asset's file may take: within the preview client's 30 s call. */
+export const FONT_COPY_DEADLINE_MS = 25_000;
 /** A staged file's name: the SHA-256 of its bytes, in lower-case hex. */
 const STAGED = /^[0-9a-f]{64}$/;
 /** Opening an asset's file: links followed (as natively), never blocking on a FIFO. */
