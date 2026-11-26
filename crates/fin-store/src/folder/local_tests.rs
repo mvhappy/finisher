@@ -415,3 +415,28 @@ fn a_relative_roots_grandparent_is_the_working_directory() {
     assert_eq!(parent.as_deref(), Some(cwd.join("run").as_path()));
     assert_eq!(grand.as_deref(), Some(cwd.as_path()));
 }
+
+/// A branch's floor (U2 stage 3 Task 2) reads only `segments/<branch>/`: another branch's
+/// higher epoch does not count, and neither does its unreadable listing.
+#[test]
+fn a_branch_floor_reads_only_its_own_segments() {
+    let (_tmp, f) = temp_folder();
+    let seg = |b: &str, e: u32| {
+        let dir = f.path(&FolderKey::segments(b).unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!(
+                "{e:08}-000000000001-000000000001-0123456789ab.fseg"
+            )),
+            b"x",
+        )
+        .unwrap();
+    };
+    seg("main", 20);
+    seg("br1", 9);
+    let store: &dyn SegmentStore = &f;
+    assert_eq!(store.highest_segment_epoch().unwrap(), 20);
+    assert_eq!(store.highest_branch_segment_epoch("br1").unwrap(), 9);
+    assert_eq!(store.highest_branch_segment_epoch("main").unwrap(), 20);
+    assert_eq!(store.highest_branch_segment_epoch("br2").unwrap(), 0);
+}

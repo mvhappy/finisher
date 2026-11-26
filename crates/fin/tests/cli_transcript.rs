@@ -225,12 +225,6 @@ fn a_missing_transcript_starts_no_analysis() {
     let Some(f) = Film::new("a_missing_transcript_starts_no_analysis") else {
         return;
     };
-    let before: Vec<Value> = ok(f.fin(&["job", "ls"]))["jobs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|j| j["kind"].clone())
-        .collect();
     let (c1, cap) = (f.c1.clone(), f.cap.clone());
     for args in [
         &["transcript", "show", &c1][..],
@@ -263,13 +257,15 @@ fn a_missing_transcript_starts_no_analysis() {
     }
     let status = ok(f.fin(&["analysis", "status"]));
     assert_eq!(status["making"], json!([]));
-    let kinds: Vec<Value> = ok(f.fin(&["job", "ls"]))["jobs"]
+    // No job was started: the only ones are the server's own media probes (owner
+    // `system:media`), which it starts at its own pace (comparing with a list read earlier raced them).
+    let jobs = ok(f.fin(&["job", "ls"]));
+    let started = jobs["jobs"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|j| j["kind"].clone())
-        .collect();
-    assert_eq!(kinds, before, "no job was started");
+        .all(|j| j["owner"] == json!({ "kind": "system", "id": "media" }));
+    assert!(started, "no job was started: {jobs}");
 }
 
 #[test]

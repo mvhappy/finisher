@@ -47,7 +47,7 @@ use crate::{fsio, names};
 /// record holds the name. An error means our record is not in place: a publish reported as
 /// failed that did land (a lost reply) is recognised by reading the record back. The temp
 /// file is removed on every path but a crash; [`remove_temps`] sweeps those.
-pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(in crate::lease) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     #[cfg(any(test, feature = "test-hooks"))]
     if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
@@ -65,7 +65,11 @@ pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result
 
 /// Replaces the empty `lease.json` at `path` (judged stale, re-read empty) by `bytes`: staged
 /// whole and renamed over it (module docs).
-pub(super) fn replace_placeholder(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(in crate::lease) fn replace_placeholder(
+    dir: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     let moved = move_over(&tmp, path, bytes);
     let _ = std::fs::remove_file(&tmp);
@@ -223,7 +227,7 @@ fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
 /// Best effort, once we hold the lease: removes temp files in `dir` left by a
 /// [`create_record`] that crashed. Only that writes temp files directly in `.finisher/`, and
 /// with `lease.json` in place any creation still in progress fails anyway.
-pub(super) fn remove_temps(dir: &Path) {
+pub(in crate::lease) fn remove_temps(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -231,6 +235,31 @@ pub(super) fn remove_temps(dir: &Path) {
         if e.file_name().to_str().is_some_and(names::is_temp)
             && crate::reserved::no_links(dir).is_ok()
         {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// [`remove_temps`] for `leases/`, which every branch's acquisition publishes in: only the
+/// temps older than `older_ms` by their mtime in server time (`server_now`), so another
+/// branch's publish in flight keeps its temp; none without server time.
+pub(in crate::lease) fn remove_old_temps(dir: &Path, server_now: Option<i64>, older_ms: i64) {
+    let Some(now) = server_now else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        if !e.file_name().to_str().is_some_and(names::is_temp) {
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        let mtime = std::fs::File::open(e.path()).and_then(|f| fsio::modified_on_server(&f));
+        #[cfg(not(target_os = "linux"))]
+        let mtime = e.metadata().and_then(|m| m.modified());
+        let old = mtime.is_ok_and(|m| now - super::super::clock::unix_ms(m) > older_ms);
+        if old && crate::reserved::no_links(dir).is_ok() {
             let _ = std::fs::remove_file(e.path());
         }
     }
