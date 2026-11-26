@@ -64,7 +64,6 @@ import { liveInvokers } from "../plugins/host/rights.ts";
 import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
-import { startUnknownWhere } from "./rules-unknown-where.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
@@ -356,9 +355,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
     const roots = d.roots === undefined ? {} : { roots: d.roots };
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
-    // A rule naming `where.costOver` is said at start (#185): it fails closed, never silently.
-    for (const m of startUnknownWhere(serverData, ruleStore, roles)) log(m);
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots, log });
+    // A rule naming `where.costOver` is said at start, and once per load after (#185): it fails closed, never silently.
+    rules.sayUnknownWhere();
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
     const toolRules = (sessionId: string) => {
       try {

@@ -21,7 +21,8 @@
 // Root lines (#687 P5, `portable-roots.ts`): listed with `rootState` (`unmapped`, `changed`) and, to
 // people, `rootPath`; a root deny not mapped here is listed though it applies to nothing; the
 // listing's `rootsHash` is what `agent.project.trust`'s `expectedRootsHash` binds. `where.costOver`
-// (#185, `rules-unknown-where.ts`): `agent.rules.add` refuses it, a listed rule naming it is flagged `unknownWhere`.
+// (#185, `rules-unknown-where.ts`): `agent.rules.add` refuses it (the chain's stage 4 first, before any
+// challenge; here again), a listed rule naming it is flagged `unknownWhere`.
 import { type FinError, isPerson, type ListedRule, type Principal, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";

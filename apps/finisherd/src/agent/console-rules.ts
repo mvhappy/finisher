@@ -43,11 +43,15 @@ const adoptionNote = (r: ListedRule) =>
   : r.declined === true ? "  [declined on this server]"
   : "";
 
-/** A `where` condition this server cannot evaluate yet, and what the rule does without it (#185). */
-const unknownWhereNote = (r: ListedRule) => (r.unknownWhere === undefined || r.unknownWhere.length === 0 ? "" : `  [${r.unknownWhere.join(", ")}: ${unknownWhereEffect(r.effect)}]`);
+/**
+ * The `where` conditions the server cannot evaluate yet, and what the rule does without them (#185):
+ * `costOver` said in full; a name this console does not know (a later server's) said generically.
+ */
+const unknownWhereNote = (r: ListedRule) =>
+  r.unknownWhere === undefined || r.unknownWhere.length === 0 ? "" : `  [${r.unknownWhere.map((n) => (n === "costOver" ? `costOver: ${unknownWhereEffect(r.effect)}` : `${safe(n)}: the server cannot evaluate it yet`)).join("; ")}]`;
 
 export function ruleLine(r: ListedRule): string {
-  const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}${unknownWhereNote(r)}`;
+  const where = `${r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`}${unknownWhereNote(r)}`;
   const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
   return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${workspaceNote(r.command)}${rootNote(r)}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
 }

@@ -50,6 +50,7 @@ import { resumeDenied } from "./child-resume.ts";
 import { evalTagRefused } from "./eval-tag.ts";
 import type { SessionTx } from "./store-tables.ts";
 import { planRefusal } from "./job-policy.ts";
+import { rulesAddRefusal } from "./rules-unknown-where.ts";
 
 /** What reach reads of the agent store (`AgentStore` is one). */
 export interface SessionSource {
@@ -410,7 +411,9 @@ export function agentChainHooks(deps: AgentHookDeps): ChainHooks {
             return refused === undefined ? Effect.void : Effect.fail(refused);
           });
     },
-    ...(deps.gcList === undefined ? {} : { validate: deps.gcList }),
+    // Stage 4, before the policy stage and the challenge: an `agent.rules.add` naming `where.costOver`
+    // (#185, `rules-unknown-where.ts`), then a `workspace.gc` list the server does not keep.
+    validate: (tag, payload) => rulesAddRefusal(tag, payload) ?? deps.gcList?.(tag, payload),
     authorOf: (principal) => {
       const s = deps.reach.sessionOf(principal);
       return s === undefined ? undefined : sessionAuthor(s);

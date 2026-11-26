@@ -1,6 +1,8 @@
 // The rule layers as the server holds them (sub-project 7B; spec §7.2; `rules.ts` module docs): every
 // applicable rule of a call from the managed, local, project, user and role layers, with what the
-// proven remembered allows among them may lift (moved from `rules.ts`, #687 P5).
+// proven remembered allows among them may lift (moved from `rules.ts`, #687 P5). A rule naming
+// `where.costOver` is logged once per load (#185, `rules-unknown-where.ts` `UnknownWhereLog`): the
+// server's own layers at start (`sayUnknownWhere`), and whatever a call's layers bring after.
 //
 // `${folder:<id>}` and `${library:<id>}` lines (#687 P5, `portable-roots.ts`): a deny is bound to
 // its root's registered folder, or (its root not mapped here) applies to nothing and is kept apart
@@ -11,6 +13,7 @@ import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
 import { bindingFor, isRootCommand, type MappedRoot, type RootRegistry, rootOf } from "./portable-roots.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
+import { UnknownWhereLog } from "./rules-unknown-where.ts";
 import type { Lifts, RememberedScope } from "./rules.ts";
 import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, pruneRemembered, userRules } from "./trust.ts";
 
@@ -45,14 +48,29 @@ export interface LayeredRulesDeps {
   readonly dirOf: (projectId: string) => string | undefined;
   /** The server's linked folders and libraries (#687 P5); none: no root line applies or lifts. */
   readonly roots?: RootRegistry;
+  /** The server's log, for the rules naming `where.costOver` (#185); none: not said. */
+  readonly log?: (line: string) => void;
 }
 
 /** The five layers as the server holds them (module docs; `trust.ts` for the files). */
 export class LayeredRules implements RuleSource {
   readonly #d: LayeredRulesDeps;
+  readonly #unknownWhere: UnknownWhereLog | undefined;
 
   constructor(d: LayeredRulesDeps) {
     this.#d = d;
+    this.#unknownWhere = d.log === undefined ? undefined : new UnknownWhereLog(d.log);
+  }
+
+  /** Logs the rules of the server's own layers (managed, local, user) naming `where.costOver` (the start, module docs). */
+  sayUnknownWhere(): void {
+    const log = this.#unknownWhere;
+    if (log === undefined) return;
+    try {
+      log.note([...managedRules(this.#d.serverData), ...this.#d.store.all(), ...userRules(this.#d.serverData)]);
+    } catch (e) {
+      this.#d.log?.(`agent rules: the rules could not be read for where.costOver: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   get serverData(): string {
@@ -98,15 +116,12 @@ export class LayeredRules implements RuleSource {
         if (this.#d.store.proves(r, id) && (!isRootCommand(r.command) || boundNow(this.#d.store.bindingOf(id, r.id), bindingFor(roots, r.command)))) remembered.set(r, { projectId: id });
       }
     }
+    const rules = [...managedRules(this.#d.serverData), ...local.values(), ...[...applied.values()].flat(), ...userRules(this.#d.serverData), ...role];
+    // Said once per load, not per call (module docs).
+    this.#unknownWhere?.note(rules, projectOf);
     return {
       lifts: { remembered, projectOf, projectIds: ids },
-      rules: [
-        ...managedRules(this.#d.serverData),
-        ...local.values(),
-        ...[...applied.values()].flat(),
-        ...userRules(this.#d.serverData),
-        ...role,
-      ],
+      rules,
       projects,
       inert,
       roots,
