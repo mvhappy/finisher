@@ -252,6 +252,12 @@ describe("L2: no server paths for anyone but a person", () => {
     expect(plain).toEqual({ code: "PLUGIN_NOT_FOUND", message: "no registry lists @acme/pack", details: { id: "@acme/pack" }, fix: "Check the id" });
   });
 
+  test("scrub_keeps_a_nested_errors_message_with_the_scrubbed_words", () => {
+    const at = "alias x of command y is already a name at /contributes/commands/0/name";
+    const e = scrubParts({ code: "PLUGIN_MANIFEST_INVALID", message: "2 problems", details: { errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: at, details: { reason: "aliasTaken" } }, { code: "PACKAGE_UNSAFE", message: "a link", details: {} }] } });
+    expect(e.details).toEqual({ errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: expect.stringMatching(/^PLUGIN_MANIFEST_INVALID: /), details: { reason: "aliasTaken" } }, { code: "PACKAGE_UNSAFE", message: "a link", details: {} }] });
+  });
+
   test("a_corrupt_registry_is_listed_without_its_location", async () => {
     const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
     const file = join(f.serverData, "plugins", "registries", "team", "registry.json");

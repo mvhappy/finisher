@@ -13,6 +13,7 @@ use fin_core::{CoreError, Op, Tx};
 use napi::bindgen_prelude::*;
 use serde_json::json;
 
+pub(crate) use crate::client_tx::{ClientTx, at_apply};
 use crate::reject;
 
 /// A client's tx. Decoding normalises rationals and ignores unknown keys (stored data is read
@@ -41,25 +42,6 @@ pub(crate) fn parse_tx(json: &str) -> Result<ClientTx> {
         .map_err(too_new)
         .map_err(reject)?;
     Ok(ClientTx { tx, ahead })
-}
-
-/// A client's transaction as read by [`parse_tx`]: `ahead`, the client's own model version when
-/// it was one additive step ahead and restamped to this server's (#720), for [`at_apply`].
-pub(crate) struct ClientTx {
-    pub tx: Tx,
-    pub ahead: Option<u32>,
-}
-
-/// An apply-time refusal of an edit from a client `ahead` of this server: one that depends on
-/// this model's specs alone (marked `specOnly` at its source, `fin_core::upgrade::SPEC_ONLY_CODES`:
-/// a path or effect kind with no spec, an enum value or a bound beyond the spec) is
-/// `EDIT_TOO_NEW` with the path (`fin_core::upgrade::too_new_at_apply`); anything else, and any
-/// refusal of an edit at this server's version, is as it was.
-pub(crate) fn at_apply(ahead: Option<u32>, e: CoreError) -> CoreError {
-    match ahead {
-        Some(client) => fin_core::upgrade::too_new_at_apply(client, e),
-        None => e,
-    }
 }
 
 /// The ops of a tx about to be committed, as `fontsPlan` takes them (`opsJson`, a JSON `Op[]`)

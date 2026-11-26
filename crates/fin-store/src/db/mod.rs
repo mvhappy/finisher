@@ -195,6 +195,7 @@ pub(crate) fn init(
     txn.execute_batch(SCHEMA)?;
     txn.execute_batch(crate::migrations::m0012_schema9::SNAPSHOTS_KIND)?;
     txn.execute_batch(crate::migrations::m0014_present_marks::PRESENT_INDEX)?;
+    txn.execute_batch(crate::migrations::m0016_branch_leases::LEASE_BRANCHES)?;
     txn.execute(MAIN_BRANCH_ROW, [])?;
     txn.pragma_update(None, "application_id", APPLICATION_ID)?;
     txn.pragma_update(None, "user_version", DB_VERSION)?;

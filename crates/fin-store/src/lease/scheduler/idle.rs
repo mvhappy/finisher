@@ -72,9 +72,9 @@ impl Watch {
     }
 }
 
-/// Step 5's idle releases (module docs), while the table is not fenced or stopping.
-pub(super) fn releases(s: &Shared) {
-    let now = s.now();
+/// Step 5's idle releases (module docs) as of `now` (the poll's instant), while the table is
+/// not fenced or stopping.
+pub(super) fn releases(s: &Shared, now: Instant) {
     let window = s.params.idle_after;
     let due: Vec<(Entry, Arc<dyn Idle>, Sample)> = {
         let mut st = lock(&s.state);

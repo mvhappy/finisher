@@ -443,7 +443,7 @@ describe("approval", () => {
     // #300: a plan made on another build (one that served what the pack requires) and approved
     // here: the commit checks the placed manifest against this host and installs nothing.
     let refuse = false;
-    const manifestCheck: ManifestCheck = (row) => (refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks call:job.submit", { missing: ["call:job.submit"], plugin: row.id })) : Effect.void);
+    const manifestCheck: ManifestCheck = (row) => (refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks call:job.submit", { wanted: "^1.0.0", host: "1.0.0", missing: ["call:job.submit"], plugin: row.id })) : Effect.void);
     const s = await setup({ packages: ["@acme/pack@1.0.0"] }, { manifestCheck });
     const before = snapshot();
     const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;

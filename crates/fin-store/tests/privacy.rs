@@ -394,3 +394,130 @@ fn a_copy_waits_for_its_sources_files() {
         assert_eq!(b.read_only(), None, "{how:?}: caught up");
     }
 }
+
+/// The whole-folder scan (U2 stage 3 Task 14, spec 4 §4.9.2 "Privacy", deferred from stage 2):
+/// after a session with real leases (no test lease), branches, a stale takeover, compaction
+/// and a clean close, no raw server id is in any byte or any name under the folder: lease
+/// records, claims, beats, probes, devices, segments, snapshots and manifests. Every lease
+/// record and beat names its writer by device hash.
+#[test]
+fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
+    use fin_store::lease::{beat, names, record};
+    use integration_support::{commit, held_epoch};
+    let e = integration_support::env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let side = a
+        .create_branch(BranchCreate {
+            tx_id: "b1".into(),
+            author: "test".into(),
+            name: Some("side".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    for i in 0..6 {
+        ins(&mut a, &format!("m{i}"), MAIN, 0);
+    }
+    ins(&mut a, "s1", &side, 0);
+    e.flush(&mut a);
+    let (id_a, hash_a) = (a.server_id().to_string(), a.device_hash_for_test());
+
+    // B follows, then takes over once A stops without a clean close.
+    let mut b = e.open("b");
+    drop(a);
+    e.advance(46);
+    e.poll(&mut b);
+    e.advance(5);
+    e.poll(&mut b);
+    assert_eq!(held_epoch(&b), Some(2), "taken over");
+    e.advance(10);
+    e.poll(&mut b);
+    assert_eq!(b.read_only(), None, "caught up");
+    for i in 0..6 {
+        ins(&mut b, &format!("n{i}"), MAIN, 0);
+    }
+    ins(&mut b, "s2", &side, 0);
+    e.flush(&mut b);
+    b.compact(true).unwrap();
+    e.flush(&mut b);
+    let compaction = files(&e.dir.join(".finisher/compaction"));
+    assert!(!compaction.is_empty(), "the compaction wrote nothing");
+    let (id_b, hash_b) = (b.server_id().to_string(), b.device_hash_for_test());
+    b.close().unwrap();
+
+    let dot = e.dir.join(".finisher");
+    let all = files(&e.dir); // `.finisher/` and the user's own files alike
+    let leases = dot.join(names::LEASES_DIR);
+    assert!(
+        all.iter().any(|p| p.starts_with(&leases)),
+        "the session wrote lease files: {all:?}"
+    );
+    for f in &all {
+        let bytes = fs::read(f).unwrap();
+        let rel = f
+            .strip_prefix(&e.dir)
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        // A ULID's last 16 characters are its random part: a truncated id is caught too.
+        for id in [&id_a, &id_b] {
+            for part in [id.as_str(), &id[id.len() - 16..]] {
+                for form in [part.to_lowercase(), part.to_uppercase()] {
+                    assert!(
+                        !contains(&bytes, form.as_bytes()),
+                        "{rel} holds server id {id} ({form})"
+                    );
+                }
+                assert!(
+                    !rel.contains(&part.to_lowercase()),
+                    "{rel} names server id {id}"
+                );
+            }
+        }
+    }
+    let hashes = [hash_a.as_str(), hash_b.as_str()];
+    let mut records = 0;
+    let (mut beats, mut claims, mut probes) = (0, 0, 0);
+    for f in fs::read_dir(&leases).unwrap() {
+        let p = f.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = fs::read(&p).unwrap();
+        if name.ends_with(".json") {
+            let rec = record::decode_branch(&bytes).expect("a v4 record");
+            assert!(
+                hashes.contains(&rec.server_id.as_str()),
+                "{name}: {}",
+                rec.server_id
+            );
+            records += 1;
+        } else if name.ends_with(".beat") {
+            let bt = beat::decode(&bytes).expect("a v1 beat");
+            assert!(
+                hashes.contains(&bt.server_id.as_str()),
+                "{name}: {}",
+                bt.server_id
+            );
+            beats += 1;
+        } else if name.contains(".claim-") {
+            let who = String::from_utf8(bytes).unwrap();
+            assert!(hashes.contains(&who.as_str()), "{name}: {who}");
+            claims += 1;
+        }
+    }
+    for f in fs::read_dir(&dot).unwrap() {
+        let name = f.unwrap().file_name().to_string_lossy().into_owned();
+        if let Some(who) = names::parse_probe(&name) {
+            assert!(hashes.contains(&who), "{name}");
+            probes += 1;
+        }
+    }
+    assert!(
+        records >= 1 && beats >= 1 && claims >= 1 && probes >= 1,
+        "records {records}, beats {beats}, claims {claims}, probes {probes}"
+    );
+}

@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DISALLOWED, allowsLint } from "./check-clippy-config.mjs";
+import { DISALLOWED, allowsLint, listedCrates } from "./check-clippy-config.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const gate = (root) => runGate("./check-clippy-config.mjs", ["--root", root]);
@@ -185,4 +185,14 @@ test("clippy_flags_each_disallowed_method", (t) => {
   }
   const want = DISALLOWED.filter((p) => !p.startsWith("dunce::"));
   assert.deepEqual(want.filter((p) => !flagged.has(p)), [], `clippy: ${r.stderr.slice(-400)}`);
+});
+
+test("clippy_reader_rule_applies: fin-analyze is a library-path crate with the shared list (8C Task 11)", () => {
+  const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
+  assert.ok(listedCrates(repo).includes("fin-analyze"), "fin-analyze exists and is listed");
+  const own = readFileSync(join(repo, "crates/fin-analyze/clippy.toml"), "utf8");
+  const shared = readFileSync(join(repo, "crates/fin-library/clippy.toml"), "utf8");
+  const paths = (t) => [...t.matchAll(/path = "([^"]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(paths(own), paths(shared));
+  assert.deepEqual(paths(own), [...DISALLOWED].sort());
 });

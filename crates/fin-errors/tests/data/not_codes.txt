@@ -23,7 +23,6 @@ CLI_FLAGS	crates/fin-core/src/events/names.rs	a name table's own name (journal e
 CLOCK_BOOTTIME	crates/fin-store-xhost/src/emit.rs	a clock's name
 CLOCK_MONOTONIC	crates/fin-store-xhost/src/emit.rs	a clock's name
 CLOUD_ONLY	crates/fin-library/src/walk/mod.rs	a library walk entry's reason, not an error code
-CONFIRM_REQUIRED	crates/fin-store/src/lease/acquire/mod.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
 CONFIRM_REQUIRED	crates/fin-store/src/lease/branch/mod.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
 CONFLICT_COPY	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
 CONFLICT_COPY	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
@@ -148,8 +147,8 @@ SILK_SOURCES_FLOAT	crates/fin-opus-sys/src/version.rs	a vendored build file's va
 SOURCE_NOT_FOUND	crates/fin-store/src/recover/rows.rs	a recover plan's problem or note reason (a conflict `reason`), not an error code
 STAGE_ITEM_UNANSWERED	apps/finisherd/src/library/stage-outcome.ts	a library stage outcome's code, kept on a stage row, never sent as an error
 STALE_EPOCH	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
-STALE_UNCONFIRMED	crates/fin-store/src/lease/acquire/evidence.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
 STALE_UNCONFIRMED	crates/fin-store/src/lease/branch/observe.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
+STALE_UNCONFIRMED	crates/fin-store/src/lease/evidence.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
 STRADDLES_CHECKPOINT	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
 STRETCH_EXTREME	crates/fin-media/src/jobs/listen.rs	a render result's skip kind (a serde tag), not an error code
 STRETCH_EXTREME	crates/fin/src/commands/media_result_out.rs	a render result's skip kind (a serde tag), not an error code

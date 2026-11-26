@@ -52,10 +52,10 @@ pub(super) struct Pending {
     pub not_before: Instant,
 }
 
-/// Step 5 (module docs): every lease let go whose fences are all gone is released, while the
-/// table is not fenced or stopping; one that cannot be released yet is tried again later.
-pub(super) fn releases(s: &Shared) {
-    let now = s.now();
+/// Step 5 (module docs) as of `now` (the poll's instant): every lease let go whose fences are all
+/// gone is released, while the table is not fenced or stopping; one that cannot be released yet
+/// is tried again later.
+pub(super) fn releases(s: &Shared, now: Instant) {
     let due: Vec<Pending> = {
         let mut st = lock(&s.state);
         let (due, wait) = std::mem::take(&mut st.let_go)

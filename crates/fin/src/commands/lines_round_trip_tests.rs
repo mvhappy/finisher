@@ -15,6 +15,10 @@ use crate::commands::lines::{Line, plan, properties};
 use crate::commands::{Builder, Globals};
 use crate::registry;
 
+#[path = "lines_round_trip_base.rs"]
+mod base;
+use base::base;
+
 /// Every composable row's examples, `{words}` and `{srt}` (in an argument's value or a shell
 /// word) standing for the test's files: `(command, line args, shell words)`.
 fn examples(words: &str, srt: &str) -> Vec<(&'static str, Value, Vec<String>)> {
@@ -97,62 +101,6 @@ impl Backend for Recording {
     }
 }
 
-/// `cli_edit.rs`'s project (rate 30; tl1 with t1 video c1 [0,5) c2 [5,10) linked to c3/c4 on
-/// t2 audio with crossfade tr1, t3 locked c5, t4 empty audio, t6 img1 and g1; marker m1; tl2
-/// with t5 (c6 [0,5) a2); bins b1 ⊃ b2; assets a1–a5) with an empty caption track t7.
-fn base() -> Value {
-    let clip = |id: &str, start: &str, asset: &str, link: Option<&str>| {
-        let mut c = json!({ "id": id, "kind": "clip", "asset": asset, "start": start,
-                            "sourceIn": start, "duration": "5" });
-        if let Some(l) = link {
-            c["link"] = json!(l);
-        }
-        c
-    };
-    let mut c5 = clip("c5", "0", "a2", None);
-    c5["duration"] = json!("2");
-    let media = |id: &str, audio: bool| {
-        let mut a = json!({ "id": id, "kind": "media", "location": { "root": { "kind": "legacy" }, "path": format!("/m/{id}.mp4") }, "duration": "60",
-                            "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": id });
-        if audio {
-            a["audio"] = json!({ "sampleRate": 48000, "channels": 2 });
-        }
-        a
-    };
-    json!({
-        "id": "p1", "name": "Demo", "schemaVersion": 2, "rate": "30",
-        "timelines": [
-            { "id": "tl1", "name": "Timeline 1", "rate": "30", "resolution": { "width": 1080, "height": 1920 },
-              "markers": [{ "id": "m1", "at": "2", "label": "drop" }],
-              "tracks": [
-                { "id": "t1", "kind": "video", "name": "V1", "items": [
-                    clip("c1", "0", "a1", Some("lk1")), clip("c2", "5", "a1", Some("lk2")) ] },
-                { "id": "t2", "kind": "audio", "name": "A1", "items": [
-                    clip("c3", "0", "a1", Some("lk1")), clip("c4", "5", "a1", Some("lk2")) ],
-                  "transitions": [{ "id": "tr1", "between": ["c3", "c4"], "kind": "crossfade", "duration": "1" }] },
-                { "id": "t3", "kind": "video", "name": "V2", "lock": true, "items": [c5] },
-                { "id": "t4", "kind": "audio", "name": "A2", "items": [] },
-                { "id": "t6", "kind": "video", "name": "V3", "items": [
-                    { "id": "img1", "kind": "image", "asset": "a3", "start": "0", "duration": "3" },
-                    { "id": "g1", "kind": "graphic", "asset": "a4", "start": "3", "duration": "3" } ] },
-                { "id": "t7", "kind": "caption", "name": "C1", "items": [] },
-              ] },
-            { "id": "tl2", "name": "Alt", "rate": "25", "resolution": { "width": 1920, "height": 1080 },
-              "tracks": [{ "id": "t5", "kind": "video", "name": "V1", "items": [clip("c6", "0", "a2", None)] }] },
-        ],
-        "bins": { "b1": { "id": "b1", "name": "Footage" }, "b2": { "id": "b2", "name": "Sub", "parent": "b1" } },
-        "assets": {
-            "a1": media("a1", true), "a2": media("a2", false),
-            "a3": { "id": "a3", "kind": "image", "location": { "root": { "kind": "legacy" }, "path": "/m/a3.png" }, "fingerprint": "a3",
-                    "image": { "width": 640, "height": 480 } },
-            "a4": { "id": "a4", "kind": "lottieTemplate", "location": { "root": { "kind": "legacy" }, "path": "/m/a4.json" }, "fingerprint": "a4", "duration": "3",
-                    "lottie": { "width": 1080, "height": 1920, "rate": "30", "duration": "3",
-                                "slots": [{ "id": "title", "kind": "text" }, { "id": "tint", "kind": "color" }] } },
-            "a5": media("a5", false),
-        },
-    })
-}
-
 /// [`base`] after the setup commands (captions, an effect, a keyframe, a style), planned
 /// through the shell path; `words` is the caption import's file.
 impl Recording {
@@ -177,8 +125,14 @@ impl Recording {
     }
 }
 
-fn recording(words: &Path) -> Recording {
-    let blank = Recording::blank();
+/// [`base`] (less its transitions unless `transitions`) after the setup commands.
+fn recording(words: &Path, transitions: bool) -> Recording {
+    let blank = Recording::edited(|p| {
+        if !transitions {
+            let tracks = p.timelines[0].tracks.iter_mut();
+            tracks.for_each(|t| t.transitions.clear());
+        }
+    });
     let w = words.display().to_string();
     let setup: [&[&str]; 4] = [
         &[
@@ -220,6 +174,11 @@ const REFUSED_ALIKE: &[&str] = &[
     "asset.add --matte",
     "caption.resync",
 ];
+
+/// The examples planned against the base less its crossfade tr1: a cut inside c1 splits its
+/// linked c3, tr1's left item, and a paper edit refuses to drop that transition
+/// (`transitionAtCut`, #724).
+const WITHOUT_TRANSITIONS: &[&str] = &["transcript.cut"];
 
 /// One `analysis.get` page holding asset a1's transcript: "one two three" at 1, 2 and 3 s.
 fn a1_transcript() -> Value {
@@ -295,7 +254,8 @@ fn every_composable_command_round_trips() {
     std::fs::write(&file, words).unwrap();
     let srt = dir.path().join("subs.srt");
     std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
-    let backend = recording(&file);
+    // Each example plans against `backends[WITHOUT_TRANSITIONS.contains(..)]`.
+    let backends = [recording(&file, true), recording(&file, false)];
     let examples = examples(&file.display().to_string(), &srt.display().to_string());
     // Every argument of every composable command is given in some example.
     let mut missing = Vec::new();
@@ -316,9 +276,37 @@ fn every_composable_command_round_trips() {
             Some(_) if cmd == "asset.add" => "asset.add --matte".to_string(),
             _ => cmd.to_string(),
         };
-        let a = via_line(&backend, line_of(cmd, args.clone()));
+        let backend = &backends[usize::from(WITHOUT_TRANSITIONS.contains(&cmd))];
+        if WITHOUT_TRANSITIONS.contains(&cmd) {
+            let refused = via_line(&backends[0], line_of(cmd, args.clone())).unwrap_err();
+            // The cut would split c3, tr1's left item: #724 refuses a cut that drops a transition.
+            let d = &refused["details"];
+            let got = (
+                &refused["code"],
+                &d["reason"],
+                &d["transition"],
+                &d["track"],
+                &d["item"],
+            );
+            let want = (
+                "INVALID_REQUEST",
+                "transitionAtCut",
+                "tr1",
+                "t2",
+                json!(["c3", "c4"]),
+            );
+            let want = (
+                &json!(want.0),
+                &json!(want.1),
+                &json!(want.2),
+                &json!(want.3),
+                &want.4,
+            );
+            assert_eq!(got, want, "{refused}");
+        }
+        let a = via_line(backend, line_of(cmd, args.clone()));
         let shell_words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let b = via_shell(&backend, &shell_words);
+        let b = via_shell(backend, &shell_words);
         assert_eq!(a, b, "{cmd} {args}: line and shell differ");
         assert_eq!(
             a.is_err(),
@@ -349,13 +337,15 @@ fn batch_bindings_for_every_create() {
     std::fs::write(&file, words).unwrap();
     let srt = dir.path().join("subs.srt");
     std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
-    let backend = recording(&file);
+    // Each example plans against `backends[WITHOUT_TRANSITIONS.contains(..)]`.
+    let backends = [recording(&file, true), recording(&file, false)];
     let mut binds = std::collections::BTreeSet::new();
     for (cmd, args, _) in examples(&file.display().to_string(), &srt.display().to_string()) {
+        let backend = &backends[usize::from(WITHOUT_TRANSITIONS.contains(&cmd))];
         backend.sent.borrow_mut().clear();
         let line = line_of(cmd, args.clone()).unwrap();
         let globals = Globals::default();
-        let r = Builder::new(&backend, &globals).and_then(|mut b| {
+        let r = Builder::new(backend, &globals).and_then(|mut b| {
             let resolved = plan(&mut b, &line, Some(3))?;
             b.finish(&globals, resolved)
         });

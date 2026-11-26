@@ -306,6 +306,7 @@ export const ERROR_CLASS = {
   POISON_ITEM: "conflict",
   POLICY_BUSY: "unavailable",
   PREVIEW_SESSION_CLOSED: "internal",
+  PREVIEW_STALLED: "unavailable",
   PRICING_UNKNOWN: "unavailable",
   PRIVATE_FILE_UNSAFE: "internal",
   PROJECT_COPY: "validation",
