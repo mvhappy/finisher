@@ -179,9 +179,18 @@ fn a_floor_that_cannot_be_read_refuses_the_claim(how: ListingFault) {
     e.poll(&mut b);
     assert_eq!(held_epoch(&b), None, "{how:?}: no claim on a partial floor");
     match b.lease_state() {
-        LeaseState::Lost { reason } => assert!(reason.contains("segments"), "{reason}"),
+        LeaseState::Lost { reason } => assert!(
+            reason.contains("cannot list .finisher/segments") && reason.contains("permissions"),
+            "{how:?}: {reason}"
+        ),
         other => panic!("{how:?}: {other:?}"),
     }
+    let refused = CoreError::from(b.takeover(true).unwrap_err());
+    assert_eq!(refused.code, "LEASE_TAKEOVER_REFUSED", "{refused:?}");
+    assert_eq!(
+        refused.details["reason"], "UNAVAILABLE",
+        "{how:?}: {refused:?}"
+    );
     assert!(
         !e.dir.join(".finisher").join("lease.claim-2").exists(),
         "nothing claimed"
@@ -199,4 +208,14 @@ fn a_segment_listing_cut_short_refuses_the_claim() {
 #[test]
 fn a_segment_listing_that_fails_refuses_the_claim() {
     a_floor_that_cannot_be_read_refuses_the_claim(ListingFault::Fails);
+}
+
+#[test]
+fn a_segments_directory_that_cannot_be_checked_refuses_the_claim() {
+    a_floor_that_cannot_be_read_refuses_the_claim(ListingFault::Unvalidated);
+}
+
+#[test]
+fn a_branch_whose_type_cannot_be_read_refuses_the_claim() {
+    a_floor_that_cannot_be_read_refuses_the_claim(ListingFault::UnknownType);
 }

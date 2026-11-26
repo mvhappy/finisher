@@ -248,6 +248,12 @@ pub enum ListingFault {
     CutShort,
     /// The listing fails as a whole (`ErrorKind::Other`).
     Fails,
+    /// `validate` of a directory there fails with an error that is not a link (an `lstat`
+    /// refused: EACCES, EIO).
+    Unvalidated,
+    /// Every entry's type cannot be read (`Named::what` is `Some(Err)`: an `lstat` fallback
+    /// for DT_UNKNOWN that fails).
+    UnknownType,
 }
 
 impl Failing {
@@ -283,6 +289,30 @@ impl Failing {
             }),
             _ => l,
         }
+    }
+
+    /// [`ListingFault::UnknownType`] on a typed listing under `.finisher/segments`.
+    fn type_fault(&self, dir: &FolderKey, mut l: Listing<Named>) -> Listing<Named> {
+        let under = dir.to_string().starts_with(".finisher/segments");
+        if under && *self.segment_listings.lock().unwrap() == Some(ListingFault::UnknownType) {
+            for e in &mut l.entries {
+                if e.what.is_some() {
+                    e.what = Some(Err(io::Error::other("the type cannot be read (test)")));
+                }
+            }
+        }
+        l
+    }
+
+    /// [`ListingFault::Unvalidated`] on a directory under `.finisher/segments`.
+    fn validate_fault(&self, dirs: &[FolderKey]) -> io::Result<()> {
+        let under = dirs
+            .iter()
+            .any(|d| d.to_string().starts_with(".finisher/segments"));
+        if under && *self.segment_listings.lock().unwrap() == Some(ListingFault::Unvalidated) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        Ok(())
     }
 
     pub fn arm(&self, on: bool) {
@@ -359,6 +389,7 @@ impl SegmentStore for Failing {
     fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>> {
         self.check()?;
         self.listing_fault(dir, self.inner.list_names(dir, types))
+            .map(|l| self.type_fault(dir, l))
     }
     fn is_dir(&self, dir: &FolderKey) -> bool {
         (self.reads_only.load(Ordering::SeqCst) || self.check().is_ok()) && self.inner.is_dir(dir)
@@ -390,6 +421,7 @@ impl SegmentStore for Failing {
         if left > 0 {
             self.validations_left.fetch_sub(1, Ordering::SeqCst);
         }
+        self.validate_fault(dirs)?;
         self.inner.validate(dirs)
     }
     fn missing_file_retry(&self) -> (Duration, bool) {

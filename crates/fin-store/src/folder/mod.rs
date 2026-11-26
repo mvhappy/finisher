@@ -293,11 +293,13 @@ impl dyn SegmentStore + '_ {
     }
 
     /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none): an
-    /// acquisition's floor ([`crate::lease::authority::LeaseContender`]). A listing that fails, or is
-    /// cut short, part way is an error (transient): it may have missed the highest epoch, and
-    /// a claim above a floor too low could repeat an epoch (plan Task 7, 7.2). A directory that
-    /// is not there counts as empty; a link where a directory belongs as before (0, as
-    /// [`Self::subdirs`]: the link check refuses the store's own folder I/O).
+    /// acquisition's floor ([`crate::lease::authority::LeaseContender`]). A listing that fails,
+    /// or is cut short, part way is an error (transient), as is a link check that fails other
+    /// than on a link or a branch entry whose type cannot be read: each may hide the highest
+    /// epoch, and a claim above a floor too low could repeat an epoch (plan Task 7, 7.2). The
+    /// error names the directory (relative). A directory that is not there counts as empty;
+    /// a link where a directory belongs as before (0, as [`Self::subdirs`]: the link check
+    /// refuses the store's own folder I/O).
     pub(crate) fn highest_segment_epoch(&self) -> Result<u64, crate::lease::LeaseLost> {
         fn whole<E>(l: io::Result<Listing<E>>) -> io::Result<Vec<E>> {
             match l {
@@ -309,21 +311,35 @@ impl dyn SegmentStore + '_ {
                 Ok(l) => Ok(l.entries),
             }
         }
-        let partial = |e: io::Error| crate::lease::LeaseLost {
-            transient: true,
-            reason: format!("cannot list the project's segments in full: {e}"),
+        let partial = |dir: &FolderKey| {
+            let dir = dir.to_string();
+            move |e: io::Error| crate::lease::LeaseLost {
+                transient: true,
+                reason: format!(
+                    "cannot list {dir} in full: {e}; fix the folder's permissions or mount"
+                ),
+            }
         };
         let root = FolderKey::segments_root();
-        if self.validate(std::slice::from_ref(&root)).is_err() {
-            return Ok(0);
+        match self.validate(std::slice::from_ref(&root)) {
+            Err(e) if crate::reserved::is_linked(&e) => return Ok(0),
+            Err(e) => return Err(partial(&root)(e)),
+            Ok(()) => {}
         }
         let mut max = 0;
-        for b in whole(self.list_names(&root, true)).map_err(partial)? {
-            let is_dir = b.what.as_ref().is_some_and(|w| matches!(w, Ok(What::Dir)));
+        for b in whole(self.list_names(&root, true)).map_err(partial(&root))? {
+            let is_dir = match b.what {
+                Some(Ok(w)) => w == What::Dir,
+                Some(Err(e)) => {
+                    let e = io::Error::new(e.kind(), format!("the type of {}: {e}", b.name));
+                    return Err(partial(&root)(e));
+                }
+                None => false,
+            };
             let Some(key) = b.key.filter(|_| is_dir) else {
                 continue;
             };
-            for f in whole(self.list_names(&key, false)).map_err(partial)? {
+            for f in whole(self.list_names(&key, false)).map_err(partial(&key))? {
                 if f.key.is_some()
                     && let Some(n) = crate::names::SegmentName::parse(&f.name)
                 {
