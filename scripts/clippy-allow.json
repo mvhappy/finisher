@@ -128,6 +128,10 @@
     "reason": "Unit tests write a fixture clip and open it by path; the module decodes through readers the open cache opened."
   },
   {
+    "path": "crates/fin-node/tests/export_check.rs",
+    "reason": "Tests build and inspect temporary files by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-node/tests/media_inputs.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },
