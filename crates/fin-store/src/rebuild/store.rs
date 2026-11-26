@@ -102,12 +102,7 @@ impl Store {
                 return Err(e);
             }
         };
-        let identity = crate::ServerIdentity {
-            id: self.server_id.clone(),
-            renewed: None,
-            renewed_reason: None,
-            shortcut_ok: false,
-        };
+        let identity = crate::ServerIdentity::without_shortcut(self.server_id.clone());
         let opts = OpenOptions::default();
         let (db_path, project_dir) = (self.db_path.clone(), self.project_dir.clone());
         let folder = self.folder.clone();

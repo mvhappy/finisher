@@ -13,7 +13,9 @@
 //!    `run` is a live twin (§4.9.1 "Twins detected at run time"): `SERVER_ID_SHARED`, every
 //!    lease of the table is lost and the id is marked shared (`server-id.shared`), so every
 //!    store open under it refuses writes until the next open renews it;
-//! 5. the due idle releases (Task 5; none yet).
+//! 5. the due releases: each lease dropped while held ([`LetGo`]) whose fence no longer exists
+//!    anywhere is released (its entry stays in the table, beaten for, until then); Task 5 adds
+//!    the idle releases. This step runs every poll, not only after a beat.
 //!
 //! **One self-fence deadline**: the last beat that passed every step (or, before the first,
 //! the acquisition that filled an empty table) + 2×TTL, for every lease of the table at once.
@@ -21,9 +23,12 @@
 //! acquisition after that starts a new table. A beat that finishes past the deadline revives
 //! nothing.
 //!
-//! **`beat.lock`** ([`super::BeatLock`]): a table is made only by the process that takes its
-//! server data's `beat.lock`, and holds it until its thread has ended, so the beat file has one
-//! writer per server data; another process of the same server data finds it busy and follows.
+//! **`beat.lock`** ([`super::BeatLock`]): a table is made only by the process that holds its
+//! server data's `beat.lock`, so the beat file has one writer per server data; another process
+//! of the same server data finds it busy and follows. The process holds it for its whole life
+//! (§4.9.3): one hold ([`server_lock::BeatHold`]) is shared by every table of the run on that
+//! lock and so by every lease and fence of them, and goes only with the last. A fenced table
+//! keeps it while its leases live; its successor in this process shares it.
 
 use std::collections::{BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -32,9 +37,14 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+mod let_go;
+
+pub(crate) use let_go::LetGo;
+use let_go::{Pending, releases};
+
 use super::beat::{self, Beat};
 use super::clock::{ServerClock, lock};
-use super::server_lock::{self, Attempt, BeatLock};
+use super::server_lock::{self, BeatHold, BeatLock};
 use super::{JOIN_WAIT, Params, RETRY_AFTER, names};
 use crate::fsio;
 
@@ -65,8 +75,8 @@ pub(crate) struct Who<'a> {
     pub params: &'a Params,
 }
 
-/// Another process of this server data holds `beat.lock` (or this one's fenced table is not
-/// let go yet): it beats the project, this one follows.
+/// Another process of this server data holds `beat.lock`: it beats the project, this one
+/// follows.
 #[derive(Debug)]
 pub(crate) struct Busy;
 
@@ -85,8 +95,9 @@ struct Shared {
     server_id: String,
     params: Params,
     clock: Mutex<ServerClock>,
-    /// `beat.lock`, held until the thread has ended.
-    beat_lock: Mutex<Option<server_lock::Held>>,
+    /// `beat.lock`, this process's hold, shared (module docs); `None` without a lock.
+    #[allow(dead_code)]
+    beat_lock: Option<BeatHold>,
     /// Where a twin is marked.
     server_data: Option<PathBuf>,
     /// The restart shortcut may use this table's `beat.lock` (module docs of `server_lock`).
@@ -100,6 +111,8 @@ struct Shared {
 #[derive(Default)]
 struct State {
     leases: BTreeSet<(String, u64)>,
+    /// Leases dropped while held, waiting for their release (step 5); still in `leases`.
+    let_go: Vec<Pending>,
     /// The last beat that passed every step, or the acquisition that filled an empty table.
     last_ok: Option<Instant>,
     lost: Option<String>,
@@ -107,6 +120,8 @@ struct State {
     counter: u64,
     beats: u64,
     failed: u64,
+    /// Leases let go that step 5 released.
+    released: u64,
     fail_next: u32,
     stop: bool,
     exited: bool,
@@ -136,11 +151,10 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
     }
     let (held, shortcut) = match lock {
         None => (None, false),
-        Some(l) => match server_lock::try_lock(&l.path) {
-            Attempt::Locked(h) => (Some(h), l.shortcut && l.id == who.server_id),
-            Attempt::Busy => return Err(Busy),
-            // A lock that cannot be taken proves nothing: no shortcut.
-            Attempt::Failed => (None, false),
+        Some(l) => match server_lock::hold_beat(&l.path, who.run) {
+            Ok(Some(h)) => (Some(h), l.shortcut && l.id == who.server_id),
+            Ok(None) => (None, false),
+            Err(()) => return Err(Busy),
         },
     };
     let shared = Arc::new(Shared {
@@ -150,7 +164,7 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
         server_id: who.server_id.to_string(),
         clock: Mutex::new(ServerClock::new(who.dot, who.own, who.params.clock.clone())),
         params: who.params.clone(),
-        beat_lock: Mutex::new(held),
+        beat_lock: held,
         server_data: lock.map(|l| l.server_data.clone()),
         shortcut,
         state: Mutex::default(),
@@ -216,7 +230,24 @@ impl Handle {
         Ok(())
     }
 
-    /// Removes `(branch, epoch)` (the lease was dropped, released or lost).
+    /// Keeps `(branch, epoch)`, dropped while held, until step 5 releases it (module docs); a
+    /// fenced or stopping table only removes it.
+    pub(crate) fn let_go(&self, branch: &str, epoch: u64, lease: Box<dyn LetGo>) {
+        let entry = (branch.to_string(), epoch);
+        let mut s = lock(&self.shared.state);
+        if s.lost.is_some() || s.stop || !s.leases.contains(&entry) {
+            s.leases.remove(&entry);
+            return;
+        }
+        let not_before = self.shared.now();
+        s.let_go.push(Pending {
+            entry,
+            lease,
+            not_before,
+        });
+    }
+
+    /// Removes `(branch, epoch)` (the lease was released or lost).
     pub(crate) fn unregister(&self, branch: &str, epoch: u64) {
         lock(&self.shared.state)
             .leases
@@ -243,7 +274,12 @@ impl Handle {
         lock(&self.shared.state).failed
     }
 
-    /// Leases in the table.
+    /// Leases dropped while held that the beat released (step 5).
+    pub fn released(&self) -> u64 {
+        lock(&self.shared.state).released
+    }
+
+    /// Leases in the table (those let go but not released yet among them).
     pub fn held(&self) -> usize {
         lock(&self.shared.state).leases.len()
     }
@@ -348,10 +384,13 @@ impl Shared {
         }
     }
 
-    /// The thread ended: nothing of this table writes any more, so `beat.lock` goes.
+    /// The thread ended: nothing of this table writes any more (`beat.lock` stays with the
+    /// table's leases, module docs).
     fn exited(&self) {
-        lock(&self.beat_lock).take();
-        lock(&self.state).exited = true;
+        let mut s = lock(&self.state);
+        s.exited = true;
+        s.let_go.clear();
+        drop(s);
         self.wake.notify_all();
     }
 }
@@ -394,29 +433,29 @@ fn beat_until_stopped(s: &Shared) {
         if s.deadline().is_err() {
             return;
         }
-        if s.now() < next {
-            continue;
+        if s.now() >= next {
+            let outcome = beat(s);
+            let mut st = lock(&s.state);
+            match outcome {
+                Ok(stamped) => {
+                    st.beats += 1;
+                    next = stamped + s.params.heartbeat;
+                }
+                Err(Failed::Retry) => {
+                    st.failed += 1;
+                    next = s.now() + RETRY_AFTER;
+                }
+                Err(Failed::Lost(reason)) => {
+                    st.lost.get_or_insert(reason);
+                    s.wake.notify_all();
+                    return;
+                }
+                Err(Failed::Stopped) => return,
+            }
+            s.wake.notify_all();
         }
-        let outcome = beat(s);
-        let mut st = lock(&s.state);
-        match outcome {
-            Ok(stamped) => {
-                st.beats += 1;
-                next = stamped + s.params.heartbeat;
-            }
-            Err(Failed::Retry) => {
-                st.failed += 1;
-                next = s.now() + RETRY_AFTER;
-            }
-            Err(Failed::Lost(reason)) => {
-                st.lost.get_or_insert(reason);
-                s.wake.notify_all();
-                return;
-            }
-            Err(Failed::Stopped) => return,
-        }
-        s.wake.notify_all();
-        // 5. The due idle releases: Task 5.
+        // 5. The due releases (Task 5 adds the idle ones).
+        releases(s);
     }
 }
 

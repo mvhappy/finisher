@@ -275,12 +275,12 @@ fn a_beat_read_back_under_another_run_is_server_id_shared_and_loses_every_lease(
     let data = e.data("a");
     let id = server_identity(&data).unwrap();
     let a = authority(&e.dot, &c, RUN_A, Some(lock_of(&data, &id)));
-    let main = take(&a, &id.id, "main").unwrap();
-    let br1 = take(&a, &id.id, "br1").unwrap();
+    let main = take(&a, id.id(), "main").unwrap();
+    let br1 = take(&a, id.id(), "br1").unwrap();
     let t = table(&*main);
     t.wait_attempts(1);
     // A twin (a clone running beside it, same id) beats between our write and read-back.
-    let (leases, twin) = (e.leases(), id.id.clone());
+    let (leases, twin) = (e.leases(), id.id().to_string());
     t.before_next_read_back(move || put_beat(&leases, &twin, RUN_B, 99, 0));
     beat_after(&c, &t, s(5));
     let lost = t.lost().expect("the table is fenced");
@@ -295,8 +295,8 @@ fn a_beat_read_back_under_another_run_is_server_id_shared_and_loses_every_lease(
     });
     // Today's twin state: the id is marked shared, so the next open renews it.
     let next = server_identity(&data).unwrap();
-    assert_eq!(next.renewed_reason, Some("sharedId"));
-    assert_ne!(next.id, id.id);
+    assert_eq!(next.renewed_reason(), Some("sharedId"));
+    assert_ne!(next.id(), id.id());
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn beat_lock_one_process_beats_a_second_follows_and_a_new_run_proves_the_first_g
     let data = e.data("a");
     let id = server_identity(&data).unwrap();
     let first = authority(&e.dot, &c, RUN_A, Some(lock_of(&data, &id)));
-    let main = take(&first, &id.id, "main").unwrap();
+    let main = take(&first, id.id(), "main").unwrap();
     table(&*main).wait_attempts(1);
     assert!(
         project_dir(&data)
@@ -358,7 +358,7 @@ fn beat_lock_one_process_beats_a_second_follows_and_a_new_run_proves_the_first_g
     );
     // A second process of the same server data does not beat: it follows, writing nothing.
     let second = authority(&e.dot, &c, RUN_B, Some(lock_of(&data, &id)));
-    match take(&second, &id.id, "br1") {
+    match take(&second, id.id(), "br1") {
         Err(LeaseState::HeldElsewhere { holder, .. }) => {
             assert!(holder.contains("beat.lock"), "{holder}")
         }
@@ -366,16 +366,16 @@ fn beat_lock_one_process_beats_a_second_follows_and_a_new_run_proves_the_first_g
     }
     assert!(claims(&e, "br1").is_empty());
     assert!(!e.leases().join(names::branch_record("br1")).exists());
-    assert_eq!(read_beat(&e, &id.id).run, RUN_A);
+    assert_eq!(read_beat(&e, id.id()).run, RUN_A);
     // The first process ends (its lease let go, not released): the lock is free.
     drop(main);
     drop(first);
     // Its record under its run, the lock now the second's: re-taken at once, a fresh epoch.
-    let main = take(&second, &id.id, "main").unwrap();
+    let main = take(&second, id.id(), "main").unwrap();
     assert_eq!(main.epoch(), 2);
     assert_eq!(read_record(&e, "main").run, RUN_B);
     table(&*main).wait_attempts(1);
-    assert_eq!(read_beat(&e, &id.id).run, RUN_B, "the new run beats");
+    assert_eq!(read_beat(&e, id.id()).run, RUN_B, "the new run beats");
 }
 
 // --- the restart shortcut ------------------------------------------------------------------
@@ -386,7 +386,7 @@ fn the_restart_shortcut_re_takes_a_branch_with_unexported_rows_and_releases_the_
     let c = FakeClock::new();
     let data = e.data("a");
     let id = server_identity(&data).unwrap();
-    let me = id.id.clone();
+    let me = id.id().to_string();
     // A previous process of this server data held main and br1 and died a moment ago: its
     // records and its beat are fresh. Another server holds br2.
     let now = server_now(&e.dot, &c);
@@ -480,26 +480,26 @@ fn the_shortcut_comes_only_after_the_copy_class_renewal() {
         let data = e.data("a");
         let source = server_identity(&data).unwrap();
         let a = authority(&e.dot, &c, RUN_A, Some(lock_of(&data, &source)));
-        let held = take(&a, &source.id, "main").unwrap();
+        let held = take(&a, source.id(), "main").unwrap();
         let t = table(&*held);
         t.wait_attempts(1);
         // The server data is copied while A runs, and the copy opens: renewed first.
         let copy_data = e.root.join("server-copy");
-        let copy = copy_and_open(&data, &copy_data, how, &source.id);
+        let copy = copy_and_open(&data, &copy_data, how, source.id());
         fin_store::identity::set_dir_identity_for_test(None, None, None);
         let want = match how {
             Copy::OtherDirectory => "otherDirectory",
             Copy::OtherMachine => "otherMachine",
             Copy::SharedId => "sharedId",
         };
-        assert_eq!(copy.renewed_reason, Some(want), "{how:?}");
-        assert_ne!(copy.id, source.id);
+        assert_eq!(copy.renewed_reason(), Some(want), "{how:?}");
+        assert_ne!(copy.id(), source.id());
         // A's record names another device for the copy: judged by A's beat, held, however long.
         let b = authority(&e.dot, &c, RUN_C, Some(lock_of(&copy_data, &copy)));
         for _ in 0..6 {
             assert!(
                 matches!(
-                    take(&b, &copy.id, "main"),
+                    take(&b, copy.id(), "main"),
                     Err(LeaseState::HeldElsewhere { .. })
                 ),
                 "{how:?}"
@@ -513,9 +513,9 @@ fn the_shortcut_comes_only_after_the_copy_class_renewal() {
         // record under another run and a free beat.lock (the copy's own) pass for a restart,
         // and the shortcut takes main from the live source. Two holders of main at once.
         let skipped =
-            BeatLock::skipping_renewal_for_test(&copy_data, &project_dir(&copy_data), &source.id);
+            BeatLock::skipping_renewal_for_test(&copy_data, &project_dir(&copy_data), source.id());
         let twin = authority(&e.dot, &c, RUN_B, Some(skipped));
-        let stolen = take(&twin, &source.id, "main").expect("the shortcut takes it");
+        let stolen = take(&twin, source.id(), "main").expect("the shortcut takes it");
         assert_eq!(stolen.epoch(), 2);
         assert!(
             held.quick_check().is_ok() && stolen.quick_check().is_ok(),
@@ -526,4 +526,146 @@ fn the_shortcut_comes_only_after_the_copy_class_renewal() {
             "A finds out only at its next full fence"
         );
     }
+}
+
+// --- review fixes: beat.lock for the process's life, the let-go release, the id guard ------
+
+const SERVER_C: &str = "01jservercservercservercccc";
+
+#[test]
+fn a_fenced_table_keeps_beat_lock_while_its_leases_live_and_its_successor_shares_it() {
+    let e = env();
+    let c = FakeClock::new();
+    let data = e.data("a");
+    let id = server_identity(&data).unwrap();
+    let p1 = authority(&e.dot, &c, RUN_A, Some(lock_of(&data, &id)));
+    let main = take(&p1, id.id(), "main").unwrap();
+    let t = table(&*main);
+    t.wait_attempts(1);
+    // P1's beats fail until its one deadline passes: the table is fenced, its thread ends.
+    t.fail_beats(u32::MAX);
+    c.advance(s(20));
+    assert!(main.quick_check().is_err());
+    eventually("the fenced table's thread ends", || {
+        beat_threads_for_test(&e.dot) == 0
+    });
+    // P1 lives on (its lease object too, as an export past its fence would): beat.lock is
+    // still P1's, so P2 of the same server data follows instead of re-taking main at once.
+    let p2 = authority(&e.dot, &c, RUN_B, Some(lock_of(&data, &id)));
+    match take(&p2, id.id(), "main") {
+        Err(LeaseState::HeldElsewhere { holder, .. }) => {
+            assert!(holder.contains("beat.lock"), "{holder}")
+        }
+        other => panic!("P2 must follow, got {:?}", other.map(|l| l.epoch())),
+    }
+    assert_eq!(read_record(&e, "main").run, RUN_A);
+    assert_eq!(claims(&e, "main"), vec![1]);
+    // P1's next acquisition starts a new table under the same hold, not "another process".
+    let br1 = take(&p1, id.id(), "br1").expect("the successor table shares beat.lock");
+    let t2 = table(&*br1);
+    assert!(!Arc::ptr_eq(&t2, &t));
+    t2.wait_attempts(1);
+    assert_eq!(br1.quick_check(), Ok(1));
+    // P1 ends (every lease, fence and table of it gone): the lock is free, P2 re-takes main.
+    drop((main, br1, t, t2, p1));
+    eventually("P1's beat thread ends", || {
+        beat_threads_for_test(&e.dot) == 0
+    });
+    let main = take(&p2, id.id(), "main").expect("P1 is gone");
+    assert_eq!(main.epoch(), 2);
+}
+
+#[test]
+fn a_lease_dropped_without_release_is_released_once_no_fence_of_it_remains() {
+    let e = env();
+    let c = FakeClock::new();
+    let a = authority(&e.dot, &c, RUN_A, None);
+    let main = take(&a, OTHER, "main").unwrap();
+    let br1 = take(&a, OTHER, "br1").unwrap();
+    let t = table(&*main);
+    t.wait_attempts(1);
+    // br1 is dropped while an export still holds its fence: the fence refuses at once, but
+    // nothing is released under the export (#429); the table keeps beating for br1.
+    let fence = br1.fence();
+    drop(br1);
+    assert!(
+        fence.quick_check().is_err(),
+        "a let-go lease's fence refuses"
+    );
+    let b = authority(&e.dot, &c, RUN_B, None);
+    for _ in 0..4 {
+        beat_after(&c, &t, s(5));
+        assert!(
+            matches!(
+                take(&b, SERVER_C, "br1"),
+                Err(LeaseState::HeldElsewhere { .. })
+            ),
+            "held while the fence lives"
+        );
+    }
+    assert_eq!((t.released(), t.held()), (0, 2));
+    assert!(!read_record(&e, "br1").released);
+    // The export ends: the beat thread releases br1, and another server takes it at once,
+    // while main stays held (the table beats on). Before the fix it stayed held for good.
+    drop(fence);
+    eventually("the beat releases br1", || t.released() == 1);
+    let r = read_record(&e, "br1");
+    assert_eq!((r.run.as_str(), r.epoch, r.released), (RUN_A, 1, true));
+    assert_eq!(t.held(), 1);
+    let theirs = take(&b, SERVER_C, "br1").expect("free after the release");
+    assert_eq!(theirs.check(), Ok(2));
+    drop(theirs);
+    for _ in 0..8 {
+        beat_after(&c, &t, s(5));
+    }
+    assert_eq!(main.quick_check(), Ok(1));
+    assert_eq!(t.released(), 1);
+}
+
+#[test]
+fn a_lease_dropped_on_a_fenced_table_is_not_released() {
+    let e = env();
+    let c = FakeClock::new();
+    let a = authority(&e.dot, &c, RUN_A, None);
+    let main = take(&a, OTHER, "main").unwrap();
+    let br1 = take(&a, OTHER, "br1").unwrap();
+    let t = table(&*main);
+    t.wait_attempts(1);
+    t.fail_beats(u32::MAX);
+    c.advance(s(20));
+    assert!(main.quick_check().is_err());
+    drop(br1);
+    eventually("the fenced table's thread ends", || {
+        beat_threads_for_test(&e.dot) == 0
+    });
+    std::thread::sleep(ms(30));
+    assert_eq!(t.released(), 0);
+    assert!(
+        !read_record(&e, "br1").released,
+        "a fenced table writes nothing"
+    );
+}
+
+#[test]
+fn the_restart_shortcut_serves_only_the_id_the_renewal_left() {
+    let e = env();
+    let c = FakeClock::new();
+    let data = e.data("a");
+    let id = server_identity(&data).unwrap();
+    // A fresh record and beat of another server id under another run: beat.lock (taken for
+    // `id`) proves nothing about it, so it is judged by its beat like anyone's.
+    let now = server_now(&e.dot, &c);
+    put_record(&e, "main", OTHER, RUN_OLD, 3, now);
+    put_beat(&e.leases(), OTHER, RUN_OLD, 40, now);
+    let a = authority(&e.dot, &c, RUN_C, Some(lock_of(&data, &id)));
+    assert!(
+        matches!(
+            take(&a, OTHER, "main"),
+            Err(LeaseState::HeldElsewhere { .. })
+        ),
+        "no shortcut for a holder other than the lock's id"
+    );
+    let r = read_record(&e, "main");
+    assert_eq!((r.run.as_str(), r.epoch), (RUN_OLD, 3));
+    assert!(claims(&e, "main").is_empty());
 }

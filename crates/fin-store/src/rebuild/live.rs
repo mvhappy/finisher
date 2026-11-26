@@ -324,12 +324,7 @@ impl Store {
             project_dir: self.project_dir.clone(),
             folder: self.folder.clone(),
             file,
-            identity: ServerIdentity {
-                id: self.server_id.clone(),
-                renewed: None,
-                renewed_reason: None,
-                shortcut_ok: false,
-            },
+            identity: ServerIdentity::without_shortcut(self.server_id.clone()),
             kind: self.storage_kind(),
             opts: OpenOptions::default(),
             at: fingerprint(self).ok()?,

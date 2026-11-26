@@ -324,7 +324,7 @@ impl Store {
                 && storage_kind::local_disk::is_local_disk(data_dir);
             let lock = ServerLock {
                 path: data_dir.join("lease.lock"),
-                shortcut: identity.shortcut_ok && local,
+                shortcut: identity.shortcut_ok() && local,
             };
             let beat = BeatLock::after_renewal(server_data, data_dir, &identity, local);
             (params.clone(), lock, project_id.clone(), beat)
@@ -340,8 +340,8 @@ impl Store {
             db_path,
             project_dir: project_dir.to_path_buf(),
             folder,
-            server_id: identity.id,
-            identity_note: identity.renewed,
+            server_id: identity.id().to_string(),
+            identity_note: identity.renewed().map(str::to_owned),
             export: export::ExportState::default(),
             import: import::ImportState::with_kind(kind),
             storage_warning,

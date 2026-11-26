@@ -22,15 +22,18 @@
 //! **`beat.lock`** ([`BeatLock`], spec 4 §4.9.3 "The OS lock"; U2 stage 3 Task 3) is the same
 //! kind of lock for the per-branch leases, beside `lease.lock` until the store switches
 //! (Task 5a): `<server-data>/projects/<id>/beat.lock`, held by the one process of a server data
-//! that beats the project ([`super::scheduler`]) for as long as it beats. A record naming our
+//! that beats the project ([`super::scheduler`]), for as long as anything of its branch leases
+//! lives in that process ([`BeatHold`]: a fenced table's leases keep it). A record naming our
 //! device hash under another `run` while the lock is ours proves that run's process gone: the
-//! restart shortcut per branch. It is built only from a [`ServerIdentity`], which only
-//! [`crate::server_identity`] makes, after the copy-class renewal (`otherMachine`,
+//! restart shortcut per branch. It is built only from a [`ServerIdentity`] that may serve it,
+//! which only [`crate::server_identity`] makes, after the copy-class renewal (`otherMachine`,
 //! `otherDirectory`, `sharedId`): a copied server data has a new id by then, so it never takes
 //! its source's records as its own (judge, 2026-11-26).
 
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::ServerIdentity;
 
@@ -62,8 +65,8 @@ impl BeatLock {
         BeatLock {
             path: data_dir.join(BEAT_LOCK),
             server_data: server_data.to_path_buf(),
-            id: identity.id.clone(),
-            shortcut: identity.shortcut_ok && local,
+            id: identity.id().to_string(),
+            shortcut: identity.shortcut_ok() && local,
         }
     }
 
@@ -96,6 +99,42 @@ pub struct ServerLock {
 /// A held lock (released when dropped).
 #[derive(Debug)]
 pub(crate) struct Held(#[allow(dead_code)] File);
+
+/// `beat.lock` held by this process for one run (spec 4 §4.9.3: "for its whole life"): shared
+/// by every table of that run on the lock and every lease and fence of those tables, so it
+/// goes only when the last of them does. A fenced table keeps it while its leases live (an
+/// export past its fence among them, as `lease.lock` for #429), and its successor in this
+/// process takes the same hold instead of finding its own lock busy.
+pub(crate) type BeatHold = Arc<Held>;
+
+/// This process's `beat.lock` holds, by lock path and run.
+type Holds = Mutex<HashMap<(PathBuf, String), Weak<Held>>>;
+
+fn holds() -> &'static Holds {
+    static HOLDS: OnceLock<Holds> = OnceLock::new();
+    HOLDS.get_or_init(Mutex::default)
+}
+
+/// `beat.lock` at `path` for run `run`: the hold this process already has for it, or the lock
+/// taken now (module docs). `Busy`: another process (another run) holds it.
+pub(crate) fn hold_beat(path: &Path, run: &str) -> Result<Option<BeatHold>, ()> {
+    let key = (path.to_path_buf(), run.to_string());
+    let mut h = super::clock::lock(holds());
+    if let Some(held) = h.get(&key).and_then(Weak::upgrade) {
+        return Ok(Some(held));
+    }
+    h.retain(|_, w| w.strong_count() > 0);
+    match try_lock(path) {
+        Attempt::Locked(l) => {
+            let held = Arc::new(l);
+            h.insert(key, Arc::downgrade(&held));
+            Ok(Some(held))
+        }
+        Attempt::Busy => Err(()),
+        // A lock that cannot be taken proves nothing: no hold, no shortcut.
+        Attempt::Failed => Ok(None),
+    }
+}
 
 pub(crate) enum Attempt {
     Locked(Held),
