@@ -17,7 +17,10 @@
 //!   that names our server id and epoch (a copy made while held).
 //!
 //! The release's own write and read-back of `lease.json` go through the handle on Unix
-//! (`openat`), so a folder swapped in after its last look is never written.
+//! (`openat`), so a folder swapped in after its last look is never written. A branch lease's
+//! releases and mends do the same with `leases/<b>.json` (`openat` of `leases`, then of the
+//! record: [`Acquired::read_lease_file`], [`Acquired::write_lease_file`];
+//! `super::branch::ours`).
 //!
 //! When no identity could be taken (a file system without one), the path is used, as before.
 
@@ -113,8 +116,7 @@ impl Acquired {
         #[cfg(unix)]
         {
             let _ = path;
-            crate::fsio::read_uncached_by(&|flags| self.open_record(libc::O_RDONLY | flags))
-                .map_err(no_stale_retry)
+            read_at(&self.handle, super::record::FILE)
         }
         #[cfg(not(unix))]
         {
@@ -128,23 +130,7 @@ impl Acquired {
         #[cfg(unix)]
         {
             let _ = path;
-            let mut attempt = 0;
-            loop {
-                let wrote = self
-                    .open_record(libc::O_WRONLY)
-                    .and_then(|mut f| {
-                        f.write_all(bytes)?;
-                        crate::fsio::sync_file(&f)
-                    })
-                    .map_err(no_stale_retry);
-                match wrote {
-                    Err(e) if attempt < crate::fsio::RETRIES && crate::fsio::is_transient(&e) => {
-                        attempt += 1;
-                        std::thread::sleep(crate::fsio::RETRY_DELAY);
-                    }
-                    other => return other,
-                }
-            }
+            write_at(&|| self.handle.try_clone(), super::record::FILE, bytes)
         }
         #[cfg(not(unix))]
         {
@@ -152,20 +138,90 @@ impl Acquired {
         }
     }
 
-    /// `lease.json` beside the handle (`openat`), never through a link.
-    #[cfg(unix)]
-    fn open_record(&self, flags: libc::c_int) -> io::Result<File> {
-        use std::os::fd::{AsRawFd, FromRawFd};
-        let name = std::ffi::CString::new(super::record::FILE).map_err(io::Error::other)?;
-        let flags = flags | libc::O_CLOEXEC | libc::O_NOFOLLOW;
-        // SAFETY: `handle` owns its descriptor for the whole call and `name` is a C string.
-        let fd = unsafe { libc::openat(self.handle.as_raw_fd(), name.as_ptr(), flags) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
+    /// `name` in `leases/` of the folder acquired, read uncached: through the handle on Unix
+    /// (`openat` of `leases`, then of `name`, never through a link), else at `path`.
+    pub(super) fn read_lease_file(&self, name: &str, path: &Path) -> io::Result<Vec<u8>> {
+        #[cfg(unix)]
+        {
+            let _ = path;
+            read_at(&self.open_leases().map_err(no_stale_retry)?, name)
         }
-        // SAFETY: `openat` returned a new descriptor that nothing else owns.
-        Ok(unsafe { File::from_raw_fd(fd) })
+        #[cfg(not(unix))]
+        {
+            let _ = name;
+            crate::fsio::read_uncached_once(path)
+        }
     }
+
+    /// [`crate::fsio::write_in_place`] of `name` in `leases/` of the folder acquired: through
+    /// the handle on Unix (never creating it, never through a link), else at `path`.
+    pub(super) fn write_lease_file(&self, name: &str, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let _ = path;
+            write_at(&|| self.open_leases(), name, bytes)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = name;
+            crate::fsio::write_in_place(path, bytes)
+        }
+    }
+
+    /// `leases/` beside the handle (`openat`), a directory, never through a link.
+    #[cfg(unix)]
+    fn open_leases(&self) -> io::Result<File> {
+        open_at(
+            &self.handle,
+            super::names::LEASES_DIR,
+            libc::O_RDONLY | libc::O_DIRECTORY,
+        )
+    }
+}
+
+/// `name` in the directory `dir`, read uncached through `openat`.
+#[cfg(unix)]
+fn read_at(dir: &File, name: &str) -> io::Result<Vec<u8>> {
+    crate::fsio::read_uncached_by(&|flags| open_at(dir, name, libc::O_RDONLY | flags))
+        .map_err(no_stale_retry)
+}
+
+/// `bytes` written in place over the start of `name` in the directory `dir` opens (reopened
+/// for each attempt), then synced, retrying transient errors as `fsio::write_in_place` does.
+#[cfg(unix)]
+fn write_at(dir: &dyn Fn() -> io::Result<File>, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        let wrote = dir()
+            .and_then(|d| open_at(&d, name, libc::O_WRONLY))
+            .and_then(|mut f| {
+                f.write_all(bytes)?;
+                crate::fsio::sync_file(&f)
+            })
+            .map_err(no_stale_retry);
+        match wrote {
+            Err(e) if attempt < crate::fsio::RETRIES && crate::fsio::is_transient(&e) => {
+                attempt += 1;
+                std::thread::sleep(crate::fsio::RETRY_DELAY);
+            }
+            other => return other,
+        }
+    }
+}
+
+/// `name` beside the directory `dir` (`openat`), never through a link and never created.
+#[cfg(unix)]
+fn open_at(dir: &File, name: &str, flags: libc::c_int) -> io::Result<File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let name = std::ffi::CString::new(name).map_err(io::Error::other)?;
+    let flags = flags | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+    // SAFETY: `dir` owns its descriptor for the whole call and `name` is a C string.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `openat` returned a new descriptor that nothing else owns.
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 impl Acquired {

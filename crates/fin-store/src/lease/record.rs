@@ -317,11 +317,22 @@ pub(crate) fn read_settled_with(
 
 /// A branch's record at `path`, uncached, re-read as [`read_settled`] does.
 pub(crate) fn read_branch_settled(path: &Path) -> io::Result<Seen<BranchRecord>> {
+    read_branch_settled_with(path, &|| fsio::read_uncached_once(path))
+}
+
+/// [`read_branch_settled`], the bytes read by `bytes` (a release reads through the folder's
+/// handle, `super::folder`). `path` names the record, for test faults.
+pub(crate) fn read_branch_settled_with(
+    path: &Path,
+    bytes: &dyn Fn() -> io::Result<Vec<u8>>,
+) -> io::Result<Seen<BranchRecord>> {
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = path;
     #[cfg(any(test, feature = "test-hooks"))]
     let faults = || injected_branch(path);
     #[cfg(not(any(test, feature = "test-hooks")))]
     let faults = || None;
-    settled(&|| read_faulted(&|| fsio::read_uncached_once(path), decode_branch, &faults))
+    settled(&|| read_faulted(bytes, decode_branch, &faults))
 }
 
 fn settled<R>(read: &dyn Fn() -> io::Result<Seen<R>>) -> io::Result<Seen<R>> {

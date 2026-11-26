@@ -514,6 +514,8 @@ fn re_taking_our_own_released_record_needs_no_directory_cache_wait() {
     // Released idle (the beat's write), then re-taken.
     f.beats(&t, 6);
     eventually("idle release", || f.record("main").released);
+    // Its release done (the claims re-checked after the write): no longer live here.
+    eventually("the lease learns it", || !held(&*l));
     let again = f.take("main");
     assert!(again.epoch() > first);
     assert_eq!(again.previous().record.as_deref(), Some(me.as_str()));

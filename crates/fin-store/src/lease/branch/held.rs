@@ -30,7 +30,6 @@
 //! ([`BranchLease::release`]) is handed to the table like a lease dropped while held.
 
 use std::any::Any;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,8 +37,6 @@ use std::time::{Duration, Instant};
 use super::super::activity::Activity;
 use super::super::authority::{FenceVerdict, HeldLease, LeaseFence};
 use super::super::clock::{ServerClock, lock};
-use super::super::folder::Acquired;
-use super::super::names;
 use super::super::record::BranchRecord;
 use super::super::registry;
 use super::super::scheduler::{Handle, Released};
@@ -66,9 +63,6 @@ pub(super) struct Inner {
     parts: Arc<Parts>,
     /// The table this lease is an entry of, which beats for it.
     sched: Arc<Handle>,
-    /// `.finisher/` as acquired: the folder, not its path (#629, `super::super::folder`).
-    dot: PathBuf,
-    acquired: Option<Acquired>,
 }
 
 pub(super) struct Status {
@@ -94,7 +88,8 @@ impl BranchLease {
         let (key, acquired) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
         let epoch = mine.epoch;
         let ours = Arc::new(Ours {
-            dir: dot.join(names::LEASES_DIR),
+            dot: dot.to_path_buf(),
+            acquired: acquired.map(Arc::new),
             branch: branch.to_string(),
             mine,
             params,
@@ -124,8 +119,6 @@ impl BranchLease {
                 let_go,
                 parts: parts.clone(),
                 sched,
-                dot: dot.to_path_buf(),
-                acquired,
             }),
         };
         // A table fenced since this attempt joined it: the lease is lost from the start.
@@ -202,18 +195,27 @@ impl BranchLease {
     /// effort) and hands the release to the table, which retries it from the next beat on
     /// (the caller never re-sends); until it lands the record reads held, beaten for.
     ///
-    /// The project folder renamed away while held (#629, as the project lease's): its path no
-    /// longer reaches the folder acquired, where it is now (`super::super::folder::Acquired`) the
-    /// release's own looks run there (the record still ours, no young claim above), within the
-    /// table's self-fence deadline, and the release is written there, by path; a failure there
-    /// is not retried. Never another folder's record put at the old path.
+    /// The release runs at the folder acquired (#629, [`Ours::site`]): never another folder's
+    /// record put at the path, even a copy naming our server id and epoch. The project folder
+    /// renamed away while held (its path no longer reaches the folder acquired, found where it
+    /// is now), the release's own looks run there (the record still ours, no young claim
+    /// above), within the table's self-fence deadline; a failure there is not retried, and
+    /// the lease is lost. A folder acquired that cannot be found releases nothing.
     pub fn release(self) -> bool {
         let inner = &self.inner;
         let _io = lock(&inner.io);
-        let moved = inner.moved_to();
-        let fenced = match &moved {
-            Some(_) => inner.sched.deadline(),
-            None => inner.check_locked(None).map(|_| ()),
+        let Some(site) = inner.ours.site() else {
+            inner.set_lost(LeaseLost::lost(
+                LostKind::Evidence,
+                "the folder this lease was acquired in cannot be found",
+            ));
+            return false;
+        };
+        let moved = site.moved();
+        let fenced = if moved {
+            inner.sched.deadline()
+        } else {
+            inner.check_locked(None).map(|_| ())
         };
         if fenced.is_err() {
             return false;
@@ -222,10 +224,7 @@ impl BranchLease {
         // Its fences refuse (let go) whatever the write does; no trust is left either way.
         let (branch, epoch) = (&inner.ours.branch, inner.ours.mine.epoch);
         inner.sched.untrust(branch, epoch);
-        let done = match &moved {
-            Some(dir) => inner.ours.at(dir).release(&mut || {}),
-            None => inner.ours.release(&mut || {}),
-        };
+        let done = site.release(&mut || {});
         inner.sched.untrust(branch, epoch);
         match done {
             Released::Written => {
@@ -239,7 +238,14 @@ impl BranchLease {
                 ));
                 false
             }
-            Released::Retry if moved.is_some() => false,
+            // Not handed to the table: its retries would look at the path.
+            Released::Retry if moved => {
+                inner.set_lost(LeaseLost::lost(
+                    LostKind::Evidence,
+                    "its folder moved away from its path, and its release there failed",
+                ));
+                false
+            }
             // Still held: `drop` hands it to the table.
             Released::Retry => {
                 lock(&inner.status).retry_release = true;
@@ -293,13 +299,6 @@ impl std::fmt::Debug for BranchLease {
 }
 
 impl Inner {
-    /// `leases/` of the folder acquired, when its path no longer reaches it and it is found
-    /// elsewhere (#629).
-    fn moved_to(&self) -> Option<PathBuf> {
-        let a = self.acquired.as_ref().filter(|a| !a.is_at(&self.dot))?;
-        a.locate(&self.dot).ok().map(|d| d.join(names::LEASES_DIR))
-    }
-
     /// Lost before, the table's one deadline passed (or it found a twin), or a fence pass found
     /// evidence against it.
     fn deadline(&self) -> Result<(), LeaseLost> {

@@ -39,7 +39,11 @@ impl LetGo for Dropped {
     /// own release torn is mended, #55), under the lease's I/O.
     fn release(&self, before_write: &mut dyn FnMut()) -> Released {
         let _io = lock(&self.io);
-        self.ours.release(before_write)
+        // The folder acquired not found: nothing is released (held until stale).
+        match self.ours.site() {
+            Some(site) => site.release(before_write),
+            None => Released::NotOurs,
+        }
     }
 }
 
@@ -98,7 +102,10 @@ impl Idle for Parts {
             return None;
         }
         untrust();
-        let done = self.ours.release(before_write);
+        let done = match self.ours.site() {
+            Some(site) => site.release(before_write),
+            None => Released::Retry,
+        };
         untrust();
         match done {
             Released::Written => {
@@ -137,6 +144,8 @@ impl Mend for Parts {
         if self.let_go.load(Ordering::SeqCst) || lock(&self.status).lost.is_some() {
             return false;
         }
-        self.ours.mend_held(seen, before_write)
+        self.ours
+            .site_here()
+            .is_some_and(|site| site.mend_held(seen, before_write))
     }
 }
