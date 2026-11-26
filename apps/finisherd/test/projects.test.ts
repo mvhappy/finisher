@@ -272,12 +272,19 @@ describe("ProjectRegistry", () => {
     // Queued for the JS thread before the subscriber reads the status: that status covers them.
     engine.emitRewoundForTest("main", 1);
     engine.emitRewoundForTest("main", 2);
-    const two = Effect.runFork(r.events(projectId).pipe(Stream.take(2), Stream.runCollect));
+    // Up to the first rewind: a new project's own status changes (its `busy` ending, which under
+    // load comes after the status is read, #401) may come before it, and are not what is tested.
+    const upTo = Effect.runFork(
+      r.events(projectId).pipe(
+        Stream.takeUntil((e) => e.type === "rewound"),
+        Stream.runCollect,
+      ),
+    );
     await new Promise((res) => setTimeout(res, 300));
     engine.emitRewoundForTest("main", 9);
-    const items = (await Effect.runPromise(Fiber.join(two))) as ReadonlyArray<{ type: string; fromRev?: number }>;
+    const items = (await Effect.runPromise(Fiber.join(upTo))) as ReadonlyArray<{ type: string; fromRev?: number }>;
     expect(items[0]?.type).toBe("status");
-    expect(items[1]).toMatchObject({ type: "rewound", fromRev: 9 });
+    expect(items.filter((e) => e.type !== "status")).toMatchObject([{ type: "rewound", fromRev: 9 }]);
   });
 
   // #762: the engine's `rebuilt` event (a manual rebuild here; a seed rebuild's swap too) reaches

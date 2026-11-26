@@ -50,6 +50,7 @@ use fin_core::layout::TextMeasurer;
 use serde_json::json;
 
 use crate::folder::{Backends, LocalFolder, SegmentStore};
+use crate::lease::authority::FolderLeaseAuthority;
 use crate::lease::{MonoClock, Params, ServerLock, SystemClock};
 use crate::project_file::{self, ProjectFile};
 use crate::storage_kind::{self, StorageKind};
@@ -281,16 +282,21 @@ impl Store {
         (kind, storage_warning): (StorageKind, Option<String>),
         opts: &OpenOptions,
     ) -> Store {
-        let mut ctl = tick::LeaseCtl::new(opts.params(kind));
-        // `<server-data>/projects/<id>/lease.lock`; the restart shortcut only where an OS lock
-        // means something (local storage).
-        let data_dir = db_path.parent().unwrap_or(Path::new("."));
-        ctl.server_lock = Some(ServerLock {
-            path: data_dir.join("lease.lock"),
-            shortcut: identity.shortcut_ok
-                && storage_kind::detect(data_dir, None) == StorageKind::Local
-                && storage_kind::local_disk::is_local_disk(data_dir),
+        let params = opts.params(kind);
+        let authority = opts.backends.authority.clone().unwrap_or_else(|| {
+            // `<server-data>/projects/<id>/lease.lock`; the restart shortcut only where an OS
+            // lock means something (local storage).
+            let data_dir = db_path.parent().unwrap_or(Path::new("."));
+            let lock = ServerLock {
+                path: data_dir.join("lease.lock"),
+                shortcut: identity.shortcut_ok
+                    && storage_kind::detect(data_dir, None) == StorageKind::Local
+                    && storage_kind::local_disk::is_local_disk(data_dir),
+            };
+            let dot = project_dir.join(".finisher");
+            Arc::new(FolderLeaseAuthority::new(&dot, params.clone(), Some(lock)))
         });
+        let ctl = tick::LeaseCtl::new(params, authority);
         let commits = Arc::new(crate::rebuild::Commits::default());
         let mut conn = conn;
         crate::rebuild::watch_commits(&mut conn, &commits);

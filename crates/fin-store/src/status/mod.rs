@@ -432,7 +432,7 @@ impl Store {
                 Gate::Pending { .. } => Some(ReadOnlyReason::CatchingUp),
             };
         }
-        match (self.lease(), &self.ctl.seen) {
+        match (self.export.lease.real(), &self.ctl.seen) {
             (None, LeaseState::HeldElsewhere { .. } | LeaseState::Stale { .. }) => {
                 Some(ReadOnlyReason::LeaseHeld)
             }

@@ -1,12 +1,14 @@
 //! Export cadence, the lease seen by export, and the temp-file sweep.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use fin_core::CoreError;
 
 use crate::folder::{FolderKey, SegmentStore};
-use crate::lease::{Lease, LeaseFence};
+use crate::lease::LeaseLost;
+use crate::lease::authority::{HeldLease, LeaseFence};
 use crate::names;
 use crate::storage_kind::StorageKind;
 
@@ -65,70 +67,65 @@ impl ExportPolicy {
 
 /// The lease as the store sees it: commit and export ask [`StoreLease::check`] for the epoch
 /// right before writing, and refuse when it fails. There is no way to get an epoch without
-/// that check.
+/// that check. `None`: this server does not hold the lease (it follows, or lost it), and
+/// nothing is written. The store is the lease's only owner: replacing it with `None` lets the
+/// lease go (dropping a [`HeldLease`] releases nothing).
 #[derive(Debug, Default)]
-pub(crate) enum StoreLease {
-    /// This server does not hold the lease (it follows, or lost it): nothing is written.
-    #[default]
-    NotHeld,
-    /// A real lease (lease v3).
-    Lease(Lease),
-    /// Test hook: a lease at `epoch`, held or lost.
-    #[cfg(any(test, feature = "test-hooks"))]
-    Fixed { epoch: u64, held: bool },
+pub(crate) struct StoreLease(pub(crate) Option<Box<dyn HeldLease>>);
+
+/// Why there is no epoch while no lease is held (`LEASE_LOST`; the reason reaches clients in
+/// its details).
+fn not_held() -> CoreError {
+    CoreError::from(LeaseLost {
+        transient: false,
+        reason: "this server does not hold the lease".to_string(),
+    })
 }
 
 impl StoreLease {
-    /// The in-memory part of [`StoreLease::check`] ([`Lease::quick_check`]): for use under a
-    /// database lock and per temp-file delete. No folder I/O.
+    pub(crate) fn held(lease: Box<dyn HeldLease>) -> StoreLease {
+        StoreLease(Some(lease))
+    }
+
+    /// The in-memory part of [`StoreLease::check`] ([`HeldLease::quick_check`]): for use under
+    /// a database lock and per temp-file delete. No folder I/O.
     pub(crate) fn quick_check(&self) -> Result<u64, CoreError> {
-        match self {
-            StoreLease::Lease(l) => l.quick_check().map_err(CoreError::from),
-            other => other.check(),
+        match &self.0 {
+            Some(l) => l.quick_check().map_err(CoreError::from),
+            None => Err(not_held()),
         }
     }
 
-    /// [`Lease::check_recent`]: a full check up to `max_age` old is trusted (commits only).
+    /// [`HeldLease::check_recent`]: a full check up to `max_age` old is trusted (commits only).
     pub(crate) fn check_recent(&self, max_age: Duration) -> Result<u64, CoreError> {
-        match self {
-            StoreLease::Lease(l) => l.check_recent(max_age).map_err(CoreError::from),
-            other => other.check(),
+        match &self.0 {
+            Some(l) => l.check_recent(max_age).map_err(CoreError::from),
+            None => Err(not_held()),
         }
     }
 
     /// The current epoch if this server may write now, else why not (`LEASE_LOST`).
     pub(crate) fn check(&self) -> Result<u64, CoreError> {
-        match self {
-            StoreLease::NotHeld => Err(CoreError::from(crate::lease::LeaseLost {
-                transient: false,
-                reason: "this server does not hold the lease".to_string(),
-            })),
-            StoreLease::Lease(l) => l.check().map_err(CoreError::from),
-            #[cfg(any(test, feature = "test-hooks"))]
-            StoreLease::Fixed { epoch, held: true } => Ok(*epoch),
-            #[cfg(any(test, feature = "test-hooks"))]
-            StoreLease::Fixed { held: false, .. } => {
-                Err(CoreError::from(crate::lease::LeaseLost {
-                    transient: false,
-                    reason: "the test lease is lost".to_string(),
-                }))
-            }
+        match &self.0 {
+            Some(l) => l.check().map_err(CoreError::from),
+            None => Err(not_held()),
         }
     }
-}
 
-impl StoreLease {
     /// The fence of the lease in force, for folder I/O run without the store ([`Fence`]).
     pub(crate) fn fence(&self) -> Fence {
-        match self {
-            StoreLease::NotHeld => Fence::NotHeld,
-            StoreLease::Lease(l) => Fence::Lease(l.fence()),
-            #[cfg(any(test, feature = "test-hooks"))]
-            StoreLease::Fixed { epoch, held } => Fence::Fixed {
-                epoch: *epoch,
-                held: *held,
-            },
+        Fence(self.0.as_ref().map(|l| l.fence()))
+    }
+
+    /// The lease in force unless it is a test lease (`Store::set_test_lease`): the one a poll
+    /// re-checks, a lost one is dropped, and a newer format or a twin lets go of.
+    pub(crate) fn real(&self) -> Option<&dyn HeldLease> {
+        let l = self.0.as_deref()?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        if l.as_any().is::<crate::lease::authority::FixedLease>() {
+            return None;
         }
+        Some(l)
     }
 }
 
@@ -136,55 +133,30 @@ impl StoreLease {
 /// lock (`crate::tick`), and every write in it is fenced by the lease that was in force when it
 /// was planned. One that the store let go (or replaced) since fails ([`LeaseFence`]).
 #[derive(Clone)]
-pub(crate) enum Fence {
-    NotHeld,
-    Lease(LeaseFence),
-    #[cfg(any(test, feature = "test-hooks"))]
-    Fixed {
-        epoch: u64,
-        held: bool,
-    },
-}
+pub(crate) struct Fence(Option<Arc<dyn LeaseFence>>);
 
 impl Fence {
-    fn not_held() -> CoreError {
-        CoreError::from(crate::lease::LeaseLost {
-            transient: false,
-            reason: "this server does not hold the lease".to_string(),
-        })
-    }
-
     /// [`StoreLease::check`] (folder I/O).
     pub(crate) fn check(&self) -> Result<u64, CoreError> {
-        match self {
-            Fence::NotHeld => Err(Fence::not_held()),
-            Fence::Lease(l) => l.check().map_err(CoreError::from),
-            #[cfg(any(test, feature = "test-hooks"))]
-            Fence::Fixed { epoch, held } => StoreLease::Fixed {
-                epoch: *epoch,
-                held: *held,
-            }
-            .check(),
+        match &self.0 {
+            Some(f) => f.check().map_err(CoreError::from),
+            None => Err(not_held()),
         }
     }
 
     /// [`StoreLease::quick_check`] (in memory).
     pub(crate) fn quick_check(&self) -> Result<u64, CoreError> {
-        match self {
-            Fence::Lease(l) => l.quick_check().map_err(CoreError::from),
-            other => other.check(),
+        match &self.0 {
+            Some(f) => f.quick_check().map_err(CoreError::from),
+            None => Err(not_held()),
         }
     }
 
     /// Whether `lease` (the store's now) is still the lease this fence was taken from.
     pub(crate) fn is_current(&self, lease: &StoreLease) -> bool {
-        match (self, lease) {
-            (Fence::NotHeld, StoreLease::NotHeld) => true,
-            (Fence::Lease(f), StoreLease::Lease(l)) => f.is(l),
-            #[cfg(any(test, feature = "test-hooks"))]
-            (Fence::Fixed { epoch, held }, StoreLease::Fixed { epoch: e, held: h }) => {
-                epoch == e && held == h
-            }
+        match (&self.0, &lease.0) {
+            (None, None) => true,
+            (Some(f), Some(l)) => f.is(l.as_ref()),
             _ => false,
         }
     }

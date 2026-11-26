@@ -72,6 +72,9 @@ export async function run() {
   live.tmp = tmp;
   const temp = privateTemp(join(tmp, "t"));
   const tempEnv = WIN ? { TEMP: temp, TMP: temp } : {};
+  // No GPU shader cache warm-up (#453): a background `media.shaderCache` job that under load
+  // outlasted the wait for jobs in flight before purge --all (step 7); auth has no use for it.
+  const serverEnv = { ...tempEnv, FIN_SHADER_CACHE: "off" };
   const sd = join(tmp, "s");
   const project = join(tmp, "auth project");
   const servers = [];
@@ -80,7 +83,7 @@ export async function run() {
   let server;
   let squatter;
   try {
-    server = await startServer(sd, tempEnv);
+    server = await startServer(sd, serverEnv);
     servers.push(server);
     /** `fin` as `local` (no credential file), expecting success. */
     const local = (args, cwd = project) => fin(sd, cwd, args, tempEnv);
@@ -346,7 +349,7 @@ export async function run() {
     })();
     await sleep(100);
     stderrs.push(server.stderr());
-    server = await startServer(sd, tempEnv);
+    server = await startServer(sd, serverEnv);
     servers.push(server);
     await sleep(300);
     stop = true;
