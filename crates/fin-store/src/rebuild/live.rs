@@ -144,9 +144,11 @@ fn fingerprint(store: &Store) -> Result<Fingerprint, StoreError> {
 }
 
 /// Row changes of a connection: `pending` in the open transaction, `committed` once it
-/// commits (a rollback drops `pending`). A `ROLLBACK TO` inside a transaction is not seen:
-/// its rows count when the transaction commits (a build discarded once more, never one
-/// swapped in over a change). Every table has rowids, so the update hook sees each change.
+/// commits (a rollback drops `pending`). A `ROLLBACK TO` is not seen by the hooks: whoever
+/// issues one puts `pending` back to what it was at the savepoint ([`rows_pending`],
+/// [`restore_rows_pending`]), or its undone rows would count when the transaction commits and
+/// discard a build for nothing (#762). Every table has rowids, so the update hook sees each
+/// change.
 #[derive(Debug, Default)]
 pub(crate) struct Commits {
     pending: std::sync::atomic::AtomicU64,
@@ -156,10 +158,27 @@ pub(crate) struct Commits {
     blind: AtomicBool,
 }
 
+/// The SQL functions through which a savepoint's owner reads and puts back
+/// [`Commits::pending`] on a connection that has none of the store's state at hand.
+const PENDING_FN: &str = "fin_rows_pending";
+const RESTORE_FN: &str = "fin_restore_rows_pending";
+
 /// Counts the rows `conn` changes in committed transactions into `commits` (the store's
 /// connection, at open and after every reconnect).
 pub(crate) fn watch_commits(conn: &mut Connection, commits: &Arc<Commits>) {
+    use rusqlite::functions::FunctionFlags;
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DIRECTONLY;
     let (u, c, r) = (commits.clone(), commits.clone(), commits.clone());
+    let (read, put) = (commits.clone(), commits.clone());
+    let readable = conn.create_scalar_function(PENDING_FN, 0, flags, move |_| {
+        Ok(i64::try_from(read.pending.load(Ordering::SeqCst)).unwrap_or(i64::MAX))
+    });
+    let restorable = conn.create_scalar_function(RESTORE_FN, 1, flags, move |ctx| {
+        let n: i64 = ctx.get(0)?;
+        put.pending
+            .store(u64::try_from(n).unwrap_or(0), Ordering::SeqCst);
+        Ok(n)
+    });
     let installed = conn.update_hook(Some(
         move |_: rusqlite::hooks::Action, _: &str, _: &str, _: i64| {
             u.pending.fetch_add(1, Ordering::SeqCst);
@@ -173,9 +192,28 @@ pub(crate) fn watch_commits(conn: &mut Connection, commits: &Arc<Commits>) {
     let rolled = conn.rollback_hook(Some(move || {
         r.pending.store(0, Ordering::SeqCst);
     }));
-    if installed.is_err() || committed.is_err() || rolled.is_err() {
+    if [installed, committed, rolled, readable, restorable]
+        .iter()
+        .any(Result::is_err)
+    {
         commits.blind.store(true, Ordering::SeqCst);
     }
+}
+
+/// The rows changed so far in `conn`'s open transaction, if `conn` counts them
+/// ([`watch_commits`]; a build's own connection does not).
+pub(crate) fn rows_pending(conn: &Connection) -> Option<i64> {
+    conn.query_row(&format!("SELECT {PENDING_FN}()"), [], |r| r.get(0))
+        .ok()
+}
+
+/// After a `ROLLBACK TO` that undid the rows changed since [`rows_pending`] answered `at`.
+/// Should this fail, the undone rows still count: a build discarded once more, never one
+/// swapped in over a change.
+pub(crate) fn restore_rows_pending(conn: &Connection, at: i64) {
+    let _ = conn.query_row(&format!("SELECT {RESTORE_FN}(?1)"), [at], |r| {
+        r.get::<_, i64>(0)
+    });
 }
 
 /// The in-session seed rebuild, to run off the store (module docs).
@@ -463,5 +501,36 @@ mod tests {
         assert!(!transient(&sqlite(IOERR_DATA)));
         assert!(!transient(&sqlite(IOERR_CORRUPTFS)));
         assert!(!transient(&sqlite(rusqlite::ffi::SQLITE_CORRUPT)));
+    }
+
+    /// A savepoint rolled back inside a transaction that commits (a failed replay step or
+    /// `diffs::fill`) leaves the store's change count as if it never ran, alone or inside
+    /// another transaction: the build's fingerprint still matches and is not discarded (#762).
+    #[test]
+    fn a_rolled_back_savepoint_does_not_count_as_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, dir) = (tmp.path().join("data"), tmp.path().join("p"));
+        let s = Store::create(&data, &dir, "Demo", fin_core::Rational::from_int(30), None).unwrap();
+        let failing = |key: &str| {
+            crate::diffs::savepoint(&s.conn, "t", || -> Result<(), StoreError> {
+                crate::db::set_meta(&s.conn, key, "x")?;
+                Err(CoreError::new("TEST_FAULT", "undone").into())
+            })
+            .unwrap_err();
+        };
+        let at = fingerprint(&s).unwrap();
+        failing("alone");
+        assert_eq!(fingerprint(&s).unwrap(), at, "a savepoint alone");
+        s.conn.execute_batch("BEGIN").unwrap();
+        failing("inside");
+        s.conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(fingerprint(&s).unwrap(), at, "inside a transaction");
+        // What stays is counted: one row kept, one undone.
+        s.conn.execute_batch("BEGIN").unwrap();
+        crate::db::set_meta(&s.conn, "kept", "x").unwrap();
+        failing("undone");
+        s.conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(fingerprint(&s).unwrap().commits, at.commits + 1);
+        assert_eq!(crate::db::meta(&s.conn, "undone").unwrap(), None);
     }
 }
