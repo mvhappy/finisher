@@ -364,7 +364,8 @@ describe("the deadline and the slots (Decision 10)", () => {
     expect(await run(late, request(f), { ...d, timeoutMs: 4000 })).toMatchObject({ kind: "timeout", detail: "no reply within 4000 ms", started: true });
     expect(Date.now() - t1).toBeGreaterThanOrEqual(2500);
     held.slice(1).forEach((r) => r!());
-  });
+    // Its own guard: the run lasts about 4.5 s, near the strict 5 s default.
+  }, 15_000);
 
   test("hook_slots_bound_processes", async () => {
     const slots = new HookSlots(2);
