@@ -84,7 +84,9 @@ pub struct Onnx {
 
 impl std::fmt::Debug for Onnx {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Onnx").field("version", &self.version).finish()
+        f.debug_struct("Onnx")
+            .field("version", &self.version)
+            .finish()
     }
 }
 
@@ -111,7 +113,14 @@ impl Onnx {
             ));
         };
         let file = library::file_name(&named.version);
-        let path = resolve(roots, &ctx.handles, RUNTIME_HANDLE, &file, false, AsRoot::Never)?;
+        let path = resolve(
+            roots,
+            &ctx.handles,
+            RUNTIME_HANDLE,
+            &file,
+            false,
+            AsRoot::Never,
+        )?;
         let mut loaded = LOADED.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(onnx) = *loaded
             && onnx.path == path
@@ -168,8 +177,11 @@ impl Onnx {
         file: &str,
     ) -> Result<Session, PluginError> {
         if !model.files.iter().any(|f| f == file) {
-            return Err(failed("path", format!("the model {} lists no file {file:?}", model.id))
-                .with("model", model.id.as_str()));
+            return Err(failed(
+                "path",
+                format!("the model {} lists no file {file:?}", model.id),
+            )
+            .with("model", model.id.as_str()));
         }
         let handle = format!("model:{}", model.id);
         let path = resolve(roots, handles, &handle, file, false, AsRoot::Never)?;
@@ -179,8 +191,11 @@ impl Onnx {
                 .with("rule", rule)
         };
         let graph = File::open(&path).map_err(|e| {
-            failed("session", format!("{file} could not be opened: {}", e.kind()))
-                .with("model", model.id.as_str())
+            failed(
+                "session",
+                format!("{file} could not be opened: {}", e.kind()),
+            )
+            .with("model", model.id.as_str())
         })?;
         let names = external::locations(BufReader::new(graph))
             .map_err(|e| external("graph", format!("{file}: {e}")))?;
@@ -198,9 +213,8 @@ impl Onnx {
                 ));
             }
         }
-        let session_failed = |e: String| {
-            failed("session", scrub(&e, &path)).with("model", model.id.as_str())
-        };
+        let session_failed =
+            |e: String| failed("session", scrub(&e, &path)).with("model", model.id.as_str());
         Session::builder(&self.env)
             .and_then(|b| b.with_intra_threads(INTRA_THREADS).map_err(Into::into))
             .and_then(|b| b.with_inter_threads(INTER_THREADS).map_err(Into::into))

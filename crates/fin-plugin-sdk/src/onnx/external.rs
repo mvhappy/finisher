@@ -76,7 +76,9 @@ impl From<io::Error> for ExternalError {
 impl std::fmt::Display for ExternalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ExternalError::Malformed(why) => write!(f, "the graph is not a readable ONNX file ({why})"),
+            ExternalError::Malformed(why) => {
+                write!(f, "the graph is not a readable ONNX file ({why})")
+            }
             ExternalError::NoLocation => {
                 f.write_str("a tensor is stored externally but names no location")
             }
@@ -245,7 +247,10 @@ mod tests {
     }
 
     fn entry(k: &str, v: &str) -> Vec<u8> {
-        field(13, &[field(1, k.as_bytes()), field(2, v.as_bytes())].concat())
+        field(
+            13,
+            &[field(1, k.as_bytes()), field(2, v.as_bytes())].concat(),
+        )
     }
 
     fn tensor(location: Option<&str>, raw: usize) -> Vec<u8> {
@@ -280,10 +285,16 @@ mod tests {
     #[test]
     fn external_without_location_and_bad_lengths_are_refused() {
         let m = model(&field(5, &tensor(None, 0)));
-        assert!(matches!(locations(Cursor::new(m)), Err(ExternalError::NoLocation)));
+        assert!(matches!(
+            locations(Cursor::new(m)),
+            Err(ExternalError::NoLocation)
+        ));
         let mut cut = model(&field(5, &tensor(Some("a"), 10)));
         cut.truncate(cut.len() - 4);
-        assert!(matches!(locations(Cursor::new(cut)), Err(ExternalError::Malformed(_))));
+        assert!(matches!(
+            locations(Cursor::new(cut)),
+            Err(ExternalError::Malformed(_))
+        ));
         assert!(matches!(
             locations(Cursor::new(vec![0x0b])),
             Err(ExternalError::Malformed("wire type"))

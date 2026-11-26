@@ -1188,6 +1188,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-analyze"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "fin-plugin-api",
+ "fin-plugin-sdk",
+ "fin-speech",
+ "serde",
+ "serde_json",
+ "symphonia",
+]
+
+[[package]]
 name = "fin-audio"
 version = "0.0.0"
 dependencies = [

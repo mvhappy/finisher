@@ -95,7 +95,13 @@ mod tests {
     #[test]
     fn names_follow_the_pin() {
         let n = file_name("1.31.0");
-        assert!(["libonnxruntime.so.1.31.0", "libonnxruntime.1.31.0.dylib", "onnxruntime.dll"]
-            .contains(&n.as_str()));
+        assert!(
+            [
+                "libonnxruntime.so.1.31.0",
+                "libonnxruntime.1.31.0.dylib",
+                "onnxruntime.dll"
+            ]
+            .contains(&n.as_str())
+        );
     }
 }

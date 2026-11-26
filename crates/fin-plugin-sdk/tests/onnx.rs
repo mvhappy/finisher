@@ -54,8 +54,13 @@ fn ort_dir() -> Option<PathBuf> {
     if dir.join(onnx::file_name(&version)).is_file() {
         return Some(dir);
     }
-    assert!(!require(), "FIN_REQUIRE_MODELS=1 and no ONNX Runtime library in {dir:?}");
-    eprintln!("skipped: no ONNX Runtime library (set FIN_ONNXRUNTIME_DIR or run fetch-onnxruntime)");
+    assert!(
+        !require(),
+        "FIN_REQUIRE_MODELS=1 and no ONNX Runtime library in {dir:?}"
+    );
+    eprintln!(
+        "skipped: no ONNX Runtime library (set FIN_ONNXRUNTIME_DIR or run fetch-onnxruntime)"
+    );
     None
 }
 
@@ -134,7 +139,10 @@ fn onnx_refuses_version_mismatch() {
 fn onnx_loads_by_absolute_path_only() {
     telemetry_off();
     // A relative root is the host's bug and refused before anything is mapped.
-    let r = roots(&[(onnx::RUNTIME_HANDLE, Path::new("resources/native/onnxruntime"))]);
+    let r = roots(&[(
+        onnx::RUNTIME_HANDLE,
+        Path::new("resources/native/onnxruntime"),
+    )]);
     let e = Onnx::init_with(&r, &context(Some("1.31.0"), &[onnx::RUNTIME_HANDLE])).unwrap_err();
     assert_eq!(reason(&e), ("PLUGIN_PROTOCOL", Some("handleRoot")), "{e:?}");
     // A runtime the context does not name, or a handle it does not grant.
@@ -212,7 +220,10 @@ fn onnx_external_data_from_model_dir_only() {
     let version = pin()["version"].as_str().unwrap().to_owned();
     let ctx = context(Some(&version), &[onnx::RUNTIME_HANDLE, "model:tiny"]);
     let model_dir = tempfile::tempdir().unwrap();
-    let r = roots(&[(onnx::RUNTIME_HANDLE, &dir), ("model:tiny", model_dir.path())]);
+    let r = roots(&[
+        (onnx::RUNTIME_HANDLE, &dir),
+        ("model:tiny", model_dir.path()),
+    ]);
     let onnx = Onnx::init_with(&r, &ctx).unwrap();
     assert_eq!(onnx.version(), version);
     // The same library again is the same runtime.
@@ -236,7 +247,11 @@ fn onnx_external_data_from_model_dir_only() {
         std::fs::write(m.join(file), graph_with_external(location)).unwrap();
         files.push(file.to_string());
     }
-    let model = ModelPath { id: "tiny".into(), sha256: "0".repeat(64), files };
+    let model = ModelPath {
+        id: "tiny".into(),
+        sha256: "0".repeat(64),
+        files,
+    };
     for (file, _, refused) in cases {
         let got = onnx.session_with(&r, &ctx.handles, &model, file);
         match refused {
@@ -251,12 +266,17 @@ fn onnx_external_data_from_model_dir_only() {
                 let e = got.unwrap_err();
                 runtime_failure(&e, "externalData");
                 let d = &e.details;
-                assert_eq!((d["rule"].as_str(), d["model"].as_str()), (Some(rule), Some("tiny")));
+                assert_eq!(
+                    (d["rule"].as_str(), d["model"].as_str()),
+                    (Some(rule), Some("tiny"))
+                );
                 assert!(!e.message.contains(&*m.to_string_lossy()), "{}", e.message);
             }
         }
     }
     // A file the model does not list is refused before it is opened.
-    let e = onnx.session_with(&r, &ctx.handles, &model, "x.bin").unwrap_err();
+    let e = onnx
+        .session_with(&r, &ctx.handles, &model, "x.bin")
+        .unwrap_err();
     runtime_failure(&e, "path");
 }
