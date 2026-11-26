@@ -1,0 +1,9 @@
+{
+  "hashes": {
+    "colr-mixed-48": "5d7072338652f44ce5bd34788388e3bb25fed03ec97d59f15dbab3bad512da99",
+    "colr-scaled-33x1.37": "b6c419195ca5e0c071575897781b60c05638dac100fa33fa31b06d251bfee14c",
+    "colr-v0-100": "ceee2d69ba0a74151ec222ad84cd3ee94968c9d63ba497b6510d1af6f99fac68",
+    "colr-v1-100": "90c108ed23176d99ea472e733ba68a4d54314bb6642609f3104c259cb4483838"
+  },
+  "note": "BLAKE3 of fin-captions COLR emoji rasters (tests/colr.rs `hash`): T0 on every architecture and on wasm32-wasip1. Rewrite with FIN_CAPTIONS_BLESS=1 (native) only when RENDER_VERSION moves."
+}

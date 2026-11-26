@@ -16,6 +16,7 @@ use swash::scale::outline::Outline;
 use swash::scale::{ScaleContext, Scaler};
 use zeno::{Fill, PathData, Scratch, Style, Transform};
 
+use crate::colr::Colr;
 use crate::emoji::{self, Found, Strikes};
 use crate::limits::Plan;
 use crate::{FontBytes, MAX_SCALE, ShapedText, stroke};
@@ -163,6 +164,8 @@ pub(crate) struct Pen {
     /// 1 otherwise).
     pub(crate) grow: f64,
     pub(crate) centre: [f64; 2],
+    /// The word's fill, straight sRGB 0…1: a `COLR` glyph's foreground colour (`colr`).
+    pub(crate) foreground: [f32; 4],
 }
 
 /// One word's outlines and emoji (absolute output px, y down), whether its fill is drawn, and
@@ -262,11 +265,17 @@ fn place(
 }
 
 /// The faces a block's glyphs are drawn from: one `FontRef` per (file, face), so swash's caches
-/// see one font each, with its `CBDT` strikes (`None` for a font without any), and one scale
-/// context for all of them.
+/// see one font each, with its `CBDT` strikes and its `COLR` glyphs (`None` for a font without
+/// them), and one scale context for all of them.
 pub(crate) struct Faces<'a> {
     fonts: &'a [FontFile],
-    refs: Vec<((usize, u32), FontRef<'a>, Option<Strikes<'a>>)>,
+    #[allow(clippy::type_complexity)]
+    refs: Vec<(
+        (usize, u32),
+        FontRef<'a>,
+        Option<Strikes<'a>>,
+        Option<Colr<'a>>,
+    )>,
     ctx: ScaleContext,
 }
 
@@ -323,11 +332,13 @@ impl<'a> Faces<'a> {
                     let data: &'a [u8] = &self.fonts[file].1;
                     let f = FontRef::from_index(data, first.face as usize)
                         .ok_or_else(|| unreadable(&first.font, first.face))?;
-                    self.refs.push((key, f, Strikes::new(data, first.face)));
+                    let strikes = Strikes::new(data, first.face);
+                    self.refs
+                        .push((key, f, strikes, Colr::new(data, first.face)));
                     self.refs.len() - 1
                 }
             };
-            let (_, font, strikes) = &self.refs[slot];
+            let (_, font, strikes, colr) = &self.refs[slot];
             let mut ppem = (f64::from(first.size) * pen.scale) as f32;
             if pen.grow != 1.0 {
                 ppem = (f64::from(first.size) * pen.scale * pen.grow) as f32;
@@ -345,6 +356,17 @@ impl<'a> Faces<'a> {
                         }
                     }
                     Some(Found::Unusable) => {}
+                    // A `COLR` glyph is painted (and not stroked), never its outline.
+                    None if let Some(c) = colr.as_ref().and_then(|c| {
+                        let at = pen_at(g, pen).ok()?;
+                        c.glyph(g.id, ppem, at, first.weight, pen.foreground)
+                    }) =>
+                    {
+                        if fill && let Some(e) = emoji::place_colr(c, plan)? {
+                            grow(&mut out.ink.fill, e.rect().map(f64::from));
+                            out.emoji.push(e);
+                        }
+                    }
                     None => {
                         let ink = &mut out.ink;
                         if let Some(o) = place(&mut scaler, g, pen, fill, plan, scratch, ink)? {

@@ -22,8 +22,9 @@
 //!
 //! **Colour emoji** (Task 21, `emoji`): a glyph the font carries as a `CBDT` PNG strike is drawn
 //! as that image, scaled to the glyph's size, over its word's fill (the catalog's Noto Color
-//! Emoji bitmap build). COLRv1 and `sbix` strikes are not drawn: a COLR-only font is drawn from
-//! its outlines (`.notdef` for what it lacks), and a strike that does not decode draws nothing.
+//! Emoji bitmap build). A `COLR` glyph (version 1 or 0, #203, `colr`) is painted into an image
+//! placed and composited the same way. `sbix` strikes are not drawn (such a glyph keeps its
+//! outline), and a strike that does not decode or a paint that fails draws nothing.
 //!
 //! **Animation** (Task 20, `animate`): each word's `offset` and `opacity` are drawn into the
 //! block (its stroke and its line's box with it); a word whose `scale` is not 1 is drawn as
@@ -40,6 +41,7 @@
 mod animate;
 mod boxes;
 mod cache;
+mod colr;
 mod compose;
 mod emoji;
 mod limits;

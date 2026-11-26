@@ -169,7 +169,7 @@ fn media_caps_reports_codecs_gpu_and_versions() {
             "{doc}"
         );
     }
-    assert_eq!(doc["workerInfo"]["renderVersion"], 4);
+    assert_eq!(doc["workerInfo"]["renderVersion"], 5);
     assert!(
         doc["gpu"].is_null() || doc["gpu"]["vendor"].is_number(),
         "{doc}"

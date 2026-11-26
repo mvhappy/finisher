@@ -23,7 +23,7 @@ use zeno::{Fill, Scratch, Style};
 use crate::animate::{self, Clearance, LineMotion, Motion, WordInk};
 use crate::emoji;
 use crate::limits::{self, Plan};
-use crate::paint::{Accum, Plane, fade, length, premultiply, word_colour};
+use crate::paint::{Accum, Plane, fade, length, premultiply, unit, word_colour};
 use crate::raster::{Faces, FontFile, Mask, Pen, WordOutlines, font_bytes, unmeasured, validate};
 use crate::{CaptionRaster, FontBytes, Scaled, ShapedText, Size, WordQuad, boxes, stroke};
 
@@ -87,6 +87,7 @@ pub(crate) fn prepare<'a>(
             stroke: stroke as f32,
             grow,
             centre: [c[0] * scale, c[1] * scale],
+            foreground: word_colour(&caption.paint, &caption.words[i]).map(unit),
         }
     };
     let mut faces = Faces::new(fonts);

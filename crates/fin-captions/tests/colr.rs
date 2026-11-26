@@ -1,0 +1,246 @@
+//! Vector colour emoji in the caption raster (#203, spec 6 §11.4): a `COLR` glyph (version 1's
+//! paint graph, or version 0's layers) is painted, not outlined. `TestColr` (`fin-testfonts`,
+//! generated) has one of each. Hashes: `golden/colr.json`, T0 on every architecture and on
+//! wasm32 (plan Decision 25); `FIN_CAPTIONS_BLESS=1` rewrites it (native only).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use fin_captions::{CaptionRaster, FontBytes, raster};
+use fin_core::eval::{CaptionPaint, CaptionPlan, PaintBox, PaintStroke, WordPlan};
+use fin_core::layout::{Align, FaceRef, Measured, TextMeasurer, TextRequest, TextStyle};
+use fin_core::time::Rational;
+use fin_testfonts::{COLR_V0, COLR_V1};
+use fin_text::{Measurer, ShapedText};
+use sha2::{Digest, Sha256};
+
+const GOLDEN: &str = include_str!("golden/colr.json");
+const GOLDEN_PATH: &str = "tests/golden/colr.json";
+
+const FILL: [f64; 4] = [0.2, 0.8, 0.3, 1.0];
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[derive(Default)]
+struct MapBytes(BTreeMap<String, Arc<[u8]>>);
+
+impl FontBytes for MapBytes {
+    fn get(&self, sha256: &str) -> Option<Arc<[u8]>> {
+        self.0.get(sha256).cloned()
+    }
+}
+
+fn paint(color: [f64; 4], decorated: bool) -> CaptionPaint {
+    CaptionPaint {
+        color,
+        stroke: decorated.then_some(PaintStroke {
+            color: [0.0, 0.0, 0.0, 1.0],
+            width: 2.0,
+        }),
+        background: decorated.then_some(PaintBox {
+            color: [0.1, 0.1, 0.1, 0.6],
+            padding: 6.0,
+            radius: 6.0,
+        }),
+        highlight: None,
+        origin: [100.0, 200.0],
+    }
+}
+
+fn draw(words: &[&str], size: f64, paint: CaptionPaint, scale: f64) -> (CaptionRaster, ShapedText) {
+    try_draw(words, size, paint, scale).unwrap()
+}
+
+/// `words` in `TestColr` at `size` px, measured, shaped and drawn at `scale`.
+fn try_draw(
+    words: &[&str],
+    size: f64,
+    paint: CaptionPaint,
+    scale: f64,
+) -> Result<(CaptionRaster, ShapedText), fin_core::CoreError> {
+    let data = fin_testfonts::test_colr();
+    let info = fin_text::font_info(&data).unwrap().remove(0);
+    let sha = sha256_hex(&data);
+    let mut bytes = MapBytes::default();
+    bytes.0.insert(sha.clone(), data.into());
+    let face = FaceRef {
+        sha256: sha,
+        face: 0,
+        family: info.family.clone(),
+        weight: info.weight,
+        italic: info.italic,
+    };
+    let req = TextRequest {
+        words: words.iter().map(|w| w.to_string()).collect(),
+        style: TextStyle {
+            family: info.family,
+            weight: info.weight,
+            italic: false,
+            size,
+            line_height: 1.25,
+            letter_spacing: 0.0,
+            align: Align::Left,
+        },
+        faces: vec![face],
+        max_width: None,
+        max_lines: None,
+    };
+    let fonts = Arc::new(bytes);
+    let m = Measurer::new(fonts.clone());
+    let Measured::Layout(layout) = m.measure(&req).unwrap() else {
+        panic!("the font is present")
+    };
+    let shaped = fin_captions::shaped_text(m.shape(&req).unwrap()).unwrap();
+    let plan = CaptionPlan {
+        words: words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let start = Rational::new(i as i64, 2).unwrap();
+                let end = Rational::new(i as i64 + 1, 2).unwrap();
+                WordPlan::still(w.to_string(), start, end, false)
+            })
+            .collect(),
+        style: "default".into(),
+        paint,
+        layout: Some(layout),
+        unmeasured: None,
+    };
+    drop(m);
+    let fonts = Arc::try_unwrap(fonts).ok().expect("the measurer is gone");
+    let r = raster(&plan, &shaped, &fonts, scale)?;
+    Ok((r, shaped))
+}
+
+fn hash(r: &CaptionRaster) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"fin-captions raster v1\0");
+    h.update(&r.size.width.to_le_bytes());
+    h.update(&r.size.height.to_le_bytes());
+    h.update(&r.origin[0].to_bits().to_le_bytes());
+    h.update(&r.origin[1].to_bits().to_le_bytes());
+    h.update(&r.rgba8);
+    h.finalize().to_hex().to_string()
+}
+
+/// Asserts `name`'s hash against the golden; when blessing, rewrites its entry instead.
+fn assert_t0(name: &str, r: &CaptionRaster) {
+    if std::env::var("FIN_CAPTIONS_BLESS").is_ok_and(|v| v == "1") {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(GOLDEN_PATH);
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["hashes"][name] = hash(r).into();
+        std::fs::write(path, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+        return;
+    }
+    let v: serde_json::Value = serde_json::from_str(GOLDEN).unwrap();
+    let want = v["hashes"][name]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: no golden (bless with FIN_CAPTIONS_BLESS=1)"));
+    assert_eq!(hash(r), want, "{name}: the raster moved");
+}
+
+fn q(v: f64) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+/// The pixel `(x, y)` of the raster.
+fn px(r: &CaptionRaster, x: u32, y: u32) -> [u8; 4] {
+    let i = (y as usize * r.size.width as usize + x as usize) * 4;
+    r.rgba8[i..i + 4].try_into().unwrap()
+}
+
+#[test]
+fn test_colr_font_has_both_formats() {
+    use skrifa::MetadataProvider;
+    use skrifa::color::ColorGlyphFormat;
+    let font = fin_testfonts::test_colr();
+    let f = skrifa::FontRef::new(&font).unwrap();
+    let glyphs = f.color_glyphs();
+    let id = |c| skrifa::GlyphId::new(u32::from(fin_testfonts::colr_glyph_id(c)));
+    let v1 = glyphs.get(id(COLR_V1)).map(|g| g.format());
+    assert!(matches!(v1, Some(ColorGlyphFormat::ColrV1)));
+    let v0 = glyphs.get(id(COLR_V0)).map(|g| g.format());
+    assert!(matches!(v0, Some(ColorGlyphFormat::ColrV0)));
+    assert!(glyphs.get(id('a')).is_none());
+}
+
+/// Version 0: the square's layer in palette orange, the circle's in the foreground (the word's
+/// fill); neither is the glyph's own rectangle outline in the fill colour.
+#[test]
+fn colr_v0_layers_are_painted() {
+    // At 100 px an em is 100 px: the square (100…900 × 0…800 units) is the 80 × 80 picture,
+    // narrower than the glyph's own rectangle outline (50…950): that is not drawn.
+    let (r, _) = draw(&["\u{1F601}"], 100.0, paint(FILL, false), 1.0);
+    // (The baseline falls between pixels: one more row covers the square's fractional edges.)
+    assert_eq!(r.size.width, 80);
+    assert!((80..=81).contains(&r.size.height), "{}", r.size.height);
+    // The square's corner, outside the circle: orange, opaque.
+    assert_eq!(px(&r, 2, 2), [255, 102, 0, 255]);
+    // The circle's centre (500, 400): the foreground colour.
+    assert_eq!(px(&r, 40, 40), [q(FILL[0]), q(FILL[1]), q(FILL[2]), 255]);
+    // The foreground follows the word's colour.
+    let (r2, _) = draw(
+        &["\u{1F601}"],
+        100.0,
+        paint([1.0, 0.0, 0.0, 1.0], false),
+        1.0,
+    );
+    assert_eq!(px(&r2, 40, 40), [255, 0, 0, 255]);
+    assert_eq!(px(&r2, 2, 2), [255, 102, 0, 255]);
+    assert_t0("colr-v0-100", &r);
+}
+
+/// Version 1: the radial gradient, the multiplied circle, the rotated sweep and the translated
+/// half-transparent circle, inside the clip box.
+#[test]
+fn colr_v1_paint_graph_is_painted() {
+    // The fills' union is the square (100…900 × 0…800 units, every other layer inside it):
+    // 80 × 80 px (81 with the fractional baseline).
+    let (r, _) = draw(&["\u{1F600}"], 100.0, paint(FILL, false), 1.0);
+    assert_eq!(r.size.width, 80);
+    assert!((80..=81).contains(&r.size.height), "{}", r.size.height);
+    // Near the square's corner the radial gradient (r 500 about (500, 400)) is past its end:
+    // padded orange, opaque.
+    assert_eq!(px(&r, 1, 1), [255, 102, 0, 255]);
+    // The circle's left part (320, 350), outside the triangle: dark brown multiplied over the
+    // gradient: dark.
+    let dark = px(&r, 22, 45);
+    assert!(dark[3] == 255 && dark[0] < 80, "{dark:?}");
+    // The rotated triangle near its apex, where the sweep pads its first stop: yellow.
+    assert_eq!(px(&r, 35, 28), [255, 204, 0, 255]);
+    // Every pixel is premultiplied (colour never above alpha).
+    assert!(
+        r.rgba8
+            .chunks(4)
+            .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3])
+    );
+    assert_t0("colr-v1-100", &r);
+}
+
+/// Text and both emoji with a stroke and a background, and at a fractional scale: the T0
+/// goldens on every architecture and on wasm32.
+#[test]
+fn colr_mixed_goldens() {
+    let (r, _) = draw(&["ab\u{1F600}", "c\u{1F601}"], 48.0, paint(FILL, true), 1.0);
+    assert_t0("colr-mixed-48", &r);
+    let (r, _) = draw(&["\u{1F600}\u{1F601}"], 33.0, paint(FILL, false), 1.37);
+    assert_t0("colr-scaled-33x1.37", &r);
+}
+
+/// A colour glyph's image is planned like every mask: one past the raster limit is refused
+/// with `MEDIA_LIMIT` before it is painted.
+#[test]
+fn colr_planned_before_painting() {
+    let e = try_draw(&["\u{1F600}"], 1000.0, paint(FILL, false), 16.0).unwrap_err();
+    assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
+    assert_eq!(e.details["limit"], "captionRaster");
+}

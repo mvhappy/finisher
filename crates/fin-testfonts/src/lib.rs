@@ -6,10 +6,12 @@
 //! Glyphs are plain rectangles (empty for the space); there is no GSUB, and no GPOS but in
 //! [`test_kerned`].
 
+mod colr;
 mod complex;
 mod emoji;
 mod shaped;
 
+pub use colr::{COLR_V0, COLR_V1, colr_glyph_id, test_colr};
 pub use complex::{COMPLEX, COMPLEX_CHAR, COMPLEX_POINTS, test_complex};
 pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji, test_emoji_strikes};
 
