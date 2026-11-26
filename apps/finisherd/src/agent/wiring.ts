@@ -65,7 +65,7 @@ import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
-import { type LoginPathResolver, loginPathResolver, setLoginPathWarningSource } from "../sandbox/login-path.ts";
+import { type LoginPathResolver, loginPathResolver, pushLoginPathWarningSource } from "../sandbox/login-path.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
@@ -304,15 +304,15 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read when the first CLI
     // sandbox opens (a detection, usually), never on a server that runs no CLI; a failed read is
     // logged, warns `LOGIN_PATH_UNREAD` and is tried again later. This runtime's resolver is the
-    // warning's source (one given without a warning clears it), until the runtime stops.
-    const loginPath = d.options?.loginPath ?? loginPathResolver({ log });
-    const loginWarning = (loginPath as Partial<LoginPathResolver>).warning ?? (() => undefined);
-    setLoginPathWarningSource(loginWarning);
+    // newest warning source (one given without a warning hides older ones) until the runtime
+    // stops; the resolver it made is closed then (a read in flight ends, its shells killed).
+    const own = d.options?.loginPath === undefined ? loginPathResolver({ log }) : undefined;
+    const loginPath = d.options?.loginPath ?? own!;
+    const removeWarning = pushLoginPathWarningSource((loginPath as Partial<LoginPathResolver>).warning ?? (() => undefined));
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        const current = setLoginPathWarningSource(() => undefined);
-        // A runtime built after this one keeps its own.
-        if (current !== loginWarning) setLoginPathWarningSource(current);
+        removeWarning();
+        own?.close();
       }),
     );
     const sandboxDeps: SessionSandboxDeps = {

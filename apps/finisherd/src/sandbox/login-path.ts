@@ -23,7 +23,9 @@
 // counts down to the next read) and, on the first CLI sandbox opened after a backoff of 30 s,
 // doubled per failure up to 10 min, asks again in the background: only the first read is waited
 // for, so a session start never waits on a retry. Each agent runtime makes its own resolver the
-// warning's source and clears it when it stops (`agent/wiring.ts`).
+// newest warning source and removes it when it stops (`agent/wiring.ts`), closing the resolver it
+// made: a read in flight ends and its shells are killed. Nothing of a read keeps the process
+// alive (its timer and pipes are unref'd) and an exiting process kills the shells.
 // A project's own tool versions (mise's `.mise.toml`, `.nvmrc`, `.tool-versions` in the project
 // folder) do not reach this `PATH`: the shell runs in `finisherd`'s folder, not the project's.
 import { spawn } from "node:child_process";
@@ -57,6 +59,8 @@ export interface LoginPathOptions {
   readonly interactiveMs?: number;
   /** The plain login shell's limit (default `LOGIN_TIMEOUT_MS`). */
   readonly loginMs?: number;
+  /** Ends the read at once, the shells killed (a stopping server). */
+  readonly signal?: AbortSignal;
 }
 
 /** The user's login shell: `SHELL` when it names an existing absolute file, else the account's, else `/bin/sh`. */
@@ -78,17 +82,21 @@ export async function resolveLoginPath(opts: LoginPathOptions = {}): Promise<str
   if (platform === "win32") return undefined;
   const parent = opts.parent ?? process.env;
   const shell = loginShell(parent);
-  const plain = askShell(shell, CSH.has(basename(shell)) ? [] : ["-l"], parent, opts.loginMs ?? LOGIN_TIMEOUT_MS);
+  const plain = askShell(shell, CSH.has(basename(shell)) ? [] : ["-l"], parent, opts.loginMs ?? LOGIN_TIMEOUT_MS, opts.signal);
   if (!INTERACTIVE.has(basename(shell))) return plain;
-  const interactive = await askShell(shell, ["-i", "-l"], parent, opts.interactiveMs ?? INTERACTIVE_TIMEOUT_MS);
+  const interactive = await askShell(shell, ["-i", "-l"], parent, opts.interactiveMs ?? INTERACTIVE_TIMEOUT_MS, opts.signal);
   return interactive ?? (await plain);
 }
 
 /** `shell` with `flags` and `-c`, asked for its `PATH` within `ms` (module docs). */
-function askShell(shell: string, flags: readonly string[], parent: NodeJS.ProcessEnv, ms: number): Promise<string | undefined> {
+function askShell(shell: string, flags: readonly string[], parent: NodeJS.ProcessEnv, ms: number, signal?: AbortSignal): Promise<string | undefined> {
   const mark = `__FIN_LOGIN_PATH_${randomBytes(8).toString("hex")}__`;
   const script = `printf '%s' '${mark}'; printenv PATH; printf '%s' '${mark}'`;
   return new Promise<string | undefined>((resolve) => {
+    if (signal?.aborted === true) {
+      resolve(undefined);
+      return;
+    }
     let child: ReturnType<typeof spawn>;
     try {
       const env: NodeJS.ProcessEnv = { ...parent, FIN_RESOLVING_LOGIN_PATH: "1" };
@@ -100,19 +108,32 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
     }
     let text = "";
     let done = false;
-    const finish = (v: string | undefined) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      // The shell's whole group: whatever a startup file left running goes too.
+    // The shell's whole group: whatever a startup file left running goes too.
+    const kill = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
       } catch {
         // Already gone.
       }
+    };
+    const finish = (v: string | undefined) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", aborted);
+      process.removeListener("exit", kill);
+      kill();
       resolve(v === undefined ? undefined : parseLoginPath(v, mark));
     };
+    const aborted = () => finish(undefined);
+    // Nothing of the read keeps `finisherd` alive (a stopping server does not wait on a hanging
+    // startup file), and an exiting `finisherd` takes the shells with it.
     const timer = setTimeout(() => finish(undefined), ms);
+    timer.unref();
+    child.unref();
+    (child.stdout as { unref?: () => void } | null)?.unref?.();
+    process.once("exit", kill);
+    signal?.addEventListener("abort", aborted, { once: true });
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (s: string) => {
       text += s;
@@ -161,6 +182,8 @@ export interface LoginPathResolver {
   (): Promise<string | undefined>;
   /** `LOGIN_PATH_UNREAD` while the last read failed, `retryInMs` counted down to the next read; none once one answered. */
   warning(): AgentWarning | undefined;
+  /** Ends a read in flight (its shells killed) and starts no other: the server stops. */
+  close(): void;
 }
 
 /** What a person runs to see what Finisher asks `shell` (the flags it uses, each with its limit). */
@@ -186,13 +209,14 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
   const now = opts.now ?? Date.now;
   const read = opts.read ?? resolveLoginPath;
   const shell = () => loginShell(opts.parent ?? process.env);
+  const stop = new AbortController();
   let found: string | undefined;
   let first: Promise<string | undefined> | undefined;
   let retrying = false;
   let attempts = 0;
   let retryAt = 0;
   const attempt = (): Promise<string | undefined> =>
-    read(opts)
+    read({ ...opts, signal: stop.signal })
       .catch(() => undefined)
       .then((v) => {
         if (v !== undefined) {
@@ -203,17 +227,25 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
         attempts++;
         const wait = Math.min(LOGIN_RETRY_MIN_MS * 2 ** (attempts - 1), LOGIN_RETRY_MAX_MS);
         retryAt = now() + wait;
-        opts.log?.(`finisherd: LOGIN_PATH_UNREAD: ${shell()} did not answer its PATH (attempt ${attempts}); asking again in ${Math.round(wait / 1000)} s`);
+        if (stop.signal.aborted) return undefined;
+        try {
+          opts.log?.(`finisherd: LOGIN_PATH_UNREAD: ${shell()} did not answer its PATH (attempt ${attempts}); asking again in ${Math.round(wait / 1000)} s`);
+        } catch {
+          // A log that fails loses the line, never the read.
+        }
         return undefined;
       });
   const get = (): Promise<string | undefined> => {
     if (found !== undefined) return Promise.resolve(found);
+    if (stop.signal.aborted) return first ?? Promise.resolve(undefined);
     if (attempts === 0) return (first ??= attempt());
     if (!retrying && now() >= retryAt) {
       retrying = true;
-      void attempt().finally(() => {
-        retrying = false;
-      });
+      void attempt()
+        .catch(() => undefined)
+        .finally(() => {
+          retrying = false;
+        });
     }
     return Promise.resolve(undefined);
   };
@@ -227,20 +259,28 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
       fix: shellFix(sh, opts),
     };
   };
-  return Object.assign(get, { warning });
+  return Object.assign(get, { warning, close: () => stop.abort() });
 }
 
-/** The server's resolver's warning, for the agent runtime's warnings (`agent/warnings.ts`); none by default. */
-let warningSource: () => AgentWarning | undefined = () => undefined;
+/** The agent runtimes' warning sources, newest last (`agent/wiring.ts`); none by default. */
+const warningSources: Array<() => AgentWarning | undefined> = [];
 
-/** `LOGIN_PATH_UNREAD` while the server's last read of the login `PATH` failed. */
+/** `LOGIN_PATH_UNREAD` while the newest runtime's last read of the login `PATH` failed. */
 export function loginPathWarning(): AgentWarning | undefined {
-  return warningSource();
+  return warningSources.at(-1)?.();
 }
 
-/** Makes `next` the source of `loginPathWarning` (the server's resolver; tests); returns the previous one. */
-export function setLoginPathWarningSource(next: () => AgentWarning | undefined): () => AgentWarning | undefined {
-  const prev = warningSource;
-  warningSource = next;
-  return prev;
+/**
+ * Makes `source` the newest source of `loginPathWarning` (an agent runtime's resolver; tests);
+ * the function it returns removes that one alone, so a runtime stopping first hands the warning
+ * back to the one built before it.
+ */
+export function pushLoginPathWarningSource(source: () => AgentWarning | undefined): () => void {
+  const own = { source };
+  const fn = () => own.source();
+  warningSources.push(fn);
+  return () => {
+    const n = warningSources.lastIndexOf(fn);
+    if (n >= 0) warningSources.splice(n, 1);
+  };
 }

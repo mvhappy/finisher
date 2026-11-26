@@ -12,6 +12,7 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { openSessionSandbox, type SessionSandbox } from "../src/agent/sandbox.ts";
+import { assertSpawnEnv, optionalSessionKeys, sessionKeys } from "../src/agent/sandbox-env.ts";
 import { withUserToolchains } from "../src/agent/sandbox-toolchain.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 
@@ -170,6 +171,27 @@ describe.skipIf(process.platform === "win32")("the session's PATH names what the
     const got = await withUserToolchains({ PATH: "/usr/bin:/opt/own/bin" }, input, { loginPath: async () => login, userToolchains: () => [tools, mise] }, process.platform);
     expect(got.env.PATH).toBe([tools, join(mise, "lts", "bin"), join(tmp, "home", "other"), "/usr/bin", "/opt/own/bin"].join(":"));
     expect(got.input.toolchains).toEqual(["/usr/bin", tools, mise]);
+  });
+
+  test("volta_and_asdf_shims_find_their_granted_root_through_their_variables", async () => {
+    // The session's processes have a `HOME` of their own (`tmp/home`), so volta's and asdf's shims
+    // would look there: the session names the user's root when the grants hold it (re-review S2).
+    const home = join(tmp, "home");
+    for (const d of [".volta", ".asdf"]) mkdirSync(join(home, d), { recursive: true });
+    const input = { home, toolchains: [] } as unknown as Parameters<typeof withUserToolchains>[1];
+    const granted = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, userToolchains: () => [join(home, ".volta"), join(home, ".asdf")] }, process.platform);
+    expect(granted.env.VOLTA_HOME).toBe(join(home, ".volta"));
+    expect(granted.env.ASDF_DATA_DIR).toBe(join(home, ".asdf"));
+    // Not granted (no PATH entry lies in it): not named.
+    const not = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, userToolchains: () => [] }, process.platform);
+    expect(not.env.VOLTA_HOME).toBeUndefined();
+    expect(not.env.ASDF_DATA_DIR).toBeUndefined();
+    // The session's environment check admits both without needing them, and an adapter cannot set them.
+    for (const k of ["VOLTA_HOME", "ASDF_DATA_DIR"]) {
+      expect(optionalSessionKeys("linux").has(k), k).toBe(true);
+      expect(sessionKeys("codex", "linux").has(k), k).toBe(false);
+      expect(() => assertSpawnEnv({ [k]: "/x" }, { id: "s", harness: "codex" }, "linux"), k).toThrow(/a session variable/);
+    }
   });
 
   test("a_link_to_a_folder_already_on_the_path_is_named_once", async () => {

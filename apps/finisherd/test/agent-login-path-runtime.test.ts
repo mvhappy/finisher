@@ -1,7 +1,8 @@
 // The login `PATH`'s warning belongs to the runtime that reads it (review of #551): each agent
 // runtime makes its own resolver the source of `LOGIN_PATH_UNREAD` (`agent/warnings.ts`), one
-// given without a warning (a test's plain function) clears it, and stopping the runtime that set it
-// clears it, so one server's failed read never shows in another's warnings.
+// given without a warning (a test's plain function) hides it, and stopping a runtime removes its
+// own source, so the runtime before it shows again and one server's failed read never shows in
+// another's warnings.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,4 +55,17 @@ test("a_runtime_built_later_replaces_an_earlier_ones_source", async () => {
   // A plain function has no warning of its own: the source is cleared, not left on A's.
   await server("b", async () => "/bin").start();
   expect(loginPathWarning()).toBeUndefined();
+});
+
+test("a_runtime_that_stops_first_hands_the_warning_back_to_the_one_before_it", async () => {
+  // Runtime A (failing read) then B (no warning); B stops first: A's warning shows again (re-review O3).
+  const failing = loginPathResolver({ parent: { SHELL: "/bin/sh" }, read: async () => undefined });
+  await failing();
+  await server("a", failing).start();
+  const b = server("b", async () => "/bin");
+  await b.start();
+  expect(loginPathWarning()).toBeUndefined();
+  await b.stop();
+  servers.splice(servers.indexOf(b), 1);
+  expect(loginPathWarning()?.code).toBe("LOGIN_PATH_UNREAD");
 });

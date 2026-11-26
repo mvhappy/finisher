@@ -2,13 +2,15 @@
 // the user's own shell between markers, the interactive answer first, the plain login one when the
 // interactive shell is slow, nothing when neither answers; each shell's group is killed after. A
 // failed read is not kept: it is tried again after a backoff and warns `LOGIN_PATH_UNREAD` meanwhile.
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SandboxStatus } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
-import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginPath, resolveLoginPath, setLoginPathWarningSource } from "../src/sandbox/login-path.ts";
+import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginPath, pushLoginPathWarningSource, resolveLoginPath } from "../src/sandbox/login-path.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
@@ -247,7 +249,7 @@ describe("a failed read", () => {
     let fail = true;
     let now = 0;
     const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, read: async () => (fail ? undefined : "/bin") });
-    const prev = setLoginPathWarningSource(get.warning);
+    const remove = pushLoginPathWarningSource(get.warning);
     try {
       expect(loginPathWarning()).toBeUndefined();
       expect(agentWarnings(status)).toEqual([]);
@@ -260,7 +262,56 @@ describe("a failed read", () => {
       expect(await get()).toBe("/bin");
       expect(agentWarnings(status)).toEqual([]);
     } finally {
-      setLoginPathWarningSource(prev);
+      remove();
+    }
+  });
+
+  test("a_logger_that_throws_neither_fails_the_read_nor_leaves_a_rejection", async () => {
+    // Re-review O4: a background retry whose logger throws must not crash the server.
+    let now = 0;
+    let reads = 0;
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, log: () => { throw new Error("log down"); }, read: async () => (reads++, undefined) });
+    expect(await get()).toBeUndefined();
+    now += LOGIN_RETRY_MAX_MS;
+    expect(await get()).toBeUndefined();
+    await settle();
+    expect(reads).toBe(2);
+    expect(get.warning()?.details).toMatchObject({ attempts: 2 });
+  });
+
+  test("close_ends_a_read_in_flight_and_kills_its_shells", async () => {
+    // Re-review O5: a stopping server does not wait on a hanging startup file, nor leave it running.
+    const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
+    const get = loginPathResolver({ parent });
+    const pending = get();
+    for (let n = 0; n < 100 && !(existsSync(join(tmp, "interactive.pid")) && existsSync(join(tmp, "login.pid"))); n++) await new Promise((r) => setTimeout(r, 20));
+    const t0 = Date.now();
+    get.close();
+    expect(await pending).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    for (const kind of ["interactive", "login"]) {
+      const pid = Number(readFileSync(join(tmp, `${kind}.pid`), "utf8"));
+      for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
+      expect(alive(pid), kind).toBe(false);
+    }
+    // Closed: no further read starts.
+    expect(await get()).toBeUndefined();
+  });
+
+  test("a_read_in_flight_keeps_no_process_alive_and_its_shells_go_with_it", () => {
+    // Re-review O5: the shells' timers and pipes are unref'd, and an exiting process kills them.
+    const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
+    const mod = fileURLToPath(new URL("../src/sandbox/login-path.ts", import.meta.url));
+    const script = `import(${JSON.stringify(mod)}).then((m) => { void m.resolveLoginPath({ parent: ${JSON.stringify(parent)} }); });`;
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 15_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    for (const kind of ["interactive", "login"]) {
+      const f = join(tmp, `${kind}.pid`);
+      if (!existsSync(f)) continue;
+      const pid = Number(readFileSync(f, "utf8"));
+      expect(alive(pid), kind).toBe(false);
     }
   });
 
