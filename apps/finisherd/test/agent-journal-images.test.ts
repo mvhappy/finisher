@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BlobRef, Body } from "@finisher/core-types";
 import { blake3Hex } from "@finisher/fin-node";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { chatBody, type InputBlock, type ModelRequest } from "../src/agent/builtin/request.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentJournal, type JournalSink } from "../src/agent/journal.ts";
@@ -236,6 +236,56 @@ describe("what stays as it was", () => {
       else expect(d.v, name).toBe(1);
     }
   });
+
+  test("base64 longer than BLOB_MAX encodes to is not decoded; an image of exactly BLOB_MAX is a blob", () => {
+    const limit = Math.ceil(BLOB_MAX / 3) * 4;
+    const from = vi.spyOn(Buffer, "from");
+    try {
+      const m = memorySink();
+      const request = body(req([USER, shown(block(png(BLOB_MAX + 3, 4)))]));
+      const c = turnContent(m.sink, request, [], splitRequest(request, []))!;
+      expect("images" in c).toBe(false);
+      const decoded = (from.mock.calls as unknown[][]).filter(([x, enc]) => enc === "base64" && typeof x === "string" && x.length > limit);
+      expect(decoded).toHaveLength(0);
+    } finally {
+      from.mockRestore();
+    }
+    const m = memorySink();
+    const request = body(req([USER, shown(block(png(BLOB_MAX, 4)))]));
+    const c = turnContent(m.sink, request, [], splitRequest(request, []))!;
+    expect(c.images).toEqual([expect.objectContaining({ mediaType: "image/png", bytes: BLOB_MAX })]);
+  });
+
+  test("a data URL that is not an image part's whole url stays inline, the turn v1 byte for byte", () => {
+    const b64 = png(600, 0xff).toString("base64");
+    expect(b64).toContain("/");
+    const url = `data:image/png;base64,${b64}`;
+    const said = (text: string): ModelRequest["messages"][number] => ({ role: "user", content: [{ type: "text", text }] });
+    const part = (data: string) => shown({ type: "image", mediaType: "image/png", data });
+    const plain = (msgs: ModelRequest["messages"]) => body(req(msgs));
+    const variants: Record<string, string> = {
+      textBlock: plain([said(`see ${url}`)]),
+      wholeTextBlock: plain([said(url)]),
+      notFollowedByQuote: plain([part(`${b64}#frame`)]),
+      escapedQuote: plain([part(`${b64}"`)]),
+      quotedInText: plain([said(`"${url}"`)]),
+      unicodeEscape: plain([part(`${b64}\u0001`)]),
+      // Valid JSON, the same request parsed, but not the bytes JSON.stringify writes: a raw delta.
+      escapedSlashes: plain([part(b64)]).replace(url, url.replaceAll("/", "\\/")),
+    };
+    expect(variants.escapedSlashes).toContain("data:image\\/png");
+    for (const [name, request] of Object.entries(variants)) {
+      const m = memorySink();
+      const split = splitRequest(request, []);
+      const c = turnContent(m.sink, request, [], split)!;
+      expect(m.calls.filter((t) => t.startsWith("image/")), name).toEqual([]);
+      expect("images" in c, name).toBe(false);
+      expect(JSON.stringify(m.json(c.messagesDelta)), name).toBe(JSON.stringify(split.delta));
+      expect((split.delta as { v: number }).v, name).toBe(1);
+      const t: ReplayTurn = { turnId: "T1", delta: split.delta as MessagesDelta, system: split.system, tools: split.tools, bodyBlake3: c.bodyBlake3 };
+      expect(replayBodies([t]), name).toEqual([request]);
+    }
+  });
 });
 
 describe("failures", () => {
@@ -276,6 +326,12 @@ describe("failures", () => {
     expect(replayBodies(input.map((t, i) => (i === 1 ? { ...t, images: [undefined] } : t)))).toEqual([sent[0], undefined, undefined]);
     expect(replayBodies(input.map((t, i) => (i === 1 ? { ...t, images: [png(40_000, 9)] } : t)))).toEqual([sent[0], undefined, undefined]);
     expect(replayBodies(input.map((t, i) => (i === 1 ? { ...t, images: [] } : t)))).toEqual([sent[0], undefined, undefined]);
+    // A v2 chunk that is not a string is dropped, as the Rust reader drops it.
+    const v2 = input[1]!.delta as unknown as { messages: unknown[] };
+    const chunk = (first: unknown) => ({ ...input[1]!, delta: { ...v2, messages: [first, ...v2.messages.slice(1)] } as unknown as MessagesDelta });
+    expect(replayBodies([input[0]!, chunk(v2.messages[0])])).toEqual([sent[0], sent[1]]);
+    expect(replayBodies([input[0]!, chunk([v2.messages[0]])])).toEqual([sent[0], undefined]);
+    expect(replayBodies([input[0]!, chunk(123)])).toEqual([sent[0], undefined]);
     // A version this reader does not know is dropped (fail closed).
     expect(replayBodies([{ ...input[1]!, delta: { ...input[1]!.delta, v: 3 } as unknown as MessagesDelta }])).toEqual([undefined]);
   });

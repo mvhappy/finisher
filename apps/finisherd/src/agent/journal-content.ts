@@ -151,7 +151,8 @@ export function splitRequest(request: string, previous: readonly unknown[], base
 function textOf(d: StoredDelta, text: unknown, images: ReadonlyArray<Uint8Array | undefined>): string | undefined {
   if (d.v === 1) return typeof text === "string" ? text : undefined;
   if (d.v !== 2 || !Array.isArray(text) || !Array.isArray(d.images) || text.length !== d.images.length + 1) return undefined;
-  let out = String(text[0]);
+  if (typeof text[0] !== "string") return undefined;
+  let out = text[0];
   for (let i = 0; i < d.images.length; i++) {
     const image = images[d.images[i]!];
     if (image === undefined || typeof text[i + 1] !== "string") return undefined;
@@ -232,8 +233,13 @@ export function replayBodies(turns: ReadonlyArray<ReplayTurn>): Array<string | u
 
 // A turn's content -----------------------------------------------------------------------------
 
-/** What a `v: 2` delta cuts out: `data:image/<png|webp>;base64,<b64>`, ending a JSON string. */
-const IMAGE_URL = /data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})(?=")/g;
+/**
+ * What a `v: 2` delta cuts out: `data:image/<png|webp>;base64,<b64>` that is an image part's
+ * whole `url` string (`request.ts`), never a data URL in text or with escapes in it.
+ */
+const IMAGE_URL = /(?<="url":\s*")data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})(?=")/g;
+/** The base64 length of `BLOB_MAX` bytes: anything longer is too large, and is not decoded. */
+const B64_MAX = Math.ceil(BLOB_MAX / 3) * 4;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Whether `b` starts as a file of `kind` does (the PNG signature; `RIFF` … `WEBP`). */
@@ -258,9 +264,9 @@ function extractImages(sink: BlobSink, text: string): { chunks: string[]; at: nu
     const b64 = m[2]!;
     let i = seen.get(b64);
     if (i === undefined) {
-      const bytes = Buffer.from(b64, "base64");
+      const bytes = b64.length > B64_MAX ? undefined : Buffer.from(b64, "base64");
       i = -1;
-      if (bytes.length <= BLOB_MAX && signed(m[1]!, bytes) && bytes.toString("base64") === b64) {
+      if (bytes !== undefined && bytes.length <= BLOB_MAX && signed(m[1]!, bytes) && bytes.toString("base64") === b64) {
         const r = sink.attachBlob(bytes, `image/${m[1]}`);
         if (r === undefined) return undefined;
         i = images.push(r.blob) - 1;

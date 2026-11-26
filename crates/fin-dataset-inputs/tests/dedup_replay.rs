@@ -338,4 +338,5 @@ fn replay_matches_finisherds_image_deltas() {
     let out = input(&missing);
     assert_eq!(out[i], None);
     assert_eq!(out[..i], want[..i]);
+    assert_eq!(out[i + 1..], vec![None; turns.len() - i - 1]);
 }
