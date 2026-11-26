@@ -7,7 +7,6 @@
 import {
   type FinError,
   IDEM_KEY_MAX,
-  JOB_CALLS_MAX,
   JOB_IDS_MAX,
   JOB_LIST_MAX,
   JOB_PARAMS_MAX_BYTES,
@@ -20,7 +19,8 @@ import {
   type Priority,
   type Scope,
 } from "@finisher/contracts";
-import { Effect, Exit, type Scope as EffectScope, Stream } from "effect";
+import { Effect, Exit, Stream } from "effect";
+import { CallSlots } from "../call-slots.ts";
 import { chainOf } from "../chain/chain.ts";
 import type { ChainJobs } from "../chain/resolve.ts";
 import { finError, toFinError } from "../errors.ts";
@@ -74,42 +74,6 @@ export function chainJobs(engine: JobEngine): ChainJobs {
       return k?.rpc === true ? (k.branchFields ?? []) : undefined;
     },
   };
-}
-
-/** Open `jobs.wait` and `jobs.watch` calls per principal (`kind:id`), at most `max` each (review M1). */
-export class CallSlots {
-  readonly #open = new Map<string, number>();
-  readonly #max: number;
-
-  constructor(max: number = JOB_CALLS_MAX) {
-    this.#max = max;
-  }
-
-  /** One slot of `p`'s, given back when the scope closes; `TOO_MANY_WATCHES` when it has none left. */
-  hold(p: Principal): Effect.Effect<void, FinError, EffectScope.Scope> {
-    const key = `${p.kind}:${p.id}`;
-    const take = Effect.suspend(() => {
-      const n = this.#open.get(key) ?? 0;
-      if (n >= this.#max) {
-        return Effect.fail(
-          finError("TOO_MANY_WATCHES", `this ${p.kind} already has ${this.#max} jobs.wait and jobs.watch calls open`, { limit: this.#max }, "end one of them, then retry"),
-        );
-      }
-      this.#open.set(key, n + 1);
-      return Effect.void;
-    });
-    const give = Effect.sync(() => {
-      const n = (this.#open.get(key) ?? 1) - 1;
-      if (n > 0) this.#open.set(key, n);
-      else this.#open.delete(key);
-    });
-    return Effect.acquireRelease(take, () => give);
-  }
-
-  /** Open calls of `p` (tests). */
-  open(p: Principal): number {
-    return this.#open.get(`${p.kind}:${p.id}`) ?? 0;
-  }
 }
 
 /** Why a submit's own fields are refused (review M3–M4), or `undefined`. */
