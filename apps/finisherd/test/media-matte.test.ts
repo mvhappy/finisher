@@ -590,7 +590,7 @@ describe("onSucceeded", () => {
       const db = new DatabaseSync(join(p.serverData, "projects", p.projectId, "project.fdb"), { readOnly: true });
       try {
         const row = db.prepare("SELECT value FROM meta WHERE key = 'placedMattes'").get() as { value: string } | undefined;
-        return row === undefined ? [] : (JSON.parse(row.value) as string[]);
+        return row === undefined ? [] : (JSON.parse(row.value) as { digests: string[] }).digests;
       } finally {
         db.close();
       }
