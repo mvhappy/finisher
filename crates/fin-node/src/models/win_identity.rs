@@ -66,7 +66,15 @@ pub fn identity(name: &str, path: &Path) -> io::Result<FileIdentity> {
     }
     // Any reparse point (a symlink, a junction, a cloud placeholder's tag) is not the file itself.
     if basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(not_regular());
+        // A cloud placeholder or a deduplicated file is refused too: its bytes can change when
+        // Windows rehydrates it, so its identity proves nothing.
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} is a reparse point (a link, a cloud placeholder or a deduplicated file), not a regular file",
+                path.display()
+            ),
+        ));
     }
     Ok(FileIdentity {
         name: name.to_string(),
