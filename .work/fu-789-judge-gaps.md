@@ -5,20 +5,25 @@ Fix #789: the seen-rev judge passes (1) a trim/slide of an item below the record
 moved it, (2) an overwrite insert past another author's append.
 
 ## Status
-- Fix, pinned cases and sp4 §4.3 note committed; ready for review. Not merged, #789 open.
+- Fix, pinned cases and sp4 §4.3 note committed; review fixes applied (perf, mask dropped,
+  `$`-track skip pinned, spec wording). sp4c-edit-breadth merged in at b2f4c7f5b. #789 open.
 
 ## Next step
-- Review; then merge into sp4c-edit-breadth (integration has moved past e6b871d8b: #783).
+- Re-review; then merge into sp4c-edit-breadth.
 
 ## Blockers/questions
 - Overlap with #724 (`fu-l2-724-close-range`, 5895164ef): its `Plan::range` and the
   `old.as_ref().filter(|_| !range)` line in `seen_judge::step` meet this branch's per-position
   rule (`filter(|_| len.is_none())`, `back_as(.., from)`); on re-merge keep this branch's
   rule and drop `range` (a close's `from` has a span, so it is covered). Its `seen_judge` doc
-  sentence on `Plan::range` and the `range` field doc in `seen_reads` go too.
+  sentence on `Plan::range` and the `range` field doc in `seen_reads` go too, and so does
+  `use crate::ops::Op;` in `seen_judge.rs` (else clippy fails on an unused import).
+- On that re-merge, `seen_reads::at` is now `at_on` (one pass); `seen_pos::exempt` is now
+  `Appends::exempt`, built once per step.
 
 ## Last verification
-- cargo test -p fin-core (1708 pass); fin-store seen_rev/tx_seen_rev/seen_history (41);
-  fin-wasm (144); clippy fin-core+fin-wasm -D warnings; fmt --check; pnpm gates (57).
-- measure_shares seeds 1-200 x 4096, base e6b871d8b vs fix: 800/800 pass each; means equal
-  within 0.1‰ (placement refused 293.5 -> 293.6). Floors unchanged.
+- cargo test -p fin-core (1715 pass); fin-store seen_rev/tx_seen_rev/seen_history (41);
+  fin-wasm (145); clippy fin-core+fin-wasm --all-targets -D warnings; fmt --check; pnpm gates.
+- measure_shares seeds 1-100 x 4096: per-seed tallies identical before/after the perf change
+  and the mask removal (400/400 runs; all seeds pass).
+- seen_rev_bench, 40 trims: 1024 rec 957 -> 373 ms, 4096 rec 3.75 -> 1.40 s (base 363 ms, 1.36 s).
