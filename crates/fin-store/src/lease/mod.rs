@@ -57,6 +57,7 @@
 
 mod acquire;
 pub mod authority;
+pub mod beat;
 pub mod claim;
 pub mod clock;
 mod fence;
@@ -65,6 +66,7 @@ mod handle;
 mod heartbeat;
 #[cfg(any(test, feature = "test-hooks"))]
 mod hooks;
+pub mod names;
 mod params;
 mod previous;
 pub mod record;

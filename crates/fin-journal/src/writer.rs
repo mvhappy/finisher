@@ -113,6 +113,7 @@ impl Writer {
     ) -> Writer {
         let now = sh.opts.clock.now_ms();
         let evicted = crate::evict::Evicted::from_state(&init.other);
+        let blobs = Blobs::new(sh.opts.pending_blob_bytes);
         Writer {
             sh,
             dir,
@@ -134,7 +135,7 @@ impl Writer {
             last_id: Ulid::nil(),
             drops_since: now,
             last_drops: None,
-            blobs: Blobs::default(),
+            blobs,
             active_blob_bytes: 0,
             policies: BTreeMap::new(),
             pending_purges: Default::default(),

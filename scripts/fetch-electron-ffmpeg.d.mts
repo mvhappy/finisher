@@ -9,6 +9,7 @@ export interface FfmpegAsset {
 }
 export function repoRoot(): string;
 export function targetRoot(root?: string, env?: NodeJS.ProcessEnv): string;
+export function checkoutTarget(root?: string, env?: NodeJS.ProcessEnv): string;
 export function sha256Of(bytes: Uint8Array): string;
 export function readRecords(root?: string): Record<string, unknown>;
 export function assetFor(options?: { records?: Record<string, unknown>; platform?: string; arch?: string }): FfmpegAsset;

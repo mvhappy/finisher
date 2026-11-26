@@ -31,6 +31,9 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
     }
 }
 
+/// Also the encode timing of spec 6 §25.4 ("SVT-AV1", #106): run it in release with
+/// `--nocapture` and read the `encode` line (120 frames, 4 s at 30 fps, 960×540, preset 10,
+/// CRF 30, the encoder's default threads; the pattern frames are drawn inside the timing).
 #[test]
 fn encode_120_pattern_frames_and_decode_them_back() {
     let spec = ClipSpec {
@@ -41,7 +44,13 @@ fn encode_120_pattern_frames_and_decode_them_back() {
         preset: 10,
         ..Default::default()
     };
+    let t = std::time::Instant::now();
     let file = pattern_clip(&spec).unwrap();
+    let took = t.elapsed().as_secs_f64();
+    eprintln!(
+        "encode 120 frames 960×540 CRF 30 preset 10: {took:.2} s, {:.1}× realtime",
+        4.0 / took
+    );
     let mut r = FrameReader::open(
         Cursor::new(file),
         &Limits::default(),

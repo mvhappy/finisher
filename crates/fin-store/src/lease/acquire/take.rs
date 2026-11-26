@@ -117,7 +117,13 @@ impl Contender {
         // other acquisition under our id runs: a free OS lock proves nothing on network or
         // sync storage (`shortcut` off), as for the restart shortcut.
         let adopt = held.is_some() && self.server_lock.as_ref().is_some_and(|c| c.shortcut);
-        let claimed = match claim::claim_next_with(&self.dir, base, &self.server_id, adopt) {
+        let claimed = match claim::claim_next_with(
+            &self.dir,
+            claim::Claims::Project,
+            base,
+            &self.server_id,
+            adopt,
+        ) {
             Ok(c) => c,
             // Someone else claimed it from the same view: back off, creating nothing. (A claim
             // of ours that landed while reporting a transient error is adopted by

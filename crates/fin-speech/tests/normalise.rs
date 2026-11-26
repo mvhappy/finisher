@@ -1,5 +1,5 @@
-//! The aligner's normalisation (plan 8C Task 7, Decision 7): accents stripped, Cyrillic
-//! transliterated by a fixed table, digits verbalised first, and only wav2vec2-base-960h's
+//! The aligner's normalisation (plan 8C Task 7, Decision 7): accents stripped, Ukrainian
+//! romanised by the official 2010 rules (#158), digits verbalised first, and only wav2vec2-base-960h's
 //! letters (`A`–`Z`, `'`) and the word separator `|` left.
 
 use fin_speech::normalise::{ALPHABET, WORD_SEPARATOR, align_words, aligner_text, normalise};
@@ -36,22 +36,36 @@ fn normalise_strips_accents() {
 #[test]
 fn normalise_transliterates_cyrillic() {
     for (input, want) in [
-        // One fixed table, no position rules: `ї` is `YI` after a consonant too (the
-        // national passport rule would give `KYIV`); it is also how the word is said.
-        ("київ", "KYYIV"),
+        // The official Ukrainian romanisation (Cabinet of Ministers resolution 55, 2010; owner,
+        // 2026-11-18, #158): `є ї й ю я` are `YE YI Y YU YA` at the start of a word and
+        // `IE I I IU IA` elsewhere; `зг` is `ZGH`; the soft sign and the apostrophe are dropped.
+        ("київ", "KYIV"),
+        ("Київ", "KYIV"),
         ("Їжак", "YIZHAK"),
         ("єнот", "YENOT"),
+        ("моє", "MOIE"),
+        ("йод", "YOD"),
+        ("Андрій", "ANDRII"),
         ("ґанок", "GANOK"),
         ("щука", "SHCHUKA"),
-        ("п'ять", "PYAT"),
-        ("м’ята", "MYATA"),
+        ("п'ять", "PIAT"),
+        ("м’ята", "MIATA"),
+        ("Знам'янка", "ZNAMIANKA"),
+        ("Згорани", "ZGHORANY"),
+        ("розгін", "ROZGHIN"),
         ("день", "DEN"),
         ("хвилина", "KHVYLYNA"),
         ("цукор", "TSUKOR"),
-        ("чай", "CHAY"),
+        ("чай", "CHAI"),
         ("юшка", "YUSHKA"),
-        ("ГРИВНЯ", "HRYVNYA"),
+        ("люди", "LIUDY"),
+        ("ГРИВНЯ", "HRYVNIA"),
         ("Іван", "IVAN"),
+        // A hyphen splits a word, so the letter after it starts one (the 2010 rules say
+        // nothing of hyphens; the aligner splits on them anyway).
+        ("Івано-Франківськ", "IVANO FRANKIVSK"),
+        ("Ньютон", "NIUTON"),
+        // Russian letters ASR may give keep the fixed table (the 2010 rules are Ukrainian's).
         ("ёж", "YOZH"),
         ("эхо", "EKHO"),
         ("мы", "MY"),
@@ -158,8 +172,8 @@ fn aligner_text_joins_with_the_separator() {
 
 /// Review fix: a combining mark (decomposed input, NFD) is part of the letter before it, not a
 /// word break, so decomposed text normalises like the precomposed text. Ukrainian `й`, `ї` and
-/// Russian `ё` decompose to a base plus a mark, and the fixed table maps them (`ї` → `YI`), so
-/// those pairs are composed first; any other mark is dropped, as the accent of a precomposed
+/// Russian `ё` decompose to a base plus a mark, and the romanisation maps them (`ї` → `YI` at
+/// the start of a word, `I` elsewhere), so those pairs are composed first; any other mark is dropped, as the accent of a precomposed
 /// Latin letter is.
 #[test]
 fn normalise_decomposed_like_composed() {
@@ -187,7 +201,8 @@ fn normalise_decomposed_like_composed() {
         );
     }
     assert_eq!(one("e\u{0301}cole"), "ECOLE");
-    assert_eq!(one("Украі\u{0308}на"), "UKRAYINA");
+    assert_eq!(one("Украі\u{0308}на"), "UKRAINA");
+    assert_eq!(one("і\u{0308}і\u{0308}"), "YII");
     assert_eq!(one("и\u{0306}ти"), "YTY");
     // A mark with no letter before it is dropped and breaks nothing.
     assert_eq!(one("\u{0301}a b"), "A B");

@@ -249,7 +249,7 @@ mod tests {
             if no_links {
                 crate::lease::no_hard_links_for_test(dir);
             }
-            let path = dir.join("lease.json");
+            let path = dir.join(crate::lease::names::RECORD);
             create_record(dir, &path, b"first").unwrap();
             let e = create_record(dir, &path, b"second").unwrap_err();
             assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{no_links}: {e}");

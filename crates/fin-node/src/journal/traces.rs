@@ -20,7 +20,9 @@ impl JournalHandle {
     /// Opens the agent-trace store of `server_data` (`<server-data>/agent-traces`; sp7
     /// §12.1): a second journal of the same code that records training only (nothing, and no
     /// directory, unless training is on), with its own caps (`privacy.tracesMaxMiB`, default
-    /// 2048; `privacy.tracesRetentionDays`, default 90) and whole-session eviction. It follows
+    /// 2048; `privacy.tracesRetentionDays`, default 90), 32 MiB in flight and of pending blobs
+    /// (a request's images, #329; the diagnostics journal keeps 8 MiB) and whole-session
+    /// eviction. It follows
     /// the project policies of the diagnostics journal open on the same server data (open
     /// that first), keys ids and hashes with its install key (so the stores join; blob
     /// addresses stay the store's own), and engines never find it.

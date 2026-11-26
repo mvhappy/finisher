@@ -264,6 +264,11 @@ fn samples_before_plugins() -> Vec<AnyPayload> {
             tools: Some(Content(Body::Blob(blob()))),
             messages_delta: Some(Content(Body::Blob(blob()))),
             output: inline(json!([{ "type": "text", "text": "trim the first clip" }])),
+            // #329: an image the model was shown, its decoded bytes a blob.
+            images: Some(Content(vec![BlobRef {
+                media_type: MEDIA_TYPES.get("image/png").unwrap(),
+                ..blob()
+            }])),
             ..typed(json!({
                 "turnId": "01JC0000000000000000000005", "runId": "01JC0000000000000000000007",
                 "seq": 2, "harness": "claudeCode", "provider": "anthropic",

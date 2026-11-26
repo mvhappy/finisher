@@ -123,20 +123,25 @@ test("wasm_bindgen_found_by_env_then_tools_root", posix, () => {
   const { root, path } = fakeTool("0.2.129");
   assert.equal(locateWasmBindgen({ root, env: { WASM_BINDGEN: path } }).path, path);
   assert.equal(locateWasmBindgen({ root, env: { FIN_TOOLS_ROOT: join(root, "tools") } }).path, path);
-  // The default tools root is `<repo>/target/tools`.
+  // The default tools root is `tools/wasm-bindgen-<locked version>/` under the cache root
+  // (CARGO_TARGET_DIR here), never the checkout: another version's install is not taken.
   const repoLocal = fixtureRoot({});
-  mkdirSync(join(repoLocal, "target/tools/bin"), { recursive: true });
-  writeFileSync(join(repoLocal, "target/tools/bin/wasm-bindgen"), "#!/bin/sh\n");
-  chmodSync(join(repoLocal, "target/tools/bin/wasm-bindgen"), 0o755);
-  assert.equal(locateWasmBindgen({ root: repoLocal, env: {} }).path, join(repoLocal, "target/tools/bin/wasm-bindgen"));
+  const targetDir = fixtureRoot({});
+  const bin = join(targetDir, "tools/wasm-bindgen-0.2.129/bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "wasm-bindgen"), "#!/bin/sh\n");
+  chmodSync(join(bin, "wasm-bindgen"), 0o755);
+  const env = { CARGO_TARGET_DIR: targetDir };
+  assert.equal(locateWasmBindgen({ root: repoLocal, env, lockedVersion: "0.2.129" }).path, join(bin, "wasm-bindgen"));
+  assert.throws(() => locateWasmBindgen({ root: repoLocal, env, lockedVersion: "0.2.130" }), /wasm-bindgen 0\.2\.130 not found at .*wasm-bindgen-0\.2\.130/);
 });
 
 test("missing_wasm_bindgen_names_the_exact_install", () => {
   const root = fixtureRoot({});
   assert.throws(
-    () => locateWasmBindgen({ root, env: {}, lockedVersion: "0.2.129" }),
+    () => locateWasmBindgen({ root, env: { CARGO_TARGET_DIR: join(root, "..", "elsewhere") }, lockedVersion: "0.2.129" }),
     (e) => {
-      assert.ok(e.message.includes(installCommand("0.2.129", join(root, "target/tools"))), e.message);
+      assert.ok(e.message.includes(installCommand("0.2.129", join(root, "..", "elsewhere", "tools", "wasm-bindgen-0.2.129"))), e.message);
       assert.match(e.message, /cargo install wasm-bindgen-cli --version =0\.2\.129 --locked --root /);
       return true;
     },

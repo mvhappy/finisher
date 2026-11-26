@@ -179,7 +179,9 @@ function newer(procs) {
   const vo = outcome(v4b);
   for (const [who, o] of [["4B follower", fo], ["4B verify", vo]]) if (!["readOnly", "refused"].includes(o.state)) problems.push(`the ${who} neither opened read-only NEWER_FORMAT nor refused the project: ${JSON.stringify(o)}`);
   // Nothing written by 4B: commits, segments, the lease record, claims.
-  const servers4b = new Set([old?.server, v4b?.server].filter(Boolean));
+  // A 4B binary names its segments' writer by server id; a binary with device-hash privacy
+  // (spec 4 §4.9.2) by the device hash it reports when it opens the project. Match either.
+  const servers4b = new Set([old, v4b].flatMap((p) => [p?.server, ...(p?.events ?? []).map((e) => e.deviceHash)]).filter(Boolean));
   const folder = ev1(find(procs, "verify"), "folder");
   const segs = (folder?.scan?.segments ?? []).filter((s) => servers4b.has(s.writer)).map((s) => s.name);
   const rec = folder?.lease?.record;

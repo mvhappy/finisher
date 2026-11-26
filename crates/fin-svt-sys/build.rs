@@ -1,6 +1,11 @@
 //! Builds SVT-AV1's encoder (static, no apps, no tests) from the pinned submodule
 //! `third_party/svt-av1` with cmake into `OUT_DIR`, and the shim `csrc/svt_shim.c`
 //! (sub-project 6 spec §6.4: built from source at a pinned tag, never a prebuilt download).
+//!
+//! Nothing is written into the submodule (#106): SVT-AV1's top-level `CMakeLists.txt` puts
+//! its binaries in `<source>/Bin/<config>/` unless `CMAKE_OUTPUT_DIRECTORY` says otherwise, so
+//! that is set under `OUT_DIR`; the cache, the generated `EbVersion.h` and `SvtAv1Enc.pc` are
+//! in the cmake crate's build directory there already. A read-only source tree builds.
 
 use std::env;
 use std::path::PathBuf;
@@ -59,8 +64,11 @@ fn main() {
         // (a worker over a 64 MiB job limit before its hello, #514), and a lock per allocation.
         cfg.cflag("/DNDEBUG");
     }
+    let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets it"));
     let dst = cfg
         .profile("Release")
+        // Else `<source>/Bin/Release/`, inside the submodule (#106).
+        .define("CMAKE_OUTPUT_DIRECTORY", out.join("bin"))
         .define("BUILD_APPS", "OFF")
         .define("BUILD_TESTING", "OFF")
         .define("BUILD_SHARED_LIBS", "OFF")
