@@ -220,13 +220,13 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
     // The reads under the limiter, its deadline the copy's own; the caller waits what is left of its deadline.
     const limited = originals
       .call(path, () => ((ran = true), start(tmpName, gone)), { deadlineMs: deadline })
-      .catch((e: unknown): Copied => {
+      .catch(async (e: unknown): Promise<Copied> => {
         gone.late = true;
-        if (!ran) {
-          // Refused before it ran (its mount stuck): the handle is the caller's to close.
-          close();
-          inFlight.delete(tmpName);
-        }
+        // Refused before it ran (its mount stuck): the handle is the caller's to close.
+        if (!ran) close();
+        // The copy may never end (a stalled mount): its file goes now, whatever it answers later is dropped.
+        inFlight.delete(tmpName);
+        await rm(join(deps.stageDir, tmpName), { force: true }).catch(() => undefined);
         return timedOut(e);
       });
     const answer = within(limited, ms, () => undefined).then(async (first): Promise<Copied> => {

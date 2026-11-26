@@ -413,7 +413,8 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
         }
         // Past its deadline, under a stuck mount, or no place in time: the reason to the log, the answer names no path.
         const waitedMs = Number((e as { details?: { waitedMs?: unknown } }).details?.waitedMs ?? Date.now() - since) || 0;
-        refusedLog(asset, path, `not read within ${deadline} ms (${(e as { message?: unknown }).message})`);
+        // Logged once, by the copy that ran past its deadline; a refusal at once (its mount stuck) is not.
+        if (waitedMs > 0) refusedLog(asset, path, `not read within ${deadline} ms (${(e as { message?: unknown }).message})`);
         const deliver = close((_, a) => timedOut(a, waitedMs));
         void rm(tmp, { force: true }).catch(() => undefined).finally(deliver);
       })
