@@ -15,7 +15,7 @@ import { checkExportOutput, templateFind, testHooks, validateJobParams } from "@
 import { Effect, Fiber } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { MEDIA_EXPORT_CHECK, mediaExportCheckKind } from "../src/jobs/kinds/media.exportCheck.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PROBE_MEMORY } from "../src/jobs/kinds/media.probe.ts";
 import { checkExport, COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, EXPORT_CHECK_ROOM_MS, exportCheckBudgetMs, renderHookTimeoutS } from "../src/jobs/kinds/media.render.ts";
 import { deadlineIn } from "../src/media/deadline.ts";

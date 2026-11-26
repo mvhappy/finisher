@@ -14,6 +14,10 @@ function model(snapshot) {
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
+// The "storage" scenario (scripts/e2e/storage.mjs) edits, exports, deletes the database,
+// rebuilds from the folder and checks a second finisherd follows the folder read-only.
+export const SCENARIO = { order: 20 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-stor-");

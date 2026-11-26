@@ -1,0 +1,6 @@
+[
+  {
+    "path": "tests/a0.rs",
+    "reason": "The A0 corpus reads and (under FIN_A0_BLESS) writes its committed expected.json under the package directory; it is not a library reader."
+  }
+]

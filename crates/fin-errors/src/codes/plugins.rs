@@ -84,6 +84,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "EGRESS_UNREACHABLE", Unavailable),
     Entry::open(F, "TOO_MANY_PLANS", Unavailable),
     Entry::open(F, "TOO_MANY_SUGGESTIONS", Unavailable),
+    // Found by the wider scan (#100 review): a plugin's model licensed outside the model licence
+    // list (fin-plugin-api `validate`, relayed by the manifest check). `internal`, as raised.
+    Entry::open(F, "MODEL_LICENCE_REFUSED", Internal),
 ];
 
 /// `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host

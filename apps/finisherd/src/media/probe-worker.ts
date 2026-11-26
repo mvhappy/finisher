@@ -31,6 +31,7 @@ import { MEDIA_PROBE, type MediaProbeHost } from "../jobs/kinds/media.probe.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { exec } from "../library/states.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
+import { ORIGINAL_FS } from "./original-fs.ts";
 import { crashOf } from "./verdict-store.ts";
 
 /** How long a probe waits for its job when its caller has no deadline (`asset.probe` is held for it: `fin`'s `held`). */
@@ -214,7 +215,8 @@ export const WORKER_PROBES_KEPT = 256;
  * the in-process fingerprint and the file (`probeSource`), at most [`WORKER_PROBES_KEPT`]: a
  * request asked again (a frame feed's, per request) reads it instead of starting a worker, and a
  * changed file, whose fingerprint the in-process probe reads each time, is probed again. `deadline`
- * bounds the worker's wait (a hook's budget).
+ * bounds the worker's wait (a hook's budget). The in-process probe runs under the shared limiter
+ * for originals (#218, `original-fs.ts`), a test's `base` too.
  */
 export function workerBackedProbe(
   worker: MediaProbeWorker,
@@ -223,7 +225,7 @@ export function workerBackedProbe(
   const kept = new Map<string, string>();
   return async (path, projectId, deadline) => {
     try {
-      return await base(path);
+      return await ORIGINAL_FS.call(path, () => base(path), { kind: "probe" });
     } catch (e) {
       const refused = toFinError(e);
       if (!inProcessLimit(refused)) throw refused;

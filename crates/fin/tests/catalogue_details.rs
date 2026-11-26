@@ -61,8 +61,16 @@ fn finish_refuses_an_untyped_code_whose_details_are_not_an_object() {
     finish(&["x"], printed(4, error("CONFLICT", json!([1]))));
 }
 
+/// A code with no catalogue row is refused (#100, #669): every code `fin` prints has a row, so
+/// none falls back to `internal` (exit 6) unseen.
 #[test]
-fn finish_takes_declared_details_and_unknown_codes() {
+#[should_panic(expected = "SOMETHING_NEW")]
+fn finish_refuses_a_code_with_no_row() {
+    finish(&["x"], printed(6, error("SOMETHING_NEW", json!({}))));
+}
+
+#[test]
+fn finish_takes_declared_details() {
     let run = finish(
         &["library", "add"],
         printed(3, error("LIBRARY_ID_TAKEN", json!({ "id": "lib" }))),
@@ -72,8 +80,6 @@ fn finish_takes_declared_details_and_unknown_codes() {
         &["x"],
         printed(4, error("CONFLICT", json!({ "anything": [1] }))),
     );
-    // A code the catalogue does not list is `internal` and not checked here.
-    finish(&["x"], printed(6, error("SOMETHING_NEW", json!(null))));
     // A success document holding an `error` field (a job row) is not an error document.
     finish(
         &["x"],

@@ -3,7 +3,7 @@
 //! own `preview` cache entry, the side is limited to 960, a layer-only render draws its items
 //! alone on transparent black, and a plan or key the worker does not reach is `PLAN_MISMATCH`.
 //! GPU tests pick the adapter with `FIN_GPU` and skip without one unless `FIN_REQUIRE_GPU=1`.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

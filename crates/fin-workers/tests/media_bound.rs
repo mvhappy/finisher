@@ -1,7 +1,7 @@
 //! A media job reads its inputs by name, through the binding its host wrote (#327, arch D38,
 //! plan `2026-11-23-arch-job-inputs.md` Task 3): a job without its binding fails, and a warm
 //! worker's second job reaches only its own inputs.
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

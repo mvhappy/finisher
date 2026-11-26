@@ -9,12 +9,13 @@ import { type BranchField, type FinError, isDevice, type Principal, type RpcRule
 import { readBeneath } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import { canonicalKnown, isUnspellable, notUtf8, PathNotUtf8, realPathUtf8, unspellable } from "./canonical.ts";
+import { canonicalKnown, canonicalOrBusy, isUnspellable, notUtf8, PathNotUtf8, realPathUtf8, unspellable } from "./canonical.ts";
 import { field } from "./targets.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { locationPath, projectRoots, type RootDirs, type Roots } from "../media/roots.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
+import { forClient, isBusy } from "../media/original-fs.ts";
 
 export { libraryReach } from "../library/reach.ts";
 export { canonicalPath, canonicalPathUtf8, isUnspellable, PathNotUtf8, realPathUtf8, unspellable } from "./canonical.ts";
@@ -210,7 +211,14 @@ export function resolve(
       afterReach ??= notUtf8(field);
       return unspellable(p);
     };
-    const canonical = (p: string, field: string): Effect.Effect<string> => Effect.map(canonicalKnown(p), (real) => real ?? deferred(p, field));
+    // A path on a stalled volume (#218) is in no root too, and answered `MEDIA_BUSY` once in reach.
+    const canonical = (p: string, field: string): Effect.Effect<string> =>
+      Effect.map(canonicalOrBusy(p), (real) => {
+        if (typeof real === "string") return real;
+        if (real === undefined) return deferred(p, field);
+        afterReach ??= real.busy;
+        return unspellable(p);
+      });
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -358,7 +366,8 @@ export function resolve(
         // A path with no UTF-8 spelling (#543) is inside no root: its string names a sibling.
         const real = yield* Effect.tryPromise({
           try: () => resolveThroughLinks(target, 0, true).catch((e: unknown) => (e instanceof PathNotUtf8 ? deferred(target, "out") : Promise.reject(e))),
-          catch: () => finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project"),
+          // A stalled volume (#218) is retryable `MEDIA_BUSY`, naming no host path.
+          catch: (e) => (isBusy(e) ? (forClient(e) as FinError) : finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project")),
         });
         check(real, file);
         if (pid !== undefined) pathsIn = pid;

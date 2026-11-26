@@ -26,6 +26,9 @@
 //!   adds a version-only breaking migration when it has no table change of its own (as
 //!   [`m0003_version`] did), so older binaries fail fast. Every step names the model step it
 //!   ships with (`model`), and a test holds the two tables together.
+//! - Every step so far is breaking. The first additive step that adds a derived table follows
+//!   the spec's D39 rule (#637) first: an older binary writes without maintaining the table, so
+//!   the step marks it stale on every change to its sources and the open path catches it up.
 //! - [`migrate`] backs the database up once (`VACUUM INTO`, [`crate::backup`]), then runs each
 //!   step in its own `IMMEDIATE` transaction that also sets `user_version` to the step's target.
 //!   A failed step rolls back whole; earlier steps stay committed.
@@ -368,7 +371,13 @@ mod tests {
     fn steps_cover_every_version_and_derive_the_floor() {
         let froms: Vec<u32> = STEPS.iter().map(|s| s.from).collect();
         assert_eq!(froms, (0..DB_VERSION).collect::<Vec<_>>());
-        assert!(STEPS.iter().all(|s| s.class == StepClass::Breaking));
+        assert!(
+            STEPS.iter().all(|s| s.class == StepClass::Breaking),
+            "an additive DB step: its derived tables go stale while an older binary writes; \
+             follow the D39 rule first (arch spec, #637: mark stale in the migration and \
+             db::init's SCHEMA, catch up after migrate, clear in the maintaining write), then \
+             update this test"
+        );
         assert_eq!((DB_VERSION, MIN_READER_VERSION), (12, 12));
         let additive = Step {
             from: 12,

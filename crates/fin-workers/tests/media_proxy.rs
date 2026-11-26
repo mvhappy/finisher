@@ -5,7 +5,7 @@
 //! rotation kept out of the pixels, the cache key the worker recomputes (Decision 11), library
 //! files, and the typed refusals. Needs a GPU adapter for the scale pass (`FIN_GPU`; skipped
 //! with a notice without one, failed with `FIN_REQUIRE_GPU=1`).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

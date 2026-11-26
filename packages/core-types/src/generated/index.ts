@@ -1267,6 +1267,11 @@ export type EntityKind =
 export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ApprovalKind".
+ */
+export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArchiveFormat".
  */
 export type ArchiveFormat = "zip";
@@ -3359,6 +3364,13 @@ export type WordTiming = "aligned" | "interpolated" | "asr";
  * via the `definition` "WaveFrom".
  */
 export type WaveFrom = "pcm48" | "decode";
+/**
+ * The model's weights class, from the catalogue at the time (§12.7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Weights".
+ */
+export type Weights = "open" | "closed" | "unknown";
 /**
  * What one worker serves.
  *
@@ -11821,10 +11833,12 @@ export interface ProxyLibraryFile {
  * `skipConflicting`; they are offered again by the next merge); `excluded`: source records
  * never offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the
  * candidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E
- * Decision 6; omitted when empty); `source_state`: the source branch's state after
+ * Decision 6; omitted when empty); `present`: the source txIds left out as already present
+ * because the target's assets hold the values their `asset.hash` and `asset.update` ops set
+ * (arch D40, #639; omitted when empty); `source_state`: the source branch's state after
  * the merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a
  * copy), first seen first (7A Decision 27). A retry of a committed merge answers from the
- * log: its records and their origins, `skipped`, `excluded` and `not_included` empty,
+ * log: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,
  * `dry_run` false.
  * Nothing left to merge is an empty answer, not an error.
  *
@@ -11845,6 +11859,7 @@ export interface MergeReport {
    * its `skipped` is empty).
    */
   placements?: Placement[];
+  present?: string[];
   skipped: Conflict[];
   sourceState: BranchState;
 }

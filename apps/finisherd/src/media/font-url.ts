@@ -37,6 +37,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { type CapTokens, reaches } from "./cap-tokens.ts";
 import { type AssetReason, CHUNK, identOf, makeFontStage, MAX_FONT_FILE_BYTES } from "./font-stage.ts";
 import { assetPath, type Roots, rootsOfProject } from "./roots.ts";
+import type { OriginalFs } from "./original-fs.ts";
 
 export { MAX_FONT_FILE_BYTES } from "./font-stage.ts";
 
@@ -76,6 +77,8 @@ export interface FontUrlsDeps {
   readonly copyDeadlineMs?: number;
   /** Opens a font asset's file (default `fs.open`; tests stall or count opens). */
   readonly openOriginal?: (path: string, flags: number) => Promise<FileHandle>;
+  /** The limiter for originals (#218; tests: their own); default the process's. */
+  readonly originals?: OriginalFs;
   /** Where a refusal's reason goes. */
   readonly log?: (message: string) => void;
 }
@@ -128,6 +131,7 @@ export function makeFontUrls(deps: FontUrlsDeps): FontUrls {
     log,
     ...(deps.copyDeadlineMs === undefined ? {} : { copyDeadlineMs: deps.copyDeadlineMs }),
     ...(deps.openOriginal === undefined ? {} : { openOriginal: deps.openOriginal }),
+    ...(deps.originals === undefined ? {} : { originals: deps.originals }),
   });
   /** The last hash of each cache file, by its identity. */
   const known = new Map<string, { ident: string; sha: string }>();

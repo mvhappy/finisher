@@ -193,14 +193,14 @@ export class WarmPools {
       if (head !== undefined) e.dispatch(head.id, { run: async () => noRun(error, "exit"), release: () => {} });
       return;
     }
-    this.#spawn(f, key, program, this.#readsFor(f, row), exitPluginId(f, row?.via));
+    this.#spawn(f, key, program, [], exitPluginId(f, row?.via), this.#readsFor(f, row));
   }
 
-  /** A confined worker's read roots, from the job it is spawned for (canonical; none unconfined). */
-  #readsFor(f: FamilySpec, row: JobRow | undefined): ReadonlyArray<string> {
+  /** A confined worker's read roots, from the job it is spawned for (canonical; none unconfined), resolved off the loop. */
+  async #readsFor(f: FamilySpec, row: JobRow | undefined): Promise<ReadonlyArray<string>> {
     if (row === undefined || f.warmReads === undefined || !this.#confined(f.profile)) return [];
     try {
-      return f.warmReads(row);
+      return await f.warmReads(row);
     } catch (e) {
       this.#e.d.log("warning", `job ${row.id}: the warm read roots of ${f.family} failed: ${toFinError(e).message}`);
       return [];
@@ -335,7 +335,7 @@ export class WarmPools {
   /** The replacement first; the worker serves until its `hello` (Decision 36). */
   #recycle(w: Worker): void {
     if (w.replacement !== undefined || w.retire !== undefined) return;
-    const r = this.#spawn(w.family, w.key, w.program, w.reads, w.plugin);
+    const r = this.#spawn(w.family, w.key, w.program, w.reads, w.plugin, w.pendingReads);
     if (r === undefined) return;
     r.replaces = w;
     w.replacement = r;
@@ -372,7 +372,7 @@ export class WarmPools {
   }
 
   /** A new worker (none while the engine closes, L1). */
-  #spawn(f: FamilySpec, key: string, program: ProgramSpec, reads: ReadonlyArray<string>, plugin: string | undefined): Worker | undefined {
+  #spawn(f: FamilySpec, key: string, program: ProgramSpec, reads: ReadonlyArray<string>, plugin: string | undefined, pendingReads?: Promise<ReadonlyArray<string>>): Worker | undefined {
     const e = this.#e;
     if (e.closing || e.crashed || this.sandboxed(f.profile)) return undefined;
     const id = this.#nextId++;
@@ -380,7 +380,7 @@ export class WarmPools {
     const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(rule, e.d.totalMem);
     const group = e.d.host.openGroup({ label: `warm ${f.family} ${id}`, qos: "normal", ...(memoryBytes === undefined ? {} : { memoryBytes }) });
     const name = `${WARM_DIR_PREFIX}${this.#runId}-${id}`;
-    const w: Worker = { id, family: f, key, program, group, memoryBytes, dir: join(e.d.root, name), reads, plugin, spawnedAt: e.d.now(), state: "spawning", served: 0, gone: false, cameUp: false };
+    const w: Worker = { id, family: f, key, program, group, memoryBytes, dir: join(e.d.root, name), reads, plugin, spawnedAt: e.d.now(), state: "spawning", served: 0, gone: false, cameUp: false, ...(pendingReads === undefined ? {} : { pendingReads }) };
     this.#list(f.family).push(w);
     void this.#start(w);
     return w;
@@ -393,6 +393,7 @@ export class WarmPools {
       await removeJobDir(w.dir);
       await mkdirSafe(e.d.root, `${basename(w.dir)}/tmp`);
       await mkdirSafe(e.d.root, `${basename(w.dir)}/${VISIT_DIR}`);
+      if (w.pendingReads !== undefined) w.reads = await w.pendingReads;
       // The engine began closing (L1), or the worker was retired (`retireWarm`), meanwhile: no process.
       if (this.#unwanted(w)) return this.#drop(w);
       const req = spawnRequest(w, e.kinds.familyEnv(w.family.family));

@@ -6,7 +6,7 @@
 //! is the layer's `FONT_UNPINNED` skip. A template is loaded only with a passing check of the
 //! bytes read (`in/template-checks.json`; landing review of b8cbee63, S1): otherwise the layer is
 //! skipped `TEMPLATE_UNCHECKED`, and the warm worker's caches are keyed by the checked BLAKE3.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

@@ -1,6 +1,6 @@
 //! `DecodedSource` and `CachedSource` (6C plan Task 18): the streamed feed, random reads through
 //! `PcmSource`, and a `pcm48` entry's chunks read back equal to the decode.
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`).
+// Fixtures are written and opened by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use super::*;

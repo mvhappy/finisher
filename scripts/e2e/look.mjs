@@ -25,6 +25,7 @@ import { realCache, seedFonts } from "./reel-real.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, TIMELINE_SIZE, vfrPts } from "./look-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -76,6 +77,16 @@ function replay(binary, dir) {
 }
 
 const same = (a, b) => readFileSync(a).equals(readFileSync(b));
+
+// The "look" scenario (scripts/e2e/look*.mjs) renders a project of two generated AV1 clips (CFR,
+// and VFR rotated 90°) with `fin look` through the real media worker: plan hashes against
+// `scripts/e2e/look-golden/`, frame ids read back from the PNGs against the nearest-frame rule,
+// every PNG against the CPU reference over a copy of the job directory (tolerance T1, T0 hashes
+// per fixture set), `fin-workers media --replay`, `skipped`, and a worker killed mid-job and
+// retried (`E2E_LOOK_BLESS=1` rewrites the goldens, refused under CI). It needs a GPU adapter
+// (`FIN_GPU=software` on lavapipe) and is skipped without one unless `FIN_REQUIRE_GPU=1`.
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 90, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();

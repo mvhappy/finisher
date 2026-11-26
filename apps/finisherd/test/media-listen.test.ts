@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { MEDIA_LISTEN, listenDedupe, mediaListenKind } from "../src/jobs/kinds/media.listen.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { listen } from "../src/media/listen.ts";
 import { listenWire } from "../src/media/wire-names.ts";
 import { BATCH_MEMORY } from "../src/media/memory.ts";

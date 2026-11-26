@@ -47,7 +47,9 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal, mediaObject } from "./media.journal.ts";
+import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_RENDER = "media.render";
 
@@ -237,7 +239,8 @@ const REPLACE_UNSUPPORTED = (file: ExportReport["file"]): FinError =>
 const defaultDevOf = async (path: string): Promise<bigint> => {
   for (let cur = path; ; cur = dirname(cur)) {
     try {
-      return (await stat(cur, { bigint: true })).dev;
+      // The destination is the user's folder (a share, a NAS): under the shared limiter (#218).
+      return (await ORIGINAL_FS.call(cur, () => stat(cur, { bigint: true }))).dev;
     } catch (e) {
       if ((e as { code?: unknown }).code !== "ENOENT" || dirname(cur) === cur) throw e;
     }
@@ -292,13 +295,19 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         // The roots the prepare resolved under, for the materialiser (#327).
         let roots: string | undefined;
         const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; legacy: Readonly<Record<string, string>>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch, r) =>
-          ((roots = r), engine).prepareRenderJob(r, branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
-            fontCache: join(deps.serverData, "fonts"),
-            paramsJson: JSON.stringify(renderWorkerParams(p)),
-            capsJson: caps === undefined ? null : JSON.stringify(caps),
-            // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
-            hardware: ctx.resources?.includes("hwenc") === true,
-          }),
+          // It reads the originals' facts again on the libuv pool: one place under the limiter for originals (#218).
+          ORIGINAL_FS.call(
+            `the render inputs of job ${ctx.job.id}`,
+            () =>
+              ((roots = r), engine).prepareRenderJob(r, branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
+                fontCache: join(deps.serverData, "fonts"),
+                paramsJson: JSON.stringify(renderWorkerParams(p)),
+                capsJson: caps === undefined ? null : JSON.stringify(caps),
+                // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
+                hardware: ctx.resources?.includes("hwenc") === true,
+              }),
+            { kind: "batch", mark: false },
+          ),
         ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
         // The originals and font files, bound (no font cache: an export draws no caption yet). An
         // original not there fails here, never in the worker: the prepare's preflight refuses one
@@ -382,9 +391,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
 }
 
 const present = (path: string): Promise<boolean> =>
-  stat(path).then(
+  ORIGINAL_FS.stat(path).then(
     () => true,
-    () => false,
+    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
+    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
   );
 
 /** Fires `PostRender` unless the job's record says it fired (Decision 19): the flag first, then the hook. */
@@ -406,3 +416,24 @@ async function postRenderOnce(deps: RenderKindDeps, job: Parameters<RenderHooks[
     warnings: report.warnings.map((w) => w.code),
   });
 }
+
+/**
+ * What `register` hands `mediaRenderKind`, or `undefined` without `projects.onBranch` (#230 plan
+ * Task 8). Its return type is inferred, not `RenderKindDeps`: `media-kinds-pin.test.ts` checks
+ * that every `RenderKindDeps` field `MediaKindDeps` also names is forwarded, and pins the values.
+ */
+export function renderKindDeps(deps: MediaKindDeps) {
+  const { onBranch } = deps.projects;
+  if (onBranch === undefined) return undefined;
+  const { renderHooks, exportsSwept } = deps;
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  const checking = deps.proxy?.checking === undefined ? {} : { checking: deps.proxy.checking };
+  const render = { ...report, ...checking, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }), ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }) };
+  return { serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } } satisfies RenderKindDeps;
+}
+
+/** Registers the kind given `projects.onBranch` (6E Task 13) (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const k = renderKindDeps(deps);
+  if (k !== undefined) registry.registerKind(mediaRenderKind(k));
+};

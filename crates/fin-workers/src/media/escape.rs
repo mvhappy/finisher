@@ -5,7 +5,7 @@
 //! answer: a denial must be an observed `EACCES`/`EPERM`/`EXDEV`, never an absence of output.
 //! The kind does nothing else: no media is read, no output is written beyond what an attempt
 //! names.
-// The attempts are path-based by design (`scripts/clippy-allow.json`).
+// The attempts are path-based by design (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::fs::OpenOptions;

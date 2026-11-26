@@ -8,7 +8,7 @@ mod integration_support;
 use std::fs;
 use std::path::PathBuf;
 
-use fin_store::{MAIN, ReadOnlyReason, Store, StoreEvent};
+use fin_store::{CheckpointReq, MAIN, ReadOnlyReason, Store, StoreEvent};
 use integration_support::*;
 
 fn three_segments(e: &Env) -> Store {
@@ -255,4 +255,48 @@ fn a_follower_opened_after_compaction_restores_a_lost_pack() {
         let f = e.open("f");
         assert_eq!(f.head(MAIN), 5 + tail as u64, "tail {tail}");
     }
+}
+
+#[test]
+fn a_segment_written_across_a_raise_is_rewritten_byte_for_byte() {
+    // Code before #59 wrote edits and the record that raised the version in one segment;
+    // export now cuts there, but restore reproduces such a file as it was written.
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/1.mov")]);
+    e.flush(&mut a);
+    fin_store::segment::set_span_raises_for_test(true);
+    commit(&mut a, "t2", vec![asset("/m/2.mov")]);
+    a.checkpoint(CheckpointReq {
+        tx_id: "k".into(),
+        author: "test".into(),
+        branch: MAIN.into(),
+        name: "cut".into(),
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap();
+    commit(&mut a, "t3", vec![asset("/m/3.mov")]);
+    e.flush(&mut a);
+    fin_store::segment::set_span_raises_for_test(false);
+    commit(&mut a, "t4", vec![asset("/m/4.mov")]);
+    e.flush(&mut a);
+    let all = segments(&e.dir);
+    assert_eq!(all.len(), 3);
+    let spans = &all[1].2;
+    assert_eq!(
+        (spans.records.len(), spans.header.min_reader_version),
+        (3, 2)
+    );
+    assert!(String::from_utf8_lossy(&spans.records[0]).contains("\"kind\":\"edit\""));
+    let (path, bytes) = remove_middle(&e);
+    e.poll(&mut a);
+    e.advance(10);
+    e.poll(&mut a);
+    e.poll(&mut a);
+    assert!(
+        fs::read(&path).is_ok_and(|b| b == bytes),
+        "re-written byte for byte"
+    );
+    assert!(a.status().waiting.is_empty());
 }

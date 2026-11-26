@@ -1,6 +1,6 @@
 //! `library.scan` over the real `fin-workers` binary (plan 5D Task 6): batches through
 //! calls, progress, offline roots, modes and cancel.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod support;

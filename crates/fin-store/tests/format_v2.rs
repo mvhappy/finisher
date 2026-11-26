@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use fin_core::{Diff, Link, Record, SCHEMA_VERSION, Tx, encode_record, upcast_record};
 use fin_store::segment::{self, SegError};
 use fin_store::snapfile::{self, SnapHeader};
-use fin_store::{DB_VERSION, MAIN, OpenOptions, Store};
+use fin_store::{CheckpointReq, DB_VERSION, MAIN, OpenOptions, Store};
 use integration_support::*;
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::json;
@@ -291,11 +291,12 @@ fn segment_with_branch_record_is_v2() {
     let edit = a.ops_since(MAIN, 0).unwrap();
     assert_eq!(edit.len(), 1);
     let branch = plant(&a, "b1", branch_link());
-    assert_eq!(e.flush(&mut a), 1);
+    // Cut before the branch record (#59): the edit stays readable by 4A.
+    assert_eq!(e.flush(&mut a), 2);
     let all = segments(&e.dir);
-    assert_eq!(all.len(), 1);
-    assert_eq!(versions(&all[0].2), (2, 2));
-    assert_eq!(all[0].2.records[1], branch);
+    assert_eq!(all.len(), 2);
+    assert_eq!((versions(&all[0].2), versions(&all[1].2)), ((1, 1), (2, 2)));
+    assert_eq!(all[1].2.records, std::slice::from_ref(&branch));
     assert_eq!(
         (
             segment::FORMAT_VERSION,
@@ -365,37 +366,63 @@ fn reads_v1_and_v2_segments() {
 
 #[test]
 fn pack_version_is_highest_of_contents() {
-    let pack_versions = |with_checkpoint: bool| {
+    // One segment per step: `e` an edit (format 1), `k` a checkpoint (format 2); `|` compacts.
+    // Every pack's versions, by first seq.
+    let pack_versions = |steps: &str| {
         let e = env();
         let mut a = e.create("a");
-        for i in 0..2 {
-            commit(
-                &mut a,
-                &format!("t{i}"),
-                vec![asset(&format!("/m/{i}.mov"))],
-            );
-            assert_eq!(e.flush(&mut a), 1);
+        a.set_compaction_grace_for_test(std::time::Duration::ZERO);
+        let mut written = 0;
+        for (i, step) in format!("{steps}|").chars().enumerate() {
+            match step {
+                '|' => {
+                    // Phase 1, then (no grace) phase 2, which a next phase 1 waits for.
+                    for _ in 0..2 {
+                        written += a.compact(true).unwrap().packs_written as usize;
+                    }
+                }
+                'k' => {
+                    a.checkpoint(CheckpointReq {
+                        tx_id: format!("k{i}"),
+                        author: "test".into(),
+                        branch: MAIN.into(),
+                        name: format!("cut{i}"),
+                        dry_run: false,
+                        args_hash: None,
+                    })
+                    .unwrap();
+                }
+                _ => {
+                    commit(
+                        &mut a,
+                        &format!("t{i}"),
+                        vec![asset(&format!("/m/{i}.mov"))],
+                    );
+                }
+            }
+            if step != '|' {
+                assert_eq!(e.flush(&mut a), 1);
+            }
         }
-        if with_checkpoint {
-            plant(
-                &a,
-                "k1",
-                Link::Checkpoint {
-                    name: "cut".into(),
-                    recovers: None,
-                },
-            );
-            assert_eq!(e.flush(&mut a), 1);
-        }
-        let r = a.compact(true).unwrap();
-        assert_eq!(r.packs_written, 1, "{r:?}");
-        let all = segments(&e.dir);
-        let (packs, plain): (Vec<_>, Vec<_>) = all.iter().partition(|s| s.2.header.pack);
-        let plain: Vec<(u32, u32)> = plain.iter().map(|s| versions(&s.2)).collect();
-        (versions(&packs[0].2), plain)
+        let packs: Vec<(u32, u32)> = segments(&e.dir)
+            .iter()
+            .filter(|s| s.2.header.pack)
+            .map(|s| versions(&s.2))
+            .collect();
+        assert_eq!(written, packs.len());
+        packs
     };
-    assert_eq!(pack_versions(false), ((1, 1), vec![(1, 1), (1, 1)]));
-    assert_eq!(pack_versions(true), ((2, 2), vec![(1, 1), (1, 1), (2, 2)]));
+    assert_eq!(pack_versions("ee"), [(1, 1)]);
+    // A pack never runs into a raise (#59): the edits pack alone, the checkpoint stays.
+    assert_eq!(pack_versions("eek"), [(1, 1)]);
+    // From a raise on, a pack is the highest of its contents.
+    assert_eq!(pack_versions("ekee"), [(2, 2)]);
+    // A checkpoint once the chain is at format 2 raises nothing: the run goes on.
+    assert_eq!(pack_versions("ekeek"), [(2, 2)]);
+    // After a pack, a run starts from the chain's version, so nothing after it is stranded.
+    assert_eq!(pack_versions("ekee|ek"), [(2, 2), (2, 2)]);
+    // …but a raise after a pack still ends the run before it: the format 1 pack stands alone.
+    assert_eq!(pack_versions("ee|ek"), [(1, 1)]);
 }
 
 #[test]

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_jobhost::*;
-use fin_jobs::{FileGrant, FileMode, HostMsg};
+use fin_jobs::{FileGrant, FileMode, HostMsg, WorkerMsg};
 use fin_sandbox::linux::landlock::{Support, query};
 use fin_sandbox::spawner::{Decision, SandboxSpawner};
 use host_support::{TestHost, host_with};
@@ -428,21 +428,29 @@ fn a_helper_cannot_start_a_process() {
     drop(h);
     std::fs::write(&mine, vec![0; 256]).unwrap();
     // Under the profile its process creation itself is refused (one process, `EPERM` from the
-    // seccomp filter): its error, which the helper also writes to stderr (the host does not
-    // name the job on `attach`, so the `error` message is a protocol error to it), names the
-    // `fork` step, so an `exec` that failed after a process was made would not pass.
+    // seccomp filter): its error, the helper's own message about the job it was attached to
+    // (#482), names the `fork` step, so an `exec` that failed after a process was made would
+    // not pass.
     let mut h = s.host(Decision::Apply);
     let g = h.group();
     let p = h.spawn(g, s.helper_req("spawn")).expect("spawns");
     assert_eq!(h.hello(p).self_sandbox.as_deref(), Some("worker"));
     s.attach(&h, p, &[("out/mine.bin", FileMode::Write)]);
+    match h.message(p) {
+        WorkerMsg::Error { job, error, .. } => {
+            assert_eq!(job, "j1");
+            assert!(
+                error.message.starts_with("fork: ") && error.message.ends_with("(os error 1)"),
+                "{error:?}"
+            );
+        }
+        m => panic!("the helper's error, got {m:?}"),
+    }
     // Exit 1 is the helper runtime's for a failed `run` (78 would be a profile not applied).
     let exit = h.exit(p);
-    assert_eq!(exit.code, Some(1), "{exit:?}");
-    assert!(
-        exit.stderr_tail
-            .lines()
-            .any(|l| l.starts_with("test helper: fork: ") && l.ends_with("(os error 1)")),
+    assert_eq!(
+        (&exit.reason, exit.code),
+        (&ExitReason::Exited, Some(1)),
         "{exit:?}"
     );
     assert_eq!(helper_pids(&mine), None);

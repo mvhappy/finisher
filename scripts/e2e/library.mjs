@@ -48,6 +48,13 @@ async function probePass(sd, cwd) {
   );
 }
 
+// The "library" scenario (scripts/e2e/library*.mjs) adds a library from the console, waits for its
+// scan with `fin wait`, lists, searches and shows its files, renames, moves, rewrites and deletes
+// some and scans again; NFC/NFD twins answer `PATH_AMBIGUOUS`, placeholders and a Nextcloud stub
+// stay `cloudOnly` and unopened, a nested mount unmounted through the test overlay goes offline
+// with nothing missing, and no scan changes a byte or a timestamp under the root (plan 5D Task 15).
+export const SCENARIO = { order: 120 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-lib-");

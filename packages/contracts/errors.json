@@ -919,6 +919,24 @@
       "feature": "media"
     },
     {
+      "class": "internal",
+      "code": "AUDIO_NON_FINITE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "AUDIO_STRETCH_EXTREME",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
       "class": "conflict",
       "code": "AUTO_MERGE_UNAVAILABLE",
       "details": {
@@ -1018,6 +1036,15 @@
       "feature": "auth"
     },
     {
+      "class": "internal",
+      "code": "BRANCH_RECORDS_IGNORED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "denied",
       "code": "BUDGET_EXCEEDED",
       "details": {
@@ -1034,6 +1061,24 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "CALL_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "internal",
+      "code": "CALL_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
     },
     {
       "class": "unavailable",
@@ -1081,8 +1126,89 @@
       "feature": "agent"
     },
     {
+      "class": "internal",
+      "code": "CATALOG_ARGS_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_ARG_NOT_CLONEABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_EXTENSION_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
       "class": "unavailable",
       "code": "CATALOG_NOT_OPEN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_OP_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_OP_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_RESULT_NOT_CLONEABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_TEST_FAULT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_THREAD_EXITED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CATALOG_THREAD_FAILED",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1106,6 +1232,15 @@
         "type": "object"
       },
       "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "CHECKPOINT_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
     },
     {
       "class": "validation",
@@ -1135,6 +1270,15 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "CLOCK_IGNORES_SLEEP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "unavailable",
       "code": "CLOCK_SUSPECT",
       "details": {
@@ -1153,12 +1297,30 @@
       "feature": "media"
     },
     {
+      "class": "internal",
+      "code": "COLOUR_PROFILE_UNSUPPORTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
       "class": "usage",
       "code": "COMMAND_RETIRED",
       "details": {
         "$ref": "#/$defs/CommandRetired"
       },
       "feature": "cli"
+    },
+    {
+      "class": "internal",
+      "code": "COMPACTION_ABANDONED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "denied",
@@ -1199,6 +1361,15 @@
     {
       "class": "unavailable",
       "code": "CONTROL_DB_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "CONTROL_DB_TOO_NEW",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1269,8 +1440,26 @@
       "feature": "store"
     },
     {
+      "class": "internal",
+      "code": "DB_ERROR",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "unavailable",
       "code": "DB_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "DB_REBUILT",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1296,6 +1485,24 @@
       "feature": "media"
     },
     {
+      "class": "internal",
+      "code": "DECODE_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "DEFECT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "denied",
       "code": "DEPTH_EXCEEDED",
       "details": {
@@ -1316,6 +1523,15 @@
     {
       "class": "denied",
       "code": "DEVICE_REVOKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "internal",
+      "code": "DEVICE_TAG_COLLISION",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1485,6 +1701,15 @@
       "feature": "devices"
     },
     {
+      "class": "internal",
+      "code": "ERROR_BROKEN_PIPE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "validation",
       "code": "EVENT_INVALID",
       "details": {
@@ -1512,8 +1737,26 @@
       "feature": "server"
     },
     {
+      "class": "internal",
+      "code": "EXPORT_ASPECT_FIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
       "class": "validation",
       "code": "EXPORT_DESTINATION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "EXPORT_QUALITY_LOW",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1550,6 +1793,15 @@
     {
       "class": "validation",
       "code": "FILE_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "FILE_NOT_LISTED",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1644,6 +1896,15 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "FOREIGN_FILES",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "validation",
@@ -1754,6 +2015,15 @@
       "feature": "agent"
     },
     {
+      "class": "internal",
+      "code": "HOST_GONE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
       "class": "denied",
       "code": "HOST_REFUSED",
       "details": {
@@ -1790,6 +2060,15 @@
       "feature": "devices"
     },
     {
+      "class": "internal",
+      "code": "INCOMPLETE_FILES",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "validation",
       "code": "INSERT_INSIDE_CLIP",
       "details": {
@@ -1801,6 +2080,24 @@
     {
       "class": "internal",
       "code": "INTERNAL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "INVALID_ARGS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "INVALID_ARGUMENT",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1844,6 +2141,15 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "INVALID_PATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
       "class": "validation",
       "code": "INVALID_PATH",
       "details": {
@@ -1871,8 +2177,26 @@
       "feature": "server"
     },
     {
+      "class": "internal",
+      "code": "INVALID_SID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "validation",
       "code": "INVALID_TIME",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "INVALID_TX",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1925,6 +2249,15 @@
     },
     {
       "class": "internal",
+      "code": "JOB_FILE_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "internal",
       "code": "JOB_INPUT_INVALID",
       "details": {
         "additionalProperties": true,
@@ -1935,6 +2268,15 @@
     {
       "class": "conflict",
       "code": "JOB_INTERRUPTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "internal",
+      "code": "JOB_ITEM_INVALID",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -1996,6 +2338,24 @@
       "feature": "jobs"
     },
     {
+      "class": "internal",
+      "code": "JOURNAL_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "JOURNAL_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "unavailable",
       "code": "JOURNAL_UNAVAILABLE",
       "details": {
@@ -2014,6 +2374,15 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "KEY_FILE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "validation",
       "code": "LAYER_UNAVAILABLE",
       "details": {
@@ -2021,6 +2390,15 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "LEASE_CHECK",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "conflict",
@@ -2039,6 +2417,24 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "LIBRARY_BATCH_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "internal",
+      "code": "LIBRARY_BATCH_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
     },
     {
       "class": "validation",
@@ -2113,6 +2509,15 @@
     },
     {
       "class": "unavailable",
+      "code": "LIBRARY_ROOT_SUSPECT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
       "code": "LIBRARY_ROOT_UNREADABLE",
       "details": {
         "additionalProperties": true,
@@ -2137,6 +2542,33 @@
         "type": "object"
       },
       "feature": "devices"
+    },
+    {
+      "class": "internal",
+      "code": "LOCAL_ENDPOINT_UNENCRYPTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "internal",
+      "code": "LOCKED_FILES",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "LOUDNESS_TARGET_UNREACHABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
     },
     {
       "class": "validation",
@@ -2193,6 +2625,15 @@
       "feature": "media"
     },
     {
+      "class": "internal",
+      "code": "MEDIA_FETCH_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
       "class": "validation",
       "code": "MEDIA_LIMIT",
       "details": {
@@ -2200,6 +2641,15 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "MISSING_FROM_FOLDER",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "unavailable",
@@ -2236,6 +2686,15 @@
         "type": "object"
       },
       "feature": "analysis"
+    },
+    {
+      "class": "internal",
+      "code": "MODEL_LICENCE_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
     },
     {
       "class": "unavailable",
@@ -2281,6 +2740,15 @@
         "type": "object"
       },
       "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "NAMESPACE_UNCLAIMED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "validation",
@@ -2523,6 +2991,42 @@
         "$ref": "#/$defs/PendingFull"
       },
       "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "PIPE_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "PIPE_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "PIPE_SQUATTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "PIPE_UNSUPPORTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
     },
     {
       "class": "validation",
@@ -2810,6 +3314,15 @@
       "feature": "review"
     },
     {
+      "class": "internal",
+      "code": "PREVIEW_SESSION_CLOSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
       "class": "unavailable",
       "code": "PRICING_UNKNOWN",
       "details": {
@@ -2817,6 +3330,15 @@
         "type": "object"
       },
       "feature": "agent"
+    },
+    {
+      "class": "internal",
+      "code": "PRIVATE_FILE_UNSAFE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
     },
     {
       "class": "validation",
@@ -2857,6 +3379,15 @@
     {
       "class": "validation",
       "code": "PROJECT_EXISTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "PROJECT_FILE_CONFLICT",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -2907,6 +3438,15 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "PROTOCOL_ERROR",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "cli"
     },
     {
       "class": "internal",
@@ -2997,6 +3537,24 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "QUARANTINE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "REBUILD_CANCELLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "unavailable",
@@ -3107,6 +3665,15 @@
       "feature": "jobs"
     },
     {
+      "class": "internal",
+      "code": "RESULT_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
       "class": "conflict",
       "code": "REVIEW_CLOSED",
       "details": {
@@ -3178,6 +3745,15 @@
       "feature": "media"
     },
     {
+      "class": "internal",
+      "code": "REWOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "validation",
       "code": "ROLE_INVALID",
       "details": {
@@ -3202,6 +3778,15 @@
         "$ref": "#/$defs/RollbackIncomplete"
       },
       "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROOT_DROP_SUSPECT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
     },
     {
       "class": "unavailable",
@@ -3256,6 +3841,15 @@
         "type": "object"
       },
       "feature": "agent"
+    },
+    {
+      "class": "internal",
+      "code": "SALVAGE_INCOMPLETE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "unavailable",
@@ -3337,6 +3931,24 @@
       "feature": "library"
     },
     {
+      "class": "internal",
+      "code": "SECRETS_FILE_STORE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "SECRETS_KEYCHAIN_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "validation",
       "code": "SECRETS_KEY_INVALID",
       "details": {
@@ -3409,6 +4021,42 @@
       "feature": "server"
     },
     {
+      "class": "internal",
+      "code": "SEED_DIFFERS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "SEED_PARTIAL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "SEED_UNCOMPARED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "SEGMENTS_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "conflict",
       "code": "SEGMENT_COLLISION",
       "details": {
@@ -3434,6 +4082,15 @@
         "type": "object"
       },
       "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "SERVER_ID_RENEWED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "conflict",
@@ -3588,6 +4245,42 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "SOCKET_PATH_TOO_LONG",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "internal",
+      "code": "SOURCE_OUT_OF_RANGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "SPLIT_BRAIN_SUSPECTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "SRT_EMPTY_CUE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
       "class": "validation",
       "code": "SRT_INVALID",
       "details": {
@@ -3595,6 +4288,33 @@
         "type": "object"
       },
       "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "SRT_OVERLAP_TRIMMED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "SRT_SHORT_CUE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "STORAGE_OVERRIDE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "validation",
@@ -3633,6 +4353,15 @@
       "feature": "media"
     },
     {
+      "class": "internal",
+      "code": "SYNC_ARRIVING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
       "class": "validation",
       "code": "TEMPLATE_INVALID",
       "details": {
@@ -3649,6 +4378,24 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "internal",
+      "code": "TEST_FAIL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "internal",
+      "code": "TEST_FAULT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
     },
     {
       "class": "denied",
@@ -3739,6 +4486,15 @@
         "type": "object"
       },
       "feature": "devices"
+    },
+    {
+      "class": "internal",
+      "code": "TOOL_NAME_COLLISION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
     },
     {
       "class": "unavailable",
@@ -3921,6 +4677,15 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "UNKNOWN_MESSAGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
       "class": "validation",
       "code": "UNSUPPORTED_CONTAINER",
       "details": {
@@ -3937,6 +4702,15 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "UNSUPPORTED_PIXEL_FORMAT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
     },
     {
       "class": "validation",
@@ -4003,6 +4777,15 @@
     },
     {
       "class": "unavailable",
+      "code": "WATCH_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
       "code": "WATCH_OVERFLOW",
       "details": {
         "additionalProperties": true,
@@ -4044,6 +4827,15 @@
         "type": "object"
       },
       "feature": "jobs"
+    },
+    {
+      "class": "internal",
+      "code": "WORKER_PROTOCOL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
     },
     {
       "class": "unavailable",

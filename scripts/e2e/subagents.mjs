@@ -64,6 +64,15 @@ const ledgerOf = (sd, id) =>
 /** The parsed results of a session's `fin` tool calls, oldest first. */
 const finResultsOf = (sd, id) => nodesOf(sd, id).filter((n) => n.kind === "toolResult").map((n) => ({ ok: n.payload.ok, ...finResult(JSON.stringify(n.payload.output)) }));
 
+// The "subagents" scenario (scripts/e2e/subagents*.mjs) runs built-in sessions of the local preset
+// against a scripted model server: a rule `ask` waits on a card (`APPROVAL_PENDING`, exit 8) and a
+// `remember: session` answer lets the next identical call pass; an editor spawns two clip finders,
+// waits with `fin agent wait --any`, the carves settle on it, it merges one child and a person rolls
+// the merge back; a spawn chain stops at depth 3 (`DEPTH_EXCEEDED`); a saved prompt starts a
+// session; a run past 75 % of the window compacts; an `auto` session's review request leaves the
+// item open, the `auto` merge trigger answering `unavailable` (plan 7B Task 13).
+export const SCENARIO = { order: 160 };
+
 export async function run() {
   const tmp = scenarioTmp("finisher-e2e-subagents-");
   live.tmp = tmp;

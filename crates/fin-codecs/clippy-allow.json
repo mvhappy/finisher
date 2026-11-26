@@ -1,0 +1,6 @@
+[
+  {
+    "path": "src/quality_env.rs",
+    "reason": "Reads Linux's /proc/sys/kernel/osrelease and version (the OS build a hardware encoder's quality environment digests), never a library or project path."
+  }
+]

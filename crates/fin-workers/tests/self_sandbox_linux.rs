@@ -3,7 +3,7 @@
 //! the real families run under it. Each denial is an observed `EACCES` (a job error quoting
 //! the OS's "Permission denied"), never an absence of output.
 #![cfg(target_os = "linux")]
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

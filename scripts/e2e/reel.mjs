@@ -86,6 +86,14 @@ async function exported(f) {
   return st.head;
 }
 
+// The "reel" scenario (scripts/e2e/reel*.mjs) builds a 30 s reel by `fin` only (linked audio,
+// speed, overlays, a graphic, music, captions, keyframes, transitions) on a test font catalog
+// served from loopback: captions are unmeasured while fetching is off, then the fonts fetch by
+// themselves and eval lays them out with the records unchanged; view, frame and audio plans
+// equal `scripts/e2e/reel-golden/` (`E2E_REEL_BLESS=1` rewrites them, refused under CI). Its
+// real-font pass needs `FIN_FONT_CACHE` (skipped without it, unless `FIN_REQUIRE_FONTS=1`).
+export const SCENARIO = { order: 40 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-reel-");

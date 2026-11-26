@@ -15,7 +15,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PROBE, MEDIA_PROBE_MEMORY, mediaProbeDedupe, mediaProbeKind, PROBE_POOL, probeRequest } from "../src/jobs/kinds/media.probe.ts";
 import { defaultPools } from "../src/jobs/pools.ts";
 import { inProcessLimit, mediaProbeWorker, probeSource, workerBackedProbe } from "../src/media/probe-worker.ts";

@@ -2,7 +2,7 @@
 //! (`fin-workers media`, cold): the first frame decoded through `open_decoder`, the backend and
 //! its vendor class reported, in-band HDR SEI read when the container has no HDR boxes, and a
 //! manifest whose fingerprint is not the submitted one refused.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;
