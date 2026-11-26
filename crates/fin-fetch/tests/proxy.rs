@@ -603,3 +603,115 @@ fn the_local_lookup_spends_the_proxy_legs_budget() {
         "one 10 s budget for the lookup and the proxy, took {took:?}"
     );
 }
+
+#[test]
+fn a_bracketed_name_or_zoned_address_never_reaches_the_proxy() {
+    let srv = Server::https();
+    let body = bytes(28, 1000);
+    srv.route("/m", Route::new(body.clone()));
+    let bracketed = format!("https://[other.test]:{}/m", srv.port);
+    srv.route("/to-bracket", Route::redirect(&bracketed));
+    let proxy = Proxy::plain(Mode::Tunnel);
+    // Local DNS cannot answer, so only the host check stands between these and the proxy.
+    let http = http(
+        Origins::Any,
+        local_dns(&srv, nxdomain),
+        via(&proxy.url(), ""),
+    );
+    for url in [
+        bracketed.clone(),
+        format!("https://[models.test]:{}/m", srv.port),
+        "https://[fe80::1%25eth0]/m".to_string(),
+        "https://[fe80::1%eth0]/m".to_string(),
+    ] {
+        let f = get(&http, &url, &body).unwrap_err();
+        assert_eq!(
+            (f.reason.as_str(), f.retry),
+            ("badUrl", false),
+            "{url}: {f:?}"
+        );
+    }
+    assert!(proxy.requests().is_empty(), "{:?}", proxy.requests());
+    // A redirect to one is refused the same way, after the first hop's own tunnel.
+    let f = get(&http, &srv.url("/to-bracket"), &body).unwrap_err();
+    assert_eq!((f.reason.as_str(), f.retry), ("badUrl", false), "{f:?}");
+    let targets: Vec<_> = proxy.requests().into_iter().map(|r| r.target).collect();
+    assert_eq!(targets, [format!("models.test:{}", srv.port)]);
+}
+
+#[test]
+fn localhost_names_are_refused_without_a_lookup() {
+    let srv = Server::https();
+    let body = bytes(29, 1000);
+    srv.route("/m", Route::new(body.clone()));
+    let proxy = Proxy::plain(Mode::Tunnel);
+    let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = asked.clone();
+    let http = http(
+        Origins::Any,
+        local_dns(&srv, move |host| {
+            seen.lock().unwrap().push(host.to_string());
+            nxdomain(host)
+        }),
+        via(&proxy.url(), ""),
+    );
+    for host in [
+        "localhost",
+        "LOCALHOST.",
+        "models.localhost",
+        "a.b.localhost.",
+    ] {
+        let url = format!("https://{host}:{}/m", srv.port);
+        let f = get(&http, &url, &body).unwrap_err();
+        assert_eq!(
+            (f.reason.as_str(), f.retry),
+            ("privateAddress", false),
+            "{url}: {f:?}"
+        );
+    }
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "{:?}",
+        asked.lock().unwrap()
+    );
+    assert!(proxy.requests().is_empty(), "{:?}", proxy.requests());
+}
+
+#[test]
+fn every_local_answer_is_checked() {
+    let srv = Server::https();
+    let body = bytes(30, 1000);
+    srv.route("/m", Route::new(body.clone()));
+    let proxy = Proxy::plain(Mode::Tunnel);
+    // Sixteen public answers, then a private one: a resolver keeping the first 16 would pass it.
+    let http = http(
+        Origins::Any,
+        local_dns(&srv, |_| {
+            let mut ips: Vec<IpAddr> = (1..=16)
+                .map(|i| IpAddr::V4(Ipv4Addr::new(1, 1, 1, i)))
+                .collect();
+            ips.push(IpAddr::V4(Ipv4Addr::new(10, 9, 8, 7)));
+            Ok(ips)
+        }),
+        via(&proxy.url(), ""),
+    );
+    let f = get(&http, &srv.url("/m"), &body).unwrap_err();
+    assert_eq!(f.reason, "privateAddress", "{f:?}");
+    assert!(f.message.contains("10.9.8.7"), "{}", f.message);
+    assert!(proxy.requests().is_empty(), "{:?}", proxy.requests());
+}
+
+#[test]
+fn an_ipv6_target_is_asked_for_in_brackets() {
+    let srv = Server::https();
+    let body = bytes(31, 1000);
+    // The proxy refuses, so nothing leaves this machine; the request it saw is the point.
+    let proxy = Proxy::plain(Mode::Status(403));
+    let http = http(Origins::Any, hooks(&srv), via(&proxy.url(), ""));
+    let f = get(&http, "https://[2606:4700::1111]:8443/m", &body).unwrap_err();
+    assert_eq!((f.reason.as_str(), f.retry), ("proxy", false), "{f:?}");
+    let reqs = proxy.requests();
+    assert_eq!(reqs.len(), 1, "{reqs:?}");
+    assert_eq!(reqs[0].line, "CONNECT [2606:4700::1111]:8443 HTTP/1.1");
+    assert_eq!(reqs[0].host.as_deref(), Some("[2606:4700::1111]:8443"));
+}

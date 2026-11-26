@@ -138,7 +138,7 @@ impl TunnelConnector {
             e => unreachable(&e),
         };
         // The veto first: a refused target never reaches the proxy.
-        self.policy.veto(details.uri, details.config, left()?)?;
+        self.policy.veto(details.uri, left()?)?;
         let uri: Uri = url.to_string().parse().map_err(|e| unreachable(&e))?;
         let addrs = DefaultResolver::default()
             .resolve(&uri, details.config, left()?)

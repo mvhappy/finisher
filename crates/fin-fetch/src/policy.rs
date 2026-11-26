@@ -15,8 +15,12 @@
 //!   local lookup stays as a veto ([`ModelPolicy::veto`]): bounded to [`LOCAL_LOOKUP`] inside
 //!   the connection's connect budget, it refuses the host as above when it answers any address
 //!   that is not public unicast, and when it fails (no such name, no resolver, timeout) the
-//!   fetch goes on by name and the proxy decides. A literal address is checked as is. TLS to the
-//!   target's name runs end to end inside the tunnel ([`crate::proxy`]).
+//!   fetch goes on by name and the proxy decides. A literal address is checked as is; every
+//!   answer is checked, not only the first 16 a connection would use; `localhost` and names
+//!   under it are refused without a lookup (RFC 6761). TLS to the target's name runs end to end
+//!   inside the tunnel ([`crate::proxy`]).
+//! - **Hosts**: a host in brackets must be an IPv6 address without a zone; `[models.test]` or
+//!   `[fe80::1%25eth0]` (which a URI admits) is refused as `badUrl`, direct or proxied.
 //!
 //! In `test-hooks` builds only, [`TestHooks`] replace the system resolver, let named
 //! `(host, address)` pairs through the address check (the tests' loopback HTTPS server is
@@ -173,17 +177,7 @@ impl ModelPolicy {
     ) -> Result<Vec<SocketAddr>, ureq::Error> {
         #[cfg(feature = "test-hooks")]
         if let Some(resolve) = &self.hooks.resolve {
-            let ips = match timeout.after {
-                Budget::Exact(d) => {
-                    let (resolve, host) = (resolve.clone(), host.to_string());
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || tx.send(resolve(&host)));
-                    rx.recv_timeout(d)
-                        .map_err(|_| ureq::Error::Timeout(ureq::Timeout::Resolve))?
-                }
-                _ => resolve(host),
-            }
-            .map_err(ureq::Error::Io)?;
+            let ips = resolve(host).map_err(ureq::Error::Io)?;
             return Ok(ips
                 .into_iter()
                 .map(|ip| SocketAddr::new(ip, port))
@@ -195,62 +189,105 @@ impl ModelPolicy {
 
     /// The local check of a hop that goes through a proxy (see the module documentation):
     /// `Err` (an [`AddressRefused`], read as `privateAddress`) when the host is a refused
-    /// literal or local DNS answers any refused address within `timeout` capped at
-    /// [`LOCAL_LOOKUP`]. `Ok` when every answer is public, or when there is none in time (no
-    /// such name, no resolver, a timeout): the proxy then resolves the name and is the only
-    /// check of the address it reaches.
-    pub(crate) fn veto(
-        &self,
-        uri: &Uri,
-        config: &Config,
-        timeout: NextTimeout,
-    ) -> Result<(), ureq::Error> {
+    /// literal, `localhost` or a name under it (RFC 6761: loopback, never looked up), or local
+    /// DNS answers any refused address within `timeout` capped at [`LOCAL_LOOKUP`] (every
+    /// answer, not only the first few). `Ok` when every answer is public, or when there is none
+    /// in time (no such name, no resolver, a timeout): the proxy then resolves the name and is
+    /// the only check of the address it reaches.
+    pub(crate) fn veto(&self, uri: &Uri, timeout: NextTimeout) -> Result<(), ureq::Error> {
         let (host, port) = target_of(uri)?;
-        let addrs = match host.parse::<IpAddr>() {
-            Ok(ip) => vec![SocketAddr::new(ip, port)],
+        let name = host.trim_end_matches('.');
+        if name == "localhost" || name.ends_with(".localhost") {
+            return Err(refused(AddressRefused {
+                host: host.clone(),
+                ip: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                reason: "loopback",
+            }));
+        }
+        let ips = match host.parse::<IpAddr>() {
+            Ok(ip) => vec![ip],
             Err(_) => {
-                let mut bounded = timeout;
-                bounded.after = match timeout.after {
-                    Budget::Exact(d) => Budget::Exact(d.min(LOCAL_LOOKUP)),
-                    _ => Budget::Exact(LOCAL_LOOKUP),
+                let within = match timeout.after {
+                    Budget::Exact(d) => d.min(LOCAL_LOOKUP),
+                    _ => LOCAL_LOOKUP,
                 };
-                match self.lookup(uri, &host, port, config, bounded) {
-                    Ok(addrs) => addrs,
-                    Err(_) => return Ok(()),
+                match self.local_answers(&host, port, within)? {
+                    Some(ips) => ips,
+                    None => return Ok(()),
                 }
             }
         };
-        for a in &addrs {
-            self.admits(&host, a.ip()).map_err(refused)?;
+        for ip in ips {
+            self.admits(&host, ip).map_err(refused)?;
         }
         Ok(())
     }
+
+    /// Every address local DNS answers for `host` (the bare name, as the test resolver gets
+    /// it), or `None` when it fails or does not answer `within`. The lookup runs on a thread of
+    /// its own, left behind on a timeout until the OS resolver gives up.
+    fn local_answers(
+        &self,
+        host: &str,
+        port: u16,
+        within: Duration,
+    ) -> Result<Option<Vec<IpAddr>>, ureq::Error> {
+        #[cfg(feature = "test-hooks")]
+        let hook = self.hooks.resolve.clone();
+        let name = host.to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("fin-fetch-veto".into())
+            .spawn(move || {
+                #[cfg(feature = "test-hooks")]
+                if let Some(resolve) = hook {
+                    let _ = tx.send(resolve(&name).ok());
+                    return;
+                }
+                let found = std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), port))
+                    .ok()
+                    .map(|a| a.map(|s| s.ip()).collect());
+                let _ = tx.send(found);
+            })
+            .map_err(ureq::Error::Io)?;
+        Ok(rx.recv_timeout(within).ok().flatten())
+    }
 }
 
-/// A request's host (lowercase, no brackets) and port.
+/// A request's host (lowercase, no brackets) and port. A host in brackets that is not an IPv6
+/// address (a name, or an address with a zone) is refused: a URI admits `[models.test]`, but
+/// nothing would resolve or check it as the name it reads as.
 pub(crate) fn target_of(uri: &Uri) -> Result<(String, u16), ureq::Error> {
     let host = uri
         .host()
-        .ok_or(ureq::Error::HostNotFound)?
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_ascii_lowercase();
+        .and_then(bare_host)
+        .ok_or_else(|| ureq::Error::BadUri(format!("{uri} has no usable host")))?;
     Ok((host, uri.port_u16().unwrap_or(443)))
+}
+
+/// `host` lowercase and without brackets; `None` for a bracketed host that is not an IPv6
+/// address.
+fn bare_host(host: &str) -> Option<String> {
+    let host = match host.strip_prefix('[') {
+        Some(inner) => {
+            let inner = inner.strip_suffix(']')?;
+            inner.parse::<std::net::Ipv6Addr>().ok()?;
+            inner
+        }
+        None => host,
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 fn refused(e: AddressRefused) -> ureq::Error {
     ureq::Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, e))
 }
 
-/// A URL's host, lowercase, without brackets or port (`ureq`'s own reading of it).
+/// A URL's host, lowercase, without brackets or port (`ureq`'s own reading of it); `None` as
+/// [`target_of`] refuses it.
 pub(crate) fn host_of(url: &str) -> Option<String> {
     let uri: Uri = url.parse().ok()?;
-    let host = uri.host()?;
-    Some(
-        host.trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_ascii_lowercase(),
-    )
+    bare_host(uri.host()?)
 }
 
 /// The error a refused address travels in through `ureq` (recognised by `classify`).
@@ -399,5 +436,27 @@ mod tests {
             host_of("https://good.test@evil.test/x").as_deref(),
             Some("evil.test")
         );
+        // Brackets hold an IPv6 address without a zone, or the URL has no usable host.
+        assert_eq!(
+            host_of("https://[2606:4700::1111]:8443/x").as_deref(),
+            Some("2606:4700::1111")
+        );
+        for url in [
+            "https://[models.test]/",
+            "https://[fe80::1%25eth0]/",
+            "https://[1.2.3.4]/",
+        ] {
+            assert_eq!(host_of(url), None, "{url}");
+            if let Ok(uri) = url.parse::<Uri>() {
+                assert!(
+                    matches!(target_of(&uri), Err(ureq::Error::BadUri(_))),
+                    "{url}"
+                );
+            }
+        }
+        let uri: Uri = "https://[models.test]/".parse().expect("a URI admits it");
+        assert!(target_of(&uri).is_err());
+        let uri: Uri = "https://[::1]:9/".parse().unwrap();
+        assert_eq!(target_of(&uri).unwrap(), ("::1".to_string(), 9));
     }
 }
