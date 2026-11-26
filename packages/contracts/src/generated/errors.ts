@@ -1196,7 +1196,8 @@ export interface EditTooNew {
    */
   clientSchema: number;
   /**
-   * The key the server's strict read did not read.
+   * The key the server's strict read did not read, or, for an edit that failed at apply,
+   * the parameter path (or effect kind) the server has no spec for.
    */
   key?: string | null;
   /**

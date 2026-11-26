@@ -76,7 +76,7 @@
           "type": "integer"
         },
         "key": {
-          "description": "The key the server's strict read did not read.",
+          "description": "The key the server's strict read did not read, or, for an edit that failed at apply,\nthe parameter path (or effect kind) the server has no spec for.",
           "type": [
             "string",
             "null"
