@@ -219,18 +219,18 @@ export function materialiseFor(
  * instead of holding a pool thread with no deadline.
  */
 export async function canonicalPaths(paths: ReadonlyArray<string>, originals: OriginalFs = ORIGINAL_FS): Promise<string[]> {
-  const resolved = await Promise.all(
-    paths.map((p) =>
-      !isAbsolute(p)
-        ? undefined
-        : originals.realpath(p).catch((e: unknown) => {
-            // Missing or unreadable: not granted. A stalled or busy mount is the job's failure.
-            if (toFinError(e).code === "MEDIA_BUSY") throw e;
-            return undefined;
-          }),
-    ),
-  );
-  return [...new Set(resolved.filter((p): p is string => p !== undefined))].sort();
+  // One at a time (a job never puts all its grants on one mount at once).
+  const out = new Set<string>();
+  for (const p of paths) {
+    if (!isAbsolute(p)) continue;
+    const real = await originals.realpath(p).catch((e: unknown) => {
+      // Missing or unreadable: not granted. A stalled or busy mount is the job's failure.
+      if (toFinError(e).code === "MEDIA_BUSY") throw e;
+      return undefined;
+    });
+    if (real !== undefined) out.add(real);
+  }
+  return [...out].sort();
 }
 
 /** The mapped files every materialising kind grants its worker: the input list and its binding. */

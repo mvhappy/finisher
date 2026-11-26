@@ -44,7 +44,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal, mediaObject } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
-import { ORIGINAL_FS } from "../../media/original-fs.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_RENDER = "media.render";
 
@@ -352,7 +352,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
 const present = (path: string): Promise<boolean> =>
   ORIGINAL_FS.stat(path).then(
     () => true,
-    () => false,
+    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
+    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
   );
 
 /** Fires `PostRender` unless the job's record says it fired (Decision 19): the flag first, then the hook. */

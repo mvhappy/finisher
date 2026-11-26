@@ -510,8 +510,15 @@ export class VettedOriginals {
     }
   }
 
-  /** The canonical path `location` leads to under the server's roots now, `undefined` when it leads nowhere. */
+  /**
+   * The canonical path `location` leads to under the server's roots now, `undefined` when it leads
+   * nowhere or cannot be read now (a stalled volume, #218: the row it would keep is dropped, fail closed).
+   */
   async #pathOf(projectId: string, location: AssetLocation): Promise<string | undefined> {
+    return this.#pathNow(projectId, location).catch(() => undefined);
+  }
+
+  async #pathNow(projectId: string, location: AssetLocation): Promise<string | undefined> {
     const known = this.#roots?.(projectId);
     if (known === undefined) return undefined;
     const folders = Object.fromEntries((this.#folders?.list() ?? []).map((f) => [f.id, f.root]));

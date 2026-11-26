@@ -32,7 +32,7 @@
 //   for here, so the caller needs no access to the server's job (review B2).
 // - `legacy` assets (schema 8's path) are not hashed: `legacy-relink.ts` converts them first.
 import { open, stat } from "node:fs/promises";
-import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type FinError, type FinErrorData, JOB_WAIT_DEFAULT_MS, JOB_WAIT_MAX_MS, type JobOwner, type JobView } from "@finisher/contracts";
 import type { LibraryHashParams, VolumeIdentity } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -152,7 +152,7 @@ async function statOf(path: string): Promise<FileStat | undefined> {
     return s.isFile() ? { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: String(s.dev), ino: String(s.ino) } : undefined;
   } catch (e) {
     // A stalled volume (#218) is no missing file: its caller fails retryable.
-    if (isBusy(e)) throw e;
+    if (isBusy(e)) throw forClient(e);
     return undefined;
   }
 }
@@ -175,7 +175,9 @@ async function sampledMatch(path: string, fingerprint: string, s: FileStat): Pro
       }
     },
     { kind: "read" },
-  );
+  ).catch((e: unknown) => {
+    throw forClient(e);
+  });
 }
 
 const dataOf = (e: FinError): FinErrorData => ({ code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) });

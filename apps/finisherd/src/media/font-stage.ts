@@ -272,10 +272,10 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
       // A stalled mount may never answer the open or the stat: they are timed with the copy.
       const opened = await originals
         .call(path, () => openChecked(path), { deadlineMs: deadline, discard: (o) => "fh" in o && o.fh.close().catch(() => undefined) })
-        .catch((e: unknown) => (timedOut(e), "late" as const));
-      if (opened === "late") {
-        deps.log(`fonts.url: the font asset file ${path} did not open within ${deadline} ms: timeout`);
-        return { failed: "timeout", waitedMs: deadline };
+        .catch((e: unknown) => timedOut(e) as Extract<Copied, { failed: "timeout" }>);
+      if ("failed" in opened) {
+        deps.log(`fonts.url: the font asset file ${path} did not open (${opened.waitedMs === 0 ? "its volume is stalled" : `within ${opened.waitedMs} ms`}): timeout`);
+        return opened;
       }
       if ("refused" in opened) return opened;
       const { fh, st } = opened;

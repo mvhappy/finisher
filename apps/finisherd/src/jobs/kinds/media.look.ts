@@ -52,7 +52,7 @@ import { mediaFramesKind } from "./media.frames.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
 import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
-import { ORIGINAL_FS } from "../../media/original-fs.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
@@ -154,7 +154,8 @@ function refusal(e: unknown, jobDir: string): FinError {
 const exists = (path: string): Promise<boolean> =>
   ORIGINAL_FS.stat(path).then(
     (s) => s.isFile(),
-    () => false,
+    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
+    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
   );
 
 /**

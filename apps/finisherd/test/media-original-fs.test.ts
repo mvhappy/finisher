@@ -5,7 +5,7 @@
 // mount fail at once, calls on other mounts run; and the mount answers again once the call returns.
 import { execFileSync } from "node:child_process";
 import { pbkdf2 } from "node:crypto";
-import { closeSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { type FileHandle, open, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -148,6 +148,81 @@ describe.skipIf(!fifoOk)("a hung original", () => {
   });
 });
 
+describe.skipIf(!fifoOk)("a project folder linked onto a dead share", () => {
+  test("marks the folder holding the file (the root file system's lane), not each file; other folders run", async () => {
+    const share = join(work, "share");
+    const home = join(work, "home");
+    mkdirSync(join(share, "proj"), { recursive: true });
+    mkdirSync(home, { recursive: true });
+    symlinkSync(join(share, "proj"), join(home, "proj"));
+    // The share is a mount; the project folder links onto it from the root file system.
+    const fs = new OriginalFs({ budget: 8, deadlines: { meta: 150 }, mounts: () => ["/", share] });
+    const fifo = join(share, "proj", "hung.mov");
+    execFileSync("mkfifo", [fifo]);
+    fifos.push(fifo);
+    const viaLink = join(home, "proj", "hung.mov");
+    const e = await failed(fs.call(viaLink, () => open(viaLink, "r"), { discard: closeLate }));
+    expect(e.details).toMatchObject({ reason: "stalled", mount: join(home, "proj") });
+    expect(fs.stuck()).toEqual([{ mount: join(home, "proj"), calls: 1 }]);
+    // A sibling through the same link is refused at once; a file in another folder runs.
+    let reached = false;
+    expect((await failed(fs.call(join(home, "proj", "b.mov"), async () => ((reached = true), 1)))).details).toMatchObject({ reason: "stalled", waitedMs: 0 });
+    expect(reached).toBe(false);
+    writeFileSync(join(home, "ok.txt"), "ok");
+    expect(await fs.call(join(home, "ok.txt"), () => readFile(join(home, "ok.txt"), "utf8"))).toBe("ok");
+    release(fifo);
+    await until(() => fs.running === 0);
+  });
+});
+
+describe("the limiter's lanes", () => {
+  const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
+  test("a dead mount with more calls than the budget never stops a call on another mount", async () => {
+    const fs = new OriginalFs({ budget: 8, deadlines: { meta: 200 }, mounts: () => ["/", "/mnt/nas"], platform: "linux" });
+    expect(fs.perMount).toBe(4);
+    const hung = Array.from({ length: 10 }, (_, i) => failed(fs.call(`/mnt/nas/clip${i}.mov`, never)));
+    // Four places on the dead share, the rest of its calls waiting: a local file runs at once.
+    expect(fs.lane("/mnt/nas/x").running).toBe(4);
+    await expect(fs.call("/home/u/local.png", async () => "ok")).resolves.toBe("ok");
+    const answers = await Promise.all(hung);
+    expect(answers.every((e) => e.code === "MEDIA_BUSY")).toBe(true);
+    // Once its four are stuck, the share's calls fail at once; others still run.
+    expect((await failed(fs.call("/mnt/nas/later.mov", async () => 1))).details).toMatchObject({ reason: "stalled", waitedMs: 0 });
+    await expect(fs.call("/home/u/local.png", async () => "still")).resolves.toBe("still");
+    expect(fs.running).toBe(4);
+  });
+
+  test("calls over several originals (mark: false) share a small lane of their own", async () => {
+    const fs = new OriginalFs({ budget: 8, deadlines: { batch: 100 }, mounts: () => ["/"], platform: "linux" });
+    expect(fs.anonymous).toBe(2);
+    const retries = Array.from({ length: 8 }, (_, i) => failed(fs.call(`the render facts of timeline t${i}`, never, { kind: "batch", mark: false })));
+    expect(fs.lane("", { mark: false }).running).toBe(2);
+    await expect(fs.call("/home/u/other.png", async () => "ok")).resolves.toBe("ok");
+    const answers = await Promise.all(retries);
+    expect(answers.every((e) => e.code === "MEDIA_BUSY" && !("path" in (e.details as object)))).toBe(true);
+    // Both anonymous places stuck: the next is refused at once; named calls keep the rest of the budget.
+    expect((await failed(fs.call("the inputs of job j9", async () => 1, { kind: "batch", mark: false }))).details).toMatchObject({ reason: "busy", waitedMs: 0 });
+    await expect(fs.call("/home/u/other.png", async () => "still")).resolves.toBe("still");
+    expect(fs.stuck()).toEqual([]);
+  });
+
+  test("one deadline from the ask: a call's wait and run share it, and a long wait marks nothing", async () => {
+    const fs = new OriginalFs({ budget: 1, deadlines: { meta: 200 }, mounts: () => ["/mnt/a"], platform: "linux" });
+    const slow = (ms: number) => () => new Promise<string>((r) => setTimeout(() => r("done"), ms));
+    const first = fs.call("/mnt/a/1", slow(150));
+    const t0 = Date.now();
+    // Waits ~150 ms for the place, then runs 150 ms: refused at 200 ms from its ask, not 350.
+    const second = await failed(fs.call("/mnt/a/2", slow(150)));
+    expect(Date.now() - t0).toBeLessThan(300);
+    expect(second.details).toMatchObject({ reason: "stalled", waitedMs: 200 });
+    expect(await first).toBe("done");
+    // It answered within a deadline of its start: the mount was never taken as stuck.
+    await until(() => fs.running === 0);
+    expect(fs.stuck()).toEqual([]);
+  });
+});
+
 describe("the limiter's bounds", () => {
   test("its budget is half of libuv's pool, at least one", () => {
     expect(budgetFor({ UV_THREADPOOL_SIZE: "16" })).toBe(8);
@@ -222,9 +297,9 @@ describe("the limiter's bounds", () => {
     let answer!: () => void;
     const e = await failed(fs.call("/mnt/nas/a.mov", () => new Promise<void>((r) => (answer = r))));
     expect(e.details).toMatchObject({ path: "/mnt/nas/a.mov", mount: "/mnt/nas" });
-    expect(lines.join("\n")).toContain('"/mnt/nas/a.mov" did not answer in 50 ms; its mount "/mnt/nas" is stuck');
+    expect(lines.join("\n")).toContain(`"/mnt/nas/a.mov" did not answer in 50 ms; "/mnt/nas" is stuck`);
     answer();
     await until(() => fs.stuck().length === 0);
-    expect(lines.at(-1)).toContain('the mount "/mnt/nas" answers again');
+    expect(lines.at(-1)).toContain(`"/mnt/nas" answers again`);
   });
 });

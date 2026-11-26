@@ -147,7 +147,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     ...(options.copyDeadlineMs === undefined ? {} : { copyDeadlineMs: options.copyDeadlineMs }),
     ...(options.openOriginal === undefined ? {} : { openOriginal: options.openOriginal }),
     // Its own limiter for originals (#218), every path its own place: one test's stall is no other's.
-    originals: new OriginalFs({ mounts: () => [] }),
+    originals: new OriginalFs({ budget: 8, mounts: () => [] }),
   });
   const pid = engine.projectId;
   const req = (sha256: string, extra: { projectId?: string; branch?: string } = {}) => ({ projectId: extra.projectId ?? pid, sha256, ...(extra.branch === undefined ? {} : { branch: extra.branch }) });

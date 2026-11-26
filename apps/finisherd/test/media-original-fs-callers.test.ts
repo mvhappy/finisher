@@ -88,7 +88,7 @@ describe("in-process probes", () => {
     writeFileSync(file, "x");
     // The process's limiter takes the file's place (its mount, or on the root file system the path itself) as stuck.
     void ORIGINAL_FS.call(file, never, { deadlineMs: 50 }).catch(() => undefined);
-    await until(() => ORIGINAL_FS.stuck().some((s) => s.mount === ORIGINAL_FS.mountOf(file)));
+    await until(() => ORIGINAL_FS.stuck().some((s) => s.mount === ORIGINAL_FS.placeOf(file)));
 
     let based = 0;
     const planning = workerBackedProbe(mediaProbeWorker({ engine: () => undefined }), async () => (based++, "{}"));

@@ -240,7 +240,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     ...(options.statOriginal === undefined ? {} : { statOriginal: options.statOriginal }),
     ...(options.openStage === undefined ? {} : { openStage: options.openStage }),
     // Its own limiter, every path its own place (no mount table), so one test's hang is no other's.
-    originals: new OriginalFs({ budget: options.maxCopies ?? 2, mounts: () => [] }),
+    originals: new OriginalFs({ budget: options.maxCopies ?? 2, perMount: options.maxCopies ?? 2, mounts: () => [] }),
     ...(options.log !== undefined ? { log: options.log } : logs === undefined ? {} : { log: (m: string) => logs.push(m) }),
   });
   const deps = { cache: { cache: undefined, status: () => Effect.void } as never, tokens, assets: urls };
@@ -694,7 +694,9 @@ describe("asset URLs", () => {
   test("asset_url_hung_stat: a stat that hangs is a hung copy too; a retry makes no call", async () => {
     const release = gate();
     const statted: string[] = [];
-    const r = await rig({ copyDeadlineMs: 150, statOriginal: async (p) => (statted.push(p), p.endsWith("pic.png") ? release.wait.then(() => stat(p, { bigint: true })) : stat(p, { bigint: true })) });
+    // The SVG in another folder: a stuck file's folder is stuck (on the root file system, #218).
+    const files = { img: FILES.img!, svg: { ...FILES.svg!, path: "vector/logo.svg" } };
+    const r = await rig({ files, copyDeadlineMs: 150, statOriginal: async (p) => (statted.push(p), p.endsWith("pic.png") ? release.wait.then(() => stat(p, { bigint: true })) : stat(p, { bigint: true })) });
     const first = await r.fail(LOCAL, r.ids.img!);
     expect(first.code).toBe("SERVER_TIMEOUT");
     expect(first.details).toEqual({ asset: r.ids.img, waitedMs: 150 });

@@ -21,7 +21,7 @@
 //   open, a branch catching up on a seed rebuild (#578, `CATCHING_UP`) is skipped; the store's
 //   `rebuilt` event runs the open's conversion again (`wiring.ts`, #762).
 import { open, stat } from "node:fs/promises";
-import { ORIGINAL_FS } from "./original-fs.ts";
+import { isBusy, ORIGINAL_FS, readDeadlineFor } from "./original-fs.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { FinError } from "@finisher/contracts";
 import type { AssetLocation } from "@finisher/core-types";
@@ -32,6 +32,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { MAX_ASSET_URL_BYTES, contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
 import { catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
+import type { BigIntStats } from "node:fs";
 
 /** The fields of an asset `asset.update` carries over (its probe's). */
 const PROBE_FIELDS = ["duration", "video", "audio", "image", "lottie", "font", "lut"] as const;
@@ -65,13 +66,18 @@ const run = <A>(e: Effect.Effect<A, FinError>): Promise<A> => Effect.runPromise(
 
 /** The file's sampled `fp2` and, up to 64 MiB, its whole hash, when its `fp1` is still `fp1`; else why not. */
 async function readFile(path: string, fp1: string): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
-  // One call under the shared limiter (#218): a stalled volume throws `MEDIA_BUSY`, never "missing".
-  return ORIGINAL_FS.call(path, () => readOriginal(path, fp1), { kind: "read" });
+  // Under the shared limiter (#218): the stat, then the open and its reads as one call whose
+  // deadline is sized to what it reads (up to 64 MiB hashed whole). A stalled volume throws `MEDIA_BUSY`, never "missing".
+  const s = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true })).catch((e: unknown) => {
+    if (isBusy(e)) throw e;
+    return undefined;
+  });
+  if (s === undefined || !s.isFile()) return "missing";
+  const reads = s.size <= BigInt(MAX_ASSET_URL_BYTES) ? s.size : 0n;
+  return ORIGINAL_FS.call(path, () => readOriginal(path, fp1, s), { deadlineMs: readDeadlineFor(reads) });
 }
 
-async function readOriginal(path: string, fp1: string): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
-  const s = await stat(path, { bigint: true }).catch(() => undefined);
-  if (s === undefined || !s.isFile()) return "missing";
+async function readOriginal(path: string, fp1: string, s: BigIntStats): Promise<{ fingerprint: string; contentHash?: string } | "missing" | "changed"> {
   const fh = await open(path, "r").catch(() => undefined);
   if (fh === undefined) return "missing";
   try {

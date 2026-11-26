@@ -7,7 +7,7 @@ import { type ChainProjects, inside, libraryReach, rootsOf } from "./chain/resol
 import { attempt, attemptJson, finError } from "./errors.ts";
 import type { CataloguedFile } from "./library/reach.ts";
 import type { Deadline } from "./media/deadline.ts";
-import { ORIGINAL_FS } from "./media/original-fs.ts";
+import { forClient, ORIGINAL_FS } from "./media/original-fs.ts";
 import { inProcessLimit, type MediaProbeWorker } from "./media/probe-worker.ts";
 import { LIMITS } from "@finisher/contracts/limits";
 
@@ -48,7 +48,10 @@ export function probeFor(
 }
 
 /** A native probe of the original at `path`, under the shared limiter (#218): its deadline, the budget, the stuck mounts. */
-const onOriginal = <T>(path: string, f: () => Promise<T>): Promise<T> => ORIGINAL_FS.call(path, f, { kind: "probe" });
+const onOriginal = <T>(path: string, f: () => Promise<T>): Promise<T> =>
+  ORIGINAL_FS.call(path, f, { kind: "probe" }).catch((e: unknown) => {
+    throw forClient(e);
+  });
 
 /** How `asset.probe` opens a file for a principal: a catalogued library file, a plain open, or beneath a root. */
 type Route = { readonly via: "library"; readonly row: CataloguedFile } | { readonly via: "plain" } | { readonly via: "beneath"; readonly root: string };
