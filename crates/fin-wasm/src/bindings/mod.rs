@@ -16,6 +16,13 @@ mod version {
     pub fn version() -> String {
         env!("CARGO_PKG_VERSION").to_owned()
     }
+
+    /// The model schema this build reads and writes its edits at (`fin_core::SCHEMA_VERSION`):
+    /// which model a loaded module is, for the skew harness (#720).
+    #[wasm_bindgen(js_name = schemaVersion)]
+    pub fn schema_version() -> u32 {
+        fin_core::SCHEMA_VERSION
+    }
 }
 
 /// The proxy demux and the sampling rule (Task 6).

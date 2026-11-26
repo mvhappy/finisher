@@ -49,8 +49,14 @@ impl Backend for Imported {
         unreachable!()
     }
     /// What the head lacks, as `Planning` says; no pins (the commit holds them).
-    fn fonts_plan(&self, _branch: &str, ops: &[Op]) -> Result<FontPlan, CoreError> {
+    fn fonts_plan(
+        &self,
+        _branch: &str,
+        ops: &[Op],
+        floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
         assert!(ops.is_empty(), "a replay plans no ops");
+        assert_eq!(floor, None, "a replay asks with no floor");
         Ok(FontPlan {
             ops: Vec::new(),
             notes: vec![json!({ "code": "FONT_NOT_IN_CATALOG", "family": "Nope" })],
@@ -216,7 +222,12 @@ impl Backend for FontsRace {
     fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
         unreachable!()
     }
-    fn fonts_plan(&self, _branch: &str, _ops: &[Op]) -> Result<FontPlan, CoreError> {
+    fn fonts_plan(
+        &self,
+        _branch: &str,
+        _ops: &[Op],
+        _floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
         match self.fonts_fail {
             true => Err(CoreError::new("OVERLAP", "fonts.plan failed")),
             false => Ok(FontPlan {

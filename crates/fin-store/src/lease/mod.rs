@@ -57,6 +57,8 @@
 
 mod acquire;
 pub mod authority;
+pub mod beat;
+pub mod branch;
 pub mod claim;
 pub mod clock;
 mod fence;
@@ -65,12 +67,14 @@ mod handle;
 mod heartbeat;
 #[cfg(any(test, feature = "test-hooks"))]
 mod hooks;
+pub mod names;
 mod params;
 mod previous;
 pub mod record;
 mod refusal;
 mod registry;
 mod release;
+pub mod scheduler;
 mod server_lock;
 
 use std::path::{Path, PathBuf};
@@ -90,15 +94,15 @@ pub use clock::{MonoClock, ServerClock, SystemClock};
 use fence::Fence;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use hooks::{
-    HangPoint, LeaseHooks, ReadFault, claim_lands_failing_for_test,
+    HangPoint, LeaseHooks, ReadFault, busy_renames_for_test, claim_lands_failing_for_test,
     crash_after_placeholder_for_test, crash_before_publishing_record_for_test,
     deny_claim_creates_for_test, fault_record_reads_for_test, no_hard_links_for_test,
-    refuse_rename_for_test, tear_record_writes_for_test,
+    refuse_rename_for_test, renames_for_test, tear_record_writes_for_test,
 };
 pub use params::Params;
 pub use previous::Previous;
 use record::LeaseRecord;
-pub use server_lock::ServerLock;
+pub use server_lock::{BEAT_LOCK, BeatLock, ServerLock};
 
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
@@ -264,7 +268,7 @@ impl Lease {
         previous: Previous,
         server_lock: Option<server_lock::Held>,
     ) -> Lease {
-        let (key, acquired) = registry::started(dir, server_id, &record);
+        let (key, acquired) = registry::started(dir, None, server_id, record.epoch);
         let inner = Arc::new(Inner {
             dir: dir.to_path_buf(),
             acquired,

@@ -4,7 +4,8 @@
 //! a failure throws the error object `{code, message, details, fix?}`.
 //!
 //! `writable` (#317, arch D39): whether the copy may write (read-only once it skipped something
-//! a newer Finisher wrote). Pending transactions (#321, arch D50): `propose`, `withdraw`,
+//! a newer Finisher wrote, or once its server refused its edits finally, `serverRefused`, #720).
+//! Pending transactions (#321, arch D50): `propose`, `withdraw`,
 //! `pending`, `pendingBindings`, `sendForm`, `markSent`, `reject` and `takeEvents` over
 //! [`crate::core::pending`]. Frames and audio show them; `stateHash` stays the committed state's
 //! and `speculativeHash` is what frames show.
@@ -146,6 +147,41 @@ impl Session {
         self.0.writable().map_err(|e| throw(&e))
     }
 
+    /// The floor to send as `tx.minSchemaVersion` beside a tx at `schemaVersion` (#720): this
+    /// build's reader floor when the tx is at this build's version and the server is behind it;
+    /// `undefined` otherwise. `commitGuarded` adds it; `sendForm` and `markSent` carry it.
+    #[wasm_bindgen(js_name = sendFloor)]
+    pub fn send_floor(&self, schema_version: u32) -> Option<u32> {
+        self.0.send_floor(schema_version)
+    }
+
+    /// The server refused a write of this copy, a tx at `schemaVersion`, with `errorJson` (its
+    /// error object as it arrived, #720). Throws the final `SERVER_TOO_OLD {serverSchema,
+    /// clientSchema}` when the server cannot read this build's edits at all (its own
+    /// `SERVER_TOO_OLD`, or a `SCHEMA_VERSION {expected}` below `schemaVersion`); from then on
+    /// `writable()`, `propose`, `sendForm` and `markSent` throw it too, so nothing more is sent.
+    /// Returns for any other refusal (`EDIT_TOO_NEW`: that edit only), changing nothing.
+    /// `commitGuarded` calls it with every refusal of a `tx.commit`; `reject` does the same.
+    #[wasm_bindgen(js_name = serverRefused)]
+    pub fn server_refused(&mut self, error_json: &str, schema_version: u32) -> Result<(), JsValue> {
+        let v: serde_json::Value = serde_json::from_str(error_json).unwrap_or_default();
+        let error = CoreError {
+            code: v
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            message: String::new(),
+            details: v.get("details").cloned().unwrap_or_default(),
+            fix: None,
+            class: None,
+        };
+        match self.0.server_refused(&error, schema_version) {
+            Some(e) => Err(throw(&e)),
+            None => Ok(()),
+        }
+    }
+
     /// Applies a client tx (JSON `{txId, author, branch, schemaVersion, ops}`) speculatively and
     /// queues it; returns `{txId, bindings}` as JSON. A refused one queues nothing.
     pub fn propose(&mut self, tx_json: &str) -> Result<String, JsValue> {
@@ -180,7 +216,8 @@ impl Session {
     }
 
     /// What to send for `tx_id`, as JSON `{tx, generation?, seenGeneration?}` (`tx.commit`'s
-    /// payload fields); frozen once `markSent`.
+    /// payload fields; `tx.minSchemaVersion` to a server behind this build, #720); frozen once
+    /// `markSent`.
     #[wasm_bindgen(js_name = sendForm)]
     pub fn send_form(&self, tx_id: &str) -> Result<String, JsValue> {
         let form = self.0.send_form(tx_id).map_err(|e| throw(&e))?;

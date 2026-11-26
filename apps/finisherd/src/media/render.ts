@@ -35,6 +35,8 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportPreflight, type ExportPreflightDeps, exportPreflightOf, type PackTemplates, type ResolvedTemplate, resolveTemplateRef } from "./preflight.ts";
 import { extent, rational, show, type TimelineJson as TimelineItems } from "./look.ts";
 import { renderWire } from "./wire-names.ts";
+import { mixItems, renderReaders } from "./audio-readers.ts";
+import { exportTables, sourceTables, tablesHost, withReaders } from "./table-memory.ts";
 
 export type { PackTemplate } from "./preflight.ts";
 
@@ -254,7 +256,16 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       // An agent's or an MCP principal's: the commit holds the destination inside the project again.
       ...(confine ? { confine: "project" as const } : {}),
     };
-    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
+    // Its sources' sample counts, and its export's, for the job's memory preflight (#224).
+    const [lo, hi] = [rational(facts.range.from), rational(facts.range.to)];
+    const secs = (r: { n: bigint; d: bigint }): number => Number(r.n) / Number(r.d);
+    const readers = lo === undefined || hi === undefined ? new Map<string, number>() : renderReaders(mixItems(timelines, tl, secs(lo), secs(hi)), secs(lo));
+    const tables = tablesHost([
+      // A source's audio readers are its pool's; one the mix does not play (a picture only) has none.
+      ...facts.refs.assets.map((id) => withReaders(sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id), readers.get(id) ?? 0)),
+      exportTables(facts.range.frames, facts.range.samples),
+    ]);
+    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId, ...(tables === undefined ? {} : { host: tables }) });
     // The job by its id (#571 item 4), and its state for the follow's first line.
     if (req.wait === false) return { job: job.id, state: job.state, ...said };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: RENDER_WAIT_MS }).pipe(

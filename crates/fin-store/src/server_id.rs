@@ -103,16 +103,50 @@ pub fn server_id(server_data: &Path) -> Result<String, StoreError> {
 }
 
 /// This server's id, renewed when the server data is a clone (module docs).
+///
+/// Its fields are private: only [`server_identity`] makes one that may serve the restart
+/// shortcut ([`ServerIdentity::shortcut_ok`]), so holding one that does proves the copy-class
+/// renewal ran (`lease::BeatLock::after_renewal`, the restart shortcut's order). The crate's
+/// other paths (a rebuild) make one without it ([`ServerIdentity::without_shortcut`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerIdentity {
-    pub id: String,
+    id: String,
+    renewed: Option<String>,
+    renewed_reason: Option<&'static str>,
+    shortcut_ok: bool,
+}
+
+impl ServerIdentity {
+    /// `id` as read, not renewed, never serving the restart shortcut.
+    pub(crate) fn without_shortcut(id: String) -> ServerIdentity {
+        ServerIdentity {
+            id,
+            renewed: None,
+            renewed_reason: None,
+            shortcut_ok: false,
+        }
+    }
+
+    /// The server id (after any renewal).
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// Why the id was just renewed (the server data is a copy, or moved machines).
-    pub renewed: Option<String>,
+    pub fn renewed(&self) -> Option<&str> {
+        self.renewed.as_deref()
+    }
+
     /// The same as a closed word (`otherMachine`, `otherInstance`, `otherDirectory`,
     /// `sharedId` or `reset`), for audit rows.
-    pub renewed_reason: Option<&'static str>,
+    pub fn renewed_reason(&self) -> Option<&'static str> {
+        self.renewed_reason
+    }
+
     /// A clone would have been detected: the directory identity and machine id are known.
-    pub shortcut_ok: bool,
+    pub fn shortcut_ok(&self) -> bool {
+        self.shortcut_ok
+    }
 }
 
 const ORIGIN_FILE: &str = "server-id.origin";

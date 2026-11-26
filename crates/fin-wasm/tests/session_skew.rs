@@ -277,6 +277,64 @@ fn older_record_replays() {
     assert_eq!(sess.project(), &s.head());
 }
 
+const FP: &str = "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1e";
+
+/// A record two steps older, across the breaking 8 → 9 step: a schema-8 `asset.add` carries a
+/// `path` where 9 has a `location`. The session upcasts it as storage reads the same record
+/// ([`fin_core::upcast_record`]): its replay equals a twin's replay of the item carrying
+/// `upcast_record`'s intent (a legacy-rooted location; no client may commit one, so the item
+/// is made here, with the id the store mints for the same op project-rooted).
+#[test]
+fn older_record_with_an_asset_path_replays_as_upcast_record_reads_it() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let mut twin = pending_support::session(&s);
+    let base = s.rev();
+    let minted = s.foreign(
+        "o0",
+        vec![
+            serde_json::from_value(json!({ "op": "asset.add", "id": "$b", "kind": "media",
+                "location": { "root": { "kind": "project" }, "path": "media/b.mov" },
+                "duration": "600", "fingerprint": FP,
+                     "audio": { "sampleRate": 48000, "channels": 2 } }))
+            .unwrap(),
+        ],
+    );
+    let v8 = json!({ "op": "asset.add", "id": "$b", "kind": "media", "path": "media/b.mov",
+                     "duration": "600", "fingerprint": FP,
+                     "audio": { "sampleRate": 48000, "channels": 2 } });
+    let intent = json!({ "txId": "o1", "author": "other", "branch": "main", "baseRev": base,
+                         "schemaVersion": 8, "ops": [v8] });
+    let bindings = serde_json::to_value(&minted.bindings).unwrap();
+    let record = json!({ "txId": "o1", "seq": 3, "kind": "edit", "schemaVersion": 8,
+                         "parentHash": null, "author": "other",
+                         "committedAt": 1_700_000_000_000_i64, "intent": intent,
+                         "resolved": [], "inverse": [], "bindings": bindings });
+    let stored = fin_core::upcast_record(record).unwrap();
+    let up = serde_json::to_value(&stored.intent).unwrap();
+    assert_eq!(
+        up["ops"][0]["location"],
+        json!({ "root": { "kind": "legacy" }, "path": "media/b.mov" }),
+        "{up}"
+    );
+    let item = |tx: &Value| {
+        json!({ "rev": base + 1, "tx": tx, "bindings": bindings,
+                "diff": serde_json::to_value(fin_core::Diff::default()).unwrap() })
+        .to_string()
+    };
+    assert_eq!(sess.apply(&item(&intent)).unwrap(), base + 1);
+    assert_eq!(twin.apply(&item(&up)).unwrap(), base + 1);
+    assert_eq!(sess.project(), twin.project());
+    let id = &minted.bindings["$b"];
+    let asset = serde_json::to_value(&sess.project().assets[id]).unwrap();
+    assert_eq!(
+        asset["location"]["root"],
+        json!({ "kind": "legacy" }),
+        "{asset}"
+    );
+    sess.writable().unwrap();
+}
+
 /// An older record with no path up (below every step) is refused as it is (`SCHEMA_VERSION`
 /// naming both), never replayed as damage, and changes nothing.
 #[test]

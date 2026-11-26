@@ -56,8 +56,12 @@ impl Builder<'_> {
     /// The `font.pin` ops the server plans for this tx (Decision 35), and what
     /// `resolved.fonts` says. Nothing for a tx without caption text or styles, or for a
     /// lenient build that already failed locally (a retry: its commit holds its pins);
-    /// offline, nothing is planned and `measured` is false.
-    pub(super) fn plan_fonts(&self) -> Result<(Vec<Op>, Option<Value>), CoreError> {
+    /// offline, nothing is planned and `measured` is false. `floor`: the commit's (#720), sent
+    /// with the ops so a server behind this build reads them as it will the tx.
+    pub(super) fn plan_fonts(
+        &self,
+        floor: Option<u32>,
+    ) -> Result<(Vec<Op>, Option<Value>), CoreError> {
         let failed = self.deferred.is_some() || self.unplanned.is_some();
         if !needs_fonts(&self.ops) || failed || self.replay.is_some() {
             return Ok((Vec::new(), None));
@@ -68,7 +72,7 @@ impl Builder<'_> {
                 Some(json!({ "planned": [], "measured": false })),
             ));
         }
-        let plan = self.backend.fonts_plan(&self.branch, &self.ops)?;
+        let plan = self.backend.fonts_plan(&self.branch, &self.ops, floor)?;
         let planned: Vec<Value> = plan.ops.iter().map(pin_echo).collect();
         Ok((
             plan.ops,
@@ -105,7 +109,8 @@ impl Builder<'_> {
             .take_while(|i| i["cmd"] == "fonts.pin")
             .count();
         let pins = lead.saturating_sub(own);
-        let notes = self.backend.fonts_plan(&self.branch, &[]).ok()?.notes;
+        // No ops, so no floor (#720): the server reads nothing of this build's model.
+        let notes = self.backend.fonts_plan(&self.branch, &[], None).ok()?.notes;
         let planned: Vec<Value> = ops[..pins].iter().map(pin_echo).collect();
         Some(json!({ "planned": planned, "notes": notes }))
     }

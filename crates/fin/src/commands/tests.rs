@@ -32,6 +32,7 @@ impl Backend for Rejecting {
             rev: 1,
             project: new_project("p".into(), "P".into(), rate)?,
             generation: Some(json!({ "incarnation": "g1", "n": 0 })),
+            served_schema: None,
         })
     }
     fn commit(&self, _: &Tx, g: Option<&Value>, _: &CommitOpts) -> Result<CommittedTx, CoreError> {

@@ -19,8 +19,12 @@ pub struct JournalOptions {
     pub max_age: Duration,
     /// Data channel capacity in entries (8,192).
     pub channel: usize,
-    /// Data channel capacity in `approx_bytes` in flight (8 MiB).
+    /// Data channel capacity in `approx_bytes` in flight (8 MiB; the agent-trace store 32 MiB).
     pub channel_bytes: usize,
+    /// What the writer holds of blobs no entry has referenced yet (8 MiB; the agent-trace
+    /// store 32 MiB): past it the oldest go, and the entry that references one loses its
+    /// content.
+    pub pending_blob_bytes: usize,
     /// The writer flushes this often (1 s) or at `flush_bytes` buffered (64 KiB).
     pub flush_every: Duration,
     pub flush_bytes: usize,
@@ -63,6 +67,10 @@ pub enum CapsKeys {
 /// The agent-trace store's defaults (sp7 §12.1): 2 GiB, 90 days.
 pub const TRACES_MAX_BYTES: u64 = 2 << 30;
 pub const TRACES_MAX_AGE: Duration = Duration::from_secs(90 * 86_400);
+/// The agent-trace store's in-flight and pending-blob bounds (#329): a built-in loop request
+/// shows up to 12 MiB of images, each a blob attached before the turn that references it, so
+/// plan D's 8 MiB (Decision 18, kept for the diagnostics journal) would drop a turn's images.
+pub const TRACES_IN_FLIGHT_BYTES: usize = 32 << 20;
 
 impl JournalOptions {
     /// The agent-trace store's options (`<server-data>/agent-traces/`): training only, its
@@ -74,6 +82,8 @@ impl JournalOptions {
             purposes: Purposes::TRAINING,
             caps_keys: CapsKeys::AgentTraces,
             whole_sessions: true,
+            channel_bytes: TRACES_IN_FLIGHT_BYTES,
+            pending_blob_bytes: TRACES_IN_FLIGHT_BYTES,
             ..JournalOptions::default()
         }
     }
@@ -121,6 +131,7 @@ impl Default for JournalOptions {
             max_age: Duration::from_secs(30 * 86_400),
             channel: 8192,
             channel_bytes: 8 << 20,
+            pending_blob_bytes: 8 << 20,
             flush_every: Duration::from_secs(1),
             flush_bytes: 64 << 10,
             stats_every: Duration::from_secs(60),
@@ -142,6 +153,7 @@ impl fmt::Debug for JournalOptions {
             .field("max_age", &self.max_age)
             .field("channel", &self.channel)
             .field("channel_bytes", &self.channel_bytes)
+            .field("pending_blob_bytes", &self.pending_blob_bytes)
             .field("flush_every", &self.flush_every)
             .field("flush_bytes", &self.flush_bytes)
             .field("stats_every", &self.stats_every)

@@ -263,7 +263,7 @@ pub struct ServerClock {
 impl ServerClock {
     pub fn new(dir: &Path, server_id: &str, clock: Arc<dyn MonoClock>) -> ServerClock {
         ServerClock {
-            path: dir.join(format!("lease.probe-{server_id}")),
+            path: dir.join(super::names::probe(server_id)),
             clock,
             last: None,
             counter: 0,

@@ -118,3 +118,127 @@ fn a_plugin_tx_stamped_host_plus_one_is_refused_naming_both_versions() {
         "{fix}"
     );
 }
+
+/// A plugin built against an SDK below the host's breaking step (the newest schema the host's
+/// client-op steps cannot bring up) is refused with the plugin's own fix, a rebuild against this
+/// host's SDK; never the "update Finisher" fix of a plugin ahead of the host (#720).
+#[test]
+fn a_plugin_tx_below_the_breaking_step_keeps_the_rebuild_fix() {
+    let old = (0..SCHEMA_VERSION)
+        .rev()
+        .find(|&v| !fin_core::upgrade::client_ops::client_ops_readable(v))
+        .expect("a schema below every client-op step");
+    let out = outcome(json!({
+        "kind": "tx", "schemaVersion": old,
+        "ops": [{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }],
+    }));
+    assert_eq!(out["ok"], false, "{out}");
+    let e = &out["invalid"];
+    assert_eq!(e["code"], "SCHEMA_VERSION", "{out}");
+    assert_eq!(
+        e["details"],
+        json!({ "expected": SCHEMA_VERSION, "actual": old })
+    );
+    assert_eq!(
+        e["fix"], "rebuild the plugin against this host's SDK",
+        "{out}"
+    );
+}
+
+/// #720 (owner ruling, option 1): a plugin outcome stamped host + 1 with a floor the host meets
+/// and plain ops is read by the host's strict read and applied at the host's version, the floor
+/// taken off; the same with a floor above the host keeps the `SCHEMA_VERSION` refusal above.
+#[test]
+fn a_plugin_tx_one_step_ahead_with_a_met_floor_applies_at_the_hosts_version() {
+    let ahead = SCHEMA_VERSION + 1;
+    let ops =
+        json!([{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }]);
+    let out = outcome(json!({
+        "kind": "tx", "schemaVersion": ahead, "minSchemaVersion": SCHEMA_VERSION, "ops": ops,
+    }));
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["tx"]["schemaVersion"], SCHEMA_VERSION);
+    assert!(out["tx"].get("minSchemaVersion").is_none(), "{out}");
+    assert!(out["bindings"]["$m"].is_string(), "{out}");
+    let above = outcome(json!({
+        "kind": "tx", "schemaVersion": ahead, "minSchemaVersion": ahead, "ops": ops,
+    }));
+    assert_eq!(above["invalid"]["code"], "SCHEMA_VERSION", "{above}");
+}
+
+/// #720: what the Rust SDK sends to a host announcing `wire:tx.minSchemaVersion` (its version and
+/// its floor, `CommandOut::with_floor_for`) is accepted by a host one step behind it, plain ops
+/// committed at the host's version; this host announces it. The host one step
+/// behind this build is older code whose rule is relative to its version, so the outcome is
+/// shifted up one step and given to this build's host, as a host at `SCHEMA_VERSION` reads a
+/// plugin built one step ahead of it.
+#[test]
+fn the_rust_sdks_outcome_one_step_ahead_applies_at_the_hosts_version() {
+    let op = serde_json::from_value(
+        json!({ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }),
+    )
+    .unwrap();
+    let host = fin_plugin_api::host_features();
+    let reads = host.contains(&fin_plugin_api::features::TX_FLOOR.id());
+    assert!(reads, "this host announces it reads the floor");
+    let out = fin_plugin_api::protocol::CommandOut::tx(vec![op]).with_floor_for(reads);
+    let mut sent = serde_json::to_value(out).unwrap();
+    assert_eq!(sent["schemaVersion"], SCHEMA_VERSION);
+    let floor = fin_core::upgrade::floor_for(SCHEMA_VERSION).expect("the last step is additive");
+    assert_eq!(sent["minSchemaVersion"], floor, "{sent}");
+    sent["schemaVersion"] = json!(SCHEMA_VERSION + 1);
+    sent["minSchemaVersion"] = json!(floor + 1);
+    let out = outcome(sent);
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["tx"]["schemaVersion"], SCHEMA_VERSION);
+    assert!(out["bindings"]["$m"].is_string(), "{out}");
+}
+
+/// #720: a plugin outcome one step ahead with an op or key the host cannot read is refused for
+/// that outcome only, `EDIT_TOO_NEW {serverSchema, clientSchema, op?, key?}`, the error a client's
+/// edit gets (not a protocol error).
+#[test]
+fn a_plugin_tx_one_step_ahead_with_an_unknown_op_or_key_is_edit_too_new() {
+    let ahead = SCHEMA_VERSION + 1;
+    let marker =
+        json!({ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" });
+    let mut glow = marker.clone();
+    glow["glow"] = json!(true);
+    for (ops, details) in [
+        (
+            json!([marker, { "op": "skew.probe", "value": "seen" }]),
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead, "op": "skew.probe" }),
+        ),
+        (
+            json!([glow]),
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead, "op": "marker.add",
+                    "key": "glow" }),
+        ),
+        // Review finding 4: decodes, but names a parameter the host has no spec for at apply.
+        (
+            json!([{ "op": "timeline.set", "timeline": "tl1", "path": "futureParam",
+                     "value": 1 }]),
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead,
+                    "key": "futureParam" }),
+        ),
+    ] {
+        let out = outcome(json!({
+            "kind": "tx", "schemaVersion": ahead, "minSchemaVersion": SCHEMA_VERSION, "ops": ops,
+        }));
+        assert_eq!(out["ok"], false, "{out}");
+        let e = &out["invalid"];
+        assert_eq!(e["code"], "EDIT_TOO_NEW", "{out}");
+        assert_eq!(e["details"], details);
+        assert!(
+            e["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("server update needed"),
+            "{out}"
+        );
+        assert_eq!(
+            e["fix"],
+            json!(format!("update the server to model schema {ahead}"))
+        );
+    }
+}

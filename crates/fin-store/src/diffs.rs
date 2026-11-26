@@ -225,11 +225,16 @@ pub(crate) fn step(conn: &Connection, branch: &str) -> Result<Step, StoreError> 
     savepoint(conn, "fill_step", || one_step(conn, branch, FILL_PAGE))
 }
 
-fn savepoint<T>(
+/// Runs `run` inside savepoint `name`: released on success, rolled back on failure. The rows
+/// a rollback undid are taken out of the store's change count again
+/// (`crate::rebuild::rows_pending`), so a failed step inside a transaction that commits does
+/// not make the in-session seed rebuild discard its build (#762).
+pub(crate) fn savepoint<T>(
     conn: &Connection,
     name: &str,
     run: impl FnOnce() -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
+    let pending = crate::rebuild::rows_pending(conn);
     conn.execute_batch(&format!("SAVEPOINT {name}"))?;
     match run() {
         Ok(v) => {
@@ -237,7 +242,12 @@ fn savepoint<T>(
             Ok(v)
         }
         Err(e) => {
-            let _ = conn.execute_batch(&format!("ROLLBACK TO {name}; RELEASE {name}"));
+            if conn.execute_batch(&format!("ROLLBACK TO {name}")).is_ok() {
+                if let Some(at) = pending {
+                    crate::rebuild::restore_rows_pending(conn, at);
+                }
+                let _ = conn.execute_batch(&format!("RELEASE {name}"));
+            }
             Err(e)
         }
     }
