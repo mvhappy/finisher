@@ -1,5 +1,7 @@
 //! Claim files (spec §3.5 "Claims and epochs"): `lease.claim-<epoch:08>`, created with
-//! `create_new` and holding the claimant's server id. The exclusivity of the name is what
+//! `create_new` and holding the claimant's server id. A branch's claims (spec 4 §4.9.3) are
+//! `leases/<branch>.claim-<epoch:08>` ([`Claims::Branch`]), holding the claimant's device hash
+//! ([`super::names::own_id`]); names are [`super::names`]'s. The exclusivity of the name is what
 //! makes epochs unique: `create_new` is decided by the file server, and had exactly one
 //! winner in 100/100 races even from the Windows SMB client (parent spec §27.9).
 //!
@@ -18,16 +20,16 @@ use super::clock::unix_ms;
 use crate::fsio;
 use crate::names::MAX_EPOCH;
 
+pub use super::names::Claims;
+
+/// A project claim's name ([`super::names::project_claim`]).
 pub fn claim_name(epoch: u64) -> String {
-    format!("lease.claim-{epoch:08}")
+    super::names::project_claim(epoch)
 }
 
-/// The epoch of a canonical claim name.
+/// The epoch of a canonical project claim name.
 pub fn parse_claim(name: &str) -> Option<u64> {
-    let digits = name.strip_prefix("lease.claim-")?;
-    (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
+    super::names::parse_project_claim(name)
 }
 
 /// A claim file found in the folder.
@@ -158,20 +160,45 @@ pub struct Claimed {
 /// one claimant creates it and any other gets `AlreadyExists`. Still failing after the
 /// retries is an error, and the caller tries again on its next attempt.
 ///
-/// A `create_new` can land and still report a transient error (a lost reply, #57): the retry
-/// then finds the name taken. If it holds our server id it is that earlier attempt's claim,
-/// and it is ours: kept, not backed off from (an orphan claim of ours would hold every
-/// acquisition off for 45 s). No other acquirer writes our server id: another process of
-/// this server data is kept out by the server-data lock, and two live servers sharing an id
-/// are refused as `SERVER_ID_SHARED`.
+/// Never adopts a claim it finds taken ([`claim_next_with`] does, under the server-data lock).
 pub fn claim_next(dir: &Path, base: u64, server_id: &str) -> io::Result<Claimed> {
+    claim_next_in(dir, Claims::Project, base, server_id)
+}
+
+/// [`claim_next`] among `claims` in `dir` (`leases/` for a branch's), writing `server_id` (a
+/// branch claim's is the device hash). Never adopts a claim it finds taken.
+pub fn claim_next_in(
+    dir: &Path,
+    claims: Claims,
+    base: u64,
+    server_id: &str,
+) -> io::Result<Claimed> {
+    claim_next_with(dir, claims, base, server_id, false)
+}
+
+/// [`claim_next_in`]. A `create_new` can land and still report a transient error (a lost reply,
+/// #57): the retry then finds the name taken. With `adopt_own`, a name holding our server id
+/// is that earlier attempt's claim, and it is ours: kept, not backed off from (an orphan claim
+/// of ours would hold every acquisition off for 45 s). The caller passes `adopt_own` only while
+/// the server-data lock proves no other acquisition under our id runs (`super::server_lock`:
+/// held, on local server data), in this process or another of this server data (the lease
+/// registry does not serialise acquisitions in progress; the lock does). Two live servers
+/// sharing an id are refused as `SERVER_ID_SHARED` (`authority` docs, the invariant stage 3
+/// keeps).
+pub(crate) fn claim_next_with(
+    dir: &Path,
+    claims: Claims,
+    base: u64,
+    server_id: &str,
+    adopt_own: bool,
+) -> io::Result<Claimed> {
     let epoch = base + 1;
     if epoch > MAX_EPOCH {
         return Err(io::Error::other(format!(
             "lease epoch {epoch} is above {MAX_EPOCH}"
         )));
     }
-    let path = dir.join(claim_name(epoch));
+    let path = dir.join(claims.name(epoch));
     let mut attempt = 0;
     loop {
         match create(dir, &path, server_id) {
@@ -180,9 +207,10 @@ pub fn claim_next(dir: &Path, base: u64, server_id: &str) -> io::Result<Claimed>
                 std::thread::sleep(fsio::RETRY_DELAY);
             }
             Err(e)
-                if attempt > 0
+                if adopt_own
+                    && attempt > 0
                     && e.kind() == io::ErrorKind::AlreadyExists
-                    && owner(dir, epoch).as_deref() == Some(server_id) =>
+                    && owner_in(dir, claims, epoch).as_deref() == Some(server_id) =>
             {
                 return Ok(Claimed { epoch });
             }
@@ -219,7 +247,12 @@ fn create(dir: &Path, path: &Path, server_id: &str) -> io::Result<()> {
 
 /// Who wrote claim `epoch`, if readable.
 pub fn owner(dir: &Path, epoch: u64) -> Option<String> {
-    let bytes = fsio::read_uncached_once(&dir.join(claim_name(epoch))).ok()?;
+    owner_in(dir, Claims::Project, epoch)
+}
+
+/// Who wrote claim `epoch` among `claims` in `dir`, if readable.
+pub fn owner_in(dir: &Path, claims: Claims, epoch: u64) -> Option<String> {
+    let bytes = fsio::read_uncached_once(&dir.join(claims.name(epoch))).ok()?;
     let s = String::from_utf8(bytes).ok()?;
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())

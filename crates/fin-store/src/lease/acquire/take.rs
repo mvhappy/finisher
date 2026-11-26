@@ -113,11 +113,22 @@ impl Contender {
         .into_iter()
         .max()
         .unwrap_or(0);
-        let claimed = match claim::claim_next(&self.dir, base, &self.server_id) {
+        // A landed claim of ours is adopted (#57) only while the server-data lock proves no
+        // other acquisition under our id runs: a free OS lock proves nothing on network or
+        // sync storage (`shortcut` off), as for the restart shortcut.
+        let adopt = held.is_some() && self.server_lock.as_ref().is_some_and(|c| c.shortcut);
+        let claimed = match claim::claim_next_with(
+            &self.dir,
+            claim::Claims::Project,
+            base,
+            &self.server_id,
+            adopt,
+        ) {
             Ok(c) => c,
             // Someone else claimed it from the same view: back off, creating nothing. (A claim
             // of ours that landed while reporting a transient error is adopted by
-            // `claim_next`, #57; one naming us here is from an earlier acquisition.)
+            // `claim_next_with`, #57, but only while the server-data lock proves it; one naming
+            // us here is from an earlier acquisition, or ours without the lock.)
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 let who = match claim::owner(&self.dir, base + 1) {
                     Some(id) if id == self.server_id => {
@@ -209,7 +220,9 @@ impl Contender {
         // our checks and our write (a create that took longer than staleness, an in-place
         // takeover held up): our record may lie over its record, so it is not trusted, and we
         // back off. That holder then loses at its next fence, and the next acquirer claims
-        // above both (#55 review F6).
+        // above both (#55 review F6). A claim the listing still hides (Windows, up to 9.9 s
+        // after it was made) is not seen here: then our record stands for now, and the next
+        // fence (a heartbeat or a check, whose claim listing sees it once visible) loses it.
         match claim::list(&self.dir) {
             Ok(c) => {
                 if let Some(above) = c.iter().rev().find(|c| c.epoch > epoch) {

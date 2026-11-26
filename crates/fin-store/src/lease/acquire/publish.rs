@@ -154,7 +154,9 @@ fn name_then_move(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> io::Resu
 
 /// `tmp` renamed over the empty `lease.json` at `path`. A rename reported as failed whose
 /// record is ours on reading back landed; a transient error ([`fsio::is_transient`]) is
-/// retried as reads are. Only a rename the share refuses ([`rename_refused`]) falls back to
+/// retried as reads are: that covers Windows refusing it while another process holds
+/// `lease.json` open (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`). Only a rename the
+/// share refuses ([`rename_refused`]; on Unix that includes `EACCES`/`EPERM`) falls back to
 /// writing `bytes` into the empty file (not crash-safe; the file is emptied again if that
 /// write fails, as it was never valid); any other error fails this attempt.
 fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -198,13 +200,22 @@ fn rename_refused(e: &io::Error) -> bool {
     false
 }
 
-/// `std::fs::rename`; a test may make the share refuse it (`refuse_rename_for_test`).
+/// `std::fs::rename`; a test may make the share refuse it (`refuse_rename_for_test`) or the
+/// file busy (`busy_renames_for_test`).
 fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(dir) = path.parent()
-        && super::super::hooks::faults(dir, |f| f.refuse_rename)
+        && let Some(e) = super::super::hooks::faults(dir, |f| {
+            f.renames += 1;
+            if f.busy_renames > 0 {
+                f.busy_renames -= 1;
+                Some(super::super::hooks::busy_error())
+            } else {
+                f.refuse_rename.then(|| ErrorKind::PermissionDenied.into())
+            }
+        })
     {
-        return Err(ErrorKind::PermissionDenied.into());
+        return Err(e);
     }
     std::fs::rename(tmp, path)
 }
@@ -238,7 +249,7 @@ mod tests {
             if no_links {
                 crate::lease::no_hard_links_for_test(dir);
             }
-            let path = dir.join("lease.json");
+            let path = dir.join(crate::lease::names::RECORD);
             create_record(dir, &path, b"first").unwrap();
             let e = create_record(dir, &path, b"second").unwrap_err();
             assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{no_links}: {e}");

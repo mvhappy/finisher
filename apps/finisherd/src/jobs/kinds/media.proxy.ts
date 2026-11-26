@@ -36,6 +36,7 @@ import type { MediaKindRegister } from "./media.look.ts";
 import type { KindSpec, PoolName } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { bindInputs, canonicalPaths, INPUT_FILES, libraryRequest, workerLibraryFile } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_PROXY = "media.proxy";
 
@@ -288,6 +289,8 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
     dedupe: proxyDedupe,
     rememberPoison: true,
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
+    // A frame reader, its table copied, then an audio reader of the original (`proxy.rs`).
+    memoryCheck: memoryCheck("media.proxy", { frames: 1, audio: 1, copies: 1 }),
     files: (p) => [...(p.asset == null ? [] : [{ name: "in/manifest.json", mode: "read" as const }]), ...INPUT_FILES, { name: "out/", mode: "write" as const }],
     // A library file's root and catalogue facts are the host's (the materialiser binds them):
     // never the worker's (#327, #654).

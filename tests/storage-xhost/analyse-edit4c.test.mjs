@@ -86,13 +86,13 @@ test("mixed4c: a missed 4B record, an applied 4C record, no NEWER_FORMAT or a di
 });
 
 /** A 4C holder, then a 4B follower and a 4B verify of its project. */
-function newer({ follower = "readOnly", wrote = false } = {}) {
+function newer({ follower = "readOnly", wrote = false, writer = "O" } = {}) {
   const a = proc("a", "holder-4c", "A", "X", [{ ev: "lease", t: 1, lease: "held", epoch: 1 }, commit(2, "a1", 1), { ev: "final", t: 5, txStatus: {} }]);
   const f =
     follower === "refused"
       ? proc("o", "follower-4b", "O", "Y", [], { ok: false, error: "open: SCHEMA_TOO_NEW: needs a newer Finisher" })
-      : proc("o", "follower-4b", "O", "Y", [{ ev: "opened", t: 10, readOnly: follower === "readOnly" ? "NEWER_FORMAT" : null }, { ev: "final", t: 20, readOnly: follower === "readOnly" ? "NEWER_FORMAT" : null }]);
-  const segments = [{ name: "s1", branch: "main", epoch: 1, writer: "A", records: [[1, "a1", "h-a1"]] }, ...(wrote ? [{ name: "s2", branch: "main", epoch: 2, writer: "O", records: [] }] : [])];
+      : proc("o", "follower-4b", "O", "Y", [{ ev: "opened", t: 10, deviceHash: "dev-O", readOnly: follower === "readOnly" ? "NEWER_FORMAT" : null }, { ev: "final", t: 20, readOnly: follower === "readOnly" ? "NEWER_FORMAT" : null }]);
+  const segments = [{ name: "s1", branch: "main", epoch: 1, writer: "A", records: [[1, "a1", "h-a1"]] }, ...(wrote ? [{ name: "s2", branch: "main", epoch: 2, writer, records: [] }] : [])];
   const v = proc("verify", "verify", "V", "X", [{ ev: "verify", t: 100, ok: true, checks: [] }, { ev: "chain", t: 100, rows: [row(1, "a1")], all: [row(1, "a1")], quarantine: [] }, { ev: "folder", t: 100, lease: { record: { serverId: "A" }, claims: [], probes: [{ server: "O" }] }, scan: { segments } }]);
   const v4b = proc("verify-b", "verify-4b", "W", "Y", [{ ev: "opened", t: 110 }, { ev: "status", t: 111, status: { readOnly: { reason: "NEWER_FORMAT", fix: "update Finisher" } } }]);
   return [a, f, v, v4b];
@@ -115,6 +115,10 @@ test("newer4c: a writable 4B open or a 4B segment is critical", () => {
   const s = analyseRound(newer({ wrote: true }));
   assert.equal(s.counts.newer4cWrote4b, 1);
   assert.equal(s.critical, true);
+  // A segment named by the 4B node's device hash is its write too.
+  const h = analyseRound(newer({ wrote: true, writer: "dev-O" }));
+  assert.equal(h.counts.newer4cWrote4b, 1);
+  assert.equal(h.critical, true);
 });
 
 const capPlan = (layout, unmeasured, engine) => ({

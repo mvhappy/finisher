@@ -10,6 +10,16 @@ import type { JobInputMaterialiser, Materialised, MaterialiseRequest } from "./m
 
 export type PoolName = "cpu" | "gpu" | "hwenc" | "net" | "probe" | `io:${string}`;
 
+/**
+ * What a job's memory rule allows it on this host (`memoryCheck`): its bytes, and whether the
+ * RAM's share bound them (a host with more memory allows more) rather than the rule's cap or a
+ * fixed size (no host does).
+ */
+export interface MemoryAllowance {
+  readonly bytes: number;
+  readonly ramBound: boolean;
+}
+
 /** A memory limit, resolved at dispatch: `fixedMiB`, else `min(capMiB, ramFraction × RAM)` (Decision 20). */
 export interface MemoryRule {
   readonly fixedMiB?: number;
@@ -98,6 +108,16 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly helpers?: OrFn<P, ReadonlyArray<HelperSpec>>;
   /** Per group (Decision 20). */
   readonly memory?: OrFn<P, MemoryRule>;
+  /**
+   * The memory preflight (#224): given the params a run runs, the submitter's `host` state, the
+   * `extra` its `prepare` returned (after it) and what the job's `memory` rule allows on this
+   * host, the error that refuses the job, or `undefined` (also when it cannot tell). The engine
+   * asks it when the run is dispatched, before the job directory, any hook or the worker's part
+   * (a warm kind's pool may already have a worker up: it is not given the job), and again after
+   * `prepare` when the job has an `extra` (what `prepare` returned, or kept from an earlier
+   * attempt). A refusal fails the job, never retried (failure cause `memory`).
+   */
+  readonly memoryCheck?: (job: { readonly params: P; readonly host: unknown; readonly extra?: unknown }, allowed: MemoryAllowance) => FinError | undefined;
   /**
    * Bounded by `hookTimeoutS`; interrupted by a stop request (9b review M3). Runs until it
    * succeeded once for the job's directory, unless `prepareEachAttempt`.

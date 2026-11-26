@@ -1,0 +1,91 @@
+{
+  "turns": [
+    {
+      "turnId": "01JT0000000000000000000000",
+      "delta": {
+        "v": 1,
+        "from": 0,
+        "messages": "[{\"role\":\"user\",\"content\":\"look at the intro\"}]",
+        "keys": [
+          "model",
+          "messages",
+          "tools",
+          "max_tokens",
+          "stream",
+          "stream_options"
+        ],
+        "rest": "{\"model\":\"anthropic/claude-sonnet-5.5\",\"max_tokens\":1000,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+      },
+      "system": "{\"role\":\"system\",\"content\":\"You are the editor. Use fin.\"}",
+      "tools": "[{\"type\":\"function\",\"function\":{\"name\":\"fin\",\"description\":\"Run fin.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\"}}}}}]",
+      "bodyBlake3": "blake3:8ace9963be4d69af4cb48b326254ad32ed6123cc66fb87841e280a890b31869b",
+      "images": [],
+      "body": "{\"model\":\"anthropic/claude-sonnet-5.5\",\"messages\":[{\"role\":\"system\",\"content\":\"You are the editor. Use fin.\"},{\"role\":\"user\",\"content\":\"look at the intro\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"fin\",\"description\":\"Run fin.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\"}}}}}],\"max_tokens\":1000,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+    },
+    {
+      "turnId": "01JT0000000000000000000001",
+      "delta": {
+        "v": 2,
+        "from": 1,
+        "baseTurnId": "01JT0000000000000000000000",
+        "messages": [
+          "[{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"fin\",\"arguments\":\"{\\\"argv\\\":[\\\"look\\\",\\\"0\\\"]}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"{\\\"frames\\\":[]}\"},{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,",
+          "\"}},{\"type\":\"text\",\"text\":\"the frames\"}]}]"
+        ],
+        "images": [
+          0
+        ],
+        "keys": [
+          "model",
+          "messages",
+          "tools",
+          "max_tokens",
+          "stream",
+          "stream_options"
+        ],
+        "rest": "{\"model\":\"anthropic/claude-sonnet-5.5\",\"max_tokens\":1000,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+      },
+      "system": "{\"role\":\"system\",\"content\":\"You are the editor. Use fin.\"}",
+      "tools": "[{\"type\":\"function\",\"function\":{\"name\":\"fin\",\"description\":\"Run fin.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\"}}}}}]",
+      "bodyBlake3": "blake3:d8f2247c8b86db795e93cfe81b8808769904e60992c538b9ced5985235332af4",
+      "images": [
+        "iVBORw0KGgoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+      ],
+      "body": "{\"model\":\"anthropic/claude-sonnet-5.5\",\"messages\":[{\"role\":\"system\",\"content\":\"You are the editor. Use fin.\"},{\"role\":\"user\",\"content\":\"look at the intro\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"fin\",\"arguments\":\"{\\\"argv\\\":[\\\"look\\\",\\\"0\\\"]}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"{\\\"frames\\\":[]}\"},{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\"}},{\"type\":\"text\",\"text\":\"the frames\"}]}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"fin\",\"description\":\"Run fin.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\"}}}}}],\"max_tokens\":1000,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+    },
+    {
+      "turnId": "01JT0000000000000000000002",
+      "delta": {
+        "v": 2,
+        "from": 4,
+        "baseTurnId": "01JT0000000000000000000001",
+        "messages": [
+          "[{\"role\":\"assistant\",\"content\":\"Looked.\"},{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/webp;base64,",
+          "\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,",
+          "\"}},{\"type\":\"text\",\"text\":\"the frames\"}]}]"
+        ],
+        "images": [
+          0,
+          1
+        ],
+        "keys": [
+          "model",
+          "messages",
+          "tools",
+          "max_tokens",
+          "stream",
+          "stream_options"
+        ],
+        "rest": "{\"model\":\"anthropic/claude-sonnet-5.5\",\"max_tokens\":1000,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+      },
+      "system": "{\"role\":\"system\",\"content\":\"You are the editor. Use fin.\"}",
+      "tools": "[{\"type\":\"function\",\"function\":{\"name\":\"fin\",\"description\":\"Run fin.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\"}}}}}]",
+      "bodyBlake3": "blake3:0d25e42dd35e3e7aa9b96387593b03d95ffb93a6407a1f1e5d16f0319d93ba3a",
+      "images": [
+        "UklGRiAAAABXRUJQAgICAgICAgICAgICAgICAgICAgICAgICAgICAg==",
+        "iVBORw0KGgoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+      ],
+      "body": "{\"model\":\"anthropic/claude-sonnet-5.5\",\"messages\":[{\"role\":\"system\",\"content\":\"You are the editor. Use fin.\"},{\"role\":\"user\",\"content\":\"look at the intro\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"fin\",\"arguments\":\"{\\\"argv\\\":[\\\"look\\\",\\\"0\\\"]}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"{\\\"frames\\\":[]}\"},{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\"}},{\"type\":\"text\",\"text\":\"the frames\"}]},{\"role\":\"assistant\",\"content\":\"Looked.\"},{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/webp;base64,UklGRiAAAABXRUJQAgICAgICAgICAgICAgICAgICAgICAgICAgICAg==\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\"}},{\"type\":\"text\",\"text\":\"the frames\"}]}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"fin\",\"description\":\"Run fin.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\"}}}}}],\"max_tokens\":1000,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+    }
+  ]
+}
