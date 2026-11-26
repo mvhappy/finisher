@@ -23,7 +23,8 @@
 //! - `pre-txn`: from holding the engine to planning's start: the dedupe, the fence
 //!   (`check_recent`) and the wait for the IMMEDIATE transaction;
 //! - `wait for txn` = request → planning's start (the gate's "wait for the writer transaction");
-//! - `planning` (normalise, dedupe, rebase, apply, diff, id minting) and `append` (inserts,
+//! - `planning` (rebase, apply, diff, id minting; normalise and the dedupe run before it, in
+//!   `pre-txn`) and `append` (inserts,
 //!   derived, settle, commit), split by the store's test probe (`take_plan_marks_for_test`);
 //!   `txn` = both; `plan share` = Σplanning / Σtxn;
 //! - lease acquisition per write is 0 today (the project lease is held from open); the time

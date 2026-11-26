@@ -4,7 +4,7 @@ Goal: U2 stage 3 Task 0 (plan `docs/superpowers/plans/2026-11-26-u2-stage3-branc
 
 Status: fixture, `tests/fixtures_u2s2.rs`, `tests/writer_bench.rs`, test-hooks plan probe in `commit.rs`, baseline in the plan's Task 0 built notes.
 
-Next step: review, then merge into `sp4c-edit-breadth` (the stage-3 branch `u2-stage3` is cut after).
+Next step: merge into `sp4c-edit-breadth` (review: no blockers; O1–O4 addressed).
 
 Blockers/questions: none.
 
