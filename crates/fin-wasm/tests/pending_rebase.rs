@@ -1291,7 +1291,11 @@ fn settle(sess: &mut Session, s: &mut Server) -> Vec<(String, String)> {
 fn shape(s: &Server) -> String {
     let mut head = s.head();
     head.id = String::new();
-    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+    // Only the tag as an id suffix (`Server::id`): a bare 4-letter tag can occur inside a
+    // key (`eyfr` in `keyframes`), which only one of the two servers would rewrite.
+    serde_json::to_string(&head)
+        .unwrap()
+        .replace(&format!("_{}", s.tag), "_TAG")
 }
 
 /// T1 then T2 under `then`; with `queued`, T2 is proposed while T1 is pending, else once T1

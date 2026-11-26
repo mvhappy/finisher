@@ -374,7 +374,11 @@ struct Fates {
 fn shape(s: &Server) -> String {
     let mut head = s.head();
     head.id = String::new();
-    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+    // Only the tag as an id suffix (`Server::id`): a bare 4-letter tag can occur inside a
+    // key (`eyfr` in `keyframes`), which only one of the two servers would rewrite.
+    serde_json::to_string(&head)
+        .unwrap()
+        .replace(&format!("_{}", s.tag), "_TAG")
 }
 
 /// Sends and commits until nothing is pending, a refusal rejected; the drops.
