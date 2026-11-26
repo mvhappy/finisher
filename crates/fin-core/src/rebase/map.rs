@@ -14,12 +14,6 @@
 //! removed content, so it carries on from the range start, as ProseMirror's
 //! `deletedAfter` / `deletedBefore` do. The assoc-side edge (the end with `After`, the start
 //! with `Before`) is never deleted at all.
-//!
-//! In a mirrored pair `i < j` (`j` the rebased copy of the step whose inverse `i` is), a position
-//! mapped through `i` is never inside what `i` inserted, so when `j` removes it (that insert,
-//! where an intervening step carried it over the position), it is no reference to the removed
-//! content either: it carries on from the range start, as an edge does (#783). A position an
-//! intervening step removed is still lost there.
 
 use std::sync::Arc;
 
@@ -141,19 +135,6 @@ impl StepMap {
         pos: Rational,
         assoc: Assoc,
     ) -> Result<MapResult, CoreError> {
-        self.map_excusing(first, track, pos, assoc, &[])
-    }
-
-    /// [`StepMap::map_from`], where a removal by a shift `excused` marks (by index) carries a
-    /// position strictly inside it on from the range start, as an edge, without `across`.
-    fn map_excusing(
-        &self,
-        first: usize,
-        track: &str,
-        pos: Rational,
-        assoc: Assoc,
-        excused: &[bool],
-    ) -> Result<MapResult, CoreError> {
         let mut pos = pos;
         let mut deleted = None;
         let mut across = false;
@@ -164,8 +145,7 @@ impl StepMap {
             let (next, offset) = map_one(s, pos, assoc)?;
             pos = next;
             if let Some(offset) = offset {
-                let excuse = excused.get(i).copied().unwrap_or(false);
-                across |= !excuse && offset.is_positive() && offset < s.by.checked_neg()?;
+                across |= offset.is_positive() && offset < s.by.checked_neg()?;
                 deleted = deleted.or(Some(Recover { shift: i, offset }));
             }
         }
@@ -304,8 +284,7 @@ impl Mapping {
     /// ProseMirror `Mapping.map`: a deletion at step i with mirror j > i resumes at
     /// `maps[j].recover(..)` when the two shifts have equal |by| on the same track. Otherwise a
     /// position strictly inside the removed range is `Unmapped::Deleted { step: i }`, and one at
-    /// its edge carries on from the range start. So does one strictly inside a range that step j
-    /// removes where its mirror i inserted it ([`Mapping::counterparts`], #783).
+    /// its edge carries on from the range start.
     pub fn map(&self, track: &str, pos: Rational, assoc: Assoc) -> Result<Rational, Unmapped> {
         self.map_from(0, track, pos, assoc)
     }
@@ -339,20 +318,12 @@ impl Mapping {
     ) -> Result<Rational, Unmapped> {
         let mut pos = pos;
         let mut i = start;
-        // The maps a recovery jumped over (`(i, j]` per jump): the position never passed them.
-        let mut jumped: Vec<(usize, usize)> = Vec::new();
         while i < self.maps.len() {
-            let excused = self
-                .counterparts(start, i, track, &jumped)
-                .map_err(overflow)?;
-            let r = (self.maps[i])
-                .map_excusing(0, track, pos, assoc, &excused)
-                .map_err(overflow)?;
+            let r = self.maps[i].map(track, pos, assoc).map_err(overflow)?;
             if let (Some(rec), Some(j)) = (r.deleted, self.mirror[i].filter(|&j| j > i))
                 && let Some(back) = self.recover(i, j, track, rec, assoc).map_err(overflow)?
             {
                 pos = settle(back, j)?;
-                jumped.push((i, j));
                 i = j + 1;
                 continue;
             }
@@ -371,47 +342,6 @@ impl Mapping {
             .skip(start)
             .try_fold(v, |v, m| v.checked_add(m.content_of(item)?))
             .map_err(overflow)
-    }
-
-    /// Per shift of map `j`, whether it removes on `track` what its mirror `i` inserted, when
-    /// `start <= i < j` and no recovery `jumped` over `i` (the position came through `i`);
-    /// empty otherwise (#783). What `i`
-    /// inserted is what our frame lacked (`i` inverts a removal of ours, or of the step `j`
-    /// takes back), and a position mapped through `i` is never inside it, so one `j` removes it
-    /// from lies there only because an intervening step carried the range over it. Shifts pair
-    /// as [`Mapping::recover`] pairs them: in reverse order with one size, or for an own mirror
-    /// by rank on `track` (from the start in `i`, from the end in `j`) at any size.
-    fn counterparts(
-        &self,
-        start: usize,
-        j: usize,
-        track: &str,
-        jumped: &[(usize, usize)],
-    ) -> Result<Vec<bool>, CoreError> {
-        let passed = |i: usize| start <= i && !jumped.iter().any(|&(a, b)| a < i && i <= b);
-        let Some(i) = self.mirror[j].filter(|&i| i < j && passed(i)) else {
-            return Ok(Vec::new());
-        };
-        let (a, b) = (&self.maps[i].shifts, &self.maps[j].shifts);
-        let mut out = vec![false; b.len()];
-        if self.own[j] {
-            let inserts: Vec<bool> = (a.iter().filter(|s| s.track == track))
-                .map(|s| s.by.is_positive())
-                .collect();
-            let on = (0..b.len()).filter(|&k| b[k].track == track).rev();
-            for (rank, k) in on.enumerate() {
-                out[k] = b[k].by.is_negative() && inserts.get(rank) == Some(&true);
-            }
-        } else if a.len() == b.len() {
-            for (k, s) in b.iter().enumerate() {
-                let t = &a[b.len() - 1 - k];
-                out[k] = s.track == track
-                    && t.track == track
-                    && s.by.is_negative()
-                    && t.by == s.by.checked_neg()?;
-            }
-        }
-        Ok(out)
     }
 
     /// A position deleted by shift `rec.shift` of map `i`, recovered through its mirror `j` and

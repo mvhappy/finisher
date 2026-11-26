@@ -75,14 +75,34 @@ fn move_vs_delete_removed() {
     assert_eq!(conflict(&e), ("REMOVED".into(), Some("tx-a".into())));
 }
 
-/// #783: our ripple delete of c1, then an overwrite move of c2 to 11 (3 s past c3's end in its
-/// frame), rebased as one tx over another author's overwrite move of c1 to 12. The rebased
-/// delete removes c1 at [12, 16), where the move carried it over 11's read-back (15); our tx's
-/// frame lacked c1, so that is no reference to it: the move lands at the range start.
-#[test]
-fn own_delete_of_a_range_moved_over_a_later_position_keeps_it() {
+/// `REMOVED` at our op `index`, against no record: the removal is our own op's re-run.
+fn removed_by_own(e: &CoreError, index: u64) {
+    assert_eq!(conflict(e), ("REMOVED".into(), None), "{e:?}");
+    assert_eq!(e.details["opIndex"], index, "{e:?}");
+}
+
+/// Track t1: c1 [0, 4), a gap [4, 6), c2 [6, 10) and c3 [20, 24).
+fn with_gap() -> Project {
     let p = with_clips(&[4, 4, 4]);
-    let r = rebase(
+    let ops = vec![
+        move_to("c3", "t1", secs(20), InsertMode::Overwrite),
+        move_to("c2", "t1", secs(6), InsertMode::Overwrite),
+    ];
+    let p = apply(&p, ops).project;
+    let at = [sp("c1", 0, 4), sp("c2", 6, 4), sp("c3", 20, 4)];
+    assert_eq!(spans_on(&p, 0), at);
+    p
+}
+
+/// #783 (sp4 §4.3 *Recover rule*, decided 2026-11-26): our ripple delete of c1, then an
+/// overwrite move of c2 to 11 (3 s past c3's end in its frame), rebased as one tx over another
+/// author's overwrite move of c1 to 12. The rebased delete removes c1 at [12, 16), where the
+/// move carried it over 11's read-back (15): that names a time with no image past the removal,
+/// so the move is `REMOVED`.
+#[test]
+fn own_delete_of_a_range_moved_over_a_later_position_is_removed() {
+    let p = with_clips(&[4, 4, 4]);
+    let e = rebase(
         &p,
         vec![move_to("c1", "t1", secs(12), InsertMode::Overwrite)],
         vec![
@@ -90,18 +110,53 @@ fn own_delete_of_a_range_moved_over_a_later_position_keeps_it() {
             move_to("c2", "t1", secs(11), InsertMode::Overwrite),
         ],
     )
-    .unwrap();
-    assert_eq!(
-        r.tx.ops,
-        [
+    .unwrap_err();
+    removed_by_own(&e, 1);
+}
+
+/// #783 review B1: our [ripple delete c1, overwrite move of c3 to 1] over another author's
+/// overwrite move of c1 to 2 (over the gap, nothing carved). Through our delete's inverse 1 is
+/// 5, strictly inside c1 at [2, 6), which the rebased delete removes. Collapsing it to 2 would
+/// carve all of c2; the same edit made fresh at the head gives c3 [1, 5) and c2 [5, 6), so the
+/// move is `REMOVED` instead.
+#[test]
+fn own_delete_of_a_range_moved_over_a_later_position_never_collapses() {
+    let p = with_gap();
+    let theirs = vec![move_to("c1", "t1", secs(2), InsertMode::Overwrite)];
+    let ours = vec![
+        delete("c1"),
+        move_to("c3", "t1", secs(1), InsertMode::Overwrite),
+    ];
+    let (head, _) = commit(&p, theirs.clone());
+    let fresh = apply(&head, ours.clone()).project;
+    assert_eq!(spans_on(&fresh, 0), [sp("c3", 1, 4), sp("c2", 5, 1)]);
+    removed_by_own(&rebase(&p, theirs, ours).unwrap_err(), 1);
+}
+
+/// #783: another author's overwrite trim lengthens c1 over the gap ([0, 6), no shift); our
+/// [ripple delete c1, overwrite move of c3 to 1], 1 s into the gap our frame has at the start.
+/// Through the inverse 1 is 5, strictly inside the 6 s the rebased delete removes: `REMOVED`.
+#[test]
+fn own_delete_of_a_lengthened_range_removes_a_position_in_it() {
+    let p = with_gap();
+    let lengthen: Op = fin_core::ItemTrim {
+        item: "c1".into(),
+        edge: Edge::End,
+        delta: secs(2),
+        mode: fin_core::TrimMode::Overwrite,
+        alone: false,
+    }
+    .into();
+    let e = rebase(
+        &p,
+        vec![lengthen],
+        vec![
             delete("c1"),
-            move_to("c2", "t1", secs(12), InsertMode::Overwrite)
-        ]
-    );
-    assert_eq!(
-        spans_on(&r.applied.project, 0),
-        [sp("c3", 8, 4), sp("c2", 12, 4)]
-    );
+            move_to("c3", "t1", secs(1), InsertMode::Overwrite),
+        ],
+    )
+    .unwrap_err();
+    removed_by_own(&e, 1);
 }
 
 /// Entity rules never skip by track: an overwrite move onto another track meets the edits

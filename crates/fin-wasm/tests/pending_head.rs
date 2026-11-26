@@ -286,41 +286,79 @@ fn a_conflict_with_the_head_state_is_not_because_of_the_head() {
     assert_converged(&sess, &s);
 }
 
-/// #783: p0 ripple-deletes c1 [0, 4) and is sent; p1, written past it, moves c2 to 11 (3 s past
-/// c3's end there). Another author moves c1 to 12 (overwrite, past the end), so p0's record
-/// deletes c1 at [12, 16). Past that record p1's target (15 once p0's inverse re-inserts c1)
-/// lies in the range the move carried c1 over: p1's frame lacked c1, so it is no reference to
-/// it, and the target carries on from the range start (fin-core's `Mapping`), as the store's
-/// one-transaction rebase of the pair has it.
+/// Accepted degradation (#599, fin-core's `Mapping`): p0 ripple-deletes c1 [0, 4) and is sent;
+/// p1, written past it, moves c2 to 11 (3 s past c3's end there). Another author moves c1 to
+/// 12 (overwrite, past the end), so p0's record deletes c1 at [12, 16). Past that record p1's
+/// target (15 once p0's inverse re-inserts c1) lies in the range the move carried c1 over, and
+/// the record removes it: `REMOVED` against p0 (blamed on its exact prediction, once the move
+/// arrives). The store commits p1 written at its base, but that is p1's op read in the base
+/// frame, a different edit; the pair as one tx is refused by the store exactly as the queue
+/// drops it (sub-project 4 §4.3 *Recover rule*, decided 2026-11-26, #783).
 #[test]
-fn own_record_removing_a_moved_range_keeps_what_lies_there() {
+fn own_record_removing_a_moved_range_drops_what_lies_there() {
     let mut s = server();
     let mut sess = session(&s);
     let (c1, c2) = (s.id("c1"), s.id("c2"));
+    let base = s.rev();
     sess.propose(&proposal("p0", &[op(delete(&c1))])).unwrap();
     let form = sess.mark_sent("p0").unwrap();
     let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
-    sess.propose(&proposal("p1", &[op(moved)])).unwrap();
+    sess.propose(&proposal("p1", &[op(moved.clone())])).unwrap();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
-    commit_form(&mut s, form).unwrap();
+    let c = commit_form(&mut s, form).unwrap();
+    let log = s.store.ops_since(fin_store::MAIN, 0).unwrap();
+    assert!(
+        removes_moved(&s, &c, &log),
+        "own_commits_drop_nothing exempts it"
+    );
     sess.take_events();
     catch_up(&mut sess, &s);
     let ev = events(&mut sess);
-    assert_eq!(dropped(&ev), vec![], "{ev}");
-    assert_eq!(states(&sess), json!([["p1", "queued"]]));
-    let form = sess.mark_sent("p1").unwrap();
-    commit_form(&mut s, form).expect("the store commits p1 as the session rebased it");
-    catch_up(&mut sess, &s);
-    assert_converged(&sess, &s);
-    // The store's own rebase of the two as one transaction keeps p1's op the same way.
+    let expect = vec![(json!("p1"), Value::Null, json!("p0"))];
+    assert_eq!(dropped(&ev), expect, "{ev}");
+    s.try_at("test", "p1", base, vec![moved])
+        .expect("the store commits p1's op read in the base frame");
+    // The store's own rebase of the two as one transaction refuses p1's op the same way.
     let mut s = server();
     let (c1, c2) = (s.id("c1"), s.id("c2"));
     let base = s.rev();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
     let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
-    let at = move_to(&c2, "t1", 12, InsertMode::Overwrite);
-    let c = s
+    let e = s
         .try_at("test", "q", base, vec![delete(&c1), moved])
-        .expect("the store commits the pair as one tx");
-    assert_eq!(c.tx.ops[1], at);
+        .expect_err("the store refuses the pair as one tx");
+    assert_eq!(e.details["conflicts"][0]["reason"], "REMOVED", "{e:?}");
+    assert_eq!(e.details["conflicts"][0]["opIndex"], 1, "{e:?}");
+}
+
+/// #783 review B1, in the queue: c1 [0, 4), a gap [4, 6), c2 [6, 10), c3 [20, 24). p0
+/// ripple-deletes c1 and is sent; p1, written past it, overwrite-moves c3 to 1, 1 s before c2
+/// (at [2, 6) there). Another author overwrite-moves c1 to 2, over the gap. p0's record deletes
+/// c1 at [2, 6); p1's target (5 once p0's inverse re-inserts c1) lies strictly inside it, so p1
+/// is `REMOVED` against p0: collapsing it to 2 would carve all of c2, which nobody touched.
+#[test]
+fn own_record_removing_a_moved_range_never_collapses_what_lies_there() {
+    let mut s = server();
+    let (c1, c2, c3) = (s.id("c1"), s.id("c2"), s.id("c3"));
+    s.foreign("g1", vec![move_to(&c3, "t1", 20, InsertMode::Overwrite)]);
+    s.foreign("g2", vec![move_to(&c2, "t1", 6, InsertMode::Overwrite)]);
+    let mut sess = session(&s);
+    sess.propose(&proposal("p0", &[op(delete(&c1))])).unwrap();
+    let form = sess.mark_sent("p0").unwrap();
+    let moved = move_to(&c3, "t1", 1, InsertMode::Overwrite);
+    sess.propose(&proposal("p1", &[op(moved)])).unwrap();
+    s.foreign("f1", vec![move_to(&c1, "t1", 2, InsertMode::Overwrite)]);
+    commit_form(&mut s, form).unwrap();
+    sess.take_events();
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let expect = vec![(json!("p1"), Value::Null, json!("p0"))];
+    assert_eq!(dropped(&ev), expect, "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert_converged(&sess, &s);
+    let at = |id: &str, start: &str, len: &str| (id.to_string(), start.into(), len.into());
+    assert_eq!(
+        spans(&s.head(), "t1"),
+        [at(&c2, "2", "4"), at(&c3, "16", "4")]
+    );
 }
