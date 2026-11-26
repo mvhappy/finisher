@@ -133,10 +133,13 @@ const fn share(mean: f64, sd: f64) -> Share {
     Share { mean, sd }
 }
 
-/// Mixed histories ([`run_mixed`]) reaching the check: least 247.3‰; 18.6‰ at 512.
-const MIXED_CHECKED: Share = share(268.7, 7.1);
-/// Mixed histories hoisting alice's records: least 46.1‰; 9.9‰ at 512.
-const MIXED_HOISTED: Share = share(57.9, 3.4);
+/// Mixed histories ([`run_mixed`]) reaching the check: re-measured with #724's range ops
+/// (which `mixed` draws too) over seeds 1-200 of 4096: mean 251.5‰, least 224.1‰, deviation
+/// 6.8‰ (binomial 6.8‰); kept 7.3‰, so the least run stays above the floor at 4096 as well.
+const MIXED_CHECKED: Share = share(251.5, 7.3);
+/// Mixed histories hoisting alice's records: re-measured there, mean 52.1‰, least 43.5‰,
+/// deviation 3.2‰; kept 3.7‰ (binomial 3.5‰).
+const MIXED_HOISTED: Share = share(52.1, 3.7);
 /// Placements ([`run_places`]) reaching the check: least 181.6‰; 18.8‰ at 512, kept (√8 x
 /// 6.6), not the 6.4‰ measured at 4096.
 const PLACED_CHECKED: Share = share(201.2, 6.6);
@@ -613,13 +616,14 @@ fn a_passed_close_commutes_with_the_window() {
 
 /// The most, in ‰ of a run's cases, the oracle may excuse as a linked move of bob's mapped
 /// through a close of ours (`Case::LinkedMapped`, produced by the fixed case
-/// `seen_oracle::closes::a_linked_move_onto_the_closed_track_is_linked_mapped`): measured 0-1
-/// of 4096 close cases over seeds 1-6 (#724).
+/// `seen_oracle::closes::a_linked_move_onto_the_closed_track_is_linked_mapped`): measured at
+/// most 3 of 4096 close cases (0.7‰) over seeds 1-200 (#724).
 const LINKED_MAPPED_MAX: usize = 5;
 
 /// Closes the judge passed and the oracle checked exactly, in ‰ of [`run_closes`]' cases: at
-/// least this many. Measured 252-269‰ over seeds 1-6 of 4096 cases (#724); the binomial
-/// deviation at 512 cases is 19‰, and this floor sits four of them below.
+/// least this many. Measured over seeds 1-200 of 4096 cases (#724, with a closed range read
+/// back through an append, close seed 10): mean 256.8‰, deviation 6.8‰, least 243.7‰; the
+/// binomial deviation at 512 cases is 19‰, and this floor sits four of them below.
 const CLOSED_CHECKED: usize = 170;
 
 /// A write the judgment passes commutes with the window it was judged over (the oracle of
