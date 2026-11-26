@@ -148,7 +148,7 @@ export interface AudioDataLike {
   close(): void;
 }
 
-export interface DecoderInit {
+export interface OpusDecoderInit {
   output(d: AudioDataLike): void;
   error(e: unknown): void;
 }
@@ -163,7 +163,7 @@ export interface AudioDecoderLike {
 
 export interface OpusDecoding {
   /** `(init) => new AudioDecoder(init)` in a browser. */
-  readonly decoder: (init: DecoderInit) => AudioDecoderLike;
+  readonly decoder: (init: OpusDecoderInit) => AudioDecoderLike;
   /** `(c) => new EncodedAudioChunk(c)` in a browser. */
   readonly chunk: (c: { type: "key"; timestamp: number; duration: number; data: Uint8Array }) => unknown;
 }

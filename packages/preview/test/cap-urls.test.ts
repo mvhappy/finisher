@@ -165,4 +165,18 @@ describe("CapUrls aborts", () => {
     expect(rpc.urlCalls).toHaveLength(0);
     expect(urls.activeStreams).toBe(0);
   });
+
+  it("range_read_sized_reads_the_length", async () => {
+    // A proxy's head read tells the demux how long the file is (6F Task 13): `Content-Range`'s total.
+    const answers: Response[] = [
+      new Response(new Uint8Array([1, 2, 3, 4]), { status: 206, headers: { "Content-Range": "bytes 0-3/1000" } }),
+      new Response(new Uint8Array(10), { status: 200 }), // a server that ignored the Range header
+      new Response(new Uint8Array(2), { status: 206 }), // a 206 with no length
+    ];
+    const { urls } = setup({ fetch: (async () => answers.shift()!) as typeof fetch });
+    expect(await urls.readRangeSized(entry(1), 0, 4)).toEqual({ bytes: new Uint8Array([1, 2, 3, 4]), total: 1000 });
+    expect(await urls.readRangeSized(entry(1), 2, 4)).toEqual({ bytes: new Uint8Array(2), total: 10 });
+    await expect(urls.readRangeSized(entry(1), 0, 2)).rejects.toMatchObject({ code: "MEDIA_FETCH_FAILED" });
+    expect(urls.activeStreams).toBe(0);
+  });
 });
