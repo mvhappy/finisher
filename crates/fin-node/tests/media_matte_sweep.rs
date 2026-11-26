@@ -472,15 +472,21 @@ fn a_leftover_probe_older_than_the_minimum_age_is_removed() {
     let mut f = fx();
     let probe = ".matte-sweep-0123456789abcdef.tmp";
     let p = f.put(probe, b"");
-    // Not exactly a probe's name: never touched.
-    let others = [
-        ".matte-sweep-0123456789ABCDEF.tmp",
+    // Not exactly a probe's name: never touched. The uppercase one is the probe itself where the
+    // file system folds case (APFS, NTFS), so it is left out there (#363).
+    let upper = ".matte-sweep-0123456789ABCDEF.tmp";
+    let folds = fs::exists(f.assets().join(upper)).unwrap();
+    let others: Vec<&str> = [
+        upper,
         ".matte-sweep-0123456789abcde.tmp",
         ".matte-sweep-0123456789abcdef0.tmp",
         ".matte-sweep-0123456789abcdef.tmp.x",
         "x.matte-sweep-0123456789abcdef.tmp",
         "matte-sweep-0123456789abcdef.tmp",
-    ];
+    ]
+    .into_iter()
+    .filter(|o| !(folds && *o == upper))
+    .collect();
     for o in &others {
         f.put(o, b"x");
     }
