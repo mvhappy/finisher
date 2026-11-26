@@ -37,9 +37,6 @@ use super::proxy::{entry_file, now_ms, write_file};
 use super::sources::{SourceMode, Sources, micros_since};
 use super::{Warm, job_error};
 
-/// The kind's name.
-pub const KIND: &str = "media.previewFrames";
-
 fn key_mismatch(t: fin_core::Rational, want: &str, got: &str) -> JobError {
     JobError::new(
         "PLAN_MISMATCH",

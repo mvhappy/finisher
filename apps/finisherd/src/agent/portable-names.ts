@@ -39,8 +39,9 @@
 //   its real path now) for a `${workspace}` name too; a workspace that is gone names with the
 //   project root only (#763), one that fails otherwise nothing. That lookup runs off the event loop (#717), as a decision's: the
 //   project folder through `resolveFolders` (so a re-pointed project link is seen within
-//   `RESOLVE_TTL_MS` here too), the path probed (`answered`) before it is walked; a folder or a
-//   path that fails or does not answer within its wait names nothing, so `project` is refused.
+//   `RESOLVE_TTL_MS` here too), the path and the workspace resolved by one path job
+//   (`path-worker.ts`, #530); a folder or a path that fails or does not answer within its wait
+//   (the job's bounds) names nothing, so `project` is refused.
 // - **Denies.** A remembered portable deny stays as written in the rule layers, bound to its
 //   project's folder (`bindPortable`); `path-rules.ts` resolves that folder off the event loop
 //   with the rule folders (`resolveFolders`, the one lookup the portable names use too: a
@@ -54,10 +55,10 @@
 import { PORTABLE_PROJECT, PORTABLE_WORKSPACE, PortableCommand, portableRootOf, portableSegmentRefused, portableTokenOf, type Rule } from "@finisher/contracts";
 import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
-import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
+import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { hostPathOf } from "./host-paths.ts";
 import { resolveFolders } from "./path-folders.ts";
-import { answered } from "./path-probe.ts";
+import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { bindingFor, type MappedRoot, namingCandidates, type NamingRoot } from "./portable-roots.ts";
 import { rulePath } from "./rule-path.ts";
 
@@ -212,8 +213,8 @@ export interface PortableNow {
   readonly binding?: string;
 }
 
-/** `portableAt`, under the mapped roots `roots` too (P5), with the binding of the root the name names. */
-export async function portableNowAt(command: string, projectDir: string, platform: NodeJS.Platform | PathEnv = process.platform, workspaceDir?: string, roots: readonly MappedRoot[] = []): Promise<PortableNow | undefined> {
+/** `portableAt`, under the mapped roots `roots` too (P5), with the binding of the root the name names; the path job runs on `worker` (default this finisherd's). */
+export async function portableNowAt(command: string, projectDir: string, platform: NodeJS.Platform | PathEnv = process.platform, workspaceDir?: string, roots: readonly MappedRoot[] = [], worker?: PathWorker): Promise<PortableNow | undefined> {
   const path = hostPathOf(command);
   const tool = toolOf(command);
   if (path === undefined || tool === undefined) return undefined;
@@ -223,25 +224,18 @@ export async function portableNowAt(command: string, projectDir: string, platfor
   const ws = workspaceDir === undefined ? undefined : env.path.resolve(workspaceDir);
   const sessionsDir = env.path.join(dir, "workspace");
   const candidates = namingCandidates(roots, target, env.platform);
-  const [found, ok] = await Promise.all([resolveFolders(new Set([dir, sessionsDir, ...candidates.map((c) => c.root)]), env), answered(ws === undefined ? [target] : [target, ws], env)]);
+  // The target and the workspace in one path job, off the event loop (`path-job.ts` `NamingJob`):
+  // the workspace as a decision takes it (`session-workspace.ts` `workspaceCwd`), its real path now.
+  // One that is gone names with the project root only (#763: the sessions folder and the refused
+  // `workspace` segment keep other sessions' files unnamed); one that fails otherwise names nothing.
+  const job = { workspace: dir, platform: typeof platform === "string" ? platform : process.platform, naming: { target, ...(ws === undefined ? {} : { workspace: ws }) } };
+  const [found, answer] = await Promise.all([resolveFolders(new Set([dir, sessionsDir, ...candidates.map((c) => c.root)]), env), (worker ?? pathWorker()).run(job, platform)]);
   const project = found.get(dir);
   const sessions = found.get(sessionsDir);
+  const named = answer.named;
   // A sessions folder that never answered is unknown: nothing is named (one that fails, `null`, excludes nothing).
-  if (!ok || project === undefined || project === null || sessions === undefined) return undefined;
-  // The workspace as a decision takes it (`session-workspace.ts` `workspaceCwd`): its real path now, once its probe answered. One
-  // that is gone names with the project root only (#763: the sessions folder and the refused `workspace` segment keep other
-  // sessions' files unnamed); one that fails otherwise names nothing.
-  let workspace: string | undefined;
-  if (ws !== undefined) {
-    try {
-      workspace = env.realpath(ws);
-    } catch (e) {
-      const code = (e as { code?: unknown } | null)?.code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
-    }
-  }
-  // Walked only once its probe answered (`path-probe.ts`), as a decision's paths are.
-  const real = kernelPath(target, env);
+  if (named === undefined || !named.ok || project === undefined || project === null || sessions === undefined) return undefined;
+  const { real, workspace } = named;
   if (real === null) return undefined;
   const mapped = candidates.map((c) => ({ kind: c.kind, id: c.id, root: c.root, real: found.get(c.root) }));
   const name = portableNameIn(tool.slice("tool:".length), real, { project, ...(workspace === undefined ? {} : { workspace }), ...(sessions === null ? {} : { sessions }), mapped }, env.platform);

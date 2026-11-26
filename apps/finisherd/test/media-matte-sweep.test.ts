@@ -3,7 +3,8 @@
 // record names (any branch, an archived one, an undone record) is kept, so is a young one, and
 // any doubt (here a broken sole-writer chain) keeps every file. The sweep runs in the matte
 // hook's per-project turn and under the commit lock, so it never races either; a failure is
-// logged and never fails the open that started it.
+// logged and never fails the open that started it. Calls right after the open wait for the
+// sweep: none fails with ENGINE_BUSY because of it.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ import { finError } from "../src/errors.ts";
 import { MATTE_HOOK_TIMEOUT_S, mediaMatteEncodeKind } from "../src/jobs/kinds/media.matteEncode.ts";
 import { MATTE_SWEEP_MIN_AGE_S, makeMatteSweep, type MatteSweepDeps } from "../src/media/matte-sweep.ts";
 import { matteTurn } from "../src/media/matte-turn.ts";
+import type { RootDirs } from "../src/media/roots.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { addAsset, tx } from "./support/ndjson-client.ts";
 
@@ -172,17 +174,118 @@ describe("the orphan matte sweep at project open (#363)", () => {
     expect(calls).toEqual([projectId]);
   });
 
+  /**
+   * A registry whose sweep at the open of `armed` holds the engine `HOLD_MS` (longer than any
+   * caller's ENGINE_BUSY retries); `sweptAt()` is when its engine call settled.
+   */
+  const HOLD_MS = 1500;
+  async function heldSweep(options: RegistryOptions = {}) {
+    let armed: string | undefined;
+    let swept: Promise<unknown> | undefined;
+    let sweptAt = Number.POSITIVE_INFINITY;
+    const timed: Pick<ProjectRegistryShape, "locked"> = {
+      locked: (id, f) => r.locked(id, (e) => f(e).finally(() => (sweptAt = performance.now()))),
+    };
+    const r: ProjectRegistryShape = await registry({
+      ...options,
+      onOpened: (id) => {
+        if (id !== armed) return;
+        r.engineOf(id)!.delayNextLongCallForTest(HOLD_MS);
+        swept = makeMatteSweep({ projects: timed, log, minAgeS: AGE_S }).atOpen(id);
+      },
+    });
+    return { r, arm: (id: string) => void (armed = id), swept: () => swept, sweptAt: () => sweptAt };
+  }
+
+  const settle = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.result(e));
+  const timedSettle = async <A>(e: Effect.Effect<A, FinError>) => {
+    const out = await settle(e);
+    return { out, at: performance.now() };
+  };
+
+  test("a write and a read right after the open wait for its sweep, never ENGINE_BUSY", async () => {
+    const h = await heldSweep();
+    const { projectId, dir } = await project(h.r);
+    const orphan = place(dir, matteName("a"));
+    await aged();
+    await run(h.r.close(projectId));
+    h.arm(projectId);
+    await run(h.r.open(dir));
+    const opened = performance.now();
+    // At once, as a user or agent who opens and edits does, and again once the sweep has the engine.
+    const first = timedSettle(h.r.snapshot(projectId, "main"));
+    await new Promise((res) => setTimeout(res, 300));
+    const write = timedSettle(h.r.commit(projectId, tx("m1", 0, [addAsset()])));
+    const read = timedSettle(h.r.snapshot(projectId, "main"));
+    const done = [await first, await write, await read];
+    expect(await h.swept()).toMatchObject({ outcome: "swept", removed: [{ name: matteName("a") }] });
+    expect(existsSync(orphan)).toBe(false);
+    // The open itself never waited for the sweep.
+    expect(opened).toBeLessThan(h.sweptAt());
+    for (const { out, at } of done) {
+      expect(out).toMatchObject({ _tag: "Success" });
+      // They waited for the sweep: each ended after its engine call did, a hold after the open.
+      expect(at).toBeGreaterThanOrEqual(h.sweptAt());
+      expect(at - opened).toBeGreaterThanOrEqual(HOLD_MS - 100);
+    }
+  });
+
+  test("more calls than the thread pool during a held sweep all succeed, and another project's calls do not stall", async () => {
+    const h = await heldSweep();
+    const { projectId, dir } = await project(h.r);
+    const other = (await run(h.r.create(join(tmp, "q"), "Other", "30"))).projectId;
+    await run(h.r.close(projectId));
+    h.arm(projectId);
+    await run(h.r.open(dir));
+    const opened = performance.now();
+    // libuv's pool has at most 16 threads (`budgets.json`): a call parked on the engine would hold one.
+    const calls = Array.from({ length: 48 }, (_, i) => timedSettle<unknown>(i % 2 === 0 ? h.r.snapshot(projectId, "main") : h.r.status(projectId)));
+    await new Promise((res) => setTimeout(res, 200));
+    const before = performance.now();
+    const elsewhere = await timedSettle(h.r.snapshot(other, "main"));
+    expect(elsewhere.out).toMatchObject({ _tag: "Success" });
+    expect(elsewhere.at - before).toBeLessThan(HOLD_MS / 3);
+    expect(elsewhere.at).toBeLessThan(h.sweptAt());
+    const done = await Promise.all(calls);
+    for (const { out } of done) expect(out).toMatchObject({ _tag: "Success" });
+    // The reads waited for the sweep (`status` answers from its cache meanwhile).
+    for (const { at } of done.filter((_, i) => i % 2 === 0)) expect(at - opened).toBeGreaterThanOrEqual(HOLD_MS - 100);
+    expect(await h.swept()).toBeDefined();
+  });
+
+  test("roots changed during a held sweep reach the engine once it has settled", async () => {
+    let dirs: RootDirs = { libraries: {}, folders: {} };
+    const h = await heldSweep({ rootDirs: () => dirs });
+    const { projectId, dir } = await project(h.r);
+    await run(h.r.close(projectId));
+    h.arm(projectId);
+    await run(h.r.open(dir));
+    // What the engine accepted: `setRoots` calls that resolved, in order (on the worker, after the sweep).
+    const engine = h.r.engineOf(projectId)!;
+    const set = engine.setRoots.bind(engine);
+    const accepted: string[] = [];
+    engine.setRoots = (roots: string) => set(roots).then((out) => (accepted.push(roots), out));
+    await new Promise((res) => setTimeout(res, 300));
+    expect(h.sweptAt()).toBe(Number.POSITIVE_INFINITY);
+    dirs = { libraries: { lib: join(tmp, "lib") }, folders: {} };
+    h.r.rootsChanged?.();
+    await h.swept();
+    await new Promise((res) => setTimeout(res, 300));
+    expect(accepted.map((j) => (JSON.parse(j) as { libraries: unknown }).libraries)).toEqual([{ lib: join(tmp, "lib") }]);
+  });
+
   test("a call while the sweep at open has the engine waits for it: never its ENGINE_BUSY", async () => {
     let swept: Promise<unknown> | undefined;
     const r: ProjectRegistryShape = await registry({
       onOpened: (id) => {
-        // The sweep holds the store 400 ms: create's own head read, and the reads below, land in it.
+        // The sweep holds the store 400 ms; the reads below, sent once it has it, land in it.
         r.engineOf(id)!.delayNextLongCallForTest(400);
         swept = sweeper(r).atOpen(id);
       },
     });
     const started = Date.now();
     const { projectId } = await project(r);
+    await new Promise((res) => setTimeout(res, 100));
     const [status, snap] = await Promise.all([run(r.status(projectId)), run(r.snapshot(projectId, "main"))]);
     expect(Date.now() - started).toBeGreaterThanOrEqual(350);
     expect(status).toBeDefined();

@@ -163,13 +163,13 @@ describe("the built-in fin tool on the fake harness", () => {
       expect(jobsOf(session.id, "media.look")).toHaveLength(1);
       if (noGpu(r.exit, r.stdout)) return ctx.skip("no GPU adapter: the frame itself is not asserted");
       expect(r, JSON.stringify(r.stdout)).toMatchObject({ ok: true, exit: 0 });
-      const frames = r.stdout.stills as { at: string; file: string; width: number; height: number }[];
+      const frames = r.stdout.stills as { at: string; path: string; width: number; height: number }[];
       expect(frames).toHaveLength(1);
-      expect(realpathSync(frames[0]!.file).startsWith(shared + "/")).toBe(true);
-      expect(statSync(frames[0]!.file).size).toBeGreaterThan(0);
+      expect(realpathSync(frames[0]!.path).startsWith(shared + "/")).toBe(true);
+      expect(statSync(frames[0]!.path).size).toBeGreaterThan(0);
       // The agent reads it the way its loop does (an image result), not by a path of the workspace.
       const reader = localFrameReader((p) => (p === session.projectId ? dir : undefined));
-      expect(await reader.read({ projectId: session.projectId, sessionId: session.id }, frames[0]!.file, IMAGE_LIMITS.bytes)).toMatchObject({ rel: expect.stringMatching(/^workspace\/shared\/look\/.+\.png$/), width: expect.any(Number) });
+      expect(await reader.read({ projectId: session.projectId, sessionId: session.id }, frames[0]!.path, IMAGE_LIMITS.bytes)).toMatchObject({ rel: expect.stringMatching(/^workspace\/shared\/look\/.+\.png$/), width: expect.any(Number) });
     }, 120_000);
   }
 
@@ -319,8 +319,8 @@ describe("Claude Code's Bash(fin ...)", () => {
     const [look, listen, render] = finResults(s.id);
     expect(jobsOf(s.id, "media.look")).toHaveLength(1);
     if (!noGpu(look!.exit, look!.json)) {
-      expect(look).toMatchObject({ exit: 0, json: { stills: [expect.objectContaining({ file: expect.stringContaining(join("workspace", "shared", "look")) })] } });
-      const frame = look!.json.stills[0].file as string;
+      expect(look).toMatchObject({ exit: 0, json: { stills: [expect.objectContaining({ path: expect.stringContaining(join("workspace", "shared", "look")) })] } });
+      const frame = look!.json.stills[0].path as string;
       expect(realpathSync(frame).startsWith(join(realpathSync(r.projectDir), "workspace", "shared", "look") + "/")).toBe(true);
     }
     expect(listen).toMatchObject({ exit: 0, json: { timeline: "tl1" } });

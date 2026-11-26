@@ -15,9 +15,9 @@ export type PurgeStore = "agentTraces" | "journal";
 /** One store's part: its report, or the error of its last attempt. */
 export type StorePurge = PurgeReport | { readonly error: { readonly code: string; readonly message: string } };
 
-/** The stores' reports summed, and each store's own. */
+/** The stores' reports summed, and each store's own (every one purged: a failed store fails the call). */
 export interface PurgeOutcome extends PurgeReport {
-  readonly stores: Readonly<Record<PurgeStore, StorePurge>>;
+  readonly stores: Readonly<Record<PurgeStore, PurgeReport>>;
 }
 
 /** How often a store's purge is attempted before it counts as failed. */
@@ -49,6 +49,6 @@ export function purgeStores(stores: Readonly<Record<PurgeStore, Pick<Journal, "p
       );
     }
     const sum = (k: keyof PurgeReport) => (agentTraces as PurgeReport)[k] + (journal as PurgeReport)[k];
-    return { removedTotal: sum("removedTotal"), filesTotal: sum("filesTotal"), blobs: sum("blobs"), stores: parts };
+    return { removedTotal: sum("removedTotal"), filesTotal: sum("filesTotal"), blobs: sum("blobs"), stores: { agentTraces: agentTraces as PurgeReport, journal: journal as PurgeReport } };
   });
 }

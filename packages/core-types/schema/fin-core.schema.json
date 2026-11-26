@@ -7759,7 +7759,8 @@
           "type": "string"
         },
         "retryAt": {
-          "format": "int64",
+          "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+          "format": "unix-ms",
           "type": "integer"
         },
         "sha256": {
@@ -15539,7 +15540,8 @@
           "items": {
             "$ref": "#/$defs/CommittedTx"
           },
-          "type": "array"
+          "type": "array",
+          "x-stored": true
         },
         "dryRun": {
           "type": "boolean"

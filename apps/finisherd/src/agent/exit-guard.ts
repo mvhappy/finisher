@@ -2,8 +2,9 @@
 // process exits (`process.exit` included): worker threads, and libuv's pool threads. One blocked in
 // a syscall that never returns (a path on a mount that does not answer) never joins, and the
 // process would hang at exit. Whether a running call is blocked cannot be told, so every one counts:
-// the path worker (`path-worker.ts`: its in-flight job, its stuck threads) and the path probes
-// (`path-probe.ts`: every running probe) each register a source (`stuckSource`), asked at exit.
+// the path worker (`path-worker.ts`: its in-flight jobs, its loading and stuck threads) and the
+// rule folders' resolutions (`path-folders.ts`: every running one) each register a source
+// (`stuckSource`), asked at exit.
 // While any reports one, the process's `exit` event runs the `exit` listeners registered after its
 // own (with the exit code), writes one line to stderr naming the intended code, and ends the
 // process with `SIGKILL` (its own pid). The exit status is then the signal's, not that code (137 on

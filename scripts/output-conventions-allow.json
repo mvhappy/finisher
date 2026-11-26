@@ -3,7 +3,7 @@
     "rule": "OUTPUT_OPEN_OBJECT",
     "key": "project",
     "at": [
-      "rpc:snapshot.get"
+      "rpc:snapshot.get project"
     ],
     "reason": "the whole project model (fin-core's Project, ~100 definitions), read tolerantly across client/server skew: a full Effect schema would validate every snapshot on encode and refuse a newer server's model; kept open by coordinator decision (#571 re-check, 2026-11-25)"
   },
@@ -11,7 +11,7 @@
     "rule": "OUTPUT_OPEN_OBJECT",
     "key": "formatTemplate",
     "at": [
-      "rpc:plugin.content.get"
+      "rpc:plugin.content.get formatTemplate"
     ],
     "reason": "fin-core's FormatTemplate holds an untagged union (RcRule) the schema generator cannot translate, and tagging it would change the stored template file format; kept open by coordinator decision (#571 re-check, 2026-11-25)"
   },
@@ -19,167 +19,107 @@
     "rule": "OUTPUT_OPEN_OBJECT",
     "key": "captionStyle",
     "at": [
-      "rpc:plugin.content.get"
+      "rpc:plugin.content.get captionStyle"
     ],
     "reason": "fin-core's CaptionStyle (a stored model type): typed, its `text` (a text style object) breaks one type per key against `text` strings elsewhere, and the model's names cannot change; the same object travels inside snapshot.get's open project, so a rename in this one answer would show it under two names; kept open by coordinator decision (#571 re-check, 2026-11-25)"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "value",
+    "key": "(root)",
     "at": [
-      "apply",
-      "batch",
-      "keyframe.set",
-      "marker.set",
-      "param.set",
-      "style.set",
-      "timeline.set",
-      "track.set"
+      "plugin:<id>/<command> (root)"
     ],
-    "reason": "fin_core's ParamValue (a number, string, bool, colour, \u2026 or null for --reset), echoed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "the plugin-command pattern's answer is the plugin's own contract (`Output::Dynamic`, plan 2026-11-23-arch-fin-commands.md Task 3): fin declares no shape for it",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "interp",
+    "key": "(root)",
     "at": [
-      "apply",
-      "batch",
-      "keyframe.set"
+      "rpc:diagnostics.export (root)"
     ],
-    "reason": "fin_core's Interp, echoed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (its lines' `ctx.project`, an id, is an object elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "mask",
+    "key": "(root)",
     "at": [
-      "apply",
-      "batch",
-      "mask.set"
+      "rpc:fonts.catalog (root)"
     ],
-    "reason": "fin_core's Mask, echoed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`fallback` a list, `licence` an object; `fonts ls` has a number and a string); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "safeArea",
+    "key": "(root)",
     "at": [
-      "apply",
-      "batch",
-      "style.add",
-      "style.ls",
-      "style.set"
+      "rpc:jobs.workers (root)"
     ],
-    "reason": "a style's safe area as written (fin_core's SafeArea), echoed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`group` a number, `warm` a list, `stuck` a list beside `pools[].stuck` a boolean); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "deep",
+    "key": "(root)",
     "at": [
-      "asset.reprobe"
+      "rpc:media.frames (root)"
     ],
-    "reason": "the media worker's decode probe (--deep), relayed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`result.gpu.device` a number, as `look`'s `device` before #771; `result.toneMapped` a boolean, a string in `media.proxy`); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "payload",
+    "key": "(root)",
     "at": [
-      "diagnostics.export",
-      "stream:agent.watch"
+      "rpc:media.previewFrames (root)"
     ],
-    "reason": "a journal kind's payload (one schema per kind, AnyPayload; diagnostics.export) and an agent node's payload (stream:agent.watch, Schema.Unknown), relayed untyped; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (its frames' `file` and `plan` strings and `frames` a list, as `look`'s before #571 and #771); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "damaged",
+    "key": "(root)",
     "at": [
-      "fonts.fetch",
-      "fonts.status"
+      "rpc:plugin.command.run (root)"
     ],
-    "reason": "FONTS_DAMAGED as fin_core's CoreError (else null), relayed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`data` is the plugin's own value (any JSON), a string elsewhere); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "inputSchema",
+    "key": "(root)",
     "at": [
-      "help"
+      "rpc:plugin.plan (root)"
     ],
-    "reason": "a command's input JSON Schema: any schema document; typed by #740 (no output change)"
+    "reason": "typed by its generated type it breaks one type per key against other outputs (`plugin`, `source`, `licence` objects and `diff`'s `from`, `to`, `removed`; its warnings' `details` an open object); renaming those keys is a byte change of the answer, the owner's call as #771's was (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "probe",
+    "rule": "OUTPUT_UNION_TAG",
+    "key": "(root)",
     "at": [
-      "library.files",
-      "library.show",
-      "rpc:library.file",
-      "rpc:library.files"
+      "rpc:media.look (root)"
     ],
-    "reason": "fin-probe's Probe as stored (LibraryFileSchema.probe is Schema.Unknown); typed by #740 (no output change)"
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "stats",
+    "rule": "OUTPUT_UNION_TAG",
+    "key": "(root)",
     "at": [
-      "listen",
-      "look"
+      "rpc:media.listen (root)"
     ],
-    "reason": "the media job's run stats (fin-media's LookResult / listen result), relayed as serde_json::Value; typed by #740 (no output change)"
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   },
   {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "mix",
+    "rule": "OUTPUT_UNION_TAG",
+    "key": "(root)",
     "at": [
-      "listen"
+      "rpc:media.render (root)"
     ],
-    "reason": "the mix's measurement in fin-media's listen result, relayed as serde_json::Value; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "adapter",
-    "at": [
-      "look"
-    ],
-    "reason": "the GPU adapter that drew the stills (fin-media's GpuAdapter), relayed as serde_json::Value; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "gpu",
-    "at": [
-      "media.caps"
-    ],
-    "reason": "fin-media's GpuAdapter, relayed as serde_json::Value; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "unsupported",
-    "at": [
-      "render",
-      "rpc:media.templates"
-    ],
-    "reason": "a template's unsupported report from fin-media, relayed untyped; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "preflight",
-    "at": [
-      "render"
-    ],
-    "reason": "the render preflight ({refusals, warnings}), relayed as serde_json::Value; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "digests",
-    "at": [
-      "render"
-    ],
-    "reason": "the render report's digests, relayed as serde_json::Value; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
-    "key": "record",
-    "at": [
-      "rpc:branch.create",
-      "rpc:tx.get"
-    ],
-    "reason": "a committed op-log record (CommittedTx) served as stored; its contracts schema is untyped; typed by #740 (no output change)"
+    "reason": "the answer is a union the request picks (`wait: false` answers `{job}`, `dryRun` `{preflight}`), so a reader knows its branch without a tag; adding a tag is a byte change of the answer (pinned by coordinator decision 2026-11-25, #740 review B2; plan 2026-11-23-arch-fin-commands.md Task 3)",
+    "approved": "#740"
   }
 ]

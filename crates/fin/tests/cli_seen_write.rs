@@ -124,7 +124,14 @@ impl Fake {
                 "plugin.command.run" => {
                     Reply::Ok(json!({ "outcome": "accepted", "txId": "01p", "rev": HEAD + 1 }))
                 }
-                "project.rebuild" => Reply::Ok(json!({ "branches": [] })),
+                // A `RebuildReport` as fin-store makes it (its typed output checks it, #740).
+                "project.rebuild" => Reply::Ok(json!({
+                    "reason": "manual", "problem": null, "recordsTotal": 0, "salvaged": 0,
+                    "missingFromFolder": 0, "rebuiltThrough": 0, "salvageComplete": true,
+                    "salvageErrors": [], "seededFromSnapshot": null, "corruptCopy": null,
+                    "salvagedCopies": [], "keptForRecovery": [], "genesisMismatch": false,
+                    "importError": null, "verify": { "ok": true, "checks": [] },
+                })),
                 _ => Reply::fail("NOT_FOUND", json!({ "unexpected": tag })),
             }
         });

@@ -68,10 +68,14 @@ import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { cardPortable, type PortableNow, portableNowAt } from "./portable-names.ts";
+import { LATE } from "./path-job.ts";
+import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { bindingFor, isRootCommand, type RootRegistry } from "./portable-roots.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
-import { encodeRemembered as encode, fileFull, isObject, NEW_MODE, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, withoutEntry, withRemembered } from "./rules-file.ts";
+import { encodeRemembered as encode, fileFull, isObject, NEW_MODE, notRegular as notRegularFile, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, unreadable as unreadableFile, withoutEntry, withRemembered } from "./rules-file.ts";
+import { hashOf } from "./file-cache.ts";
+import type { FileGot } from "./path-files.ts";
 import { RULES_FILE_MAX } from "./trust.ts";
 
 export { exactlyRememberable };
@@ -85,6 +89,10 @@ export interface RememberDeps {
   readonly clock: Clock;
   /** The file system a portable card's path is resolved on (tests); default this process's. */
   readonly platform?: NodeJS.Platform | PathEnv;
+  /** Resolves a card's target at answer time off the event loop (`path-worker.ts`); default this finisherd's. */
+  readonly paths?: PathWorker;
+  /** How long the remembered file's read and write may take (ms; tests); default `REMEMBER_FILE_MS`. */
+  readonly fileMs?: number;
   /** The server's linked folders and libraries (#687 P5): a card's file under one is remembered by its root, its record bound to the mapping. */
   readonly roots?: RootRegistry;
 }
@@ -95,51 +103,116 @@ const readFile = (path: string) => readRulesFile(path, USE);
 
 const NOTICE_UNTRUSTED = `The rule is written to ${REMEMBERED_FILE} and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.`;
 
+/** What the answer-time lookup found off the event loop (`portableNowOf`): the card's portable name, and the session's workspace's real path for a card named relative to it. */
+export interface AnswerNow {
+  readonly portable?: PortableNow;
+  readonly workspace?: string;
+  /** Why `workspace` is missing for a card named relative to it: it did not answer in time, it is gone, or it failed. */
+  readonly workspaceMissing?: "late" | "gone" | "failed";
+  /** At `project`: `finisher.remembered.json` as read in the path worker (`path-files.ts`), or `late`. */
+  readonly file?: FileGot | "late";
+}
+
+/** How long the remembered file's read and write may take in the path worker (ms; #530 re-check). */
+export const REMEMBER_FILE_MS = 10_000;
+
 /**
  * The command a card remembers: its subject's, or for a built-in workspace card named relative
- * to the workspace (`subject.workspace`) the decided name it was made from (module docs).
+ * to the workspace (`subject.workspace`) the decided name it was made from (module docs), under
+ * the real workspace the answer-time lookup resolved (`real`; without it none, #530 review).
  */
-function commandOf(d: RememberDeps, a: Approval): string | undefined {
+function commandOf(d: RememberDeps, a: Approval, real: string | undefined): string | undefined {
   const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
   const root = isObject(a.subject) ? a.subject.workspace : undefined;
   if (command === undefined || (root !== "real" && root !== "given")) return command;
   const s = d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
-  return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId));
+  return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId), process.platform, real);
 }
+
+/** The session's workspace's real path now, off the event loop (a path job), or why there is none. */
+async function realWorkspaceOf(d: RememberDeps, given: string): Promise<Pick<AnswerNow, "workspace" | "workspaceMissing">> {
+  const platform = d.platform ?? process.platform;
+  const job = { workspace: given, platform: typeof platform === "string" ? platform : process.platform, naming: { workspace: given } };
+  const answer = await (d.paths ?? pathWorker()).run(job, platform);
+  if (answer === LATE) return { workspaceMissing: "late" };
+  if (answer.named === undefined || !answer.named.ok) return { workspaceMissing: "failed" };
+  return answer.named.workspace === undefined ? { workspaceMissing: "gone" } : { workspace: answer.named.workspace };
+}
+
+/** `finisher.remembered.json` read in the path worker (module docs), never through a link. */
+async function rememberedFileOf(d: RememberDeps, path: string): Promise<FileGot | "late"> {
+  const job = { workspace: "", platform: process.platform, files: { asks: [{ path, regular: true as const, max: RULES_FILE_MAX }], racyMs: 0 } };
+  const answer = await (d.paths ?? pathWorker()).run(job, process.platform, undefined, d.fileMs ?? REMEMBER_FILE_MS);
+  return answer === LATE || answer.files?.[0] === undefined ? "late" : answer.files[0];
+}
+
+/** The remembered file as `remember` writes over it (`rules-file.ts` `readRulesFile`'s answers), from the answer-time read. */
+function foundOf(got: FileGot | "late" | undefined): { readonly bytes: Buffer; readonly mode: number } | undefined {
+  if (got === undefined || got === "late") throw rememberLate();
+  if ("absent" in got) return undefined;
+  if ("notRegular" in got) throw notRegularFile(USE);
+  if ("error" in got) throw got.error.startsWith("larger than") ? fileFull(USE) : unreadableFile(USE);
+  if (got.bytes === undefined) throw unreadableFile(USE);
+  return { bytes: Buffer.from(got.bytes.buffer, got.bytes.byteOffset, got.bytes.byteLength), mode: got.mode };
+}
+
+/** `INVALID_REQUEST {reason: rememberedLate}`: the remembered file did not answer in time (a dead mount?): nothing is saved. */
+const rememberLate = () =>
+  finError("INVALID_REQUEST", `${REMEMBERED_FILE} could not be read or written in time (its folder does not answer?), so nothing is remembered`, { field: "remember", reason: "rememberedLate" }, "answer without remember, or retry once the project folder answers");
 
 /**
- * The answer-time lookup a portable card needs at `project` (module docs), off the event loop: its
- * portable name now, for `remember`'s `portableNow`. It writes nothing, so `agent.approval.answer`
- * runs it interruptibly and then writes and records the answer in one uninterruptible step
+ * The answer-time lookup (module docs), off the event loop: for a card named relative to the real
+ * workspace, that workspace's real path now (#530 review: never resolved on the loop); at
+ * `project`, the card's portable name now. It writes nothing, so `agent.approval.answer` runs it
+ * interruptibly and then writes and records the answer in one uninterruptible step
  * (`approvals.ts`; #717 review B1: an answer interrupted mid-lookup writes no rule).
  */
-export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<PortableNow | undefined> {
-  const command = scope === "project" ? commandOf(d, a) : undefined;
-  const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
+export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<AnswerNow | undefined> {
+  const s = d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
+  const given = dir === undefined ? undefined : join(dir, "workspace", a.sessionId);
+  const ws = given !== undefined && isObject(a.subject) && a.subject.workspace === "real" ? await realWorkspaceOf(d, given) : {};
+  const command = scope === "project" ? commandOf(d, a, ws.workspace) : undefined;
   // Under the session's workspace resolved now (#687 P4): a `${workspace}` name, or a `${project}` one outside it.
-  return command === undefined || dir === undefined ? undefined : portableNowAt(command, dir, d.platform, join(dir, "workspace", a.sessionId), d.roots?.roots() ?? []);
+  const portable = command === undefined || dir === undefined || cardPortable(a.subject, command) === undefined ? undefined : await portableNowAt(command, dir, d.platform, given, d.roots?.roots() ?? [], d.paths);
+  // At `project`, the file it is written to, read off the event loop too.
+  const file = scope === "project" && dir !== undefined ? await rememberedFileOf(d, join(dir, REMEMBERED_FILE)) : undefined;
+  return { ...(portable === undefined ? {} : { portable }), ...ws, ...(file === undefined ? {} : { file }) };
 }
 
-/** `portableNowOf`, then `remember`, then its audit row (`commit`): a test helper (the answer path splits them, `approvals.ts`). */
-export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
+/** `portableNowOf`, then `remember` and its write: a test helper (the answer path splits them, `approvals.ts`). */
+export async function rememberNow(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
   const r = remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
+  await r.write?.();
+  return r;
+}
+
+/** `rememberNow`, then its audit row (`commit`): a test helper. */
+export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
+  const r = await rememberNow(d, a, decision, scope, by);
   r.commit();
   return r;
 }
 
 /**
- * The rule a `remember` asks for, written where its scope says (module docs). `portableNow`: the
- * card's portable name at answer time (`portableNowOf`); without it a portable card is refused
- * `project`, never looked up here on the event loop.
+ * The rule a `remember` asks for, written where its scope says (module docs). `looked`: what the
+ * answer-time lookup found (`portableNowOf`); without its portable name a portable card is
+ * refused `project`, and without its workspace a card named relative to the real workspace
+ * remembers nothing: neither is looked up here on the event loop.
  */
-export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: PortableNow): Remembered {
+export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, looked?: AnswerNow): Remembered {
+  const portableNow = looked?.portable;
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
   // Only the scopes the card offers (module docs, #592, #672): `approvals.ts` refuses first.
   if (!scopesOf(a).includes(scope)) throw scopeRefused(a, scope);
-  const command = commandOf(d, a);
+  const command = commandOf(d, a, looked?.workspace);
+  if (command === undefined && isObject(a.subject) && a.subject.workspace === "real") {
+    const why = looked?.workspaceMissing;
+    const what = why === "late" ? "did not resolve in time" : why === "gone" ? "is gone" : why === "failed" ? "cannot be resolved" : "was not resolved";
+    throw finError("INVALID_REQUEST", `this approval's workspace ${what}, so its file cannot be named to remember`, { field: "remember", reason: "workspaceUnresolved", ...(why === undefined ? {} : { why }) }, why === "late" ? "answer without remember, or retry once the workspace's folder answers" : "answer without remember");
+  }
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // At `project`, a portable card writes its portable name (module docs): that is what must be exact.
   const portable = scope === "project" ? cardPortable(a.subject, command) : undefined;
@@ -198,7 +271,8 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   }
   const stored = portable ?? command;
   const path = join(dir, REMEMBERED_FILE);
-  const found = readFile(path);
+  // As read at answer time, off the event loop (#530 re-check); the write checks it is still that.
+  const found = foundOf(looked?.file);
   const before = found?.bytes;
   const id = ulid(now);
   const entry = { id, effect: decision, command: stored };
@@ -206,18 +280,28 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
   if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command: stored, approvalId: a.id, createdAt: now, file: "remembered", ...(binding === undefined ? {} : { rootBinding: binding }) });
-  try {
-    replaceFile(path, next, found?.mode ?? NEW_MODE);
-  } catch (e) {
+  // Written in the path worker (`write`, before the answer is recorded): a late or failed write takes the record back and saves nothing.
+  const write = async (): Promise<void> => {
+    let w: Awaited<ReturnType<typeof writeRulesFile>>;
+    try {
+      w = await writeRulesFile(d, { path, bytes: next, mode: found?.mode ?? NEW_MODE, before: before === undefined ? null : hashOf(before) });
+    } finally {
+      written();
+    }
+    if (w === "ok") return;
     d.ruleStore.forget(s.projectId, id);
-    throw e;
-  }
+    throw w === "late" ? rememberLate() : w === "changed" ? rememberedChanged() : unreadableFile(USE);
+  };
   // It applies with any trust row of the project on this server (`trust.ts`, #678).
   const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
   const listed: ListedRule = { id, effect: decision, command: stored, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
+  // Until its write ends, no read older than it prunes the record (`RuleStore.writing`, #530 re-check): set last, so
+  // nothing that throws above leaves it set (the record is taken back by the caller's failure; nothing awaits before here).
+  const written = decision === "allow" ? d.ruleStore.writing(s.projectId, id) : () => {};
   return {
     rule: listed,
     ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
+    write,
     // An answer refused after the write takes its own rule back out (module docs).
     undo: () => undoWrite(d, { projectId: s.projectId, path, id, before, next }),
     commit: audited({ ...auditRule(id), layer: "project", value: decision, projectId: s.projectId, from: a.id }),
@@ -235,12 +319,13 @@ interface Written {
   readonly next: Buffer;
 }
 
-/** Takes the rule of `w` back out of the file (module docs). Best effort. */
-function undoWrite(d: RememberDeps, w: Written): void {
+/** Takes the rule of `w` back out of the file (module docs), read and written in the path worker. Best effort. */
+async function undoWrite(d: RememberDeps, w: Written): Promise<void> {
   d.ruleStore.forget(w.projectId, w.id);
+  const got = await rememberedFileOf(d, w.path);
   let now: { bytes: Buffer; mode: number } | undefined;
   try {
-    now = readFile(w.path);
+    now = foundOf(got);
   } catch {
     return;
   }
@@ -251,9 +336,34 @@ function undoWrite(d: RememberDeps, w: Written): void {
   if (less === undefined) return;
   // Nothing in between: the previous bytes exactly (or no file). Else the file as it is, less the rule.
   const after = now.bytes.equals(w.next) ? w.before : encode(less);
-  if (after === undefined) rmSync(w.path, { force: true });
-  else replaceFile(w.path, after, now.mode);
+  await writeRulesFile(d, { path: w.path, bytes: after ?? null, mode: now.mode, before: hashOf(now.bytes) });
 }
+
+/** The writes of each file, one after another (#530 re-check): two answers never both pass the hash check against the same old file. */
+const writing = new Map<string, Promise<unknown>>();
+
+/** `w` written in the path worker (`path-files.ts` `writeFileAsk`), bounded, after the writes before it to the same file: done, late, changed since it was read, or failed. */
+function writeRulesFile(d: RememberDeps, w: { readonly path: string; readonly bytes: Buffer | null; readonly mode: number; readonly before: string | null }): Promise<"ok" | "late" | "changed" | "failed"> {
+  const turn = (writing.get(w.path) ?? Promise.resolve()).then(() => writeNow(d, w));
+  const tail = turn.catch(() => undefined);
+  writing.set(w.path, tail);
+  void tail.then(() => {
+    if (writing.get(w.path) === tail) writing.delete(w.path);
+  });
+  return turn;
+}
+
+async function writeNow(d: RememberDeps, w: { readonly path: string; readonly bytes: Buffer | null; readonly mode: number; readonly before: string | null }): Promise<"ok" | "late" | "changed" | "failed"> {
+  const job = { workspace: "", platform: process.platform, writeFile: w };
+  const answer = await (d.paths ?? pathWorker()).run(job, process.platform, undefined, d.fileMs ?? REMEMBER_FILE_MS);
+  const wrote = answer === LATE ? undefined : answer.wrote;
+  if (wrote === undefined) return answer === LATE ? "late" : "failed";
+  return "ok" in wrote ? "ok" : "changed" in wrote ? "changed" : "failed";
+}
+
+/** `INVALID_REQUEST {reason: changed}`: the remembered file changed between the answer's read and its write: nothing is saved. */
+const rememberedChanged = () =>
+  finError("INVALID_REQUEST", `${REMEMBERED_FILE} changed while the answer was being saved, so nothing is remembered`, { field: "remember", reason: "changed" }, "answer again with remember");
 
 /**
  * `agent.rules.remove` of a rule of `finisher.remembered.json` (#678 review): its entry (by id)

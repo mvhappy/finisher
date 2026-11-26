@@ -68,7 +68,7 @@ fn look_renders_times_and_reports_what_it_skipped() {
             (f["width"].as_u64(), f["height"].as_u64()),
             (Some(96), Some(54))
         );
-        let path = std::path::PathBuf::from(f["file"].as_str().unwrap());
+        let path = std::path::PathBuf::from(f["path"].as_str().unwrap());
         assert_eq!(path.parent().unwrap(), look_dir);
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
@@ -95,7 +95,7 @@ fn look_renders_times_and_reports_what_it_skipped() {
     // `--out`: a folder of the caller's choosing (relative to where `fin` runs).
     let out = run(&["look", "--at", "0", "--size", "8x8", "--out", "shots"]);
     assert_eq!(
-        std::path::Path::new(out["stills"][0]["file"].as_str().unwrap())
+        std::path::Path::new(out["stills"][0]["path"].as_str().unwrap())
             .parent()
             .unwrap(),
         dir.join("shots")

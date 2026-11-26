@@ -52,12 +52,11 @@
 //   fix naming `agents.codex.guardian`), and `modelProvider` is `openai` (Decision 11 as amended:
 //   the user's `model_provider` applies, and Codex reports tokens only).
 import type { FinError } from "@finisher/contracts";
-import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import { type EventGate, eventGate } from "../cli/gate.ts";
-import { realCwd, within } from "../cli-paths.ts";
+import { within } from "../cli-paths.ts";
 import { type CodexLaunch, codexPinFacts, EXCLUDE_SLASH_TMP, EXCLUDE_TMPDIR, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
 import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
@@ -174,7 +173,7 @@ const featureOn = (v: unknown): boolean => v === true || (plain(v) && v.enabled 
 const LAYER_TYPES: ReadonlySet<string> = new Set(["packagedDefaults", "mdm", "system", "enterpriseManaged", "user", "project", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"]);
 
 /** `config/read {includeLayers: true}` (as sent) against the plan. */
-export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "enabledFeatures" | "startParams" | "mode">): FinError | null {
+export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "enabledFeatures" | "startParams" | "mode">, places: AgentPlaces = unplaced(plan)): FinError | null {
   if (!plain(raw) || !plain(raw.config)) return versionError("config", "Codex's config/read has no config");
   const { config } = raw;
   const origins = raw.origins;
@@ -212,7 +211,6 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
     }
   }
   // The user's, the system's and a trusted project's layers apply; nothing the agent wrote does.
-  const roots = agentRoots(plan);
   for (const layer of raw.layers as unknown[]) {
     if (!plain(layer) || !plain(layer.name)) return versionError("configLayers", "a Codex config layer has no name");
     const type = layer.name.type;
@@ -221,7 +219,7 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
     if (type !== "project") continue;
     const folder = layer.name.dotCodexFolder;
     if (typeof folder !== "string") return versionError("configLayers", "a Codex project layer names no folder");
-    if (inAgentRoot(folder, roots)) return agentLayer("configLayer", folder, "a project configuration in the agent's own folders applies");
+    if (inAgentRoot(folder, places)) return agentLayer("configLayer", folder, "a project configuration in the agent's own folders applies");
   }
   return null;
 }
@@ -291,35 +289,63 @@ export function checkRequirements(raw: unknown, plan: Planned): FinError | null 
 // ---- the agent's own folders ----
 
 /**
- * The agent-writable roots of a plan (spec §8.6.2): the session workspace (`startParams.cwd`) and
- * `workspace/shared/` beside it, each as written and resolved (the sandbox starts the CLI in the
- * real path, macOS `/private/var/…`). The probe's host workspace has no `shared/`; naming it is
- * harmless.
+ * The agent-writable roots of a plan as written (spec §8.6.2): the session workspace
+ * (`startParams.cwd`) and `workspace/shared/` beside it. `codex/agent-places.ts` adds where each
+ * resolves (the sandbox starts the CLI in the real path, macOS `/private/var/…`), off the event
+ * loop (#530). The probe's host workspace has no `shared/`; naming it is harmless.
  */
 export function agentRoots(plan: Pick<CodexLaunch, "startParams">): readonly string[] {
   const cwd = plan.startParams.cwd;
   if (typeof cwd !== "string" || cwd === "") return [];
   const path = posix.isAbsolute(cwd) ? posix : win32;
-  const shared = path.join(path.dirname(cwd), "shared");
-  return [...new Set([cwd, shared, realCwd(cwd), realCwd(shared)])];
+  return [cwd, path.join(path.dirname(cwd), "shared")];
 }
 
 /**
- * `p` lies in one of `roots`, as written or where it resolves (review 9R #1: a link outside the
- * roots that leads into one is the agent's). A path that is not absolute cannot be placed, and one
- * that cannot be resolved for another reason than being missing (nothing there loads) fails
- * closed: both count as inside. Only `realpath` is called (allowed by the credential spy).
+ * The agent-writable roots, as written and resolved, and the real path of each path a check
+ * places (null: missing), all resolved off the event loop (`codex/agent-places.ts`, #530). A path
+ * it does not hold was not resolved: the checks count it inside (fail closed).
  */
-function inAgentRoot(p: string, roots: readonly string[]): boolean {
+export interface AgentPlaces {
+  readonly roots: readonly string[];
+  readonly real: ReadonlyMap<string, string | null>;
+}
+
+/** The roots as written and nothing resolved: every path outside them as written counts inside (`inAgentRoot`). */
+export const unplaced = (plan: Pick<CodexLaunch, "startParams">): AgentPlaces => ({ roots: agentRoots(plan), real: new Map() });
+
+/** Resolves the roots and `paths` off the event loop (`codex/agent-places.ts`): the places, or the refusal when they did not resolve in time. */
+export type Placer = (paths: readonly string[]) => Promise<AgentPlaces | FinError>;
+
+/** The absolute paths a check of `config/read`'s project layers places (`checkConfig`), leniently: the check refuses what is malformed. */
+export function configPaths(raw: unknown): string[] {
+  const layers = plain(raw) && Array.isArray(raw.layers) ? (raw.layers as unknown[]) : [];
+  return layers.flatMap((l) => (plain(l) && plain(l.name) && l.name.type === "project" && typeof l.name.dotCodexFolder === "string" ? [l.name.dotCodexFolder] : []));
+}
+
+/** The paths `checkAgentRoots` places: every skill's and every described hook's. */
+export function listPaths(skills: Pick<ResultOf<"skills/list">, "data">, hooks: Pick<ResultOf<"hooks/list">, "data">): string[] {
+  return [...skills.data.flatMap((e) => e.skills.map((s) => s.path)), ...hooks.data.flatMap((e) => e.hooks.flatMap((h) => (h instanceof UnknownMember ? [] : [h.sourcePath])))];
+}
+
+/** Every path `checkInstance` places. */
+export const instancePaths = (facts: Pick<InstanceFacts, "config" | "skills" | "hooks">): string[] => [...configPaths(facts.config), ...listPaths(facts.skills, facts.hooks)];
+
+/** Whether a `Placer`'s answer is places (else its refusal). */
+export const isPlaces = (x: AgentPlaces | FinError): x is AgentPlaces => "real" in x && x.real instanceof Map;
+
+/**
+ * `p` lies in one of the roots, as written or where it resolves (review 9R #1: a link outside the
+ * roots that leads into one is the agent's). A path that is not absolute cannot be placed, and one
+ * that was not resolved, or not for being missing (nothing there loads), fails closed: both count
+ * as inside. Nothing here touches the file system (`AgentPlaces`).
+ */
+function inAgentRoot(p: string, places: AgentPlaces): boolean {
   if (!posix.isAbsolute(p) && !win32.isAbsolute(p)) return true;
-  if (roots.some((r) => within(p, r))) return true;
-  let real: string;
-  try {
-    real = realpathSync.native(p);
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== "ENOENT";
-  }
-  return roots.some((r) => within(real, r));
+  if (places.roots.some((r) => within(p, r))) return true;
+  const real = places.real.get(p);
+  if (real === undefined) return true;
+  return real !== null && places.roots.some((r) => within(real, r));
 }
 
 const agentLayer = (kind: "skill" | "hook" | "configLayer", path: string, why: string, name?: string): FinError =>
@@ -330,7 +356,7 @@ const agentLayer = (kind: "skill" | "hook" | "configLayer", path: string, why: s
  * one is `PROVIDER_VERSION {missing: "isolation", item: "agentLayer", kind, path}`; the user's own
  * skills and hooks (`~/.codex`, `~/.agents/skills`, `/etc/codex`, plugins) pass.
  */
-export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, hooks: Pick<ResultOf<"hooks/list">, "data">, roots: readonly string[]): FinError | null {
+export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, hooks: Pick<ResultOf<"hooks/list">, "data">, roots: AgentPlaces): FinError | null {
   for (const s of skills.data.flatMap((e) => e.skills)) {
     if (inAgentRoot(s.path, roots)) return agentLayer("skill", s.path, `the skill ${label(s.name)} is in the agent's own folders`, s.name);
   }
@@ -438,19 +464,19 @@ export function threadStartRefused(e: FinError): FinError {
  * The predicate on one instance's facts against the plan it started with (Decision 8): null when
  * it holds, else the `PROVIDER_VERSION` the turn fails with (the caller kills the group).
  */
-export function checkInstance(facts: InstanceFacts, plan: CodexLaunch): FinError | null {
+export function checkInstance(facts: InstanceFacts, plan: CodexLaunch, places: AgentPlaces): FinError | null {
   const pinned = codexPinFacts().version;
   return (
     checkInitialize(facts.initialize, pinned, facts.codexHome) ??
-    checkConfig(facts.config, plan) ??
+    checkConfig(facts.config, plan, places) ??
     checkRequirements(facts.requirements, plan) ??
-    checkAgentRoots(facts.skills, facts.hooks, agentRoots(plan)) ??
+    checkAgentRoots(facts.skills, facts.hooks, places) ??
     checkThread(facts.thread, plan)
   );
 }
 
 /** What an instance's gate holds: its events, and the facts it is checked on. */
-export type InstanceItem<E> = { readonly kind: "event"; readonly event: E } | { readonly kind: "facts"; readonly facts: InstanceFacts };
+export type InstanceItem<E> = { readonly kind: "event"; readonly event: E } | { readonly kind: "facts"; readonly facts: InstanceFacts; readonly places: AgentPlaces };
 
 /**
  * One instance's gate (`cli/gate.ts`) with the mid-instance skills recheck: `recheckDue` is set by
@@ -468,9 +494,8 @@ export interface CodexInstanceGate<E> extends EventGate<InstanceItem<E>> {
  * The gate of one instance: `push` each event (`{kind: "event"}`), `verify` the facts once
  * collected; nothing is forwarded before `checkInstance` passed, and a failure refuses (kill).
  */
-export function instanceGate<E extends { readonly method: string; readonly name?: string }>(plan: CodexLaunch): CodexInstanceGate<E> {
-  const gate = eventGate<InstanceItem<E>>((item) => (item.kind === "facts" ? checkInstance(item.facts, plan) : versionError("instanceFacts", "an event was checked in place of the instance's facts")));
-  const roots = agentRoots(plan);
+export function instanceGate<E extends { readonly method: string; readonly name?: string }>(plan: CodexLaunch, place: Placer): CodexInstanceGate<E> {
+  const gate = eventGate<InstanceItem<E>>((item) => (item.kind === "facts" ? checkInstance(item.facts, plan, item.places) : versionError("instanceFacts", "an event was checked in place of the instance's facts")));
   const cwds = typeof plan.startParams.cwd === "string" ? [plan.startParams.cwd] : [];
   let due = false;
   return {
@@ -496,7 +521,7 @@ export function instanceGate<E extends { readonly method: string; readonly name?
     recheck: (rpc) =>
       Effect.suspend(() => {
         due = false;
-        return recheckSkills(rpc, cwds, roots);
+        return recheckSkills(rpc, cwds, place);
       }).pipe(Effect.tapError((e) => Effect.sync(() => void gate.refuse(e)))),
   };
 }
@@ -506,13 +531,16 @@ export function instanceGate<E extends { readonly method: string; readonly name?
  * 9R #2: a workspace hook may load under a trusted parent): an entry in an agent-writable root is
  * `PROVIDER_VERSION {missing: "isolation", item: "agentLayer", kind}`. `forceReload` because the
  * pin caches the list and a workspace skill planted mid-instance raises no `skills/changed`. TODO(7E Task 0 Step 3): whether a later turn of the same instance actually
- * offers such a skill to the model (if never, this is defence in depth).
+ * offers such a skill to the model (if never, this is defence in depth). The listed paths are
+ * placed off the event loop (`place`, #530).
  */
-export function recheckSkills(rpc: Pick<CodexRpc, "request">, cwds: readonly string[], roots: readonly string[]): Effect.Effect<void, FinError> {
+export function recheckSkills(rpc: Pick<CodexRpc, "request">, cwds: readonly string[], place: Placer): Effect.Effect<void, FinError> {
   return Effect.gen(function* () {
     const skills = yield* rpc.request("skills/list", { cwds: [...cwds], forceReload: true });
     const hooks = yield* rpc.request("hooks/list", { cwds: [...cwds] });
-    const e = checkAgentRoots(skills, hooks, roots);
+    const places = yield* Effect.promise(() => place(listPaths(skills, hooks)));
+    if (!isPlaces(places)) return yield* Effect.fail(places);
+    const e = checkAgentRoots(skills, hooks, places);
     if (e !== null) return yield* Effect.fail(e);
   });
 }

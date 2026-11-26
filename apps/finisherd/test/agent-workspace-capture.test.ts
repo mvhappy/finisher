@@ -21,11 +21,6 @@ import type { Live } from "../src/agent/runtime-live.ts";
 import type { SessionWorkspace } from "../src/agent/session-workspace.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-const probeClock = holdProbeClock();
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -210,73 +205,8 @@ describe.skipIf(process.platform === "win32")("#374 review: the fallback and the
   });
 });
 
-describe("#374 review: a captured workspace on a mount that stops answering", () => {
-  // These probes never answer: their timeout is what is tested, on the wall clock.
-  beforeEach(() => probeClock.wall());
-  /** A file system whose mount at `mount` (default the workspace's, `/m`) hangs off the loop, counting every synchronous call under it. */
-  function hungWorkspace(mount = "/m") {
-    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/ws/remote/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });
-    const sync: string[] = [];
-    const under = (p: string) => p === mount || p.startsWith(`${mount}/`);
-    const env: PathEnv = {
-      ...base,
-      realpath: (p) => (under(p) && sync.push(`realpath ${p}`), base.realpath(p)),
-      lstat: (p) => (under(p) && sync.push(`lstat ${p}`), base.lstat(p)),
-      readlink: (p) => (under(p) && sync.push(`readlink ${p}`), base.readlink(p)),
-      realpathAsync: (p) => (under(p) ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))),
-      lstatAsync: (p) => (under(p) ? new Promise<unknown>(() => {}) : Promise.resolve(base.lstat(p))),
-    };
-    return { env, sync };
-  }
-
-  test("a search rooted at the captured workspace walks nothing on the loop before its probe answers", async () => {
-    const { env, sync } = hungWorkspace();
-    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
-    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
-    for (const [tool, input] of [["Grep", { pattern: "x" }], ["Glob", { pattern: "**/*" }], ["LS", {}], ["Grep", { pattern: "x", path: "" }]] as const) {
-      // The probe never answers: the search does not normalise and meets the rule (fail closed).
-      expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
-    }
-    expect(sync).toEqual([]);
-  });
-
-  test("a relative search past the captured workspace still waits for the workspace's own probe (merge review of #374)", async () => {
-    // Paths are judged as normalised (as Windows does): `/m/ws/../other` is the live sibling, while
-    // the workspace itself hangs; the kernel walk of `../other` starts at the workspace.
-    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/other/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });
-    const sync: string[] = [];
-    const under = (p: string) => {
-      const n = posix.normalize(p);
-      return n === "/m/ws" || n.startsWith("/m/ws/");
-    };
-    const env: PathEnv = {
-      ...base,
-      realpath: (p) => (under(p) && sync.push(`realpath ${p}`), base.realpath(p)),
-      lstat: (p) => (under(p) && sync.push(`lstat ${p}`), base.lstat(p)),
-      readlink: (p) => (under(p) && sync.push(`readlink ${p}`), base.readlink(p)),
-      realpathAsync: (p) => (under(p) ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))),
-      lstatAsync: (p) => (under(p) ? new Promise<unknown>(() => {}) : Promise.resolve(base.lstat(p))),
-    };
-    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
-    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
-    for (const [tool, input] of [["Grep", { pattern: "x", path: "../other" }], ["Read", { file_path: "../other/b.txt" }]] as const) {
-      expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
-    }
-    expect(sync).toEqual([]);
-  });
-
-  test("a Glob with a blank `path` probes its pattern root under the workspace: a nested mount there is never walked on the loop", async () => {
-    // The workspace answers; `remote/` inside it is another mount, which hangs.
-    const { env, sync } = hungWorkspace("/m/ws/remote");
-    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
-    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
-    for (const path of ["", "  "]) {
-      const why = await Effect.runPromise(perms.explain(session(), { tool: "Glob", input: { path, pattern: "remote/*.txt" }, workspace: ws }));
-      expect(why.decision, JSON.stringify(path)).toBe("deny");
-    }
-    expect(sync).toEqual([]);
-  });
-});
+// A captured workspace on a mount that stops answering (#374 review) is decided in the path
+// worker since #530: `agent-path-worker-spell.test.ts`.
 
 describe("#374: the captured workspace reaches the request", () => {
   const ws: SessionWorkspace = { real: "/r/ws", given: "/p/workspace/S1" };

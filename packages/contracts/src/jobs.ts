@@ -6,6 +6,7 @@ import type { JobRights as GeneratedJobRights } from "@finisher/core-types";
 import { Schema, SchemaTransformation } from "effect";
 import { isAgentSession } from "./principal-is.ts";
 import { anyObject } from "./agent-nodes.ts";
+import { stored } from "./generated/schemas.ts";
 
 export const PRIORITIES = ["interactive", "normal", "background"] as const;
 export const PrioritySchema = Schema.Literals(PRIORITIES);
@@ -38,7 +39,8 @@ const RightsWire = Schema.Struct({
   projects: ReachWire,
   branchReach: Schema.optionalKey(Schema.Struct({ rootBranch: Schema.String, subtree: Schema.Boolean })),
   libraries: ReachWire,
-  grants: Schema.Array(Schema.Unknown),
+  /** The plugin's granted permissions as the job row stores them (fin-plugin-api's `Permission`, #740). */
+  grants: Schema.Array(stored<unknown>("Permission")),
   rightsHash: Schema.String,
   policyGeneration: Schema.Number,
 });

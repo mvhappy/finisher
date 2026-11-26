@@ -129,7 +129,7 @@ export interface ProjectRegistryShape {
    * its JSON answer parsed: the orphan matte sweep at open (#363). Never reopens the project:
    * one closed or evicted meanwhile is `ENGINE_CLOSED`. A long call the client never asked
    * for: every call through the registry on the project waits for it rather than answer its
-   * `ENGINE_BUSY` (the open's own library hold reads the engine directly and does not). `f`
+   * `ENGINE_BUSY`, and so do the open's own engine reads outside it (`pastOwnLong`). `f`
    * must use only the engine it is handed: a call back into the registry for the same project
    * would wait on this long call forever.
    */
