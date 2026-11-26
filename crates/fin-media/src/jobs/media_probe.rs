@@ -8,11 +8,17 @@
 //! it (its library's binding, `fin-library`'s opener), any other file as the input
 //! [`MEDIA_PROBE_ASSET`] bound by the host to the path it probed (a `legacy` location, whose
 //! content the host checks against `fingerprint` when it binds it).
+//!
+//! `media.exportCheck` v1 (#778) is its sibling: `checkExportOutput`'s check of an export whose
+//! tables are over the in-process limit (`fin_probe::check_export`), in the same cold worker
+//! under the same limits, at the container's default sample limit. The export is bound as
+//! [`media_probe_input`] too, checked against `fingerprint` (`ExportCheckParams`); the answer is
+//! `null`, or the check's `PLAN_MISMATCH`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{InputName, ProxyLibraryFile, invalid};
+use super::{ExportReport, InputName, ProxyLibraryFile, invalid};
 use fin_core::CoreError;
 
 /// The id of the `asset:` input a non-library file is bound as (`asset:probe`).
@@ -54,5 +60,26 @@ impl MediaProbeParams {
             return Err(invalid("source", "not 64 hex digits".into()));
         }
         self.file.as_ref().map_or(Ok(()), ProxyLibraryFile::check)
+    }
+}
+
+/// `media.exportCheck` v1: check the export bound as [`media_probe_input`] against `report`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportCheckParams {
+    /// The in-process check's fingerprint of the export (the host checks the binding against
+    /// it): the worker's must equal it, else the job fails `FILE_CHANGED`.
+    pub fingerprint: String,
+    /// The render worker's report of the export.
+    pub report: ExportReport,
+}
+
+impl ExportCheckParams {
+    /// A fingerprint.
+    pub fn check(&self) -> Result<(), CoreError> {
+        if self.fingerprint.is_empty() {
+            return Err(invalid("fingerprint", "empty".into()));
+        }
+        Ok(())
     }
 }

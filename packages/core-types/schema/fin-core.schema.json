@@ -6974,6 +6974,29 @@
       ],
       "type": "object"
     },
+    "ExportCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.exportCheck` v1: check the export bound as [`media_probe_input`] against `report`.",
+      "properties": {
+        "fingerprint": {
+          "description": "The in-process check's fingerprint of the export (the host checks the binding against\nit): the worker's must equal it, else the job fails `FILE_CHANGED`.",
+          "type": "string"
+        },
+        "report": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportReport"
+            }
+          ],
+          "description": "The render worker's report of the export."
+        }
+      },
+      "required": [
+        "fingerprint",
+        "report"
+      ],
+      "type": "object"
+    },
     "ExportConfine": {
       "description": "Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP\nprincipal's export, whose destination's real folder must lie inside the project's real\nfolder (no library root, no link out), at preflight and again at the commit; absent: a\nperson's, anywhere but the protected folders (Decision 17).",
       "enum": [

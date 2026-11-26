@@ -14,14 +14,19 @@
 //   in-process phase too); a deadline already spent submits nothing.
 // - **In its project** (review S3): the job names the caller's project, so only principals that
 //   reach the project see it.
+// The same worker checks a render's export over the in-process limit (#778, `exportCheck`): the
+// commit's `checkExportOutput` refuses it before any table is expanded, and a `media.exportCheck`
+// job (`jobs/kinds/media.exportCheck.ts`) checks it cold at the container's default limit, within
+// the commit's deadline (`WAIT_TIMEOUT` when it runs out, the job cancelled).
 import { createHash } from "node:crypto";
 import type { FinError, JobOwner, JobView, Probe } from "@finisher/contracts";
-import type { MediaProbeParams } from "@finisher/core-types";
+import type { ExportCheckParams, ExportReport, MediaProbeParams } from "@finisher/core-types";
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { probe as nativeProbe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
+import { MEDIA_EXPORT_CHECK } from "../jobs/kinds/media.exportCheck.ts";
 import { MEDIA_PROBE, type MediaProbeHost } from "../jobs/kinds/media.probe.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { exec } from "../library/states.ts";
@@ -47,11 +52,18 @@ export interface MediaProbeWorker {
    * opened it, whose in-process refusal is `refused` (`MEDIA_LIMIT {inProcessLimit}`).
    */
   probe(via: ProbedVia, path: string, refused: FinError, opts?: ProbeJobOptions): Effect.Effect<Probe, FinError>;
+  /**
+   * The worker's check (`media.exportCheck`, #778) of the export at `path` (canonical) against
+   * `report`, whose in-process check refused it with `refused` (`MEDIA_LIMIT {inProcessLimit}`):
+   * succeeds when they agree; else the check's `PLAN_MISMATCH`, `WAIT_TIMEOUT` when the deadline
+   * runs out (the job cancelled), or `refused` itself without a job engine.
+   */
+  exportCheck?(path: string, report: ExportReport, refused: FinError, opts?: ProbeJobOptions): Effect.Effect<void, FinError>;
 }
 
 export interface MediaProbeWorkerDeps {
   /** The job engine once it runs; absent: the in-process refusal stands. */
-  readonly engine: () => Pick<JobEngine, "submit" | "wait"> | undefined;
+  readonly engine: () => (Pick<JobEngine, "submit" | "wait"> & Partial<Pick<JobEngine, "cancel">>) | undefined;
   /** The jobs' owner (the server's own work for an authorised probe). */
   readonly owner?: JobOwner;
   readonly waitMs?: number;
@@ -78,16 +90,33 @@ function at(e: FinError, path: string): FinError {
 /** The fix of a file whose probe needs more memory than the worker has. */
 const MEMORY_FIX = "this file's sample tables are too large to read here: re-wrap it (fewer, larger samples, or a non-fragmented MP4) and add it again";
 
+/**
+ * A worker job's failure as its caller's. Its memory limit ended the worker (the host's, or an
+ * allocation past its address space): the file is too large to read here, not a crash to retry
+ * (review of 53ea6edd1, item 2), `memory`'s error; else the job's own.
+ */
+function failureOf(job: JobView, path: string, memory: (cause: string) => FinError): FinError {
+  const e = job.error;
+  if (e === undefined) return finError("JOB_FAILED", `the ${job.kind} job ended ${job.state}`, { job: job.id, state: job.state, path });
+  if (e.code === "WORKER_OOM" || (e.code === "WORKER_CRASHED" && crashOf(e.details) === "memory")) return memory(e.code);
+  return at(finErrorRaw(e.code, e.message, e.details, e.fix), path);
+}
+
+/** `e` naming the export it checked as `file` (the commit's `commitError` names it relative to the job), never `path`. */
+function namedFile(e: FinError, path: string): FinError {
+  const d = e.details as Record<string, unknown> | null | undefined;
+  if (d === null || typeof d !== "object" || d.path !== path) return e;
+  const { path: _p, ...rest } = d;
+  return finErrorRaw(e.code, e.message, { ...rest, file: path }, e.fix);
+}
+
 function resultOf(job: JobView, path: string, fingerprint: string): Effect.Effect<Probe, FinError> {
   if (job.state !== "succeeded") {
-    const e = job.error;
-    if (e === undefined) return Effect.fail(finError("JOB_FAILED", `the media probe ended ${job.state}`, { job: job.id, state: job.state, path }));
-    // Its memory limit ended the worker (the host's, or an allocation past its address space):
-    // the file is too large to probe here, not a crash to retry (review of 53ea6edd1, item 2).
-    if (e.code === "WORKER_OOM" || (e.code === "WORKER_CRASHED" && crashOf(e.details) === "memory")) {
-      return Effect.fail(finError("MEDIA_LIMIT", "the file's sample tables need more memory than a media probe is given", { limit: "memory", reason: "memory", path, job: job.id, cause: e.code }, MEMORY_FIX));
-    }
-    return Effect.fail(at(finErrorRaw(e.code, e.message, e.details, e.fix), path));
+    return Effect.fail(
+      failureOf(job, path, (cause) =>
+        finError("MEDIA_LIMIT", "the file's sample tables need more memory than a media probe is given", { limit: "memory", reason: "memory", path, job: job.id, cause }, MEMORY_FIX),
+      ),
+    );
   }
   const probed = job.result as Probe | null;
   // The worker answers a media probe of the content asked for; anything else is no answer (review O1).
@@ -137,6 +166,37 @@ export function mediaProbeWorker(deps: MediaProbeWorkerDeps): MediaProbeWorker {
           .pipe(Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? timedOut({ ...(e.details as object), job: job.id }) : e)));
         return yield* resultOf(done as JobView, path, fingerprint);
       }),
+    exportCheck: (path, report, refused, opts = {}) =>
+      Effect.gen(function* () {
+        const engine = deps.engine();
+        if (engine === undefined || !inProcessLimit(refused)) return yield* Effect.fail(refused);
+        const deadline = opts.deadline ?? deadlineIn(deps.waitMs ?? MEDIA_PROBE_WAIT_MS);
+        const timedOut = (details: Record<string, unknown>) =>
+          finError("WAIT_TIMEOUT", "the export's check by a media worker did not end in time", { path, ...details }, "run the export again (nothing was committed)");
+        if (deadline.leftMs() <= 0) return yield* Effect.fail(timedOut({}));
+        const params: ExportCheckParams = { fingerprint: refused.details.fingerprint, report };
+        const job = yield* engine.submit(owner, {
+          kind: MEDIA_EXPORT_CHECK,
+          params,
+          maxAttempts: 1,
+          host: { path } satisfies MediaProbeHost,
+          ...(opts.projectId === undefined ? {} : { project: opts.projectId }),
+        });
+        const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
+          Effect.catch((e) =>
+            e.code !== "WAIT_TIMEOUT"
+              ? Effect.fail(e)
+              : Effect.flatMap(engine.cancel === undefined ? Effect.void : Effect.ignore(engine.cancel(job.id)), () => Effect.fail(timedOut({ job: job.id }))),
+          ),
+        );
+        const view = done as JobView;
+        if (view.state === "succeeded") return;
+        return yield* Effect.fail(
+          failureOf(view, path, (cause) =>
+            finError("MEDIA_LIMIT", "the export's sample tables need more memory than its check is given", { limit: "memory", reason: "memory", path, job: view.id, cause }, "export a shorter range"),
+          ),
+        );
+      }).pipe(Effect.mapError((e) => (e === refused ? e : namedFile(e, path)))),
   };
 }
 

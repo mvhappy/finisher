@@ -4,11 +4,11 @@
 use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
-    CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
-    MatteEncodeParams, MediaProbeParams, PcmParams, PreviewFramesParams, ProbeDeepParams,
-    ProxyLibraryFile, ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams,
-    TemplateCheckParams, TemplateSizeCheckParams, TestMatteProducerParams, ThumbsParams,
-    WaveParams,
+    CapabilitiesParams, EncoderQualityParams, ExportCheckParams, FramesParams, ListenParams,
+    LookParams, MatteEncodeParams, MediaProbeParams, PcmParams, PreviewFramesParams,
+    ProbeDeepParams, ProxyLibraryFile, ProxyParams, RenderParams, ShaderCacheParams,
+    SvgCheckParams, TemplateCheckParams, TemplateSizeCheckParams, TestMatteProducerParams,
+    ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -67,6 +67,12 @@ static MEDIA: &[KindParams] = &[
         version: 1,
         validate: validate_media_probe,
         schema: schema_as::<MediaProbeParams>,
+    },
+    KindParams {
+        kind: "media.exportCheck",
+        version: 1,
+        validate: validate_export_check,
+        schema: schema_as::<ExportCheckParams>,
     },
     KindParams {
         kind: "media.proxy",
@@ -238,6 +244,15 @@ fn validate_media_probe(params: &Value) -> Result<Value, Vec<String>> {
         serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
     submitted_file(p.file.as_ref())?;
+    Ok(filled)
+}
+
+/// `ExportCheckParams`, then a fingerprint (#778).
+fn validate_export_check(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<ExportCheckParams>(params)?;
+    let p: ExportCheckParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e.message])?;
     Ok(filled)
 }
 

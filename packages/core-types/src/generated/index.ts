@@ -2108,6 +2108,14 @@ export type EventPayload =
       payload: RenderSample;
     };
 /**
+ * Why a render runs (Decision 1): the policy purpose, the default destination
+ * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RenderPurpose".
+ */
+export type RenderPurpose = "export" | "qaRender";
+/**
  * Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP
  * principal's export, whose destination's real folder must lie inside the project's real
  * folder (no library root, no link out), at preflight and again at the commit; absent: a
@@ -2117,14 +2125,6 @@ export type EventPayload =
  * via the `definition` "ExportConfine".
  */
 export type ExportConfine = "project";
-/**
- * Why a render runs (Decision 1): the policy purpose, the default destination
- * (`workspace/shared/exports/` or `workspace/shared/qa/`) and the journal.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "RenderPurpose".
- */
-export type RenderPurpose = "export" | "qaRender";
 /**
  * A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
  * any string so a manifest's `requires` reports a bad entry at its index
@@ -8523,18 +8523,21 @@ export interface Expect {
   size: number;
 }
 /**
- * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
- * the next request's `cursor`; absent on the last page. `redacted`: content fields (and the
- * blob references inside them) were removed, as for a caller that is not a person (5A
- * Decision 22); absent otherwise.
+ * `media.exportCheck` v1: check the export bound as [`media_probe_input`] against `report`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ExportPage".
+ * via the `definition` "ExportCheckParams".
  */
-export interface ExportPage {
-  lines: Envelope[];
-  next?: string;
-  redacted?: boolean;
+export interface ExportCheckParams {
+  /**
+   * The in-process check's fingerprint of the export (the host checks the binding against
+   * it): the worker's must equal it, else the job fails `FILE_CHANGED`.
+   */
+  fingerprint: string;
+  /**
+   * The render worker's report of the export.
+   */
+  report: ExportReport;
 }
 /**
  * The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.
@@ -8804,6 +8807,20 @@ export interface ReportVideo {
   level?: number;
   profile: Profile;
   qualified?: QualityWorst;
+}
+/**
+ * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
+ * the next request's `cursor`; absent on the last page. `redacted`: content fields (and the
+ * blob references inside them) were removed, as for a caller that is not a person (5A
+ * Decision 22); absent otherwise.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportPage".
+ */
+export interface ExportPage {
+  lines: Envelope[];
+  next?: string;
+  redacted?: boolean;
 }
 /**
  * A feed's colour: always Rec.709 primaries, sRGB-encoded, full range (Decision 13).

@@ -49,7 +49,9 @@
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
 //! - `media.probe` v1 (readiness audit MEDIAIO-2 part 2, cold and single-use): the shallow probe
 //!   of a file whose tables are over `finisherd`'s in-process limit, under an address-space
-//!   limit and the worker's sample limit (`media_probe.rs`).
+//!   limit and the worker's sample limit (`media_probe.rs`); `media.exportCheck` v1 (#778), its
+//!   sibling, checks an export over that limit against its report at the container's default
+//!   limit (`media_probe::run_export_check`).
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
 //!   or a client's commit accepts it (`template_check.rs`); `media.templateSizeCheck` v1 (#238)
@@ -144,6 +146,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.capabilities", 2),
     KindVersion::new("media.probeDeep", 1),
     KindVersion::new("media.probe", 1),
+    KindVersion::new("media.exportCheck", 1),
     KindVersion::new("media.proxy", 1),
     KindVersion::new("media.thumbs", 1),
     KindVersion::new("media.frames", 1),
@@ -326,6 +329,9 @@ impl Family for MediaFamily {
             ("media.capabilities", 2) => caps::run(job, ctx, &mut self.state),
             ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
             ("media.probe", 1) => media_probe::run(job, ctx, &self.state, self.warm),
+            ("media.exportCheck", 1) => {
+                media_probe::run_export_check(job, ctx, &self.state, self.warm)
+            }
             ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
             ("media.frames", 1) => frames::run(job, ctx, &mut self.state),

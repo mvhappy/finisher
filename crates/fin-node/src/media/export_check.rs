@@ -7,7 +7,8 @@
 //!   video's duration, the audio's rate and channels and the samples presented after its priming
 //!   and padding. A difference is `PLAN_MISMATCH {reason: exportReport, what}` (internal, never
 //!   retried): the worker answered about another file than the one it wrote. The demux expands
-//!   at most the in-process probe's samples a track (`export_verify.rs`, #778).
+//!   at most the in-process probe's samples a track; a file over it is handed to a cold
+//!   `media.exportCheck` worker (`export_verify.rs`, #778).
 //! - `exportFileMatches(path, bytes, blake3)`: whether the file at a destination is the one the
 //!   report describes (a regular file of that size and BLAKE3), the commit's idempotence check.
 //! - `exportCommitBound(templateJson, from, to)`: an upper bound of an export's size cap

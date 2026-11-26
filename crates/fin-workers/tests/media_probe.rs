@@ -3,7 +3,8 @@
 //! binding) at the worker's sample limit and answers the `Probe` the in-process probe gives, its
 //! fingerprint included; a file over the in-process limit is read here; one over the worker's
 //! limit is `MEDIA_LIMIT`; a fingerprint other than the params' is `FILE_CHANGED`; a warm worker
-//! refuses the kind.
+//! refuses the kind. Its sibling `media.exportCheck` (#778) checks an export over the in-process
+//! limit against its report at the container's default limit.
 // Tests build fixtures by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -12,8 +13,8 @@ mod support;
 use std::path::Path;
 
 use fin_jobs::HostMsg;
-use fin_media::jobs::{MediaProbeParams, ProxyLibraryFile, media_probe_input};
-use fin_probe::fixtures::{write_fragmented_mp4, write_sample_table_mp4};
+use fin_media::jobs::{ExportCheckParams, MediaProbeParams, ProxyLibraryFile, media_probe_input};
+use fin_probe::fixtures::{write_export_mp4, write_fragmented_mp4, write_sample_table_mp4};
 use fin_probe::{
     CONTENT_HASH_MAX_BYTES, IN_PROCESS_MAX_SAMPLES, Probe, WORKER_MAX_SAMPLES, in_process_limit,
 };
@@ -22,9 +23,13 @@ use support::{
 };
 
 fn run(args: &[&str], job: &Job, p: &MediaProbeParams) -> Run {
+    run_kind(args, job, "media.probe", serde_json::to_value(p).unwrap())
+}
+
+fn run_kind(args: &[&str], job: &Job, kind: &str, params: serde_json::Value) -> Run {
     let mut w = spawn_with(args, &[]);
     w.hello();
-    let start = job.start("media.probe", serde_json::to_value(p).unwrap(), &[]);
+    let start = job.start(kind, params, &[]);
     w.send(&HostMsg::Start(start));
     w.drive(no_calls)
 }
@@ -149,4 +154,70 @@ fn a_warm_worker_refuses_the_probe() {
     let fp = fin_probe::fingerprint(&path).unwrap();
     let r = run(&["media", "--warm"], &job_for(&path), &params(&fp));
     assert_eq!(r.error().code, "JOB_KIND_UNKNOWN", "{:?}", r.error());
+}
+
+// ---- media.exportCheck (#778) ----------------------------------------------------------------
+
+fn check(args: &[&str], path: &Path, p: &ExportCheckParams) -> Run {
+    run_kind(
+        args,
+        &job_for(path),
+        "media.exportCheck",
+        serde_json::to_value(p).unwrap(),
+    )
+}
+
+/// An export over the in-process limit, which `finisherd` hands off, passes the worker's check
+/// (it read up to the container's default limit before #778); a report that differs is the
+/// check's `PLAN_MISMATCH`.
+#[test]
+fn an_export_over_the_in_process_limit_is_checked_by_the_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.mp4");
+    let report = write_export_mp4(&path, IN_PROCESS_MAX_SAMPLES + 1);
+    let fp = fin_probe::fingerprint(&path).unwrap();
+    let p = ExportCheckParams {
+        fingerprint: fp.clone(),
+        report: report.clone(),
+    };
+    let r = check(&["media"], &path, &p);
+    assert_eq!(r.result(), &serde_json::Value::Null);
+    let mut other = p.clone();
+    other.report.frames -= 1;
+    let r = check(&["media"], &path, &other);
+    let e = r.error();
+    assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
+    assert_eq!(e.details["what"], "frames", "{e:?}");
+}
+
+/// Past the container's default limit the worker refuses the export as the host did before #778,
+/// unexpanded; another fingerprint is `FILE_CHANGED`; a warm worker refuses the kind.
+#[test]
+fn the_worker_refuses_what_its_check_refused_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.mp4");
+    let report = write_export_mp4(&small, 30);
+    let huge = dir.path().join("huge.mp4");
+    write_sample_table_mp4(&huge, fin_probe::CONTAINER_MAX_SAMPLES + 1);
+    let p = |path: &Path| ExportCheckParams {
+        fingerprint: fin_probe::fingerprint(path).unwrap(),
+        report: fin_media::jobs::ExportReport {
+            bytes: std::fs::metadata(path).unwrap().len(),
+            ..report.clone()
+        },
+    };
+    let r = check(&["media"], &huge, &p(&huge));
+    let e = r.error();
+    assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
+    assert_eq!(e.details["what"], "container", "{e:?}");
+    assert_eq!(e.details["actual"], "MEDIA_LIMIT", "{e:?}");
+    assert_eq!(e.details["max"], fin_probe::CONTAINER_MAX_SAMPLES, "{e:?}");
+    let changed = ExportCheckParams {
+        fingerprint: "fp2:0000".into(),
+        ..p(&small)
+    };
+    let r = check(&["media"], &small, &changed);
+    assert_eq!(r.error().code, "FILE_CHANGED", "{:?}", r.error());
+    let warm = check(&["media", "--warm"], &small, &p(&small));
+    assert_eq!(warm.error().code, "JOB_KIND_UNKNOWN", "{:?}", warm.error());
 }
