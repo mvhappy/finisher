@@ -160,23 +160,37 @@ pub struct Claimed {
 /// one claimant creates it and any other gets `AlreadyExists`. Still failing after the
 /// retries is an error, and the caller tries again on its next attempt.
 ///
-/// A `create_new` can land and still report a transient error (a lost reply, #57): the retry
-/// then finds the name taken. If it holds our server id it is that earlier attempt's claim,
-/// and it is ours: kept, not backed off from (an orphan claim of ours would hold every
-/// acquisition off for 45 s). No other acquirer writes our server id: another process of
-/// this server data is kept out by the server-data lock, and two live servers sharing an id
-/// are refused as `SERVER_ID_SHARED`.
+/// Never adopts a claim it finds taken ([`claim_next_with`] does, under the server-data lock).
 pub fn claim_next(dir: &Path, base: u64, server_id: &str) -> io::Result<Claimed> {
     claim_next_in(dir, Claims::Project, base, server_id)
 }
 
 /// [`claim_next`] among `claims` in `dir` (`leases/` for a branch's), writing `server_id` (a
-/// branch claim's is the device hash).
+/// branch claim's is the device hash). Never adopts a claim it finds taken.
 pub fn claim_next_in(
     dir: &Path,
     claims: Claims,
     base: u64,
     server_id: &str,
+) -> io::Result<Claimed> {
+    claim_next_with(dir, claims, base, server_id, false)
+}
+
+/// [`claim_next_in`]. A `create_new` can land and still report a transient error (a lost reply,
+/// #57): the retry then finds the name taken. With `adopt_own`, a name holding our server id
+/// is that earlier attempt's claim, and it is ours: kept, not backed off from (an orphan claim
+/// of ours would hold every acquisition off for 45 s). The caller passes `adopt_own` only while
+/// the server-data lock proves no other acquisition under our id runs (`super::server_lock`:
+/// held, on local server data), in this process or another of this server data (the lease
+/// registry does not serialise acquisitions in progress; the lock does). Two live servers
+/// sharing an id are refused as `SERVER_ID_SHARED` (`authority` docs, the invariant stage 3
+/// keeps).
+pub(crate) fn claim_next_with(
+    dir: &Path,
+    claims: Claims,
+    base: u64,
+    server_id: &str,
+    adopt_own: bool,
 ) -> io::Result<Claimed> {
     let epoch = base + 1;
     if epoch > MAX_EPOCH {
@@ -193,7 +207,8 @@ pub fn claim_next_in(
                 std::thread::sleep(fsio::RETRY_DELAY);
             }
             Err(e)
-                if attempt > 0
+                if adopt_own
+                    && attempt > 0
                     && e.kind() == io::ErrorKind::AlreadyExists
                     && owner_in(dir, claims, epoch).as_deref() == Some(server_id) =>
             {
