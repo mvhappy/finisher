@@ -204,7 +204,7 @@ fn run_start(s: Start) -> Proc {
     p
 }
 
-const TEST_KINDS: [&str; 17] = [
+const TEST_KINDS: [&str; 18] = [
     "test.sleep",
     "test.echo",
     "test.progressFlood",
@@ -222,6 +222,7 @@ const TEST_KINDS: [&str; 17] = [
     "test.exitAfterResult",
     "test.helper",
     "test.fail",
+    "test.qos",
 ];
 
 #[test]

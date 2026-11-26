@@ -5,20 +5,19 @@
 // recovery, retention and close in `restart.ts`; warm workers, their direct hand-off at submit
 // and `warm(family)` in `warm.ts` (Task 11). The retry policy and isolation (Decisions 31, 32)
 // are in `retry.ts` over the pure `isolation.ts`.
-import type { FinError, FinErrorData, JobOwner, JobProgress, JobState, JobView } from "@finisher/contracts";
+import type { FinError, FinErrorData, JobOwner, JobProgress, JobState, JobView, Priority } from "@finisher/contracts";
 import { Effect, type Fiber, PubSub, Stream } from "effect";
 import { finError, toFinError } from "../errors.ts";
-import { Abandonment, cancelJob, failQueuedJob, pauseJobs, resumeJobs } from "./control.ts";
-import { runDispatched, type WarmLease } from "./attempt-flow.ts";
+import { Abandonment, cancelJob, failQueuedJob, pauseJobs, promoteJob, resumeJobs } from "./control.ts";
+import { startRun, type WarmLease } from "./attempt-flow.ts";
 import { removeJobDir, jobDirs } from "./files.ts";
 import { releaseInputs } from "./materialiser.ts";
 import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
-import { memoOf } from "./retry.ts";
 import { submitJob, waitJobs } from "./submit.ts";
 import { runOnSucceeded } from "./hooks.ts";
-import { RunControl } from "./run-control.ts";
+import type { RunControl } from "./run-control.ts";
 import { ALIVE_MS, type RunnerEnv } from "./runner.ts";
 import { QueueIndex, type QueuedJob, schedule } from "./schedule.ts";
 import { WarmPools } from "./warm.ts";
@@ -58,6 +57,8 @@ export class Engine implements JobEngine {
   readonly queue = new QueueIndex();
   /** The running attempts' controls (cancel, pause, close). */
   readonly runs = new Map<string, RunControl>();
+  /** Jobs promoted to utility QoS (spec 5 §6.2, Gitea #84): each of their runs starts there, until the job ends. */
+  readonly promoted = new Set<string>();
   /** Cancels asked of a job shown `running` before its control registered (`cancelJob`): their grace. */
   readonly cancelAsked = new Map<string, number>();
   /** Runs and hook re-runs in flight. */
@@ -306,18 +307,7 @@ export class Engine implements JobEngine {
       lease?.release();
       return false;
     }
-    this.queue.remove(id);
-    // An isolation run spends no attempt (spec §6.5): the job keeps the one that crashed into
-    // isolation, and a stop of the run refunds nothing (readiness audit CTRL-J7).
-    const spends = memoOf(row).isolation === undefined;
-    const view = this.transition(id, "running", { attempts: spends ? row.attempts + 1 : row.attempts, nextRunAt: null, warm: lease !== undefined });
-    this.publish({ type: "state", job: view });
-    const control = new RunControl(spends);
-    this.runs.set(id, control);
-    const asked = this.cancelAsked.get(id);
-    if (asked !== undefined) control.request("cancel", asked);
-    this.track(runDispatched(this, id, resources, control, lease));
-    if (asked !== undefined) this.wakeWaiters(id);
+    startRun(this, row, resources, lease);
     return true;
   }
 
@@ -373,6 +363,7 @@ export class Engine implements JobEngine {
     this.resources.delete(id);
     this.warmPools.forget(id);
     this.held.drop(id);
+    this.promoted.delete(id);
     this.announce(view, stats);
     try {
       await removeJobDir(jobDirs(this.d.root, id).job);
@@ -502,6 +493,10 @@ export class Engine implements JobEngine {
 
   failQueued(id: string, error: FinError): Effect.Effect<JobView, FinError> {
     return promise(() => failQueuedJob(this, id, error));
+  }
+
+  promote(id: string, priority?: Priority): void {
+    promoteJob(this, id, priority);
   }
 
   pause(target: { readonly job: string } | { readonly all: true }): Effect.Effect<void, FinError> {

@@ -206,6 +206,7 @@ fn spawn_in(
             plugin,
             inner.sink.clone(),
         ));
+        p.state().qos = req.qos.class();
         t.procs.insert(id, p.clone());
         let g = t
             .groups

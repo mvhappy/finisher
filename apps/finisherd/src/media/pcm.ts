@@ -64,7 +64,7 @@ export interface PcmAnswer {
 
 export interface PcmServiceDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued" | "promote">;
   readonly cache: () => MediaCache | undefined;
   /** The file's probe (`Probe` JSON) for `projectId`: by default fin-node's in-process probe, a file over its sample limit probed by a `media.probe` job (`media/probe-worker.ts`, MEDIAIO-2 part 2). */
   readonly probe?: (path: string, projectId?: string) => Promise<string>;

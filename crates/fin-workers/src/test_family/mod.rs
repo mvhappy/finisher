@@ -42,6 +42,7 @@ static TEST_KINDS: &[KindVersion] = &[
     KindVersion::new("test.exitAfterResult", 1),
     KindVersion::new("test.helper", 1),
     KindVersion::new("test.fail", 1),
+    KindVersion::new("test.qos", 1),
 ];
 static TESTBAD_KINDS: &[KindVersion] = &[KindVersion::new("test.badHello", 1)];
 static TESTPLUGIN_KINDS: &[KindVersion] = &[KindVersion::new("test.pluginMinor", 1)];
