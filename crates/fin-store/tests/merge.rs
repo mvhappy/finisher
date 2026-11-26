@@ -1071,3 +1071,47 @@ fn review_plan_truncates() {
     assert_eq!(s.review_plan(&br1, MAIN).unwrap(), whole);
     assert_eq!(fin_store::REVIEW_PLAN_MAX, 10_000);
 }
+
+/// `asset.hash` of the setup's asset `a1` (store tag `t`), as the server commits it.
+fn hash(t: &str) -> Op {
+    fin_core::AssetHash {
+        id: id(t, "a1"),
+        fingerprint: "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f".into(),
+        content_hash: Some(format!("blake3:{}", "b".repeat(64))),
+    }
+    .into()
+}
+
+/// #639: the source records a merge leaves out because the target holds their file edit
+/// (arch D40) are in the report as `present`; a retry answers from the log without them, and
+/// a merge with none omits the key.
+#[test]
+fn a_merge_reports_the_file_edits_the_target_holds_as_present() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, MAIN, "h-main", "system:media", vec![hash(&t)]);
+    edit(&mut s, &br1, "h-br", "system:media", vec![hash(&t)]);
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    let r = merge(&mut s, "m", "feature", MAIN);
+    assert_eq!(r.merged, ["e1"]);
+    assert_eq!(r.present, ["h-br"]);
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["present"], serde_json::json!(["h-br"]), "{v}");
+    let again = merge(&mut s, "m", "feature", MAIN);
+    assert!(again.present.is_empty(), "{again:?}");
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    edit(
+        &mut s,
+        &id(&t, "br1"),
+        "e1",
+        "alice",
+        vec![trim(&t, "c1", -1)],
+    );
+    let none = merge(&mut s, "m", "feature", MAIN);
+    let v = serde_json::to_value(&none).unwrap();
+    assert!(v.get("present").is_none(), "{v}");
+}

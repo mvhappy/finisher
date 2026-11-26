@@ -1009,6 +1009,7 @@ export const MergeReportSchema = Schema.Struct({
   notIncluded: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   origins: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   placements: Schema.optionalKey(Schema.mutable(Schema.Array(PlacementSchema))),
+  present: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   skipped: Schema.mutable(Schema.Array(ConflictSchema)),
   sourceState: BranchStateSchema,
 });
