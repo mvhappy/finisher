@@ -151,7 +151,7 @@ fn transcript_shows_global_indices_and_times_with_its_analyzer() {
     assert_eq!(doc["artifact"], art);
     assert_eq!(doc["analyzer"], "transcribe");
     assert_eq!(doc["analyzerVersion"], "1.0.0+seed");
-    assert_eq!(doc["models"]["asr"], "parakeet");
+    assert_eq!(doc["madeWith"]["asr"], "parakeet");
     assert_eq!(
         (doc["clip"].as_str(), doc["asset"].as_str()),
         (Some(c1.as_str()), Some(f.a.0.as_str()))

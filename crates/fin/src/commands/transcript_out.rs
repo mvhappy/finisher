@@ -48,7 +48,9 @@ resolved! {
         pub analyzer: String,
         pub analyzer_version: String,
         pub language: String,
-        pub models: Models,
+        /// The models it was made with (fin-core's `TranscriptModels`; `models` is a list
+        /// elsewhere).
+        pub made_with: Models,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub clip: Option<String>,

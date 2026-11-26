@@ -322,7 +322,7 @@ pub fn show(
         "analyzer": fetched.head["analyzer"],
         "analyzerVersion": fetched.head["analyzerVersion"],
         "language": t.language,
-        "models": t.models,
+        "madeWith": t.models,
         "clip": item.map(|it| it.id.clone()),
         "asset": asset,
         "wordCount": t.words.len(),

@@ -76663,8 +76663,9 @@
           },
           "type": "array"
         },
-        "models": {
-          "$ref": "#/$defs/Models"
+        "madeWith": {
+          "$ref": "#/$defs/Models",
+          "description": "The models it was made with (fin-core's `TranscriptModels`; `models` is a list\nelsewhere)."
         },
         "next": {
           "type": [
@@ -76695,7 +76696,7 @@
         "analyzer",
         "analyzerVersion",
         "language",
-        "models",
+        "madeWith",
         "clip",
         "asset",
         "wordCount",
