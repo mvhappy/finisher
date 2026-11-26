@@ -233,16 +233,20 @@ describe("linked folders (Task 7.3: media.folder.map)", () => {
 
   test("a_map_or_a_move_is_audited_with_the_folder_id_alone (#641)", async () => {
     const rows: AuditInput[] = [];
-    const audited = new LinkedFolders(store.db, () => now, undefined, { append: (r) => void rows.push(r) });
+    let changed = 0;
+    const audited = new LinkedFolders(store.db, () => now, () => void (changed += 1), { append: (r) => void rows.push(r) });
     const id = "01JF0000000000000000000009";
     const shoot = join(base, "shoot");
     const moved = join(base, "moved");
     mkdirSync(shoot);
     mkdirSync(moved);
     await run(audited.map({ id, root: shoot }, by));
-    // The same folder again changes nothing: no row.
+    expect(changed).toBe(1);
+    // The same folder again changes nothing: no row, and the engines are not told the roots changed.
     await run(audited.map({ id, root: shoot }, by));
+    expect(changed).toBe(1);
     await run(audited.map({ id, root: moved }, by));
+    expect(changed).toBe(2);
     // A refusal writes nothing; neither does a probe's registration (no owner's act).
     await failure(audited.map({ id, root: join(base, "missing") }, by));
     audited.register({ id: "01jf0000000000000000000010", root: join(base, "away") }, by);
