@@ -13,7 +13,7 @@
 //!    `run` is a live twin (§4.9.1 "Twins detected at run time"): `SERVER_ID_SHARED`, every
 //!    lease of the table is lost and the id is marked shared (`server-id.shared`), so every
 //!    store open under it refuses writes until the next open renews it;
-//! 5. the due releases: each lease dropped while held ([`LetGo`]) whose fence no longer exists
+//! 5. the due releases: each lease dropped while held (`LetGo`) whose fence no longer exists
 //!    anywhere is released (its entry stays in the table, beaten for, until then); Task 5 adds
 //!    the idle releases. This step runs every poll, not only after a beat.
 //!
@@ -26,7 +26,7 @@
 //! **`beat.lock`** ([`super::BeatLock`]): a table is made only by the process that holds its
 //! server data's `beat.lock`, so the beat file has one writer per server data; another process
 //! of the same server data finds it busy and follows. The process holds it for its whole life
-//! (§4.9.3): one hold ([`server_lock::BeatHold`]) is shared by every table of the run on that
+//! (§4.9.3): one hold (`server_lock::BeatHold`) is shared by every table of the run on that
 //! lock and so by every lease and fence of them, and goes only with the last. A fenced table
 //! keeps it while its leases live; its successor in this process shares it.
 

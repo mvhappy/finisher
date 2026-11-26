@@ -23,7 +23,7 @@
 //! kind of lock for the per-branch leases, beside `lease.lock` until the store switches
 //! (Task 5a): `<server-data>/projects/<id>/beat.lock`, held by the one process of a server data
 //! that beats the project ([`super::scheduler`]), for as long as anything of its branch leases
-//! lives in that process ([`BeatHold`]: a fenced table's leases keep it). A record naming our
+//! lives in that process (`BeatHold`: a fenced table's leases keep it). A record naming our
 //! device hash under another `run` while the lock is ours proves that run's process gone: the
 //! restart shortcut per branch. It is built only from a [`ServerIdentity`] that may serve it,
 //! which only [`crate::server_identity`] makes, after the copy-class renewal (`otherMachine`,
