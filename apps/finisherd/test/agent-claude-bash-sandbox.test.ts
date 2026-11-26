@@ -2,7 +2,7 @@
 // confines the CLI process (and only there) no sandbox keys are written; the probe asks the CLI's
 // `sandbox status` only of versions known to have it, and never trusts an answer from before the
 // host's helpers changed.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
@@ -272,4 +272,11 @@ describe("a direct Linux session with Claude Code's sandbox gets the agent liste
     expect(warned.join("\n")).toMatch(/agent listener.*bind failed/);
   });
 
+  test.skipIf(WIN)("macos_direct_socket_is_canonical (review O9): the path allowUnixSockets names is the one fin binds", async () => {
+    const real = join(tmp, "real-run");
+    mkdirSync(real);
+    symlinkSync(real, join(tmp, "link-run"));
+    const got = await directServer({ localEndpoint: join(tmp, "link-run", "fin.sock") }, "claudeCode", "darwin");
+    expect(got.env).toBe(join(real, "fin.sock"));
+  });
 });

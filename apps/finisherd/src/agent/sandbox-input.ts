@@ -231,7 +231,8 @@ export function within(p: string, dir: string): boolean {
  * `FIN_SERVER` of a `direct` session: the local socket, or the agent listener where `listenerFor`
  * asks for it on Linux (#296). A listener that cannot start falls back to the socket, logged: the
  * session opens and its Bash sandbox reports `fin` unreachable, never a refusal for the sandbox
- * (review O10).
+ * (review O10). On macOS the socket is resolved as the launcher's is, so the per-path
+ * `allowUnixSockets` names the path `fin` binds (review O9).
  */
 export async function directServer(deps: Pick<SessionSandboxDeps, "localEndpoint" | "agentListener" | "listenerFor" | "log">, harness: Harness, platform: NodeJS.Platform): Promise<{ env: string; fin: undefined }> {
   if (platform === "linux" && deps.agentListener !== undefined && deps.listenerFor?.(harness) === true) {
@@ -241,7 +242,16 @@ export async function directServer(deps: Pick<SessionSandboxDeps, "localEndpoint
       deps.log?.(`finisherd: the agent listener did not start (${String(e).slice(0, 200)}); a ${harness} session gets the local socket, and its Bash sandbox cannot reach fin`);
     }
   }
-  return { env: deps.localEndpoint, fin: undefined };
+  return { env: platform === "darwin" ? resolvedSocket(deps.localEndpoint, platform) : deps.localEndpoint, fin: undefined };
+}
+
+/** A socket path resolved as the handshake binds it (`/tmp`, `/var` are links on macOS); unresolvable, as given. */
+function resolvedSocket(socket: string, platform: NodeJS.Platform): string {
+  try {
+    return canonicalEndpoint(socket, platform);
+  } catch {
+    return socket;
+  }
 }
 
 /** `FIN_SERVER` and the policy's `fin` endpoint under the launcher, per OS. */
@@ -250,12 +260,8 @@ export async function launcherServer(deps: Pick<SessionSandboxDeps, "localEndpoi
   if (platform === "darwin") {
     // Resolved, as the handshake binds it: a sandboxed `fin` may not resolve a link on the way
     // (`/tmp`, `/var`), and the endpoint it compares would then be the link's (`endpointMismatch`).
-    let socket = deps.localEndpoint;
-    try {
-      socket = canonicalEndpoint(socket, platform);
-    } catch {
-      // Not there (yet): `fin` meets the same unresolved path.
-    }
+    // Not there (yet): `fin` meets the same unresolved path.
+    const socket = resolvedSocket(deps.localEndpoint, platform);
     return { env: socket, fin: { kind: "unixSocket", path: socket } };
   }
   if (deps.agentListener === undefined) throw finError("SANDBOX_UNAVAILABLE", "the agent listener is not available", { profile: "agent", os: "linux", need: "the agent listener" });
