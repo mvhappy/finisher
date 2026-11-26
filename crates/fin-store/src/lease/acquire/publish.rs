@@ -229,6 +229,31 @@ pub(in crate::lease) fn remove_temps(dir: &Path) {
     }
 }
 
+/// [`remove_temps`] for `leases/`, which every branch's acquisition publishes in: only the
+/// temps older than `older_ms` by their mtime in server time (`server_now`), so another
+/// branch's publish in flight keeps its temp; none without server time.
+pub(in crate::lease) fn remove_old_temps(dir: &Path, server_now: Option<i64>, older_ms: i64) {
+    let Some(now) = server_now else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        if !e.file_name().to_str().is_some_and(names::is_temp) {
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        let mtime = std::fs::File::open(e.path()).and_then(|f| fsio::modified_on_server(&f));
+        #[cfg(not(target_os = "linux"))]
+        let mtime = e.metadata().and_then(|m| m.modified());
+        let old = mtime.is_ok_and(|m| now - super::super::clock::unix_ms(m) > older_ms);
+        if old && crate::reserved::no_links(dir).is_ok() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

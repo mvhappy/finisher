@@ -29,6 +29,11 @@ pub(in crate::lease) enum Fingerprint {
     Branch(BranchRecord, Option<Beat>),
     /// A branch's record whose server beats under another run (it restarted).
     DeadRun(BranchRecord, String),
+    /// A branch's record and the raw bytes of its server's beat, which are not one valid beat
+    /// of that server (torn, damaged, another server's): judged by the record's stamp like a
+    /// missing beat, so only bytes seen unchanged for [`Params::min_unchanged`] count; a beat
+    /// mid-rewrite changes them and starts the evidence over.
+    BadBeat(BranchRecord, Vec<u8>),
 }
 
 /// What [`judge`] decided.

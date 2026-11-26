@@ -392,6 +392,141 @@ fn a_missing_beat_is_judged_by_the_record_stamp() {
     assert_eq!(k.try_acquire().unwrap().epoch(), 4);
 }
 
+// --- a beat that is not one valid beat ----------------------------------------------------
+
+/// Writes bytes into server `server`'s beat file as they are.
+fn put_beat_bytes(dot: &Path, server: &str, bytes: &[u8]) {
+    let path = leases(dot).join(names::beat(&hash(server)));
+    fin_store::fsio::write_in_place_or_create(&path, bytes).unwrap();
+}
+
+/// Server `server`'s beat with one byte flipped: what a crash mid in-place rewrite leaves.
+fn put_torn_beat(dot: &Path, server: &str, n: u64, stamp: i64) {
+    let mut bytes = beat::encode(&Beat::new(&hash(server), RUN_B, n, stamp));
+    bytes[20] ^= 0x01;
+    put_beat_bytes(dot, server, &bytes);
+}
+
+/// The reason of a refused takeover.
+fn refusal(k: &mut BranchContender, confirm: bool) -> String {
+    let e = k.takeover(confirm).unwrap_err();
+    assert_eq!(e.code, "LEASE_TAKEOVER_REFUSED", "{e:?}");
+    e.details["reason"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_torn_beat_left_unchanged_is_judged_by_the_record_stamp_and_taken() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let now = server_now(&dot, &c);
+    put_record(&dot, "main", OTHER, RUN_B, 3, now);
+    put_torn_beat(&dot, OTHER, 7, now);
+    let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
+    held_elsewhere(k.try_acquire()); // stamped just now
+    c.advance(s(40));
+    held_elsewhere(k.try_acquire()); // 40 s: fresh
+    c.advance(s(6));
+    held_elsewhere(k.try_acquire()); // 46 s: the first stale round
+    c.advance(s(5));
+    let l = k.try_acquire().unwrap();
+    assert_eq!(l.epoch(), 4);
+    assert_eq!(read_record(&dot, "main").server_id, hash(ME));
+}
+
+#[test]
+fn a_beat_of_another_server_in_the_holder_s_beat_file_does_not_hold_it_for_good() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let now = server_now(&dot, &c);
+    put_record(&dot, "main", OTHER, RUN_B, 3, now);
+    // A valid beat, but of a third server: it says nothing about OTHER.
+    let third = names::own_id(PROJECT, "01jservercservercservercccc");
+    put_beat_bytes(
+        &dot,
+        OTHER,
+        &beat::encode(&Beat::new(&third, RUN_B2, 9, now)),
+    );
+    let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
+    held_elsewhere(k.try_acquire());
+    c.advance(s(46));
+    held_elsewhere(k.try_acquire()); // the first stale round
+    c.advance(s(5));
+    assert_eq!(k.try_acquire().unwrap().epoch(), 4);
+}
+
+#[test]
+fn a_torn_beat_whose_bytes_keep_changing_is_not_taken_early() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let now = server_now(&dot, &c);
+    // The record's stamp is long stale; the beat is being rewritten (torn at every look).
+    put_record(&dot, "main", OTHER, RUN_B, 3, now - 60_000);
+    let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
+    for n in 1..14 {
+        put_torn_beat(&dot, OTHER, n, server_now(&dot, &c));
+        held_elsewhere(k.try_acquire());
+        assert_eq!(refusal(&mut k, false), "STALE_UNCONFIRMED");
+        c.advance(s(5));
+    }
+    // It stops changing: taken 25 s after the first look at these bytes.
+    held_elsewhere(k.try_acquire()); // 5 s
+    c.advance(s(15));
+    held_elsewhere(k.try_acquire()); // 20 s
+    c.advance(s(5));
+    assert_eq!(k.try_acquire().unwrap().epoch(), 4); // 25 s
+}
+
+#[test]
+fn a_torn_beat_on_a_sync_folder_goes_stale_and_needs_confirm() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let now = server_now(&dot, &c);
+    put_record(&dot, "main", OTHER, RUN_B, 3, now);
+    put_torn_beat(&dot, OTHER, 7, now);
+    let mut k = contender(&dot, "main", ME, RUN_A, sync(&c));
+    held_elsewhere(k.try_acquire());
+    c.advance(s(310));
+    held_elsewhere(k.try_acquire());
+    c.advance(s(5));
+    assert_eq!(stale(k.try_acquire()), (hash(OTHER), 3));
+    assert_eq!(refusal(&mut k, false), "CONFIRM_REQUIRED");
+    assert_eq!(k.takeover(true).unwrap().epoch(), 4);
+}
+
+#[test]
+fn a_record_whose_server_id_is_not_a_device_hash_is_damaged_and_taken_with_confirm() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let mut r = BranchRecord::new(&hash(OTHER), RUN_B, 3, &hash(OTHER), server_now(&dot, &c));
+    r.server_id = OTHER.to_string(); // a raw id where the device hash belongs
+    let bytes = record::frame(&serde_json::to_vec(&r).unwrap()).unwrap();
+    fs::write(leases(&dot).join(names::branch_record("main")), bytes).unwrap();
+    let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
+    let (holder, _) = held_elsewhere(k.try_acquire());
+    assert!(holder.contains("damaged"), "{holder}");
+    assert_eq!(refusal(&mut k, false), "HELD");
+    let l = k.takeover(true).unwrap();
+    assert_eq!(read_record(&dot, "main").server_id, hash(ME));
+    assert_eq!(read_record(&dot, "main").epoch, l.epoch());
+}
+
+#[test]
+fn a_beat_that_cannot_be_read_keeps_the_evidence_and_says_how_far_it_got() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    put_record(&dot, "main", OTHER, RUN_B, 3, server_now(&dot, &c));
+    let beat_path = leases(&dot).join(names::beat(&hash(OTHER)));
+    // A directory where the beat belongs: every read fails, so no round counts on it.
+    fs::create_dir(&beat_path).unwrap();
+    let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
+    assert_eq!(refusal(&mut k, false), "HELD");
+    fs::remove_dir(&beat_path).unwrap();
+    c.advance(s(46));
+    held_elsewhere(k.try_acquire()); // no beat: the first stale round, by the stamp
+    fs::create_dir(&beat_path).unwrap();
+    assert_eq!(refusal(&mut k, false), "STALE_UNCONFIRMED");
+}
+
 // --- released ------------------------------------------------------------------------------
 
 #[test]
@@ -481,6 +616,28 @@ fn claims_of_two_branches_never_compete() {
 }
 
 #[test]
+fn an_acquisition_leaves_another_branch_s_staging_temp_and_sweeps_old_ones() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let temp = |name: &str| leases(&dot).join(format!(".~fin-{name}.tmp"));
+    // Another branch's publish staging right now, and one a crash left 10 minutes ago.
+    let (young, old) = (
+        temp("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        temp("01BX5ZZKBKACTAV9WEVGEMMVRZ"),
+    );
+    fs::write(&young, b"in flight").unwrap();
+    fs::File::create(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - s(600))
+        .unwrap();
+    contender(&dot, "main", ME, RUN_A, local(&c))
+        .try_acquire()
+        .unwrap();
+    assert!(young.exists(), "another branch's temp in flight is kept");
+    assert!(!old.exists(), "a temp older than stale-after is swept");
+}
+
+#[test]
 fn one_branch_damaged_record_leaves_the_others_unaffected() {
     let (_t, dot) = folder();
     let c = FakeClock::new();
@@ -531,6 +688,30 @@ fn a_held_branch_lease_is_lost_to_another_record_or_a_young_claim_above() {
         .unwrap();
     c.advance(s(21));
     assert!(l.quick_check().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unlistable_segment_directory_refuses_the_fallback_floor() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let seg = dot.join("segments").join("main");
+    fs::create_dir_all(&seg).unwrap();
+    fs::set_permissions(&seg, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&seg).is_ok() {
+        // Permissions do not bind this user (root): nothing to show.
+        fs::set_permissions(&seg, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
+    let r = k.try_acquire();
+    let lost = matches!(&r, Err(LeaseState::Lost { reason }) if reason.contains("segments/main"));
+    let taken = k.takeover(false).map(|l| l.epoch());
+    fs::set_permissions(&seg, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(lost, "{:?}", r.map(|l| l.epoch()));
+    assert_eq!(taken.unwrap_err().details["reason"], "UNAVAILABLE");
+    assert!(claims(&dot, "main").is_empty(), "nothing claimed");
 }
 
 // --- through the authority -----------------------------------------------------------------

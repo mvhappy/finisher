@@ -18,7 +18,13 @@
 //!     ([`super::acquire::evidence::judge_dead_run`]), so the restarted server has the first
 //!     chance (its own shortcut is Task 3's);
 //!   - no beat → judged by the record's `stampServerMs`, like a claim beside a missing record;
-//!   - a beat that cannot be read as one → this round does not count.
+//!   - bytes that are not one valid beat of that server (torn by a crash mid-rewrite, damaged,
+//!     or another server's) → judged by the record's `stampServerMs` like no beat, but only
+//!     while the same bytes stay unchanged (a beat being rewritten changes them and starts the
+//!     evidence over), so a dead holder's torn beat never blocks the branch for good;
+//!   - a read that fails → this round does not count.
+//! - A record whose `serverId` (or `holder`) is not a device hash is damaged
+//!   ([`super::record::decode_branch`]): taken by a confirmed takeover, as any damaged record.
 //! - **Released** records are free on local and network storage. On a sync folder only their
 //!   releaser (the same device hash, any run) re-takes one without confirmation.
 //! - **`base`** is the highest of the branch's record, its claims, its segments' epochs
@@ -157,7 +163,7 @@ impl BranchContender {
     /// `segments/<branch>/` ([`BranchContender::try_acquire_with`] asks the caller instead).
     pub fn try_acquire(&mut self) -> Result<BranchLease, LeaseState> {
         let (dot, branch) = (self.dot.clone(), self.branch.clone());
-        self.try_acquire_with(&mut || Ok(super::claim::highest_branch_segment_epoch(&dot, &branch)))
+        self.try_acquire_with(&mut || segment_floor(&dot, &branch))
     }
 
     /// [`BranchContender::try_acquire`], asking `floor` for the branch data's highest epoch
@@ -196,9 +202,7 @@ impl BranchContender {
     /// whatever its state; with `confirm` anywhere it replaces a damaged record.
     pub fn takeover(&mut self, confirm: bool) -> Result<BranchLease, CoreError> {
         let (dot, branch) = (self.dot.clone(), self.branch.clone());
-        self.takeover_with(confirm, &mut || {
-            Ok(super::claim::highest_branch_segment_epoch(&dot, &branch))
-        })
+        self.takeover_with(confirm, &mut || segment_floor(&dot, &branch))
     }
 
     /// [`BranchContender::takeover`], asking `floor` for the branch data's highest epoch.
@@ -280,6 +284,17 @@ impl BranchContender {
     fn claims(&self) -> names::Claims<'_> {
         names::Claims::Branch(&self.branch)
     }
+}
+
+/// The floor of a contender asked without one: the highest epoch under `segments/<branch>/`;
+/// a listing that fails refuses the claim (plan Task 7's rule: a cut-short listing refuses).
+fn segment_floor(dot: &Path, branch: &str) -> Result<u64, LeaseLost> {
+    super::claim::highest_branch_segment_epoch(dot, branch).map_err(|e| LeaseLost {
+        transient: true,
+        reason: format!(
+            "cannot list segments/{branch} in full: {e}; fix the folder's permissions or mount"
+        ),
+    })
 }
 
 /// The holder of a released record, as status and refusals name it.

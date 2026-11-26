@@ -287,31 +287,39 @@ pub fn remove_below_in(dir: &Path, claims: Claims, epoch: u64) {
 pub(super) fn highest_segment_epoch(dir: &Path) -> u64 {
     crate::reserved::subdirs(&dir.join("segments"))
         .into_iter()
-        .map(|b| highest_in(&b))
+        // The project lease's fallback reads what it can (unchanged until plan Task 5a).
+        .map(|b| highest_in(&b).unwrap_or(0))
         .max()
         .unwrap_or(0)
 }
 
 /// [`highest_segment_epoch`] of branch `branch` alone: `<dir>/segments/<branch>/` (spec 4
-/// §4.9.3: epochs are per branch). The fallback of a branch contender asked without a floor;
-/// the store gives its own through `SegmentStore`.
-pub(super) fn highest_branch_segment_epoch(dir: &Path, branch: &str) -> u64 {
-    let segments = dir.join("segments");
-    crate::reserved::subdirs(&segments)
-        .into_iter()
-        .filter(|b| b.file_name().is_some_and(|n| n == branch))
-        .map(|b| highest_in(&b))
-        .max()
-        .unwrap_or(0)
+/// §4.9.3: epochs are per branch), by the store's floor rules (`SegmentStore`'s
+/// `highest_branch_segment_epoch`): a directory that is not there, or a link where it
+/// belongs, reads 0; a listing that fails or is cut short is an error, so no claim is made
+/// below an epoch the branch already used. The fallback of a branch contender asked without
+/// a floor.
+pub(super) fn highest_branch_segment_epoch(dir: &Path, branch: &str) -> io::Result<u64> {
+    let branch_dir = dir.join("segments").join(branch);
+    match crate::reserved::no_links(&branch_dir) {
+        Err(e) if crate::reserved::is_linked(&e) => return Ok(0),
+        other => other?,
+    }
+    highest_in(&branch_dir)
 }
 
-fn highest_in(branch_dir: &Path) -> u64 {
-    std::fs::read_dir(branch_dir)
-        .into_iter()
-        .flat_map(|files| files.flatten())
-        .filter_map(|f| {
-            crate::names::SegmentName::parse(f.file_name().to_str()?).map(|n| n.epoch())
-        })
-        .max()
-        .unwrap_or(0)
+/// The highest epoch in a segment name in `branch_dir` (0 if none, or no such directory).
+fn highest_in(branch_dir: &Path) -> io::Result<u64> {
+    let files = match std::fs::read_dir(branch_dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        other => other?,
+    };
+    let mut highest = 0;
+    for f in files {
+        let name = f?.file_name();
+        if let Some(n) = name.to_str().and_then(crate::names::SegmentName::parse) {
+            highest = highest.max(n.epoch());
+        }
+    }
+    Ok(highest)
 }

@@ -20,7 +20,12 @@ use crate::fsio;
 enum BeatSeen {
     Missing,
     Valid(Beat),
-    /// Unreadable, or not one valid beat (torn, or being rewritten): this round cannot tell.
+    /// Bytes that are not one valid beat of the server the record names: torn (a crash mid
+    /// rewrite, or a rewrite in progress), damaged, or another server's. Judged like a missing
+    /// beat once the same bytes have been seen unchanged long enough
+    /// ([`Fingerprint::BadBeat`]): a beat being rewritten changes and starts the evidence over.
+    Bad(Vec<u8>),
+    /// The read failed (not "not found"): this round cannot tell.
     Unsure,
 }
 
@@ -31,8 +36,8 @@ impl BranchContender {
     pub(super) fn observe(&mut self, quiet: bool) -> Result<Verdict, String> {
         if !valid_server_id(&self.server_id) || !names::is_branch_id(&self.branch) {
             return Err(format!(
-                "{:?} is not a valid server id, or {:?} not a branch id",
-                self.server_id, self.branch
+                "this server's id is not valid, or {:?} is not a branch id",
+                self.branch
             ));
         }
         let (counts, server_now, at) = if quiet && self.probe_needless() {
@@ -113,8 +118,14 @@ impl BranchContender {
             why,
         };
         let judged = match self.read_beat(&r.server_id) {
-            // This round cannot tell; the evidence stands.
-            BeatSeen::Unsure => return Ok(held("HELD", None)),
+            // This round cannot tell; the evidence stands, and says how far it got.
+            BeatSeen::Unsure => {
+                let why = match &self.evidence {
+                    Some(e) if e.stale_since.is_some() => "STALE_UNCONFIRMED",
+                    _ => "HELD",
+                };
+                return Ok(held(why, None));
+            }
             BeatSeen::Valid(b) if b.run != r.run => {
                 let seen = Fingerprint::DeadRun(r.clone(), b.run);
                 (
@@ -131,6 +142,12 @@ impl BranchContender {
             BeatSeen::Missing => {
                 let age = server_now.map(|n| n - r.stamp_server_ms);
                 let seen = Fingerprint::Branch(r.clone(), None);
+                let j = evidence::judge(&mut self.evidence, &self.params, seen, at, counts, age);
+                (j, age)
+            }
+            BeatSeen::Bad(bytes) => {
+                let age = server_now.map(|n| n - r.stamp_server_ms);
+                let seen = Fingerprint::BadBeat(r.clone(), bytes);
                 let j = evidence::judge(&mut self.evidence, &self.params, seen, at, counts, age);
                 (j, age)
             }
@@ -163,6 +180,7 @@ impl BranchContender {
             BeatSeen::Valid(b) if b.run != r.run => Fingerprint::DeadRun(r, b.run),
             BeatSeen::Valid(b) => Fingerprint::Branch(r, Some(b)),
             BeatSeen::Missing => Fingerprint::Branch(r, None),
+            BeatSeen::Bad(bytes) => Fingerprint::BadBeat(r, bytes),
             BeatSeen::Unsure => return false,
         };
         let now = self.clock.mono();
@@ -243,7 +261,8 @@ impl BranchContender {
         record::read_as(&|| fsio::read_uncached_once(&path), record::decode_branch)
     }
 
-    /// The beat of the server whose device hash is `server`, uncached.
+    /// The beat of the server whose device hash is `server` (a valid branch record's id
+    /// always is one), uncached.
     fn read_beat(&self, server: &str) -> BeatSeen {
         if !names::is_device_hash(server) {
             return BeatSeen::Unsure;
@@ -252,7 +271,7 @@ impl BranchContender {
             Err(e) if e.kind() == io::ErrorKind::NotFound => BeatSeen::Missing,
             Ok(bytes) => match beat::decode(&bytes) {
                 Some(b) if b.server_id == server => BeatSeen::Valid(b),
-                _ => BeatSeen::Unsure,
+                _ => BeatSeen::Bad(bytes),
             },
             Err(_) => BeatSeen::Unsure,
         }

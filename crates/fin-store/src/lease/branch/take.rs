@@ -5,7 +5,7 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use super::super::acquire::publish::{create_record, remove_temps, replace_placeholder};
+use super::super::acquire::publish::{create_record, remove_old_temps, replace_placeholder};
 use super::super::claim;
 use super::super::clock::counted_server_ms;
 use super::super::record::{self, BranchRecord, Seen};
@@ -175,7 +175,8 @@ impl BranchContender {
                 .collect(),
         };
         claim::remove_below_in(&self.dir, self.claims(), epoch);
-        remove_temps(&self.dir);
+        // `leases/` is every branch's: another branch's publish may be staging right now.
+        remove_old_temps(&self.dir, server_now, stale_ms);
         Ok(BranchLease::start(
             &self.dot,
             &self.branch,
