@@ -63,15 +63,10 @@ import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { framesHeld } from "./media/held-frames.ts";
-import { layerPlugins } from "./plugins/registries.ts";
-import { makePluginHost } from "./plugins/host/processes.ts";
-import { rootsSignal, serverRootDirs } from "./plugins/host/roots.ts";
-import { PluginCommandsTag, serverPluginCommands } from "./plugins/host/command-rpc.ts";
+import { rootsSignal } from "./plugins/host/roots.ts";
+import { pluginWiring } from "./plugins/host/wiring.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
-import { pluginCallDeps } from "./plugins/host/serve.ts";
-import { PluginTables } from "./plugins/tables.ts";
-import { devPluginForRun } from "./plugins/host/dev.ts";
 import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
 import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
@@ -205,16 +200,10 @@ export const serve = ({
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
       // the engine's other families (a restart reconciles jobs against them), then bound to it;
       // plugin commands (Task 9) are the enabled plugins' `commands`, run as `plugin.command` jobs.
-      const pluginTables = new PluginTables(controlStore);
-      // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
-      yield* devPluginForRun(pluginTables, dev, (m) => logSink("warning", m), Context.get(control, AuditTag));
-      // Its texts and log lines lose the projects', libraries' and linked folders whole (#697).
-      const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs), onChange: pluginRootsChanged.subscribe };
-      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
-      const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
+      const plugins = yield* pluginWiring({ serverData: realpathSync(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, dev, egress: pluginOptions?.egress });
       // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
-      const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });
+      const register = serverKinds({ plugins, media, mediaKinds, extra: jobOptions?.register, libraries });
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).
         layerJobEngine(serverData, { diagnostics: () => diagnostics.enabled(), acl, ...jobOptions, register }).pipe(
@@ -223,7 +212,7 @@ export const serve = ({
       );
       const engine = Context.get(jobsContext, JobEngineTag);
       retireWarm = (id) => retireClosedLooks(engine, looked, id, (m) => logSink("warning", m));
-      pluginHost.bind(engine);
+      plugins.bind(engine);
       const caps = engine.workers().caps;
       yield* Effect.logInfo(
         `finisherd job engine: killTree=${caps.killTree} watchdog=${caps.watchdog} cgroupMemory=${caps.cgroupMemory} leafLimits=${caps.leafLimits} sandbox=${caps.sandbox} sandboxed=${caps.sandboxed}`,
@@ -294,7 +283,7 @@ export const serve = ({
       everyConnection.useLiveness((p) => credentials.isLive(p));
       // Plugin authority keys (sp8 spec §3.3, Decision 28): a credential minted or ended, or a
       // device revoked, moves its class's policy generation and retires its plugin processes.
-      const unwatchAuthority = pluginHost.watch({ credentials, devices });
+      const unwatchAuthority = plugins.host.watch({ credentials, devices });
       yield* Effect.addFinalizer(() => Effect.sync(unwatchAuthority));
       // One last write of ended credentials before the control store closes (it closes after).
       yield* Effect.addFinalizer(() =>
@@ -383,7 +372,7 @@ export const serve = ({
       // The outcome tracker (Task 11) emits 5E's `review.verdict` into this journal once the kind exists.
       const lineage = new BranchLineage();
       // Plugin host calls (sp8b Task 7) read live invokers, session branch reach and snapshots.
-      pluginHost.serve(pluginCallDeps({ credentials, devices, sessions: agentStore, lineage, projects }));
+      plugins.serve({ credentials, devices, sessions: agentStore, lineage, projects });
       const outcomes = new OutcomeTracker({ store: agentStore, lineage, clock: agentClock.now, verdicts: journalVerdicts(diagnostics.journal) });
       // Its journal records metadata to the diagnostics journal and content to the trace store (D34).
       const agentJournal = new AgentJournal({
@@ -467,11 +456,10 @@ export const serve = ({
         Layer.mergeAll(
           Layer.succeedContext(registryContext),
           fontsLayer,
-          layerPlugins(serverData, { host: pluginHost.hooks, suggestions: started.suggestions }).pipe(Layer.provide(Layer.succeedContext(control)), Layer.provide(fontsLayer)),
+          plugins.served(engine, started.suggestions).pipe(Layer.provide(Layer.succeedContext(control)), Layer.provide(fontsLayer)),
           Layer.succeed(Diagnostics, diagnostics),
           Layer.succeedContext(control),
           Layer.succeedContext(jobsContext),
-          Layer.succeed(PluginCommandsTag, pluginCommands.service(engine)),
           Layer.succeed(SvgChecksTag, media.svgChecks), Layer.succeed(TemplateChecksTag, media.templateChecks),
           Layer.succeed(LibrariesTag, library),
           Layer.succeed(LibraryServiceTag, library),
