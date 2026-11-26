@@ -31,14 +31,14 @@ fn plant_newer_snapshot(e: &Env, name: &str, branch: &str, seq: u64, project: &P
     .unwrap();
 }
 
-/// `main` 1 and 2 and `br` forked at 2 ([`forked_at_2`]), with own rows `3..=head` of this
-/// version (each through `exported` in a segment of its own). Then `br`'s fork snapshot is
-/// marked `partialSince` at a newer version (the state at 3 lacks `m2`) and a readable newer
-/// snapshot at the head holds the full state. Returns `br` and `m2`.
+/// `main` 1 and 2 and `br` forked at 2 ([`forked_at_2`]; its own `branch` record at 3), with
+/// own rows `4..=head` of this version (each through `exported` in a segment of its own). Then
+/// `br`'s fork snapshot is marked `partialSince` at a newer version (the state at 3 lacks
+/// `m2`) and a readable newer snapshot at the head holds the full state. Returns `br` and `m2`.
 fn unmarked_head_over_partial_fork(e: &Env, head: u64, exported: u64) -> (String, String) {
     let (br, at1, at2) = forked_at_2(e);
     let mut a = e.open("a");
-    for seq in 3..=head {
+    for seq in 4..=head {
         let c = tx_on(&a, &br, &format!("c{seq}"), vec![marker(seq * 10)]);
         a.commit(c).unwrap();
         if seq <= exported {
@@ -100,7 +100,8 @@ fn a_fork_below_an_unmarked_head_is_partial_as_its_seq_is() {
         .commit(tx_on(&a, &low, "w1", vec![marker(90)]))
         .unwrap_err();
     assert_update_needed(CoreError::from(err), 2);
-    let top = fork(&mut a, &br, 6, "top");
+    // `low`'s `branch` record is on its own log: `br`'s head is still 5.
+    let top = fork(&mut a, &br, 5, "top");
     a.commit(tx_on(&a, &top, "w2", vec![marker(91)])).unwrap();
     a.commit(tx_on(&a, &br, "w3", vec![marker(92)])).unwrap();
     a.close().unwrap();
@@ -112,10 +113,11 @@ fn a_fork_below_an_unmarked_head_is_partial_as_its_seq_is() {
 }
 
 /// Blocker N1: compaction below an unmarked head writes no `.fsnap` of a partial state there.
+/// `br`'s segments are 3..=4 (its `branch` record and first edit) and 5, packed up to 5.
 #[test]
 fn compaction_writes_no_fsnap_of_a_partial_seq() {
     let e = env();
-    let (br, _) = unmarked_head_over_partial_fork(&e, 5, 4);
+    let (br, _) = unmarked_head_over_partial_fork(&e, 6, 5);
     let mut a = e.open("a");
     let r = a.compact(true).unwrap();
     assert!(r.packs_written >= 1, "{r:?}");
@@ -127,7 +129,7 @@ fn compaction_writes_no_fsnap_of_a_partial_seq() {
         })
         .unwrap_or_default();
     assert!(
-        !written.iter().any(|n| n.starts_with("000000000004-")),
+        !written.iter().any(|n| n.starts_with("000000000005-")),
         "{written:?}"
     );
 }
@@ -142,12 +144,12 @@ fn the_seed_supersede_writes_no_fsnap_of_a_partial_seq() {
     let hash: String = Connection::open(a.db_path())
         .unwrap()
         .query_row(
-            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = 3",
+            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = 4",
             params![br],
             |r| r.get(0),
         )
         .unwrap();
-    let mut at = a.project_at(&br, 3).unwrap();
+    let mut at = a.project_at(&br, 4).unwrap();
     at.name = "Wrong".into();
     let genesis = fin_store::project_file::genesis_hash(
         &fin_store::read_project_file(&e.dir)
@@ -160,7 +162,7 @@ fn the_seed_supersede_writes_no_fsnap_of_a_partial_seq() {
         min_reader_version: fin_store::snapfile::MIN_READER_VERSION,
         project_id: a.project_id().to_string(),
         branch: br.clone(),
-        seq: 3,
+        seq: 4,
         tx_hash: hash,
         model_schema_version: at.schema_version,
         min_model_schema_version: None,
@@ -169,7 +171,7 @@ fn the_seed_supersede_writes_no_fsnap_of_a_partial_seq() {
         genesis_hash: genesis,
     };
     let (bytes, h) = fin_store::snapfile::encode(&header, &at);
-    let name = fin_store::names::SnapName::new(3, fin_store::names::hash12(&h).unwrap())
+    let name = fin_store::names::SnapName::new(4, fin_store::names::hash12(&h).unwrap())
         .unwrap()
         .to_string();
     let dir = e.dir.join(".finisher").join("snapshots").join(&br);
@@ -228,19 +230,19 @@ fn an_imported_fork_below_an_unmarked_head_is_marked() {
     let (br, at1, at2) = forked_at_2(&e);
     let m2 = added(&at1, &at2);
     let mut a = e.open("a");
-    for seq in 3..=4 {
+    for seq in 4..=5 {
         let c = tx_on(&a, &br, &format!("c{seq}"), vec![marker(seq * 10)]);
         a.commit(c).unwrap();
     }
     export(&mut a);
     let mut b = e.open("b");
     imported(&mut b);
-    assert_eq!(b.head(&br), 4);
+    assert_eq!(b.head(&br), 5);
     let full = b.snapshot(&br).unwrap().1;
     let db = b.db_path().to_path_buf();
     b.close().unwrap();
     set_snapshot(&db, &br, 2, &fork_seed(&at1, S + 1));
-    plant_newer_snapshot(&e, "b", &br, 4, &full);
+    plant_newer_snapshot(&e, "b", &br, 5, &full);
 
     let low = fork(&mut a, &br, 3, "low");
     export(&mut a);

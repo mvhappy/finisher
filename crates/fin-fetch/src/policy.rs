@@ -8,12 +8,16 @@
 //!   and hands `ureq` exactly the addresses it checked, so the connection goes to a checked
 //!   address (a second, rebound answer is never asked for). A literal address is checked as is.
 //! - **Redirects**: at most [`MAX_REDIRECTS`], each `https`, each origin and address checked
-//!   ([`crate::Http::get`]). No proxy: the target's addresses could not be checked through one
-//!   (the egress broker's rule, sp8 spec §9.3).
+//!   ([`crate::Http::get`]).
+//! - **Proxies** ([`Proxies`], #17): through an HTTPS proxy a hop's host is still resolved and
+//!   checked here, and the tunnel is asked for exactly the checked address (`CONNECT
+//!   <address>:<port>`), so the checks bind the target, not the proxy (which may be private);
+//!   TLS to the target's name runs end to end inside it ([`crate::proxy`]).
 //!
 //! In `test-hooks` builds only, [`TestHooks`] replace the system resolver, let named
 //! `(host, address)` pairs through the address check (the tests' loopback HTTPS server is
-//! reached by name, never by a literal) and trust the test server's per-run certificate.
+//! reached by name, never by a literal) and trust the test server's per-run certificate; a
+//! policy with hooks reads no proxy from the environment or the OS ([`ModelPolicy::with_hooks`]).
 
 use std::fmt;
 use std::io;
@@ -28,6 +32,7 @@ use ureq::unversioned::transport::NextTimeout;
 
 use crate::Failure;
 use crate::address::private_reason;
+use crate::proxy::Proxies;
 
 /// Redirect hops a model fetch follows.
 pub const MAX_REDIRECTS: usize = 5;
@@ -72,6 +77,8 @@ impl fmt::Debug for TestHooks {
 #[derive(Debug, Clone)]
 pub struct ModelPolicy {
     pub origins: Origins,
+    /// The proxy (default: the environment, then the OS settings).
+    pub proxies: Proxies,
     #[cfg(feature = "test-hooks")]
     pub hooks: TestHooks,
 }
@@ -80,14 +87,25 @@ impl ModelPolicy {
     pub fn new(origins: Origins) -> ModelPolicy {
         ModelPolicy {
             origins,
+            proxies: Proxies::System,
             #[cfg(feature = "test-hooks")]
             hooks: TestHooks::default(),
         }
     }
 
+    pub fn with_proxies(mut self, proxies: Proxies) -> ModelPolicy {
+        self.proxies = proxies;
+        self
+    }
+
+    /// The hooks; a policy still reading the system's proxy goes direct instead, so a test
+    /// never depends on the machine's settings (name one with [`ModelPolicy::with_proxies`]).
     #[cfg(feature = "test-hooks")]
     pub fn with_hooks(mut self, hooks: TestHooks) -> ModelPolicy {
         self.hooks = hooks;
+        if matches!(self.proxies, Proxies::System) {
+            self.proxies = Proxies::Direct;
+        }
         self
     }
 

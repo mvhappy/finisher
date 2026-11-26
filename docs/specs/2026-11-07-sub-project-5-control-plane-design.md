@@ -639,7 +639,7 @@ The numbers are the **plan's** Decision numbers, not §11's. **As built** = buil
 
 ### 5.8 Copied or moved server data
 
-- At start `env/moved.ts` `checkMoved` reads `fin-node` `serverIdentity()`. When the server id was renewed (`otherMachine | otherDirectory`) and `server_ids` already maps other ids to this `envId`, `meta.envState` becomes `moved` (audited `env.moved {reason}`, state and row in one transaction).
+- At start `env/moved.ts` `checkMoved` reads `fin-node` `serverIdentity()`. When the server id was renewed for any reason fin-store's `renewed_reason` gives (`otherMachine | otherDirectory | otherInstance | sharedId | reset`; `reset` is sub-project 4's `fin server reset-id`) and `server_ids` already maps other ids to this `envId`, `meta.envState` becomes `moved` (audited `env.moved {reason}`, state and row in one transaction).
 - **While moved:** the remote listener stays off; `/auth/token`, `/pair/*`, device tickets and the chain refuse devices with **`ENV_MOVED`** (403, exit 7); `local` and `console` work; `server.status` warns `ENV_MOVED`.
 - **`finisherd env adopt`** (it was a move) clears the state (`env.adopted`). **`finisherd env reset`** (it is a copy) mints a new `envId` and identity key, deletes devices, offers and pending requests, rewrites `finisherd.json`, and revokes every agent and MCP credential through 5A's one path; audited `env.reset {devices, credentials}`.
 

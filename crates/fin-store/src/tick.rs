@@ -424,6 +424,8 @@ impl Store {
     /// another server's writes (a segment by another writer, or above the epochs we know).
     /// A folder that cannot be listed counts as yes.
     fn folder_has_other_writes(&mut self, known: u64) -> bool {
+        let own = crate::devices::own_hashes(&self.conn, &self.project_id, &self.server_id)
+            .unwrap_or_default();
         match self
             .import
             .scanner
@@ -431,7 +433,7 @@ impl Store {
         {
             Ok(entries) => entries.iter().any(|e| {
                 matches!(e, crate::scan::Entry::Segment { seg, .. }
-                    if seg.header.writer_id != self.server_id || seg.header.epoch > known)
+                    if !own.contains(&seg.header.writer_id) || seg.header.epoch > known)
             }),
             Err(_) => true,
         }

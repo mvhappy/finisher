@@ -395,22 +395,35 @@ fn a_records_kind_is_its_ops_page_links() {
             args_hash: None,
         })
         .unwrap();
-    commit(&mut s, &created.branch.id, "f1", vec![marker("feature")]);
-    let (_, page) = s.patches_page_at(MAIN, 0, ALL, ALL).unwrap();
-    let (_, ops) = s.ops_page_at(MAIN, 0, ALL).unwrap();
-    assert_eq!(page.len(), ops.len());
-    let kinds: Vec<Option<RecordKind>> = ops
-        .iter()
-        .map(|c| {
-            c.link
-                .as_deref()
-                .map(|l| l.kind())
-                .filter(|k| *k != RecordKind::Edit)
-        })
-        .collect();
-    assert_eq!(page.iter().map(|r| r.kind).collect::<Vec<_>>(), kinds);
-    // The undo, and the `branch` record main holds for the new branch.
+    let child = created.branch.id;
+    commit(&mut s, &child, "f1", vec![marker("feature")]);
+    let kinds_on = |branch: &str| {
+        let (_, page) = s.patches_page_at(branch, 0, ALL, ALL).unwrap();
+        let (_, ops) = s.ops_page_at(branch, 0, ALL).unwrap();
+        assert_eq!(page.len(), ops.len(), "{branch}");
+        let kinds: Vec<Option<RecordKind>> = ops
+            .iter()
+            .map(|c| {
+                c.link
+                    .as_deref()
+                    .map(|l| l.kind())
+                    .filter(|k| *k != RecordKind::Edit)
+            })
+            .collect();
+        assert_eq!(
+            page.iter().map(|r| r.kind).collect::<Vec<_>>(),
+            kinds,
+            "{branch}"
+        );
+        kinds
+    };
+    // The undo on main; the `branch` record is the new branch's own first record (U2 stage 2:
+    // main's log no longer holds it), with its edit after it.
+    let kinds = kinds_on(MAIN);
     assert!(kinds.contains(&Some(RecordKind::Undo)), "{kinds:?}");
+    assert!(kinds.contains(&None));
+    assert!(!kinds.contains(&Some(RecordKind::Branch)), "{kinds:?}");
+    let kinds = kinds_on(&child);
     assert!(kinds.contains(&Some(RecordKind::Branch)), "{kinds:?}");
     assert!(kinds.contains(&None));
 }

@@ -125,18 +125,19 @@ fn truncated_is_incomplete_not_corrupt() {
 
 #[test]
 fn newer_min_reader_is_reported() {
+    let newer = segment::READER_VERSION + 1;
     let mut h = header();
-    h.format_version = 4;
-    h.min_reader_version = 4;
+    h.format_version = newer;
+    h.min_reader_version = newer;
     let (bytes, _) = segment::encode(&h, &RECORDS);
-    assert!(matches!(
+    assert_eq!(
         segment::decode(&bytes),
-        Err(SegError::Newer { min_reader: 4 })
-    ));
+        Err(SegError::Newer { min_reader: newer })
+    );
 
     // Readable by us although written by a newer format revision.
     let mut h = header();
-    h.format_version = 4;
+    h.format_version = newer;
     let (bytes, hash) = segment::encode(&h, &RECORDS);
     assert_eq!(segment::decode(&bytes).unwrap().hash, hash);
 }
@@ -144,15 +145,16 @@ fn newer_min_reader_is_reported() {
 #[test]
 fn unknown_hash_prefix_is_unsupported() {
     let other = format!("sha256:{}", "cd".repeat(32));
+    // Only a format newer than this reader's may use another algorithm.
     let mut h = header();
-    h.format_version = 4;
+    h.format_version = segment::READER_VERSION + 1;
     let bytes = with_trailer_hash(&segment::encode(&h, &RECORDS).0, &other);
     assert!(matches!(
         segment::decode(&bytes),
         Err(SegError::UnsupportedHash)
     ));
-    // Formats 1 to 3 always use BLAKE3, so another algorithm there is damage.
-    for format in [2, 3] {
+    // Formats 1 to 4 always use BLAKE3, so another algorithm there is damage.
+    for format in [2, 3, 4] {
         let mut h = header();
         h.format_version = format;
         let bytes = with_trailer_hash(&segment::encode(&h, &RECORDS).0, &other);

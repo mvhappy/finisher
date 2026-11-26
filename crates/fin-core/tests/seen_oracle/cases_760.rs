@@ -42,6 +42,7 @@ fn copied(log: &mut Log, ops: Vec<Op>, own: bool) {
         merge_id: id.clone(),
         from: "b".into(),
         origin: "o1".into(),
+        source_at: None,
     }));
     *log.own_copies.last_mut().unwrap() = own;
 }

@@ -48,7 +48,8 @@ impl Prep {
             genesis_hash,
             branch_record,
             project_id: store.project_id.clone(),
-            server_id: store.server_id.clone(),
+            // The device hash, never the server id (spec 4 §4.9.2 "Privacy").
+            server_id: crate::devices::device_hash(&store.project_id, &store.server_id),
             chain_need: 0,
         })
     }
@@ -122,11 +123,7 @@ impl Prep {
         lease_epoch: u64,
         prev: Option<String>,
     ) -> Result<Attempt, StoreError> {
-        let n = if segment::cuts_at_raise() {
-            first_raise(branch, self.chain_need, &rows[..fit(rows)])
-        } else {
-            rows.len()
-        };
+        let n = first_raise(branch, self.chain_need, &rows[..fit(rows)]);
         self.encode_as_written(branch, &rows[..n], lease_epoch, prev)
     }
 
@@ -168,7 +165,8 @@ impl Prep {
             }
             let created_at = chunk.iter().map(|r| r.committed_at).max().unwrap_or(0) + salt;
             let lines: Vec<&[u8]> = chunk.iter().map(|r| r.bytes.as_slice()).collect();
-            // From content, so a re-export is byte-identical (an edit-only segment stays v1).
+            // Every segment stage 2 writes is 4/4 (spec 4 §4.9.2 "One format"), so a re-export
+            // (and a restore) is byte-identical.
             let (format_version, min_reader_version) = segment::version_for_branch(branch, &lines);
             let header = Header {
                 format_version,

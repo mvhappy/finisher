@@ -154,7 +154,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     } else {
         Start::OpaqueBlack
     };
-    let (mut first_decode, mut render_micros) = (None, 0u64);
+    let (mut first_decode, mut first_decode_hw, mut render_micros) = (None, None, 0u64);
     let mut frames = Vec::with_capacity(params.at.len());
     let mut skipped = Vec::new();
     for (i, &t) in params.at.iter().enumerate() {
@@ -221,7 +221,9 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         stats.sources_opened += src.opened;
         stats.sources_reused += src.reused;
-        first_decode = first_decode.or(src.first_decode);
+        if first_decode.is_none() {
+            (first_decode, first_decode_hw) = (src.first_decode, src.first_decode_hw);
+        }
         let mut rendered = match rendered {
             Ok(r) => r,
             Err(e) => {
@@ -272,7 +274,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         stats.media = Some(job_media(
             &frames,
             first_decode,
-            warm,
+            first_decode_hw.unwrap_or(false),
             rate,
             render_micros,
             &stats,
@@ -287,11 +289,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     Ok(serde_json::to_value(result).expect("a result serialises"))
 }
 
-/// `job.done`'s `media` object, as a look's (`diag::job_media`).
+/// `job.done`'s `media` object, as a look's (`diag::job_media`); `hw` is the decoder that
+/// opened, never the first candidate's word (#133).
 fn job_media(
     frames: &[PreviewFrame],
     decode: Option<(fin_media::VideoCodec, &'static str)>,
-    warm: &Warm,
+    hw: bool,
     rate: Option<fin_core::Rational>,
     render_micros: u64,
     stats: &LookStats,
@@ -305,7 +308,7 @@ fn job_media(
         cache_hit: stats.sources_reused > 0 && stats.sources_opened == 0,
         ..diag::run_media(&RunFacts {
             decode,
-            hw: decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.backends, codec)),
+            hw,
             largest,
             frames: n,
             rt_factor_milli: diag::rt_factor_milli(u64::from(n), rate, render_micros),

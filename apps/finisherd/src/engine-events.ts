@@ -49,6 +49,9 @@ export function routeEngineEvent(hubs: Hubs, p: OpenProject, json: string, seq: 
       publish({ type: "error", error: e.error, fatal: e.fatal });
       if (e.fatal) evict(p);
       break;
+    case "readOnlyChanged":
+      publish(e);
+      break;
     case "collect":
       break;
   }

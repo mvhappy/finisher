@@ -359,9 +359,9 @@ fn verify_checks_branch_fork_and_index() {
     drop(a);
 }
 
-/// A branch's pack starts at its fork point like the segments it replaces, holds only
-/// branch-kind segments' format (2), and once the originals are gone a fresh follower still
-/// reads the branch; the parent's files are untouched.
+/// A branch's pack starts right above its fork point with its own `branch` record, like the
+/// segments it replaces, is in the one format (4, U2 stage 2), and once the originals are gone
+/// a fresh follower still reads the branch; the parent's files are untouched.
 #[test]
 fn compaction_packs_branch_segments() {
     let e = env();
@@ -376,10 +376,10 @@ fn compaction_packs_branch_segments() {
         assert_eq!(e.flush(&mut a), 1);
     }
     let main_before = files(&e.dir, MAIN);
-    // The edits before the `branch` record are a segment of their own (#59).
-    assert_eq!(main_before.len(), 2);
+    assert_eq!(main_before.len(), 1);
+    // The first holds the `branch` record alone (flushed with main's), then one per edit.
     let originals = files(&e.dir, br1.as_str());
-    assert_eq!(originals.len(), 3);
+    assert_eq!(originals.len(), 4);
     let first = decode(&originals[0]);
     let mut f = e.open("f");
     e.poll(&mut f);
@@ -397,12 +397,16 @@ fn compaction_packs_branch_segments() {
         p.prev_segment_hash, None,
         "the branch start, as its first segment"
     );
-    assert_eq!((p.first_seq, p.last_seq), (2, 4), "forked at 1");
+    assert_eq!(
+        (p.first_seq, p.last_seq),
+        (2, 5),
+        "forked at 1: its branch record, then three edits"
+    );
     assert_eq!(p.branch_record, first.header.branch_record);
     assert_eq!(
         (p.format_version, p.min_reader_version),
-        (2, 2),
-        "a branch segment is format 2"
+        (4, 4),
+        "one format"
     );
     let rec: serde_json::Value = serde_json::from_slice(&pack[0].records[0]).unwrap();
     let parent: serde_json::Value = serde_json::from_slice(&first.records[0]).unwrap();
@@ -410,7 +414,7 @@ fn compaction_packs_branch_segments() {
 
     e.advance(6);
     let done = e.poll(&mut a).compact;
-    assert_eq!(done.deleted, 3, "{done:?}");
+    assert_eq!(done.deleted, 4, "{done:?}");
     assert_eq!(files(&e.dir, br1.as_str()).len(), 1);
     assert_eq!(files(&e.dir, MAIN), main_before, "the parent is untouched");
     e.poll(&mut f);

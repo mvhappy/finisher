@@ -29,7 +29,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::branch::lineage;
 use crate::db::{self, SNAPSHOT_EVERY};
-use crate::{Head, Store, StoreError, branch_not_found, refresh};
+use crate::{Head, ReadOnlyReason, Store, StoreError, branch_not_found, refresh};
 
 /// How old a passed lease check a write may rely on. Safe because a write only touches the
 /// local database: every write to the folder (each segment export) takes its own full check.
@@ -92,8 +92,18 @@ pub(crate) struct WriteCtx<'a> {
     /// A commit with `seenRev`: its `seenThrough` (`branch::seen_window`), noted on the store
     /// only when the write is committed ([`crate::Store::take_seen_through`]).
     pub seen_through: Option<u64>,
-    /// The project's id, for the errors a write's checks return.
-    project_id: String,
+    /// This server's device hash in the project (`devices::device_hash`): a new branch's
+    /// `appender` (spec 4 §4.9.4).
+    pub device: String,
+    project_id: &'a str,
+    /// The branches read-only by their subtree (`crate::scope`).
+    scopes: &'a crate::scope::Scopes,
+    /// Who this folder may append for (`crate::branch::authority`).
+    authority: crate::branch::authority::Authority<'a>,
+    /// The lease's refusal, held back while a subtree reason may outrank it (spec 4 §4.9.3):
+    /// answered at the first branch this write changes that has none ([`Self::refuse_scoped`]),
+    /// or once `f` is done. The write runs rolled back then (`epoch: None`).
+    deferred: Option<StoreError>,
 }
 
 impl WriteCtx<'_> {
@@ -111,9 +121,42 @@ impl WriteCtx<'_> {
     /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
     /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
     pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
+        self.refuse_subtree(&info.id)?;
+        if !self.dry_run
+            && let Some(a) = self.authority.foreign(self.txn, &info.id)?
+        {
+            return Err(crate::branch::authority::refusal(
+                self.project_id,
+                &info.id,
+                &a,
+            ));
+        }
+        self.refuse_deferred()?;
         crate::guard::check(&self.guard, info)?;
         self.refuse_catching_up(&info.id)?;
         self.refuse_partial(&info.id)
+    }
+
+    /// `PROJECT_READ_ONLY` when branch `id` is read-only by its subtree (`crate::scope`,
+    /// `details {reason, projectId, branch, scope}`); else the lease's refusal held back for
+    /// it, if any. Dry runs are never refused.
+    pub(crate) fn refuse_scoped(&mut self, id: &str) -> Result<(), StoreError> {
+        self.refuse_subtree(id)?;
+        self.refuse_deferred()
+    }
+
+    fn refuse_subtree(&self, id: &str) -> Result<(), StoreError> {
+        match self.scopes.get(id) {
+            Some(s) if !self.dry_run => Err(crate::scope::error(self.project_id, id, s)),
+            _ => Ok(()),
+        }
+    }
+
+    fn refuse_deferred(&mut self) -> Result<(), StoreError> {
+        match self.deferred.take() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     /// `PROJECT_READ_ONLY` (`CATCHING_UP`) when branch `id`, written to or read as a merge,
@@ -127,7 +170,7 @@ impl WriteCtx<'_> {
             Some(seed) => {
                 let failed = db::meta(self.txn, crate::diffs::SEED_REBUILD_FAILED)?;
                 Err(crate::import::catching_up_error(
-                    &self.project_id,
+                    self.project_id,
                     id,
                     &seed,
                     failed.as_deref(),
@@ -213,10 +256,15 @@ impl WriteCtx<'_> {
             )
             .into());
         }
+        let first = matches!(d.link, Link::Branch { .. });
         let head = self.head(&d.branch)?;
         // Older code writes after an additive step only while it has understood every record
-        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`).
-        if let Some(mark) = &head.partial {
+        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`). A new
+        // branch's own first record (metadata, no content) is written whatever its fork state
+        // (U2 stage 2): the branch then stays partial for its content writes.
+        if let Some(mark) = &head.partial
+            && !first
+        {
             return Err(mark.refusal(&d.branch));
         }
         // A stored `seenRev` asserts the store judged the record (#746): only an edit carries it;
@@ -236,6 +284,9 @@ impl WriteCtx<'_> {
         // watermark it was derived at, so the next refresh scans nothing on its account.
         let seen = head.seen;
         let basis = head.basis.clone();
+        // A new branch's first record keeps the mark of its fork state (its content writes
+        // stay refused while partial); any other append was refused above when marked.
+        let partial = if first { head.partial } else { None };
         let mut record = db::new_record(
             seq,
             d.link,
@@ -269,7 +320,7 @@ impl WriteCtx<'_> {
                 rev: seq,
                 tip: Some(tip),
                 project: d.project,
-                partial: None,
+                partial,
                 read: None,
                 basis,
                 seen,
@@ -294,7 +345,18 @@ impl WriteCtx<'_> {
 /// would grow history the log cannot explain), or `BRANCH_ARCHIVED` (`details {branch, name}`, `fix` to restore it) for an archived one
 /// (Decision 13). Resolved under the write lock, before the write reads a head.
 pub(crate) fn writable(conn: &Connection, r: &str) -> Result<BranchInfo, StoreError> {
-    let info = crate::branch::index::resolve(conn, r)?;
+    let info = match crate::branch::index::resolve(conn, r) {
+        Ok(info) => info,
+        Err(e) => {
+            // An orphan (U2 stage 2, spec 4 §4.9.2): `details.reason: orphaned`.
+            if e.code() == "BRANCH_NOT_FOUND"
+                && let Some(orphan) = crate::import::orphan_refusal(conn, r)?
+            {
+                return Err(orphan);
+            }
+            return Err(e);
+        }
+    };
     if info.parent.is_none() && info.id != crate::MAIN {
         // Rows without an index row: readable as a root, never written to (`DB_ERROR`, the
         // fix is a rebuild).
@@ -341,6 +403,9 @@ impl Store {
             self.write_outcome = Some(WriteOutcome::Deduped);
             return Ok(None);
         }
+        let mut deferred = None;
+        // The lease reason behind `deferred`, kept after `f` takes the refusal.
+        let mut held_back = None;
         let fenced = if dry_run {
             None
         } else {
@@ -348,20 +413,36 @@ impl Store {
             if let Some(e) = self.shared_refusal() {
                 return Err(e);
             }
-            if let Some(reason) = self.read_only() {
+            if let Some(reason) = self.project_read_only() {
                 return Err(crate::import::read_only_error(&self.project_id, reason));
             }
-            // A device claims its id namespace before its first id (spec 4 §4.9.1).
-            if self.namespace.is_none() {
-                self.ensure_namespace()?;
+            if let Some(reason) = self.lease_read_only() {
+                let e = crate::import::read_only_error(&self.project_id, reason);
+                if !self.branch_reasons_possible() {
+                    return Err(e);
+                }
+                held_back = Some(reason);
+                // A subtree reason and `REMOTE_OWNER` outrank the lease's (spec 4 §4.9.3),
+                // and which branch this write changes is known only inside `f`: it runs
+                // rolled back.
+                deferred = Some(e);
             }
-            // The full fence reads the folder (seconds on a slow share), so it runs before
-            // the database write lock is taken; its answer is applied after the dedupe below.
-            Some(self.export.lease.check_recent(TRUSTS_CHECK))
+            if deferred.is_none() {
+                // A device claims its id namespace before its first id (spec 4 §4.9.1).
+                if self.namespace.is_none() {
+                    self.ensure_namespace()?;
+                }
+                // The full fence reads the folder (seconds on a slow share), so it runs
+                // before the database write lock is taken; its answer is applied after the
+                // dedupe below.
+                Some(self.export.lease.check_recent(TRUSTS_CHECK))
+            } else {
+                None
+            }
         };
         // A plan on a device that has claimed nothing (a follower) mints under the tag its
         // claim would take (spec 4 §4.9.1), set in its rolled-back transaction only.
-        let planned = if dry_run && self.namespace.is_none() {
+        let planned = if (dry_run || deferred.is_some()) && self.namespace.is_none() {
             Some(crate::devices::planned_tag(&self.conn, &self.device())?)
         } else {
             None
@@ -395,9 +476,22 @@ impl Store {
             changes_at_start: txn.total_changes(),
             touched: crate::derived::Touched::default(),
             seen_through: None,
-            project_id: self.project_id.clone(),
+            device: crate::devices::device_hash(&self.project_id, &self.server_id),
+            project_id: &self.project_id,
+            scopes: &self.import.scopes,
+            authority: crate::branch::authority::Authority {
+                home: self.home,
+                claims: &self.import.claims,
+                own: crate::devices::device_hash(&self.project_id, &self.server_id),
+            },
+            deferred,
         };
         let out = f(&mut ctx)?;
+        if let Some(e) = ctx.deferred.take() {
+            drop(ctx);
+            txn.rollback()?;
+            return Err(e);
+        }
         ctx.settle()?;
         let WriteCtx {
             staged,
@@ -406,6 +500,13 @@ impl Store {
         } = ctx;
         let Some(epoch) = epoch else {
             txn.rollback()?;
+            if !dry_run {
+                // A real write without an epoch had its lease refusal held back: `f` met it
+                // and may have caught it, but the write is refused all the same, never a
+                // silent plan.
+                let reason = held_back.unwrap_or(ReadOnlyReason::LeaseLost);
+                return Err(crate::import::read_only_error(&self.project_id, reason));
+            }
             self.write_outcome = Some(WriteOutcome::Planned);
             return Ok(Some(out));
         };

@@ -71,6 +71,20 @@
 //! which adds the current id to `server-id.shared`; the next [`server_identity`] mints a new
 //! id (`sharedId`) under the same lock. The marker is kept: stores still open under the old
 //! id find it there ([`marked_shared`]), and a renewed id is not in it.
+//!
+//! # A copy is a new device ([`copied`])
+//!
+//! A copy-class renewal (`otherDirectory`, `otherMachine`, `sharedId`: the server data is a
+//! copy, or runs beside its source) starts a new device (spec 4 §4.9.1, option B, and
+//! §4.9.2 "Privacy"): the copy must not take what its source wrote as its own. The id it mints
+//! is appended to `server-id.copied` under the lock. A database opened under a listed id drops
+//! every other id from its `meta serverIds` before noting the current one
+//! (`history::forget_past_server_ids`): no other id can have joined it while the copy's id is
+//! current, so every one there is from before the copy. Applying it again is a no-op, so the
+//! marker needs no per-database state: each database of the server data is cleared at its
+//! first open under the copy's id, whenever that is. `otherInstance` (a recreated container or
+//! VM on the same directory) and `reset` keep past ids, as before. A listed id is never minted
+//! again, so the marker only grows, like the others.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -94,8 +108,8 @@ pub struct ServerIdentity {
     pub id: String,
     /// Why the id was just renewed (the server data is a copy, or moved machines).
     pub renewed: Option<String>,
-    /// The same as a closed word (`otherMachine`, `otherInstance`, `otherDirectory` or
-    /// `sharedId`), for audit rows.
+    /// The same as a closed word (`otherMachine`, `otherInstance`, `otherDirectory`,
+    /// `sharedId` or `reset`), for audit rows.
     pub renewed_reason: Option<&'static str>,
     /// A clone would have been detected: the directory identity and machine id are known.
     pub shortcut_ok: bool,
@@ -104,6 +118,13 @@ pub struct ServerIdentity {
 const ORIGIN_FILE: &str = "server-id.origin";
 /// The twin marker ([`mark_shared`]): the id found shared, renewed at the next open.
 const SHARED_FILE: &str = "server-id.shared";
+/// The reset marker ([`mark_reset`]): the id the user reset, renewed at the next open.
+const RESET_FILE: &str = "server-id.reset";
+/// The copy marker ([`copied`]): the ids a copy-class renewal minted.
+const COPIED_FILE: &str = "server-id.copied";
+
+/// The renewal words that start a new device (module docs, [`copied`]).
+const COPY_CLASS: [&str; 3] = ["otherDirectory", "otherMachine", "sharedId"];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,6 +158,7 @@ fn renewal_message(reason: &str) -> &'static str {
         "sharedId" => {
             "another live server was found using this server id (a clone running at the same time): this is a new server"
         }
+        "reset" => "the server id was reset (fin server reset-id): this is a new server",
         _ => {
             "the server data directory is not the one this server id was made in (a copy, or moved to another disk): this is a new server"
         }
@@ -208,12 +230,19 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
             None
         }
     });
-    let renewed_reason = clone.or((shared == Some(true)).then_some("sharedId"));
+    let reset = fs::read_to_string(server_data.join(RESET_FILE))
+        .is_ok_and(|s| s.lines().any(|l| l.trim() == id));
+    let renewed_reason = clone
+        .or((shared == Some(true)).then_some("sharedId"))
+        .or(reset.then_some("reset"));
     if renewed_reason.is_some() {
         id = ulid::Ulid::new().to_string().to_ascii_lowercase();
         let path = server_data.join(SERVER_ID_FILE);
         crate::paths::write_atomic(&path, format!("{id}\n").as_bytes())
             .map_err(StoreError::io(&path))?;
+        if renewed_reason.is_some_and(|r| COPY_CLASS.contains(&r)) {
+            append_line(&server_data.join(COPIED_FILE), &id)?;
+        }
     }
     // An instance value now unreadable keeps the one recorded for this id; a new id records
     // only what is read now.
@@ -284,8 +313,39 @@ pub(crate) fn mark_shared(server_data: &Path, id: &str) -> Result<(), StoreError
         return Ok(());
     }
     let _lock = lock(server_data)?;
-    let marker = server_data.join(SHARED_FILE);
-    let mut ids = fs::read_to_string(&marker).unwrap_or_default();
+    append_line(&server_data.join(SHARED_FILE), id)
+}
+
+/// Marks this server data's current id for renewal at the next open (`fin server reset-id`,
+/// spec 4 §4.9.7 check 4): the next [`server_identity`] mints a new id (`reset`), so every
+/// project sees a new device hash. Like [`mark_shared`]'s, the marker lists ids, one per line,
+/// under the `server-id.lock`; an id it lists is renewed once, a fresh one is not in it. The
+/// marker only grows, never pruned: harmless, since an id is minted once, so a listed id never
+/// comes back as the current one, and a server data reset a few times lists a few ids. The
+/// caller makes sure no server runs on this server data. No id file yet: nothing to reset
+/// (`None`); otherwise the id marked.
+pub fn mark_reset(server_data: &Path) -> Result<Option<String>, StoreError> {
+    if !server_data.join(SERVER_ID_FILE).exists() {
+        return Ok(None);
+    }
+    let _lock = lock(server_data)?;
+    let path = server_data.join(SERVER_ID_FILE);
+    let id = read(&path).map_err(StoreError::io(&path))?;
+    append_line(&server_data.join(RESET_FILE), &id)?;
+    Ok(Some(id))
+}
+
+/// Whether `id` was minted by a copy-class renewal (module docs): a database opened under it
+/// keeps no server id from before the copy.
+pub(crate) fn copied(server_data: &Path, id: &str) -> bool {
+    fs::read_to_string(server_data.join(COPIED_FILE))
+        .is_ok_and(|s| s.lines().any(|l| l.trim() == id))
+}
+
+/// Appends `id` as a line of `marker` (rewritten atomically), unless it is there; the caller
+/// holds the `server-id.lock`.
+fn append_line(marker: &Path, id: &str) -> Result<(), StoreError> {
+    let mut ids = fs::read_to_string(marker).unwrap_or_default();
     if ids.lines().any(|l| l.trim() == id) {
         return Ok(());
     }
@@ -293,7 +353,7 @@ pub(crate) fn mark_shared(server_data: &Path, id: &str) -> Result<(), StoreError
         ids.push('\n');
     }
     ids.push_str(&format!("{id}\n"));
-    crate::paths::write_atomic(&marker, ids.as_bytes()).map_err(StoreError::io(&marker))
+    crate::paths::write_atomic(marker, ids.as_bytes()).map_err(StoreError::io(marker))
 }
 
 /// Whether [`mark_shared`] listed `id`: a twin's other projects, and a database rebuilt
@@ -423,6 +483,26 @@ mod clone_tests {
         // Unknown machine id: nothing to compare, so no restart shortcut.
         set_machine_id_for_test(None);
         assert!(!server_identity(&data).unwrap().shortcut_ok);
+    }
+
+    /// A copy-class renewal lists the id it mints in `server-id.copied`; a reset does not.
+    #[test]
+    fn only_a_copy_class_renewal_marks_the_id_copied() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        set_machine_id_for_test(Some("machine-1"));
+        crate::identity::set_instance_for_test(None, None);
+        let first = server_identity(&data).unwrap();
+        assert!(!copied(&data, &first.id));
+        set_machine_id_for_test(Some("machine-2"));
+        let moved = server_identity(&data).unwrap();
+        assert_eq!(moved.renewed_reason, Some("otherMachine"));
+        assert!(copied(&data, &moved.id) && !copied(&data, &first.id));
+        mark_reset(&data).unwrap();
+        let reset = server_identity(&data).unwrap();
+        assert_eq!(reset.renewed_reason, Some("reset"));
+        assert!(!copied(&data, &reset.id) && copied(&data, &moved.id));
+        set_machine_id_for_test(None);
     }
 
     #[test]

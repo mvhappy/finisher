@@ -61,6 +61,7 @@ pub mod schema;
 pub mod schema_registry;
 pub mod search;
 pub mod seen_flag;
+pub mod server;
 pub mod style;
 pub mod timeline;
 pub mod track;
@@ -236,9 +237,8 @@ pub(crate) fn another_authors(
 }
 
 /// `auth.whoami`'s `author` (#339), asked through `ask` once: a valid answer is kept in `cell`,
-/// an error is not (the next keyed lookup asks again). An answer without the field (an older
-/// server) is `None`; one without a `principal` object, or whose `author` is not a non-empty
-/// string, is refused (fail closed).
+/// an error is not (the next keyed lookup asks again). Without the field (an older server) it
+/// is `None`; without a `principal` object, or with an empty or non-string `author`, refused.
 pub(crate) fn stamped_author_once(
     cell: &std::cell::OnceCell<Option<String>>,
     ask: impl FnOnce() -> Result<Value, CoreError>,

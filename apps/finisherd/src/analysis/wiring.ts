@@ -8,10 +8,11 @@ import type { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { readAnalysisSettings } from "../config.ts";
+import type { CallSlots } from "../call-slots.ts";
 import { ControlStoreTag } from "../control/db.ts";
 import { finError, toFinError } from "../errors.ts";
 import { ModelManager } from "./models.ts";
-import { modelHandlers } from "./models-rpc.ts";
+import { modelHandlers, modelWatchSlots } from "./models-rpc.ts";
 import { AnalysesTag } from "./api.ts";
 import { type AnalysisRpcDeps, analysisHandlers } from "./rpc.ts";
 
@@ -22,10 +23,12 @@ export interface ModelWiring {
   readonly db: DatabaseSync | undefined;
   readonly guard: Guard;
   readonly log?: (message: string) => void;
+  /** Open `models.watch` streams per principal (default: `MODEL_WATCHES_MAX` each). */
+  readonly slots?: CallSlots;
 }
 
 /** The server's one manager, made on first use (`undefined`: this server has no control store). */
-export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard">): () => ModelManager | undefined {
+export function lazyModels({ serverData, db, log }: Omit<ModelWiring, "guard" | "slots">): () => ModelManager | undefined {
   let manager: ModelManager | undefined;
   let last: boolean | undefined;
   const autoFetch = (): boolean => {
@@ -53,11 +56,13 @@ export const modelRpcsLive = (w: Omit<ModelWiring, "db">) =>
 /** The `models.*` handlers over the lazily opened manager. */
 export function modelRpcs(w: ModelWiring) {
   const get = lazyModels(w);
+  // One count for the server: `modelHandlers` is made per call.
+  const slots = w.slots ?? modelWatchSlots();
   const with_ = (): Effect.Effect<ReturnType<typeof modelHandlers>, FinError> =>
     Effect.suspend(() => {
       try {
         const m = get();
-        return m === undefined ? Effect.fail(unavailable()) : Effect.succeed(modelHandlers({ manager: m, guard: w.guard }));
+        return m === undefined ? Effect.fail(unavailable()) : Effect.succeed(modelHandlers({ manager: m, guard: w.guard, slots }));
       } catch (e) {
         return Effect.fail(toFinError(e));
       }

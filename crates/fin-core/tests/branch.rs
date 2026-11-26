@@ -46,6 +46,8 @@ fn branch(id: &str, name: &str, fork_seq: u64) -> Link {
         fork_hash: (fork_seq > 0).then(|| format!("h{fork_seq}")),
         epoch: 1,
         recovers: None,
+        parent: None,
+        appender: None,
     }
 }
 
@@ -55,6 +57,9 @@ fn set(id: &str, name: Option<&str>, archived: Option<bool>) -> Link {
         name: name.map(String::from),
         archived,
         recovers: None,
+        appender: None,
+        from: None,
+        at: None,
     }
 }
 
@@ -225,6 +230,8 @@ fn index_folds_branch_and_branch_set() {
                 fork_hash: Some("h0".into()),
                 epoch: 1,
                 recovers: None,
+                parent: None,
+                appender: None,
             },
         ),
         (
@@ -237,6 +244,8 @@ fn index_folds_branch_and_branch_set() {
                 fork_hash: None,
                 epoch: 1,
                 recovers: None,
+                parent: None,
+                appender: None,
             },
         ),
     ] {
@@ -401,6 +410,8 @@ fn branch_at(id: &str, name: &str, fork_seq: u64, epoch: u64) -> Link {
         fork_hash: (fork_seq > 0).then(|| format!("h{fork_seq}")),
         epoch,
         recovers: None,
+        parent: None,
+        appender: None,
     }
 }
 

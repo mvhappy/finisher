@@ -311,8 +311,9 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         .filter(|e| matches!(e, fin_store::scan::Entry::Segment { .. }))
         .count();
     assert_eq!(segs, 3);
-    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`.
-    assert_eq!(count("list"), 5, "{:?}", rec.calls());
+    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`, `devices` (its
+    // conflict copies are listed, spec 4 §4.9.2).
+    assert_eq!(count("list"), 6, "{:?}", rec.calls());
     assert_eq!(count("list_names"), 0);
     assert_eq!(count("stat"), 0);
     assert_eq!(count("read"), 3);
@@ -324,7 +325,7 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         !again.contains(&"read"),
         "a cached scan reads nothing: {again:?}"
     );
-    assert_eq!(again.iter().filter(|m| **m == "list").count(), 5);
+    assert_eq!(again.iter().filter(|m| **m == "list").count(), 6);
 }
 
 /// A second implementation passes the suite `LocalFolder` passes (plan Step 5.6).

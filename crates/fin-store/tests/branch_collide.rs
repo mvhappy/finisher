@@ -1,8 +1,10 @@
-//! The same branch id made on two servers across a takeover (plan 4B Decision 33): the
-//! `branch` record with the higher `epoch`, then the lower `txHash`, holds the id; the other
-//! is an inert row on its parent's chain, and its branch's segments (which name their
-//! `branch` record) are set aside as `ID_COLLISION`. Every follower converges whatever the
-//! arrival order, and the parent chains keep following.
+//! The same branch id made on two servers across a takeover (plan 4B Decision 33): both
+//! `branch` records are first records of the one directory `segments/<id>/` (U2 stage 2,
+//! spec 4 §4.9.2), told apart by each segment's `branchRecord`. The eligible one with the
+//! higher `epoch`, then the lower `txHash`, holds the id; the loser's records (its `branch`
+//! record, its edits, its `branchSet`s, all on its own log) are set aside as `ID_COLLISION`,
+//! with its subtree. Every follower converges whatever the arrival order, and the parent
+//! chains keep following.
 //!
 //! Real-lease scenarios as `tests/cascade.rs`: A (epoch 1) writes, pauses, B takes over
 //! (epoch 2); A's late files reach the follower F before B's. Test-lease scenarios as
@@ -284,22 +286,22 @@ fn split_with(
     Split { b, f }
 }
 
-/// Every order in which the segments after the `n_common` common ones (`main`'s first) can
-/// reach a follower (one poll per arrival) ends where a follower that saw them all at once is:
-/// the same states, quarantine set, index and links, never `CHAIN_FORK`, nothing waiting.
-/// Exhaustive.
-fn all_orders_converge(e: &Env, n_files: usize, n_common: usize, n_aside: usize) {
+/// Every order in which the segments after the common one can reach a follower (one poll per
+/// arrival) ends where a follower that saw them all at once is: the same states, quarantine
+/// set, index and links, never `CHAIN_FORK`, nothing waiting. Exhaustive.
+fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
     let root = e.dir.join(".finisher").join("segments");
     let files: Vec<PathBuf> = all_segments(&e.dir)
         .into_iter()
         .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
         .collect();
     assert_eq!(files.len(), n_files, "{files:?}");
-    let common: Vec<PathBuf> = segments(&e.dir)[..n_common]
-        .iter()
-        .map(|s| s.0.strip_prefix(&root).unwrap().to_path_buf())
-        .collect();
-    let rest: Vec<&PathBuf> = files.iter().filter(|p| !common.contains(p)).collect();
+    let first = segments(&e.dir)[0]
+        .0
+        .strip_prefix(&root)
+        .unwrap()
+        .to_path_buf();
+    let rest: Vec<&PathBuf> = files.iter().filter(|p| **p != first).collect();
     let g = e.open("g");
     let want = |s: &Store| (states(s), aside(s), names(s), links(s), ignored_warning(s));
     let target = want(&g);
@@ -333,7 +335,7 @@ fn all_orders_converge(e: &Env, n_files: usize, n_common: usize, n_aside: usize)
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(root.join(rel), to).unwrap();
         };
-        common.iter().for_each(|p| put(p));
+        put(&first);
         let mut x = e.try_open_at(&format!("x{k}"), &dir).unwrap();
         for &i in order {
             put(rest[i]);
@@ -341,7 +343,11 @@ fn all_orders_converge(e: &Env, n_files: usize, n_common: usize, n_aside: usize)
         }
         let seen: Vec<&PathBuf> = order.iter().map(|&i| rest[i]).collect();
         assert_eq!(want(&x), target, "order {seen:?}");
-        assert_ne!(x.read_only(), Some(ReadOnlyReason::ChainFork), "{seen:?}");
+        assert_ne!(
+            x.read_only_for(MAIN),
+            Some(ReadOnlyReason::ChainFork),
+            "{seen:?}"
+        );
         assert!(x.status().unknown_branches.is_empty(), "{seen:?}");
         assert_verifies(&x);
     });
@@ -364,12 +370,12 @@ fn late_same_id_seen_first_converges() {
         |b| assert_eq!(branch(b, "yb", "y-side", MAIN), tg(b, "br1")),
     );
     let (br1, a1) = (tg(&b, "br1"), tg(&b, "a1"));
-    assert_eq!(f.head(&br1), 2, "F applied A's late line");
+    assert_eq!(f.head(&br1), 3, "F applied A's late line");
     e.poll(&mut f);
     e.poll(&mut b);
     assert_eq!(states(&f), states(&b));
     assert_eq!(names(&f), names(&b));
-    assert_eq!(f.head("y-side"), 1, "nothing of A's on B's br1");
+    assert_eq!(f.head("y-side"), 2, "nothing of A's on B's br1");
     assert_eq!(aside(&f), aside(&b));
     assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
     // B edits its br1; F follows.
@@ -377,7 +383,7 @@ fn late_same_id_seen_first_converges() {
     e.flush(&mut b);
     e.poll(&mut f);
     assert_eq!(states(&f), states(&b));
-    all_orders_converge(&e, 5, 1, 2);
+    all_orders_converge(&e, 4, 2);
 }
 
 /// Task 10's reused-id case, every order (x1, yb, xb, y1 one poll each, …): A's late `br1`
@@ -399,12 +405,13 @@ fn reused_id_converges_in_every_arrival_order() {
             on(b, "y1", &br1, vec![insert(5, &a1)]);
         },
     );
-    all_orders_converge(&e, 5, 1, 2);
+    all_orders_converge(&e, 3, 2);
 }
 
 /// The new normal (spec 4 §4.9.1) beside [`reused_id_converges_in_every_arrival_order`]: two
-/// devices (B not a clone) mint two ids, so nothing collides. A's late branch is set aside
-/// only because its `branch` record lost on `main` (`SUPERSEDED`); B's is untouched.
+/// devices (B not a clone) mint two ids, so nothing collides. A's late `branch` record is
+/// the first record of its own log (spec 4 §4.9.2), so it competes with nothing on `main`:
+/// A's branch is kept with its edit, B's is untouched, nothing is set aside.
 #[test]
 fn late_branches_of_two_devices_never_collide() {
     let e = env();
@@ -421,26 +428,25 @@ fn late_branches_of_two_devices_never_collide() {
     );
     e.poll(&mut f);
     e.poll(&mut b);
-    let ids: Vec<String> = names(&f).into_iter().map(|n| n.0).collect();
-    assert_eq!(ids, [MAIN.to_string(), tg(&b, "br1")]);
-    assert_eq!(states(&f), states(&b));
-    let r = reasons(&f);
-    assert!(!r.iter().any(|q| q.1 == "ID_COLLISION"), "{r:?}");
-    assert_eq!(
-        r,
-        [
-            ("x1".to_string(), "SUPERSEDED".to_string()),
-            ("xb".to_string(), "SUPERSEDED".to_string())
-        ]
+    let ids: BTreeSet<String> = names(&f).into_iter().map(|n| n.0).collect();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert!(
+        ids.contains(MAIN) && ids.contains(&tg(&b, "br1")),
+        "{ids:?}"
     );
+    assert_eq!(states(&f), states(&b));
+    assert_eq!(names(&f), names(&b));
+    assert_eq!(f.head("x-side"), 3, "A's branch with x1");
+    assert_eq!(f.head("y-side"), 2);
+    assert_eq!(reasons(&f), []);
     assert!(ignored(&f).is_empty());
     assert_verifies(&f);
 }
 
 /// Review E1 (B1): the same id on different parents. A's late `br2` is made on `br1`, on a
 /// line nobody competes on, so it is applied; B's `br2` on `main` (epoch 2) holds the id. A's
-/// record stays an inert row on br1 (br1 keeps following), its branch's edit is
-/// `ID_COLLISION`, in every order.
+/// `branch` record (the first of its own log, no longer an inert row on br1) and its edit are
+/// `ID_COLLISION`; br1 keeps following, in every order.
 #[test]
 fn same_id_on_different_parents_converges_in_every_order() {
     let e = env();
@@ -473,15 +479,17 @@ fn same_id_on_different_parents_converges_in_every_order() {
     );
     assert_eq!(
         reasons(&f),
-        [("x2".to_string(), "ID_COLLISION".to_string())]
+        [
+            ("x2".to_string(), "ID_COLLISION".to_string()),
+            ("xb".to_string(), "ID_COLLISION".to_string())
+        ]
     );
     assert_eq!(reasons(&b), reasons(&f));
-    assert_eq!(ignored(&f), ["xb"]);
-    assert_eq!(ignored(&b), ["xb"]);
-    assert!(warns(&f, "BRANCH_RECORDS_IGNORED"));
+    assert!(ignored(&f).is_empty() && ignored(&b).is_empty());
+    assert!(!warns(&f, "BRANCH_RECORDS_IGNORED"));
     assert!(
         f.head(&br1) == 2 && b.head(&br1) == 2,
-        "br1 holds the inert record"
+        "br1 holds only its own branch record"
     );
     // br1 keeps following.
     on(&mut b, "s1", &br1, vec![insert(9, &a1)]);
@@ -491,8 +499,7 @@ fn same_id_on_different_parents_converges_in_every_order() {
     assert_verifies(&f);
     assert_verifies(&b);
     rebuild_matches(&e, &mut f);
-    // `t0` and the `branch` record are common segments of their own (#59).
-    all_orders_converge(&e, 7, 2, 1);
+    all_orders_converge(&e, 5, 2);
 }
 
 fn new_files(dir: &Path, had: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
@@ -504,11 +511,12 @@ fn new_files(dir: &Path, had: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
 
 /// Re-review of 9b (H1): the record that won an id collision is set aside later (its parent
 /// line loses to a third holder), so the loser holds the id again. A (epoch 1) makes `br1`;
-/// A's late `br2` on `main` with an edit; B (epoch 2) makes its own `br2` on `br1` with an
-/// edit, exported late; C (epoch 3) takes over without B's files and writes on `br1` at the
-/// seq of B's record. The follower sees A, then B, then C: B's record wins `br2` first, then
-/// C's line takes it out, and A's `br2` comes back with its edit, as on a follower that saw
-/// everything at once; in every arrival order.
+/// A's late `br2` on `main` with an edit; B (epoch 2) writes `y1` on `br1` and makes its own
+/// `br2` on it (its fork point is `y1`, since a `branch` record is the first of the child's
+/// own log, spec 4 §4.9.2) with an edit, exported late; C (epoch 3) takes over without B's
+/// files and writes on `br1` at the seq of `y1`. The follower sees A, then B, then C: B's
+/// record wins `br2` first, then C's line takes out its fork point, and A's `br2` comes back
+/// with its edit, as on a follower that saw everything at once; in every arrival order.
 #[test]
 fn winner_record_later_superseded_gives_the_id_back() {
     let e = env();
@@ -539,6 +547,7 @@ fn winner_record_later_superseded_gives_the_id_back() {
     for p in &late_a {
         fin_store::scan::hide_for_test(p);
     }
+    on(&mut b, "y1", &br1, vec![insert(3, &a1)]);
     assert_eq!(branch(&mut b, "yb", "y-two", &br1), br2);
     on(&mut b, "y2", &br2, vec![insert(4, &a1)]);
     for p in &late_a {
@@ -562,7 +571,10 @@ fn winner_record_later_superseded_gives_the_id_back() {
     );
     assert_eq!(
         reasons(&f),
-        [("x2".to_string(), "ID_COLLISION".to_string())]
+        [
+            ("x2".to_string(), "ID_COLLISION".to_string()),
+            ("xb".to_string(), "ID_COLLISION".to_string())
+        ]
     );
     let held = f.generation_token(&br2);
     for p in &late_b {
@@ -611,11 +623,11 @@ fn winner_record_later_superseded_gives_the_id_back() {
     assert_verifies(&g);
     drop(g);
     rebuild_matches(&e, &mut f);
-    // `t0` and the `branch` record are common segments of their own (#59).
-    all_orders_converge(&e, 7, 2, 2);
+    all_orders_converge(&e, 6, 3);
 }
 
-/// Review of 008c6ba (rv_x4): as above, with a grandchild on A's `br2`. When A's `br2`
+/// Review of 008c6ba (rv_x4): as above (B's `br2` forks at its `y1` on `br1`), with a
+/// grandchild on A's `br2`. When A's `br2`
 /// holds the id again, its child comes back with it; the follower, the holder, a fresh
 /// server and a rebuild agree and verify.
 #[test]
@@ -644,10 +656,11 @@ fn restored_branch_brings_back_its_child() {
     let late_a = new_files(&e.dir, &had);
     drop(a);
     e.poll(&mut f);
-    assert_eq!(f.head(&br3), 4);
+    assert_eq!(f.head(&br3), 5);
     for p in &late_a {
         fin_store::scan::hide_for_test(p);
     }
+    on(&mut b, "y1", &br1, vec![insert(3, &a1)]);
     assert_eq!(branch(&mut b, "yb", "y-two", &br1), br2);
     on(&mut b, "y2", &br2, vec![insert(4, &a1)]);
     for p in &late_a {
@@ -667,6 +680,18 @@ fn restored_branch_brings_back_its_child() {
         names(&f).len(),
         3,
         "B's br2 holds the id, A's br3 went with A's br2"
+    );
+    // The id-collision trigger of the orphan rule (spec 4 §4.9.2): A's br2 lost its id, so its
+    // child br3, forked on it, is an orphan.
+    let r = |id: &str, why: &str| (id.to_string(), why.to_string());
+    assert_eq!(
+        reasons(&f),
+        [
+            r("g3", "ORPHANED"),
+            r("x2", "ID_COLLISION"),
+            r("xb", "ID_COLLISION"),
+            r("xg", "ORPHANED")
+        ]
     );
     for p in &late_b {
         fin_store::scan::hide_for_test(p);
@@ -691,7 +716,7 @@ fn restored_branch_brings_back_its_child() {
         names(&f)[3],
         (br3.clone(), "x-grand".into(), Some(br2.clone()))
     );
-    assert_eq!(f.head(&br3), 4, "with g3");
+    assert_eq!(f.head(&br3), 5, "with g3");
     drop(g);
     rebuild_matches(&e, &mut f);
 }
@@ -767,7 +792,8 @@ fn row_hash(s: &Store, tx_id: &str) -> String {
 
 /// Review E2 (B2): Y makes `br1` and edits it at epoch 2, re-acquires at 3 before exporting
 /// and commits on `main`, so its `branch` record is exported in a segment labelled 3. X's
-/// `br1` (epoch 1) lands too. Followers follow Y's br1 by the record its segments name, not
+/// `br1` (epoch 1) lands too, in the same directory, and loses the id (`ID_COLLISION`, by
+/// its record's epoch, not the segment's label). Followers follow Y's br1 by the record its segments name, not
 /// by epoch labels; a compaction pack of Y's br1 names the same record.
 #[test]
 fn reacquired_holder_keeps_its_branch_on_followers() {
@@ -797,8 +823,8 @@ fn reacquired_holder_keeps_its_branch_on_followers() {
     assert_eq!(
         reasons(&f),
         [
-            ("x2".to_string(), "STALE_EPOCH".to_string()),
-            ("xb".to_string(), "STALE_EPOCH".to_string())
+            ("x2".to_string(), "ID_COLLISION".to_string()),
+            ("xb".to_string(), "ID_COLLISION".to_string())
         ]
     );
     on(&mut y, "y4", "y-side", vec![insert(9, &a1)]);
@@ -834,10 +860,11 @@ fn reacquired_holder_keeps_its_branch_on_followers() {
     assert_eq!(aside(&g), aside(&f));
 }
 
-/// Plan 4B Task 11: compaction packs only the segments naming the branch's `branch` record.
-/// `segments/br1` holds X's segments (its `br1` lost on `main`, `STALE_EPOCH`) and Y's; Y's
-/// are packed and deleted after the grace period, X's are never packed or deleted, and
-/// followers read the same before and after.
+/// Plan 4B Task 11: compaction packs only the segments naming the branch's `branch` record,
+/// so a branch's first record is never packed with another branch's records. `segments/br1`
+/// holds X's three segments (its `br1`, first record of its own log, lost the id:
+/// `ID_COLLISION`) and Y's three; Y's are packed and deleted after the grace period, X's are
+/// never packed or deleted, and followers read the same before and after.
 #[test]
 fn compaction_never_packs_across_branch_records() {
     let t = tenv();
@@ -886,11 +913,11 @@ fn compaction_never_packs_across_branch_records() {
     };
     let xb = aside(&y)
         .into_iter()
-        .find(|h| named(h).len() == 2)
-        .expect("X's br1 record is set aside, its two segments name it");
+        .find(|h| named(h).len() == 3)
+        .expect("X's br1 record is set aside, its three segments name it");
     let yb = row_hash(&y, "yb");
     let theirs = named(&xb);
-    assert_eq!(named(&yb).len(), 2);
+    assert_eq!(named(&yb).len(), 3);
 
     y.set_compaction_grace_for_test(Duration::from_secs(1));
     let r = y.compact(true).unwrap();
@@ -903,7 +930,7 @@ fn compaction_never_packs_across_branch_records() {
         y.compact(true).unwrap();
     }
     let ours = named(&yb);
-    assert_eq!(ours.len(), 1, "Y's two segments became one pack");
+    assert_eq!(ours.len(), 1, "Y's three segments became one pack");
     assert!(
         fin_store::segment::decode(&fs::read(&ours[0]).unwrap())
             .unwrap()
@@ -923,7 +950,8 @@ fn compaction_never_packs_across_branch_records() {
 }
 
 /// Review E1 on the test lease: X's `br2` on `br1` lands first and alone on F2; Y's `br2` on
-/// `main` (epoch 2) wins on every follower, and `main` keeps following.
+/// `main` (epoch 2) wins on every follower, X's `branch` record is set aside
+/// (`ID_COLLISION`), and `main` keeps following.
 #[test]
 fn same_id_on_different_parents_test_lease() {
     let t = tenv();
@@ -956,17 +984,23 @@ fn same_id_on_different_parents_test_lease() {
     for s in [&f1, &f2] {
         assert_eq!(states(s), states(&y));
         assert_eq!(names(s), names(&y));
-        assert_eq!(ignored(s), ["xb2"]);
+        assert_eq!(
+            reasons(s),
+            [("xb2".to_string(), "ID_COLLISION".to_string())]
+        );
+        assert!(ignored(s).is_empty());
         assert_eq!(s.read_only(), None);
-        assert!(warns(s, "BRANCH_RECORDS_IGNORED"));
+        assert!(!warns(s, "BRANCH_RECORDS_IGNORED"));
     }
-    assert_eq!(f2.head(MAIN), 4, "main keeps following");
+    assert_eq!(f2.head(MAIN), 2, "main keeps following");
 }
 
-/// Review (b): a rebuild seeds from the highest folder snapshot below the first `branch`
-/// record on the chain, instead of replaying everything.
+/// Review (b): a rebuild seeds from a folder snapshot instead of replaying everything. Seeds
+/// stop below a chain's first `branch` record; since `main`'s branches' records are on their
+/// own logs (spec 4 §4.9.2), `main` holds none and seeds from its highest snapshot, past the
+/// fork point; the child seeds from none (its first record is its own) and still matches.
 #[test]
-fn rebuild_seeds_below_the_first_branch_record() {
+fn rebuild_seeds_main_past_a_fork_point() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
@@ -994,11 +1028,11 @@ fn rebuild_seeds_below_the_first_branch_record() {
     assert_eq!(snaps(&t).len(), 1, "a snapshot at seq 2");
     branch(&mut x, "xb", "side", MAIN);
     export(&mut x);
-    for i in 4..=5 {
+    for i in 3..=4 {
         on(&mut x, &format!("r{i}"), MAIN, vec![insert(i, &a1)]);
         export(&mut x);
     }
-    // The first compaction's grace period passes, then the next plans seqs 3–5.
+    // The first compaction's grace period passes, then the next plans seqs 3–4.
     for _ in 0..4 {
         if snaps(&t).len() == 2 {
             break;
@@ -1006,15 +1040,11 @@ fn rebuild_seeds_below_the_first_branch_record() {
         std::thread::sleep(Duration::from_millis(1100));
         x.compact(true).unwrap();
     }
-    assert_eq!(
-        snaps(&t).len(),
-        2,
-        "and one at seq 5, above the branch record"
-    );
+    assert_eq!(snaps(&t).len(), 2, "and one at seq 4, above the fork point");
     f.import().unwrap();
     assert_eq!(states(&f), states(&x));
     let rep = f.rebuild().unwrap();
-    assert_eq!(rep.seeded_from_snapshot, Some(2));
+    assert_eq!(rep.seeded_from_snapshot, Some(4));
     assert_eq!(states(&f), states(&x));
     assert_eq!(names(&f), names(&x));
 }
@@ -1111,11 +1141,14 @@ fn t_rebuild_matches(t: &T, f: &mut Store, g: &Store) {
 }
 
 /// Review of b6fdab8 (rv_x3): three `branch` records for `br3` on three parents (epochs 1,
-/// 2, 3: X's on `main`, Y's on `br1`, Z's on `br2`). F sees Z's (the holder) first, then
-/// X's, then Y's; every record that lost names the final holder, whatever it lost to first,
-/// on F, on a server that saw everything at once, after a rebuild and in every order.
+/// 2, 3: X's on `main`, Y's on `br1`, Z's on `br2`), all first records of `segments/br3`.
+/// F sees Z's (the holder) first, then X's, then Y's; Z's holds the id and every record of
+/// the two that lost (their `branch` records and edits) is `ID_COLLISION`, whatever it lost
+/// to first, on F, on a server that saw everything at once, after a rebuild and in every
+/// order. (Losers are no longer inert rows on a parent, so there is no mark naming the
+/// holder any more.)
 #[test]
-fn three_way_collision_marks_name_the_final_holder() {
+fn three_way_collision_sets_aside_both_losers() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
@@ -1133,36 +1166,49 @@ fn three_way_collision_marks_name_the_final_holder() {
     }
     y.set_test_lease(2, true);
     z.set_test_lease(3, true);
+    let had: BTreeSet<PathBuf> = all_segments(&t.dir).into_iter().collect();
     assert_eq!(branch(&mut z, "zb", "zed", &br2), br3);
     on(&mut z, "z4", &br3, vec![insert(1, &a1)]);
     export(&mut z);
+    let z_files = new_files(&t.dir, &had);
     f.import().unwrap();
     assert_eq!(branch(&mut x, "xb", "ex", MAIN), br3);
     on(&mut x, "x4", &br3, vec![insert(2, &a1)]);
-    export(&mut x);
+    // X exports before it sees Z's `br3`, deliberately (as Y below): a tick that polls first
+    // would let Z's record (epoch 3) take X's unexported br3 out as `DIVERGED_TAIL`. Without
+    // the hiding this rested on the tick cadence (`tick/phased.rs` `poll_due`: X's second
+    // export fell inside the poll interval, so it never imported first).
+    for p in &z_files {
+        fin_store::scan::hide_for_test(p);
+    }
+    assert_eq!(export(&mut x), 1);
+    for p in &z_files {
+        fin_store::scan::unhide_for_test(p);
+    }
     f.import().unwrap();
     assert_eq!(branch(&mut y, "yb", "why", &br1), br3);
     on(&mut y, "y4", &br3, vec![insert(3, &a1)]);
-    export(&mut y);
+    // Y exports before it sees Z's and X's `br3`: a holder imports before it exports, and
+    // Z's record (epoch 3) would take Y's unexported br3 out (`DIVERGED_TAIL`) first.
+    let others = new_files(&t.dir, &had);
+    for p in &others {
+        fin_store::scan::hide_for_test(p);
+    }
+    assert_eq!(export(&mut y), 1);
+    for p in &others {
+        fin_store::scan::unhide_for_test(p);
+    }
     f.import().unwrap();
     let mut g = server(&t, &a, "g");
     g.import().unwrap();
-    let zb = row_hash(&g, "zb");
-    let holder = format!(
-        "ID_COLLISION: branch {br3} is held by branch record {}",
-        &zb[7..19]
-    );
     for s in [&f, &g] {
         assert_eq!(states(s), states(&g));
-        let marks: Vec<(String, Option<String>)> =
-            links(s).into_iter().map(|l| (l.0, l.4)).collect();
-        for id in ["xb", "yb"] {
-            assert!(
-                marks.contains(&(id.to_string(), Some(holder.clone()))),
-                "{id}: {marks:?}"
-            );
-        }
-        assert!(marks.contains(&("zb".to_string(), None)));
+        assert_eq!(names(s)[3], (br3.clone(), "zed".into(), Some(br2.clone())));
+        assert_eq!(s.head(&br3), 4, "Z's br3 with z4");
+        let collided =
+            ["x4", "xb", "y4", "yb"].map(|id| (id.to_string(), "ID_COLLISION".to_string()));
+        assert_eq!(reasons(s), collided);
+        assert!(ignored(s).is_empty());
         assert_verifies(s);
     }
     assert_eq!(links(&f), links(&g));
@@ -1171,8 +1217,10 @@ fn three_way_collision_marks_name_the_final_holder() {
 }
 
 /// Review of b6fdab8 (rv_x5): X's `br2` (on `main`) loses to Y's (on `br1`, epoch 2), then
-/// X renames and archives its `br2` (a `branchSet` on `main`). The `branchSet` is inert on
-/// every follower, in either order, and after a rebuild: its branch lost the id.
+/// X renames and archives its `br2` (a `branchSet` on that branch's own log). The two
+/// `branch` records for one id are held by (epoch desc, txHash asc): X's is the loser, and
+/// its whole log, the `branchSet` included, is `ID_COLLISION` (no longer an inert row on
+/// `main`); Y's br2 keeps its name on every follower, in every order, and after a rebuild.
 #[test]
 fn branch_set_after_a_lost_collision_is_inert() {
     let t = tenv();
@@ -1210,8 +1258,15 @@ fn branch_set_after_a_lost_collision_is_inert() {
     g.import().unwrap();
     for s in [&f, &g] {
         assert_eq!(names(s)[2], (br2.clone(), "why".into(), Some(br1.clone())));
-        assert_eq!(ignored(s), ["xb", "xs"], "{:?}", links(s));
-        assert!(warns(s, "BRANCH_RECORDS_IGNORED"));
+        assert_eq!(
+            reasons(s),
+            [
+                ("xb".to_string(), "ID_COLLISION".to_string()),
+                ("xs".to_string(), "ID_COLLISION".to_string())
+            ]
+        );
+        assert!(ignored(s).is_empty(), "{:?}", links(s));
+        assert!(!warns(s, "BRANCH_RECORDS_IGNORED"));
         assert_verifies(s);
     }
     assert_eq!(links(&f), links(&g));

@@ -362,6 +362,13 @@ fn after_sweep(
     }
     let mut out = Vec::with_capacity(branches.len());
     for b in branches {
+        // A branch read-only by its subtree stops; the rest export (`crate::scope`). A
+        // `REMOTE_OWNER` branch exports too: its rows were committed while this folder could
+        // append, and fail-closed refuses new writes, never the export of committed ones
+        // (spec 4 §4.9.4 "Branch authority").
+        if store.import.scopes.contains_key(&b) {
+            continue;
+        }
         if let Some(last) = last_pending(&store.conn, &b)? {
             out.push((b, last));
         }

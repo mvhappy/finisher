@@ -1,7 +1,7 @@
 //! `branch_index` (plan 4B Decision 6, check 9; `super` module docs): the derived history
 //! tables against the log, and every branch directory's segments against the index.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fin_core::branch::BranchInfo;
 use rusqlite::{OptionalExtension, params};
@@ -20,12 +20,14 @@ const LIST: usize = 20;
 type Lists = (Vec<Value>, Vec<Value>, Vec<Value>);
 
 /// The reasons that set a `branch` record aside with its directories (`import::aside`).
-const ASIDE: [&str; 5] = [
+const ASIDE: [&str; 7] = [
     "STALE_EPOCH",
     "SUPERSEDED",
     "DIVERGED_TAIL",
     "MALFORMED",
     "ID_COLLISION",
+    "ORPHANED",
+    "TRANSFERRED",
 ];
 
 /// Pushes `v` while fewer than [`LIST`] are listed; counts every one.
@@ -57,8 +59,9 @@ pub(super) fn check(s: &Subject, f: &Folder) -> Result<(bool, Value), StoreError
     ))
 }
 
-/// The `branches` table against [`derived::compute`]; index rows without any state (the
-/// branch cannot be read); branches with rows but no index row (they refuse writes).
+/// The `branches` table against [`derived::compute`], and the authority rows beside it against
+/// a fresh derivation; index rows without any state (the branch cannot be read); branches with
+/// rows but no index row (they refuse writes).
 fn index(s: &Subject, d: &Derived, count: &mut u64) -> Result<Lists, StoreError> {
     let want: BTreeMap<String, BranchInfo> = d
         .index
@@ -81,6 +84,14 @@ fn index(s: &Subject, d: &Derived, count: &mut u64) -> Result<Lists, StoreError>
                 json!({ "branch": id, "fromLog": w, "stored": h }),
             ),
         }
+    }
+    // The authority rows kept beside the index (`branch::authority`), against the log.
+    for (id, from_log, stored) in branch::authority::drift(s.conn)? {
+        push(
+            &mut drift,
+            count,
+            json!({ "branch": id, "authority": { "fromLog": from_log, "stored": stored } }),
+        );
     }
     let mut stateless = vec![];
     for (id, _) in have.iter().filter(|(_, i)| i.parent.is_some()) {
@@ -273,11 +284,35 @@ fn segments(s: &Subject, f: &Folder, count: &mut u64) -> Result<(Vec<Value>, Lis
         .iter()
         .flat_map(|b| b.chain.iter().map(|(_, h)| h.clone()))
         .collect();
+    // A format-4 branch's record is its own directory's first record (U2 stage 2): its
+    // directory is ahead when its fork point is (on a resolved folder chain, or in the
+    // database), or it forks at 0 from a branch the folder or the database has.
+    let mut firsts = HashMap::new();
+    for (dir, record, segs) in &unknown {
+        let owned: Vec<SegRef> = segs.iter().map(|g| (*g).clone()).collect();
+        if let Some(c) = crate::import::first_records(dir, &owned).remove(*record) {
+            firsts.insert(record.to_string(), c);
+        }
+    }
+    let dirs: HashSet<&str> = f.branches.iter().map(|b| b.branch.as_str()).collect();
+    let index = branch::index::load(s.conn)?;
+    let mut in_db = HashSet::new();
+    for c in firsts.values() {
+        if let Some(h) = &c.fork_hash
+            && held(s, h)?
+        {
+            in_db.insert(h.clone());
+        }
+    }
     let mut grew = true;
     while grew {
         grew = false;
         unknown.retain(|(dir, record, segs)| {
-            if !on_folder.contains(*record) {
+            let starts = firsts.get(*record).is_some_and(|c| match &c.fork_hash {
+                Some(h) => on_folder.contains(h) || in_db.contains(h),
+                None => dirs.contains(c.parent.as_str()) || index.get(&c.parent).is_some(),
+            });
+            if !on_folder.contains(*record) && !starts {
                 return true;
             }
             on_folder.extend(segs.iter().flat_map(|g| g.records().map(hash_bytes)));

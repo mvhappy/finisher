@@ -191,7 +191,10 @@ fn follower_that_applied_a_late_line_rewinds_and_converges() {
     let w = warning(&st, "REWOUND").expect("rewind warning");
     assert!(w.contains("1 record"), "{w}");
     assert!(w.contains("epoch 1") && w.contains("epoch 2"), "{w}");
-    assert!(w.contains(a.server_id()), "the writer: {w}");
+    // The writer by its device hash's first 8 hex (spec 4 §4.9.2 "Privacy").
+    let writer = a.device_hash_for_test();
+    assert!(w.contains(&writer[..8]), "the writer: {w}");
+    assert!(!w.contains(a.server_id()), "no server id: {w}");
     assert!(warning(&st, "SPLIT_BRAIN_SUSPECTED").is_none());
     assert!(matches!(
         f.tx_status("t1").unwrap(),
@@ -222,7 +225,7 @@ fn own_lost_records_are_rewound_too_and_reported_as_own() {
     // Still holding epoch 1, its lost line holds epoch 1: A has itself lost, no rewind.
     let r = e.poll(&mut a);
     assert!(rewound(&r.events).is_empty());
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     a.set_test_lease(1, false); // A's fence catches up: it has lost the lease
     let r = e.poll(&mut a);
     assert_eq!(rewound(&r.events), [(MAIN.to_string(), 2, 2, true, 1)]);
@@ -293,7 +296,7 @@ fn a_winner_no_lease_file_backs_stays_a_chain_fork() {
     let Split { b, mut f, .. } = split(&e, 1, &["t1"], false, &["u1"], Some(5));
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty());
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.generation(MAIN), 0);
     assert_eq!(f.head(MAIN), 2, "nothing un-applied");
     // A claim at the winner's epoch backs it.
@@ -302,7 +305,7 @@ fn a_winner_no_lease_file_backs_stays_a_chain_fork() {
     let r = e.poll(&mut f);
     assert_eq!(rewound(&r.events).len(), 1, "{:?}", r.events);
     assert_eq!(f.head(MAIN), 2);
-    assert_ne!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_ne!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
 }
 
 #[test]
@@ -314,7 +317,7 @@ fn sync_folders_never_rewind() {
     assert!(rewound(&r.events).is_empty());
     let fork = r.imports[0].fork.clone().expect("fork");
     assert_eq!(fork.reason, fin_store::chain::ForkReason::SyncFolder);
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.head(MAIN), 2);
 }
 
@@ -487,7 +490,7 @@ fn a_follower_that_takes_the_lease_still_rewinds_an_older_lost_line() {
     }
     let r = e.poll(&mut f);
     assert_eq!(rewound(&r.events), [(MAIN.to_string(), 2, 1, false, 1)]);
-    assert_ne!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_ne!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.snapshot(MAIN).unwrap(), want);
     e.advance(10);
     e.poll(&mut f);

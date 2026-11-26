@@ -101,7 +101,8 @@ pub(super) struct Hit {
 /// undo, redo or own copy above a compared record, a copy not her own) is compared as another
 /// author's would be. `own_copies` is aligned to `records`; empty: no copy is her own. The
 /// store's cursor stops below the first compared record (`seenThrough`), so the content of
-/// such a record is never taken as seen.
+/// such a record is never taken as seen. A `branch` or `branchSet` record (no ops) is a frame
+/// for every author.
 pub fn own_frames(author: &str, records: &[&CommittedTx], own_copies: &[bool]) -> Vec<bool> {
     let mut compared = false;
     records
@@ -112,12 +113,19 @@ pub fn own_frames(author: &str, records: &[&CommittedTx], own_copies: &[bool]) -
                 c.link.as_deref(),
                 Some(Link::Merge { .. } | Link::CherryPick { .. })
             );
-            let frame = c.tx.author == author
-                && if copy {
-                    own_copies.get(i).copied().unwrap_or(false) && !compared
-                } else {
-                    c.tx.seen_rev.is_some() || !compared
-                };
+            // A `branch` or `branchSet` record carries no ops: a frame for every author
+            // (spec 4 §4.9.2 "Seen-rev").
+            let meta = matches!(
+                c.link.as_deref(),
+                Some(Link::Branch { .. } | Link::BranchSet { .. })
+            );
+            let frame = meta
+                || (c.tx.author == author
+                    && if copy {
+                        own_copies.get(i).copied().unwrap_or(false) && !compared
+                    } else {
+                        c.tx.seen_rev.is_some() || !compared
+                    });
             compared |= !frame;
             frame
         })

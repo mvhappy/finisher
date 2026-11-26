@@ -64,6 +64,8 @@ pub mod read;
 pub mod registry;
 #[path = "review.rs"]
 pub mod review;
+#[path = "server.rs"]
+pub mod server;
 #[path = "session.rs"]
 pub mod session;
 #[path = "style.rs"]
@@ -108,6 +110,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (eval::ORDER, eval::COMMANDS),
     (media::ORDER, media::COMMANDS),
     (cache::ORDER, cache::COMMANDS),
+    (server::ORDER, server::COMMANDS),
     (fonts::ORDER, fonts::COMMANDS),
     (diagnostics::ORDER, diagnostics::COMMANDS),
     (plugin::ORDER, plugin::COMMANDS),
@@ -150,6 +153,7 @@ pub const ROWS: &[&[Row]] = &[
     eval::ROWS,
     media::ROWS,
     cache::ROWS,
+    server::ROWS,
     fonts::ROWS,
     diagnostics::ROWS,
     plugin::ROWS,

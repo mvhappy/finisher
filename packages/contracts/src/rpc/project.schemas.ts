@@ -139,6 +139,8 @@ export const ProjectEventSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("rebuilt"), incarnation: Schema.String }),
   /** A background tick, backup or compaction failed (`fatal`: the engine is gone). */
   Schema.Struct({ type: Schema.Literal("error"), error: FinErrorDataSchema, fatal: Schema.Boolean }),
+  /** The subtree read-only state of `branches` changed (`branches[].readOnly` in the status). */
+  Schema.Struct({ type: Schema.Literal("readOnlyChanged"), branches: Schema.Array(Schema.String) }),
 ]);
 /**
  * fin-store's `EngineEvent` less `applied` (fed to `ops.subscribe`), `lagged` (ends subscribers)

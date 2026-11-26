@@ -180,10 +180,12 @@ fn a_child_waits_on_its_parents_seed() {
     assert!(r.manifests.is_empty(), "{r:?}");
 }
 
-/// #577 "a child branch ever seeds": a child seeds from a snapshot in its own directory (its
-/// records hold no `branch` record of its own; `main`'s does, so `main` seeds below it).
+/// #577 "a child branch ever seeds", U2 stage 2 (spec 4 §4.9.2): a rebuild never seeds a
+/// child from a snapshot (its own first record is its `branch` record, so a seed stops below
+/// it), even with one in its own directory at its head; `main` has no `branch` record, so it
+/// seeds as far as its snapshots go. The child is rebuilt by replay to the same state.
 #[test]
-fn a_child_branch_seeds_from_its_own_snapshot() {
+fn a_child_branch_never_seeds_from_a_snapshot() {
     let e = env();
     let mut a = e.create("a");
     commits(&mut a, 2);
@@ -209,26 +211,23 @@ fn a_child_branch_seeds_from_its_own_snapshot() {
     let hash = tx_hash_at(a.db_path(), &br, head);
     let at = a.project_at(&br, head).unwrap();
     let want = a.project_at(&br, head).unwrap();
-    // `main`: 1 and 2, then the `branch` record at 3.
-    let main_at = |seq: u64| {
-        let h = tx_hash_at(a.db_path(), MAIN, seq);
-        (h, a.project_at(MAIN, seq).unwrap())
-    };
-    let ((h2, at2), (h3, at3)) = (main_at(2), main_at(3));
+    // `main`: 1 and 2; the child: its `branch` record at 3, then 4 to 6.
+    assert_eq!((a.head(MAIN), head), (2, 6));
+    let h2 = tx_hash_at(a.db_path(), MAIN, 2);
+    let at2 = a.project_at(MAIN, 2).unwrap();
     a.close().unwrap();
     write_snapshot(&e.dir, &id, (&br, head, &hash), &at, "x");
     write_snapshot(&e.dir, &id, (MAIN, 2, &h2), &at2, "x");
-    write_snapshot(&e.dir, &id, (MAIN, 3, &h3), &at3, "x");
     let mut b = e.open("b");
     assert_eq!(
         meta(&b, &format!("diffsPending.{br}")),
-        Some(head.to_string()),
-        "the child seeded at its head"
+        None,
+        "the child is not seeded"
     );
     assert_eq!(
         meta(&b, "diffsPending.main"),
         Some("2".to_string()),
-        "main seeds below its branch record"
+        "main seeds at its snapshot"
     );
     e.poll(&mut b);
     assert_eq!(b.project_at(&br, head).unwrap(), want);
