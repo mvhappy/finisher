@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { CallCtx } from "../../src/jobs/kinds.ts";
 import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, processGone, testEngine, until } from "../support/jobs.ts";
-import { unconfinedHost } from "../support/sandbox-env.ts";
+import { sandboxEnv, unconfinedHost, workerEnforced } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -111,6 +111,21 @@ describe("helpers", () => {
     expect(pids?.grandchild).toBeGreaterThan(0);
     // The hook ran after the whole group was gone: the helper and its grandchild too.
     await until(() => gone(pids!.worker) && gone(pids!.grandchild), 10_000);
+  });
+
+  test.runIf(process.platform === "linux")("under_the_worker_row_a_helpers_error_is_its_own", async (ctx) => {
+    // Confined, the `spawn` helper is refused its process and says so in an `error` about the
+    // job it was attached to: the job fails with that error, not with a protocol error (#482).
+    sandboxEnv({ ready: "worker,plugin" });
+    const t = await testEngine();
+    workerEnforced(t.engine.workers().caps, "under_the_worker_row_a_helpers_error_is_its_own", ctx.skip);
+    const v = await t.runJob("test.helper", { helper: "spawn", delayMs: 10_000 }, { maxAttempts: 1 });
+    expect(v.state).toBe("failed");
+    expect(v.error).toMatchObject({
+      code: "HELPER_FAILED",
+      message: expect.stringMatching(/: fork: .*\(os error 1\)$/),
+      details: { helper: "test", code: "IO_ERROR" },
+    });
   });
 
   test("helpers_shut_down_after_result", async () => {

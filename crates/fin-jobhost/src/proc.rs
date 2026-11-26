@@ -81,7 +81,7 @@ impl Read for Gauged {
 /// What the timers and the kills look at.
 pub(crate) struct ProcState {
     pub hello: bool,
-    /// The job last started on it (`send(start)`).
+    /// The job last started on it (`send(start)`) or attached to it (`send(attach)`).
     pub job: Option<String>,
     pub watch: Option<Watch>,
     pub watch_gen: u64,

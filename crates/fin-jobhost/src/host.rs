@@ -162,13 +162,16 @@ impl Host {
     /// Enqueues `msg` (never blocks). A full queue kills the process as hung.
     pub fn send(&self, proc: ProcId, msg: &HostMsg) -> Result<(), SendError> {
         let p = self.inner.proc(proc).ok_or(SendError::Gone)?;
-        // A `start` names the running job before it is queued (the worker may answer before
-        // `send` returns); one that was not queued puts the previous job back.
+        // A `start` (a worker's) or an `attach` (a helper's, Gitea #482) names the running job
+        // before it is queued (the process may answer before `send` returns); one that was not
+        // queued puts the previous job back.
         // Only while it still names this job: whatever named another since is newer.
-        let named = match msg {
-            HostMsg::Start(s) => Some((s.job.id.clone(), p.state().job.replace(s.job.id.clone()))),
+        let job = match msg {
+            HostMsg::Start(s) => Some(&s.job.id),
+            HostMsg::Attach(a) => Some(&a.job),
             _ => None,
         };
+        let named = job.map(|j| (j.clone(), p.state().job.replace(j.clone())));
         let r = p.writer.send(msg);
         // `promote`: from now on the utility limit, whatever the worker does with it.
         if r.is_ok() && matches!(msg, HostMsg::Promote {}) {
