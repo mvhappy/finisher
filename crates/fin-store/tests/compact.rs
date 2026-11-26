@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use fin_core::SCHEMA_VERSION;
 use fin_store::conflict_names::Provider;
+use fin_store::lease::authority::HeldLease;
 use fin_store::names::ManifestName;
 use fin_store::segment::{self, Header, Replaced, Segment};
 use fin_store::storage_kind::StorageKind;
@@ -271,7 +272,13 @@ fn interrupted_at_each_phase_is_safe() {
             let err = fin_core::CoreError::from(a.compact(false).unwrap_err());
             assert_eq!(err.code, "TEST_FAULT", "{point:?}");
         }
-        // The process dies here. A fresh reader sees the whole history, no fork.
+        // The process dies here: its lease is left held, as after a crash (dropped, a store's
+        // lease with nothing unexported is let go and released by its table, U2 stage 3 Task
+        // 5a, racing the reader's open). A fresh reader sees the whole history, no fork.
+        let lease = a.lease().expect("holding");
+        HeldLease::activity(lease)
+            .expect("main's")
+            .set_unexported(true);
         drop(a);
         let mut g = e.open("g");
         assert_eq!(g.head(MAIN), 4, "{point:?}");

@@ -86,6 +86,16 @@ impl LeaseCtl {
 }
 
 impl Store {
+    /// `main` has rows to export while the database holds any unexported, from any run: rows
+    /// an earlier run left behind keep its record unreleased when the lease is let go, as this
+    /// run's commits do (at open and at every acquisition).
+    pub(crate) fn note_unexported_at_rest(&self) {
+        let unexported = crate::export::any_unexported(&self.conn);
+        self.ctl.activity.set_unexported(unexported);
+    }
+}
+
+impl Store {
     /// Takes `main`'s lease over (`fin project takeover [--confirm]`, spec §3.5): see
     /// [`BranchContender::takeover`](crate::lease::branch::BranchContender::takeover) for what `confirm` allows and the `LEASE_TAKEOVER_REFUSED`
     /// reasons. On success an import pass runs before this returns, and the ordering rule
@@ -176,6 +186,7 @@ impl Store {
 
     /// A new lease is in force: block until caught up (module docs).
     fn acquired(&mut self, lease: Box<dyn HeldLease>) {
+        self.note_unexported_at_rest();
         // A database that cannot say counts as knowing nothing: wait.
         let known = crate::db::max_epoch(&self.conn).unwrap_or(0);
         let previous = lease.previous();

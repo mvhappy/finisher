@@ -380,3 +380,33 @@ fn a_lease_let_go_with_rows_unexported_is_left_to_go_stale() {
         );
     }
 }
+
+/// Rows an earlier run of this server left unexported keep `main`'s record unreleased when the
+/// lease is let go, as rows this run committed do (`Activity::set_unexported`, seeded at open
+/// and at every acquisition from the database).
+#[test]
+fn rows_left_unexported_by_an_earlier_run_keep_the_record_unreleased() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/1.mov")]);
+    drop(a); // not exported: the record is left for the restart to re-take
+    let mut a2 = e.open("a");
+    assert!(held_epoch(&a2).is_some(), "re-taken at once");
+    assert!(
+        !integration_support::folder_tx_ids(&e.dir).contains(&"t1".to_string()),
+        "t1 still unexported"
+    );
+    let table = a2.lease().expect("holding").scheduler().clone();
+    a2.set_test_lease(9, true); // a twin or a newer format lets the lease go
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while table.held() > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(table.held(), 0, "let go");
+    let rec = record::decode_branch(&fs::read(leases(&e).join("main.json")).unwrap()).unwrap();
+    assert!(
+        !rec.released,
+        "released with t1 unexported in this server's database: {rec:?}"
+    );
+    assert_eq!(table.released(), 0);
+}

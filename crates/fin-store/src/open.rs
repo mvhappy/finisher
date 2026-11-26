@@ -389,6 +389,7 @@ impl Store {
         crate::history::note_server_id(&self.conn, &self.server_id)?;
         crate::history::ensure_incarnation(&self.conn)?;
         crate::project_file::db_genesis_hash(&self.conn)?;
+        self.note_unexported_at_rest();
         self.try_acquire();
         if self.rebuilt.is_some() {
             self.queue_rebuilt();

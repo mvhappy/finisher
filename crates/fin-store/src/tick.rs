@@ -205,8 +205,10 @@ impl Store {
     /// Flushes the export without waiting for the delay (when writable), then closes the
     /// store. A holder with nothing left unexported releases the lease (`export::close`), so
     /// another server takes it at once; otherwise others wait out its staleness. Dropping a
-    /// `Store` flushes and releases nothing: folder I/O can block for seconds on a network
-    /// share, and a drop must not.
+    /// `Store` flushes nothing and does no folder I/O itself (it can block for seconds on a
+    /// network share, and a drop must not): its lease is let go, and its table's thread
+    /// releases it once nothing of it can write, unless the database still holds rows not yet
+    /// exported, from any run (then it goes stale and the rows stay ours, U2 stage 3 Task 5a).
     pub fn close(mut self) -> Result<ExportReport, StoreError> {
         let now = self.ctl.now();
         export::close(&mut self, now)

@@ -95,6 +95,12 @@ pub(crate) const READBACK_DELAY: std::time::Duration = std::time::Duration::from
 /// A file under our name that will not verify this many times is given up (another name).
 pub(crate) const MAX_FAILED_READS: u32 = 3;
 
+/// Whether the database holds rows not yet exported, from any run (a database that cannot say
+/// counts as yes: nothing is released on a guess).
+pub(crate) fn any_unexported(conn: &rusqlite::Connection) -> bool {
+    pending_branches(conn).map_or(true, |b| !b.is_empty())
+}
+
 #[cfg(test)]
 pub(crate) fn segments_root(project_dir: &Path) -> std::path::PathBuf {
     project_dir.join(".finisher").join("segments")
