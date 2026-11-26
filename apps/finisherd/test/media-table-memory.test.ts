@@ -258,6 +258,10 @@ describe("a look's and a preview frame's sources, after prepare", () => {
       });
       writeFileSync(join(dir, "manifest.json"), JSON.stringify({ version: 1, assets: [] }));
       expect(await lookTables(dir)).toEqual({});
+      // Files it cannot read count nothing; they never fail the look.
+      writeFileSync(join(dir, "snapshot.json"), "{");
+      expect(await lookTables(dir)).toEqual({});
+      expect(await lookTables(join(dir, "missing"))).toEqual({});
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

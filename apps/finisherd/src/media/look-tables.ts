@@ -10,9 +10,15 @@ import { type SourceTables, sourceTables } from "./table-memory.ts";
 
 const obj = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
-/** The sources the job prepared in `inDir` reads (`{tables}` for its `extra`), none when its files say none. */
+/**
+ * The sources the job prepared in `inDir` reads (`{tables}` for its `extra`): none when its files
+ * say none, or cannot be read (best effort: counts it cannot read never fail the job).
+ */
 export async function lookTables(inDir: string): Promise<{ readonly tables?: SourceTables[] }> {
-  const [manifest, snapshot] = await Promise.all(["manifest.json", "snapshot.json"].map(async (f) => JSON.parse(await readFile(join(inDir, f), "utf8")) as unknown));
+  const read = async (f: string): Promise<unknown> => JSON.parse(await readFile(join(inDir, f), "utf8")) as unknown;
+  const files = await Promise.all([read("manifest.json"), read("snapshot.json")]).catch(() => undefined);
+  if (files === undefined) return {};
+  const [manifest, snapshot] = files;
   const listed = obj(manifest)?.assets;
   const assets = obj(obj(obj(snapshot)?.project)?.assets) ?? {};
   if (!Array.isArray(listed)) return {};
