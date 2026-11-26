@@ -5,11 +5,13 @@
 //
 //   node scripts/check-crate-age.mjs [--days N] [--delay-ms MS] [--root DIR]
 //
-// Publication dates never change, so every answer is cached in `target/crate-age-cache.json`
-// (git-ignored); only new name@version pairs hit the network, about one request per second.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+// Publication dates never change, so every answer is cached in `crate-age-cache.json` under the
+// cache root (scripts/cache-root.mjs: `CARGO_TARGET_DIR`, else the user cache dir, never the
+// checkout); only new name@version pairs hit the network, about one request per second.
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ageCachePath } from "./cache-root.mjs";
 import { ALLOW_FILE, loadAllow } from "./dep-age-allow.mjs";
 
 export const DEFAULT_MIN_DAYS = 7;
@@ -152,9 +154,27 @@ export function readCache(path) {
   }
 }
 
-export function writeCache(path, cache) {
+/** Writes through a temp file and a rename, so a concurrent run (the cache root can be shared
+ * between checkouts) never reads a half-written file. On Windows the rename fails with
+ * `EPERM`/`EBUSY` while another process has the file open: tried once more after 50 ms, and on
+ * failure the temp file is removed (the cache is only a cache). `rename` is injectable for
+ * tests. */
+export function writeCache(path, cache, rename = renameSync) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(cache, null, 1) + "\n");
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(cache, null, 1) + "\n");
+  try {
+    try {
+      rename(tmp, path);
+    } catch (e) {
+      if (!["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      rename(tmp, path);
+    }
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 export function option(argv, flag, fallback) {
@@ -176,7 +196,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const manifest = join(root, "Cargo.toml");
   const pins = existsSync(manifest) ? workspacePins(readFileSync(manifest, "utf8")) : [];
   const crates = [...new Map([...locked, ...pins].map((c) => [`${c.name}@${c.version}`, c])).values()];
-  const cachePath = join(root, "target", "crate-age-cache.json");
+  const cachePath = ageCachePath("crate-age-cache.json", { root, env });
   const cache = readCache(cachePath);
   const missing = crates.filter((c) => !cache[`${c.name}@${c.version}`]).length;
   if (missing) console.error(`crate-age: ${missing} of ${crates.length} crates to look up on crates.io (cached: ${crates.length - missing})`);

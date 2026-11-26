@@ -1,5 +1,6 @@
-//! A loopback `CONNECT` proxy for `fin-fetch`'s proxy tests: it records each request line and
-//! `Proxy-Authorization`, then tunnels to the address the request names, answers a fixed status,
+//! A loopback `CONNECT` proxy for `fin-fetch`'s proxy tests: it records each request line, `Host`
+//! and `Proxy-Authorization`, then tunnels to the target the request names (its own DNS answers
+//! every `*.test` name with loopback), answers a fixed status,
 //! or asks for credentials; or misbehaves (a split or bare-`LF` answer, an answer dripped a byte
 //! at a time, TLS terminated at the proxy). Plain, or TLS with its own per-run certificate for
 //! `127.0.0.1`.
@@ -35,6 +36,8 @@ pub struct Request {
     pub line: String,
     /// The `CONNECT` target (`host:port`).
     pub target: String,
+    /// The `Host` header.
+    pub host: Option<String>,
     pub authorization: Option<String>,
 }
 
@@ -136,6 +139,7 @@ fn head<R: BufRead>(r: &mut R) -> Option<Request> {
     let line = line.trim_end().to_string();
     let target = line.split_whitespace().nth(1).unwrap_or("").to_string();
     let mut authorization = None;
+    let mut host = None;
     loop {
         let mut h = String::new();
         if r.read_line(&mut h).ok()? == 0 {
@@ -145,17 +149,31 @@ fn head<R: BufRead>(r: &mut R) -> Option<Request> {
         if h.is_empty() {
             break;
         }
-        if let Some((name, value)) = h.split_once(':')
-            && name.eq_ignore_ascii_case("proxy-authorization")
-        {
-            authorization = Some(value.trim().to_string());
+        if let Some((name, value)) = h.split_once(':') {
+            if name.eq_ignore_ascii_case("proxy-authorization") {
+                authorization = Some(value.trim().to_string());
+            } else if name.eq_ignore_ascii_case("host") {
+                host = Some(value.trim().to_string());
+            }
         }
     }
     Some(Request {
         line,
         target,
+        host,
         authorization,
     })
+}
+
+/// Connects to a `CONNECT` target as the proxy resolves it: a `*.test` name is loopback (the
+/// proxy's DNS, which the client's need not share), anything else as written.
+fn dial(target: &str) -> std::io::Result<TcpStream> {
+    match target.rsplit_once(':') {
+        Some((host, port)) if host.ends_with(".test") => {
+            TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap_or(0)))
+        }
+        _ => TcpStream::connect(target),
+    }
 }
 
 /// The status to answer, `None` to tunnel.
@@ -229,7 +247,7 @@ fn serve_plain(
         }
         _ => {}
     }
-    let Ok(upstream) = TcpStream::connect(&req.target) else {
+    let Ok(upstream) = dial(&req.target) else {
         reply(&mut out, 502);
         return;
     };
@@ -276,7 +294,7 @@ fn serve_tls(
         reply(reader.get_mut(), status);
         return;
     }
-    let Ok(mut upstream) = TcpStream::connect(&req.target) else {
+    let Ok(mut upstream) = dial(&req.target) else {
         reply(reader.get_mut(), 502);
         return;
     };
