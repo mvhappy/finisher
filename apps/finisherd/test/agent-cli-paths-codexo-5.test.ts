@@ -26,13 +26,13 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 /**
  * The file system calls a check may make beyond 3 per listed link (spec §8.6.7 R10): measured on
- * Linux 47 confined and 84 unconfined (2026-11-26); the rest is room, still far below one more call
- * per link (2,000). Linux only: macOS and Windows are unmeasured (Windows also does more `stat`
- * calls, `fileId` not being memoised by one check), so there the bound is a hang guard until the
- * calls are measured (owed, #219).
+ * Linux 47 confined and 84 unconfined, on macOS 59 and 94 (2026-11-26); the rest is room, still far
+ * below one more call per link (2,000). Windows is unmeasured (it also does more `stat` calls,
+ * `fileId` not being memoised by one check), so there the bound is a hang guard until the calls are
+ * measured (owed, #219).
  */
 const CALL_CONSTANT = 150;
-const MEASURED = process.platform === "linux";
+const MEASURED = process.platform === "linux" || process.platform === "darwin";
 /** The unmeasured hosts' wall-clock hang guard: the bound before the call count (7e65fcafa). */
 const HANG_GUARD_MS = 10_000;
 /** The host's env with each file system call counted by kind. */
