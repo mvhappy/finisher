@@ -18,8 +18,28 @@ use seed_support::*;
 /// `a` made six commits; a folder snapshot lies about seq 4; `lied` opened seeded from it,
 /// found the difference and holds the lease.
 fn lied(e: &Env) -> Store {
+    lied_with(e, false).0
+}
+
+/// [`lied`], optionally with a second branch `side` made on `main`'s head (its id is
+/// returned).
+fn lied_with(e: &Env, side: bool) -> (Store, Option<String>) {
     let mut a = e.create("a");
     commits(&mut a, 6);
+    let side = side.then(|| {
+        a.create_branch(fin_store::BranchCreate {
+            tx_id: "side-1".into(),
+            author: "test".into(),
+            name: Some("side".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id
+    });
     let id = a.project_id().to_string();
     let hash = tx_hash_at(a.db_path(), MAIN, 4);
     let at = wrong(a.project_at(MAIN, 4).unwrap());
@@ -29,7 +49,7 @@ fn lied(e: &Env) -> Store {
     assert_eq!(s.last_rebuild().unwrap().seeded_from_snapshot, Some(4));
     poll_until_held(e, &mut s);
     assert!(seed_differs(&s), "{:?}", s.status().warnings);
-    s
+    (s, side)
 }
 
 fn files_starting(dir: &Path, prefix: &str) -> Vec<String> {
@@ -338,6 +358,35 @@ fn a_write_through_the_store_discards_the_build_and_status_says_so() {
     e.advance(61);
     assert_eq!(seed_warning(&s)["rebuild"], "due");
     assert!(rebuild_now(&mut s).is_some());
+}
+
+/// While disconnected (#762) every branch row of the status is read-only by the project's
+/// `DISCONNECTED` reason, answered without the database (precedence: project first).
+#[test]
+fn a_disconnected_status_lists_every_branch_as_read_only_disconnected() {
+    let e = env();
+    let (mut s, side) = lied_with(&e, true);
+    let side = side.unwrap();
+    assert_eq!(s.status().branches.len(), 2);
+    let job = s.take_due_seed_rebuild().expect("due");
+    let out = job.run(&RebuildCancel::default());
+    fin_store::fail_next_rebuild_reconnect_for_test();
+    assert!(s.finish_seed_rebuild(&job, out).is_none());
+    let rows: Vec<_> = s
+        .status()
+        .branches
+        .into_iter()
+        .map(|b| (b.branch, b.read_only.map(|r| (r.reason.code(), r.scope))))
+        .collect();
+    let disconnected = |id: &str| (id.to_string(), Some(("DISCONNECTED", id.to_string())));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.contains(&disconnected(MAIN)), "{rows:?}");
+    assert!(rows.contains(&disconnected(&side)), "{rows:?}");
+    for b in [MAIN, side.as_str()] {
+        let r = s.branch_read_only(b).expect("a reason");
+        assert_eq!(r.reason.code(), "DISCONNECTED");
+        assert_eq!(s.read_only_for(b).map(|r| r.code()), Some("DISCONNECTED"));
+    }
 }
 
 /// A swap whose reconnect fails (#762) leaves no usable connection: every call is refused,

@@ -352,6 +352,14 @@ impl Store {
     /// The branch's own reason, if it has one (`branch` an id or a name): its subtree's,
     /// else `REMOTE_OWNER` (scope: the branch itself).
     pub fn branch_read_only(&self, branch: &str) -> Option<crate::BranchReadOnly> {
+        // No database to ask (#762): the project's reason covers every branch, and outranks
+        // the rest (project > subtree > `REMOTE_OWNER` > lease).
+        if self.phase.disconnected.is_some() {
+            return Some(crate::BranchReadOnly {
+                reason: ReadOnlyReason::Disconnected,
+                scope: branch.to_string(),
+            });
+        }
         let id = self.branch_or_raw(branch);
         let scopes = &self.import.scopes;
         if let Some(s) = scopes.get(branch).or_else(|| scopes.get(&id)) {
@@ -376,6 +384,10 @@ impl Store {
     /// Whether a write could meet a reason that outranks the lease's: a scoped subtree, or a
     /// branch this folder may not append to.
     pub(crate) fn branch_reasons_possible(&self) -> bool {
+        // Disconnected: every branch has one, and nothing can be queried (#762).
+        if self.phase.disconnected.is_some() {
+            return true;
+        }
         if !self.import.scopes.is_empty() {
             return true;
         }

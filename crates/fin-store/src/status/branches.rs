@@ -8,6 +8,9 @@ use crate::{Store, StoreError, db};
 
 impl Store {
     pub(super) fn branch_status(&self) -> Result<Vec<BranchStatus>, StoreError> {
+        if self.phase.disconnected.is_some() {
+            return Ok(self.disconnected_branches());
+        }
         let mut out = vec![];
         let ix = crate::branch::index::load(&self.conn)?;
         // `main` first, then by numeric id (the index's order), then branches without an
@@ -45,5 +48,27 @@ impl Store {
             });
         }
         Ok(out)
+    }
+
+    /// The rows while the database is lost (#762): the branches the head cache knows, `main`
+    /// first, each read-only by the project's `DISCONNECTED` reason. Nothing else about a
+    /// branch (name, parent, generation) is known without the database.
+    fn disconnected_branches(&self) -> Vec<BranchStatus> {
+        let heads = self.heads.borrow();
+        let mut ids: Vec<&String> = heads.keys().collect();
+        ids.sort_by_key(|id| (id.as_str() != crate::MAIN, id.len(), id.as_str().to_owned()));
+        ids.into_iter()
+            .map(|id| BranchStatus {
+                branch: id.clone(),
+                name: id.clone(),
+                parent: None,
+                fork_seq: 0,
+                state: fin_core::branch::BranchState::Active,
+                head: heads.get(id).map_or(0, |h| h.rev),
+                generation: 0,
+                exported_through: 0,
+                read_only: self.branch_read_only(id),
+            })
+            .collect()
     }
 }
