@@ -265,7 +265,8 @@ describe("a remembered ${workspace} deny", () => {
     const env: PathEnv = { ...base, realpathAsync: (p: string) => (asked.push(p), isP1(p) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
     const decision = explain(read(ws("P1", "S1", "notes", "a.md")), S1, env);
     const asksNotes = () => asked.some((p) => p.replace(/\\/g, "/").replace(/\/+$/, "").endsWith("/workspace/S1/notes/secret.md"));
-    for (let i = 0; i < 200 && !asksNotes(); i++) await flush();
+    // (After the project's rule files are read in the path worker, #530: a thread's round trip, not a few turns.)
+    for (let end = Date.now() + 10_000; !asksNotes() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
     expect(asksNotes()).toBe(true);
     expect(asked.some(isP1)).toBe(true);
     release();
