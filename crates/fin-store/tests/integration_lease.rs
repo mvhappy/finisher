@@ -573,3 +573,40 @@ fn a_store_whose_folder_moved_away_takes_no_lease_in_another_project_at_its_path
     // The folder it acquired, where it went, is untouched by the polls.
     assert!(away.join(".finisher").join("lease.json").exists());
 }
+
+#[test]
+fn a_store_whose_folder_moved_away_exports_nothing_into_another_project_at_its_path() {
+    // #401: another project created at the old path by this same server starts at our epoch
+    // (1), so its `lease.json` names our server id and epoch and passes the fence. An export
+    // wrote our records into its folder, and the project then failed to open where it went
+    // (`PROJECT_ORIGINAL_UNREACHABLE`: the database knew a segment that folder lacks).
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let away = e.dir.with_file_name("away");
+    fs::rename(&e.dir, &away).unwrap();
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &e.dir,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    assert_eq!(held_epoch(&b), Some(1), "the newcomer is at our epoch");
+    assert_eq!(e.flush(&mut a), 0, "nothing exported");
+    assert!(
+        segments(&e.dir).is_empty(),
+        "the newcomer's folder untouched"
+    );
+    assert_eq!(held_epoch(&a), None, "the lease let go");
+    assert_eq!(held_epoch(&b), Some(1));
+    // Closed and opened where it went: it exports there.
+    drop(b.close().unwrap());
+    drop(a.close().unwrap());
+    let mut moved = e.try_open_at("a", &away).unwrap();
+    assert_eq!(moved.read_only(), None);
+    assert_eq!(e.flush(&mut moved), 1);
+    assert_eq!(segments(&away).len(), 1);
+}

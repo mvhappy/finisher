@@ -399,9 +399,7 @@ impl Store {
         if let Ok(f) = crate::project_file::read_once_in(self.folder.as_ref())
             && f.id != self.project_id
         {
-            self.ctl.seen = LeaseState::Lost {
-                reason: format!("{} holds project {} now", self.project_dir.display(), f.id),
-            };
+            self.lose_to_another_project(&f.id);
             return false;
         }
         let mut floor = self.segment_floor();
@@ -468,7 +466,7 @@ impl Store {
 
     /// A lease that is no longer held (lost, self-fenced) is dropped: `LEASE_LOST` until the
     /// next acquisition.
-    fn release_lost(&mut self) {
+    pub(crate) fn release_lost(&mut self) {
         if let Some(lease) = self.export.lease.real() {
             self.ctl.seen = lease.state();
             self.ctl.check_error = None;
