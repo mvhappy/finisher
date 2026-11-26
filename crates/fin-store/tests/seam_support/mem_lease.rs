@@ -10,7 +10,7 @@
 //! thread). The shared fence pass (U2 stage 3 Task 4) is one "listing" and one "read" per held
 //! record, counted, with a listing or a read that can be made to fail once; a fence trusts a
 //! pass that covered it within its `max_age`, and otherwise runs one over every lease this
-//! authority holds. What it does not model: storage kinds (no takeover confirmation, no
+//! authority holds (a fresh check, over its own lease only). What it does not model: storage kinds (no takeover confirmation, no
 //! `CONFIRM_REQUIRED`/`STALE_UNCONFIRMED`/`CONTENDED`), claim files (`Previous::claims` stays
 //! empty), damaged records, self-fencing, the server-data lock.
 
@@ -161,8 +161,9 @@ impl Shared {
         }
     }
 
-    /// The fence of `(scope, epoch)`: a pass that covered it up to `max_age` old is trusted
-    /// (`None`: never), else one pass runs over every lease held.
+    /// The fence of `(scope, epoch)`: a pass that covered it up to `max_age` old is trusted,
+    /// else one pass runs over every lease held (`None`: never trusted, and one pass over this
+    /// lease alone).
     fn fenced(&self, scope: &LeaseScope, epoch: u64, max_age: Option<Duration>) -> FenceVerdict {
         let key = (scope.clone(), epoch);
         let held: Vec<(LeaseScope, u64)> = {
@@ -174,7 +175,10 @@ impl Shared {
             }
             p.held
                 .retain(|(_, _, o)| o.upgrade().is_some_and(|o| o.load(SeqCst)));
-            let mut held: Vec<_> = p.held.iter().map(|(s, e, _)| (s.clone(), *e)).collect();
+            let mut held: Vec<_> = match max_age {
+                Some(_) => p.held.iter().map(|(s, e, _)| (s.clone(), *e)).collect(),
+                None => Vec::new(),
+            };
             if !held.contains(&key) {
                 held.push(key.clone());
             }

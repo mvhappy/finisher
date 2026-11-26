@@ -8,11 +8,11 @@
 //! fence of it remains, when the beat thread writes its release ([`Dropped`]; never in `drop`
 //! itself, which would release under an export still past its fence, #429).
 //! Its fence ([`BranchLease::check`]) is its table's shared fence pass
-//! (`super::super::scheduler::pass`): one listing of `leases/` and a read of each held record,
-//! run now over the whole table; [`HeldLease::check_recent`] trusts a pass that covered it
-//! within `max_age` (§3.5's 1 s), and [`BranchLease::quick_check`] stays in memory (the
-//! deadline, and evidence a pass found). A pass that cannot tell refuses the write only
-//! ([`LeaseLost::transient`]). The release's looks ([`Ours`]) stay the lease's own.
+//! (`super::super::scheduler::pass`), run now over this lease alone: one listing of `leases/`
+//! and a read of its record; [`HeldLease::check_recent`] trusts a pass that covered it within
+//! `max_age` (§3.5's 1 s), else runs one over the whole table, and [`BranchLease::quick_check`]
+//! stays in memory (the deadline, and evidence a pass found). A pass that cannot tell refuses
+//! the write only ([`LeaseLost::transient`]). The release's looks ([`Ours`]) stay the lease's own.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +24,7 @@ use super::super::clock::{ServerClock, lock};
 use super::super::names;
 use super::super::record::BranchRecord;
 use super::super::registry;
-use super::super::scheduler::{Handle, LetGo};
+use super::super::scheduler::{Handle, LetGo, Released};
 use super::super::{LeaseLost, LeaseState, Params, Previous};
 use super::ours::{Look, Ours};
 
@@ -178,13 +178,17 @@ impl LetGo for Dropped {
         self.lease.strong_count() == 0
     }
 
-    /// The release, after the same looks as [`BranchLease::release`]: done once marked, or once
-    /// the record is not ours any more; tried again when a look cannot tell or the write fails.
-    fn release(&self) -> bool {
+    /// The release, after the same looks as [`BranchLease::release`]: done once marked (or
+    /// found released), or once the record is not ours any more; our own release torn is
+    /// mended (#55, [`Ours::mend_released`]); tried again when a look cannot tell or the write
+    /// fails.
+    fn release(&self) -> Released {
         match self.ours.verify().and_then(|()| self.ours.no_newer_claim()) {
-            Ok(()) => self.ours.mark_released(),
-            Err(Look::Lost) => true,
-            Err(Look::Unsure) => false,
+            Ok(()) if self.ours.mark_released() => Released::Written,
+            Err(Look::Released) => Released::Written,
+            Err(Look::Torn(seen)) if self.ours.mend_released(&seen) => Released::Written,
+            Err(Look::Lost) => Released::NotOurs,
+            Ok(()) | Err(Look::Torn(_) | Look::Unsure) => Released::Retry,
         }
     }
 }

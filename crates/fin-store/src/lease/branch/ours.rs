@@ -2,6 +2,12 @@
 //! makes and the release itself, which outlive the lease when it is dropped without one (the
 //! beat thread writes that release once nothing of the lease can still write: [`super::held`]).
 //! The lease's fence is its table's shared pass (`super::super::scheduler`), not these looks.
+//!
+//! The release writes in place, so a write cut short (an SMB disconnect) whose put-back failed
+//! too leaves our record torn: every byte that of our record or of it released. That record,
+//! and only that (§3.5's exception for our own torn record, #55), is mended by writing it
+//! released, when no claim above our epoch exists (of any age) and the path still reaches the
+//! folder ([`Ours::mend_released`]).
 
 use std::path::PathBuf;
 
@@ -26,6 +32,10 @@ pub(super) struct Ours {
 pub(super) enum Look {
     /// The record is not this lease's any more (or a young claim above it exists).
     Lost,
+    /// The record is this lease's, released already.
+    Released,
+    /// The record does not decode, even re-read: its bytes, perhaps our own write torn.
+    Torn(Vec<u8>),
     /// The look could not tell.
     Unsure,
 }
@@ -39,8 +49,17 @@ impl Ours {
     pub fn verify(&self) -> Result<(), Look> {
         match record::read_branch_settled(&self.path()) {
             Ok(Seen::Valid(r)) if r == self.mine => Ok(()),
+            Ok(Seen::Valid(r)) if r == self.released() => Err(Look::Released),
             Ok(Seen::Missing | Seen::Valid(_)) => Err(Look::Lost),
-            Err(_) | Ok(Seen::Placeholder | Seen::Corrupt(_)) => Err(Look::Unsure),
+            Ok(Seen::Corrupt(bytes)) => Err(Look::Torn(bytes)),
+            Err(_) | Ok(Seen::Placeholder) => Err(Look::Unsure),
+        }
+    }
+
+    fn released(&self) -> BranchRecord {
+        BranchRecord {
+            released: true,
+            ..self.mine.clone()
         }
     }
 
@@ -64,14 +83,34 @@ impl Ours {
     /// Marks the record released (after the caller's looks passed): whether it reads back so.
     /// A failed write puts our record back (best effort).
     pub fn mark_released(&self) -> bool {
+        self.write_released(true)
+    }
+
+    /// Writes the release over `seen` (the record read, not decoding) when that is provably our
+    /// own release, or its put-back, landed in part (module docs): whether it reads back so.
+    pub fn mend_released(&self, seen: &[u8]) -> bool {
+        let mine = record::encode_branch(&self.mine);
+        let released = record::encode_branch(&self.released());
+        if !record::provably_ours(seen, &mine, &released) {
+            return false;
+        }
+        let claims = claim::list_in(&self.dir, Claims::Branch(&self.branch));
+        claims.is_ok_and(|c| c.iter().all(|c| c.epoch <= self.mine.epoch))
+            && self.write_released(false)
+    }
+
+    /// The release written in place (our record put back after a failed write, if `put_back`),
+    /// unless the path no longer reaches the folder: whether it reads back released.
+    fn write_released(&self, put_back: bool) -> bool {
         if crate::reserved::no_links(&self.dir).is_err() {
             return false;
         }
         let path = self.path();
-        let mut released = self.mine.clone();
-        released.released = true;
+        let released = self.released();
         if fsio::write_in_place(&path, &record::encode_branch(&released)).is_err() {
-            let _ = fsio::write_in_place(&path, &record::encode_branch(&self.mine));
+            if put_back {
+                let _ = fsio::write_in_place(&path, &record::encode_branch(&self.mine));
+            }
             return false;
         }
         matches!(record::read_branch_settled(&path), Ok(Seen::Valid(r)) if r == released)

@@ -516,3 +516,179 @@ fn a_let_go_lease_lost_by_evidence_is_never_released_over_the_new_holder() {
     assert_eq!(f.record("br1"), rival);
     assert_eq!(t.released(), 0, "nothing of ours was released");
 }
+
+// --- review fixes: let-go entries, a pass outliving a failed beat, a fresh check's cost ------
+
+/// Waits (real time, up to 5 s) until `f` holds.
+fn eventually(what: &str, f: impl Fn() -> bool) {
+    let until = std::time::Instant::now() + s(5);
+    while !f() {
+        assert!(std::time::Instant::now() < until, "timed out: {what}");
+        std::thread::sleep(ms(2));
+    }
+}
+
+/// Overwrites `b`'s record with `bytes`, in place.
+fn overwrite(f: &Folder, b: &str, bytes: &[u8]) {
+    let path = f.leases().join(names::branch_record(b));
+    fin_store::fsio::write_in_place(&path, bytes).unwrap();
+}
+
+/// A let-go lease's record that no pass can read protects nothing (no fence of it remains): it
+/// fails no beat, so the table outlives its self-fence deadline (2×TTL) with main held. Its
+/// release waits: the damage is no write of ours, so nothing is written over it.
+#[test]
+fn a_let_go_branchs_unreadable_record_fails_no_beat() {
+    let f = folder();
+    let mut held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let br1 = held.pop().unwrap();
+    let fence = br1.fence();
+    drop(br1);
+    let path = f.leases().join(names::branch_record("br1"));
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[10] ^= 0xff;
+    overwrite(&f, "br1", &bytes);
+    drop(fence);
+    let failed = t.failed_beats();
+    for _ in 0..12 {
+        beat_after(&f.c, &t, s(5));
+    }
+    assert!(t.lost().is_none(), "fenced: {:?}", t.lost());
+    assert_eq!(t.failed_beats(), failed, "no beat failed");
+    assert_eq!(held[0].check().unwrap(), held[0].epoch());
+    assert_eq!(
+        (t.released(), t.held()),
+        (0, 2),
+        "br1 waits, nothing written"
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+/// Our own release torn (#55, §3.5): a record whose every byte is the lease's record or that
+/// record released is mended by step 5, written released, and another server takes it at once.
+#[test]
+fn a_let_go_release_torn_by_our_own_write_is_mended() {
+    let f = folder();
+    let mut held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let br1 = held.pop().unwrap();
+    let fence = br1.fence();
+    drop(br1);
+    let mine = f.record("br1");
+    let mut released = mine.clone();
+    released.released = true;
+    let (old, new) = (
+        record::encode_branch(&mine),
+        record::encode_branch(&released),
+    );
+    let cut = old.iter().zip(&new).position(|(o, n)| o != n).unwrap() + 1;
+    let mut torn = old.to_vec();
+    torn[..cut].copy_from_slice(&new[..cut]);
+    assert!(
+        record::decode_branch(&torn).is_none(),
+        "the mix must not decode"
+    );
+    overwrite(&f, "br1", &torn);
+    drop(fence);
+    eventually("step 5 mends br1's release", || t.released() == 1);
+    assert_eq!(f.record("br1"), released);
+    assert_eq!((t.held(), t.let_go_not_ours()), (1, 0));
+    assert!(t.lost().is_none());
+}
+
+/// A let-go lease whose record another server took before step 5 came to release it is counted
+/// apart from the releases written: nothing of ours was written.
+#[test]
+fn a_let_go_lease_taken_before_its_release_is_not_counted_released() {
+    let f = folder();
+    let mut held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let br1 = held.pop().unwrap();
+    let fence = br1.fence();
+    drop(br1);
+    f.rival_takes("br1");
+    let rival = f.record("br1");
+    // No beat (the clock stands still): step 5 is the first to look.
+    drop(fence);
+    eventually("step 5 drops br1", || t.held() == 1);
+    assert_eq!((t.released(), t.let_go_not_ours()), (0, 1));
+    assert_eq!(f.record("br1"), rival);
+}
+
+/// A let-go lease a pass found evidence against leaves nothing behind: its `Drop` already ran,
+/// so no one would ever clear an eviction kept for it.
+#[test]
+fn a_let_go_lease_evicted_by_a_pass_keeps_no_eviction() {
+    let f = folder();
+    let mut held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let br1 = held.pop().unwrap();
+    let fence = br1.fence();
+    drop(br1);
+    f.rival_takes("br1");
+    beat_after(&f.c, &t, s(5));
+    assert_eq!(t.held(), 1);
+    assert_eq!(t.evictions_for_test(), 0);
+    drop(fence);
+}
+
+/// §3.5: after a failed beat the next commit runs a full check, including when a pass was still
+/// running as the beat failed: that pass is not stored as trust.
+#[test]
+fn a_pass_running_when_the_beat_failed_is_not_trusted() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    beat_after(&f.c, &t, s(5));
+    // Past the beat's pass's window, so main's next check_recent runs a pass of its own.
+    f.c.advance(s(2));
+    // br1's read is torn 10 times (10 real 20 ms re-reads), then settles: a slow pass.
+    fault_branch_record_reads_for_test(&f.leases(), "br1", 0, ReadFault::Torn, 10);
+    let r0 = f.io().1;
+    let mut held: Vec<Arc<dyn HeldLease>> = held.into_iter().map(Arc::from).collect();
+    let _br1 = held.pop().unwrap();
+    let main = held.pop().unwrap();
+    let m2 = main.clone();
+    let th = std::thread::spawn(move || m2.check_recent(WINDOW).is_ok());
+    while f.io().1 < r0 + 2 {
+        std::thread::yield_now();
+    }
+    // The pass is running (br1 re-reading). The beat now fails.
+    t.fail_beats(1);
+    let failed = t.failed_beats();
+    f.c.advance(s(5));
+    eventually("the beat fails", || t.failed_beats() > failed);
+    assert!(
+        !th.is_finished(),
+        "the pass ended before the beat failed: rerun"
+    );
+    assert!(th.join().unwrap());
+    let io = f.io();
+    assert!(main.check_recent(s(10)).is_ok());
+    assert_eq!(
+        f.io().0 - io.0,
+        1,
+        "trusted a pass running when the beat failed"
+    );
+}
+
+/// A fresh check (`check`, no `max_age`) passes its own lease and the listing only: the
+/// table-wide pass is for `check_recent` and the beat.
+fn a_fresh_check_reads_its_own_record_only(f: &dyn Fixture) {
+    let held = take_n(f, 5);
+    let (l0, r0) = f.io();
+    assert_eq!(held[2].check().unwrap(), held[2].epoch());
+    let (l1, r1) = f.io();
+    assert_eq!((l1 - l0, r1 - r0), (1, 1), "one listing, one record read");
+}
+
+#[test]
+fn a_fresh_check_reads_its_own_record_only_on_the_folder() {
+    a_fresh_check_reads_its_own_record_only(&folder());
+}
+
+#[test]
+fn a_fresh_check_reads_its_own_record_only_on_the_double() {
+    a_fresh_check_reads_its_own_record_only(&mem());
+}

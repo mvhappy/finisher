@@ -12,11 +12,17 @@
 //!   error (`LEASE_CHECK`) fails it for every branch. The lease stands; its fences refuse
 //!   (`transient`) until a pass covers it again.
 //!
+//! A lease let go and waiting for its release (step 5 of the beat) is judged too, so evidence
+//! drops its release, but a pass that cannot tell for it fails nothing: no fence of it remains,
+//! so its check protects no write.
+//!
 //! The table stores, per entry, when a pass last found it held: a fence trusts that for its
 //! `max_age` (a commit's 1 s, §3.5), and otherwise runs one pass over the whole table, under the
 //! table's pass lock, so leases asking together share it rather than each running its own. A
-//! failed pass for a branch, or a failed beat, leaves nothing of it to trust. Passes never run
-//! under the table's state lock (nor, the store's contract, under its database lock).
+//! fresh check (no `max_age`) runs one over its own lease only: the listing and its record. A
+//! failed pass for a branch, or a failed beat, leaves nothing of it to trust, nor does a pass
+//! that was still running when a beat failed (§3.5). Passes never run under the table's state
+//! lock (nor, the store's contract, under its database lock).
 
 use std::time::{Duration, Instant};
 
@@ -42,7 +48,8 @@ impl Handle {
     }
 
     /// The fence of `(branch, epoch)`: the verdict of a pass that covered it up to `max_age`
-    /// old (`None`: never trusted), else of one pass run now over the whole table.
+    /// old, else of one pass run now over the whole table (`None`: never trusted, and one pass
+    /// run now over this lease alone).
     pub(crate) fn fence(
         &self,
         branch: &str,
@@ -63,7 +70,10 @@ impl Handle {
                 return FenceVerdict::Held;
             }
         }
-        let mut held = entries(&self.shared);
+        let mut held = match max_age {
+            Some(_) => entries(&self.shared),
+            None => Vec::new(),
+        };
         if !held.contains(&entry) {
             held.push(entry.clone());
         }
@@ -89,22 +99,28 @@ fn entries(s: &Shared) -> Vec<Entry> {
 }
 
 /// Step 2 of the beat: one pass over the table, applied. `Err` when it failed for any branch
-/// (no evidence: a failed beat, §3.5); evidence against a branch only loses that branch.
+/// still held (no evidence: a failed beat, §3.5); evidence against a branch only loses that
+/// branch. A lease let go fails nothing (module docs).
 pub(super) fn step(s: &Shared) -> Result<(), ()> {
     let _one = lock(&s.passing);
     let held = entries(s);
     let pass = run(s, &held);
-    let failed = pass.check_error.is_some()
-        || pass
-            .verdicts
-            .iter()
-            .any(|(_, _, v)| matches!(v, FenceVerdict::Unsure(_)));
+    let st = lock(&s.state);
+    let let_go = |b: &str, e: u64| st.let_go.iter().any(|p| p.entry.0 == b && p.entry.1 == e);
+    let failed = pass.verdicts.iter().any(|(scope, e, v)| {
+        let super::super::authority::LeaseScope::Branch(b) = scope else {
+            return false;
+        };
+        matches!(v, FenceVerdict::Unsure(_)) && !let_go(b, *e)
+    });
     if failed { Err(()) } else { Ok(()) }
 }
 
 /// One pass (module docs) over `held`, applied to the table. The caller holds `passing`.
 fn run(s: &Shared, held: &[Entry]) -> FencePass {
     let started = s.now();
+    // A beat failing from here on fails this pass too (`apply`).
+    let failed_beats = lock(&s.state).failed;
     let listing = claim::list_branches(&s.dir);
     let server_ms = lock(&s.clock).now_server_ms(s.now());
     let pass = match listing {
@@ -136,7 +152,7 @@ fn run(s: &Shared, held: &[Entry]) -> FencePass {
             }
         }
     };
-    apply(s, started, &pass);
+    apply(s, started, failed_beats, &pass);
     pass
 }
 
@@ -188,10 +204,14 @@ fn judge(
     }
 }
 
-/// Stores `pass` (begun at `started`) in the table: trust for the leases found held, none for
-/// those it could not tell, and evidence evicts its lease (and any release owed to it).
-fn apply(s: &Shared, started: Instant, pass: &FencePass) {
+/// Stores `pass` (begun at `started`, after `failed_beats` failed beats) in the table: trust
+/// for the leases found held unless a beat failed meanwhile (§3.5: the next fence runs a full
+/// check), none for those it could not tell, and evidence evicts its lease (and any release
+/// owed to it). A lease let go is only dropped: its `Drop` ran, so nothing would ever unregister
+/// an eviction kept for it, and its fences refuse already.
+fn apply(s: &Shared, started: Instant, failed_beats: u64, pass: &FencePass) {
     let mut st = lock(&s.state);
+    let trusted = st.failed == failed_beats;
     for (scope, e, v) in &pass.verdicts {
         let super::super::authority::LeaseScope::Branch(b) = scope else {
             continue;
@@ -201,17 +221,21 @@ fn apply(s: &Shared, started: Instant, pass: &FencePass) {
             continue;
         }
         match v {
-            FenceVerdict::Held => {
+            FenceVerdict::Held if trusted => {
                 st.trust.insert(entry, started);
             }
+            FenceVerdict::Held => {}
             FenceVerdict::Unsure(_) => {
                 st.trust.remove(&entry);
             }
             FenceVerdict::Lost(why) => {
                 st.trust.remove(&entry);
                 st.leases.remove(&entry);
+                let owed = st.let_go.len();
                 st.let_go.retain(|p| p.entry != entry);
-                st.evicted.insert(entry, why.clone());
+                if st.let_go.len() == owed {
+                    st.evicted.insert(entry, why.clone());
+                }
             }
         }
     }

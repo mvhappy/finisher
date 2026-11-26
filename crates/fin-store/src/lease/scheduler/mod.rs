@@ -41,7 +41,7 @@ use std::time::Instant;
 mod let_go;
 mod pass;
 
-pub(crate) use let_go::LetGo;
+pub(crate) use let_go::{LetGo, Released};
 use let_go::{Pending, releases};
 
 use super::beat::{self, Beat};
@@ -128,8 +128,10 @@ struct State {
     counter: u64,
     beats: u64,
     failed: u64,
-    /// Leases let go that step 5 released.
+    /// Leases let go whose release step 5 wrote (or found written).
     released: u64,
+    /// Leases let go whose record step 5 found another's: nothing written.
+    not_ours: u64,
     fail_next: u32,
     stop: bool,
     exited: bool,
@@ -455,7 +457,8 @@ fn beat_until_stopped(s: &Shared) {
                     next = stamped + s.params.heartbeat;
                 }
                 Err(Failed::Retry) => {
-                    // §3.5: the next fence runs a pass rather than trust one from before.
+                    // §3.5: the next fence runs a pass rather than trust one from before, or
+                    // one still running (`failed` is what a pass checks before storing trust).
                     st.trust.clear();
                     st.failed += 1;
                     next = s.now() + RETRY_AFTER;
