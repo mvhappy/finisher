@@ -27,7 +27,7 @@ export interface Pools {
   snapshot(): PoolView[];
 }
 
-const NAME = /^(cpu|gpu|hwenc|net|io:[A-Za-z0-9._:-]{1,128})$/;
+const NAME = /^(cpu|gpu|hwenc|net|probe|io:[A-Za-z0-9._:-]{1,128})$/;
 
 /** How many slots of each pool `names` asks for. */
 export function slotCounts(names: ReadonlyArray<string>): Map<string, number> {
@@ -74,7 +74,10 @@ export function makePools(sizes: Readonly<Record<string, number>> = {}): Pools {
   return pools;
 }
 
-/** `cpu` = max(1, cores − 1), `gpu` 1, `hwenc` 2 (sub-project 6 resizes it), `net` 4. */
+/**
+ * `cpu` = max(1, cores − 1), `gpu` 1, `hwenc` 2 (sub-project 6 resizes it), `net` 4, `probe` 2
+ * (the cold `media.probe` workers of up to 3 GiB each, MEDIAIO-2 part 2).
+ */
 export function defaultPools(cores: number): Pools {
-  return makePools({ cpu: Math.max(1, Math.floor(cores) - 1), gpu: 1, hwenc: 2, net: 4 });
+  return makePools({ cpu: Math.max(1, Math.floor(cores) - 1), gpu: 1, hwenc: 2, net: 4, probe: 2 });
 }

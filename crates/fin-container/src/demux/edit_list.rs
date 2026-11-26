@@ -236,7 +236,7 @@ pub(crate) struct AudioTiming {
     pub frames: u64,
 }
 
-/// The presentation of an audio track of `samples` at `rate` under `edits` (not empty).
+/// The presentation of an audio track of `ticks` media ticks at `rate` under `edits` (not empty).
 ///
 /// Every presentation position is the edit list's movie time from its origin, rounded down to
 /// a sample once: a run starts where its edit does and never outlasts it, so rounding never
@@ -247,7 +247,7 @@ pub(crate) struct AudioTiming {
 /// where the next starts, so it does not read as going back. A presentation position past
 /// `i64` is `MEDIA_CORRUPT`.
 pub(crate) fn audio_timing(
-    samples: &[Sample],
+    ticks: u64,
     edits: &[Edit],
     media_ts: u32,
     movie_ts: u32,
@@ -259,7 +259,7 @@ pub(crate) fn audio_timing(
         u128::from(media_ts.max(1)),
         u128::from(movie_ts.max(1)),
     );
-    let ticks: u128 = samples.iter().map(|s| u128::from(s.duration)).sum();
+    let ticks = u128::from(ticks);
     let total = (ticks * rate / media_ts).min(u64::MAX as u128) as u64;
     // A position in the presentation: within `i64`, as the duration it becomes must be.
     let position = |n: u128| {
@@ -317,6 +317,10 @@ pub(crate) fn audio_timing(
 mod tests {
     use super::*;
 
+    fn ticks_of(samples: &[Sample]) -> u64 {
+        samples.iter().map(|s| u64::from(s.duration)).sum()
+    }
+
     /// MEDIAIO-4: 1,024 edits that each present all of a track of 2.2 M samples of `u32::MAX`
     /// ticks sum past `i64` (a panic in debug builds and a wrapped length in release ones,
     /// when the lengths were summed): `MEDIA_CORRUPT`.
@@ -332,10 +336,10 @@ mod tests {
             };
             MAX_EDITS as usize
         ];
-        let e = audio_timing(&samples, &edits, 1, 1, 1).unwrap_err();
+        let e = audio_timing(ticks_of(&samples), &edits, 1, 1, 1).unwrap_err();
         assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}");
         // One such edit is fine.
-        let t = audio_timing(&samples, &edits[..1], 1, 1, 1).unwrap();
+        let t = audio_timing(ticks_of(&samples), &edits[..1], 1, 1, 1).unwrap();
         assert_eq!(
             t.runs,
             [AudioRun {
@@ -361,7 +365,7 @@ mod tests {
                 media_time: Some(8 + 147 * k),
             })
             .collect();
-        let t = audio_timing(&samples, &edits, 44_100, 1001, 48_000).unwrap();
+        let t = audio_timing(ticks_of(&samples), &edits, 44_100, 1001, 48_000).unwrap();
         assert_eq!(t.runs.len(), 1000);
         assert_eq!(t.frames, 47_952);
         for (k, r) in t.runs.iter().enumerate() {
@@ -390,7 +394,7 @@ mod tests {
                 media_time: Some(440),
             },
         ];
-        let t = audio_timing(&samples, &edits, 44_100, 1001, 48_000).unwrap();
+        let t = audio_timing(ticks_of(&samples), &edits, 44_100, 1001, 48_000).unwrap();
         assert!(
             t.runs.windows(2).all(|w| w[1].from >= w[0].to),
             "{:?}",

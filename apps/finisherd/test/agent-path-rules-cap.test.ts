@@ -2,17 +2,16 @@
 // `MAX_TARGETS` targets, or an oversized one, is still spelled and matched path by path, so it
 // meets only the rules its paths meet, but nothing about it is lifted; past `TARGETS_HARD_MAX`
 // it fails closed. A rule whose folder never answered holds for every request (#289 review).
-// Virtual I/O and a controlled probe clock throughout: the request probes' 100 ms wait never
-// passes during a test, so it never decides a policy assertion here.
+// Virtual I/O throughout: the request's paths resolve in-process (`path-worker.ts`), so no
+// deadline decides a policy assertion here.
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PathEnv } from "../src/agent/cli-paths.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
 import { MAX_TARGETS, RESOLVE_TTL_MS, TARGETS_HARD_MAX } from "../src/agent/path-rules.ts";
 import { providerPermissions, type ProviderRequest, TOOL_TEXT_MAX } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
-import { flush, manualProbeClock } from "./support/probe-clock.ts";
+import { flush } from "./support/flush.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
 const PROJ = "/v/proj";
@@ -62,13 +61,6 @@ function fsCtl() {
     },
   };
 }
-
-// The request probes' clock stands still: their wait never passes (their virtual I/O always answers).
-let restoreClock: () => void;
-beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
-});
-afterEach(() => restoreClock());
 
 const session = { id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "user", source: "test", createdAt: 0 });

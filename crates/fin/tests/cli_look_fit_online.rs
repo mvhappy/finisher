@@ -52,7 +52,7 @@ fn a_default_look_on_a_4k_timeline_fits_both_caps_keeping_the_aspect() {
         "{doc}"
     );
     // The file agrees (IHDR), and the opaque frame is RGB (colour type 2).
-    let file = frame["file"].as_str().expect("a file");
+    let file = frame["path"].as_str().expect("a path");
     let png = std::fs::read(dir.join(file)).expect("the frame's file");
     assert_eq!(&png[12..16], b"IHDR");
     let ihdr = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());

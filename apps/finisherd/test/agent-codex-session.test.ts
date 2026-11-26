@@ -334,7 +334,7 @@ describe("the instance", () => {
     const asked: string[] = [];
     const port = { request: (r: ServerRequest) => Effect.sync(() => (asked.push(r.method), { error: { code: -32601, message: "stub" } })), respond: () => null, interrupting: async () => {}, closed: () => {} } as unknown as CodexRequestPort;
     const i = CodexInstance.start({ instance: "01I0000000000000000000000C", sink: { offer: (e) => void events.push(e), end: () => {} }, child, rpc, check: () => null, requests: () => port, mode: "manual", tools: { commands: true, patches: true, webSearch: false }, catchUpMs: 50, ref: () => null });
-    expect(i.verify({} as InstanceFacts, "thread-1")).toBeNull();
+    expect(i.verify({} as InstanceFacts, "thread-1", { roots: [], real: new Map() })).toBeNull();
     const request = { method: "item/commandExecution/requestApproval", id: 7, params: {} } as unknown as ServerRequest;
     // Caught up (nothing read before it): served at once, no notice.
     await Effect.runPromise(served!.request(request));

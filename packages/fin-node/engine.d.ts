@@ -260,6 +260,14 @@ export declare class Engine {
   pauseAutoSeedRebuildForTest(ms: number): void;
   /** @internal Test builds only: whether an in-session seed rebuild is running. */
   autoSeedRebuildRunningForTest(): boolean;
+  /** @internal Test builds only: the next in-session seed rebuild's reconnect after its swap fails (#762). */
+  failNextSeedRebuildReconnectForTest(): void;
+  /** @internal Test builds only: the next reap of a running automatic backup waits, holding its slot, until a long call has the store and the backup has finished. */
+  holdNextBackupReapForTest(): void;
+  /** @internal Test builds only: the automatic backups started, and the outcomes told to the store. */
+  autoBackupCountsForTest(): [started: number, reported: number];
+  /** @internal Test builds only: where a reap armed by `holdNextBackupReapForTest` is (`inOrder`: a long call took the store while the backup ran, and it finished meanwhile). */
+  backupReapHoldForTest(): "off" | "armed" | "holding" | "inOrder" | "outOfOrder";
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch: string, fromRev: number): void;
   /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */

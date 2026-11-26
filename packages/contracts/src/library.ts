@@ -11,6 +11,7 @@
 import { Schema, SchemaTransformation } from "effect";
 import { ChallengeField } from "./auth.ts";
 import { JobStateSchema, JobViewSchema, ProgressSchema } from "./jobs.ts";
+import { stored } from "./generated/schemas.ts";
 import { wildcardList } from "./wire-shapes.ts";
 
 export const LIBRARY_STORAGES = ["local", "network", "sync"] as const;
@@ -145,7 +146,7 @@ export type LibraryAddResult = typeof LibraryAddSuccess.Type;
 
 /** `library.remove` (`library.admin`): cancels its jobs and deletes its catalog; the files under the root are never touched. */
 export const LibraryRemovePayload = Schema.Struct({ id: LibraryRef, challenge: ChallengeField });
-export const LibraryRemoveSuccess = Schema.Struct({});
+export { EmptySuccess as LibraryRemoveSuccess } from "./rpc-results.ts";
 
 /**
  * `library.set`: `name`, `include`, `exclude`, `kinds`, `scan`, `paused` and `stages` need
@@ -234,7 +235,8 @@ export const LibraryFileSchema = Schema.Struct({
   fp: Schema.NullOr(Schema.String),
   /** `blake3:…`, once hashed on demand. */
   fullHash: Schema.NullOr(Schema.String),
-  probe: Schema.Unknown,
+  /** fin-probe's `Probe` as stored (`null` until probed): a stored type, kept whole (#740). */
+  probe: Schema.NullOr(stored<unknown>("Probe")),
   probeVersion: Schema.NullOr(Schema.Number),
   durationMs: Schema.NullOr(Schema.Number),
   width: Schema.NullOr(Schema.Number),
@@ -291,7 +293,23 @@ export const LibraryFilePayload = Schema.Struct({
   path: Schema.optional(Schema.String),
   fileId: Schema.optional(Schema.Number),
 });
-export const LibraryFileSuccess = Schema.Struct({ file: LibraryFileSchema, stages: Schema.Array(Schema.Unknown) });
+/**
+ * A file's stage row as the catalogue keeps it (`stages`, #771): the stage, its version (the
+ * catalogue's `TEXT` column: a string, as every other `version`), its state, the failed job's
+ * error `code`, the job, the attempts so far and when the row last changed (ms).
+ */
+export const LibraryStageRowSchema = Schema.Struct({
+  stage: Schema.String,
+  version: Schema.String,
+  state: Schema.String,
+  code: Schema.NullOr(Schema.String),
+  jobId: Schema.NullOr(Schema.String),
+  attempts: Schema.Number,
+  updatedAt: Schema.Number,
+});
+export type LibraryStageRow = typeof LibraryStageRowSchema.Type;
+/** `stages`: the file's stage rows (`LibraryStageRowSchema`). */
+export const LibraryFileSuccess = Schema.Struct({ file: LibraryFileSchema, stages: Schema.Array(LibraryStageRowSchema) });
 
 const RangeSchema = Schema.Struct({ min: Schema.optional(Schema.Number), max: Schema.optional(Schema.Number) });
 

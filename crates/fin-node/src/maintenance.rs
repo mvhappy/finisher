@@ -251,7 +251,9 @@ fn tick(inner: &Shared) -> bool {
 /// by step. `false` once the engine is dead. A panic in a step under the mutex is handled by
 /// `Access::with`; one in the folder I/O between steps (the store not held) ends here, the
 /// same way: the store is dropped (`Panicked`) and a fatal `error` event emitted. A failure is
-/// a non-fatal `error` event. `first`: the first step is where the test tick panic fires.
+/// a non-fatal `error` event, but for a store whose database was not reopened after a rebuild
+/// (`DB_ERROR {reason: DISCONNECTED}`, #762): fatal, and maintenance ends, so the server drops
+/// the engine and the next call opens the project again. `first`: the first step is where the test tick panic fires.
 pub(crate) fn phased(
     inner: &Shared,
     first: bool,
@@ -270,8 +272,9 @@ pub(crate) fn phased(
         Ok(Ok(())) => true,
         Ok(Err(e)) => {
             let e: CoreError = e.into();
-            inner.events.emit(error_json(&json!(e), false));
-            true
+            let fatal = e.code == "DB_ERROR" && e.details["reason"] == "DISCONNECTED";
+            inner.events.emit(error_json(&json!(e), fatal));
+            !fatal
         }
         Err(payload) => {
             let mut guard = lock(&inner.state);

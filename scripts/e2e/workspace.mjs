@@ -202,7 +202,7 @@ export async function run() {
     if (gpu) {
       const shot = ok(look, "fin look");
       // The frame's file is a host path (`\` on Windows, #719).
-      need((shot.stills ?? []).some((f) => String(f.file).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
+      need((shot.stills ?? []).some((f) => String(f.path).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
       ok(short, "the 2-minute render");
       need(readdirSync(join(project, "workspace", "shared", "exports")).some((f) => f.endsWith(".mp4") && f !== "long.mp4"), "the 2-minute render's file is in shared/exports");
     } else {

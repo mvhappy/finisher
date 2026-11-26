@@ -56,7 +56,8 @@ import type { CodexModelCache } from "./models.ts";
 import { codexInstanceNotices } from "./notices.ts";
 import { type CodexItems, codexPermissions, type CodexRequestPort } from "./permissions.ts";
 import { type CodexProbeResult, checkInstance, codexProbeFlagsHash, completeProbe, type InstanceFacts, probeCodex } from "./probe.ts";
-import { codexHomeSpellings } from "./probe-check.ts";
+import { type AgentPlaces, codexHomeSpellings, instancePaths, isPlaces, type Placer } from "./probe-check.ts";
+import { placerFor } from "./agent-places.ts";
 import { codexRpc } from "./rpc.ts";
 import { CLOSE_EXIT_WAIT_MS, CodexInstance } from "./session.ts";
 
@@ -107,7 +108,9 @@ export interface CodexDeps {
   /** Codex's known-safe commands, for the manual-mode backstop (default: the pin's, none; tests). */
   readonly knownSafe?: (argv: readonly string[]) => boolean;
   /** The instance's check (default `checkInstance` against its plan). */
-  readonly check?: (facts: InstanceFacts, plan: CodexLaunch) => FinError | null;
+  readonly check?: (facts: InstanceFacts, plan: CodexLaunch, places: AgentPlaces) => FinError | null;
+  /** Places the agent's roots and the instance's listed paths off the event loop (tests); default `placerFor(plan)`. */
+  readonly place?: (plan: CodexLaunch) => Placer;
   /** Decision 12's idle close (default: `agents.codex.idleCloseS`, 300 s); ≤ 0 never. */
   readonly idleCloseMs?: number;
   /** Decision 16's waits (tests shorten them). */
@@ -246,7 +249,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
         sink,
         child,
         rpc,
-        check: (facts) => check(facts, plan),
+        check: (facts, places) => check(facts, plan, places),
         requests: (emit, items) => factory(emit, { rerun, items, tools: plan.tools }),
         mode,
         tools: plan.tools,
@@ -269,14 +272,16 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       if (hs._tag === "Failure") return yield* refuse(hs.failure);
       if (hs.success === late) return yield* refuse(finError("PROVIDER_PROTOCOL", "Codex did not answer its start-up requests in time", { harness: "codex", reason: "handshakeTimeout", timeoutMs: ms }));
       const { facts, threadId, models } = hs.success;
-      // The check: nothing of the instance reached the runtime before it passed.
-      const failed = i.verify(facts, threadId);
+      // Its paths placed off the event loop (#530), then the check: nothing of the instance reached the runtime before it passed.
+      const places = yield* Effect.promise(() => (deps.place ?? placerFor)(plan)(instancePaths(facts)));
+      if (!isPlaces(places)) return yield* refuse(places);
+      const failed = i.verify(facts, threadId, places);
       if (failed !== null) return yield* refuse(failed);
       named = threadId;
       if (models.length > 0) deps.models.recordInstanceModels(d.version, d.accountHash ?? UNKNOWN_ACCOUNT, models);
       if (found.initPending === true) {
         const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer };
-        void Effect.runPromise(Effect.result(completeProbe(deps.sandbox.serverData, key, facts, plan))).then((r) => {
+        void Effect.runPromise(Effect.result(completeProbe(deps.sandbox.serverData, key, facts, plan, (deps.place ?? placerFor)(plan)))).then((r) => {
           if (r._tag === "Failure") log("codex probe not completed", { sessionId: s.id, code: r.failure.code });
         });
       }

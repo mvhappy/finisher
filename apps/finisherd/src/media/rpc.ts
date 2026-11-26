@@ -10,6 +10,7 @@ import { templates as mediaTemplates } from "./templates.ts";
 import { look as mediaLook } from "./look.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
+import { mediaProbeWorker } from "./probe-worker.ts";
 import { matteEncode } from "./matte.ts";
 import { capsAnswer } from "./caps.ts";
 import { chainOf } from "../chain/chain.ts";
@@ -20,11 +21,13 @@ import { type HandlerCtx, handlersOf } from "../handler-ctx.ts";
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime } = ctx;
+  // MEDIAIO-2 part 2: a probe over the in-process sample limit is a cold `media.probe` job.
+  const mediaProbes = mediaProbeWorker({ engine: () => engine });
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
     "asset.probe": ({ projectId, path, as, branch, place }, options) =>
-      guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
+      guard("asset.probe", assetProbe({ registry, projects, place: placing, mediaProbes, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
     "eval.frame": ({ projectId, branch, timeline, at, rev }) =>
       guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
     "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
@@ -61,7 +64,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     "asset.reprobe": (req, options) =>
       guard(
         "asset.reprobe",
-        withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects }, chainOf(options)?.principal, ownerOf(options), m, req)),
+        withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects, mediaProbes }, chainOf(options)?.principal, ownerOf(options), m, req)),
       ),
     "fonts.catalog": () => guard("fonts.catalog", fonts.catalog()),
     "fonts.status": () => guard("fonts.status", fonts.status()),

@@ -4,7 +4,7 @@
 // session's active run, `{kind: "rule", decision: "allow", by: "policy", reason: "remembered",
 // rule, layer, command, spelling?}`. `rule` and `layer` are the ask's that was lifted; `spelling`
 // is the name the call used when it is not `command` (a plugin command run by an old name, as a
-// card's `Subject.spelling`). The node's payload is open (`agent.ts`), so no schema changes. Best
+// card's `Subject.spelling`). The approval node's payload is a tolerant record (contracts `agent-payloads.ts`). Best
 // effort: the call goes ahead whatever happens here (a failure is logged: `wiring.ts` passes the
 // server's log, #758), and a session with no active run (a hand-minted credential) records
 // nothing, as for a card's node. Which calls are recorded: `command-rules.ts`.

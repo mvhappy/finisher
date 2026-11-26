@@ -170,6 +170,12 @@ function toRule(r: RuleRow): LocalRule {
 export class RuleStore {
   readonly #s: Record<keyof typeof SQL, StatementSync>;
   readonly #db: DatabaseSync;
+  /**
+   * The project records whose file write is in flight (`Infinity`) or finished, and when
+   * (monotonic ms; #530 re-check): `keepRemembered` never drops one by a read taken before its
+   * write finished (a decision's file snapshot, or a read while the write job runs).
+   */
+  readonly #writes = new Map<string, number>();
 
   /** Over `control.db` (the agent chain's migration 0004 made the tables). */
   constructor(db: DatabaseSync) {
@@ -259,12 +265,31 @@ export class RuleStore {
    * read) no longer holds as written: the same id, effect and command, no `where`. A rule a person
    * took out and wrote back by hand is theirs, not a `remember`'s.
    */
-  keepRemembered(projectId: string, file: ProjectFile, rules: readonly Rule[]): void {
+  keepRemembered(projectId: string, file: ProjectFile, rules: readonly Rule[], readAt = performance.now()): void {
     const rows = this.#s.projectRecords.all(projectId, file) as unknown as Array<{ ruleId: string; effect: string; command: string }>;
     for (const row of rows) {
       const held = rules.some((r) => r.id === row.ruleId && r.effect === row.effect && r.command === row.command && r.where === undefined);
-      if (!held) this.forget(projectId, row.ruleId);
+      // Written since that read, or still being written: the read cannot judge it (`#writes`).
+      if (!held && !this.#writtenSince(projectId, row.ruleId, readAt)) this.forget(projectId, row.ruleId);
     }
+  }
+
+  /**
+   * A project record's file write starts (`remember.ts`): until the function returned is called,
+   * and for any read taken before then, `keepRemembered` keeps the record (`#writes`).
+   */
+  writing(projectId: string, ruleId: string): () => void {
+    const key = `${projectId}\0${ruleId}`;
+    this.#writes.set(key, Number.POSITIVE_INFINITY);
+    return () => void this.#writes.set(key, performance.now());
+  }
+
+  #writtenSince(projectId: string, ruleId: string, readAt: number): boolean {
+    // Finished writes long before any read still in flight are forgotten (a decision's read is bounded in seconds).
+    const old = performance.now() - 60_000;
+    for (const [k, at] of this.#writes) if (at < old) this.#writes.delete(k);
+    const at = this.#writes.get(`${projectId}\0${ruleId}`);
+    return at !== undefined && at >= readAt;
   }
 
   /** The file a project record names (`undefined`: no record of that id). */

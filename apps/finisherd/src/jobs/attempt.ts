@@ -143,6 +143,7 @@ export abstract class AttemptBase {
         ...(row.via === undefined ? {} : { via: row.via }),
         ...(isJobRights(row.rights) ? { rights: row.rights } : {}),
         ...(this.workerKey() === undefined ? {} : { workerKey: this.workerKey() as string }),
+        jobDir: a.dirs.job,
       }),
       (msg) => (this.proc === undefined ? "gone" : env.host.send(this.proc, msg)),
       env.run,

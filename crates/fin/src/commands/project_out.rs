@@ -30,7 +30,8 @@ pub struct Created {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Planned {
     pub dry_run: bool,
-    pub project: crate::registry_output::Object,
+    #[schemars(extend("x-stored" = true))]
+    pub project: fin_core::Project,
     pub resolved: CreateResolved,
 }
 
@@ -76,22 +77,22 @@ pub struct OpenResolved {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
-    pub project_status: crate::registry_output::Object,
+    pub project_status: fin_store::wire::ProjectStatusView,
 }
 
 /// `fin project verify` (`VerifyReport`, every check passed) and `fin project compact`
-/// (`CompactReport`).
+/// (`CompactReport`): fin-store's report as the server sends it.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ReportOutput {
-    pub report: crate::registry_output::Object,
+pub struct ReportOutput<R> {
+    pub report: R,
 }
 
 /// `fin project rebuild`: the `RebuildReport`; `offline` when it ran in-process (no server).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RebuildOutput {
-    pub report: crate::registry_output::Object,
+    pub report: fin_store::RebuildReport,
     pub offline: bool,
 }
 

@@ -31,13 +31,11 @@ use serde_json::{Value, json};
 use super::diag::{self, RunFacts};
 use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
 use super::look::{adapter, gpu, mismatch, plan_hash};
+use super::lottie_sizes::SizeAsk;
 use super::pictures::{Checks, Pictures};
 use super::proxy::{entry_file, now_ms, write_file};
 use super::sources::{SourceMode, Sources, micros_since};
 use super::{Warm, job_error};
-
-/// The kind's name.
-pub const KIND: &str = "media.previewFrames";
 
 fn key_mismatch(t: fin_core::Rational, want: &str, got: &str) -> JobError {
     JobError::new(
@@ -120,6 +118,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .unwrap_or_default(),
         templates: inputs::read_json_if_granted(ctx, &dir, TEMPLATE_CHECKS_FILE, MANIFEST_CAP)?
             .unwrap_or_default(),
+        // `--replay` has no host: the job directory's list is what the look drew with (the host
+        // records each answer there, `template-size-wait.ts`).
+        sizes: if warm.replay {
+            SizeAsk::default()
+        } else {
+            SizeAsk::host(ctx)
+        },
     };
     inputs::out_dir(ctx, &dir)?;
     warm.fonts.set(&manifest.fonts, warm.sources.inputs());

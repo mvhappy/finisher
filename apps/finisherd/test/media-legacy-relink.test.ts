@@ -61,6 +61,8 @@ async function setup(readOnly = false) {
   utimesSync(touched, new Date(), new Date(Date.now() + 60_000));
   const commits: Array<{ author: string; branch: string; ops: Array<Record<string, unknown>> }> = [];
   let rev = 4;
+  /** Branches the store answers CATCHING_UP for (status `SEED_DIFFERS` `details.readOnly`, #578). */
+  const state: { catchingUp?: string[] | undefined } = {};
   /** Each runs once, before the next snapshot or commit: another writer's edit landing then. */
   const hooks: { beforeSnapshot?: (() => void) | undefined; beforeCommit?: (() => void) | undefined } = {};
   const apply = (ops: Array<Record<string, unknown>>) => {
@@ -89,14 +91,18 @@ async function setup(readOnly = false) {
     },
     dirOf: () => dir,
     rootsOf: () => ({ project: dir, libraries: {}, folders: { [FOLDER]: outside } }),
-    status: () => Effect.succeed(readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
+    status: () =>
+      Effect.succeed({
+        ...(readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
+        warnings: state.catchingUp === undefined ? [] : [{ code: "SEED_DIFFERS", message: "", details: { readOnly: state.catchingUp } }],
+      }),
     branches: () => Effect.succeed({ branches: [{ id: "main", state: "active" }] }),
   } as never;
   const locate = async (_p: string, path: string) =>
     // The host's separator: on Windows the paths carry `\` (#707).
     path.startsWith(`${dir}${sep}`) ? { root: { kind: "project" as const }, path: relative(dir, path).replaceAll(sep, "/") } : { root: { kind: "folder" as const, id: FOLDER }, path: relative(outside, path).replaceAll(sep, "/") };
   const relink = new LegacyRelink({ registry, locate });
-  return { relink, assets, commits, inProject, elsewhere, dir, hooks, apply };
+  return { relink, assets, commits, inProject, elsewhere, dir, hooks, apply, state };
 }
 
 describe("legacy assets (Task 15)", () => {
@@ -125,6 +131,18 @@ describe("legacy assets (Task 15)", () => {
     expect(commits).toHaveLength(0);
     expect(assets.a1!.location.root.kind).toBe("legacy");
     await expect(Effect.runPromise(Effect.flip(relink.relink("p", "main", "a1")))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY" });
+  });
+
+  test("a branch catching up is skipped at open and converted when it runs again after the swap (#762)", async () => {
+    const { relink, commits, assets, state } = await setup();
+    state.catchingUp = ["main"];
+    await relink.atOpen("p");
+    expect(commits).toHaveLength(0);
+    expect(assets.a1!.location.root.kind).toBe("legacy");
+    // The swap (the store's `rebuilt` event runs the open's conversion again, media/wiring.ts).
+    state.catchingUp = undefined;
+    await relink.atOpen("p");
+    expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
   });
 
   test("asset.relink converts one asset and says why it cannot", async () => {
