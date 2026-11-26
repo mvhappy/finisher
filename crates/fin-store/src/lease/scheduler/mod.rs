@@ -40,6 +40,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+mod beating;
 mod let_go;
 mod pass;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -49,11 +50,9 @@ pub(crate) use let_go::{LetGo, Released};
 use let_go::{Pending, releases};
 pub(crate) use pass::Mend;
 
-use super::beat::{self, Beat};
 use super::clock::{ServerClock, lock};
 use super::server_lock::{self, BeatHold, BeatLock};
 use super::{JOIN_WAIT, Params, RETRY_AFTER, names};
-use crate::fsio;
 
 /// What makes one table: the folder (`.finisher/`, as spelled), the device hash and the run.
 type Key = (PathBuf, String, String);
@@ -461,7 +460,7 @@ fn beat_until_stopped(s: &Shared) {
             return;
         }
         if s.now() >= next {
-            let outcome = beat(s);
+            let outcome = beating::beat(s);
             let mut st = lock(&s.state);
             match outcome {
                 Ok(stamped) => {
@@ -487,108 +486,6 @@ fn beat_until_stopped(s: &Shared) {
         // 5. The due releases (Task 5 adds the idle ones).
         releases(s);
     }
-}
-
-/// One beat (module docs). Returns the monotonic instant it started, which a pass moves the
-/// deadline to.
-fn beat(s: &Shared) -> Result<Instant, Failed> {
-    let started = s.now();
-    {
-        let mut st = lock(&s.state);
-        if st.fail_next > 0 {
-            st.fail_next = st.fail_next.saturating_sub(1);
-            return Err(Failed::Retry);
-        }
-    }
-    // 1. Server time.
-    let stamp = {
-        let mut clock = lock(&s.clock);
-        if clock.needs_probe(started) {
-            let _ = clock.probe();
-        }
-        clock.now_server_ms(s.now())
-    };
-    let Some(stamp) = stamp else {
-        return Err(Failed::Retry);
-    };
-    // 2. The shared fence pass.
-    pass::step(s).map_err(|()| Failed::Retry)?;
-    // 3. The deadline, in memory, right before writing.
-    let previous = in_memory(s)?;
-    let counter = lock(&s.state).counter;
-    let n = if counter > 0 {
-        counter
-    } else {
-        read_counter(s)
-    } + 1;
-    // 4. Write, then read back.
-    if crate::reserved::no_links(&s.dir).is_err() {
-        return Err(Failed::Retry);
-    }
-    let path = s.dir.join(names::beat(&s.own));
-    let bytes = beat::encode(&Beat::new(&s.own, &s.run, n, stamp));
-    if fsio::write_in_place_or_create(&path, &bytes).is_err() {
-        return Err(Failed::Retry);
-    }
-    #[cfg(any(test, feature = "test-hooks"))]
-    if let Some(f) = lock(&s.hooks).before_read_back.take() {
-        f();
-    }
-    match fsio::read_uncached_once(&path)
-        .ok()
-        .and_then(|b| beat::decode(&b))
-    {
-        Some(b) if b.server_id == s.own && b.run != s.run => {
-            return Err(Failed::Lost(twin(s, &b.run)));
-        }
-        Some(b) if b.server_id == s.own && b.beat >= n => {}
-        // Torn, missing (deleted: the next beat creates it again) or an older beat of ours.
-        _ => return Err(Failed::Retry),
-    }
-    // The deadline again, from the previous success: a beat finishing past it revives nothing.
-    if s.now() >= previous + s.params.self_fence {
-        s.deadline().map_err(Failed::Lost)?;
-    }
-    let mut st = lock(&s.state);
-    if st.stop {
-        return Err(Failed::Stopped);
-    }
-    st.lost
-        .as_ref()
-        .map_or(Ok(()), |l| Err(Failed::Lost(l.clone())))?;
-    st.counter = n;
-    st.last_ok = Some(started);
-    Ok(started)
-}
-
-/// Step 3: not stopped, not fenced; the last success.
-fn in_memory(s: &Shared) -> Result<Instant, Failed> {
-    s.deadline().map_err(Failed::Lost)?;
-    let st = lock(&s.state);
-    if st.stop {
-        return Err(Failed::Stopped);
-    }
-    Ok(st.last_ok.unwrap_or_else(|| s.now()))
-}
-
-/// The counter in our beat file (any run of ours), so a new run's beats count on.
-fn read_counter(s: &Shared) -> u64 {
-    fsio::read_uncached_once(&s.dir.join(names::beat(&s.own)))
-        .ok()
-        .and_then(|b| beat::decode(&b))
-        .filter(|b| b.server_id == s.own)
-        .map_or(0, |b| b.beat)
-}
-
-/// A read-back naming our device hash under another run: a live twin (module docs). The id
-/// is marked shared so every store open under it refuses writes until the next open renews it.
-fn twin(s: &Shared, run: &str) -> String {
-    if let Some(data) = &s.server_data {
-        let _ = crate::server_id::mark_shared(data, &s.server_id);
-    }
-    format!(
-        "SERVER_ID_SHARED: the beat read back under another run ({run}): another live server uses this server's id; every branch lease is let go until the next open renews the id"
-    )
 }
 
 /// Test hook: the live `fin-lease-beat` threads on the folder whose `.finisher/` is `dot`.

@@ -50,6 +50,8 @@ use fin_core::CoreError;
 
 use super::branch::{self, BranchContender, Keep};
 use super::clock::lock;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use super::fixed::FixedLease;
 pub use super::handle::FolderLeaseFence;
 use super::refusal::refused;
 use super::{
@@ -471,110 +473,6 @@ impl HeldLease for Lease {
 
     fn as_any(&self) -> &dyn Any {
         self
-    }
-}
-
-/// Test hook: a lease at `epoch`, held or lost, with no I/O and no heartbeat
-/// (`Store::set_test_lease`, and authority doubles in tests).
-#[cfg(any(test, feature = "test-hooks"))]
-#[derive(Debug, Clone, Default)]
-pub struct FixedLease {
-    epoch: u64,
-    held: bool,
-    previous: Previous,
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl FixedLease {
-    pub fn new(epoch: u64, held: bool) -> FixedLease {
-        FixedLease {
-            epoch,
-            held,
-            previous: Previous::default(),
-        }
-    }
-
-    fn lost() -> LeaseLost {
-        LeaseLost {
-            transient: false,
-            reason: "the test lease is lost".to_string(),
-        }
-    }
-
-    fn checked(epoch: u64, held: bool) -> Result<u64, LeaseLost> {
-        if held { Ok(epoch) } else { Err(Self::lost()) }
-    }
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl HeldLease for FixedLease {
-    fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    fn check(&self) -> Result<u64, LeaseLost> {
-        Self::checked(self.epoch, self.held)
-    }
-
-    fn quick_check(&self) -> Result<u64, LeaseLost> {
-        self.check()
-    }
-
-    fn check_recent(&self, _max_age: Duration) -> Result<u64, LeaseLost> {
-        self.check()
-    }
-
-    fn state(&self) -> LeaseState {
-        match self.check() {
-            Ok(epoch) => LeaseState::Held { epoch },
-            Err(l) => LeaseState::Lost { reason: l.reason },
-        }
-    }
-
-    fn previous(&self) -> &Previous {
-        &self.previous
-    }
-
-    /// Nothing to mark: as dropping it.
-    fn release(self: Box<Self>) -> bool {
-        false
-    }
-
-    fn fence(&self) -> Arc<dyn LeaseFence> {
-        Arc::new(FixedFence {
-            epoch: self.epoch,
-            held: self.held,
-        })
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
-/// A [`FixedLease`]'s fence: its values, copied (the fence of a test lease matches any test
-/// lease with the same values).
-#[cfg(any(test, feature = "test-hooks"))]
-struct FixedFence {
-    epoch: u64,
-    held: bool,
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl LeaseFence for FixedFence {
-    fn check(&self) -> Result<u64, LeaseLost> {
-        FixedLease::checked(self.epoch, self.held)
-    }
-
-    fn quick_check(&self) -> Result<u64, LeaseLost> {
-        self.check()
-    }
-
-    fn is(&self, lease: &dyn HeldLease) -> bool {
-        lease
-            .as_any()
-            .downcast_ref::<FixedLease>()
-            .is_some_and(|l| l.epoch == self.epoch && l.held == self.held)
     }
 }
 

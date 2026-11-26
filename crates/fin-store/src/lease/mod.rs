@@ -62,6 +62,8 @@ pub mod branch;
 pub mod claim;
 pub mod clock;
 mod fence;
+#[cfg(any(test, feature = "test-hooks"))]
+mod fixed;
 mod folder;
 mod handle;
 mod heartbeat;
