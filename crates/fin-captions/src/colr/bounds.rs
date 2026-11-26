@@ -25,6 +25,13 @@ pub(super) struct Bounds<'a, 'l> {
     pub(super) work: f64,
     pub(super) layers: usize,
     pub(super) points: usize,
+    /// Layers open now, and the most open at once.
+    pub(super) open: usize,
+    pub(super) peak_layers: usize,
+    /// The bytes each open clip's plane holds (4 B a pixel of its box), and the most the clips
+    /// held at once (with the 1 B a pixel mask of the one being made).
+    pub(super) clip_bytes: Vec<f64>,
+    pub(super) peak_clip: f64,
 }
 
 /// The area of a pixel box (whole pixels covering it).
@@ -50,9 +57,11 @@ impl Bounds<'_, '_> {
             (Some(Some(o)), Some(b)) => Some(intersect(Some(o), b)),
             (None, Some(b)) => Some(b),
         };
-        if let Some(b) = next {
-            self.work += area(b) * super::paint::W_CLIP;
-        }
+        let a = next.map_or(0.0, area);
+        self.work += a * super::paint::W_CLIP;
+        let held: f64 = self.clip_bytes.iter().sum();
+        self.peak_clip = self.peak_clip.max(held + 5.0 * a);
+        self.clip_bytes.push(4.0 * a);
         self.clips.push(next);
     }
 }
@@ -84,6 +93,7 @@ impl Canvas for Bounds<'_, '_> {
     }
     fn pop_clip(&mut self) {
         self.clips.pop();
+        self.clip_bytes.pop();
     }
     fn fill(&mut self, brush: &Brush) {
         match self.clips.last().copied() {
@@ -103,6 +113,10 @@ impl Canvas for Bounds<'_, '_> {
     }
     fn push_layer(&mut self, _mode: CompositeMode) {
         self.layers += 1;
+        self.open += 1;
+        self.peak_layers = self.peak_layers.max(self.open);
     }
-    fn pop_layer(&mut self) {}
+    fn pop_layer(&mut self) {
+        self.open = self.open.saturating_sub(1);
+    }
 }

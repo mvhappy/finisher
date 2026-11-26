@@ -16,7 +16,7 @@ use swash::scale::outline::Outline;
 use swash::scale::{ScaleContext, Scaler};
 use zeno::{Fill, PathData, Scratch, Style, Transform};
 
-use crate::colr::Colr;
+use crate::colr::{Colr, MAX_SCRATCH};
 use crate::emoji::{self, Found, Strikes};
 use crate::limits::Plan;
 use crate::{FontBytes, MAX_SCALE, ShapedText, stroke};
@@ -280,8 +280,8 @@ pub(crate) struct Faces<'a> {
     /// The weighted work the caption's `COLR` glyphs have left, spent at rest by
     /// [`Faces::colr_at_rest`] (`colr`, "Limits").
     colr_work: f64,
-    /// Each distinct `COLR` glyph's reckoned work (`None`: it paints nothing), by face slot, id,
-    /// size and weight.
+    /// Each distinct `COLR` glyph's reckoned work (`None`: it paints nothing, or not in its
+    /// every state), by face slot, id, size and weight.
     colr_reckoned: std::collections::HashMap<(usize, u16, u32, u16), Option<f64>>,
 }
 
@@ -319,7 +319,9 @@ impl<'a> Faces<'a> {
     /// Which of `word`'s `COLR` glyphs may be painted (`colr`, "Limits"): decided at rest (the
     /// word at scale 1 at `pen`, the output scale, no quads), every word whatever its state
     /// (faded out or not yet shown too), in word then glyph order over the whole caption, each
-    /// glyph's reckoned work taken from the caption's budget while it lasts. Nothing here
+    /// glyph's reckoned work taken from the caption's budget while it lasts; a glyph whose
+    /// reckoned scratch as a quad (2×: four times the bytes) is past the painter's limit never
+    /// draws (third review: else it showed at rest and vanished as a quad). Nothing here
     /// depends on the frame's motion or on the raster's mode, so a glyph drawn in one frame is
     /// drawn in every frame. An identical glyph (face, id, size, weight) is reckoned once.
     /// `true` for a glyph that is not a `COLR` one.
@@ -348,9 +350,15 @@ impl<'a> Faces<'a> {
             let work = match self.colr_reckoned.get(&key) {
                 Some(w) => *w,
                 None => {
-                    let w = c
-                        .glyph(g.id, ppem, pen_at(g, pen)?, g.weight, pen.foreground)
-                        .reckoned();
+                    let glyph = c.glyph(g.id, ppem, pen_at(g, pen)?, g.weight, pen.foreground);
+                    // Its largest state is the quad, at `QUAD_OVERSAMPLE` × the size: a glyph
+                    // that could not be painted there is not drawn at all, so it never blinks.
+                    let quad = crate::QUAD_OVERSAMPLE * crate::QUAD_OVERSAMPLE;
+                    let w = glyph.reckoned().filter(|_| {
+                        glyph
+                            .scratch()
+                            .is_some_and(|b| b * quad <= MAX_SCRATCH as f64)
+                    });
                     self.colr_reckoned.insert(key, w);
                     w
                 }

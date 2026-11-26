@@ -46,8 +46,9 @@
 //! image, times the weight of its kind (a sweep, linear or radial pixel about ten of a solid
 //! one, [`paint::weight`]), so the budget tracks time, not area. The bounds pass reckons each
 //! glyph's work, and which glyphs draw is decided once per caption, at rest (every word at
-//! scale 1, faded out or not, no quads), in order while the budget lasts: a glyph past it
-//! draws nothing in any frame, never blinking as words grow, fade or turn into quads. A
+//! scale 1, faded out or not, no quads), in order while the budget lasts: a glyph past it,
+//! or whose reckoned scratch as a quad (2×) is past [`MAX_SCRATCH`], draws nothing in any
+//! frame, never blinking as words grow, fade or turn into quads. A
 //! caption's painting stays about half a second at worst whatever its fonts ask (a quad, at
 //! 2×, up to four times its share, once: its bitmap serves every frame);
 //! [`paint::MAX_POINTS`] outline points decoded for its clips;
@@ -151,6 +152,10 @@ impl<'a> Colr<'a> {
             work: 0.0,
             layers: 0,
             points: 0,
+            open: 0,
+            peak_layers: 0,
+            clip_bytes: Vec::new(),
+            peak_clip: 0.0,
         };
         let walked = self
             .font
@@ -167,6 +172,12 @@ impl<'a> Colr<'a> {
         let work = rect.map_or(0.0, |[l, t, r, b]| {
             bounds.work + bounds.layers as f64 * paint::W_LAYER * (r - l) * (b - t)
         });
+        // The most bytes its painting can hold: the base and output (20 B a pixel of the
+        // image), its deepest layers (16 B each), its clips at their fullest (an upper bound:
+        // the two peaks may come at different times, and a clip's box is not cut to the image).
+        let scratch = rect.map_or(0.0, |[l, t, r, b]| {
+            (20.0 + 16.0 * bounds.peak_layers as f64) * (r - l) * (b - t) + bounds.peak_clip
+        });
         Glyph {
             font: self.font.clone(),
             gid,
@@ -176,6 +187,7 @@ impl<'a> Colr<'a> {
             foreground,
             rect,
             work,
+            scratch,
         }
     }
 }
@@ -192,6 +204,9 @@ pub(crate) struct Glyph<'a> {
     pub(crate) rect: Option<[f64; 4]>,
     /// The pixel work the bounds pass reckoned for it: what the painting may do.
     work: f64,
+    /// The most bytes its painting may hold at once, as the bounds pass reckons it (an upper
+    /// bound; [`MAX_SCRATCH`] applies).
+    scratch: f64,
 }
 
 impl Glyph<'_> {
@@ -199,6 +214,12 @@ impl Glyph<'_> {
     /// nothing.
     pub(crate) fn reckoned(&self) -> Option<f64> {
         self.rect.map(|_| self.work)
+    }
+
+    /// Its reckoned scratch in bytes, an upper bound of what its painting holds at once;
+    /// `None` when it paints nothing.
+    pub(crate) fn scratch(&self) -> Option<f64> {
+        self.rect.map(|_| self.scratch)
     }
 
     /// The painted image over its box; `None` when it paints nothing or fails (module docs).

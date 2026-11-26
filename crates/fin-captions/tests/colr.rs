@@ -412,7 +412,8 @@ fn drawn_words(r: &CaptionRaster, plan: &CaptionPlan, scale: f64) -> Vec<bool> {
 /// a quad or inline), highlighted or faded out. Words 0–8 are faded out in every frame: they
 /// still take their share (what draws is decided at rest, every word counted), so word 9 draws
 /// and word 10 never does, not even as a quad (the block's words and the quads share the
-/// budget); and only one glyph is painted, which keeps the test quick.
+/// budget); and only one glyph is painted, which keeps the test quick. A glyph whose quad would
+/// pass the painter's scratch limit draws in no frame.
 #[test]
 fn colr_budget_is_shared_and_holds_across_frames() {
     use fin_testfonts::{Work, test_colr_work};
@@ -452,6 +453,36 @@ fn colr_budget_is_shared_and_holds_across_frames() {
     // Word 9 grown was a quad (its neighbours faded or undrawn: room); word 10's quad would
     // draw nothing, so there is none.
     assert_eq!(quads, 1);
+    // Far within the work budget but past the scratch limit as a quad (2×: 1,800² px, about
+    // 25 B a pixel for its base, output and clip): not drawn at rest, nor grown, as a quad or
+    // inline. At 800 px its quad fits, and it draws in every frame.
+    for (size, drawn) in [(1000.0, false), (800.0, true)] {
+        let (mut plan, shaped, fonts) = setup(
+            test_colr_work(Work::Solid, 1),
+            &["\u{1F600}"],
+            size,
+            paint(FILL, false),
+        );
+        for (scale, scaled) in [
+            (1.0, Scaled::Quads),
+            (1.1, Scaled::Quads),
+            (1.1, Scaled::Inline),
+        ] {
+            plan.words[0].scale = scale;
+            let r = raster_with(&plan, &shaped, &fonts, 1.0, scaled).unwrap();
+            assert_eq!(
+                drawn_words(&r, &plan, 1.0),
+                [drawn],
+                "{size} ×{scale} {scaled:?}"
+            );
+            let quad = scale != 1.0 && scaled == Scaled::Quads && drawn;
+            assert_eq!(
+                r.quads.len(),
+                usize::from(quad),
+                "{size} ×{scale} {scaled:?}"
+            );
+        }
+    }
 }
 
 /// Review SF2: one word of ten 9,750-fill glyphs at 10 px, each within the budget but not the
