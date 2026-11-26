@@ -168,6 +168,9 @@ impl Host {
         // Only while it still names this job: whatever named another since is newer.
         let job = match msg {
             HostMsg::Start(s) => Some(&s.job.id),
+            // A helper serves the job of its first attach and ignores a second (fin-jobs
+            // `helper.rs`); the host never attaches twice, so a second attach replacing the
+            // recorded job would be a host bug, and the helper's later messages then fail closed.
             HostMsg::Attach(a) => Some(&a.job),
             _ => None,
         };
