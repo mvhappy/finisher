@@ -2017,7 +2017,7 @@
       "type": "object"
     },
     "AudioEffectPlan": {
-      "description": "One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in\norder, with the pieces of the item's whole evaluation (the first may start before `from`\nand the last end after `to`); `values` are the params that do not move (enums, bools, text).",
+      "description": "One effect of an audio item: `numbers` cover the item's span without gaps, in order:\n`[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the\nitem's whole evaluation (the first may start before that span and the last end after it);\n`values` are the params that do not move (enums, bools, text).",
       "properties": {
         "id": {
           "type": "string"

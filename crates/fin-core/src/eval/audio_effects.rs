@@ -29,9 +29,10 @@ use crate::model::{Effect, Interp, Item, Keyframe, ParamValue};
 use crate::params::{EffectDomain, ParamSpec, effect_domain, effect_specs};
 use crate::time::Rational;
 
-/// One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
-/// order, with the pieces of the item's whole evaluation (the first may start before `from`
-/// and the last end after `to`); `values` are the params that do not move (enums, bools, text).
+/// One effect of an audio item: `numbers` cover the item's span without gaps, in order:
+/// `[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the
+/// item's whole evaluation (the first may start before that span and the last end after it);
+/// `values` are the params that do not move (enums, bools, text).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioEffectPlan {

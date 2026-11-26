@@ -6431,9 +6431,10 @@ export interface AudioCodecFact {
   codec: AudioCodec;
 }
 /**
- * One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
- * order, with the pieces of the item's whole evaluation (the first may start before `from`
- * and the last end after `to`); `values` are the params that do not move (enums, bools, text).
+ * One effect of an audio item: `numbers` cover the item's span without gaps, in order:
+ * `[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the
+ * item's whole evaluation (the first may start before that span and the last end after it);
+ * `values` are the params that do not move (enums, bools, text).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioEffectPlan".
