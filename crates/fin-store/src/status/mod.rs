@@ -3,6 +3,10 @@
 //! [`Store::read_only`] combines the import's verdict with the lease (precedence in
 //! [`ReadOnlyReason`]). [`Store::status`] adds the branches, export and import state,
 //! quarantine and warnings:
+//! - `MOUNT_CACHE_UNSAFE`: the project folder's Linux mount (cifs `cache=loose`,
+//!   `actimeo`/`closetimeo` above 1 s, `vers=1.0`, ...; NFS `nocto`) lets the client serve the
+//!   lease files from a cache longer than the lease's timing allows
+//!   (`storage_kind::unsafe_cache_options`; `details`: `fsType`, `options`);
 //! - `STORAGE_OVERRIDE`: the `storageOverride` was ignored or weakens a sync folder;
 //! - `CLOCK_IGNORES_SLEEP`: this machine's monotonic clock does not count time asleep, so a
 //!   machine that slept wakes with its self-fence deadline not yet passed (the record compare
@@ -37,8 +41,9 @@
 //!   (they also hold `CATCHING_UP` after an acquisition);
 //! - `SEGMENTS_MISSING`: segment files the history needs vanished from the folder. This
 //!   server re-wrote them from its database (`export::restore`, listed for 24 h), or the
-//!   import has waited for them for [`missing_after`] (60 s; 10 min on a sync folder, whose
-//!   client may still be delivering them) and this server cannot write them;
+//!   import has waited for them for [`missing_after`] (60 s, or the folder's directory-cache
+//!   window when longer, as on a Linux NFS mount; 10 min on a sync folder, whose client may
+//!   still be delivering them) and this server cannot write them;
 //! - `COMPACTION_ABANDONED`: a compaction manifest whose packs or segments do not check out
 //!   against the folder: nothing it names is deleted;
 //! - `PROJECT_FILE_CONFLICT`: a sync conflict copy of `finisher.project.json` sits in the

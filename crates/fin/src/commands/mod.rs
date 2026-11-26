@@ -410,7 +410,7 @@ pub(crate) fn hashed_input(step: &Write, timeline: Option<&str>, branch: Option<
     hashed
 }
 
-/// Plans one write step; `n` numbers placeholders in a batch (`$clip3`), `None` for a single
+/// Plans one write step; `n` numbers placeholders in batch/apply (`$clip3`), `None` for a single
 /// command (`$clip`). Returns the step's resolved values.
 pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value, CoreError> {
     let hashed = hashed_input(step, b.timeline.as_deref(), b.explicit_branch.as_deref());

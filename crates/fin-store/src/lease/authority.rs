@@ -21,8 +21,10 @@
 //! by its device hash); the beat and its table per project (built, Task 3:
 //! [`super::scheduler`]; the authority keeps the table it joined, and `beat.lock` with it, for
 //! its life, [`FolderLeaseAuthority::with_beat_lock`]; the restart shortcut at open,
-//! [`FolderLeaseAuthority::restart`]); one method on [`LeaseAuthority`] for the shared fence pass over a set
-//! of held leases; idle release as a [`HeldLease`] policy inside the local authority.
+//! [`FolderLeaseAuthority::restart`]); the shared fence pass over a set of held leases (built,
+//! Task 4: [`LeaseAuthority::fence_pass`], run and stored by the table, which a branch lease's
+//! [`HeldLease::check_recent`] trusts for §3.5's 1 s); idle release as a [`HeldLease`] policy
+//! inside the local authority.
 //!
 //! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
 //! holds only its claimant's server id, and `claim::claim_next_with` adopts a claim whose
@@ -47,6 +49,7 @@ use std::time::Duration;
 use fin_core::CoreError;
 
 use super::branch::{self, BranchContender, Keep};
+use super::clock::lock;
 pub use super::handle::FolderLeaseFence;
 use super::refusal::refused;
 use super::{
@@ -54,7 +57,7 @@ use super::{
 };
 
 /// What a lease covers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LeaseScope {
     /// The whole project: one writer (`lease.json`; the store's until stage 3's switch).
     Project,
@@ -90,6 +93,39 @@ pub struct Observed {
     pub record_present: bool,
 }
 
+/// One held lease's verdict in a [`FencePass`] (spec 4 §3.5 "Heartbeat and fencing").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FenceVerdict {
+    /// The record still names this lease and no young claim above its epoch exists.
+    Held,
+    /// Evidence that another server writes the branch: the lease is lost, alone.
+    Lost(String),
+    /// The pass could not tell for this lease (a failed or torn read, a listing error): no
+    /// evidence, only a failed pass. A fence refuses its write (`transient`); the lease stands.
+    Unsure(String),
+}
+
+/// One shared fence pass over a set of held leases ([`LeaseAuthority::fence_pass`]): one
+/// listing and one read of each held record, a verdict per lease.
+#[derive(Debug, Clone, Default)]
+pub struct FencePass {
+    pub verdicts: Vec<(LeaseScope, u64, FenceVerdict)>,
+    /// The listing's server time, if known.
+    pub server_ms: Option<i64>,
+    /// The listing failed (status `LEASE_CHECK`): every verdict is [`FenceVerdict::Unsure`].
+    pub check_error: Option<String>,
+}
+
+impl FencePass {
+    /// The verdict on `(scope, epoch)`, if the pass covered it.
+    pub fn verdict(&self, scope: &LeaseScope, epoch: u64) -> Option<&FenceVerdict> {
+        self.verdicts
+            .iter()
+            .find(|(s, e, _)| s == scope && *e == epoch)
+            .map(|(_, _, v)| v)
+    }
+}
+
 /// Who may write a project's folder (module docs).
 pub trait LeaseAuthority: Send + Sync + Debug {
     /// A contender for `scope` on behalf of `who`. Keep it across attempts while not holding:
@@ -99,6 +135,12 @@ pub trait LeaseAuthority: Send + Sync + Debug {
     /// Whether a lease record exists for `scope`, without contending (no write, no claim):
     /// for a creator that waits for another creator's lease.
     fn observe(&self, scope: &LeaseScope) -> Observed;
+
+    /// The shared fence pass (spec 4 §4.9.3 "The holder", step 2) over leases this server holds,
+    /// by scope and epoch: one uncached listing and one uncached read of each record. A lease
+    /// with evidence against it is lost on its own; the others are unaffected. Its held leases'
+    /// fences trust the pass for §3.5's 1 s ([`HeldLease::check_recent`]).
+    fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> FencePass;
 }
 
 /// One server's attempts at a lease ([`Contender`]). `floor` gives the highest epoch the
@@ -299,6 +341,37 @@ impl LeaseAuthority for FolderLeaseAuthority {
                         .exists(),
             },
         }
+    }
+
+    /// The table this authority's branch leases are entries of runs the pass and stores it;
+    /// a lease it does not hold is lost, the project lease is not covered (its own fence).
+    fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> FencePass {
+        let table = lock(&self.table).clone();
+        let branches: Vec<(String, u64)> = held
+            .iter()
+            .filter_map(|(s, e)| match s {
+                LeaseScope::Branch(b) => Some((b.clone(), *e)),
+                LeaseScope::Project => None,
+            })
+            .collect();
+        let mut pass = match &table {
+            Some(t) if !branches.is_empty() => t.pass(Some(&branches)),
+            _ => FencePass::default(),
+        };
+        let not = |s: &LeaseScope| match s {
+            LeaseScope::Project => FenceVerdict::Unsure(
+                "the project lease is not in the shared pass (its own fence)".to_string(),
+            ),
+            LeaseScope::Branch(_) => {
+                FenceVerdict::Lost("this server holds no lease of the branch here".to_string())
+            }
+        };
+        for (s, e) in held {
+            if pass.verdict(s, *e).is_none() {
+                pass.verdicts.push((s.clone(), *e, not(s)));
+            }
+        }
+        pass
     }
 }
 

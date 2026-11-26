@@ -1,8 +1,8 @@
 //! Which committed op belongs to which step of a write, for its echo (`echo.rs`, arch §9.2): a
 //! step echoes a committed op's values only when the op is provably its own. One command owns
-//! every op of its commit. A batch's commit that this attempt sent is owned as planned
-//! ([`exact`]); any other (a keyed retry answered from the log) is owned by what the commit
-//! itself proves ([`derive`]), and an op nothing proves stays unowned, so its values are
+//! every op of its commit. A batch's or an apply's commit that this attempt sent is owned as
+//! planned ([`exact`]); any other (a keyed retry answered from the log) is owned by what the
+//! commit itself proves ([`derive`]), and an op nothing proves stays unowned, so its values are
 //! `null`, never a fresh plan's or another line's (Task 3 design, 2026-11-20).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,25 +35,56 @@ pub(super) fn exact(
     })
 }
 
-/// The ownership of `committed`'s ops: one command (not a `batch`) owns all; a batch's
-/// commit this attempt `sent` (its ops, font pins and each op's step) is owned as planned when
-/// it is that plan ([`exact`]), else by what it proves ([`derive`]).
+/// How a write of several steps numbers the placeholders each step allocates
+/// (`builder::suffixed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Suffix {
+    /// `fin batch`: the step's input line, from 1. Blank lines count but are not part of the
+    /// input a key covers, so the commit's line `l` is the retry's step `l - 1` at most.
+    Line,
+    /// `fin apply`: the edit's index, from 0, which the key covers: the commit's `i` is edit
+    /// `i` exactly.
+    Index,
+}
+
+impl Suffix {
+    /// The numbering of a write whose step echo is `resolved`: `None` for one command (not an
+    /// array), else what its steps are keyed by (`lines::result`: `index` or `line`), or
+    /// `Some(None)` for steps keyed by neither, whose placeholders no rule numbers.
+    fn of(resolved: &Value) -> Option<Option<Suffix>> {
+        let first = resolved.as_array()?.first();
+        Some(match first {
+            Some(s) if s.get("index").is_some() => Some(Suffix::Index),
+            Some(s) if s.get("line").is_some() => Some(Suffix::Line),
+            _ => None,
+        })
+    }
+}
+
+/// The ownership of `committed`'s ops, for the write whose step echo is `resolved`: one
+/// command (not an array) owns all; a commit of several steps this attempt `sent` (its ops,
+/// font pins and each op's step) is owned as planned when it is that plan ([`exact`]), else by
+/// what it proves ([`derive`], numbered as the steps are: [`Suffix::of`]; steps it cannot
+/// number own nothing).
 pub(super) fn owner(
-    batch: bool,
+    resolved: &Value,
     sent: Option<(&[Op], usize, &[usize])>,
     committed: &[Op],
     inputs: &[Value],
 ) -> Owner {
-    if !batch {
+    let Some(suffix) = Suffix::of(resolved) else {
         return vec![Some(0); committed.len()];
-    }
+    };
     sent.and_then(|(ops, pins, steps)| exact(ops, committed, pins, steps))
-        .unwrap_or_else(|| derive(committed, inputs))
+        .unwrap_or_else(|| match suffix {
+            Some(suffix) => derive(committed, inputs, suffix),
+            None => vec![None; committed.len()],
+        })
 }
 
-/// A placeholder's kind, without the batch line a step's suffix gave it (`$split2_3` →
-/// `$split`, `$clip3` → `$clip`, `$audio` → `$audio`) nor a paper edit's member number
-/// (`$cut2_1_3` → `$cut`).
+/// A placeholder's kind, without the number a step's suffix gave it (a batch line or an
+/// apply edit: `$split2_3` → `$split`, `$clip3` → `$clip`, `$audio` → `$audio`) nor a paper
+/// edit's member number (`$cut2_1_3` → `$cut`).
 pub(super) fn root(placeholder: &str) -> &str {
     let head = match placeholder.rsplit_once('_') {
         Some((head, line)) if digits(line) => head,
@@ -66,8 +97,9 @@ fn digits(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
 }
 
-/// The kind and batch line of a placeholder a batch step allocated (`builder::suffixed`):
-/// `$split2_3` → (`$split`, 3), `$clip3` → (`$clip`, 3); `None` without a line.
+/// The kind and step number ([`Suffix`]) of a placeholder a step allocated
+/// (`builder::suffixed`): `$split2_3` → (`$split`, 3), `$clip3` → (`$clip`, 3); `None`
+/// without one.
 fn placeholder_line(p: &str) -> Option<(&str, usize)> {
     let digit = |c: char| c.is_ascii_digit();
     let (head, line) = match p.rsplit_once('_') {
@@ -167,14 +199,14 @@ fn claim(cmd: &str, args: &Value) -> Option<(&'static str, Target)> {
     })
 }
 
-/// The ownership a commit proves for a batch whose steps' inputs are `inputs` (`{cmd, args}`).
-/// An op allocating a placeholder belongs to the step its line suffix names: the suffixes map
-/// to steps by the one order-preserving assignment their kinds and line numbers allow (the
-/// commit's lines may be numbered otherwise than the retry's: blank lines are not part of
-/// the input a key covers); none when it is not unique. A step's one placeholder-less op
-/// ([`claim`]) is its own when as many unowned ops of that kind and target remain as steps
-/// claim them, in order. Everything else stays unowned.
-pub(super) fn derive(ops: &[Op], inputs: &[Value]) -> Owner {
+/// The ownership a commit proves for a write whose steps' inputs are `inputs` (`{cmd, args}`),
+/// numbered by `suffix`. An op allocating a placeholder belongs to the step its suffix names:
+/// the suffixes map to steps by the one order-preserving assignment their kinds and numbers
+/// allow (a batch commit's lines may be numbered otherwise than the retry's: blank lines are
+/// not part of the input a key covers); none when it is not unique. A step's one
+/// placeholder-less op ([`claim`]) is its own when as many unowned ops of that kind and target
+/// remain as steps claim them, in order. Everything else stays unowned.
+pub(super) fn derive(ops: &[Op], inputs: &[Value], suffix: Suffix) -> Owner {
     let cmds: Vec<&str> = inputs
         .iter()
         .map(|i| i["cmd"].as_str().unwrap_or(""))
@@ -204,7 +236,10 @@ pub(super) fn derive(ops: &[Op], inputs: &[Value]) -> Owner {
     let ordered = (groups.windows(2)).all(|w| w[0].1.0.iter().max() < w[1].1.0.iter().min());
     let lines: Vec<usize> = groups.iter().map(|(l, _)| *l).collect();
     let kinds: Vec<&BTreeSet<&str>> = groups.iter().map(|(_, g)| &g.1).collect();
-    if let Some(steps) = ordered.then(|| align(&lines, &kinds, &cmds)).flatten() {
+    if let Some(steps) = ordered
+        .then(|| align(&lines, &kinds, &cmds, suffix))
+        .flatten()
+    {
         for ((_, (members, _)), step) in groups.iter().zip(steps) {
             for &i in members {
                 owner[i] = Some(step);
@@ -258,18 +293,27 @@ fn claim_by_count(ops: &[Op], inputs: &[Value], cmds: &[&str], owner: &mut Owner
 
 /// The one strictly increasing assignment of the commit's suffix groups (its `lines`, in
 /// order, each allocating `kinds`) to steps (by command, `cmds`) that every step's
-/// [`may_allocate`] admits and the line numbers allow (line `l` is at most step `l - 1`, and
-/// two groups `d` lines apart at most `d` steps apart); `None` when none or several do.
-fn align(lines: &[usize], kinds: &[&BTreeSet<&str>], cmds: &[&str]) -> Option<Vec<usize>> {
+/// [`may_allocate`] admits and the numbers allow (`suffix`: a batch's line `l` is at most step
+/// `l - 1`, and two groups `d` lines apart at most `d` steps apart; an apply's index `i` is
+/// step `i`); `None` when none or several do.
+fn align(
+    lines: &[usize],
+    kinds: &[&BTreeSet<&str>],
+    cmds: &[&str],
+    suffix: Suffix,
+) -> Option<Vec<usize>> {
     let (g, n) = (lines.len(), cmds.len());
     if g == 0 {
         return Some(Vec::new());
     }
     let fits = |k: usize, p: usize| {
-        lines[k] > p
-            && kinds[k]
-                .iter()
-                .all(|kind| may_allocate(cmds[p]).contains(kind))
+        let at = match suffix {
+            Suffix::Line => lines[k] > p,
+            Suffix::Index => lines[k] == p,
+        };
+        at && kinds[k]
+            .iter()
+            .all(|kind| may_allocate(cmds[p]).contains(kind))
     };
     // ways[k][p]: assignments of groups k.. with group k at step p, counted up to 2 (a sum
     // of capped counts below 2 is exact, and at 2 or more it means several).

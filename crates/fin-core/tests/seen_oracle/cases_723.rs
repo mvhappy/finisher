@@ -825,13 +825,15 @@ fn a_new_item_of_ours_is_no_older_item_by_its_id() {
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }
 
-/// Below the record of alice's that made ours' item, the item does not exist, so ours meets
-/// no neighbour there. `t2`: `c1|c2|c3`. Bob puts `$b` in a gap alice lifted and trims its
-/// start; alice then puts `$a` right after it. Ours trims `$a`'s start, away from `$b`: the
-/// judge passes it, though `$b`'s length changed below her record (her `$a` does not commute
-/// with his trim: the oracle skips it).
+/// Below the record of alice's that made ours' item, the item does not exist, so its
+/// neighbours are read there by position: the range ours sweeps and what abuts it
+/// (`seen_sweep`, #789). `t2`: `c1|c2|c3`. Bob puts `$b` in a gap alice lifted and trims its
+/// start; alice then puts `$a` right after it. Ours trims `$a`'s start, away from `$b`: bob's
+/// `$b` now abuts it, where alice saw a gap. Refused, naming his put, as the neighbour read
+/// refuses a new prev neighbour where the item exists (before #789 the judge passed it; her
+/// `$a` does not commute with his trim, so the oracle skips it).
 #[test]
-fn below_the_record_that_made_ours_item_no_neighbour_is_read() {
+fn below_the_record_that_made_ours_item_its_range_is_read() {
     let mut log = log_of(row(1, 3), vec![("alice", vec![lift("c2")])]);
     log.commit(
         "bob",
@@ -846,8 +848,10 @@ fn below_the_record_that_made_ours_item_no_neighbour_is_read() {
         vec![put_as("$a", "t2", "3/5", "1/5", InsertMode::Overwrite)],
     );
     let new = log.records[3].bindings["$a"].clone();
-    let got = passed(&log, (1, 4), vec![trim(&new, Edge::Start, 2)]);
-    assert!(got.is_ok(), "{got:?}");
+    assert_eq!(
+        one(log.judge(1, 4, vec![trim(&new, Edge::Start, 2)])),
+        (0, reasons::MOVED_SINCE_SEEN.into(), Some("b1".into()))
+    );
 }
 
 /// A her-frame neighbour's length is compared only where it exists on both sides of a record:
