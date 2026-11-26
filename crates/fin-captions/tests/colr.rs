@@ -64,7 +64,17 @@ fn try_draw(
     paint: CaptionPaint,
     scale: f64,
 ) -> Result<(CaptionRaster, ShapedText), fin_core::CoreError> {
-    let data = fin_testfonts::test_colr();
+    draw_in(fin_testfonts::test_colr(), words, size, paint, scale)
+}
+
+/// [`try_draw`] in the font `data`.
+fn draw_in(
+    data: Vec<u8>,
+    words: &[&str],
+    size: f64,
+    paint: CaptionPaint,
+    scale: f64,
+) -> Result<(CaptionRaster, ShapedText), fin_core::CoreError> {
     let info = fin_text::font_info(&data).unwrap().remove(0);
     let sha = sha256_hex(&data);
     let mut bytes = MapBytes::default();
@@ -243,4 +253,82 @@ fn colr_planned_before_painting() {
     let e = try_draw(&["\u{1F600}"], 1000.0, paint(FILL, false), 16.0).unwrap_err();
     assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
     assert_eq!(e.details["limit"], "captionRaster");
+}
+
+/// Golden gaps (#203 review): a padded linear gradient to the foreground colour and a repeated
+/// radial gradient (`COLR_LINES`), interpolated in linear light.
+#[test]
+fn colr_linear_and_repeated_radial() {
+    let (r, _) = draw(&["\u{1F602}"], 100.0, paint(FILL, false), 1.0);
+    assert_eq!(r.size.width, 80);
+    // The square's left edge is the first stop (yellow), its right edge the foreground (each
+    // pixel centre half a pixel into the gradient).
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 6);
+    let left = px(&r, 0, 2);
+    assert!(near(left, [255, 204, 0, 255]), "{left:?}");
+    let right = px(&r, 79, 2);
+    assert!(
+        near(right, [q(FILL[0]), q(FILL[1]), q(FILL[2]), 255]),
+        "{right:?}"
+    );
+    // Midway, linear light: brighter than the sRGB average of the ends would be.
+    let mid = px(&r, 40, 2);
+    let srgb_mean = (255 + q(FILL[0]) as u32) / 2;
+    assert!(u32::from(mid[0]) > srgb_mean, "{mid:?} vs {srgb_mean}");
+    // The radial's stops span 0…0.5 of its 0…100-unit radii, so it repeats every 5 px out from
+    // the circle's centre (40, 40): a pixel 0.7 px out and one 5.5 px out nearly match, and
+    // differ from one 2.5 px out (mid-line).
+    let (a, b, mid) = (px(&r, 40, 40), px(&r, 45, 40), px(&r, 42, 40));
+    assert!(near(a, b), "{a:?} {b:?}");
+    assert!(!near(a, mid), "{a:?} {mid:?}");
+    assert_t0("colr-lines-100", &r);
+}
+
+/// The hostile fonts (#203 review B1, B2, S2, S7–S9) finish at once and draw what the spec says.
+#[test]
+fn hostile_colr_fonts() {
+    use fin_testfonts::{Hostile, test_colr_hostile};
+    let one = |h: Hostile| {
+        let t = std::time::Instant::now();
+        let r = draw_in(
+            test_colr_hostile(h),
+            &["\u{1F600}"],
+            100.0,
+            paint(FILL, false),
+            1.0,
+        )
+        .unwrap()
+        .0;
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "{h:?}: {:?}",
+            t.elapsed()
+        );
+        r
+    };
+    // Refused: a cycle, a fan-out of 10⁸ fills, 2⁴⁰ nested composites: nothing is drawn.
+    for h in [
+        Hostile::Cycle,
+        Hostile::LayerFanOut,
+        Hostile::NestedComposite,
+    ] {
+        let r = one(h);
+        assert_eq!((r.size.width, r.size.height), (0, 0), "{h:?}");
+    }
+    // A ×30000 transform inside a small clip box: refused (a clip far past the image), never
+    // a gigapixel mask.
+    let r = one(Hostile::HugeTransform);
+    assert_eq!((r.size.width, r.size.height), (0, 0));
+    // No CPAL: the COLR is ignored and the glyph's own rectangle outline drawn in the fill.
+    let r = one(Hostile::NoCpal);
+    assert_eq!(r.size.width, 90);
+    assert_eq!(px(&r, 45, 40), [q(FILL[0]), q(FILL[1]), q(FILL[2]), 255]);
+    // A degenerate linear gradient draws nothing: the circle shows the square's orange.
+    let r = one(Hostile::DegenerateLinear);
+    assert_eq!(px(&r, 40, 40), [255, 102, 0, 255]);
+    // A solid colour under a singular transform still fills its clip.
+    let r = one(Hostile::SingularSolid);
+    assert_eq!(r.size.width, 80);
+    assert_eq!(px(&r, 40, 40), [255, 204, 0, 255]);
+    assert_t0("colr-hostile-degenerate", &one(Hostile::DegenerateLinear));
 }

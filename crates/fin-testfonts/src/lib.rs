@@ -11,7 +11,9 @@ mod complex;
 mod emoji;
 mod shaped;
 
-pub use colr::{COLR_V0, COLR_V1, colr_glyph_id, test_colr};
+pub use colr::{
+    COLR_LINES, COLR_V0, COLR_V1, Hostile, colr_glyph_id, test_colr, test_colr_hostile,
+};
 pub use complex::{COMPLEX, COMPLEX_CHAR, COMPLEX_POINTS, test_complex};
 pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji, test_emoji_strikes};
 

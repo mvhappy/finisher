@@ -8,6 +8,11 @@
 //!   centre; a half-transparent circle translated.
 //! - [`COLR_V0`] (U+1F601) is a version 0 layer list: the square in orange, then the circle in
 //!   the foreground colour (palette index `0xFFFF`).
+//! - [`COLR_LINES`] (U+1F602), version 1: the square with a padded linear gradient from yellow
+//!   to the foreground colour, then the circle with a **repeated** radial gradient.
+//!
+//! [`test_colr_hostile`] swaps the `COLR` (and `CPAL`) for one of the [`Hostile`] cases: what a
+//! renderer must refuse or draw by the spec's edge rules.
 //!
 //! One `CPAL` palette: 0 yellow, 1 orange, 2 dark brown, 3 blue at half alpha.
 
@@ -25,9 +30,11 @@ use super::{Spec, assemble_with, glyph_id};
 pub const COLR_V1: char = '\u{1F600}';
 /// The code point painted by `COLR` version 0 layers.
 pub const COLR_V0: char = '\u{1F601}';
+/// The code point painted by a linear and a repeated radial gradient.
+pub const COLR_LINES: char = '\u{1F602}';
 
 fn advance(c: char) -> u16 {
-    if c == COLR_V1 || c == COLR_V0 {
+    if c == COLR_V1 || c == COLR_V0 || c == COLR_LINES {
         1000
     } else {
         500
@@ -38,7 +45,7 @@ const SPEC: Spec = Spec {
     family: "TestColr",
     weight: 400,
     italic: false,
-    chars: "abc \u{1F600}\u{1F601}",
+    chars: "abc \u{1F600}\u{1F601}\u{1F602}",
     advance,
     ink: Some(ink),
 };
@@ -169,7 +176,38 @@ fn colr() -> Vec<u8> {
             Fixed::from_f64(350.0),
         ),
     );
-    let layers = vec![radial, multiplied, rotated, ring];
+    let lines_linear = glyph(
+        'a',
+        Paint::linear_gradient(
+            line(Extend::Pad, &[(0.0, 0, 1.0), (1.0, 0xFFFF, 1.0)]),
+            w(100),
+            w(0),
+            w(900),
+            w(0),
+            w(100),
+            w(100),
+        ),
+    );
+    let lines_radial = glyph(
+        'c',
+        Paint::radial_gradient(
+            line(Extend::Repeat, &[(0.0, 1, 1.0), (0.5, 3, 1.0)]),
+            w(500),
+            w(400),
+            UfWord::new(0),
+            w(500),
+            w(400),
+            UfWord::new(100),
+        ),
+    );
+    let layers = vec![
+        radial,
+        multiplied,
+        rotated,
+        ring,
+        lines_linear,
+        lines_radial,
+    ];
     let mut table = Colr::new(
         1,
         Some(vec![BaseGlyph::new(gid(COLR_V0), 0, 2)]),
@@ -179,11 +217,11 @@ fn colr() -> Vec<u8> {
     let n = layers.len();
     table.layer_list = Some(LayerList::new(n as u32, layers)).into();
     table.base_glyph_list = Some(BaseGlyphList::new(
-        1,
-        vec![BaseGlyphPaint::new(
-            gid(COLR_V1),
-            Paint::colr_layers(n as u8, 0),
-        )],
+        2,
+        vec![
+            BaseGlyphPaint::new(gid(COLR_V1), Paint::colr_layers(4, 0)),
+            BaseGlyphPaint::new(gid(COLR_LINES), Paint::colr_layers(2, 4)),
+        ],
     ))
     .into();
     let clip = ClipBox::format_1(w(50), w(-50), w(950), w(850));
@@ -219,4 +257,142 @@ pub fn test_colr() -> Vec<u8> {
         Some(shape),
         &[(b"COLR", &colr), (b"CPAL", &cpal)],
     )
+}
+
+/// A `COLR` a renderer must refuse, or draw by the spec's edge rules ([`test_colr_hostile`]);
+/// each paints [`COLR_V1`] (with a clip box from 50 to 950, −50 to 850).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hostile {
+    /// The glyph's paint is `PaintColrGlyph` of itself.
+    Cycle,
+    /// Eight levels of `PaintColrLayers`, each of ten layers that are all the next level: 10⁸
+    /// fills from 80 layer records.
+    LayerFanOut,
+    /// Forty nested `PaintComposite`s whose source and backdrop are one paint: 2⁴⁰ fills from
+    /// a few hundred bytes.
+    NestedComposite,
+    /// The square under a ×30000 `PaintTransform`, inside a small clip box (100…300).
+    HugeTransform,
+    /// The usual `COLR` with no `CPAL`: the spec ignores `COLR` then.
+    NoCpal,
+    /// The square in palette orange, then the circle with a linear gradient whose `p0p1` is
+    /// parallel to `p0p2` (degenerate: draws nothing).
+    DegenerateLinear,
+    /// The square filled with a solid yellow under a singular (all-zero) transform.
+    SingularSolid,
+}
+
+fn with_clip(mut table: Colr, clip: ClipBox) -> Vec<u8> {
+    table.clip_list = Some(ClipList::new(
+        1,
+        1,
+        vec![Clip::new(gid(COLR_V1), gid(COLR_V1), clip)],
+    ))
+    .into();
+    write_fonts::dump_table(&table).expect("a valid COLR table")
+}
+
+fn v1_only(paint: Paint, layers: Vec<Paint>) -> Colr {
+    let mut table = Colr::new(0, None, None, 0);
+    if !layers.is_empty() {
+        table.layer_list = Some(LayerList::new(layers.len() as u32, layers)).into();
+    }
+    table.base_glyph_list = Some(BaseGlyphList::new(
+        1,
+        vec![BaseGlyphPaint::new(gid(COLR_V1), paint)],
+    ))
+    .into();
+    table
+}
+
+/// Forty nested `PaintComposite`s, written by hand: write-fonts would hold the 2⁴⁰ tree.
+fn nested_composite() -> Vec<u8> {
+    let mut out = Vec::new();
+    // COLR version 1: no version 0 records; the BaseGlyphList right after the 34-byte header.
+    out.extend(1u16.to_be_bytes());
+    out.extend(0u16.to_be_bytes());
+    out.extend(0u32.to_be_bytes());
+    out.extend(0u32.to_be_bytes());
+    out.extend(0u16.to_be_bytes());
+    out.extend(34u32.to_be_bytes());
+    out.extend([0u8; 16]);
+    // BaseGlyphList: one record, its paint right after it (offset 10 from the list).
+    out.extend(1u32.to_be_bytes());
+    out.extend(colr_glyph_id(COLR_V1).to_be_bytes());
+    out.extend(10u32.to_be_bytes());
+    for _ in 0..40 {
+        // PaintComposite: source and backdrop both the next paint (8 bytes on), source-over.
+        out.extend([32, 0, 0, 8, 3, 0, 0, 8]);
+    }
+    // PaintGlyph of the square over a PaintSolid of palette entry 0.
+    out.extend([10, 0, 0, 6]);
+    out.extend(colr_glyph_id('a').to_be_bytes());
+    out.extend([2, 0, 0, 0x40, 0x00]);
+    out
+}
+
+/// `TestColr` with the `COLR` (and `CPAL`) of `case` (see [`Hostile`]).
+pub fn test_colr_hostile(case: Hostile) -> Vec<u8> {
+    let clip = || ClipBox::format_1(w(50), w(-50), w(950), w(850));
+    let colr = match case {
+        Hostile::Cycle => with_clip(v1_only(Paint::colr_glyph(gid(COLR_V1)), vec![]), clip()),
+        Hostile::LayerFanOut => {
+            let mut layers = Vec::new();
+            for level in 0..8u32 {
+                for _ in 0..10 {
+                    layers.push(if level < 7 {
+                        Paint::colr_layers(10, 10 * (level + 1))
+                    } else {
+                        glyph('a', Paint::solid(0, f2(1.0)))
+                    });
+                }
+            }
+            with_clip(v1_only(Paint::colr_layers(10, 0), layers), clip())
+        }
+        Hostile::NestedComposite => nested_composite(),
+        Hostile::HugeTransform => {
+            let big = Fixed::from_f64(30000.0);
+            let zero = Fixed::from_f64(0.0);
+            let paint = Paint::transform(
+                glyph('a', Paint::solid(0, f2(1.0))),
+                Affine2x3::new(big, zero, zero, big, zero, zero),
+            );
+            with_clip(
+                v1_only(paint, vec![]),
+                ClipBox::format_1(w(100), w(100), w(300), w(300)),
+            )
+        }
+        Hostile::NoCpal => colr(),
+        Hostile::DegenerateLinear => {
+            let degenerate = glyph(
+                'c',
+                Paint::linear_gradient(
+                    line(Extend::Pad, &[(0.0, 0, 1.0), (1.0, 3, 1.0)]),
+                    w(100),
+                    w(0),
+                    w(500),
+                    w(0),
+                    w(900),
+                    w(0),
+                ),
+            );
+            let layers = vec![glyph('a', Paint::solid(1, f2(1.0))), degenerate];
+            with_clip(v1_only(Paint::colr_layers(2, 0), layers), clip())
+        }
+        Hostile::SingularSolid => {
+            let zero = Fixed::from_f64(0.0);
+            let solid = Paint::transform(
+                Paint::solid(0, f2(1.0)),
+                Affine2x3::new(zero, zero, zero, zero, zero, zero),
+            );
+            with_clip(v1_only(glyph('a', solid), vec![]), clip())
+        }
+    };
+    let cpal = cpal();
+    let tables: Vec<(&[u8; 4], &[u8])> = if case == Hostile::NoCpal {
+        vec![(b"COLR", &colr)]
+    } else {
+        vec![(b"COLR", &colr), (b"CPAL", &cpal)]
+    };
+    assemble_with(&SPEC, None, None, Some(shape), &tables)
 }

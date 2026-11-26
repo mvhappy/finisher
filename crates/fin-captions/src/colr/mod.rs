@@ -1,48 +1,58 @@
 //! Vector colour emoji (#203, spec 6 §11.4): a glyph a font carries in `COLR` (version 1, or a
-//! version 0 layer list) is painted through `skrifa`'s COLR traversal ([`ColorPainter`]) into a
-//! premultiplied RGBA8 image at its place in output px, then composited like a bitmap emoji
-//! (`emoji::Image`), instead of drawing its outline.
+//! version 0 layer list) is painted into a premultiplied RGBA8 image at its place in output px,
+//! then composited like a bitmap emoji (`emoji::Image`), instead of drawing its outline. The
+//! paint graph is walked here (`walk`: read through `skrifa::raw`, with an operation budget,
+//! `libm` transforms and the spec's degenerate cases), not by skrifa's painter.
 //!
 //! **Space.** The paint graph is in font units (y up); the base transform scales by
 //! `ppem / unitsPerEm`, flips y and moves to the glyph's pen (unrounded, absolute output px,
-//! as outlines are placed), less the image's top-left corner. Each `push_transform` is
-//! concatenated onto it. The variation location is the glyph's `wght`, as for outlines.
+//! as outlines are placed), less the image's top-left corner. Each transform is concatenated
+//! onto it. Clip outlines take the glyph's `wght`; `COLR` variation deltas are not applied.
 //!
 //! **Box.** Before anything is drawn, the paint is walked once with a bounds painter: the union,
 //! over every fill, of its clip's box (a glyph clip's outline control points, or a clip box's
 //! corners, transformed). Its pixel cover (`floor` / `ceil`) is the image, planned like a
-//! bitmap emoji (4 B a pixel). A fill with no clip around it has no box and draws nothing.
+//! bitmap emoji (4 B a pixel). A glyph with a fill that no clip bounds (no clip box and no
+//! glyph clip around it: the spec draws nothing then), a clip whose coordinates are not
+//! finite, or a walk that is refused (`walk`: budget, depth, cycle, unreadable) draws nothing.
 //!
-//! **Painting**, per pixel centre, all `f32` in a fixed order (`libm` for `atan2` and `sqrt`):
-//! - a clip is a coverage plane: a glyph's outline or a clip box rasterised by zeno (non-zero,
-//!   the same 8-bit masks as text), times the enclosing clip;
-//! - a fill lays its brush over the current layer, source-over, at the clip's coverage;
-//! - colours are the default palette's (`CPAL` palette 0; index `0xFFFF` is the word's fill
-//!   colour, the "foreground"), straight sRGB 0…1 times the stop's or brush's alpha, so they go
-//!   through the same (unmanaged sRGB) path as the text fill; an index past the palette is
-//!   transparent;
-//! - gradients evaluate their colour line at the pixel centre mapped back into the brush's
-//!   space: linear by projection onto `p0 → p1`, radial as the two-point conical gradient
-//!   (the larger `t` whose circle has a radius ≥ 0 holds the point, none: transparent), sweep
-//!   by the angle about `c0` in font units, measured clockwise as skrifa hands the gradient's
-//!   angles (`360° −` the font's counter-clockwise ones), over 0…360° only, exactly (no
-//!   approximation); `pad`, `repeat` and `reflect` extend the line; stops are interpolated
-//!   premultiplied (a choice: renderers differ); a degenerate linear gradient (`p0 = p1`) draws
+//! **Painting**, per pixel centre, all `f32` in a fixed order (`libm` for `atan2`, `sqrt` and
+//! `powf`):
+//! - a clip is a coverage plane: a glyph's outline or a clip box rasterised by zeno at the
+//!   image's size (non-zero, the same 8-bit masks as text), times the enclosing clip;
+//! - a fill lays its brush over the current layer, source-over, at the clip's coverage; a
+//!   solid colour fills its clip under any transform, a gradient under a singular one draws
 //!   nothing;
+//! - colours are the default palette's (`CPAL` palette 0; index `0xFFFF` is the word's fill
+//!   colour, the "foreground"), straight sRGB 0…1 times the stop's or brush's alpha, so solid
+//!   colours go through the same (unmanaged sRGB) path as the text fill; an index past the
+//!   palette is transparent. A font with `COLR` but no `CPAL` is not a colour font here: its
+//!   outlines are drawn;
+//! - gradients evaluate their colour line at the pixel centre mapped back into the brush's
+//!   space: linear by projection onto `p0 → p1`, radial as the two-point conical gradient (the
+//!   larger `t` whose circle has a radius > 0 holds the point; none: transparent), sweep by the
+//!   counter-clockwise angle about its centre on the design grid, over 0…360° only; `pad`,
+//!   `repeat` and `reflect` extend the line; stops are interpolated in linear light,
+//!   premultiplied (CPAL "Interpolation of colors"), and encoded back to sRGB;
 //! - `push_layer` opens a transparent layer; its `pop` composites it onto the one below with
 //!   its mode: the Porter-Duff operators on premultiplied colour and the W3C compositing
 //!   blend modes (separable and the four non-separable ones), all exact; an unknown mode is
 //!   source-over.
 //!
-//! **Limits.** The image is planned like a bitmap emoji. The painting's own scratch (16 B a
-//! pixel per open layer, 4 B per open clip) is at most [`MAX_SCRATCH`] bytes: a glyph past it,
-//! a paint graph skrifa refuses (a cycle, too deep), or one that fails to read draws nothing.
+//! **Limits.** The image is planned like a bitmap emoji: past the caption's raster limits the
+//! caption fails `MEDIA_LIMIT`, as for a bitmap emoji or an outline. The painting itself is
+//! bounded: [`walk::MAX_OPS`] paint operations, [`paint::MAX_WORK`] pixels of work (each fill
+//! and clip counts the image's area), [`MAX_SCRATCH`] bytes held at once (16 B a pixel per
+//! layer, 4 B per clip plane, 1 B for a mask while it is made, and the 4 B output), clip path
+//! coordinates within [`paint::MAX_COORD`] px; past any of them the glyph draws nothing.
 
 mod blend;
 mod bounds;
+mod brush;
 mod paint;
+mod walk;
 
-use skrifa::color::{ColorGlyph, CompositeMode, Transform};
+use skrifa::color::CompositeMode;
 use skrifa::instance::{Location, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::TableProvider;
@@ -54,7 +64,7 @@ use crate::emoji::Image;
 use bounds::Bounds;
 use paint::Painter;
 
-/// The most bytes one glyph's painting may hold in layers and clips at once.
+/// The most bytes one glyph's painting may hold at once (module docs, "Limits").
 pub(crate) const MAX_SCRATCH: usize = 64 << 20;
 
 /// A face's `COLR` glyphs and default palette.
@@ -65,10 +75,12 @@ pub(crate) struct Colr<'a> {
 }
 
 impl<'a> Colr<'a> {
-    /// `face` of `data`'s colour glyphs; `None` for a font without a `COLR` table.
+    /// `face` of `data`'s colour glyphs; `None` for a font without a `COLR` table, or without a
+    /// `CPAL` (the spec: `COLR` is then ignored and the outlines drawn).
     pub(crate) fn new(data: &'a [u8], face: u32) -> Option<Colr<'a>> {
         let font = FontRef::from_index(data, face).ok()?;
         font.colr().ok()?;
+        font.cpal().ok()?;
         let upem = f32::from(font.head().ok()?.units_per_em());
         if upem <= 0.0 {
             return None;
@@ -92,10 +104,16 @@ impl<'a> Colr<'a> {
         })
     }
 
+    /// Whether glyph `id` has a `COLR` paint (then it is painted, or nothing: never its outline).
+    pub(crate) fn has(&self, id: u16) -> bool {
+        self.font
+            .colr()
+            .is_ok_and(|c| walk::has_glyph(&c, GlyphId::new(u32::from(id))))
+    }
+
     /// Glyph `id` as a colour glyph to paint at `ppem` px per em with its pen at `(x, y)`
     /// (baseline, absolute output px), `weight` its `wght`; `foreground` the word's fill
-    /// (straight sRGB 0…1). `None` when the glyph has no `COLR` paint (drawn as an outline).
-    /// `Some` with no box when it paints nothing.
+    /// (straight sRGB 0…1). Its `rect` is `None` when it paints nothing (module docs, "Box").
     pub(crate) fn glyph(
         &self,
         id: u16,
@@ -103,9 +121,8 @@ impl<'a> Colr<'a> {
         (x, y): (f64, f64),
         weight: u16,
         foreground: [f32; 4],
-    ) -> Option<Glyph<'a>> {
+    ) -> Glyph<'a> {
         let gid = GlyphId::new(u32::from(id));
-        let paint = self.font.color_glyphs().get(gid)?;
         let location = self
             .font
             .axes()
@@ -118,29 +135,35 @@ impl<'a> Colr<'a> {
             transforms: vec![base],
             clips: Vec::new(),
             out: None,
+            refused: false,
         };
-        let painted = paint.paint(&location, &mut bounds).is_ok();
-        let rect = bounds.out.filter(|_| painted).and_then(|[l, t, r, b]| {
-            let r = [l.floor(), t.floor(), r.ceil(), b.ceil()];
-            let r = r.map(f64::from);
-            (r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1]).then_some(r)
-        });
-        Some(Glyph {
+        let walked = self
+            .font
+            .colr()
+            .is_ok_and(|c| walk::paint(&c, gid, &mut bounds).is_ok());
+        let rect = bounds
+            .out
+            .filter(|_| walked && !bounds.refused)
+            .and_then(|[l, t, r, b]| {
+                let r = [l.floor(), t.floor(), r.ceil(), b.ceil()].map(f64::from);
+                (r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1]).then_some(r)
+            });
+        Glyph {
             font: self.font.clone(),
-            paint,
+            gid,
             location,
             base,
             palette: self.palette.clone(),
             foreground,
             rect,
-        })
+        }
     }
 }
 
 /// A colour glyph placed: what to paint and its pixel box.
 pub(crate) struct Glyph<'a> {
     font: FontRef<'a>,
-    paint: ColorGlyph<'a>,
+    gid: GlyphId,
     location: Location,
     base: Affine,
     palette: Vec<[f32; 4]>,
@@ -155,7 +178,13 @@ impl Glyph<'_> {
         let [l, t, r, b] = self.rect?;
         let (left, top) = (l as i32, t as i32);
         let (width, height) = ((r - l) as u32, (b - t) as u32);
-        let n = width as usize * height as usize;
+        let n = (width as usize).checked_mul(height as usize)?;
+        // The base layer (16 B a pixel) and the output (4 B), checked before either is made.
+        let held = n.checked_mul(20)?;
+        if held > MAX_SCRATCH {
+            return None;
+        }
+        let colr = self.font.colr().ok()?;
         let [a, bb, c, d, e, f] = self.base.0;
         let base = Affine([a, bb, c, d, e - l as f32, f - t as f32]);
         let mut p = Painter {
@@ -168,11 +197,12 @@ impl Glyph<'_> {
             transforms: vec![base],
             clips: Vec::new(),
             layers: vec![(vec![[0.0; 4]; n], CompositeMode::SrcOver)],
-            used: 16 * n,
-            failed: 16 * n > MAX_SCRATCH,
+            used: held,
+            work: 0,
+            failed: false,
             scratch: Scratch::new(),
         };
-        if p.failed || self.paint.paint(&self.location, &mut p).is_err() || p.failed {
+        if walk::paint(&colr, self.gid, &mut p).is_err() || p.failed {
             return None;
         }
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 as u8;
@@ -207,15 +237,16 @@ impl Affine {
     }
 
     /// `self ∘ t`: `t` first.
-    fn then(&self, t: &Transform) -> Affine {
+    fn then(&self, t: &Affine) -> Affine {
         let [a, b, c, d, e, f] = self.0;
+        let [txx, tyx, txy, tyy, tdx, tdy] = t.0;
         Affine([
-            a * t.xx + c * t.yx,
-            b * t.xx + d * t.yx,
-            a * t.xy + c * t.yy,
-            b * t.xy + d * t.yy,
-            a * t.dx + c * t.dy + e,
-            b * t.dx + d * t.dy + f,
+            a * txx + c * tyx,
+            b * txx + d * tyx,
+            a * txy + c * tyy,
+            b * txy + d * tyy,
+            a * tdx + c * tdy + e,
+            b * tdx + d * tdy + f,
         ])
     }
 

@@ -356,13 +356,15 @@ impl<'a> Faces<'a> {
                         }
                     }
                     Some(Found::Unusable) => {}
-                    // A `COLR` glyph is painted (and not stroked), never its outline.
-                    None if let Some(c) = colr.as_ref().and_then(|c| {
-                        let at = pen_at(g, pen).ok()?;
-                        c.glyph(g.id, ppem, at, first.weight, pen.foreground)
-                    }) =>
-                    {
-                        if fill && let Some(e) = emoji::place_colr(c, plan)? {
+                    // A `COLR` glyph is painted (and not stroked), never its outline; its paint
+                    // is walked only when its fill is drawn (review B1).
+                    None if let Some(c) = colr.as_ref().filter(|c| c.has(g.id)) => {
+                        if fill
+                            && let Some(e) = emoji::place_colr(
+                                c.glyph(g.id, ppem, pen_at(g, pen)?, first.weight, pen.foreground),
+                                plan,
+                            )?
+                        {
                             grow(&mut out.ink.fill, e.rect().map(f64::from));
                             out.emoji.push(e);
                         }
