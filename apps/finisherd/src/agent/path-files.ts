@@ -64,7 +64,8 @@ export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot
   } catch (e) {
     return { error: String(codeOf(e) ?? "error") };
   } finally {
-    closeSync(fd);
+    // Closing can wait on the server too (an NFSv4 CLOSE): traced like every other call.
+    at(env, path, () => closeSync(fd));
   }
 }
 
@@ -114,7 +115,7 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
         renameSync(tmp, path);
       });
     } catch (e) {
-      rmSync(tmp, { force: true });
+      at(env, path, () => rmSync(tmp, { force: true }));
       throw e;
     }
     return { ok: true };
@@ -124,8 +125,11 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
 }
 
 const TMP_SUFFIX = ".tmp";
-/** How old a temporary file of a write must be to be swept as left by a write that never finished (ms). */
-const TMP_STALE_MS = 60_000;
+/**
+ * How old a temporary file of a write must be to be swept as left by a write that never finished
+ * (ms): its mtime is the server's clock, compared with this host's, so the margin is wide.
+ */
+const TMP_STALE_MS = 10 * 60_000;
 
 /** Removes the temporaries of earlier writes to `path` left in its folder by a write that never finished (a terminated thread). */
 function sweepTemps(path: string, env: PathEnv): void {

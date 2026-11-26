@@ -159,7 +159,7 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const payloadProject = field(input.payload, "projectId");
       const projectIds = [...new Set([...(input.projectIds ?? []), ...(typeof payloadProject === "string" ? [payloadProject] : [])])];
       const projectId = session?.projectId ?? (typeof payloadProject === "string" ? payloadProject : projectIds[0]);
-      // The projects' rule files read off the event loop first (#530 re-check). A person's gc reads the managed layer alone (no project's files).
+      // The projects' rule files read off the event loop first (#530 re-check). A non-agent principal's gc reads the managed layer alone (no project's files).
       const ctx = agent ? { ...(session === undefined ? {} : { session }), projectIds } : {};
       const files = !agent || rules.prefetch === undefined ? undefined : yield* Effect.promise(() => rules.prefetch!(ctx));
       const { rules: all, lifts, late } = yield* Effect.try({ try: () => rules.layers({ ...ctx, ...(files === undefined ? {} : { files }) }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });

@@ -280,8 +280,6 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
   if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command: stored, approvalId: a.id, createdAt: now, file: "remembered", ...(binding === undefined ? {} : { rootBinding: binding }) });
-  // Until its write ends, no read older than it prunes the record (`RuleStore.writing`, #530 re-check).
-  const written = decision === "allow" ? d.ruleStore.writing(s.projectId, id) : () => {};
   // Written in the path worker (`write`, before the answer is recorded): a late or failed write takes the record back and saves nothing.
   const write = async (): Promise<void> => {
     let w: Awaited<ReturnType<typeof writeRulesFile>>;
@@ -297,6 +295,9 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   // It applies with any trust row of the project on this server (`trust.ts`, #678).
   const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
   const listed: ListedRule = { id, effect: decision, command: stored, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
+  // Until its write ends, no read older than it prunes the record (`RuleStore.writing`, #530 re-check): set last, so
+  // nothing that throws above leaves it set (the record is taken back by the caller's failure; nothing awaits before here).
+  const written = decision === "allow" ? d.ruleStore.writing(s.projectId, id) : () => {};
   return {
     rule: listed,
     ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
