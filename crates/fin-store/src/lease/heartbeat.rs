@@ -232,7 +232,6 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     // A beat that started before the deadline but finished after it revives nothing: the
     // deadline is still measured from the previous success.
     inner.deadline().map_err(|l| Failed::Lost(l.reason))?;
-    registry::wrote(&inner.key, &next);
     io.last = next;
     io.torn = None;
     drop(io);

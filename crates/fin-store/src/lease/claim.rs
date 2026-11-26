@@ -48,9 +48,14 @@ pub struct ClaimFile {
 /// The claim files in `dir`, by epoch. Transient errors ([`fsio::is_transient`]) are
 /// retried as [`super::record`] reads are, for up to [`fsio::RETRIES`] × [`fsio::RETRY_DELAY`].
 pub fn list(dir: &Path) -> io::Result<Vec<ClaimFile>> {
+    list_in(dir, Claims::Project)
+}
+
+/// [`list`] of `claims` in `dir` (`leases/` for a branch's: only that branch's claims).
+pub fn list_in(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
     let mut attempt = 0;
     loop {
-        match list_once(dir) {
+        match list_once(dir, claims) {
             Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
                 attempt += 1;
                 std::thread::sleep(fsio::RETRY_DELAY);
@@ -60,7 +65,7 @@ pub fn list(dir: &Path) -> io::Result<Vec<ClaimFile>> {
     }
 }
 
-fn list_once(dir: &Path) -> io::Result<Vec<ClaimFile>> {
+fn list_once(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(kind) = hook(dir, |h| h.fail_list.take()) {
         return Err(io::Error::new(kind, "injected listing failure"));
@@ -68,7 +73,7 @@ fn list_once(dir: &Path) -> io::Result<Vec<ClaimFile>> {
     let mut out = vec![];
     for e in fs::read_dir(dir)? {
         let e = e?;
-        let Some(epoch) = e.file_name().to_str().and_then(parse_claim) else {
+        let Some(epoch) = e.file_name().to_str().and_then(|n| claims.parse(n)) else {
             continue;
         };
         #[cfg(target_os = "linux")]
@@ -260,6 +265,11 @@ pub fn owner_in(dir: &Path, claims: Claims, epoch: u64) -> Option<String> {
 
 /// Removes our own claim `epoch` (an acquisition that backed off). Best effort.
 pub fn remove(dir: &Path, epoch: u64) {
+    remove_in(dir, Claims::Project, epoch);
+}
+
+/// [`remove`] among `claims` in `dir`.
+pub fn remove_in(dir: &Path, claims: Claims, epoch: u64) {
     #[cfg(any(test, feature = "test-hooks"))]
     if hook(dir, |h| h.keep_backed_off) {
         return;
@@ -267,15 +277,21 @@ pub fn remove(dir: &Path, epoch: u64) {
     if crate::reserved::no_links(dir).is_err() {
         return;
     }
-    let _ = fs::remove_file(dir.join(claim_name(epoch)));
+    let _ = fs::remove_file(dir.join(claims.name(epoch)));
 }
 
 /// Removes every claim below `epoch`, so a missing `lease.json` beside an old claim does not
 /// read as "held" forever. Best effort: what fails is retried after the next acquisition.
 pub fn remove_below(dir: &Path, epoch: u64) {
-    for c in list(dir).unwrap_or_default() {
+    remove_below_in(dir, Claims::Project, epoch);
+}
+
+/// [`remove_below`] among `claims` in `dir`: a branch's acquisition removes only its own
+/// branch's older claims.
+pub fn remove_below_in(dir: &Path, claims: Claims, epoch: u64) {
+    for c in list_in(dir, claims).unwrap_or_default() {
         if c.epoch < epoch && crate::reserved::no_links(dir).is_ok() {
-            let _ = fs::remove_file(dir.join(claim_name(c.epoch)));
+            let _ = fs::remove_file(dir.join(claims.name(c.epoch)));
         }
     }
 }
@@ -286,11 +302,39 @@ pub fn remove_below(dir: &Path, epoch: u64) {
 pub(super) fn highest_segment_epoch(dir: &Path) -> u64 {
     crate::reserved::subdirs(&dir.join("segments"))
         .into_iter()
-        .filter_map(|b| std::fs::read_dir(b).ok())
-        .flat_map(|files| files.flatten())
-        .filter_map(|f| {
-            crate::names::SegmentName::parse(f.file_name().to_str()?).map(|n| n.epoch())
-        })
+        // The project lease's fallback reads what it can (unchanged until plan Task 5a).
+        .map(|b| highest_in(&b).unwrap_or(0))
         .max()
         .unwrap_or(0)
+}
+
+/// [`highest_segment_epoch`] of branch `branch` alone: `<dir>/segments/<branch>/` (spec 4
+/// §4.9.3: epochs are per branch), by the store's floor rules (`SegmentStore`'s
+/// `highest_branch_segment_epoch`): a directory that is not there, or a link where it
+/// belongs, reads 0; a listing that fails or is cut short is an error, so no claim is made
+/// below an epoch the branch already used. The fallback of a branch contender asked without
+/// a floor.
+pub(super) fn highest_branch_segment_epoch(dir: &Path, branch: &str) -> io::Result<u64> {
+    let branch_dir = dir.join("segments").join(branch);
+    match crate::reserved::no_links(&branch_dir) {
+        Err(e) if crate::reserved::is_linked(&e) => return Ok(0),
+        other => other?,
+    }
+    highest_in(&branch_dir)
+}
+
+/// The highest epoch in a segment name in `branch_dir` (0 if none, or no such directory).
+fn highest_in(branch_dir: &Path) -> io::Result<u64> {
+    let files = match std::fs::read_dir(branch_dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        other => other?,
+    };
+    let mut highest = 0;
+    for f in files {
+        let name = f?.file_name();
+        if let Some(n) = name.to_str().and_then(crate::names::SegmentName::parse) {
+            highest = highest.max(n.epoch());
+        }
+    }
+    Ok(highest)
 }

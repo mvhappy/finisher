@@ -34,7 +34,7 @@ use std::io::ErrorKind;
 
 use super::clock::lock;
 use super::record::{self, LeaseRecord, Seen};
-use super::{Fence, Inner, Lease, claim, registry};
+use super::{Fence, Inner, Lease, claim};
 use crate::fsio;
 
 impl Lease {
@@ -111,11 +111,6 @@ impl Inner {
         }
         match seen {
             Ok(Seen::Valid(r)) if r == next => {
-                // The registry knows the folder by its path at the acquisition: a release
-                // where the folder went is not that folder's record any more.
-                if dir == self.dir {
-                    registry::wrote(&self.key, &next);
-                }
                 io.last = next;
                 Ok(())
             }
