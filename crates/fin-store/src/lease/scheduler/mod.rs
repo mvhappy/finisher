@@ -21,6 +21,8 @@
 //!    record reads held until it lands); then the idle releases ([`idle`]): a held lease whose
 //!    branch showed no activity for its window, retried at the next beat when its write fails
 //!    (the lease reads as held meanwhile). This step runs every poll, not only after a beat.
+//!    A poll reads the clock once: its beat and its step 5 judge the same instant, so a release
+//!    falling due at a beat's time comes after that beat, never in the poll before it.
 //!
 //! **One self-fence deadline**: the last beat that passed every step (or, before the first,
 //! the acquisition that filled an empty table) + 2×TTL, for every lease of the table at once.
@@ -539,7 +541,8 @@ fn beat_until_stopped(s: &Shared) {
         if s.deadline().is_err() {
             return;
         }
-        if s.now() >= next {
+        let now = s.now();
+        if now >= next {
             let outcome = beating::beat(s);
             let mut st = lock(&s.state);
             match outcome {
@@ -564,8 +567,8 @@ fn beat_until_stopped(s: &Shared) {
             s.wake.notify_all();
         }
         // 5. The due releases: leases let go, then the idle ones.
-        releases(s);
-        idle::releases(s);
+        releases(s, now);
+        idle::releases(s, now);
         lock(&s.state).steps += 1;
         s.wake.notify_all();
     }
