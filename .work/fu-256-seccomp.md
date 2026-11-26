@@ -8,7 +8,7 @@ and full Claude Code / Codex sessions under the `agent` filter (item 3). Item 2 
 - Item 1 done (spec 7 rev 16, comments, regen). Item 3: Claude session passes; evidence in §25.4.
 
 ## Next step
-- Final verification (fin-errors tests, clippy, regen fixpoint, finisherd typecheck, gates).
+- Owner review and landing into sp4c-edit-breadth; item 2 (userns host) is the owner's.
 
 ## Blockers/questions
 - Codex is not signed in on this host: its session test skips; a full Codex session is owed (§25.5).
@@ -16,3 +16,5 @@ and full Claude Code / Codex sessions under the `agent` filter (item 3). Item 2 
 ## Last verification
 - `cargo test -p fin-sandbox --features test-hooks`: all pass (linux_seccomp 14 + 2 ignored).
 - `--ignored a_claude_code_session`: pass (Claude Code 2.1.327, haiku).
+- fin-errors tests, clippy fin-sandbox (all targets, -D warnings), finisherd tsc, gate scripts
+  file-size, commit-messages, generated-types, error-ledger, rust-fmt, test-hooks: pass.
