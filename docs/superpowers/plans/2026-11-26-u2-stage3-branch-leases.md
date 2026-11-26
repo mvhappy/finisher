@@ -84,12 +84,31 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 ## Task 0: the `u2s2` fixture and the baseline
 
-**Files:** `crates/fin-store/tests/fixtures/u2s2/` (new), `tests/fixtures_u2s2.rs` (new), the fixture writer beside `u2s1`'s; `archive/u2s3-writer/` (git-ignored: the benchmark, kept runnable for Task 10, and its raw numbers).
+**Files:** `crates/fin-store/tests/fixtures/u2s2/` (new), `tests/fixtures_u2s2.rs` (new, the fixture writer beside `u2s1`'s); `tests/writer_bench.rs` (new: the benchmark, an ignored test committed so Task 10.3 runs the same harness on any machine; built instead of an `archive/` script), `commit.rs` (a test-hooks probe marking planning's start and end).
 
-- [ ] With the unchanged code: write a folder with `main`, two branches (one archived), a foreign-appender branch (through `append_link_for_test`), an `ORPHANED` row and a released `lease.json`; commit it with its `expected.json`. Its test opens it writable now; Task 13 turns it into the `OLD_LAYOUT` test (only today's build writes project file 3).
-- [ ] **The benchmark** (not committed; its numbers go into Task 10's design note): N writers (N = 1, 4, 8) each committing to its own branch through finisherd's commit path on one server, on local disk (and one network share if mounted). Per commit, p50/p95/max of: the wait for and time under finisherd's `commitLock`; the wait for and time under fin-node's engine mutex; lease acquisition (zero today: the project lease is held; measured from Task 6 on); the fence; the import pass a write waits for (from Task 7 on); the wait for the IMMEDIATE transaction and the time inside it, split into planning (normalise, dedupe, rebase, apply, diff, id minting) and append (inserts, derived, settle, commit). Reads (`snapshot.get`) run beside the writers; their wait is recorded too.
+- [x] With the unchanged code: write a folder with `main`, two branches (one archived), a foreign-appender branch (through `append_link_for_test`), an `ORPHANED` row and a released `lease.json`; commit it with its `expected.json`. Its test opens it writable now; Task 13 turns it into the `OLD_LAYOUT` test (only today's build writes project file 3).
+- [x] **The benchmark** (its numbers go into Task 10's design note): N writers (N = 1, 4, 8) each committing to its own branch through finisherd's commit path on one server, on local disk (and one network share if mounted). Per commit, p50/p95/max of: the wait for and time under finisherd's `commitLock`; the wait for and time under fin-node's engine mutex; lease acquisition (zero today: the project lease is held; measured from Task 6 on); the fence; the import pass a write waits for (from Task 7 on); the wait for the IMMEDIATE transaction and the time inside it, split into planning (normalise, dedupe, rebase, apply, diff, id minting) and append (inserts, derived, settle, commit). Reads (`snapshot.get`) run beside the writers; their wait is recorded too.
 - [ ] **The (a″) gate is measured with this harness** (Task 10): at N = 8 on local disk, p95 wait for the writer transaction > 100 ms **and** planning ≥ half the transaction time. Today's numbers are the baseline; the gate is evaluated on Task 10's (a′) build (step 10.3), because before (a′) a write's wait for the transaction also contains other writes' folder I/O.
-- [ ] **Done:** `cargo test -p fin-store --test fixtures_u2s2` and the lease regression set.
+- [x] **Done:** `cargo test -p fin-store --test fixtures_u2s2` and the lease regression set.
+
+**Built notes (Task 0).**
+- *Fixture `u2s2`:* A (epoch 1) writes `main`, `feature` (renamed `feature-renamed`) with a grandchild `sub`, `old` (archived), a drop on `main`, `handed` transferred to a device no server has (`REMOTE_OWNER` on every opener); stale A's `late` on `main` and its fork `lost` reach follower F before B's (epoch 2) `won`: F holds one `SUPERSEDED` and two `ORPHANED` rows. B closes after F's last poll, so `lease.json` is released at epoch 2 (with `lease.claim-00000002` and probe files). Scrub and leak check as `u2s1`'s, plus the lease record's `holder` rewritten through the codec (README). Today the test opens it writable at epoch 3 and commits.
+- *The benchmark* (`tests/writer_bench.rs`, module docs for the knobs): `cargo test --release -p fin-store --features test-hooks --test writer_bench -- --ignored --nocapture`. It runs the store in-process with today's three layers modelled: `commitLock` as a FIFO lock (finisherd's `Semaphore(1)` serves waiters in order; a plain mutex let one writer re-take it for ~500 ms), the engine as `Mutex<Store>` shared with a reader (`snapshot` every 5 ms) and the phased tick (every 500 ms, no backup or compaction). Not measured here: the finisherd/fin-node call overhead and the import pass a write waits for (none before Task 7). "Wait for txn" is request → planning's start (the `commitLock` and engine waits, the dedupe, the fence and `BEGIN IMMEDIATE`).
+- *Baseline (2026-11-26, at `0e35e7e34` plus this task; Apple M4 Mac, 10 cores, 24 GB; APFS on an external USB SSD; release build; 200 commits per writer, one insert each, 200 items on `main`):*
+
+  | N | commits/s | p95 wait for txn (ms) | plan share |
+  |---:|---:|---:|---:|
+  | 1 | 2335 | 0.04 | 26% |
+  | 2 | 2705 | 0.47 | 26% |
+  | 3 | 2560 | 1.07 | 27% |
+  | 4 | 2622 | 1.33 | 27% |
+  | 5 | 2594 | 1.77 | 27% |
+  | 6 | 2336 | 3.46 | 29% |
+  | 7 | 2497 | 3.61 | 27% |
+  | 8 | 2584 | 3.75 | 27% |
+
+  At N = 8 (ms, p50/p95/max): `commitLock` wait 2.57/3.70/7.48, under it 0.35/0.45/4.90; engine wait 0.00/0.03/0.80, under it 0.35/0.44/4.88; pre-txn (dedupe, fence, `BEGIN`) 0.03/0.04/0.05; planning 0.09/0.10/0.12; append 0.22/0.31/4.74; txn 0.32/0.40/4.84; read's engine wait 0.18/0.42/3.15; tick step under the engine 0.00/0.52/0.73; lease acquisition per write 0 (held; the open held it after ~60 ms). At N = 4: wait for txn 1.13/1.33/3.14, txn 0.32/0.41/1.96. At N = 1 a read waited up to 78 ms once: the engine mutex is unfair and one tight writer re-takes it.
+  Reading: today every write is serial behind `commitLock`, so the wait grows with N (≈ (N − 1) × the time under the lock), while the transaction itself stays ~0.3–0.4 ms with planning about a quarter of it. Far below the gate on this disk (3.75 ms ≪ 100 ms; 27% < 50%); 10.3 re-measures on (a′).
 
 ## Task 1: `leases/` layout and codecs, device-hash names
 

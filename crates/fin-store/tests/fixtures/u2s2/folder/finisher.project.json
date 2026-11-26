@@ -1,0 +1,13 @@
+{
+  "id": "01m8bmfz6hv32wsdxfs7zdmsbq",
+  "name": "Demo",
+  "schemaVersion": 10,
+  "minSchemaVersion": 9,
+  "formatVersion": 3,
+  "minReaderVersion": 3,
+  "storage": "local",
+  "genesis": {
+    "name": "Demo",
+    "rate": "30"
+  }
+}

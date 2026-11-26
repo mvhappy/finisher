@@ -200,6 +200,8 @@ fn plan(
     opts: &CommitOpts,
 ) -> Result<CommittedTx, StoreError> {
     let txn = ctx.txn;
+    #[cfg(any(test, feature = "test-hooks"))]
+    probe::mark(0);
     // A txId that names a merge group would make the group's undo unit ambiguous.
     crate::history_ops::merge_id_taken(txn, &tx.tx_id)?;
     // The branch by id (the stored intent holds it); an archived or guarded one takes no
@@ -294,6 +296,8 @@ fn plan(
         _ => None,
     };
     let author = tx.author.clone();
+    #[cfg(any(test, feature = "test-hooks"))]
+    probe::mark(1);
     let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,
@@ -309,6 +313,43 @@ fn plan(
         rewound.map_or(t, |from| t.min(from.saturating_sub(1)))
     });
     Ok(committed)
+}
+
+/// Test hook (U2 stage 3 Task 0's writer benchmark, `tests/writer_bench.rs`): when this
+/// thread's last commit started planning (inside the write transaction, after the dedupe and
+/// the fence) and when its planning ended (before the append, the derived rows and the
+/// commit). Thread-local, so concurrent stores on other threads do not mix.
+#[cfg(any(test, feature = "test-hooks"))]
+mod probe {
+    use std::cell::Cell;
+    use std::time::Instant;
+
+    thread_local! {
+        static MARKS: Cell<[Option<Instant>; 2]> = const { Cell::new([None, None]) };
+    }
+
+    pub(super) fn mark(i: usize) {
+        MARKS.with(|m| {
+            let mut v = m.get();
+            v[i] = Some(Instant::now());
+            m.set(v);
+        });
+    }
+
+    pub(super) fn take() -> Option<(Instant, Instant)> {
+        let [a, b] = MARKS.with(|m| m.replace([None, None]));
+        Some((a?, b?))
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Store {
+    /// Test hook: `(planning started, planning ended)` of this thread's last commit, cleared
+    /// by the read ([`probe`]).
+    #[doc(hidden)]
+    pub fn take_plan_marks_for_test() -> Option<(std::time::Instant, std::time::Instant)> {
+        probe::take()
+    }
 }
 
 /// How a commit is made, beyond the tx itself.
