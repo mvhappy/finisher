@@ -14,3 +14,6 @@ export * from "./audio/feeder.ts";
 export * from "./audio/sources.ts";
 export * from "./audio/worklet.ts";
 export * from "./audio/mix-ahead.ts";
+export * from "./clock/scheduler.ts";
+export * from "./clock/presentation-probe.ts";
+export * from "./clock/display-constants.ts";

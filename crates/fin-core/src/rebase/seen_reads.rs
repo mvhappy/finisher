@@ -94,7 +94,10 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         Op::ItemInsert { .. }
         | Op::ItemMove { .. }
         | Op::ItemRestore { .. }
-        | Op::ClipInsert { .. } => POSITIONS,
+        | Op::ClipInsert { .. }
+        // `from` with the range's span (every item in it), `to` with none (`seen_legs`).
+        | Op::TrackCloseRange { .. }
+        | Op::TrackOpenRange { .. } => POSITIONS,
         Op::TrackAdd { .. }
         | Op::TrackMove { .. }
         | Op::TrackRestore { .. }
@@ -169,8 +172,13 @@ pub(super) struct Plan {
     /// Positions `(track, p)`, `p` in the frame of the state read next.
     pub positions: Vec<(String, Rational)>,
     /// Per position, the end of the span it covers without moving what lies there
-    /// (`seen_legs::span`), in the same frame: read back on its own (`seen_frame`).
+    /// (`seen_legs::spans`), in the same frame: read back on its own (`seen_frame`).
     pub spans: Vec<Option<Rational>>,
+    /// A closed range's (#724): where another author only appended
+    /// ([`super::seen_pos::Appends`]) all its positions are unhit, as any, but read back
+    /// through the record's shifts, never followed to the old end, not only those with a span:
+    /// its `to` and its own shift starts have none (close seeds 10, 52).
+    pub range: bool,
     /// Per position, the item whose swept range it is (`seen_sweep`, #789): read only where
     /// that item does not lie there.
     pub sweep: Vec<Option<String>>,
@@ -216,7 +224,7 @@ pub(super) struct At {
     pub cut: Option<String>,
     /// The track's end, when the position is at or past it.
     pub past_end: Option<Rational>,
-    /// The items the span from it covers (an overwrite's), with their extents.
+    /// The items the span from it covers (an overwrite's, a closed range's), with their extents.
     pub covered: Vec<(String, Rational, Rational)>,
     /// A swept range's (`seen_sweep`): the item starting at its end.
     pub next: Option<String>,

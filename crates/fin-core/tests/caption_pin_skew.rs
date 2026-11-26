@@ -155,22 +155,29 @@ fn caption(id: &str, at: i64) -> Op {
     .into()
 }
 
-/// The step is additive and keeps the floor: a record of this version is stamped with floor
-/// 9, which a schema-9 reader meets. (The test-only skew step past it, #317, stamps its own
-/// version; its breaking class raises the floor to that version.)
+/// The step is additive, but the floor no longer stays 9: 10 → 11 (`track.closeRange`, #724) is
+/// breaking, so the floor is 11, the version itself, and a record of this version carries no
+/// floor. A schema-9 or schema-10 reader of a record holding a pinned style meets data one
+/// breaking step above it (`NEWER_FORMAT {class: breaking}`; `newer_format.rs`), whatever this
+/// step's own class. The stand-in reader of this file still models the additive 9 → 10 read:
+/// the newer record stamped with the older reader's version as its floor. (The test-only skew
+/// step past it, #317, stamps its own version; its breaking class raises the floor to that
+/// version.)
 #[test]
-fn the_step_is_additive_and_the_floor_stays_9() {
-    assert_eq!(fin_core::REAL_SCHEMA_VERSION, 10);
+fn the_step_is_additive_but_the_floor_is_raised_to_11_by_the_next() {
+    assert_eq!(fin_core::REAL_SCHEMA_VERSION, 11);
     assert_eq!(step_class(9), Some(StepClass::Additive));
+    assert_eq!(step_class(10), Some(StepClass::Breaking));
     #[cfg(not(feature = "test-skew-breaking"))]
     {
-        assert_eq!(fin_core::MIN_READER_SCHEMA, 9);
+        assert_eq!(fin_core::MIN_READER_SCHEMA, 11);
         let (_, rec) = pinned();
         let v: Value = serde_json::from_slice(&encode_record(&rec.record)).unwrap();
-        assert_eq!(
-            (&v["schemaVersion"], &v[RECORD_FLOOR_KEY]),
-            (&json!(S), &json!(9))
-        );
+        assert_eq!(v["schemaVersion"], json!(S));
+        // Omitted while the floor equals the version; the additive skew build (#317) writes
+        // one version up and so stamps 11.
+        let want = (S > 11).then(|| json!(11));
+        assert_eq!(v.get(RECORD_FLOOR_KEY).cloned(), want);
     }
 }
 

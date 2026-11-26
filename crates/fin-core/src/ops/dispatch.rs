@@ -300,6 +300,8 @@ ops_table! {
     CaptionSetStyle => caption_set_style,
     MaskSet => mask_set,
     MaskRemove => mask_remove,
+    TrackCloseRange => track_close_range,
+    TrackOpenRange => track_open_range,
     ClipInsert => clip_insert,
     ClipTrim => clip_trim,
     ClipDelete => clip_delete,

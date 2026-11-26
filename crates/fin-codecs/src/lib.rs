@@ -58,7 +58,7 @@ pub mod vpx;
 
 pub use audio::{
     AudioConfig, AudioDecoder, AudioEncoder, AudioEncoderConfig, AudioLimits, AudioReader,
-    DecodedAudio, EncodedLength, open_audio_decoder, open_audio_encoder,
+    AudioShare, DecodedAudio, EncodedLength, open_audio_decoder, open_audio_encoder,
 };
 pub use av1::{DEFAULT_PRESET, DecodeThreads};
 pub use config::{

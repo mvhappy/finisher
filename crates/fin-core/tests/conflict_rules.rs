@@ -322,6 +322,27 @@ fn every_op_has_a_footprint() {
     );
     let cases = [
         (p.clone(), av_asset("$b", secs(10)), vec![]),
+        // #724: the items it trims (or removes) come from its diff.
+        (
+            p.clone(),
+            fin_core::TrackCloseRange {
+                track: "t1".into(),
+                from: secs(4),
+                to: secs(6),
+            }
+            .into(),
+            vec!["t1"],
+        ),
+        (
+            p.clone(),
+            fin_core::TrackOpenRange {
+                track: "t1".into(),
+                at: secs(5),
+                duration: secs(1),
+            }
+            .into(),
+            vec!["t1"],
+        ),
         (spare, Op::AssetRemove { id: "a2".into() }, vec![]),
         (
             p.clone(),
@@ -856,6 +877,16 @@ fn every_op_has_a_footprint() {
                     && f.touches.is_empty()
                     && !f.overwrites.contains(&"c2#effects".to_string())
             }
+            Op::TrackCloseRange(c) => {
+                f.touches
+                    == [
+                        ("c1".to_string(), Touch::Edge(Edge::End)),
+                        ("c2".to_string(), Touch::Edge(Edge::Start)),
+                    ]
+                    && f.uses == [c.track.clone()]
+                    && f.removes.is_empty()
+            }
+            Op::TrackOpenRange(o) => f.touches.is_empty() && f.uses == [o.track.clone()],
             Op::StyleAdd(a) => f.creates == [a.id.clone()] && f.uses.is_empty(),
             Op::StyleSet(s) => f.touches == [(s.style.clone(), Touch::Param(s.path.clone()))],
             // #316: it conflicts with a `style.set safeZone`, and records its own path.
@@ -935,7 +966,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 56);
+    assert_eq!(seen.len(), 58);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.

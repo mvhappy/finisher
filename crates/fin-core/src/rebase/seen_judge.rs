@@ -35,7 +35,9 @@
 //! of another author that only appended to a track ([`super::seen_pos::Appends`]) leaves a
 //! position at or past the new end unhit, and the position follows to the old end; one with
 //! a span (an overwrite's, a swept range) is read back through the shifts instead, so its
-//! span still covers what the write meets at the seen frame (#724, #789).
+//! span still covers what the write meets at the seen frame (#724, #789). So is every
+//! position of a closed range (`Plan::range`): its `to` and its own shift starts have no
+//! span, and followed to the old end they would miss what the close moves (close seed 52).
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -46,6 +48,7 @@ use std::collections::BTreeSet;
 use crate::apply::canonicalize_mode;
 use crate::error::CoreError;
 use crate::model::Project;
+use crate::ops::Op;
 use crate::record::invalid_format;
 use crate::time::Rational;
 use crate::tx::{CommittedTx, Diff, Tx};
@@ -136,6 +139,7 @@ impl<'a> Judge<'a> {
             }
             let mut plan = Plan {
                 entities: found,
+                range: matches!(sent, Op::TrackCloseRange(_)),
                 slot: slots
                     .get(k)
                     .and_then(Option::as_ref)
@@ -150,7 +154,8 @@ impl<'a> Judge<'a> {
                 let mut named: Vec<(String, Rational, Option<Rational>)> = sent
                     .positions_mut()
                     .into_iter()
-                    .map(|(t, p)| (t, *p, leg.span))
+                    .enumerate()
+                    .map(|(j, (t, p))| (t, *p, leg.spans.get(j).copied().flatten()))
                     .chain(leg.members)
                     .collect();
                 for (i, s) in d.shifts.iter().enumerate() {
@@ -303,6 +308,8 @@ impl<'a> Judge<'a> {
             // A span keeps its length through another author's record.
             let plan = &mut self.plans[k];
             follow(plan, &b, &a);
+            // A closed range's every position is read back too (`Plan::range`).
+            let range = plan.range;
             let assocs: Vec<_> = (0..plan.positions.len())
                 .map(|i| assoc(plan, i).0)
                 .collect();
@@ -313,7 +320,7 @@ impl<'a> Judge<'a> {
                 // A position with a span is unhit there too, but read back through the shifts,
                 // not followed to the old end, so the span keeps its place over what it
                 // covers down to the seen frame (#724, #789).
-                match old.as_ref().filter(|_| len.is_none()) {
+                match old.as_ref().filter(|_| len.is_none() && !range) {
                     Some(old) => *p = *old,
                     None => back_as(c, t, p, from)?,
                 }

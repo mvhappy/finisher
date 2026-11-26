@@ -1,7 +1,7 @@
 //! `compose::paper_edit` (plan 8C Decision 22, review focus 6): a clip edited by its transcript.
 //! Words are cut (or kept) by range; the clip is split where people expect a cut, inside the
-//! silence between words, on a frame boundary, and the removed pieces are deleted with ripple,
-//! all in one transaction.
+//! silence between words, on a frame boundary, and the removed pieces are closed on its track
+//! and its members' (`track.closeRange`), all in one transaction.
 //!
 //! **Cut points.** Between a kept and a removed word the cut is the timeline frame boundary
 //! nearest the midpoint of the gap between them (a tie takes the later boundary), when it lies
@@ -17,10 +17,10 @@
 //! way a kept piece shorter than a frame (at a clip edge, or between two removals) is removed
 //! with them: a split leaves at least a frame on each side.
 //!
-//! **Ops** ([`super::paper_cut`]): `item.split` at each point and `item.delete` (ripple) of
-//! each removed piece, right to left, so every split cuts the clip's left part (its id): the
-//! right part made at the `k`th point (1-based, left to right) is `$cut<k>`. A clip in a link
-//! group keeps its members in sync (see there).
+//! **Ops** ([`super::paper_cut`]): per followed track (the clip's, and each member's of its link
+//! group), right to left, an `item.split` at a removed piece's start where an item strictly
+//! contains it (the right part made for the `g`th piece, 1-based, left to right, is `$cut<g>`
+//! on the clip's track), then a `track.closeRange` of the piece (see there).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -146,6 +146,17 @@ fn removals(
         if end.checked_sub(right)? < frame {
             right = end;
         }
+        // A clip off the frame grid: snapped to its edge, a removal may fall under a frame,
+        // which no close takes.
+        if left < right && right.checked_sub(left)? < frame {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                format!("the cut {left} to {right} is shorter than a frame"),
+            )
+            .with_details(json!({ "reason": "cutUnderFrame", "words": [first, last],
+                                  "timeline": [left, right] }))
+            .with_fix("cut or keep more words, or move the clip onto the frame grid"));
+        }
         match out.last_mut() {
             Some(prev) if left.checked_sub(prev.1)? < frame => {
                 prev.1 = prev.1.max(right);
@@ -163,8 +174,9 @@ fn removals(
 /// filler word the clip shows. Each range is checked against the words the clip shows
 /// (`WORD_RANGE_INVALID`, [`crate::analysis::check_range`]); `Keep` with no range is `INVALID_REQUEST`. Nothing
 /// to remove is no op, `echo.outcome` `noop` (owner question 8 (a)). `echo` is
-/// `{clip, mode, ranges, removed, outcome?}`: each range's [`echo`], and each removed piece's
-/// `{words: [first, last], timeline: [from, to]}`.
+/// `{clip, mode, ranges, removed, tracks, outcome?}`: each range's [`echo`], each removed piece's
+/// `{words: [first, last], timeline: [from, to]}`, and the tracks the pieces are closed on (none
+/// for a noop).
 pub fn paper_edit(
     project: &Project,
     clip: &str,
@@ -208,7 +220,7 @@ pub fn paper_edit(
             .map(|(l, r, w)| json!({ "words": w, "timeline": [l, r] }))
             .collect();
         let mut echoed = json!({ "clip": clip, "mode": mode_name, "ranges": echoes,
-                                 "removed": listed });
+                                 "removed": listed, "tracks": [] });
         if pieces.is_empty() {
             echoed["outcome"] = json!("noop");
             return Ok(Composed {
@@ -216,7 +228,8 @@ pub fn paper_edit(
                 echo: echoed,
             });
         }
-        let ops = cut_ops(project, item, &pieces, rate)?;
+        let (ops, tracks) = cut_ops(project, item, &pieces, rate)?;
+        echoed["tracks"] = json!(tracks);
         Ok(Composed { ops, echo: echoed })
     };
     run().map_err(|e| crate::apply::hint_not_found(e, project))

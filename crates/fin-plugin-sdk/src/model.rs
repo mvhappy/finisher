@@ -25,8 +25,8 @@ pub use fin_core::{
     ItemSplit, ItemTrim, ItemUnlink, KeyframeRemove, KeyframeRestore, KeyframeSet, MarkerAdd,
     MarkerRemove, MarkerSet, MaskRemove, MaskSet, Op, ParamSet, SlideSides, StyleAdd, StyleRemove,
     StyleSet, StyleSetSafeArea, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet,
-    TrackAdd, TrackMove, TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet,
-    TrimMode,
+    TrackAdd, TrackCloseRange, TrackMove, TrackOpenRange, TrackRemove, TrackRestore, TrackSet,
+    TransitionRemove, TransitionSet, TrimMode,
 };
 // A caption style's text (`CaptionStyle.text`).
 pub use fin_core::layout::{Align, TextStyle};
