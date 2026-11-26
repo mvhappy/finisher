@@ -237,6 +237,12 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), 
     Ok(())
 }
 
+/// Removes `key` from `meta` (nothing if it is absent).
+pub(crate) fn delete_meta(conn: &Connection, key: &str) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM meta WHERE key = ?1", params![key])?;
+    Ok(())
+}
+
 /// `finisher/<version>`: what `meta.createdBy` and `meta.lastOpenedBy` record. Never a host or
 /// user name.
 pub(crate) fn written_by() -> String {

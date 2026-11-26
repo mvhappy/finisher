@@ -39,6 +39,9 @@ fn a_copy_opened_while_the_original_share_is_unmounted_is_refused_naming_the_sha
         Some(shown.to_str().unwrap())
     );
     assert_eq!(err.details["originalMountNetwork"], true);
+    // The share's mount point is still there and readable: the parent rule alone passes, and
+    // the detail says so (review D2).
+    assert_eq!(err.details["originalParentReachable"], true);
     let fix = err.fix.as_deref().unwrap();
     assert!(fix.contains("mount the share at"), "{fix}");
     assert!(fix.contains(shown.to_str().unwrap()), "{fix}");
