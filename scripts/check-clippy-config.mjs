@@ -6,9 +6,10 @@
 //   crate's `crates/<crate>/clippy-allow.json` lists (an exact file, or a directory, relative to
 //   the crate) with a reason;
 // - every entry of a list still covers such a site, inside its own crate;
-// - no central `scripts/clippy-allow.json` comes back (#230: every crate appended to it).
-// Each breach is CLIPPY_CONFIG, CLIPPY_ALLOW_UNLISTED, CLIPPY_ALLOW_STALE, CLIPPY_ALLOW_WRONG_CRATE
-// or CLIPPY_ALLOW_CENTRAL. The lint itself runs in `pnpm gates` (`cargo clippy -D
+// - no central `scripts/clippy-allow.json` comes back (#230: every crate appended to it), no list
+//   sits anywhere else (it would never be read), and no list names a path twice.
+// Each breach is CLIPPY_CONFIG, CLIPPY_ALLOW_UNLISTED, CLIPPY_ALLOW_STALE, CLIPPY_ALLOW_WRONG_CRATE,
+// CLIPPY_ALLOW_DUPLICATE, CLIPPY_ALLOW_CENTRAL or CLIPPY_ALLOW_MISPLACED. The lint itself runs in `pnpm gates` (`cargo clippy -D
 // clippy::disallowed_methods` over `CRATES`).
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -82,6 +83,7 @@ export function allowLists(root, out) {
       continue;
     }
     const kept = [];
+    const paths = new Set();
     for (const e of entries) {
       if (typeof e?.path !== "string" || typeof e.reason !== "string" || !e.reason.trim()) {
         out.push(`CLIPPY_CONFIG: ${listOf(crate)} entry without a path and a reason: ${JSON.stringify(e)}`);
@@ -92,6 +94,12 @@ export function allowLists(root, out) {
         out.push(`CLIPPY_ALLOW_WRONG_CRATE: ${listOf(crate)} lists ${e.path}, which is not inside crates/${crate}; paths are relative to the crate, and each crate lists its own files`);
         continue;
       }
+      const key = norm.replace(/\/$/, "");
+      if (paths.has(key)) {
+        out.push(`CLIPPY_ALLOW_DUPLICATE: ${listOf(crate)} lists ${e.path} twice; give it one entry with both reasons`);
+        continue;
+      }
+      paths.add(key);
       kept.push(e);
     }
     lists.set(crate, kept);
@@ -118,6 +126,11 @@ export function check(root) {
   const covers = (entry, rel) => rel === entry.path || rel.startsWith(`${entry.path.replace(/\/$/, "")}/`);
   const used = new Set();
   for (const file of walk(root)) {
+    if (file === "clippy-allow.json" || file.endsWith("/clippy-allow.json")) {
+      if (file !== CENTRAL && !/^crates\/[^/]+\/clippy-allow\.json$/.test(file))
+        out.push(`CLIPPY_ALLOW_MISPLACED: ${file} is never read; a list lives at crates/<crate>/clippy-allow.json`);
+      continue;
+    }
     if (!file.endsWith(".rs") || !file.startsWith("crates/")) continue;
     if (!allowsLint(readFileSync(join(root, file), "utf8"))) continue;
     const [, crate, ...rest] = file.split("/");

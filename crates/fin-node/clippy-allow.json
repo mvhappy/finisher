@@ -21,7 +21,7 @@
   },
   {
     "path": "src/test_registry.rs",
-    "reason": "The test-hooks registry checks for its own publisher key file, never a library path."
+    "reason": "The test-hooks registry checks for its own publisher key file, and test registries keep their publishers' keys in a keys folder outside the registry (test-hooks builds only); never a library path."
   },
   {
     "path": "src/private_dir.rs",
@@ -42,10 +42,6 @@
   {
     "path": "src/test_hooks.rs",
     "reason": "Reads a test plugin's manifest to pack it (test-hooks builds only)."
-  },
-  {
-    "path": "src/test_registry.rs",
-    "reason": "Test registries keep their publishers' keys in a keys folder outside the registry (test-hooks builds only); never a library path."
   },
   {
     "path": "build.rs",

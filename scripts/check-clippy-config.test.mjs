@@ -119,6 +119,25 @@ test("central_list_is_refused", () => {
   assert.match(r.out, /CLIPPY_ALLOW_CENTRAL: scripts\/clippy-allow\.json/);
 });
 
+test("a path listed twice is reported", () => {
+  const list = JSON.stringify([
+    { path: "src/x.rs", reason: "one" },
+    { path: "src/x.rs", reason: "two" },
+  ]);
+  const r = gate(fixtureRoot(ok({ "crates/fin-node/src/x.rs": ALLOW, "crates/fin-node/clippy-allow.json": list })));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /CLIPPY_ALLOW_DUPLICATE: crates\/fin-node\/clippy-allow\.json lists src\/x\.rs twice/);
+  assert.doesNotMatch(r.out, /CLIPPY_ALLOW_STALE/);
+});
+
+test("a list anywhere but a crate's root is reported", () => {
+  for (const file of ["clippy-allow.json", "crates/fin-node/src/clippy-allow.json", "apps/finisherd/clippy-allow.json"]) {
+    const r = gate(fixtureRoot(ok({ [file]: "[]" })));
+    assert.equal(r.code, 1, file);
+    assert.match(r.out, new RegExp(`CLIPPY_ALLOW_MISPLACED: ${file.replace(/[./]/g, "\\$&")} is never read`), r.out);
+  }
+});
+
 test("a list that is not an array of entries fails", () => {
   const r = gate(fixtureRoot(ok({ "crates/fin-node/clippy-allow.json": "{" })));
   assert.equal(r.code, 1);

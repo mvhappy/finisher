@@ -4,16 +4,19 @@
 //
 //   export const SCENARIO = { order: 120, builds: [["cargo", ["build", ...]]], deadlineFactor: 2 };
 //
-// - `order` (an integer, distinct): the place in a run of every scenario (`pnpm e2e`, CI);
+// - `order` (an integer, steps of 10; ties run in name order, arch §4 rule 4): the place in a run
+//   of every scenario (`pnpm e2e`, CI);
 // - `builds` (optional): the commands it needs beyond the shared builds, run before any scenario
 //   when it is selected (a command two scenarios name runs once);
 // - `deadlineFactor` (optional, default 1): its deadline in units of `E2E_DEADLINE_MS`.
-// Helpers (`*-lib.mjs` and the rest) declare nothing and are never imported by the listing.
+// Helpers (`*-lib.mjs` and the rest) declare nothing and are never imported by the listing; a
+// module that exports `run()` without a declaration is `E2E_SCENARIO_FORM` (it would never run).
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DECLARES = /^export const SCENARIO = /m;
+const RUNS = /^export (?:async )?function run\s*\(/m;
 
 /** The make_fixture writer and the CPU reference renderer, which the drawing scenarios run. */
 export const FIXTURE_BUILDS = [
@@ -21,14 +24,24 @@ export const FIXTURE_BUILDS = [
   ["cargo", ["build", "--release", "-p", "fin-workers", "--example", "reference_render"]],
 ];
 
-/** The modules of `dir` that declare a scenario, as `{ name, file }`, by name. */
-export function scenarioFiles(dir) {
-  return readdirSync(dir)
+const modules = (dir) =>
+  readdirSync(dir)
     .filter((f) => f.endsWith(".mjs") && !f.endsWith(".test.mjs"))
     .sort()
-    .map((f) => join(dir, f))
-    .filter((file) => DECLARES.test(readFileSync(file, "utf8")))
-    .map((file) => ({ name: basename(file, ".mjs"), file }));
+    .map((f) => ({ name: basename(f, ".mjs"), file: join(dir, f), text: readFileSync(join(dir, f), "utf8") }));
+
+/** The modules of `dir` that declare a scenario, as `{ name, file }`, by name. */
+export function scenarioFiles(dir) {
+  return modules(dir)
+    .filter((m) => DECLARES.test(m.text))
+    .map(({ name, file }) => ({ name, file }));
+}
+
+/** The modules of `dir` that export `run()` but declare no scenario. */
+export function undeclared(dir) {
+  return modules(dir)
+    .filter((m) => RUNS.test(m.text) && !DECLARES.test(m.text))
+    .map((m) => m.name);
 }
 
 /** Checks one module's declaration; returns the problems (empty when it is well formed). */
@@ -48,12 +61,12 @@ export function problems(name, mod) {
 
 /**
  * Imports every scenario of `dir` and returns them in `order` as
- * `{ name, order, run, builds, deadlineFactor }`; throws on a malformed declaration or two
- * scenarios with one order.
+ * `{ name, order, run, builds, deadlineFactor }`, ties by name; throws on a malformed
+ * declaration or a module that exports `run()` without one.
  */
 export async function loadScenarios(dir) {
   const found = [];
-  const errors = [];
+  const errors = undeclared(dir).map((name) => `E2E_SCENARIO_FORM ${name}: exports run() but declares no SCENARIO`);
   for (const { name, file } of scenarioFiles(dir)) {
     const mod = await import(pathToFileURL(file).href);
     const bad = problems(name, mod);
@@ -64,10 +77,7 @@ export async function loadScenarios(dir) {
     const { order, builds = [], deadlineFactor = 1 } = mod.SCENARIO;
     found.push({ name, order, run: mod.run, builds, deadlineFactor });
   }
-  found.sort((a, b) => a.order - b.order);
-  for (let i = 1; i < found.length; i++) {
-    if (found[i].order === found[i - 1].order) errors.push(`E2E_SCENARIO_ORDER ${found[i - 1].name} ${found[i].name}: both have order ${found[i].order}`);
-  }
+  found.sort((a, b) => a.order - b.order || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   if (errors.length > 0) throw new Error(errors.join("; "));
   return found;
 }

@@ -14,7 +14,7 @@ test("scenarios_are_the_modules_that_declare_one", async () => {
     "a.mjs": `export const SCENARIO = { order: 20, builds: [["cargo", ["build", "-p", "x"]]], deadlineFactor: 2 };\n${RUN}`,
     "a-lib.mjs": "throw new Error('a helper is never imported');\n",
     "a.test.mjs": `export const SCENARIO = { order: 30 };\n${RUN}`,
-    "notes.mjs": `// export const SCENARIO = { order: 40 };\n${RUN}`,
+    "notes.mjs": "// export const SCENARIO = { order: 40 };\nexport const x = 1;\n",
   });
   assert.deepEqual(
     scenarioFiles(dir).map((s) => s.name),
@@ -30,9 +30,21 @@ test("scenarios_are_the_modules_that_declare_one", async () => {
   );
 });
 
-test("two_scenarios_with_one_order_are_refused", async () => {
-  const dir = dirOf({ "a.mjs": `export const SCENARIO = { order: 10 };\n${RUN}`, "b.mjs": `export const SCENARIO = { order: 10 };\n${RUN}` });
-  await assert.rejects(loadScenarios(dir), /E2E_SCENARIO_ORDER a b: both have order 10/);
+test("a_tied_order_runs_in_name_order", async () => {
+  const dir = dirOf({
+    "preview.mjs": `export const SCENARIO = { order: 240 };\n${RUN}`,
+    "codex.mjs": `export const SCENARIO = { order: 240 };\n${RUN}`,
+    "basic.mjs": `export const SCENARIO = { order: 10 };\n${RUN}`,
+  });
+  assert.deepEqual(
+    (await loadScenarios(dir)).map((s) => s.name),
+    ["basic", "codex", "preview"],
+  );
+});
+
+test("a_module_that_runs_without_a_declaration_is_refused", async () => {
+  const dir = dirOf({ "a.mjs": `export const SCENARIO = { order: 10 };\n${RUN}`, "forgot.mjs": RUN, "b-lib.mjs": "export function helper() {}\n" });
+  await assert.rejects(loadScenarios(dir), /E2E_SCENARIO_FORM forgot: exports run\(\) but declares no SCENARIO/);
 });
 
 test("a_malformed_declaration_is_refused", async () => {
@@ -58,7 +70,7 @@ test("a_build_two_scenarios_need_runs_once", () => {
   assert.deepEqual(scenarioBuilds([{ builds: [x] }, { builds: [y, x] }, { builds: [] }]), [x, y]);
 });
 
-test("the repository's scenarios load, in distinct orders", async () => {
+test("the repository's scenarios load", async () => {
   const scenarios = await loadScenarios(dirname(fileURLToPath(import.meta.url)));
   assert.ok(scenarios.length > 0);
   assert.equal(scenarios[0].name, "basic", "basic runs first");

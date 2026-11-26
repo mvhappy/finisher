@@ -11,7 +11,7 @@
 
 ## Merge resolutions for other branches
 - A branch that adds an entry to `scripts/clippy-allow.json` conflicts (modify/delete): drop the central file and add the entry to `crates/<crate>/clippy-allow.json`, path relative to the crate. The gate reports a returning central file (`CLIPPY_ALLOW_CENTRAL`).
-- A branch that adds an e2e scenario to `scripts/e2e.mjs` (`Usage`, import, `SCENARIOS`, build line): take this side of `e2e.mjs` and add `export const SCENARIO = { order: <unused multiple of 10>, builds? }` above the new file's `run()`.
+- A branch that adds an e2e scenario to `scripts/e2e.mjs` (`Usage`, import, `SCENARIOS`, build line): take this side of `e2e.mjs` and add `export const SCENARIO = { order: <multiple of 10>, builds? }` above the new file's `run()` (an order another scenario has is fine: ties run by name).
 - `home/u2-stage2` edits `scripts/e2e/history.mjs` at lines 125-200 only; this branch adds the declaration above `run()` (line ~15): no overlap.
 
 ## Blockers/questions
