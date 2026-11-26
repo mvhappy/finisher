@@ -406,7 +406,7 @@ impl LeaseAuthority for FolderLeaseAuthority {
     }
 
     /// The table this authority's branch leases are entries of runs the pass and stores it;
-    /// a lease it does not hold is lost, the project lease is not covered (its own fence).
+    /// a lease it does not hold is lost; the project lease is not covered (never held now).
     fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> FencePass {
         let table = lock(&self.table).clone();
         let branches: Vec<(String, u64)> = held
@@ -422,7 +422,7 @@ impl LeaseAuthority for FolderLeaseAuthority {
         };
         let not = |s: &LeaseScope| match s {
             LeaseScope::Project => FenceVerdict::Unsure(
-                "the project lease is not in the shared pass (its own fence)".to_string(),
+                "the project lease is not in the shared pass (never held now)".to_string(),
             ),
             LeaseScope::Branch(_) => {
                 FenceVerdict::Lost("this server holds no lease of the branch here".to_string())

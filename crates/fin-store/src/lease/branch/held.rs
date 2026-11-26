@@ -238,7 +238,9 @@ impl BranchLease {
                 ));
                 false
             }
-            // Not handed to the table: its retries would look at the path.
+            // Not handed to the table, though its retries would run at the folder acquired too
+            // (`Parts::release`, `Ours::site`): the folder left its path, so the lease is lost
+            // here and its record held until stale (the docs above).
             Released::Retry if moved => {
                 inner.set_lost(LeaseLost::lost(
                     LostKind::Evidence,
