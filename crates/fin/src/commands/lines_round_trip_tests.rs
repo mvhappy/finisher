@@ -470,3 +470,80 @@ fn a_batch_style_add_from_an_earlier_line_names_its_placeholder() {
         "{ops:#?}"
     );
 }
+
+/// The JSON of every op of `ops` named `name`.
+fn ops_named(ops: &[fin_core::Op], name: &str) -> Vec<Value> {
+    ops.iter()
+        .filter(|op| op.name() == name)
+        .map(|op| serde_json::to_value(op).unwrap())
+        .collect()
+}
+
+/// Review of #670: an op field filled from the working copy (an item's track, its link group,
+/// the default timeline) names an earlier line's entity by that line's placeholder, never by
+/// the working id `MemIds` guessed for it.
+#[test]
+fn a_batch_names_entities_read_from_the_working_copy_by_their_placeholders() {
+    // `item move` with no `--track`: the track the clip is on, which line 1 added.
+    let backend = Recording::blank();
+    let ops = batch_ops(
+        &backend,
+        &[
+            &["track", "add", "--kind", "video"],
+            &[
+                "clip",
+                "insert",
+                "--track",
+                "$track1",
+                "--at",
+                "0",
+                "--asset",
+                "a1",
+                "--dur",
+                "1s",
+                "--no-audio",
+            ],
+            &["item", "move", "$clip2", "--to", "10s"],
+        ],
+    );
+    let track = &ops_named(&ops, "track.add")[0]["id"];
+    assert!(track.as_str().unwrap().starts_with('$'), "{ops:#?}");
+    assert_eq!(ops_named(&ops, "item.move")[0]["track"], *track, "{ops:#?}");
+
+    // `item unlink` of an item: the group line 1 linked it into.
+    let ops = batch_ops(
+        &backend,
+        &[&["item", "link", "img1", "g1"], &["item", "unlink", "img1"]],
+    );
+    let group = &ops_named(&ops, "item.link")[0]["id"];
+    assert!(group.as_str().unwrap().starts_with('$'), "{ops:#?}");
+    assert_eq!(
+        ops_named(&ops, "item.unlink")[0]["group"],
+        *group,
+        "{ops:#?}"
+    );
+
+    // No `--timeline`, and the batch made the project's first timeline: `track add` and
+    // `marker add` name it by its placeholder.
+    let backend = Recording::edited(|p| p.timelines.clear());
+    let ops = batch_ops(
+        &backend,
+        &[
+            &["timeline", "add", "--name", "Main"],
+            &["track", "add", "--kind", "video"],
+            &["marker", "add", "--at", "1s", "--label", "drop"],
+        ],
+    );
+    let timeline = &ops_named(&ops, "timeline.add")[0]["id"];
+    assert!(timeline.as_str().unwrap().starts_with('$'), "{ops:#?}");
+    assert_eq!(
+        ops_named(&ops, "track.add")[0]["timeline"],
+        *timeline,
+        "{ops:#?}"
+    );
+    assert_eq!(
+        ops_named(&ops, "marker.add")[0]["timeline"],
+        *timeline,
+        "{ops:#?}"
+    );
+}
