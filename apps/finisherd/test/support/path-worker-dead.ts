@@ -7,7 +7,8 @@
 import { closeSync, openSync, writeFileSync } from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
 import { hostEnv, type PathEnv } from "../../src/agent/cli-kernel.ts";
-import { serve, under } from "../../src/agent/path-worker-serve.ts";
+import { serve } from "../../src/agent/path-worker-serve.ts";
+import { under } from "../../src/mounts.ts";
 
 const { dead, deadOpen = [], fifo } = workerData as { readonly dead: readonly string[]; readonly deadOpen?: readonly string[]; readonly fifo: string };
 

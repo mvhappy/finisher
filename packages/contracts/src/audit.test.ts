@@ -63,6 +63,9 @@ describe("audit details", () => {
     expect(auditDetailsValid("hook.block", row)).toBe(true);
     expect(auditDetailsValid("hook.block", { ...row, event: "PostCommand", after: true })).toBe(true);
     expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: "managed.unreadable", layer: "managed" })).toBe(true);
+    // A trusted project whose hooks were not read in time (#781); no other suffix.
+    expect(auditDetailsValid("hook.block", { event: "PreCommand", hookId: "project.late", layer: "project", projectId: id })).toBe(true);
+    expect(auditDetailsValid("hook.block", { event: "PreCommand", hookId: "project.slow", layer: "project" })).toBe(false);
     // A plugin's stand-in (`plugin:<id>/.manifest`, #192), and nothing else with a dot.
     expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: ".manifest", layer: "plugin", pluginId: "@acme/guard" })).toBe(true);
     expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: ".other", layer: "plugin" })).toBe(false);

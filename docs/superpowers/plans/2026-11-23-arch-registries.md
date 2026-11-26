@@ -406,6 +406,11 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 - [ ] 4. Verify: `pnpm --filter finisherd typecheck`; `pnpm exec vitest run apps/finisherd/test/media-kinds-pin.test.ts apps/finisherd/test/media-look.test.ts`; `pnpm gates`.
 - [ ] 5. Commit `refactor(finisherd): each media kind registers itself`.
 
+**As built (2026-11-26, `xcut-t8-media-register`).**
+- `registerMediaKinds` moved from `media.look.ts` to `media.register.ts`; its caller is `apps/finisherd/src/server-kinds.ts` (`serverKinds`), so `main.ts` is untouched. Each kind module exports `register: MediaKindRegister` (`(registry, deps: MediaKindDeps) => void`, declared beside `MediaKindDeps` in `media.look.ts`; kind modules import it as a type only, so no runtime import cycle) holding its condition; `media.shaderCache`, which has no kind module, registers from `media/shader-cache.ts` (`registerShaderCacheKind`); `media.matteEncode.ts` holds two kinds and two registrars (`register`, `registerTestMatteProducer`, the latter in test builds only).
+- The family and its #238 `onCall` (`templateSizeOnCall`, keyed by `media.look` and `media.previewFrames`) stay in `registerMediaFamily` (`media.look.ts`), which `media.register.ts` calls first: a family has one `onCall`, so it cannot be split per kind.
+- The pin (`media-kinds-pin.test.ts`) records each kind as `kind@version` in order and the family with its optional hooks (`warmReads`, `spawnExtras`, `onCall`), under `{}`, `{proxy}`, `{shaderCache}`, `{svgChecks}`, `{proxy, svgChecks, templateChecks, shaderCache}`, the full set, `{templateChecks, templateJobs}`, `{templateJobs}`, `{onBranch}`, `{proxy, onBranch}`, `{onBranch, every matte read}` and `{onBranch, the matte reads but resolveBranch}`. What `media.render` and `media.previewFrames` are handed is pinned too (`renderKindDeps`, `previewFramesKindDeps`), and a `RenderKindDeps` field `MediaKindDeps` also names but `renderKindDeps` drops is a compile error.
+
 ---
 
 ## Task 9: build lists (#230)

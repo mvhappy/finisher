@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { stagedBlake3, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Cause, Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
 import type { LookCheckQueue } from "../src/media/look-check-queue.ts";
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";

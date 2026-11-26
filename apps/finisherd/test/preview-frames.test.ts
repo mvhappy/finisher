@@ -15,7 +15,7 @@ import { Engine, type MediaCache, mediaPreviewFramesPlan } from "@finisher/fin-n
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, previewFramesDedupe } from "../src/jobs/kinds/media.previewFrames.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { CapTokens, mediaUrl } from "../src/media/cap-tokens.ts";

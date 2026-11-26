@@ -7,11 +7,16 @@
 // raw-byte file (#543). Every resolver therefore canonicalises through `canonicalKnown`; a path
 // with no UTF-8 spelling is checked as `unspellable` (inside no root) and refused
 // (`INVALID_REQUEST {field, reason: "notUtf8"}`) once the call is otherwise in reach.
+//
+// A request's paths name users' files (originals, a NAS, a share): each `realpath` runs under the
+// shared limiter for originals (#218, `media/original-fs.ts`), and a stalled volume is never taken
+// for a missing component (`MEDIA_BUSY`, which `canonicalOrBusy` hands the chain).
 import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../media/original-fs.ts";
 
 /**
  * The real path of `p` (absolute and normalised). A path that does not exist (yet) is its
@@ -21,7 +26,7 @@ import { finError } from "../errors.ts";
  * the chain uses `canonicalPathUtf8`.
  */
 export function canonicalPath(p: string): Promise<string> {
-  return canonicalWith(p, (at) => realpath(at));
+  return canonicalWith(p, (at) => ORIGINAL_FS.realpath(at));
 }
 
 /**
@@ -42,7 +47,7 @@ export class PathNotUtf8 extends Error {
  */
 export async function realPathUtf8(p: string): Promise<string> {
   if (!p.isWellFormed()) throw new PathNotUtf8();
-  const bytes = await realpath(p, { encoding: "buffer" });
+  const bytes = await ORIGINAL_FS.call(p, () => realpath(p, { encoding: "buffer" }));
   const real = bytes.toString("utf8");
   if (!Buffer.from(real, "utf8").equals(bytes)) throw new PathNotUtf8();
   return real;
@@ -62,7 +67,7 @@ async function canonicalWith(p: string, real: (at: string) => Promise<string>): 
       const r = await real(at);
       return rest.length === 0 ? r : join(r, ...rest.reverse());
     } catch (e) {
-      if (e instanceof PathNotUtf8) throw e;
+      if (e instanceof PathNotUtf8 || isBusy(e)) throw e;
       const up = dirname(at);
       if (up === at) return p;
       rest.push(basename(at));
@@ -90,7 +95,16 @@ export function isUnspellable(p: string): boolean {
   return p.startsWith("\0");
 }
 
-/** `canonicalPathUtf8(p)`, `undefined` when it has no UTF-8 spelling (its string would name a sibling). */
+/**
+ * `canonicalPathUtf8(p)`, `undefined` when it has no UTF-8 spelling (its string would name a
+ * sibling), or `{busy}` when a volume on the way does not answer (#218: the limiter's refusal, for
+ * a client, naming no path).
+ */
+export function canonicalOrBusy(p: string): Effect.Effect<string | { readonly busy: FinError } | undefined> {
+  return Effect.promise(() => canonicalPathUtf8(p).catch((e: unknown) => (isBusy(e) ? { busy: forClient(e) as FinError } : undefined)));
+}
+
+/** `canonicalPathUtf8(p)`, `undefined` when it has no UTF-8 spelling (its string would name a sibling) or cannot be read now. */
 export function canonicalKnown(p: string): Effect.Effect<string | undefined> {
   return Effect.promise(() => canonicalPathUtf8(p).catch(() => undefined));
 }

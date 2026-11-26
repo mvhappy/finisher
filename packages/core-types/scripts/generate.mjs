@@ -82,6 +82,13 @@ const ROOTS = [
   "RegistryList",
   "RegistryStatus",
   "WaveResult",
+  // #618: the agent enums the journal writer sends on fin-core's wire forms (contracts' `Harness`,
+  // `Mode`, `Weights`, `CostBasis`, `ApprovalKind` are these).
+  "Harness",
+  "AgentMode",
+  "Weights",
+  "CostBasis",
+  "ApprovalKind",
 ];
 // Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
 const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"];

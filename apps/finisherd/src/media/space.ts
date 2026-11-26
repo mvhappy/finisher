@@ -3,6 +3,7 @@
 // every OS (`statfs` on Unix, `GetDiskFreeSpaceExW` on Windows).
 import { statfs } from "node:fs/promises";
 import { dirname } from "node:path";
+import { ORIGINAL_FS } from "./original-fs.ts";
 
 /**
  * The bytes this process may still write on the volume of `path`, or of its nearest existing
@@ -13,7 +14,8 @@ import { dirname } from "node:path";
 export async function freeBytes(path: string): Promise<number> {
   for (let cur = path; ; cur = dirname(cur)) {
     try {
-      const s = await statfs(cur, { bigint: true });
+      // The destination is the user's volume (a share, a NAS): under the shared limiter (#218).
+      const s = await ORIGINAL_FS.call(cur, () => statfs(cur, { bigint: true }));
       const free = s.bavail * s.bsize;
       return free > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(free);
     } catch (e) {

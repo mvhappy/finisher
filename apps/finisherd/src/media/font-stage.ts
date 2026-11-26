@@ -23,6 +23,11 @@
 // (not when a token expires): it removes the staged files no live token names and no call is
 // about to mint on, and the `.tmp` files no copy owns.
 //
+// The open with its stat, and the copy's reads, each run as one call under the shared limiter
+// for originals (#218, `original-fs.ts`): each takes a place in the process's budget and has the
+// copy's deadline; a call past it keeps its place until it returns and its mount is stuck
+// meanwhile (every later font asset file under it is `timeout` at once, without a call).
+//
 // `fonts.url` reads only the file of the asset the face was pinned from: narrower than native,
 // where any open project's font asset whose bytes hash to the pin serves.
 import { createHash, randomUUID } from "node:crypto";
@@ -31,11 +36,12 @@ import { type FileHandle, mkdir, open, readdir, rename, rm, stat } from "node:fs
 import { join } from "node:path";
 import type { Principal } from "../principal.ts";
 import type { CapTokens } from "./cap-tokens.ts";
+import { isBusy, ORIGINAL_FS, type OriginalFs } from "./original-fs.ts";
 
 /** fin-fonts' `MAX_FILE_SIZE`: a larger font file is never read. */
 export const MAX_FONT_FILE_BYTES = 64 * 1024 * 1024;
-/** How long one copy of a font asset's file may take. */
-export const FONT_COPY_DEADLINE_MS = 30_000;
+/** How long one copy of a font asset's file may take: within the preview client's 30 s call. */
+export const FONT_COPY_DEADLINE_MS = 25_000;
 /** A staged file's name: the SHA-256 of its bytes, in lower-case hex. */
 const STAGED = /^[0-9a-f]{64}$/;
 /** Opening an asset's file: links followed (as natively), never blocking on a FIFO. */
@@ -62,6 +68,8 @@ export interface FontStageDeps {
   readonly copyDeadlineMs?: number;
   /** Opens an asset's file (default `fs.open`; tests stall or count opens). */
   readonly openOriginal?: (path: string, flags: number) => Promise<FileHandle>;
+  /** The limiter for originals (tests: their own); default the process's, `ORIGINAL_FS`. */
+  readonly originals?: OriginalFs;
   readonly log: (message: string) => void;
 }
 
@@ -109,6 +117,13 @@ const codeOf = (e: unknown): string => String((e as { code?: unknown }).code ?? 
 export function makeFontStage(deps: FontStageDeps): FontStage {
   const deadline = deps.copyDeadlineMs ?? FONT_COPY_DEADLINE_MS;
   const openOriginal = deps.openOriginal ?? open;
+  const originals = deps.originals ?? ORIGINAL_FS;
+  /** A limiter's refusal (#218) as a timeout, with what it waited. */
+  const timedOut = (e: unknown): Copied => {
+    if (!isBusy(e)) throw e;
+    const waited = (e as { details?: { waitedMs?: unknown } }).details?.waitedMs;
+    return { failed: "timeout", waitedMs: typeof waited === "number" ? waited : deadline };
+  };
   let chain: Promise<unknown> = Promise.resolve();
   /** Runs `f` after every earlier sweep, rename and mint (never a copy). */
   const serial = <A>(f: () => Promise<A>): Promise<A> => {
@@ -191,8 +206,8 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
     }
   };
 
-  /** The copy of `fh` (whose identity is `key`), shared with every call on the same file meanwhile. */
-  const shared = (key: string, start: (tmpName: string, gone: { late: boolean }) => Promise<Copied>, close: () => void, ms: number): Promise<Copied> => {
+  /** The copy of `fh` (the file `path`, whose identity is `key`), shared with every call on the same file meanwhile. */
+  const shared = (path: string, key: string, start: (tmpName: string, gone: { late: boolean }) => Promise<Copied>, close: () => void, ms: number): Promise<Copied> => {
     const running = copies.get(key);
     if (running !== undefined) {
       close();
@@ -201,7 +216,20 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
     const tmpName = `.${randomUUID()}.tmp`;
     inFlight.add(tmpName);
     const gone = { late: false };
-    const answer = within(start(tmpName, gone), ms, () => undefined).then(async (first): Promise<Copied> => {
+    let ran = false;
+    // The reads under the limiter, its deadline the copy's own; the caller waits what is left of its deadline.
+    const limited = originals
+      .call(path, () => ((ran = true), start(tmpName, gone)), { deadlineMs: deadline })
+      .catch(async (e: unknown): Promise<Copied> => {
+        gone.late = true;
+        // Refused before it ran (its mount stuck): the handle is the caller's to close.
+        if (!ran) close();
+        // The copy may never end (a stalled mount): its file goes now, whatever it answers later is dropped.
+        inFlight.delete(tmpName);
+        await rm(join(deps.stageDir, tmpName), { force: true }).catch(() => undefined);
+        return timedOut(e);
+      });
+    const answer = within(limited, ms, () => undefined).then(async (first): Promise<Copied> => {
       if (first !== "late") return first;
       // The copy may never end (a stalled mount): its file goes now, and whatever it answers later is dropped.
       gone.late = true;
@@ -242,12 +270,12 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
     const started = Date.now();
     try {
       // A stalled mount may never answer the open or the stat: they are timed with the copy.
-      const opened = await within(openChecked(path), deadline, (o) => {
-        if ("fh" in o) void o.fh.close().catch(() => undefined);
-      });
-      if (opened === "late") {
-        deps.log(`fonts.url: the font asset file ${path} did not open within ${deadline} ms: timeout`);
-        return { failed: "timeout", waitedMs: deadline };
+      const opened = await originals
+        .call(path, () => openChecked(path), { deadlineMs: deadline, discard: (o) => "fh" in o && o.fh.close().catch(() => undefined) })
+        .catch((e: unknown) => timedOut(e) as Extract<Copied, { failed: "timeout" }>);
+      if ("failed" in opened) {
+        deps.log(`fonts.url: the font asset file ${path} did not open (${opened.waitedMs === 0 ? "its volume is stalled" : `within ${opened.waitedMs} ms`}): timeout`);
+        return opened;
       }
       if ("refused" in opened) return opened;
       const { fh, st } = opened;
@@ -266,7 +294,7 @@ export function makeFontStage(deps: FontStageDeps): FontStage {
           return reused;
         }
       }
-      const got = await shared(`${path}\0${ident}`, (tmpName, gone) => copy(path, fh, st, tmpName, gone), close, deadline - (Date.now() - started));
+      const got = await shared(path, `${path}\0${ident}`, (tmpName, gone) => copy(path, fh, st, tmpName, gone), close, deadline - (Date.now() - started));
       if (!("sha" in got)) return got;
       if (got.sha !== sha256) {
         deps.log(`fonts.url: the font asset file ${path} hashes to ${got.sha}, not ${sha256}: hashMismatch`);

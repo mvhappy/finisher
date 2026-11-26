@@ -107,6 +107,12 @@ pub struct MergeSummary {
     pub not_included: Option<Vec<String>>,
     #[serde(default)]
     pub not_included_total: Option<usize>,
+    /// The source txIds left out as already present: the target's assets hold the values their
+    /// `asset.hash` and `asset.update` ops set (arch D40, #639).
+    #[serde(default)]
+    pub present: Option<Vec<String>>,
+    #[serde(default)]
+    pub present_total: Option<usize>,
     pub source_state: BranchState,
     pub dry_run: bool,
     #[serde(default)]

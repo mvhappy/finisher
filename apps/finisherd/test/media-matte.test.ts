@@ -23,7 +23,7 @@ import { openControlStore } from "../src/control/db.ts";
 import { finError, toFinError } from "../src/errors.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import {
   MEDIA_MATTE_ENCODE,
   MEDIA_TEST_MATTE_PRODUCER,

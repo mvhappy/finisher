@@ -12,12 +12,11 @@
 //   (review B1). The name of every destination is built from the host's own params and plan
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
-import { realpathSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
-import { commitJobOutput, testHooks } from "@finisher/fin-node";
+import { commitJobOutput } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../api.ts";
@@ -27,33 +26,22 @@ import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { inside, lookDestination } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
-import { mediaEncoderQualityKind } from "./media.encoderQuality.ts";
-import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
+import type { ShaderCache } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
 import { type LookTemplateJobs, type LookTemplateListing, templateSizeOnCall } from "../../media/template-size-wait.ts";
 import type { PreviewRetry } from "../../media/preview-retry.ts";
-import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
-import { mediaListenKind } from "./media.listen.ts";
-import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
-import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
-import { mediaProbeKind } from "./media.probe.ts";
-import { mediaExportCheckKind } from "./media.exportCheck.ts";
+import type { MatteKindDeps } from "./media.matteEncode.ts";
+import type { SvgCheckKindDeps } from "./media.svgCheck.ts";
 import type { MediaProbeWorker } from "../../media/probe-worker.ts";
-import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
-import { mediaTemplateSizeCheckKind } from "./media.templateSizeCheck.ts";
-import { mediaPcmKind } from "./media.pcm.ts";
-import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, PREVIEW_TIMEOUT_S } from "./media.previewFrames.ts";
-import { mediaProbeDeepKind } from "./media.probeDeep.ts";
-import { mediaRenderKind } from "./media.render.ts";
+import type { TemplateCheckKindDeps } from "./media.templateCheck.ts";
+import { MEDIA_PREVIEW_FRAMES, PREVIEW_TIMEOUT_S } from "./media.previewFrames.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
-import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
-import { mediaFramesKind } from "./media.frames.ts";
-import { mediaThumbsKind } from "./media.thumbs.ts";
-import { mediaWaveformKind } from "./media.waveform.ts";
+import type { ProxyKindDeps } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
@@ -112,6 +100,9 @@ export interface MediaKindDeps {
   readonly exportsSwept?: Promise<unknown> | undefined;
 }
 
+/** A media kind's own registration, holding its condition (#230 plan Task 8; ordered by `media.register.ts`). */
+export type MediaKindRegister = (registry: KindRegistry, deps: MediaKindDeps) => void;
+
 /** The job's params as the kind reads them: `LookParams`, whose pins the submitter must set. */
 export type LookJobParams = LookParams;
 
@@ -153,28 +144,26 @@ function refusal(e: unknown, jobDir: string): FinError {
 }
 
 const exists = (path: string): Promise<boolean> =>
-  stat(path).then(
+  ORIGINAL_FS.stat(path).then(
     (s) => s.isFile(),
-    () => false,
+    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
+    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
   );
 
 /**
  * A confined warm media worker's read roots (plan 7C Decision 19): its project's `sources/` and
- * the libraries' roots, canonical (synchronous: once per warm worker spawned). A root that does
- * not resolve is left out; a job reading below it then runs cold.
+ * the libraries' roots, canonical, each resolved under the shared limiter for originals (#218: a
+ * library on a stalled volume never holds the loop or a pool thread past its deadline); the font
+ * cache (server data) as it is. A root that does not resolve is left out; a job reading below it
+ * then runs cold.
  */
-export function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">, job: JobView): ReadonlyArray<string> {
+export async function mediaWarmReads(deps: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData">, job: JobView): Promise<ReadonlyArray<string>> {
   const project = projectOfJob(job);
   const dir = project === undefined ? undefined : deps.projects.dirOf(project);
+  const originals = [...(dir === undefined ? [] : [join(dir, "sources")]), ...(deps.libraryRoots?.() ?? [])];
   // The font cache too: `prepare` lists it in every job's reads (Task 12 review S1).
-  const roots = [...(dir === undefined ? [] : [join(dir, "sources")]), ...(deps.libraryRoots?.() ?? []), join(deps.serverData, "fonts")];
-  return roots.flatMap((r) => {
-    try {
-      return [realpathSync(r)];
-    } catch {
-      return [];
-    }
-  });
+  const resolved = await Promise.all([...originals.map((r) => ORIGINAL_FS.realpath(r).catch(() => undefined)), realpath(join(deps.serverData, "fonts")).catch(() => undefined)]);
+  return resolved.filter((r): r is string => r !== undefined);
 }
 
 /**
@@ -383,6 +372,9 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
   };
 }
 
+/** Registers `media.look` (the family is `registerMediaFamily`'s; #230 plan Task 8). */
+export const register: MediaKindRegister = (registry, deps) => registry.registerKind(mediaLookKind(deps));
+
 /** A look's params as its worker gets them: no destination (`outDir`, the host's: #327). */
 export function lookWorkerParams(p: LookJobParams): Omit<LookJobParams, "outDir"> {
   const { outDir: _outDir, ...rest } = p;
@@ -394,58 +386,4 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
   const samples = (extra as { planSamples?: ReadonlyArray<{ blake3?: unknown }> } | null | undefined)?.planSamples;
   if (!Array.isArray(samples)) throw finError("JOB_FAILED", "the job lost the plan samples its prepare computed", {});
   return samples.map((s) => String(s.blake3));
-}
-
-/**
- * Registers the family and its kinds (`media.look`, `media.capabilities`, `media.probe`, `media.exportCheck`; `media.shaderCache`
- * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
- * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15
- * (`media.frames` likewise, 6B-2 Task 16);
- * `media.pcm` likewise, 6C Task 18; `media.waveform` likewise, 6C Task 19; `media.listen` likewise,
- * 6C Task 21; `media.render` given `projects.onBranch`, 6E Task 13; `media.previewFrames` given `proxy`, 6F Task 19).
- */
-export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps): void {
-  registerMediaFamily(registry, deps);
-  registry.registerKind(mediaLookKind(deps));
-  registry.registerKind(mediaCapabilitiesKind());
-  registry.registerKind(mediaEncoderQualityKind());
-  // MEDIAIO-2 part 2: `asset.probe`'s cold probe of a file over the in-process sample limit.
-  registry.registerKind(mediaProbeKind());
-  // #778: a render's export over the in-process sample limit, checked cold.
-  registry.registerKind(mediaExportCheckKind());
-  if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
-  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
-  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
-  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateSizeCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
-  const { onBranch } = deps.projects;
-  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
-  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaFramesKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (deps.proxy !== undefined) {
-    const retry = deps.proxy.previewRetry === undefined ? {} : { previewRetry: deps.proxy.previewRetry };
-    registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, ...retry, cache: deps.proxy.cache })); // 6F Task 19
-  }
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (onBranch !== undefined) {
-    const { renderHooks, exportsSwept } = deps;
-    const checking = deps.proxy?.checking === undefined ? {} : { checking: deps.proxy.checking };
-    const render = {
-      ...report,
-      ...checking,
-      ...(renderHooks === undefined ? {} : { hooks: renderHooks }),
-      ...(exportsSwept === undefined ? {} : { swept: exportsSwept }),
-      ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }),
-    };
-    registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
-  }
-  // 6D Task 17: mattes, with the test-hooks producer only in test builds.
-  const { snapshot, commit, txGet, dirOf, branches, ensure, resolveBranch } = deps.projects;
-  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined && resolveBranch !== undefined) {
-    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches, resolveBranch } }));
-  }
-  if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
 }

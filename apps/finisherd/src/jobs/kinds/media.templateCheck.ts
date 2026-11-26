@@ -22,6 +22,7 @@ import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { SVG_CHECK_MEMORY } from "./media.svgCheck.ts";
 
@@ -111,3 +112,8 @@ export function copyStaged<P extends { readonly blake3: string }>(staged: (blake
         catch: toFinError,
       });
 }
+
+/** Registers the kind given `templateChecks` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
+};

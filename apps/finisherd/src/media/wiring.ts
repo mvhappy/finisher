@@ -99,6 +99,7 @@ import { LegacyRelink } from "./legacy-relink.ts";
 import { locationOf } from "./roots.ts";
 import { LinkedFolders } from "./linked-folders.ts";
 import type { RootDirs } from "./roots.ts";
+import { ORIGINAL_FS } from "./original-fs.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -164,6 +165,8 @@ export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "che
 
 export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions): MediaWiring {
   const capTokens = new CapTokens();
+  // The limiter for originals (#218) logs a mount stuck and answering again, path and mount included.
+  ORIGINAL_FS.setLog(log);
   // 6E Task 25: the originals this server vetted (in `control.db`, never in a project); arch D40:
   // the linked folders (`media.folder.map`, and where a consumed probe's new folder is written).
   // Bound by `start`: the library registry's roots and the project registry.

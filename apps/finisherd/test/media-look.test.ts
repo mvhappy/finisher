@@ -11,7 +11,7 @@ import type { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { FAILED_KEEP_MS, mediaCapabilities } from "../src/media/caps.ts";
 import { LOOK_MAX_SIDE, look, type LookRequest, type MediaRpcDeps } from "../src/media/look.ts";
 import type { JobEngineOptions } from "../src/jobs/layer.ts";

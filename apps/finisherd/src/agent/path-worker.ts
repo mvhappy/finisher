@@ -57,7 +57,8 @@ import { Worker } from "node:worker_threads";
 import type { PathEnv } from "./cli-kernel.ts";
 import { stuckSource } from "./exit-guard.ts";
 import { DENIED, LATE, type PathAnswer, type PathJob, runPathJob, touchedBy } from "./path-job.ts";
-import { type JobMessage, mountOf, placeOf, type Reply, TRACE_BYTES, under } from "./path-worker-serve.ts";
+import { type JobMessage, placeOf, type Reply, TRACE_BYTES } from "./path-worker-serve.ts";
+import { mountOf, under } from "../mounts.ts";
 import { hostEnv } from "./cli-kernel.ts";
 import { pathForPlatform } from "./platform-path.ts";
 

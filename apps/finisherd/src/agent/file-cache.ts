@@ -112,11 +112,12 @@ export function readBytesOnce(path: string, max = CONFIG_FILE_MAX): { readonly a
   }
 }
 
-/** One file a snapshot reads (`prefetchFiles`): its path, its cache slot, whether it must be a regular file itself (no link). */
+/** One file a snapshot reads (`prefetchFiles`): its path, its cache slot, whether it must be a regular file itself (no link), its cap (default `CONFIG_FILE_MAX`). */
 export interface FileWanted {
   readonly path: string;
   readonly slot: string;
   readonly regular?: true;
+  readonly max?: number;
 }
 
 /**
@@ -146,7 +147,7 @@ export async function prefetchFiles(wanted: readonly FileWanted[], worker: PathW
     const hit = cache.get(w.slot);
     if (hit !== undefined) held.set(w.path, hit);
   }
-  const asks = wanted.map((w) => ({ path: w.path, max: CONFIG_FILE_MAX, ...(w.regular === true ? { regular: true as const } : {}), ...(held.has(w.path) ? { known: held.get(w.path)!.key } : {}) }));
+  const asks = wanted.map((w) => ({ path: w.path, max: w.max ?? CONFIG_FILE_MAX, ...(w.regular === true ? { regular: true as const } : {}), ...(held.has(w.path) ? { known: held.get(w.path)!.key } : {}) }));
   const job = { workspace: "", platform: process.platform, files: { asks, racyMs: RACY_MS } };
   const answer = await worker.run(job, process.platform, undefined, runMs);
   const got = answer === LATE ? undefined : answer.files;
