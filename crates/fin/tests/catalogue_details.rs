@@ -148,21 +148,13 @@ fn transcript_builder_refusals_fit_their_rows() {
         ),
         // The `track.closeRange`s a paper edit sends (#724): a locked followed track, a range
         // strictly inside an item, an empty or negative range.
-        (
-            3,
-            "TRACK_LOCKED",
-            json!({ "track": "t2", "item": null }),
-        ),
+        (3, "TRACK_LOCKED", json!({ "track": "t2", "item": null })),
         (
             3,
             "OVERWRITE_SPLITS_ITEM",
             json!({ "item": "c4", "start": "0", "end": "4", "from": "1", "to": "2" }),
         ),
-        (
-            3,
-            "INVALID_RANGE",
-            json!({ "from": "2", "to": "1" }),
-        ),
+        (3, "INVALID_RANGE", json!({ "from": "2", "to": "1" })),
         // `fin transcript show` with no cached transcript (Gitea #684 decision 2).
         (
             3,
