@@ -290,6 +290,12 @@ describe("the account record", () => {
 const NO_FAKE_CODEX = !existsSync(FAKE_CODEX) && process.env.FIN_REQUIRE_SERVER !== "1";
 const SAVED_ENV = { CODEX_HOME: process.env.CODEX_HOME, FIN_RESOURCES_DIR: process.env.FIN_RESOURCES_DIR, FIN_TEST_HOOKS: process.env.FIN_TEST_HOOKS, FIN_TEST_SANDBOX_READY: process.env.FIN_TEST_SANDBOX_READY };
 
+/**
+ * Claude Code switched off: `agent.providers` would otherwise detect the host's own `claude` and
+ * record its signed-in account as Claude Code's waiting change (#786).
+ */
+const CLAUDE_OFF = { claudeCode: { enabled: false } };
+
 /** `fake-codex` as the bundled Codex (`FIN_RESOURCES_DIR`, a checkout's), signed in to `account`. */
 function installFakeCodex(data: string, account: Record<string, unknown>): void {
   const res = join(tmp, "resources");
@@ -300,7 +306,7 @@ function installFakeCodex(data: string, account: Record<string, unknown>): void 
   mkdirSync(home, { recursive: true, mode: 0o700 });
   writeFileSync(join(home, "auth.json"), JSON.stringify({ account, tokens: { access_token: "TOKEN" } }));
   process.env.CODEX_HOME = home;
-  writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { codex: { enabled: true } } }));
+  writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { ...CLAUDE_OFF, codex: { enabled: true } } }));
   process.env.FIN_RESOURCES_DIR = res;
   process.env.FIN_TEST_HOOKS = "1";
   process.env.FIN_TEST_SANDBOX_READY = "agent";
@@ -358,7 +364,9 @@ describe("confirming takes the harness", () => {
   });
 
   test("confirm_takes_harness: at the console, `provider account confirm <harness>`", async () => {
-    server = new AgentServer(serverData("pending.json"));
+    const fixture = serverData("pending.json");
+    writeFileSync(join(fixture, "settings.json"), JSON.stringify({ agents: CLAUDE_OFF }));
+    server = new AgentServer(fixture);
     await server.start();
     // Codex: nothing of Codex's waits, so nothing is asked (Claude Code's change is not Codex's).
     const p = person();
