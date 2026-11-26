@@ -651,8 +651,8 @@ fn reads_failing_until_the_deadline_lose_the_lease_only_then() {
 }
 
 /// A torn read-back (SMB) is re-read; one that settles within the re-reads is no failure, one
-/// that outlasts them is a failed beat that counts for nothing (the write landed: the next
-/// beat adopts it).
+/// that outlasts them is rewritten once (#55), and one that outlasts that too is a failed beat
+/// that counts for nothing (the write landed: the next beat adopts it).
 #[test]
 fn a_torn_read_back_settles_or_is_retried() {
     let (_t, dir) = folder();
@@ -663,16 +663,21 @@ fn a_torn_read_back_settles_or_is_retried() {
     c.advance(s(5));
     eventually("a heartbeat", || a.heartbeats() == 1);
     assert_eq!(a.failed_heartbeats(), 0);
-    // Torn for the first read and all ten re-reads.
+    // Torn for the first read and all ten re-reads: rewritten, then read back whole.
     fault_record_reads_for_test(&dir, 1, ReadFault::Torn, 11);
     c.advance(s(5));
+    eventually("a heartbeat", || a.heartbeats() == 2);
+    assert_eq!(a.failed_heartbeats(), 0);
+    // Torn before and after the rewrite.
+    fault_record_reads_for_test(&dir, 1, ReadFault::Torn, 22);
+    c.advance(s(5));
     eventually("the failed beat", || a.failed_heartbeats() == 1);
-    assert_eq!(a.heartbeats(), 1, "a retried beat is no success");
+    assert_eq!(a.heartbeats(), 2, "a retried beat is no success");
     assert_eq!(a.state(), LeaseState::Held { epoch: 1 });
-    assert_eq!(read_record(&dir).heartbeat, 2, "its write landed");
+    assert_eq!(read_record(&dir).heartbeat, 3, "its write landed");
     c.advance(s(1));
-    eventually("the retry", || a.heartbeats() == 2);
-    assert_eq!(read_record(&dir).heartbeat, 3);
+    eventually("the retry", || a.heartbeats() == 3);
+    assert_eq!(read_record(&dir).heartbeat, 4);
     assert_eq!(a.check(), Ok(1));
 }
 
