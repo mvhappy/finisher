@@ -102,8 +102,9 @@ const status = (sessionId: string, want: Session["status"]) => until(() => get(s
 
 /**
  * `sessionId`'s credential has ended: an end commits the session's state and queues the
- * revocation in one transaction, and the outbox revokes it after (`runtime-outbox.ts`), so a
- * session seen `ended` may still authenticate for a moment (#537). Waits for that delivery.
+ * revocation in one transaction, and the revocation runs after it (`RuntimeEngine.after`; one a
+ * busy control.db refuses waits for the outbox's next drain, `runtime-outbox.ts`), so a session
+ * seen `ended` may still authenticate for a moment (#537). Waits until it has left the outbox.
  */
 const revoked = (sessionId: string) => until(() => !server.core.store.outbox(sessionId).some((i) => i.effect.kind === "revokeCredential"), `${sessionId}'s credential revoked`);
 
