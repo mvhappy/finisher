@@ -68,7 +68,7 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
       return e.view(same.id) ?? viewOf(same);
     }
   }
-  const dedupeKey = kind.dedupe?.(params as never);
+  const dedupeKey = kind.dedupe?.(params as never, spec.host);
   if (dedupeKey !== undefined) {
     // The owner's own only (5C-2 Decision 7): another owner's job is one this caller may not see.
     const active = store.activeByDedupe(kind.kind, dedupeKey, owner) ?? (kind.rememberPoison === true ? store.poisonedByDedupe(kind.kind, dedupeKey, owner) : undefined);
