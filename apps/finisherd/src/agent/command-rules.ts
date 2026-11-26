@@ -15,7 +15,7 @@
 import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { HeadRead, Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
-import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
+import { indexedProjectDir, type OpFile, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
 import { finError } from "../errors.ts";
 import { projectRoots } from "../media/roots.ts";
 import { fingerprintedSize } from "./added-bytes.ts";
@@ -57,30 +57,39 @@ export interface CommandRulesOptions {
 const field = (payload: unknown, key: string): unknown => (payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined);
 
 /**
- * The files a call adds (every `asset.add` op of a transaction), each op's `location` resolved
- * under the project's folder (a closed project's from the index, never opening it: #342) and the
- * server's roots (arch D40, `ChainProjects.assetRoots`), with the op's `fingerprint`: the content
- * the commit records, whose size is the one measured (#785); `undefined` when one cannot be named
- * (fail closed: an unmapped root too).
+ * The files a call adds: every `asset.add` op of a transaction, and every `asset.update` that
+ * names a file (it relinks an asset to a new file, which then lands as an add would: #785 review),
+ * each op's `location` resolved under the project's folder (a closed project's from the index,
+ * never opening it: #342) and the server's roots (arch D40, `ChainProjects.assetRoots`), with the
+ * op's `fingerprint`: the content the commit records, whose size is the one measured (#785).
+ * `undefined` when one cannot be named (fail closed: an `asset.add` without a file, an unmapped
+ * root); an `asset.update` naming no file adds none.
  */
 function addedFiles(input: PolicyInput): Effect.Effect<Array<{ readonly path: string; readonly fingerprint: unknown }> | undefined> {
   return Effect.gen(function* () {
     if (input.tag !== "tx.commit") return [];
     const ops = field(field(input.payload, "tx"), "ops");
     if (!Array.isArray(ops)) return [];
-    const added = ops.filter((o) => field(o, "op") === "asset.add");
-    if (added.length === 0) return [];
-    const files = opFiles(added);
-    if (files.length !== added.length) return undefined;
+    const named: Array<{ readonly file: OpFile; readonly fingerprint: unknown }> = [];
+    for (const o of ops) {
+      const op = field(o, "op");
+      if (op !== "asset.add" && op !== "asset.update") continue;
+      const [file] = opFiles([o]);
+      if (file === undefined) {
+        if (op === "asset.add") return undefined;
+        continue;
+      }
+      named.push({ file, fingerprint: field(o, "fingerprint") });
+    }
+    if (named.length === 0) return [];
     const projectId = field(input.payload, "projectId");
     const dir = typeof projectId === "string" ? (input.projects.dirOf(projectId) ?? (yield* indexedProjectDir(input.projects, projectId))) : undefined;
     const roots = dir === undefined ? undefined : projectRoots(dir, input.projects.assetRoots?.());
     const out: Array<{ readonly path: string; readonly fingerprint: unknown }> = [];
-    // One file per `asset.add` op (checked above), in order.
-    for (const [i, f] of files.entries()) {
-      const path = opFilePath(f, roots);
+    for (const { file, fingerprint } of named) {
+      const path = opFilePath(file, roots);
       if (path === undefined) return undefined;
-      out.push({ path, fingerprint: field(added[i], "fingerprint") });
+      out.push({ path, fingerprint });
     }
     return out;
   });
@@ -137,7 +146,7 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
     }
     let bytes: number | undefined = 0;
     if (wheres.some((w) => w.bytesOver !== undefined)) {
-      // The bytes each op's fingerprint names, never the file's size on disk at this moment (#785).
+      // The bytes each added or relinked file's fingerprint names, never its size on disk now (#785).
       const added = yield* addedFiles(input);
       const sizes = added === undefined ? undefined : yield* Effect.promise(() => Promise.all(added.map((a) => (o.sizeOf ?? fingerprintedSize)(a.path, a.fingerprint))));
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);

@@ -3,7 +3,7 @@
 // passes the rule with a small file and swaps in a large one before the commit lands is asked
 // (or denied), and a file grown after the decision is not the content the record names.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import { contentHashOf, fingerprintMatches, sampledFingerprintOf } from "../src/
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "editor", mode: "draft", provider: "openrouter", rootBranch: "br1" } as unknown as Session;
 const AGENT: Principal = { kind: "agent", id: SESSION.id, scopes: ["project.read", "project.write"], projects: ["01P"], branches: ["br1"], human: false };
-const rule = (effect: Rule["effect"], bytesOver: number): Rule => ({ id: `user.${effect}`, effect, command: "asset.add", where: { bytesOver }, layer: "user", source: "user", createdAt: 0 });
+const rule = (effect: Rule["effect"], bytesOver: number, command = "asset.add"): Rule => ({ id: `user.${effect}`, effect, command, where: { bytesOver }, layer: "user", source: "user", createdAt: 0 });
 
 let dir: string;
 beforeEach(() => {
@@ -53,7 +53,9 @@ async function fingerprintOf(path: string, tag: "fp2" | "blake3" = "fp2"): Promi
   }
 }
 
-const add = (name: string, fingerprint: unknown) => ({ op: "asset.add", id: "$a", kind: "video", location: { root: { kind: "project" }, path: `media/${name}` }, fingerprint });
+const add = (name: string, fingerprint: unknown) => ({ op: "asset.add", id: "$a", kind: "media", location: { root: { kind: "project" }, path: `media/${name}` }, fingerprint });
+/** An `asset.update` relinking asset `a1` to `media/<name>`. */
+const relink = (name: string, fingerprint: unknown) => ({ op: "asset.update", id: "a1", kind: "media", location: { root: { kind: "project" }, path: `media/${name}` }, fingerprint });
 
 describe("where.bytesOver measures the content the commit records (#785)", () => {
   test("a small file whose fingerprint the op carries is its size: the rule does not hold", async () => {
@@ -109,9 +111,20 @@ describe("where.bytesOver measures the content the commit records (#785)", () =>
       expect(await fingerprintedSize(path, fp)).toBeUndefined();
       expect(await decide([rule("ask", 1000)], [add("a.bin", fp)])).toMatchObject({ ask: {} });
     }
-    // Gone, or a folder.
-    expect(await fingerprintedSize(join(dir, "media", "gone.bin"), await fingerprintOf(path))).toBeUndefined();
-    expect(await fingerprintedSize(join(dir, "media"), await fingerprintOf(path))).toBeUndefined();
+    // Gone, or a folder (measured alone and decided).
+    const fp = await fingerprintOf(path);
+    expect(await fingerprintedSize(join(dir, "media", "gone.bin"), fp)).toBeUndefined();
+    expect(await fingerprintedSize(join(dir, "media"), fp)).toBeUndefined();
+    expect(await decide([rule("ask", 1000)], [{ ...add("x", fp), location: { root: { kind: "project" }, path: "media" } }])).toMatchObject({ ask: {} });
+    expect(await decide([rule("deny", 1000)], [add("gone.bin", fp)])).toMatchObject({ deny: { code: "RULE_DENIED" } });
+  });
+
+  test.skipIf(process.platform === "win32")("a link is followed: to the named content it measures normally", async () => {
+    const fp = await fingerprintOf(put("a.bin", 100));
+    symlinkSync(join(dir, "media", "a.bin"), join(dir, "media", "link.bin"));
+    expect(await fingerprintedSize(join(dir, "media", "link.bin"), fp)).toBe(100);
+    expect(await decide([rule("ask", 1000)], [add("link.bin", fp)])).toBeUndefined();
+    expect(await decide([rule("ask", 50)], [add("link.bin", fp)])).toMatchObject({ ask: {} });
   });
 
   test.skipIf(process.platform === "win32")("a FIFO is never opened: the decision does not wait on it", async () => {
@@ -119,5 +132,29 @@ describe("where.bytesOver measures the content the commit records (#785)", () =>
     execFileSync("mkfifo", [fifo]);
     expect(await fingerprintedSize(fifo, `fp2:${"0".repeat(64)}`)).toBeUndefined();
     expect(await decide([rule("ask", 1000)], [add("pipe", `fp2:${"0".repeat(64)}`)])).toMatchObject({ ask: {} });
+    // Nor one a link leads to.
+    symlinkSync(fifo, join(dir, "media", "to-pipe"));
+    expect(await fingerprintedSize(join(dir, "media", "to-pipe"), `fp2:${"0".repeat(64)}`)).toBeUndefined();
+    expect(await decide([rule("ask", 1000)], [add("to-pipe", `fp2:${"0".repeat(64)}`)])).toMatchObject({ ask: {} });
+  });
+
+  test("a relink (asset.update naming a file) is measured as an add; one naming no file adds nothing", async () => {
+    const small = await fingerprintOf(put("a.bin", 100));
+    const large = await fingerprintOf(put("b.bin", 5000));
+    // Add small, pass; relink to the large file: asked, or denied.
+    expect(await decide([rule("ask", 1000, "asset.*")], [add("a.bin", small)])).toBeUndefined();
+    expect(await decide([rule("ask", 1000, "asset.*")], [relink("b.bin", large)])).toMatchObject({ ask: { rule: "user.ask", command: "asset.update" } });
+    expect(await decide([rule("deny", 1000, "asset.*")], [relink("b.bin", large)])).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // The swap through a relink: a small file under the large content's fingerprint holds too.
+    expect(await decide([rule("ask", 1000, "asset.*")], [relink("a.bin", large)])).toMatchObject({ ask: {} });
+    // A relink to a matching small file passes.
+    expect(await decide([rule("ask", 1000, "asset.*")], [relink("a.bin", small)])).toBeUndefined();
+    // An add and a relink in one transaction are summed.
+    expect(await decide([rule("ask", 150, "asset.*")], [add("a.bin", small), relink("a.bin", small)])).toMatchObject({ ask: {} });
+    expect(await decide([rule("ask", 250, "asset.*")], [add("a.bin", small), relink("a.bin", small)])).toBeUndefined();
+    // An asset.update without a location names no file: 0 bytes, beside an add it is not counted.
+    const { location: _, ...noFile } = relink("b.bin", large);
+    expect(await decide([rule("deny", 0, "asset.*")], [noFile])).toBeUndefined();
+    expect(await decide([rule("deny", 150, "asset.*")], [add("a.bin", small), noFile])).toBeUndefined();
   });
 });

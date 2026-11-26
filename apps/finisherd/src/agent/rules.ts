@@ -48,10 +48,11 @@
 // - **`where`** conditions hold only on values the server resolved at stage 5; all present must
 //   hold. Active now: `branch` (a reference resolved per project, against the branches the call
 //   writes, acts on, forks from or reads, or the one its RPC defaults to when the call omits it:
-//   #501), `mode` and `preset` (the session's mode and provider), `bytesOver` (the files a transaction's `asset.add` ops add, a
-//   relative path in the project folder as the store resolves it, each the size of the content
-//   its op's fingerprint names, which is what the commit records, never the file's size on disk
-//   when the rule looks: #785, `added-bytes.ts`; a call adding none is 0 bytes; **a size that cannot be known holds**, failing closed: only `deny` and `ask` rules
+//   #501), `mode` and `preset` (the session's mode and provider), `bytesOver` (the files a transaction's `asset.add` ops add and
+//   its `asset.update` ops relink an asset to, a relative path in the project folder as the store
+//   resolves it, each the size of the content its op's fingerprint names, which is what the
+//   commit records, never the file's size on disk when the rule looks: #785, `added-bytes.ts`; a
+//   call adding or relinking none is 0 bytes; **a size that cannot be known holds**, failing closed: only `deny` and `ask` rules
 //   are ever evaluated), `minutesOver` (a render's output minutes, from its payload:
 //   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold). **No source yet:** `costOver`
 //   (no per-call cost estimate, #185, `rules-unknown-where.ts`): refused on write, and a read
@@ -95,7 +96,7 @@ export interface Resolved {
   readonly branches: readonly string[];
   /** The ids `where.branch` references resolve to in the call's project (an unknown one is absent). */
   readonly refs: ReadonlyMap<string, string>;
-  /** What the call's `asset.add` ops add (0: none); absent: a size that cannot be known. */
+  /** What the call's `asset.add` ops add and `asset.update` ops relink to (0: none); absent: a size that cannot be known. */
   readonly bytes?: number;
   readonly minutes?: number;
   readonly costMicros?: number;
