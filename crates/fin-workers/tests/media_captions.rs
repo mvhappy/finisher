@@ -7,7 +7,7 @@
 //! hash's `PLAN_MISMATCH`, and shaped boxes that differ from the plan's (a test hook) with the
 //! raster's. Without the font cache the tests print a notice and pass;
 //! `FIN_REQUIRE_FONTS=1` makes them fail.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

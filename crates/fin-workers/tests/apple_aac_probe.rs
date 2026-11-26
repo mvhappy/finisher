@@ -4,7 +4,7 @@
 //! generated in a temporary directory at test time; nothing is committed. The measured numbers
 //! are printed (`--nocapture`).
 #![cfg(target_os = "macos")]
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::fs::File;

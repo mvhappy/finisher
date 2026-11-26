@@ -5,7 +5,7 @@
 //! the ways finisherd maps (a crash, a hang, an allocation past the address-space limit). With
 //! faces (#275) it converts with exactly those font files and bounds its text by them first
 //! (#130).
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod support;

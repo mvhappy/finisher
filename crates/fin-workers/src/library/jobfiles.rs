@@ -1,6 +1,6 @@
 //! The job's own files: the granted `in/*.ndjson` inputs. These are paths the host handed
 //! this process (never library paths), so they are the one place the family opens a file
-//! by path; `scripts/clippy-allow.json` lists the module.
+//! by path; `clippy-allow.json` lists the module.
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::HashSet;

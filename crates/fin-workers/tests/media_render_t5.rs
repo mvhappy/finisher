@@ -22,7 +22,7 @@
 //! starts between frames. Each prints its worst frame
 //! (`T5 <row>: …`) so the margins are on record. GPU tests pick the adapter with `FIN_GPU` and
 //! skip without one unless `FIN_REQUIRE_GPU=1`.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

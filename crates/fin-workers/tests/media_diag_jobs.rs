@@ -4,7 +4,7 @@
 //! encoder in `encode` rows. Every payload decodes as its registered kind and holds no path.
 //! The proxy and thumbnail runs need a GPU adapter (`FIN_GPU`; skipped with a notice without one,
 //! failed with `FIN_REQUIRE_GPU=1`).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

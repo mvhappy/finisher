@@ -466,7 +466,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Depends on:** Tasks 16, 19, 20 (Task 18's row when E lands).
 
-**Files:** Create `scripts/e2e/{preview.mjs, preview-lib.mjs, preview-lib.test.mjs}`. Modify `scripts/e2e.mjs` (registers it; skipped with a notice when no Chromium is installed unless `FIN_REQUIRE_BROWSER=1`), `.github/workflows/*.yml` (a Linux job installing Playwright's Chromium at the pinned revision; actions pinned to commit SHAs).
+**Files:** Create `scripts/e2e/{preview.mjs, preview-lib.mjs, preview-lib.test.mjs}`. `preview.mjs` declares `export const SCENARIO = {...}` (#230 Task 9: `scripts/e2e.mjs` lists no scenario; the run is skipped with a notice when no Chromium is installed unless `FIN_REQUIRE_BROWSER=1`), `.github/workflows/*.yml` (a Linux job installing Playwright's Chromium at the pinned revision; actions pinned to commit SHAs).
 
 **Failing tests first:** `dist_loads_without_node_modules` (the server serves only `dist/`: the page, the render worker, the raster worker, the worklet and, when Batch E has landed, the Lottie worker load their modules and `.wasm` files by relative URL), `preview_lib_frame_ids_match_look` (`preview-lib.test.mjs`).
 

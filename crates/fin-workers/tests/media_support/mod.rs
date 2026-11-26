@@ -2,7 +2,7 @@
 //! pattern clip (`fin-codecs`' `pattern_clip`) and an H.264 file no decoder reads, its job
 //! directory (`in/snapshot.json`, `in/manifest.json`, `out/`), plan samples, and the CPU
 //! reference over the same decoded frames.
-// Tests write fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests write fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![allow(dead_code)]
 

@@ -1,7 +1,7 @@
 //! `svgs.rs`: a cached raster is drawn only while every face it was converted with is still
 //! there, as a cold conversion would find it (#130 re-review, R3), and a warm hit converts
 //! nothing (#584: no font file read, no faces made), faceless rasters included.
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::time::UNIX_EPOCH;

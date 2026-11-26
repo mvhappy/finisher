@@ -12,6 +12,12 @@ import { dryRuns, recover } from "./history-extra.mjs";
 const step = (n, text) => log(`step ${n}: ${text}`);
 const settle = () => new Promise((r) => setTimeout(r, 300));
 
+// The "history" scenario (scripts/e2e/history*.mjs) drives branches, merges (conflicting, skipped,
+// both directions), undo/redo, checkpoints, try, cherry-pick, revert, dry runs and a real
+// `project recover --create` (a second server on a lease-less folder copy diverges, ~12 s of
+// lease catch-up), with WebSocket subscribers checking each record lands on its own branch.
+export const SCENARIO = { order: 30 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-hist-");

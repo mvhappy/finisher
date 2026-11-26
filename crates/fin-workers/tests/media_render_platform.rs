@@ -13,7 +13,7 @@
 //! - **macOS** (Task 34, OD4): unqualified VideoToolbox hardware is never chosen, by the
 //!   preflight or the worker; a `software` H.264 template is refused with `softwareOnly` where
 //!   VideoToolbox gives no software session (Apple silicon).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(any(windows, target_os = "macos"))]
 

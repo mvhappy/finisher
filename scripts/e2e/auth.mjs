@@ -57,6 +57,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** A fix text must not hand an agent a command line to run (5A Decision: fixes address the user). */
 const COMMAND_IN_FIX = /`|\bfinisherd [a-z-]+|\bfin [a-z-]+/;
 
+// The "auth" scenario (scripts/e2e/auth*.mjs) drives principals and credentials over `fin.sock` and
+// the ticketed WebSocket: an unproved connection, `fin` as `local`, the human-only refusals and the
+// console's challenge codes, ticket and Host/Origin checks, agent credentials (scopes, `branch own`,
+// journal actors, revocation ending live streams, expiry, `TICKET_LIMIT`), a squatted socket, a
+// restart that rotates the keys, the audit rows and a leak grep over every log and the journal.
+export const SCENARIO = { order: 80 };
+
 export async function run() {
   const started = Date.now();
   observed.clear();
