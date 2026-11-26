@@ -34,10 +34,12 @@ pub fn positions(op: &mut Op) -> Vec<(String, &mut Rational)> {
 
 /// Record `c` with its positions mapped through `ours` (our closes' shifts, in `c`'s frame),
 /// replayed on `p`; and the other members of each linked item it moves that ours' shifts meet:
-/// its place on the target track changed under the mapping, or its source track is one ours
-/// shifted (the item itself moved there, so the move's delta differs). Those move by the named
-/// item's delta, so one op cannot carry them as they were (the limit `shifted_linked` names for
-/// ours): the sides may differ on the tracks those members are on, and on nothing else.
+/// its place on the target track changed under the mapping, its source track is one ours
+/// shifted (the item itself moved there, so the move's delta differs), or a member is on a
+/// track ours shifted (the move carries it by the named item's delta, which the close below it
+/// does not shift, lane C on #724). Those move by the named item's delta, so one op cannot
+/// carry them as they were (the limit `shifted_linked` names for ours): the sides may differ on
+/// the tracks those members are on, and on nothing else.
 pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec<String>) {
     let map = StepMap::from_shifts(ours.to_vec());
     let shifted = |t: &str| ours.iter().any(|s| s.track == t);
@@ -52,6 +54,11 @@ pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec
             .as_deref()
             .and_then(|id| track_of(p, id))
             .is_some_and(|t| shifted(&t));
+        met |= moved.as_deref().is_some_and(|id| {
+            group_of(p, id)
+                .iter()
+                .any(|m| track_of(p, m).is_some_and(|t| shifted(&t)))
+        });
         for (track, at) in positions(op) {
             let Ok(m) = map.map(&track, *at, Assoc::After) else {
                 continue;
@@ -243,9 +250,18 @@ fn a_linked_overwrite_move_onto_the_closed_track_is_linked_mapped() {
 /// overwrite-moves c3 to `t2` (r0, when `move_c3`), alice lifts c2 (r1), bob ripple-moves c1
 /// to `t4` at `c1_at` (r2). Ours closes `t4` [13/30, 4/3) at base 3 (2 without r0), seen 0.
 fn seed_10(move_c3: bool, c1_at: &str) -> (super::Log, usize) {
+    seed_10_with(move_c3, &["c2"], c1_at, fin_core::InsertMode::Ripple)
+}
+
+/// [`seed_10`] with alice lifting `lifts` in r1 and bob's r2 moving c1 in `mode`.
+fn seed_10_with(
+    move_c3: bool,
+    lifts: &[&str],
+    c1_at: &str,
+    mode: fin_core::InsertMode,
+) -> (super::Log, usize) {
     use crate::common::gen4c::{Shape, base4c};
     use crate::common::moves::move_to;
-    use fin_core::InsertMode::{Overwrite, Ripple};
     let s = Shape {
         lens: vec![vec![], vec![12], vec![27, 17]],
         linked: false,
@@ -259,10 +275,11 @@ fn seed_10(move_c3: bool, c1_at: &str) -> (super::Log, usize) {
     assert_eq!((on("c2"), on("c3")), (Some("t4".into()), Some("t4".into())));
     let mut log = super::Log::new(p);
     if move_c3 {
-        log.commit("bob", "r0", vec![move_to("c3", "t2", r("1"), Overwrite)]);
+        let overwrite = fin_core::InsertMode::Overwrite;
+        log.commit("bob", "r0", vec![move_to("c3", "t2", r("1"), overwrite)]);
     }
-    log.commit("alice", "r1", vec![lift("c2")]);
-    log.commit("bob", "r2", vec![move_to("c1", "t4", r(c1_at), Ripple)]);
+    log.commit("alice", "r1", lifts.iter().map(|i| lift(i)).collect());
+    log.commit("bob", "r2", vec![move_to("c1", "t4", r(c1_at), mode)]);
     let base = log.records.len();
     (log, base)
 }
@@ -330,4 +347,60 @@ fn a_close_over_items_a_ripple_moved_since_seen_is_refused() {
     assert!(matches!(got, super::Case::Refused), "{got:?}");
     let moved = "MOVED_SINCE_SEEN".to_string();
     assert_eq!(refusal(&log, base), vec![(moved, Some("r2".into()))]);
+}
+
+/// Lane C's minimal case of close seeds 213, 421, 457, 517, 526, 533 and 559: `t1`: c1|c2|c3
+/// (12 frames each), `t2`: c4, linked with c1. Bob overwrite-moves c4 within `t2` to 2 s, which
+/// carries c1 on `t1` from 0 to 2 s, past the range ours closes there, [4/5, 9/10). Below ours
+/// c1 lands at bob's delta; at the head the close shifts it back by 1/10: the named item's
+/// track is not one ours shifts, but its member's is (`Case::LinkedMapped`).
+#[test]
+fn a_linked_member_carried_over_the_closed_track_is_linked_mapped() {
+    use crate::common::gen4c::{Shape, base4c};
+    use crate::common::moves::move_to;
+    let s = Shape {
+        lens: vec![vec![12, 12, 12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let p = base4c(&s);
+    let on = |i: &str| super::item_on(&p, i).map(|(t, _)| t);
+    assert_eq!((on("c1"), on("c4")), (Some("t1".into()), Some("t2".into())));
+    let mut log = super::Log::new(p);
+    let overwrite = fin_core::InsertMode::Overwrite;
+    log.commit("bob", "b1", vec![move_to("c4", "t2", r("2"), overwrite)]);
+    let close: Op = TrackCloseRange {
+        track: "t1".into(),
+        from: r("4/5"),
+        to: r("9/10"),
+    }
+    .into();
+    let got = super::commutes_ops(&log, (0, 1), vec![close]).unwrap();
+    assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
+}
+
+/// Both of alice's items on `t4` lifted by herself, then bob ripple-appends c1 to the emptied
+/// track: the range lies past his append's end there, so it is read back through his shift
+/// (`Plan::range`) to where it was at the seen frame, over what she lifted: passes, checked.
+#[test]
+fn a_close_past_an_append_over_own_lifts_passes() {
+    let (log, base) = seed_10_with(false, &["c2", "c3"], "0", fin_core::InsertMode::Ripple);
+    assert_eq!(refusal(&log, base), vec![]);
+    let got = super::commutes_ops(&log, (0, base), close_t4()).unwrap();
+    assert!(matches!(got, super::Case::Checked), "{got:?}");
+}
+
+/// Seed 10 with bob's c1 overwrite-moved to `t4` at 0: no shift, so the range is not followed
+/// anywhere and reads c3's head at the seen frame, which r0 moved away since: refused, naming
+/// r0.
+#[test]
+fn a_close_past_an_overwrite_append_is_refused() {
+    let (log, base) = seed_10_with(true, &["c2"], "0", fin_core::InsertMode::Overwrite);
+    let got = super::commutes_ops(&log, (0, base), close_t4()).unwrap();
+    assert!(matches!(got, super::Case::Refused), "{got:?}");
+    let moved = "MOVED_SINCE_SEEN".to_string();
+    assert_eq!(refusal(&log, base), vec![(moved, Some("r0".into()))]);
 }

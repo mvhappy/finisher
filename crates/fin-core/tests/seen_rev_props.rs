@@ -873,3 +873,87 @@ fn measure_shares() {
     }
     assert_eq!(failed, 0, "{failed} runs failed");
 }
+
+/// Measures [`run_closes`] like [`measure_shares`]: seeds `SEEN_SEEDS` (1-200 by default, less
+/// those in `SEEN_SKIP`, comma-separated) of `PROPTEST_CASES` cases (4096) on `SEEN_THREADS`
+/// threads (6). Prints each count's mean and extremes per mille and each failing seed; fails
+/// when one does. By hand, in release: `cargo test --release -p fin-core --test seen_rev_props
+/// measure_closes -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn measure_closes() {
+    use proptest::test_runner::{RngAlgorithm, TestRng};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let env = |k: &str| std::env::var(k).ok();
+    let (lo, hi): (u64, u64) = env("SEEN_SEEDS")
+        .and_then(|s| {
+            let (a, b) = s.split_once('-')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((1, 200));
+    let skip: Vec<u64> = env("SEEN_SKIP")
+        .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .unwrap_or_default();
+    let threads: usize = env("SEEN_THREADS")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    let cases = prop_config(4096).cases as usize;
+    let next = AtomicU64::new(lo);
+    let got = Mutex::new(Vec::new());
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed > hi {
+                        break;
+                    }
+                    if skip.contains(&seed) {
+                        continue;
+                    }
+                    let mut bytes = [0u8; 32];
+                    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+                    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
+                    let config = quiet(prop_config(4096));
+                    let t = run_closes(&mut TestRunner::new_with_rng(config, rng));
+                    got.lock().unwrap().push((seed, t));
+                }
+            });
+        }
+    });
+    let mut got = got.into_inner().unwrap();
+    got.sort_by_key(|(seed, _)| *seed);
+    let mut failed = 0;
+    for (seed, t) in &got {
+        if let Err(e) = t {
+            failed += 1;
+            eprintln!("FAILED closes seed {seed}: {e}");
+        }
+    }
+    let ok: Vec<&Closes> = got.iter().filter_map(|(_, t)| t.as_ref().ok()).collect();
+    eprintln!(
+        "closes: {} of {} seeds passed, {cases} cases",
+        ok.len(),
+        got.len()
+    );
+    type Count = fn(&Closes) -> usize;
+    let counts: [(&str, Count); 4] = [
+        ("checked", |t| t.checked),
+        ("refused", |t| t.refused),
+        ("linked mapped", |t| t.linked_mapped),
+        ("rippled", |t| t.rippled),
+    ];
+    for (name, count) in counts {
+        let ms: Vec<f64> = ok
+            .iter()
+            .map(|t| count(t) as f64 * 1000.0 / cases as f64)
+            .collect();
+        let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
+        let (least, most) = ms
+            .iter()
+            .fold((f64::MAX, 0f64), |(l, m), x| (l.min(*x), m.max(*x)));
+        eprintln!("  {name}: mean {mean:.1}‰ least {least:.1}‰ most {most:.1}‰");
+    }
+    assert_eq!(failed, 0, "{failed} runs failed");
+}
