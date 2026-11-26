@@ -13,8 +13,8 @@
 //   session ends, a second session's `fin workspace gc` asks, a person approves the very list, the
 //   first session's unregistered files go and `assets/` and the linked file stay; 11. the paper
 //   edit by quote is skipped (built, Task 5, but no analyzer makes a transcript on a server yet:
-//   8C Task 17's run half; `crates/fin/tests/cli_apply_paper.rs` covers it on a seeded cache); 12. D54: `fin schema --registry` rows carry `id`, `fin schema status --output` is a
-//   schema. Step 8's drawing (look, a waited render) needs a GPU adapter (`FIN_GPU=software` on
+//   8C Task 17's run half; `crates/fin/tests/cli_apply_paper.rs` covers it on a seeded cache);
+//   12. D54: `fin schema --registry` rows carry `id`, `fin schema status --output` is a schema. Step 8's drawing (look, a waited render) needs a GPU adapter (`FIN_GPU=software` on
 //   lavapipe): without one those assertions are skipped with a reason, unless `FIN_REQUIRE_GPU=1`;
 //   what does not draw (the job's admission, the card, the approval) is asserted either way.
 import { createHash } from "node:crypto";
