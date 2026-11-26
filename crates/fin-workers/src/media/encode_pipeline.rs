@@ -9,8 +9,9 @@
 //!
 //! When the session moves to another encoder (`ENCODER_HUNG`'s fallback, Decision 20), the
 //! output is made again from frame 0 with the new encoder's configuration record. The session
-//! takes the caller's cancel ([`Frames::cancel`], the job's token): a cancel ends even a wait on
-//! an encoder stuck in a call at once, `JOB_CANCELLED` (#113).
+//! takes the caller's cancel ([`Frames::cancel`], the job's token) once the first encoder is
+//! open: from then on a cancel ends even a wait on an encoder stuck in a call at once,
+//! `JOB_CANCELLED` (#113). A first open that hangs is seen only when it returns, as exports'.
 //!
 //! An audio track (proxy recipe v2, 6C plan Task 20: [`encode_with_audio`]) is added after the
 //! video one, its packets already encoded (`proxy_audio`); each is muxed once the video has
