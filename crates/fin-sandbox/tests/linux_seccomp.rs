@@ -880,7 +880,9 @@ fn installed_agent_clis_start_under_the_agent_filter() {
 // turn that runs a shell command and writes a file in the workspace, the CLI process on its
 // own home (`cli_home`) as `finisherd` starts it in launcher mode. Each spends the person's
 // sign-in and a model turn, so they run only when asked (`--ignored`); a CLI that is missing
-// or not signed in is skipped (`FIN_REQUIRE_CLIS=1` makes it a failure).
+// or not signed in is skipped (`FIN_REQUIRE_CLIS=1` makes it a failure). The test's own tree is
+// removed afterwards, but the CLI records the session in the home it was given (transcripts and
+// a project entry for the deleted workspace), as any `claude -p` or `codex exec` run does.
 
 /// What the session's turn is asked to do, and what it must leave in the workspace.
 const TURN: &str = "Use your shell tool to run exactly this command in the current directory: \
@@ -920,13 +922,14 @@ fn session_runs(
     cmd.output().expect("run fin-sandbox-exec")
 }
 
-/// The session's profile has the filter on: `unshare(CLONE_NEWUSER)`, which Landlock and an
-/// unconfined control leave alone, is refused `EPERM` under the same request.
+/// The session's profile has the filter on: `unshare(0)`, which succeeds unconfined on every
+/// host (no namespace is asked for) and which Landlock leaves alone, is refused `EPERM` under
+/// the same request (`unshare` is refused whatever its flags).
 fn filter_on(t: &Tree, harness: Harness, roots: &[PathBuf], cli_home: &[PathBuf]) {
-    let op = ["unshare-user"];
+    let op = ["sys", "unshare-none"];
     let control = probed(&["--none".to_string()], &op);
-    assert_ne!(control, Ended::Ran(Some(libc::EPERM)), "unconfined control");
-    let argv = [PROBE, "--none", op[0]];
+    assert_eq!(control, Ended::Ran(None), "unconfined control");
+    let argv = [PROBE, "--none", op[0], op[1]];
     let under = ended(session_runs(t, harness, roots, cli_home, &argv, &[]));
     assert_eq!(under, Ended::Ran(Some(libc::EPERM)), "the session's filter");
 }
@@ -1018,7 +1021,10 @@ fn a_claude_code_session_runs_under_the_agent_filter() {
         "8",
     ];
     let config = config.map(|d| s(&d));
-    let mut env = vec![("DISABLE_AUTOUPDATER", "1")];
+    // Launcher mode hands the CLI the person's own `HOME` (`cliEnv`); without a config
+    // directory Claude Code reads `~/.claude` under `HOME`, so it must be the person's.
+    let home = s(&user_home());
+    let mut env = vec![("DISABLE_AUTOUPDATER", "1"), ("HOME", home.as_str())];
     if let Some(d) = &config {
         env.push(("CLAUDE_CONFIG_DIR", d.as_str()));
     }
