@@ -297,11 +297,10 @@ fn own_record_removing_a_moved_range_keeps_what_lies_there() {
     let mut s = server();
     let mut sess = session(&s);
     let (c1, c2) = (s.id("c1"), s.id("c2"));
-    let base = s.rev();
     sess.propose(&proposal("p0", &[op(delete(&c1))])).unwrap();
     let form = sess.mark_sent("p0").unwrap();
     let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
-    sess.propose(&proposal("p1", &[op(moved.clone())])).unwrap();
+    sess.propose(&proposal("p1", &[op(moved)])).unwrap();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
     commit_form(&mut s, form).unwrap();
     sess.take_events();
@@ -316,7 +315,9 @@ fn own_record_removing_a_moved_range_keeps_what_lies_there() {
     // The store's own rebase of the two as one transaction keeps p1's op the same way.
     let mut s = server();
     let (c1, c2) = (s.id("c1"), s.id("c2"));
+    let base = s.rev();
     s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
+    let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
     let at = move_to(&c2, "t1", 12, InsertMode::Overwrite);
     let c = s
         .try_at("test", "q", base, vec![delete(&c1), moved])

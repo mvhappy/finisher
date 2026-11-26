@@ -381,6 +381,28 @@ fn later_map_of_a_pair_carries_a_position_only_moved_over() {
 }
 
 #[test]
+fn later_map_of_a_pair_jumped_into_is_any_step() {
+    // Pairs (0, 3) and (1, 4) cross: 11, removed by map 0, is recovered through map 3, which
+    // jumps over map 1. The position never passed map 1, so map 4's removal of what map 1
+    // inserted is a reference lost, as for any step.
+    let maps = vec![
+        step(&[("t1", 13, -3)]),
+        step(&[("t1", 0, 4)]),
+        StepMap::default(),
+        step(&[("t1", 14, 3)]),
+        step(&[("t1", 18, -4)]),
+    ];
+    let m = mapping(maps, &[(0, 3), (1, 4)]);
+    assert_eq!(
+        m.map("t1", q(11), Assoc::After),
+        Err(Unmapped::Deleted { step: 4 })
+    );
+    // From map 1 on, 10 passes map 1 (14), map 3 carries it to 17, inside what map 4 removes:
+    // the pair excuses it.
+    assert_eq!(m.map_from(1, "t1", q(10), Assoc::After), Ok(q(14)));
+}
+
+#[test]
 fn intervening_removal_inside_a_pair_stays_removed() {
     // Another author ripple-deletes [14, 17) between the pair: 15 is strictly inside, lost there.
     let mut maps = moved_over();

@@ -339,8 +339,12 @@ impl Mapping {
     ) -> Result<Rational, Unmapped> {
         let mut pos = pos;
         let mut i = start;
+        // The maps a recovery jumped over (`(i, j]` per jump): the position never passed them.
+        let mut jumped: Vec<(usize, usize)> = Vec::new();
         while i < self.maps.len() {
-            let excused = self.counterparts(start, i, track).map_err(overflow)?;
+            let excused = self
+                .counterparts(start, i, track, &jumped)
+                .map_err(overflow)?;
             let r = (self.maps[i])
                 .map_excusing(0, track, pos, assoc, &excused)
                 .map_err(overflow)?;
@@ -348,6 +352,7 @@ impl Mapping {
                 && let Some(back) = self.recover(i, j, track, rec, assoc).map_err(overflow)?
             {
                 pos = settle(back, j)?;
+                jumped.push((i, j));
                 i = j + 1;
                 continue;
             }
@@ -369,14 +374,22 @@ impl Mapping {
     }
 
     /// Per shift of map `j`, whether it removes on `track` what its mirror `i` inserted, when
-    /// `start <= i < j` (the position came through `i`); empty otherwise (#783). What `i`
+    /// `start <= i < j` and no recovery `jumped` over `i` (the position came through `i`);
+    /// empty otherwise (#783). What `i`
     /// inserted is what our frame lacked (`i` inverts a removal of ours, or of the step `j`
     /// takes back), and a position mapped through `i` is never inside it, so one `j` removes it
     /// from lies there only because an intervening step carried the range over it. Shifts pair
     /// as [`Mapping::recover`] pairs them: in reverse order with one size, or for an own mirror
     /// by rank on `track` (from the start in `i`, from the end in `j`) at any size.
-    fn counterparts(&self, start: usize, j: usize, track: &str) -> Result<Vec<bool>, CoreError> {
-        let Some(i) = self.mirror[j].filter(|&i| start <= i && i < j) else {
+    fn counterparts(
+        &self,
+        start: usize,
+        j: usize,
+        track: &str,
+        jumped: &[(usize, usize)],
+    ) -> Result<Vec<bool>, CoreError> {
+        let passed = |i: usize| start <= i && !jumped.iter().any(|&(a, b)| a < i && i <= b);
+        let Some(i) = self.mirror[j].filter(|&i| i < j && passed(i)) else {
             return Ok(Vec::new());
         };
         let (a, b) = (&self.maps[i].shifts, &self.maps[j].shifts);
