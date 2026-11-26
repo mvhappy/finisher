@@ -103,16 +103,22 @@ describe("the estimate", () => {
     const build = CAP * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld);
     expect(tableMemory([atCap], { frames: 1, audio: 1, copies: 1 })).toBe(TABLE_BASE_BYTES + held + build);
     expect(tableMemory([atCap], { frames: 1, audio: 1, copies: 1, frameBudget: true })).toBe(TABLE_BASE_BYTES + FRAME_BUDGET_BYTES + held + build);
-    // A source's own counts win over the kind's: its three decoders share one table (#788).
-    expect(tableMemory([{ ...atCap, readers: 3, copies: 0 }], { frames: 1, audio: 1, copies: 1 })).toBe(
-      TABLE_BASE_BYTES + CAP * (TABLE_BYTES.videoHeld + 2 * TABLE_BYTES.audioHeld) + 3 * AUDIO_DECODER_BYTES + build,
+    // A source's own counts win over the kind's: an MP4's three decoders share one table (#788),
+    // another container's hold one each; a decoder's own state either way.
+    const D = AUDIO_DECODER_BYTES;
+    expect(tableMemory([{ ...atCap, readers: 3, copies: 0, shared: true }], { frames: 1, audio: 1, copies: 1 })).toBe(
+      TABLE_BASE_BYTES + CAP * (TABLE_BYTES.videoHeld + 2 * TABLE_BYTES.audioHeld) + 3 * D + build,
     );
+    expect(tableMemory([{ ...atCap, readers: 3, copies: 0 }], { frames: 1, audio: 1, copies: 1 })).toBe(TABLE_BASE_BYTES + CAP * (TABLE_BYTES.videoHeld + 4 * TABLE_BYTES.audioHeld) + 3 * D + build);
   });
 
   test("counts come from the probe facts an asset stores", () => {
     expect(sourceTables(asset(2, 60), "a1")).toEqual({ asset: "a1", video: 432_000, audio: 337_500 });
     expect(sourceTables({ duration: "10", video: { rate: "30000/1001" } })).toEqual({ video: 300, audio: 0 });
     expect(sourceTables({ duration: "60", audio: { sampleRate: 44_100, channels: 1 } })).toEqual({ video: 0, audio: 2584 });
+    // An MP4/MOV original's audio readers share one table (#788); the file name says which.
+    for (const path of ["clips/a.mp4", "A.MOV", "b.m4a"]) expect(sourceTables({ ...asset(1, 30), location: { root: "r", path } })?.shared).toBe(true);
+    for (const path of ["a.caf", "a.wav", "mp4", "a.mp4.flac"]) expect(sourceTables({ ...asset(1, 30), location: { root: "r", path } })?.shared).toBeUndefined();
     // Unknown: no duration, no track counted, not a media asset's facts.
     expect(sourceTables({ video: { rate: "30" } })).toBeUndefined();
     expect(sourceTables({ duration: "10" })).toBeUndefined();
@@ -124,9 +130,9 @@ describe("the estimate", () => {
   test("a job's host is read defensively", () => {
     expect(tablesOf(undefined)).toEqual([]);
     expect(tablesOf({ tables: "x" })).toEqual([]);
-    expect(tablesOf({ tables: [{ asset: 3, video: -1, audio: 1.5, readers: -2 }, null, { video: 10, frames: 0, copies: 2 }] })).toEqual([
+    expect(tablesOf({ tables: [{ asset: 3, video: -1, audio: 1.5, readers: -2, shared: "yes" }, null, { video: 10, frames: 0, copies: 2, shared: true }] })).toEqual([
       { video: 0, audio: 0 },
-      { video: 10, audio: 0, frames: 0, copies: 2 },
+      { video: 10, audio: 0, frames: 0, copies: 2, shared: true },
     ]);
     expect(tablesHost([undefined])).toBeUndefined();
   });
@@ -204,7 +210,8 @@ describe("the estimate", () => {
     // A source whose mix opens three decoders counts one table and three decoders (#788); one
     // with no picture no frame reader; one the mix does not play no audio reader.
     const D = AUDIO_DECODER_BYTES;
-    expect(tableMemory([{ ...src, readers: 3 }], profile)).toBe(base + frame + audio + 3 * D + build);
+    expect(tableMemory([{ ...src, readers: 3, shared: true }], profile)).toBe(base + frame + audio + 3 * D + build);
+    expect(tableMemory([{ ...src, readers: 3 }], profile)).toBe(base + frame + 3 * (audio + D) + build);
     expect(tableMemory([{ video: 0, audio: 1000, readers: 1 }], profile)).toBe(base + audio + D + build);
     expect(tableMemory([{ ...src, readers: 0 }], profile)).toBe(base + frame + build);
   });
@@ -221,13 +228,15 @@ describe("the estimate", () => {
     const mix = 1000 * AH + 50 * D + 1000 * AX;
     // The pictures: its frame reader, the export's frame and audio readers, the frame budget.
     const pictures = FRAME_BUDGET_BYTES + 1000 * (VH + AH) + 1000 * (VH + AH) + 1000 * AH + D + 1000 * Math.max(VX, AX);
-    expect(tableMemory([{ video: 1000, audio: 1000, readers: 50 }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(mix, pictures));
+    expect(tableMemory([{ video: 1000, audio: 1000, readers: 50, shared: true }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(mix, pictures));
+    // Not an MP4: a table per decoder.
+    expect(tableMemory([{ video: 1000, audio: 1000, readers: 50 }, exported], profile)).toBe(TABLE_BASE_BYTES + Math.max(1000 * 50 * AH + 50 * D + 1000 * AX, pictures));
     // 400 decoders are 800 MiB beside the table, still under the pictures' frame budget.
     const many = 100_000 * AH + 400 * D + 100_000 * AX;
     const manyPictures = FRAME_BUDGET_BYTES + 1000 * (VH + 2 * AH) + 100_000 * AH + 1000 * VH + D + 100_000 * AX;
     expect(many).toBeLessThan(manyPictures);
-    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 400 }, exported], profile)).toBe(TABLE_BASE_BYTES + manyPictures);
-    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 600 }, exported], profile)).toBe(TABLE_BASE_BYTES + 100_000 * AH + 600 * D + 100_000 * AX);
+    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 400, shared: true }, exported], profile)).toBe(TABLE_BASE_BYTES + manyPictures);
+    expect(tableMemory([{ video: 1000, audio: 100_000, readers: 600, shared: true }, exported], profile)).toBe(TABLE_BASE_BYTES + 100_000 * AH + 600 * D + 100_000 * AX);
   });
 
   test("unknown counts never refuse", () => {
@@ -318,60 +327,72 @@ describe("a mix's audio readers", () => {
     expect(checkPrepared("media.listen", [{ ...atCap, readers: 2 }], render)?.code).toBe("MEDIA_LIMIT");
   });
 
-  test("frame-aligned cuts, which end inside the mixes' 1 s blocks, on two tracks: a render and a listen pass (review of 6153dc8cb, #788)", () => {
+  test("frame-aligned cuts, which end inside the mixes' 1 s blocks, on two tracks: a render passes, a listen of an MP4 too, of a CAF as its pools grow (review of 6153dc8cb, #788)", () => {
     // 300 cuts of 601 frames (24.04 s) at 25 fps, starting and cut on frames, on A1 and A2 alike.
-    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
     const SRC = 7200 * 25;
     const DUR = 601;
-    let seed = 7;
-    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
     const render = allowedOn(BATCH_MEMORY, 8 * GiB);
     const mib = (b: number) => Math.round(b / MiB);
-    const listened: Array<[number, string]> = [];
-    for (const jump of [0, 0.1, 0.2, 1]) {
-      const at: Array<{ si: number; t: number }> = [];
-      let s = 0;
-      for (let i = 0; i < 300; i++) {
-        const si = rnd() < jump ? Math.floor(rnd() * (SRC - DUR)) : s + DUR <= SRC ? s : 0;
-        s = si + DUR;
-        at.push({ si, t: i * DUR });
+    const listened: Record<string, Array<[number, string]>> = {};
+    for (const path of ["a.mp4", "a.caf"]) {
+      const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 }, location: { root: "r", path } };
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
+      listened[path] = [];
+      for (const jump of [0, 0.1, 0.2, 1]) {
+        const at: Array<{ si: number; t: number }> = [];
+        let s = 0;
+        for (let i = 0; i < 300; i++) {
+          const si = rnd() < jump ? Math.floor(rnd() * (SRC - DUR)) : s + DUR <= SRC ? s : 0;
+          s = si + DUR;
+          at.push({ si, t: i * DUR });
+        }
+        const mk = (pre: string) => at.map((x, i) => ({ id: `${pre}${i}`, kind: "clip", asset: "a", start: `${x.t}/25`, duration: `${DUR}/25`, sourceIn: `${x.si}/25` }));
+        const tl = { id: "t", tracks: [{ id: "V1", kind: "video", items: mk("v") }, { id: "A1", kind: "audio", items: mk("a") }, { id: "A2", kind: "audio", items: mk("b") }] };
+        const items = mixItems([tl], tl, 0, (300 * DUR) / 25);
+        // Straight cuts end inside a block: the next one takes a second decoder (the cuts before the
+        // last, which wraps back to the source's start: a cut back, a third).
+        if (jump === 0) {
+          const a1 = items.filter((i) => i.track === "A1");
+          expect(poolSize(a1.slice(0, 299))).toBe(2);
+          expect(poolSize(a1)).toBe(3);
+        }
+        const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
+        const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
+        const needed = tableMemory([src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)!], profile);
+        // The pictures phase: the export's audio reader is a table and a decoder (+2 MiB).
+        expect(mib(needed), `render jump ${jump}`).toBe(1633);
+        expect(check("media.render", [src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)], render)).toBeUndefined();
+        const heard = tableMemory([src(listenReaders(items).get("a")!)], { audio: 1 });
+        const refused = checkPrepared("media.listen", [src(listenReaders(items).get("a")!)], render);
+        listened[path]!.push([mib(heard), refused?.code ?? "runs"]);
       }
-      const mk = (pre: string) => at.map((x, i) => ({ id: `${pre}${i}`, kind: "clip", asset: "a", start: `${x.t}/25`, duration: `${DUR}/25`, sourceIn: `${x.si}/25` }));
-      const tl = { id: "t", tracks: [{ id: "V1", kind: "video", items: mk("v") }, { id: "A1", kind: "audio", items: mk("a") }, { id: "A2", kind: "audio", items: mk("b") }] };
-      const items = mixItems([tl], tl, 0, (300 * DUR) / 25);
-      // Straight cuts end inside a block: the next one takes a second decoder (the cuts before the
-      // last, which wraps back to the source's start: a cut back, a third).
-      if (jump === 0) {
-        const a1 = items.filter((i) => i.track === "A1");
-        expect(poolSize(a1.slice(0, 299))).toBe(2);
-        expect(poolSize(a1)).toBe(3);
-      }
-      const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
-      const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
-      const needed = tableMemory([src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)!], profile);
-      // The pictures phase: the export's audio reader is a table and a decoder (+2 MiB).
-      expect(mib(needed), `render jump ${jump}`).toBe(1633);
-      expect(check("media.render", [src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)], render)).toBeUndefined();
-      const heard = tableMemory([src(listenReaders(items).get("a")!)], { audio: 1 });
-      const refused = checkPrepared("media.listen", [src(listenReaders(items).get("a")!)], render);
-      listened.push([mib(heard), refused?.code ?? "runs"]);
     }
     // Every cut random with both tracks cut alike: the whole mix holds two of the asset's items
     // at every moment and each pass its own pool, 132 decoders with no pcm48 entry (a listen's
     // usual case reads the entry instead). They share the asset's one table (#788): 512 MiB base,
     // 12.9 MiB held and 20.9 MiB built (337,500 packets at 40 and 65 bytes), 2 MiB a decoder, so
     // 810 MiB where a table each was 2,232 MiB (refused on this host); 20 % jumps 730, not 1,717.
-    expect(listened).toEqual([
+    expect(listened["a.mp4"]).toEqual([
       [570, "runs"],
       [666, "runs"],
       [730, "runs"],
       [810, "runs"],
     ]);
+    // A CAF's decoders each parse their own table (symphonia's reader), as before #788, and add
+    // their own state: 512 + 132 × (12.9 + 2) + 20.9 MiB, refused here.
+    expect(listened["a.caf"]).toEqual([
+      [711, "runs"],
+      [1425, "runs"],
+      [1901, "runs"],
+      [2496, "MEDIA_LIMIT"],
+    ]);
+    expect(Math.round(512 + 132 * ((337_500 * 40) / MiB + 2) + (337_500 * 65) / MiB)).toBe(2496);
     expect(Math.round(512 + (337_500 * 105) / MiB + 132 * 2)).toBe(810);
   });
 
-  test("a thousand cuts of one 2 h source in random order: its decoders share one table, so a listen passes an 8 GiB host (#788)", () => {
-    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
+  test("a thousand cuts of one 2 h MP4 source in random order: its decoders share one table, so a listen passes an 8 GiB host (#788)", () => {
+    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 }, location: { root: "r", path: "a.mp4" } };
     let seed = 7;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
     // 1,000 cuts of 7.2 s, each from a random second of the source.
@@ -385,6 +406,16 @@ describe("a mix's audio readers", () => {
     expect(Math.round(needed / MiB)).toBe(782);
     expect(Math.round((TABLE_BASE_BYTES + readers * 337_500 * TABLE_BYTES.audioHeld + 337_500 * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld)) / MiB)).toBe(2052);
     expect(checkPrepared("media.listen", [{ ...sourceTables(facts, "a")!, readers }], allowedOn(BATCH_MEMORY, 8 * GiB))).toBeUndefined();
+  });
+
+  test("eight 2 h 60 fps MP4 sources in one 1080p render stay refused on an 8 GiB host: the pictures' phase, not the pools (#788)", () => {
+    const facts = (i: number) => ({ ...asset(2, 60), location: { root: "r", path: `cam${i}.mov` } });
+    const cams = Array.from({ length: 8 }, (_, i) => ({ ...sourceTables(facts(i), `cam${i}`)!, readers: 1 }));
+    expect(cams.every((c) => c.shared === true && c.video === 432_000 && c.audio === 337_500)).toBe(true);
+    const exported = exportTables(7200 * 60, 7200 * 48_000)!;
+    const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
+    expect(Math.round(tableMemory([...cams, exported], profile) / MiB)).toBe(2077);
+    expect(check("media.render", [...cams, exported], allowedOn(BATCH_MEMORY, 8 * GiB))?.code).toBe("MEDIA_LIMIT");
   });
 });
 

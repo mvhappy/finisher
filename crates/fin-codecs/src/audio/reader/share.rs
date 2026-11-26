@@ -30,8 +30,11 @@ impl AudioReader {
 impl AudioShare {
     /// A reader of the file the share was made from, through `r` (another handle on it), at
     /// its first frame, under the first reader's limits. An MP4's tracks are the first reader's,
-    /// not read again (a file changed since reads as `MEDIA_CORRUPT` where a sample is cut);
-    /// any other container is opened as [`AudioReader::open`] opens it.
+    /// not read again, and nothing checks that `r` still holds the file they came from
+    /// ([`ParsedFile::demuxer`]: a sample past its end is `MEDIA_CORRUPT`; a rewrite of the same
+    /// size is decoded through the old table). Any other container is opened as
+    /// [`AudioReader::open`] opens it. The caller checks the file it opens (`fin-workers` binds
+    /// its size, modification time and id).
     pub fn open<R: Read + Seek + Send + Sync + 'static>(
         &self,
         r: R,
@@ -42,7 +45,9 @@ impl AudioShare {
         }
     }
 
-    /// Whether the two hold one sample table between them (one allocation, not equal copies).
+    /// Whether the two hold one sample table between them (one allocation, not equal copies): the
+    /// tests' check, in this crate's and the workers' (which build it with `testing`).
+    #[cfg(any(test, feature = "testing"))]
     pub fn same_table(&self, other: &AudioShare) -> bool {
         match (&self.mp4, &other.mp4) {
             (Some(a), Some(b)) => match (a.audio_arc(), b.audio_arc()) {

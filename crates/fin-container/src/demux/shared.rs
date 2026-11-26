@@ -41,8 +41,10 @@ impl<R: Read + Seek> Demuxer<R> {
 
 impl ParsedFile {
     /// A demuxer of the file this was parsed from, reading through `r` (another handle on it):
-    /// nothing is read or parsed, the tracks are this one's. A file that changed since is not
-    /// detected here: a sample past its end reads as `MEDIA_CORRUPT`, as a cut file does.
+    /// nothing is read or parsed, the tracks are this one's. Nothing checks that `r` still holds
+    /// the file they were parsed from: a sample past its end reads as `MEDIA_CORRUPT` (cut short),
+    /// and any other change (a rewrite of the same size) is read through the old tables, its bytes
+    /// handed to the decoder as they are.
     pub fn demuxer<R: Read + Seek>(&self, r: R) -> Demuxer<R> {
         Demuxer {
             r,
@@ -51,10 +53,6 @@ impl ParsedFile {
             video: self.video.clone(),
             audio: self.audio.clone(),
         }
-    }
-
-    pub fn info(&self) -> &MediaInfo {
-        &self.info
     }
 
     /// The audio track its demuxers share.

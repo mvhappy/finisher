@@ -55,12 +55,15 @@ export const TABLE_BYTES = {
 export const TABLE_BASE_BYTES = 512 * MIB;
 
 /**
- * What a decoder of a mix's pool holds beside its asset's audio table, which the asset's
- * decoders share (#788, `fin-workers` `mix_sources.rs`): its codec state, its resamplers and the
- * decoded frames it keeps (about a block's). Measured with a counting allocator, four decoders
- * sharing one table, each read 20 s forward in 1 s blocks: 0.8 MiB held and 0.9 MiB at peak a
- * decoder for 48 kHz stereo AAC, 0.4 to 0.5 MiB for mono AAC and Opus. Counted at about twice
- * that, for more channels and higher rates (the frames a decoder keeps grow with both).
+ * What a decoder of a mix's pool holds beside its asset's audio table or tables (#788,
+ * `fin-workers` `mix_sources.rs`; `SourceTables.shared`): its codec state, its resamplers and the
+ * decoded frames it keeps (about a block's). Measured on Linux only, with a counting allocator,
+ * four decoders sharing one table, each read 20 s forward in 1 s blocks: 0.8 MiB held and 0.9
+ * MiB at peak a decoder for 48 kHz stereo AAC (symphonia), 0.4 to 0.5 MiB for mono AAC and Opus.
+ * Counted at about twice that, for more channels and higher rates (the frames a decoder keeps
+ * grow with both). Not seen by that count, so not measured: what a decoder allocates outside the
+ * Rust allocator, libopus's state on every platform and AudioToolbox's (macOS) or Media
+ * Foundation's (Windows) AAC decoder.
  */
 export const AUDIO_DECODER_BYTES = 2 * MIB;
 
@@ -103,11 +106,16 @@ export interface SourceTables {
   /** Copies of its frame reader's table, when known (else the kind's). */
   readonly copies?: number;
   /**
-   * Its audio readers, when known (else the kind's): a mix's pools (`media/audio-readers.ts`),
-   * which hold one table of the source between them and `AUDIO_DECODER_BYTES` each (#788), or an
-   * export's one reader.
+   * Its audio readers, when known (else the kind's): a mix's pools (`media/audio-readers.ts`) or
+   * an export's one reader, `AUDIO_DECODER_BYTES` each beside the tables (see `shared`).
    */
   readonly readers?: number;
+  /**
+   * Its counted readers share one table (#788): an MP4/MOV original, which `fin-codecs` reads
+   * through `fin-container` (`AudioShare`). Any other container is reopened by each decoder,
+   * which parses its own table (symphonia's CAF reader keeps 32 B a packet), so each counts one.
+   */
+  readonly shared?: boolean;
   /** A render's export, which its verification reads after the mix (`OpenProfile.phases`). */
   readonly export?: boolean;
 }
@@ -167,8 +175,19 @@ export function sourceTables(facts: unknown, asset?: string): SourceTables | und
   const video = rate === undefined ? 0 : Math.ceil(duration * rate);
   const audio = typeof sampleRate === "number" && sampleRate > 0 ? Math.ceil((duration * sampleRate) / AUDIO_PACKET_SAMPLES) : 0;
   if (video === 0 && audio === 0) return undefined;
-  return { ...(asset === undefined ? {} : { asset }), video, audio };
+  const shared = isobmff(obj(f?.location)?.path) ? { shared: true } : {};
+  return { ...(asset === undefined ? {} : { asset }), video, audio, ...shared };
 }
+
+/** The file names of the MP4/MOV family, whose audio readers share a table (`SourceTables.shared`). */
+const ISOBMFF = /\.(mp4|m4a|m4v|m4b|mov|qt|3gp|3g2)$/i;
+
+/**
+ * Whether `path` names an MP4/MOV file. The stored facts name no container, so the file name
+ * stands in for it: a file whose name says otherwise is counted a table per decoder (high), and
+ * one named `.mp4` that `fin-codecs` reads as another container would count low.
+ */
+const isobmff = (path: unknown): boolean => typeof path === "string" && ISOBMFF.test(path);
 
 /**
  * A render's export as a source its verification opens (a frame reader, an audio reader): its
@@ -207,7 +226,8 @@ export function tablesOf(state: unknown): ReadonlyArray<SourceTables> {
     const opt = (k: "frames" | "copies" | "readers") => (typeof o[k] === "number" && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0 ? { [k]: o[k] as number } : {});
     const asset = typeof o.asset === "string" ? { asset: o.asset } : {};
     const exported = o.export === true ? { export: true } : {};
-    return [{ ...asset, video: count(o.video), audio: count(o.audio), ...opt("frames"), ...opt("copies"), ...opt("readers"), ...exported }];
+    const shared = o.shared === true ? { shared: true } : {};
+    return [{ ...asset, video: count(o.video), audio: count(o.audio), ...opt("frames"), ...opt("copies"), ...opt("readers"), ...shared, ...exported }];
   });
 }
 
@@ -237,9 +257,14 @@ const together = (open: ReadonlyArray<Track>): number => heldOf(open) + open.red
 export function tableMemory(sources: ReadonlyArray<SourceTables>, profile: OpenProfile): number {
   const frames = sources.map((s) => frameTracks(s, profile)).sort((a, b) => heldOf(b) - heldOf(a));
   const framesOpen = frames.slice(0, profile.framesOpen ?? frames.length).flat();
-  // A kind's readers each parse their own table; a source's counted readers share one (#788).
-  const audioOf = (s: SourceTables): Track[] =>
-    s.readers === undefined ? n(profile.audio, audioTrack(s)) : s.readers === 0 ? [] : [audioTrack(s), ...n(s.readers, [AUDIO_DECODER_BYTES, 0])];
+  // A kind's readers each parse their own table; a source's counted readers share one when it is
+  // an MP4/MOV (#788), else each has its own; each counted reader has its decoder's state too.
+  const audioOf = (s: SourceTables): Track[] => {
+    if (s.readers === undefined) return n(profile.audio, audioTrack(s));
+    if (s.readers === 0) return [];
+    const [held, extra] = audioTrack(s);
+    return s.shared === true ? [audioTrack(s), ...n(s.readers, [AUDIO_DECODER_BYTES, 0])] : n(s.readers, [held + AUDIO_DECODER_BYTES, extra]);
+  };
   const budget = profile.frameBudget === true ? FRAME_BUDGET_BYTES : 0;
   if (profile.phases !== true) return TABLE_BASE_BYTES + budget + together([...framesOpen, ...sources.flatMap(audioOf)]);
   const mix = together(sources.filter((s) => s.export !== true).flatMap(audioOf));

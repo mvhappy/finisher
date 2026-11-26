@@ -258,3 +258,61 @@ fn every_decoder_of_an_asset_shares_its_one_table() {
     assert_eq!(opener.decoders_opened(), 2 * one);
     assert_eq!(opener.decoders_sharing("a1"), 2 * one as usize);
 }
+
+/// #788: a mix whose decoders share the asset's table renders exactly what the same mix renders
+/// with a source opened afresh for each item (its own table, the decode before #788).
+#[test]
+fn a_mix_over_the_shared_table_renders_what_fresh_sources_render() {
+    use fin_audio::{Mixer, PcmSource, Stereo};
+    let tmp = tempfile::tempdir().unwrap();
+    let (path, _) = crate::media::audio_src::tests::opus_mp4_of(tmp.path(), "a.mp4", None, 6.0);
+    let (m, inputs) = manifest(bound(&path), None, None);
+    // Cuts back and forward, some inside a block: several decoders, reused and not.
+    let mut plan = cuts(8, Rational::new(7, 10).unwrap());
+    let from = [3, 0, 4, 1, 2, 5, 0, 4];
+    for (item, f) in plan.items.iter_mut().zip(from) {
+        item.source_from = Rational::new(f * 6, 10).unwrap();
+    }
+    let mut opener = Opener::new(&m, &inputs, Mode::Listen);
+    let (renamed, shared) = opener.sources(&plan).unwrap();
+    let fresh: BTreeMap<String, Box<dyn PcmSource>> = shared
+        .keys()
+        .map(|k| {
+            let file = fin_shm::checked_open(&path, u64::MAX).unwrap();
+            let src = crate::media::audio_src::DecodedSource::open(
+                file,
+                fin_media::jobs::PcmRecipe::Pcm48,
+            );
+            (k.clone(), Box::new(src.unwrap()) as Box<dyn PcmSource>)
+        })
+        .collect();
+    let mix = |sources| {
+        let mut mixer = Mixer::new(&renamed, sources).unwrap();
+        let (start, end) = range(&renamed).unwrap();
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        let mut at = start;
+        while at < end {
+            let n = (end - at).min(48_000) as usize;
+            let mut buf = Stereo::default();
+            buf.l.resize(n, 0.0);
+            mixer.render(&mut buf).unwrap();
+            l.extend(buf.l);
+            r.extend(buf.r);
+            at += n as i64;
+        }
+        (l, r)
+    };
+    let a = mix(shared);
+    assert!(
+        opener.decoders_opened() >= 3,
+        "{}",
+        opener.decoders_opened()
+    );
+    assert_eq!(
+        opener.decoders_sharing("a1"),
+        opener.decoders_opened() as usize
+    );
+    let b = mix(fresh);
+    assert!(a.0.iter().any(|v| *v != 0.0), "audio, not silence");
+    assert!(a == b, "the shared mix differs from the fresh one");
+}

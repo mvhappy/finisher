@@ -385,3 +385,40 @@ fn a_shared_source_holds_the_first_ones_table_and_decodes_the_same() {
     assert_eq!(read(&mut again, 4 * 48_000), ahead);
     assert_eq!(read(&mut first, 5 * 48_000), read(&mut again, 5 * 48_000));
 }
+
+/// #788, through an edit list: 0.5 s of silence, then 3 s of the media from 1 s past its
+/// priming. Shared sources read out of order (one skips ahead first, another starts in the empty
+/// edit) and decode exactly what a source opened afresh streams in order.
+#[test]
+fn shared_sources_through_an_edit_list_read_out_of_order_as_a_fresh_one_streams() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (plain, priming) = opus_mp4_of(tmp.path(), "plain.mp4", None, 6.0);
+    let edits = vec![(24_000, None), (3 * 48_000, Some(priming + 48_000))];
+    let (path, _) = opus_mp4_of(tmp.path(), "edited.mp4", Some(edits), 6.0);
+    let file = || fin_shm::checked_open(&path, u64::MAX).unwrap();
+    let first = open(&path, PcmRecipe::Pcm48);
+    assert_eq!(first.info().start, 24_000);
+    let share = first.share();
+    let mut ahead = DecodedSource::open_shared(file(), PcmRecipe::Pcm48, &share).unwrap();
+    let mut from_start = DecodedSource::open_shared(file(), PcmRecipe::Pcm48, &share).unwrap();
+    assert!(ahead.share().same_table(&from_start.share()));
+    let all = stream(open(&path, PcmRecipe::Pcm48));
+    assert_eq!(all.len(), 24_000 + 3 * 48_000);
+    // The edit presents the media from 1 s on: what the plain file has 1 s in.
+    let plain = stream(open(&plain, PcmRecipe::Pcm48));
+    assert_eq!(all[24_000..24_000 + 4_800], plain[48_000..48_000 + 4_800]);
+    let read = |s: &mut DecodedSource, at: i64, n: usize| {
+        let mut out = Canonical::Mono(Vec::new());
+        s.read(at, n, &mut out).unwrap();
+        let Canonical::Mono(v) = out else {
+            unreachable!("a mono source")
+        };
+        v
+    };
+    let want = |at: usize, n: usize| all[at..at + n].to_vec();
+    assert_eq!(read(&mut ahead, 150_000, 10_000), want(150_000, 10_000));
+    assert_eq!(read(&mut from_start, 0, 30_000), want(0, 30_000));
+    assert!(want(0, 24_000).iter().all(|v| *v == 0.0), "the empty edit");
+    assert_eq!(read(&mut ahead, 160_000, 8_000), want(160_000, 8_000));
+    assert_eq!(read(&mut from_start, 100_000, 4_000), want(100_000, 4_000));
+}

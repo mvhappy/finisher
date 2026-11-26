@@ -3,9 +3,10 @@
 // asset (`fin-workers` `mix_sources.rs` `Pool::take`): an item takes, at its first read, an idle
 // decoder whose last read is not past its source time, and opens another when every one is held
 // or past it; the pool keeps them all until the block of the asset's last item ends, when the
-// asset's sources and so its whole pool are dropped. Every decoder of an asset, in every pool of
-// the job, reads one audio table, parsed once (#788: `mix_sources.rs`' verdict share), so a
-// decoder costs only its own state (`table-memory.ts` `AUDIO_DECODER_BYTES`). The model counts
+// asset's sources and so its whole pool are dropped. Every decoder of an MP4/MOV asset, in every
+// pool of the job, reads one audio table, parsed once (#788: `mix_sources.rs`' verdict share);
+// another container's decoders each parse their own (`table-memory.ts` `SourceTables.shared`),
+// and each decoder has its own state (`AUDIO_DECODER_BYTES`). The model counts
 // every asset's pool at once, as if none were dropped before the mix ends (high where one
 // asset's items all end before another's begin).
 // An item's source is dropped, and its decoder freed, at the end of the block in which the item
