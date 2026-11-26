@@ -49,7 +49,7 @@ use std::time::Duration;
 
 use fin_core::CoreError;
 
-use super::activity::Activity;
+use super::activity::{Activity, WriteFence};
 use super::branch::{self, BranchContender, Keep};
 use super::clock::lock;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -79,6 +79,8 @@ pub enum LeaseScope {
 pub struct Holder {
     pub server_id: String,
     pub description: String,
+    /// The branch's activity signal ([`Holder::with_activity`]).
+    pub activity: Option<Activity>,
 }
 
 impl Holder {
@@ -86,7 +88,17 @@ impl Holder {
         Self {
             server_id: server_id.into(),
             description: description.into(),
+            activity: None,
         }
+    }
+
+    /// The same, handing a branch lease it takes `activity` at its acquisition (the store's
+    /// per-branch signal, [`Activity`]), so its idle window reads the branch from the start.
+    /// Without one a branch lease starts on a fresh activity (idle from its acquisition) until
+    /// [`HeldLease::set_activity`]. The project lease has no idle release and ignores it.
+    pub fn with_activity(mut self, activity: &Activity) -> Self {
+        self.activity = Some(activity.clone());
+        self
     }
 }
 
@@ -199,9 +211,34 @@ pub trait HeldLease: Send + Sync + Debug {
     /// The fence for I/O run without the owner ([`LeaseFence`]).
     fn fence(&self) -> Arc<dyn LeaseFence>;
 
-    /// Hands the lease its branch's activity signal ([`Activity`]), which the store keeps per
-    /// branch: a branch lease is released after its idle window (spec 4 §4.9.3 "Idle release").
-    /// A lease with no idle release (the project lease, the test leases) ignores it.
+    /// The fence for a store write (spec 4 §4.9.3 "Idle release"; U2 stage 3 Tasks 5a and 6):
+    /// the write is marked in flight on the lease's activity first ([`Activity::writing`]), then
+    /// fenced ([`HeldLease::check_recent`] for `Some(max_age)`, a commit's 1 s; else
+    /// [`HeldLease::check`]). The [`WriteFence`] keeps the write marked: hold it through the
+    /// commit (an export through its segment's write), so no idle release runs between the fence
+    /// and the commit. Refused, nothing stays marked. The one way a store fences a write to a
+    /// branch: it cannot fence without marking the write.
+    fn fence_write(&self, max_age: Option<Duration>) -> Result<WriteFence, LeaseLost> {
+        let in_flight = self.activity().map(|a| a.writing());
+        let epoch = match max_age {
+            Some(m) => self.check_recent(m)?,
+            None => self.check()?,
+        };
+        Ok(WriteFence::new(epoch, in_flight))
+    }
+
+    /// The activity signal the lease's idle release reads (`None`: a lease with no idle
+    /// release, the project lease and the test leases).
+    fn activity(&self) -> Option<Activity> {
+        None
+    }
+
+    /// Replaces the lease's activity signal ([`Activity`], which the store keeps per branch): a
+    /// branch lease is released after its idle window (spec 4 §4.9.3 "Idle release"). The store
+    /// hands its signal at acquisition ([`Holder::with_activity`]); this is for a lease taken
+    /// without it, and it starts the idle window again. Not while a [`WriteFence`] of the lease
+    /// is held (its write stays marked on the old signal only; the restarted window covers it,
+    /// but the store's rule is one signal per branch). A lease with no idle release ignores it.
     fn set_activity(&self, _activity: &Activity) {}
 
     /// The concrete lease, for what only one implementation has (the local [`Lease`]'s
@@ -272,10 +309,23 @@ impl FolderLeaseAuthority {
     /// re-taken at a fresh epoch, then kept when `unexported(branch)` and released otherwise.
     /// The leases kept, by branch. Call it only with the identity's id the renewal left (the
     /// order [`BeatLock::after_renewal`] carries).
+    /// Each lease re-taken starts on a fresh activity: the store hands its own with
+    /// [`FolderLeaseAuthority::restart_with`].
     pub fn restart(
         &self,
         who: &Holder,
         unexported: &mut dyn FnMut(&str) -> bool,
+    ) -> Vec<(String, Box<dyn HeldLease>)> {
+        self.restart_with(who, unexported, &mut |_| Activity::new())
+    }
+
+    /// [`FolderLeaseAuthority::restart`], handing each branch's lease `activity(branch)` at its
+    /// re-take (as [`Holder::with_activity`] does for an acquisition).
+    pub fn restart_with(
+        &self,
+        who: &Holder,
+        unexported: &mut dyn FnMut(&str) -> bool,
+        activity: &mut dyn FnMut(&str) -> Activity,
     ) -> Vec<(String, Box<dyn HeldLease>)> {
         let Some(project_id) = &self.project_id else {
             return Vec::new();
@@ -289,7 +339,7 @@ impl FolderLeaseAuthority {
             lock: self.beat_lock.as_ref(),
             keep: Some(self.table.clone()),
         };
-        branch::restart(&r, unexported)
+        branch::restart(&r, unexported, activity)
             .into_iter()
             .map(|(b, l)| (b, Box::new(l) as Box<dyn HeldLease>))
             .collect()
@@ -308,10 +358,13 @@ impl LeaseAuthority for FolderLeaseAuthority {
         if let LeaseScope::Branch(b) = scope {
             return match &self.project_id {
                 Some(p) if names::is_branch_id(b) => {
-                    let c =
+                    let mut c =
                         BranchContender::new(&self.dot, p, b, &who.server_id, self.params.clone())
                             .with_run(self.run())
                             .keeping_table(self.table.clone());
+                    if let Some(a) = &who.activity {
+                        c = c.with_activity(a);
+                    }
                     Box::new(match &self.beat_lock {
                         Some(l) => c.with_beat_lock(l.clone()),
                         None => c,

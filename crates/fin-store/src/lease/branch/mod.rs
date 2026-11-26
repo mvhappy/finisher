@@ -58,6 +58,7 @@ pub use held::BranchLease;
 pub(crate) use restart::{Restart, restart};
 
 use super::acquire::evidence::Evidence;
+use super::activity::Activity;
 use super::clock::{ProbeSample, ServerClock};
 use super::names;
 use super::record::BranchRecord;
@@ -96,6 +97,8 @@ pub struct BranchContender {
     /// Where the table joined is kept for the owner's life (the authority's: `beat.lock` is
     /// held for as long as the project is open).
     keep: Option<Keep>,
+    /// The branch's activity, handed to the lease taken ([`BranchContender::with_activity`]).
+    activity: Activity,
 }
 
 /// An owner's slot for its table ([`BranchContender::keeping_table`]).
@@ -171,6 +174,7 @@ impl BranchContender {
             beat_lock: None,
             shortcut: false,
             keep: None,
+            activity: Activity::new(),
         }
     }
 
@@ -191,6 +195,13 @@ impl BranchContender {
     /// harness): a server-id-shaped ULID.
     pub fn with_run(mut self, run: &str) -> BranchContender {
         self.run = run.to_string();
+        self
+    }
+
+    /// The same, handing every lease it takes the branch's `activity` at its acquisition (spec 4
+    /// §4.9.3 "Idle release"; without it a fresh one, idle from the acquisition).
+    pub fn with_activity(mut self, activity: &Activity) -> BranchContender {
+        self.activity = activity.clone();
         self
     }
 

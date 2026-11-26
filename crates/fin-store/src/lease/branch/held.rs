@@ -18,8 +18,10 @@
 //! when dropped is let go like a held one, so its release is still written (`scheduler::pass`).
 //! The release's looks ([`Ours`]) stay the lease's own.
 //!
-//! The store hands the lease its branch's [`Activity`] ([`HeldLease::set_activity`]); a lease
-//! idle for its window is released by its table's step 5 (`scheduler::idle`, through [`Parts`]),
+//! The store hands the lease its branch's [`Activity`] at its acquisition
+//! (`authority::Holder::with_activity`; [`HeldLease::set_activity`] replaces it) and fences
+//! its writes with [`HeldLease::fence_write`], which marks each in flight; a lease idle for its
+//! window is released by its table's step 5 (`scheduler::idle`, through [`Parts`]),
 //! and then reads as lost (`released`). A release whose write fails, idle or the holder's, is
 //! retried by the table from the next beat on, and until it lands the record reads held: an idle
 //! one keeps the lease held (its fence passes); the holder's ([`BranchLease::release`]) is handed
@@ -79,6 +81,7 @@ impl BranchLease {
         clock: ServerClock,
         stamped: Instant,
         sched: Arc<Handle>,
+        activity: Activity,
     ) -> BranchLease {
         let (key, _) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
         let epoch = mine.epoch;
@@ -101,7 +104,7 @@ impl BranchLease {
             status: status.clone(),
             let_go: let_go.clone(),
             key: key.clone(),
-            activity: Mutex::new(Activity::new()),
+            activity: Mutex::new(activity),
         });
         let lease = BranchLease {
             inner: Arc::new(Inner {
@@ -268,7 +271,7 @@ struct Parts {
     status: Arc<Mutex<Status>>,
     let_go: Arc<AtomicBool>,
     key: registry::Key,
-    /// The branch's activity, as the store last handed it ([`HeldLease::set_activity`]).
+    /// The branch's activity, handed at the acquisition (or by [`HeldLease::set_activity`]).
     activity: Mutex<Activity>,
 }
 
@@ -459,6 +462,10 @@ impl HeldLease for BranchLease {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    fn activity(&self) -> Option<Activity> {
+        Some(lock(&self.inner.parts.activity).clone())
     }
 
     /// The table reads it at every poll (in memory, `scheduler::idle`); a new one starts the

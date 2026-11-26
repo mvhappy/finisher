@@ -85,16 +85,20 @@ impl Folder {
     }
 
     fn take(&self, b: &str) -> Box<dyn HeldLease> {
+        self.take_as(b, Holder::new(ME, "test"))
+    }
+
+    fn take_as(&self, b: &str, who: Holder) -> Box<dyn HeldLease> {
         self.a
-            .contender(&LeaseScope::Branch(b.to_string()), &Holder::new(ME, "test"))
+            .contender(&LeaseScope::Branch(b.to_string()), &who)
             .try_acquire(&mut || Ok(0))
             .unwrap()
     }
 
-    /// `b` taken, handed `activity`, and its table's first beat done.
+    /// `b` taken with `activity` (handed at its acquisition), and its table's first beat done.
     fn take_with(&self, b: &str, activity: &Activity) -> (Box<dyn HeldLease>, Arc<Handle>) {
-        let l = self.take(b);
-        l.set_activity(activity);
+        let l = self.take_as(b, Holder::new(ME, "test").with_activity(activity));
+        assert_eq!(l.activity().as_ref(), Some(activity));
         let t = table(&*l);
         assert!(t.wait_attempts(1) >= 1);
         (l, t)
@@ -277,6 +281,23 @@ fn a_lease_with_a_pending_gate_is_not_idle_released() {
     });
 }
 
+/// An activity busy before the acquisition keeps the lease from its first poll: it is handed
+/// over with the acquisition, not after it.
+#[test]
+fn an_activity_handed_at_acquisition_counts_from_the_start() {
+    let f = folder();
+    let a = Activity::new();
+    let bound = a.bind();
+    let (l, t) = f.take_with("main", &a);
+    f.beats(&t, 10);
+    settle(&t);
+    assert!(held(&*l), "released while bound: {:?}", l.state());
+    drop(bound);
+    settle(&t);
+    f.beats(&t, 6);
+    eventually("released once idle", || f.record("main").released);
+}
+
 /// A lease never handed an activity is idle from its acquisition; one handed a new activity
 /// starts the window again.
 #[test]
@@ -295,6 +316,53 @@ fn a_new_activity_starts_the_window_again() {
     eventually("released", || f.record("main").released);
 }
 
+// --- a write between its fence and its commit ------------------------------------------------
+
+/// `HeldLease::fence_write` marks the write in flight before its fence and keeps it marked
+/// while the fence is held (through the commit): an idle release falling due then waits, and the
+/// window starts again once the write ends.
+#[test]
+fn a_write_between_its_fence_and_its_commit_keeps_the_lease() {
+    let f = folder();
+    let a = Activity::new();
+    let (l, t) = f.take_with("main", &a);
+    // A bound branch keeps the table beating whatever becomes of main.
+    let other = Activity::new();
+    let _bound = other.bind();
+    let _keep = f.take_as("br1", Holder::new(ME, "test").with_activity(&other));
+    f.beats(&t, 5);
+    settle(&t);
+    let w = l.fence_write(Some(s(1))).expect("the fence passes");
+    assert_eq!(w.epoch(), l.epoch());
+    // The window would have ended here, and long after.
+    f.beats(&t, 8);
+    settle(&t);
+    assert!(held(&*l), "released under a write: {:?}", l.state());
+    assert!(!f.record("main").released);
+    drop(w);
+    settle(&t);
+    f.beats(&t, 5);
+    settle(&t);
+    assert!(held(&*l), "the window did not start again at the commit");
+    f.beat(&t);
+    eventually("released once idle", || f.record("main").released);
+}
+
+/// A refused `fence_write` leaves nothing marked in flight.
+#[test]
+fn a_refused_write_fence_marks_nothing() {
+    let f = folder();
+    let a = Activity::new();
+    let (l, t) = f.take_with("main", &a);
+    let _keep = f.take("br1");
+    Folder::rival_claims(&f.leases(), "main", l.epoch(), true);
+    let refused = l.fence_write(None).unwrap_err();
+    assert_eq!(refused.kind, LostKind::Evidence);
+    let busy = format!("{a:?}");
+    assert!(busy.contains("busy: false"), "{busy}");
+    drop(t);
+}
+
 // --- a bound lease is still lost -------------------------------------------------------------
 
 #[test]
@@ -303,8 +371,7 @@ fn a_bound_lease_is_still_lost_by_evidence() {
     let a = Activity::new();
     let (l, t) = f.take_with("main", &a);
     // Another branch keeps the table beating once main is lost.
-    let _keep = f.take("br1");
-    _keep.set_activity(&a);
+    let _keep = f.take_as("br1", Holder::new(ME, "test").with_activity(&a));
     let _bound = a.bind();
     Folder::rival_claims(&f.leases(), "main", l.epoch(), true);
     let rival = f.record("main");

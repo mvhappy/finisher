@@ -3,21 +3,35 @@
 //!
 //! The window runs while the branch has no commit, no unexported row, no write in flight, no
 //! bound session and no pending gate (the ordering rule's wait, D2). The store sets these on an
-//! `Activity` it keeps per branch and hands each lease of the branch
-//! ([`super::authority::HeldLease::set_activity`]); the lease's table only reads them, in
-//! memory, at every poll of its beat thread: the authority never touches the database.
+//! `Activity` it keeps per branch and hands it to every acquisition of the branch
+//! ([`super::authority::Holder::with_activity`]; the restart shortcut asks for each branch's,
+//! [`super::authority::FolderLeaseAuthority::restart_with`]), so no lease of the branch runs
+//! without it; [`super::authority::HeldLease::set_activity`] replaces it on a held lease. The
+//! lease's table only reads it, in memory, at every poll of its beat thread: the authority never
+//! touches the database.
 //!
-//! The store's contract: a write marks itself in flight ([`Activity::writing`]) before its
-//! fence, and an export keeps the branch's rows marked unexported until they are written, so
-//! an idle release (which runs its own fresh fence under the lease's I/O and looks at the
-//! activity again there) never releases a lease a write or an export is still relying on.
+//! The store's contract: a write marks itself in flight before its fence and stays marked
+//! through its commit ([`super::authority::HeldLease::fence_write`] does both, so a store
+//! cannot fence a write without marking it), and an export keeps the branch's rows marked
+//! unexported ([`Activity::set_unexported`]) until its segment is written, so an idle release
+//! (which runs its own fresh fence under the lease's I/O and looks at the activity again there)
+//! never releases a lease a write or an export is still relying on.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// The activity signal of one branch (module docs). Cheap to clone: clones share it.
+/// The activity signal of one branch (module docs). Cheap to clone: clones share it, and are
+/// equal (one signal); separately made ones never are.
 #[derive(Clone, Default)]
 pub struct Activity(Arc<Counters>);
+
+impl PartialEq for Activity {
+    fn eq(&self, other: &Activity) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Activity {}
 
 #[derive(Default)]
 struct Counters {
@@ -116,6 +130,31 @@ impl std::fmt::Debug for Activity {
 /// A write in flight ([`Activity::writing`]).
 #[derive(Debug)]
 pub struct InFlight(Activity);
+
+/// A write's fence that passed, with the write marked in flight on the lease's activity since
+/// before it ([`super::authority::HeldLease::fence_write`]): the store holds it through the
+/// write's commit, so no idle release runs between the fence and the commit (the release's own
+/// look at the activity, under the lease's I/O, finds the write).
+#[derive(Debug)]
+#[must_use = "the write counts as in flight only while the fence is held: hold it through the commit"]
+pub struct WriteFence {
+    epoch: u64,
+    _in_flight: Option<InFlight>,
+}
+
+impl WriteFence {
+    pub(crate) fn new(epoch: u64, in_flight: Option<InFlight>) -> WriteFence {
+        WriteFence {
+            epoch,
+            _in_flight: in_flight,
+        }
+    }
+
+    /// The epoch the fence passed at.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+}
 
 impl Drop for InFlight {
     fn drop(&mut self) {

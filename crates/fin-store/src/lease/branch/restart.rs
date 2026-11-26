@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+use super::super::activity::Activity;
 use super::super::names::{self, LeaseFile};
 use super::super::record::{self, Seen};
 use super::super::{BeatLock, Params};
@@ -32,6 +33,7 @@ pub(crate) struct Restart<'a> {
 pub(crate) fn restart(
     r: &Restart<'_>,
     unexported: &mut dyn FnMut(&str) -> bool,
+    activity: &mut dyn FnMut(&str) -> Activity,
 ) -> Vec<(String, BranchLease)> {
     let own = names::own_id(r.project_id, r.server_id);
     let dir = r.dot.join(names::LEASES_DIR);
@@ -58,7 +60,8 @@ pub(crate) fn restart(
             continue;
         }
         let mut c = BranchContender::new(r.dot, r.project_id, &b, r.server_id, r.params.clone())
-            .with_run(r.run);
+            .with_run(r.run)
+            .with_activity(&activity(&b));
         if let Some(l) = r.lock {
             c = c.with_beat_lock(l.clone());
         }

@@ -189,6 +189,7 @@ impl BranchContender {
             self.clock.clone(),
             stamped,
             sched.clone(),
+            self.activity.clone(),
         ))
     }
 
