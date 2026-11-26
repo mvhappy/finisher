@@ -25,18 +25,17 @@
 //      open a resume and the next turn are refused naming it, and no CLI runs; allowed, B runs on;
 //   7. ending A revokes its credential (`CREDENTIAL_REVOKED`, no fallback to `local`); the leak grep
 //      over every output, console answer, watch, server log and server file.
-// On Linux it runs once more with the `agent` profile made ready by `FIN_TEST_SANDBOX_READY=agent`
-// (the test-hooks fin-node), in auto mode: the CLI then runs under the launcher (its
-// `CLAUDE_CONFIG_DIR` is granted), the classifier passes the markers, and only the escalated
-// `curl` (under the person's rule) and the budget open cards. `FIN_REQUIRE_LANDLOCK=1` fails that
-// run instead of skipping it on a host that cannot enforce the profile.
+// On Linux, where the `agent` profile is in `READY` (#551), both runs are confined: the CLI runs
+// under the launcher (its `CLAUDE_CONFIG_DIR` is granted); in auto mode the classifier passes the
+// markers, and only the escalated `curl` (under the person's rule) and the budget open cards.
+// `FIN_REQUIRE_LANDLOCK=1` fails those runs instead of skipping them on a host that cannot enforce
+// the profile.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { controlDb, getSession, nodesOf, startWatch, txsOf, waitSession } from "./agent-lib.mjs";
 import { consoleCli, secretHits } from "./auth-lib.mjs";
 import { FAKE_CLAUDE, VERSION, attend, cardsOf, filesForGrep, installFake, listing, reapFakes, rpc, rpcLog, signIn, subjectText, until, userTexts } from "./claude-lib.mjs";
 import { CURL, LABELS, PROMPTS, sessionA, sessionACrash, sessionAResumed, sessionB, sessionBMore } from "./claude-script.mjs";
-import { TEST_NATIVE_DIR } from "./fixture.mjs";
 import { FIN, assertEqual, connectWs, finRaw, live, log, outputs, removeTmp, scenarioTmp, startServer, stopServer, waitFor, fin as finOk } from "./lib.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
@@ -64,11 +63,11 @@ function refused(r, status, code, what) {
 // person, edits through `fin` on the session's branch, a steer held for the next turn, an interrupt,
 // a restart mid-call and a resume that refuses the re-asked call (no repeated commit), an account
 // change that refuses the next start until confirmed, a budget stop whose approval gates the next
-// turn, the credential revoked at the end and the leak grep. On Linux it runs again under the
-// launcher (`FIN_TEST_SANDBOX_READY=agent`, the test-hooks fin-node; `FIN_REQUIRE_LANDLOCK=1` fails
-// instead of skipping where the profile cannot be enforced) (plan 7D Task 16).
-// Builds the fake Claude Code CLI it runs as `agents.claudeCode.path`; it runs twice (direct, then
-// under the launcher), so it has twice the deadline.
+// turn, the credential revoked at the end and the leak grep. On Linux both runs are under the
+// launcher (the `agent` row is in `READY`; `FIN_REQUIRE_LANDLOCK=1` fails instead of skipping where
+// the profile cannot be enforced) (plan 7D Task 16, plan 7C Task 20).
+// Builds the fake Claude Code CLI it runs as `agents.claudeCode.path`; it runs twice (manual, then
+// auto), so it has twice the deadline.
 export const SCENARIO = { order: 180, builds: [["cargo", ["build", "--release", "-p", "fin-agent-fakes", "--bin", "fake-claude"]]], deadlineFactor: 2 };
 
 export async function run() {
@@ -77,11 +76,10 @@ export async function run() {
     return;
   }
   if (!existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
-  await scenario("direct", {}, "manual");
-  await scenario("direct", {}, "auto");
-  if (process.platform !== "linux") return;
-  const launcher = { FIN_TEST_HOOKS: "1", FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR, FIN_TEST_SANDBOX_READY: "agent" };
-  await scenario("launcher", launcher, "auto");
+  // Linux confines CLI sessions by default (`READY`); elsewhere they run `direct`.
+  const mode = process.platform === "linux" ? "launcher" : "direct";
+  await scenario(mode, {}, "manual");
+  await scenario(mode, {}, "auto");
 }
 
 /**

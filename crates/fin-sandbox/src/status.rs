@@ -112,8 +112,10 @@ pub struct LauncherProbe {
 /// - `hook` on Linux: the escape suite passes, finisherd's hook, agent and sandbox tests and the
 ///   hooks e2e step pass with it, and a blocking hook starts within #190's p95 of 100 ms under
 ///   the launcher (64.2 ms; the namespace path is #547). Hooks are mandatory (owner, 2026-11-23,
-///   #425). `agent` waits for O11 (#236, #551): a confined agent process cannot run a toolchain
-///   installed under the home (mise, nvm, `~/.cargo`).
+///   #425).
+/// - `agent` on Linux: the escape suite passes, finisherd's agent, hook and sandbox tests and the
+///   claude, hooks and sandbox e2e steps pass with it, once a confined session runs the user's
+///   toolchains under the home (owner answer O11, `profile::user_toolchains`; #551).
 /// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
 ///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
@@ -126,6 +128,7 @@ pub const READY: &[(Profile, Os)] = &[
     (Profile::Worker, Os::Linux),
     (Profile::Hook, Os::Linux),
     (Profile::Hook, Os::Macos),
+    (Profile::Agent, Os::Linux),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).

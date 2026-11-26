@@ -45,8 +45,7 @@ export function ownHome(platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): s
  * O7, the recommended allow-list): `HOME` (Windows `USERPROFILE` too) and `SHELL` from
  * `finisherd`'s environment, and the harness's home variable only when `finisherd` has it.
  * TODO(owner O7): the allow-list, not `finisherd`'s whole environment.
- * TODO(owner O11): its `PATH` is the session's (`finisherd`'s own, §8.5) and the read lists are
- * not widened for the user's extensions, which run best effort (their failures are notices).
+ * Its `PATH` is the session's: the user's login `PATH` (owner answer O11, `sandbox-toolchain.ts`).
  */
 export function cliEnv(harness: Harness, platform: NodeJS.Platform = process.platform, parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = { HOME: ownHome(platform, parent) };
