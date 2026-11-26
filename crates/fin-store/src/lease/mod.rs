@@ -65,6 +65,7 @@ mod handle;
 mod heartbeat;
 #[cfg(any(test, feature = "test-hooks"))]
 mod hooks;
+pub mod names;
 mod params;
 mod previous;
 pub mod record;
