@@ -147,9 +147,11 @@ fn env_is_the_allow_list() {
     assert_eq!(cwd, std::fs::canonicalize(h.dir.path()).unwrap());
 }
 
+/// Its kill late, as on a loaded host: the worker is still killed for the protocol error, not
+/// left to end on its own write to a pipe the host closed (#267).
 #[test]
 fn protocol_errors_kill_the_process() {
-    let mut h = host();
+    let mut h = host_with(|o| o.kill_for_delay_for_test = Some(Duration::from_millis(300)));
     for (what, want) in [
         ("json", "json"),
         ("seq", "seq"),

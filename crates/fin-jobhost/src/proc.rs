@@ -292,6 +292,10 @@ pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, ex
                 if let Some(i) = inner.upgrade() {
                     i.kill_for(p.id, reason);
                 }
+                // The pipe stays open until the kill lands, its lines dropped: closed, the
+                // worker's next write would end it on EPIPE before the kill, and its own exit
+                // would hide the protocol error.
+                let _ = io::copy(&mut r, &mut io::sink());
                 break;
             }
         }

@@ -75,7 +75,13 @@ fn one(inner: &Arc<Inner>, cmd: Cmd) {
             spawn(inner, g, *req, done)
         }
         Cmd::Kill(g, reason, done) => kill(inner, g, reason, done),
-        Cmd::KillFor(p, reason) => kill_for(inner, p, reason),
+        Cmd::KillFor(p, reason) => {
+            #[cfg(feature = "test-hooks")]
+            if let Some(d) = inner.opts.kill_for_delay_for_test {
+                std::thread::sleep(d);
+            }
+            kill_for(inner, p, reason)
+        }
         Cmd::KillWaitOver(g) => kill_wait_over(inner, g),
         Cmd::Close(g) => close(inner, g),
         Cmd::Finalize(g) => finalize(inner, g),

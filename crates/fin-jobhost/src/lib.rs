@@ -125,6 +125,10 @@ pub struct HostOptions {
     /// (tests).
     #[cfg(feature = "test-hooks")]
     pub resume_delay_for_test: Option<std::time::Duration>,
+    /// How long the command thread sleeps before a process's kill (tests: a kill that lands
+    /// late on a loaded host).
+    #[cfg(feature = "test-hooks")]
+    pub kill_for_delay_for_test: Option<std::time::Duration>,
     /// How long each waiter sleeps before it waits for its process (tests: a process that
     /// looks alive after its kill, so it is abandoned).
     #[cfg(feature = "test-hooks")]
@@ -197,6 +201,8 @@ impl HostOptions {
             log: Arc::new(|line| eprintln!("fin-jobhost: {line}")),
             #[cfg(feature = "test-hooks")]
             resume_delay_for_test: None,
+            #[cfg(feature = "test-hooks")]
+            kill_for_delay_for_test: None,
             #[cfg(feature = "test-hooks")]
             waiter_delay_for_test: None,
             #[cfg(feature = "test-hooks")]
