@@ -376,7 +376,8 @@ fn compaction_packs_branch_segments() {
         assert_eq!(e.flush(&mut a), 1);
     }
     let main_before = files(&e.dir, MAIN);
-    assert_eq!(main_before.len(), 1);
+    // The edits before the `branch` record are a segment of their own (#59).
+    assert_eq!(main_before.len(), 2);
     let originals = files(&e.dir, br1.as_str());
     assert_eq!(originals.len(), 3);
     let first = decode(&originals[0]);

@@ -97,8 +97,10 @@ fn eligible<'v>(
 /// Runs of segments that follow one another by seq with non-decreasing epochs and name the
 /// same `branch` record: a pack never mixes an epoch below one before it, so its label (the
 /// highest it replaces, that of its last segment) changes no epoch-rule verdict, and never
-/// spans two branch records (Decision 33; the view holds one record's segments already).
-fn runs<'v>(elig: &[&'v SegRef]) -> Vec<Vec<&'v SegRef>> {
+/// spans two branch records (Decision 33; the view holds one record's segments already). Nor
+/// does a run go on into a segment in `raises` ([`raises`]): export cut there (#59) so an
+/// older follower reads the records before, and a pack would undo it.
+fn runs<'v>(elig: &[&'v SegRef], raises: &HashSet<&str>) -> Vec<Vec<&'v SegRef>> {
     let mut runs: Vec<Vec<&SegRef>> = vec![];
     let mut cur: Vec<&SegRef> = vec![];
     for &s in elig {
@@ -110,6 +112,7 @@ fn runs<'v>(elig: &[&'v SegRef]) -> Vec<Vec<&'v SegRef>> {
             if h.first_seq == last.last_seq + 1
                 && h.epoch >= last.epoch
                 && h.branch_record == last.branch_record
+                && !raises.contains(s.hash())
             {
                 cur.push(s);
                 continue;
@@ -124,6 +127,32 @@ fn runs<'v>(elig: &[&'v SegRef]) -> Vec<Vec<&'v SegRef>> {
     runs
 }
 
+/// The hashes of the segments in `elig` that raise the chain's `minReaderVersion`: above that
+/// of every file of the chain (packs included, `off_chain` not) ending before it starts. As
+/// the files' versions follow their records, these are where export cuts (#59), and a run
+/// after a pack starts from the pack's version, so nothing after a raise is held back.
+fn raises<'v>(v: &View, elig: &[&'v SegRef]) -> HashSet<&'v str> {
+    let mut ends: Vec<(u64, u32)> = v
+        .segs
+        .iter()
+        .filter(|s| !v.off_chain.contains(s.hash()))
+        .map(|s| (s.header().last_seq, s.header().min_reader_version))
+        .collect();
+    ends.sort_unstable();
+    // `ends[i].1` becomes the most of every file ending at or before `ends[i].0`.
+    for i in 1..ends.len() {
+        ends[i].1 = ends[i].1.max(ends[i - 1].1);
+    }
+    elig.iter()
+        .filter(|s| {
+            let h = s.header();
+            let before = ends.partition_point(|e| e.0 < h.first_seq);
+            before > 0 && h.min_reader_version > ends[before - 1].1
+        })
+        .map(|s| s.hash())
+        .collect()
+}
+
 /// Plans the packs and the snapshot for `v` (`None`: nothing worth packing). Without the
 /// store: `v` was checked against the database with it, and what it needs from the store is
 /// in `ctx`; the pack and manifest writes check again that nothing overtook the run.
@@ -136,7 +165,8 @@ pub(super) fn plan(
 ) -> Result<Option<Plan>, StoreError> {
     let elig = eligible(v, protected, protected_names);
     let mut packs = vec![];
-    for run in runs(&elig) {
+    let raises = raises(v, &elig);
+    for run in runs(&elig, &raises) {
         let mut i = 0;
         while i < run.len() {
             let mut take = vec![];

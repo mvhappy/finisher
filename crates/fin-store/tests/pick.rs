@@ -838,13 +838,13 @@ fn follower_recomputes_merged_state() {
         .into_iter()
         .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
         .collect();
-    assert_eq!(files.len(), 5, "{files:?}");
-    let first = is::segments(&e.dir)[0]
-        .0
-        .strip_prefix(&root)
-        .unwrap()
-        .to_path_buf();
-    let rest: Vec<&PathBuf> = files.iter().filter(|p| **p != first).collect();
+    assert_eq!(files.len(), 6, "{files:?}");
+    // `main`'s first step: the setup's edits, cut from the `branch` record (#59).
+    let first: Vec<PathBuf> = is::segments(&e.dir)[..2]
+        .iter()
+        .map(|s| s.0.strip_prefix(&root).unwrap().to_path_buf())
+        .collect();
+    let rest: Vec<&PathBuf> = files.iter().filter(|p| !first.contains(p)).collect();
     let target = states(&a);
     let mut orders: Vec<Vec<usize>> = vec![vec![]];
     for _ in 0..rest.len() {
@@ -873,7 +873,7 @@ fn follower_recomputes_merged_state() {
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(root.join(rel), to).unwrap();
         };
-        put(&first);
+        first.iter().for_each(|p| put(p));
         let mut x = e.try_open_at(&format!("x{k}"), &dir).unwrap();
         for &i in order {
             put(rest[i]);
@@ -978,13 +978,13 @@ fn merged_state_converges_when_copies_arrive_first() {
         .into_iter()
         .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
         .collect();
-    assert_eq!(files.len(), 6, "{files:?}");
-    let first = is::segments(&e.dir)[0]
-        .0
-        .strip_prefix(&root)
-        .unwrap()
-        .to_path_buf();
-    let rest: Vec<&PathBuf> = files.iter().filter(|p| **p != first).collect();
+    assert_eq!(files.len(), 7, "{files:?}");
+    // `main`'s first step: the setup's edits, cut from the `branch` record (#59).
+    let first: Vec<PathBuf> = is::segments(&e.dir)[..2]
+        .iter()
+        .map(|s| s.0.strip_prefix(&root).unwrap().to_path_buf())
+        .collect();
+    let rest: Vec<&PathBuf> = files.iter().filter(|p| !first.contains(p)).collect();
     let target = states(&a);
     let mut orders: Vec<Vec<usize>> = vec![vec![]];
     for _ in 0..rest.len() {
@@ -1014,7 +1014,7 @@ fn merged_state_converges_when_copies_arrive_first() {
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(root.join(rel), to).unwrap();
         };
-        put(&first);
+        first.iter().for_each(|p| put(p));
         let seen: Vec<&PathBuf> = order.iter().map(|&i| rest[i]).collect();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut x = e.try_open_at(&format!("x{k}"), &dir).unwrap();
