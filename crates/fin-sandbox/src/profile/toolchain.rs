@@ -176,7 +176,7 @@ fn subtree_grants(
                 .all(|c| matches!(c, Component::Normal(_)))
         })
         .map(|s| root.join(s))
-        .filter(|p| p != root && canonical(p).as_deref() == Some(p.as_path()))
+        .filter(|p| canonical(p).as_deref() == Some(p.as_path()))
         .collect()
 }
 
