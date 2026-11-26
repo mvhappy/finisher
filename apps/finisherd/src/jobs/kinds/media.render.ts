@@ -50,6 +50,7 @@ import { mediaJournal, mediaObject } from "./media.journal.ts";
 import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
+import { memoryCheck, RENDER_FRAMES_OPEN } from "../../media/table-memory.ts";
 
 export const MEDIA_RENDER = "media.render";
 
@@ -269,6 +270,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     stallS: RENDER_STALL_S,
     maxAttempts: 2,
     memory: renderMemory,
+    // Frame readers of the sources open at once and of the export it verifies; an audio reader of each.
+    memoryCheck: memoryCheck("media.render", { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN }),
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },

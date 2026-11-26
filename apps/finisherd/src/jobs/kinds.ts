@@ -99,6 +99,12 @@ export interface KindSpec<P = unknown, R = unknown> {
   /** Per group (Decision 20). */
   readonly memory?: OrFn<P, MemoryRule>;
   /**
+   * The memory preflight (#224): given the params a run runs, the submitter's `host` state and
+   * the bytes the job's `memory` rule resolves to on this host, the error that refuses the job
+   * before anything of its run starts, or `undefined` (also when it cannot tell). Never retried.
+   */
+  readonly memoryCheck?: (job: { readonly params: P; readonly host: unknown }, allowedBytes: number) => FinError | undefined;
+  /**
    * Bounded by `hookTimeoutS`; interrupted by a stop request (9b review M3). Runs until it
    * succeeded once for the job's directory, unless `prepareEachAttempt`.
    */

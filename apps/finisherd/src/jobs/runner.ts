@@ -74,7 +74,9 @@ export type FailureCause =
   | "protocol"
   | "stopped"
   /** A warm worker held a file of the job directory past its `ready` (Decision 36, test-hooks builds). */
-  | "heldFiles";
+  | "heldFiles"
+  /** The kind's memory preflight refused the job before its run started (#224, `memoryRefusal`). */
+  | "memory";
 
 export type AttemptOutcome = AttemptFacts & Outcome;
 
@@ -96,6 +98,18 @@ export interface AttemptFacts {
 export function memoryRule(kind: KindSpec, family: FamilySpec, view: JobView): MemoryRule | undefined {
   if (kind.memory !== undefined) return resolveOrFn(kind.memory, view.params as never);
   return view.priority === "interactive" ? family.memory?.interactive : family.memory?.batch;
+}
+
+/**
+ * The kind's memory preflight (#224, `KindSpec.memoryCheck`) against the job's memory rule as
+ * this host resolves it for the job's group: its refusal, or `undefined` (no check, no rule).
+ */
+export function memoryRefusal(env: Pick<RunnerEnv, "host" | "totalMem">, row: JobRow, kind: KindSpec, family: FamilySpec, params: unknown): FinError | undefined {
+  if (kind.memoryCheck === undefined) return undefined;
+  const rule = memoryRule(kind, family, row);
+  if (rule === undefined) return undefined;
+  const allowed = resolveMemoryRule(hostMemoryRule(rule, env.host.caps().cgroupMemory), env.totalMem);
+  return allowed === undefined ? undefined : kind.memoryCheck({ params, host: row.host }, allowed);
 }
 
 /** An attempt's job directory, files and `prepare` done: what the worker's part starts from. */

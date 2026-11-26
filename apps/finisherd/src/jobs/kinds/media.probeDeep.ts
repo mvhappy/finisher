@@ -27,6 +27,7 @@ import type { KindSpec } from "../kinds.ts";
 import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_PROBE_DEEP = "media.probeDeep";
 
@@ -82,6 +83,8 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
     maxAttempts: 2,
     files: [{ name: "in/manifest.json", mode: "read" }, ...INPUT_FILES],
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
+    // A demuxer of both tracks and a frame reader for the first frame (`probe_deep.rs`).
+    memoryCheck: memoryCheck("media.probeDeep", { frames: 2 }),
     dedupe: probeDeepDedupe,
     journal: mediaJournal,
     prepare: (ctx) =>

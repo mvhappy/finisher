@@ -25,6 +25,7 @@ import type { KindSpec } from "../kinds.ts";
 import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_LISTEN = "media.listen";
 
@@ -66,6 +67,8 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
     stallS: 600,
     maxAttempts: 2,
     memory: BATCH_MEMORY,
+    // An audio reader (`listen.rs`).
+    memoryCheck: memoryCheck("media.listen", { audio: 1 }),
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },

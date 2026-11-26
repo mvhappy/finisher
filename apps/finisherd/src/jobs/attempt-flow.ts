@@ -9,7 +9,7 @@ import type { FamilySpec, KindSpec } from "./kinds.ts";
 import { interruptRow } from "./restart.ts";
 import { afterFailure, afterSuccess, cancelled, completeIsolation, memoOf, runPlan } from "./retry.ts";
 import { RunControl } from "./run-control.ts";
-import { type AttemptOutcome, runAttempt } from "./runner.ts";
+import { type AttemptOutcome, memoryRefusal, runAttempt } from "./runner.ts";
 import type { JobRow } from "./store.ts";
 
 /** A warm worker lent to one dispatch (`warm.ts`): `run` is its attempt; `release` gives it back unused. */
@@ -83,7 +83,14 @@ export async function runDispatched(e: Engine, id: string, resources: ReadonlyAr
     }
     // The pools ride on the row to the hooks (`PrepareCtx.resources`).
     const held = { ...row, resources };
-    const outcome = lease === undefined ? await runAttempt(e.env, held, kind, family, plan.params, control) : await lease.run(held, kind, family, plan.params, control);
+    // The memory preflight (#224) refuses before the job directory, a hook or a process.
+    const refused = memoryRefusal(e.env, held, kind, family, plan.params);
+    const outcome: AttemptOutcome =
+      refused !== undefined
+        ? { ok: false, error: refused, cause: "memory", done: [], inFlight: [], runMicros: 0, helpers: 0, stopSent: false }
+        : lease === undefined
+          ? await runAttempt(e.env, held, kind, family, plan.params, control)
+          : await lease.run(held, kind, family, plan.params, control);
     const stats = e.statsOf(id);
     stats.runMicros += outcome.runMicros;
     stats.helpers += outcome.helpers;

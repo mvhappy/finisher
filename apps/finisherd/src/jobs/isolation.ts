@@ -96,7 +96,7 @@ export function classify(f: FailureFacts): { cls: FailureClass; error: FinError 
     // A file the kind's `prepare` left wrong is the kind's bug; an I/O failure making the directory is not.
     case "files":
       return is((e.details as { problem?: unknown } | undefined)?.problem === undefined ? "transient" : "deterministic");
-    default: // tampered, foreign
+    default: // tampered, foreign, memory (the preflight's estimate is the same on every try)
       return is("deterministic");
   }
 }

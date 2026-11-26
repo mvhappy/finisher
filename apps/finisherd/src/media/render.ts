@@ -31,6 +31,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportPreflight, type ExportPreflightDeps, exportPreflightOf, type PackTemplates, type ResolvedTemplate, resolveTemplateRef } from "./preflight.ts";
 import { rational } from "./look.ts";
 import { renderWire } from "./wire-names.ts";
+import { exportTables, sourceTables, tablesHost } from "./table-memory.ts";
 
 export type { PackTemplate } from "./preflight.ts";
 
@@ -241,7 +242,9 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       // An agent's or an MCP principal's: the commit holds the destination inside the project again.
       ...(confine ? { confine: "project" as const } : {}),
     };
-    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
+    // Its sources' sample counts, and its export's, for the job's memory preflight (#224).
+    const tables = tablesHost([...facts.refs.assets.map((id) => sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id)), exportTables(facts.range.frames, facts.range.samples)]);
+    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId, ...(tables === undefined ? {} : { host: tables }) });
     // The job by its id (#571 item 4), and its state for the follow's first line.
     if (req.wait === false) return { job: job.id, state: job.state, ...said };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: RENDER_WAIT_MS }).pipe(
