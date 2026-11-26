@@ -1,0 +1,670 @@
+{
+  "branchIndex": [
+    {
+      "author": "",
+      "display": "main",
+      "forkSeq": 0,
+      "head": 4,
+      "id": "main",
+      "name": "main",
+      "parent": null,
+      "state": "active"
+    },
+    {
+      "author": "fixture",
+      "display": "feature-renamed",
+      "forkSeq": 2,
+      "head": 6,
+      "id": "br1_pv5h",
+      "name": "feature-renamed",
+      "parent": "main",
+      "state": "active"
+    },
+    {
+      "author": "fixture",
+      "display": "sub",
+      "forkSeq": 5,
+      "head": 7,
+      "id": "br2_pv5h",
+      "name": "sub",
+      "parent": "br1_pv5h",
+      "state": "active"
+    },
+    {
+      "author": "fixture",
+      "display": "old#br3_pv5h",
+      "forkSeq": 2,
+      "head": 5,
+      "id": "br3_pv5h",
+      "name": "old",
+      "parent": "main",
+      "state": "archived"
+    },
+    {
+      "author": "fixture",
+      "display": "handed",
+      "forkSeq": 3,
+      "head": 6,
+      "id": "br4_pv5h",
+      "name": "handed",
+      "parent": "main",
+      "state": "active"
+    }
+  ],
+  "branches": {
+    "br1_pv5h": {
+      "project": {
+        "assets": {
+          "a1_pv5h": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_pv5h",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m8bmfz6hv32wsdxfs7zdmsbq",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c1_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c2_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "1"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c3_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "2"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 6
+    },
+    "br2_pv5h": {
+      "project": {
+        "assets": {
+          "a1_pv5h": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_pv5h",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m8bmfz6hv32wsdxfs7zdmsbq",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c1_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c2_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "1"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c3_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "2"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c4_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "3"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 7
+    },
+    "br3_pv5h": {
+      "project": {
+        "assets": {
+          "a1_pv5h": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_pv5h",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m8bmfz6hv32wsdxfs7zdmsbq",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c1_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c5_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "4"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 5
+    },
+    "br4_pv5h": {
+      "project": {
+        "assets": {
+          "a1_pv5h": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_pv5h",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m8bmfz6hv32wsdxfs7zdmsbq",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c1_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c6_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "5"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 6
+    },
+    "main": {
+      "project": {
+        "assets": {
+          "a1_pv5h": {
+            "duration": "600",
+            "fingerprint": "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+            "id": "a1_pv5h",
+            "kind": "media",
+            "location": {
+              "path": "m/0.mov",
+              "root": {
+                "kind": "project"
+              }
+            },
+            "video": {
+              "height": 1080,
+              "rate": "30",
+              "width": 1920
+            }
+          }
+        },
+        "id": "01m8bmfz6hv32wsdxfs7zdmsbq",
+        "name": "Demo",
+        "rate": "30",
+        "schemaVersion": 10,
+        "timelines": [
+          {
+            "id": "tl1",
+            "name": "Timeline 1",
+            "rate": "30",
+            "resolution": {
+              "height": 1920,
+              "width": 1080
+            },
+            "tracks": [
+              {
+                "id": "t1",
+                "items": [
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c1_pv5h",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "0"
+                  },
+                  {
+                    "asset": "a1_pv5h",
+                    "duration": "1",
+                    "id": "c1_r6vr",
+                    "kind": "clip",
+                    "sourceIn": "0",
+                    "start": "7"
+                  }
+                ],
+                "kind": "video",
+                "name": "V1"
+              },
+              {
+                "id": "t2",
+                "items": [],
+                "kind": "audio",
+                "name": "A1"
+              }
+            ]
+          }
+        ]
+      },
+      "rev": 4
+    }
+  },
+  "dropped": [
+    "01JCU2S2000000000000000003"
+  ],
+  "quarantine": [
+    {
+      "branch": "br5_pv5h",
+      "detail": "fork b569d8356be5 at seq 4 set aside",
+      "origin": "folder",
+      "reason": "ORPHANED",
+      "txHash": "blake3:1fbba9154216a21590fcde36738c1a0901c9afbf69f1bc44872ffe57821aa3e5"
+    },
+    {
+      "branch": "main",
+      "detail": "seq 4 (epoch 1) superseded by a line at epoch 2",
+      "origin": "folder",
+      "reason": "SUPERSEDED",
+      "txHash": "blake3:b569d8356be55131d048fb7ffa77d981b683d60b30bad89fa5acf4222ebf1f59"
+    },
+    {
+      "branch": "br5_pv5h",
+      "detail": "fork b569d8356be5 at seq 4 set aside",
+      "origin": "folder",
+      "reason": "ORPHANED",
+      "txHash": "blake3:f305ded674bb468c46c9f3c4f8d5c99cb3e1c074732a78bd6ccdf187a1105076"
+    }
+  ],
+  "verify": {
+    "checks": [
+      {
+        "details": {
+          "messages": []
+        },
+        "name": "integrity_check",
+        "ok": true
+      },
+      {
+        "details": {
+          "corrupt": [],
+          "missing": [],
+          "newer": [],
+          "segments": 8,
+          "snapshots": 0,
+          "unchecked": [],
+          "unreadable": [],
+          "unsettled": []
+        },
+        "name": "segment_checksums",
+        "ok": true
+      },
+      {
+        "details": {
+          "branches": [
+            {
+              "branch": "br1_pv5h",
+              "exportedThrough": 6,
+              "folderAhead": 0,
+              "folderThrough": 6,
+              "rows": 4
+            },
+            {
+              "branch": "br2_pv5h",
+              "exportedThrough": 7,
+              "folderAhead": 0,
+              "folderThrough": 7,
+              "rows": 2
+            },
+            {
+              "branch": "br3_pv5h",
+              "exportedThrough": 5,
+              "folderAhead": 0,
+              "folderThrough": 5,
+              "rows": 3
+            },
+            {
+              "branch": "br4_pv5h",
+              "exportedThrough": 6,
+              "folderAhead": 0,
+              "folderThrough": 6,
+              "rows": 3
+            },
+            {
+              "branch": "br5_pv5h",
+              "exportedThrough": 0,
+              "folderAhead": 0,
+              "folderThrough": 0,
+              "rows": 0
+            },
+            {
+              "branch": "main",
+              "exportedThrough": 4,
+              "folderAhead": 0,
+              "folderThrough": 4,
+              "rows": 4
+            }
+          ],
+          "problemCount": 0,
+          "problems": [],
+          "unchecked": []
+        },
+        "name": "chain_continuity",
+        "ok": true
+      },
+      {
+        "details": {
+          "branches": [
+            {
+              "branch": "br1_pv5h",
+              "chain": 4,
+              "segments": 1
+            },
+            {
+              "branch": "br2_pv5h",
+              "chain": 2,
+              "segments": 1
+            },
+            {
+              "branch": "br3_pv5h",
+              "chain": 3,
+              "segments": 1
+            },
+            {
+              "branch": "br4_pv5h",
+              "chain": 3,
+              "segments": 1
+            },
+            {
+              "branch": "br5_pv5h",
+              "chain": 0,
+              "segments": 0
+            },
+            {
+              "branch": "main",
+              "chain": 4,
+              "segments": 3
+            }
+          ],
+          "packLabels": [],
+          "tail": [],
+          "violations": []
+        },
+        "name": "epoch_order",
+        "ok": true
+      },
+      {
+        "details": {
+          "branches": [
+            {
+              "branch": "br1_pv5h",
+              "headMatches": true,
+              "rows": 4,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "br2_pv5h",
+              "headMatches": true,
+              "rows": 2,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "br3_pv5h",
+              "headMatches": true,
+              "rows": 3,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "br4_pv5h",
+              "headMatches": true,
+              "rows": 3,
+              "snapshotMismatches": [],
+              "stopped": null
+            },
+            {
+              "branch": "main",
+              "headMatches": true,
+              "rows": 4,
+              "snapshotMismatches": [],
+              "stopped": null
+            }
+          ]
+        },
+        "name": "replay_matches_live",
+        "ok": true
+      },
+      {
+        "details": {
+          "checked": 16,
+          "mismatchCount": 0,
+          "mismatches": [],
+          "notStored": 0
+        },
+        "name": "diffs_match",
+        "ok": true
+      },
+      {
+        "details": {
+          "file": {
+            "name": "Demo",
+            "rate": "30"
+          },
+          "genesisHash": "blake3:fd5a71c0b4a41d70af3abc113ffb95c2b45ce9d61a8bdc1fc9aa01a2af3c3777",
+          "rev0": {
+            "name": "Demo",
+            "rate": "30"
+          },
+          "segmentsDisagree": 0
+        },
+        "name": "genesis",
+        "ok": true
+      },
+      {
+        "details": {
+          "limit": 4193280,
+          "tooLarge": []
+        },
+        "name": "record_size",
+        "ok": true
+      },
+      {
+        "details": {
+          "ahead": [],
+          "drops": [],
+          "index": [],
+          "links": [],
+          "marks": [],
+          "pending": [],
+          "problemCount": 0,
+          "segments": [],
+          "stateless": [],
+          "unindexed": [],
+          "waiting": []
+        },
+        "name": "branch_index",
+        "ok": true
+      }
+    ],
+    "ok": true
+  }
+}
