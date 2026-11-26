@@ -5,4 +5,4 @@ Status: done; the dep-age caches, the wasm-bindgen tools root, the preview harne
 Playwright's results follow `CARGO_TARGET_DIR` (outside the checkout), else the user cache dir.
 Next step: review and merge.
 Blockers/questions: none.
-Last verification: node --test touched scripts (88 pass, 5 skipped); pnpm check:dep-age; pnpm gates.
+Last verification: node --test touched scripts (88 pass, 5 skipped); pnpm check:dep-age (no target/); pnpm gates (57 passed).
