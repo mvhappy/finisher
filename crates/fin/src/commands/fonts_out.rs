@@ -7,7 +7,6 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::super::edit::out::{Committed, Planned};
 use super::super::item::out::resolved;
@@ -115,7 +114,7 @@ resolved! {
     /// the server does not list it); with `--detail`, its file's hash, size and scripts.
     LsPin {
         pub key: String,
-        pub font_source: crate::registry_output::Object,
+        pub font_source: fin_core::FontSource,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub fallback: Option<usize>,
@@ -139,8 +138,8 @@ resolved! {
         pub catalog_version: String,
         pub auto_fetch: bool,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required, transform = crate::registry_output::or_null)]
-        pub damaged: Option<Value>,
+        #[schemars(required, schema_with = "crate::registry_output::ref_or_null::<fin_core::CoreError>")]
+        pub damaged: Option<fin_core::CoreError>,
         pub files: Vec<FontFile>,
     }
 
@@ -166,7 +165,7 @@ resolved! {
     FontsPin {
         pub key: String,
         pub sha256: String,
-        pub font_source: crate::registry_output::Object,
+        pub font_source: fin_core::FontSource,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub fallback: Option<u32>,

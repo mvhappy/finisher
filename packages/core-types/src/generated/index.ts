@@ -2412,6 +2412,9 @@ export type HostMsg =
       id: number;
       t: "reply";
       value?: unknown;
+    }
+  | {
+      t: "promote";
     };
 /**
  * How the engine may retry after a worker `error` (Decision 31).
@@ -8248,6 +8251,9 @@ export interface FontsSummary {
 export interface FontFailed {
   key: string;
   reason: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
   retryAt: number;
   sha256: string;
 }
@@ -8574,6 +8580,59 @@ export interface Expect {
   fileId?: string;
   mtimeNs: string;
   size: number;
+}
+/**
+ * `media.exportCheck` v1: check the export bound as [`media_probe_input`] against `expect`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportCheckParams".
+ */
+export interface ExportCheckParams {
+  /**
+   * What the render worker's report says of the export.
+   */
+  expect: ExportExpect;
+  /**
+   * The in-process check's fingerprint of the export (the host checks the binding against
+   * it): the worker's must equal it, else the job fails `FILE_CHANGED`.
+   */
+  fingerprint: string;
+}
+/**
+ * What an export's check holds the file against (`fin_probe::check_export`): the facts of the
+ * render worker's report it reads, and no more (no free text the worker wrote).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportExpect".
+ */
+export interface ExportExpect {
+  audioCodec: AudioCodec;
+  /**
+   * The file's size.
+   */
+  bytes: number;
+  channels: number;
+  /**
+   * The video's duration, `frames / rate`.
+   */
+  duration: Rational;
+  /**
+   * The video's frames (samples, and frames presented).
+   */
+  frames: number;
+  /**
+   * The audio's sample rate and channels.
+   */
+  rate: number;
+  /**
+   * The audio samples presented after the priming and padding.
+   */
+  samples: number;
+  /**
+   * The encoded frame.
+   */
+  size: Size;
+  videoCodec: VideoCodec;
 }
 /**
  * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
@@ -14588,6 +14647,28 @@ export interface TestPluginMinorResult {
 export interface TestProgressFloodParams {
   n: number;
   stderrBytes?: number;
+}
+/**
+ * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
+ * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestQosParams".
+ */
+export interface TestQosParams {
+  waitMs: number;
+}
+/**
+ * `test.qos`: its class at the start and at the end (`default`, `utility`, `background`),
+ * and the encoder-hang deadline a 2 s base gets now (milliseconds).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestQosResult".
+ */
+export interface TestQosResult {
+  before: string;
+  class: string;
+  encoderHangMs: number;
 }
 /**
  * `test.sleep`: sleeps `ms` (checking cancel), with optional progress.

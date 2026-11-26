@@ -26,10 +26,14 @@ export function blessing(env = process.env) {
  * range decide. Left out: the file's place and bytes' hash (`file`, `blake3`), the encoded frames'
  * digest (`digests.render`: equal run to run on one adapter only) and the mix's (`digests.mix`:
  * pinned per machine class beside the view, as Task 17 pins it). The view keeps the report's
- * pre-#571 names `size` and `template` (the answer's `dimensions` and `templateRef`), as the golden does.
+ * stored names, as the golden does: pre-#571 `size` and `template` (the answer's `dimensions` and
+ * `templateRef`), pre-#771 `version`, `profile`, `encoder`, `rate`, `before`, `after`, `target`,
+ * `range` and `digests.plan` (the answer's `templateVersion`, `codecProfile`, `encoderName`,
+ * `sampleRate`, `measuredBefore`, `measuredAfter`, `loudnessTarget`, `loudnessRange` and
+ * `digests.planDigest`).
  */
 export function reportView(r) {
-  const loud = (m) => ({ integrated: m.integrated ?? null, range: m.range, truePeak: m.truePeak ?? null, samplePeak: m.samplePeak ?? null });
+  const loud = (m) => ({ integrated: m.integrated ?? null, range: m.loudnessRange, truePeak: m.truePeak ?? null, samplePeak: m.samplePeak ?? null });
   // PSNR past 60 dB (or infinite, absent: a flat frame decoded exactly) is 60: past that the
   // number says nothing more, and one run's infinity is another's 75 dB.
   const quality = (q) => ({ psnr: Math.min(q.psnr ?? Infinity, PSNR_CAP), ssim: q.ssim });
@@ -41,22 +45,22 @@ export function reportView(r) {
     rate: r.rate,
     size: r.dimensions,
     range: r.range,
-    template: { name: r.templateRef.name, version: r.templateRef.version },
+    template: { name: r.templateRef.name, version: r.templateRef.templateVersion },
     purpose: r.purpose,
-    video: { codec: r.video.codec, profile: r.video.profile, encoder: r.video.encoder, class: r.video.class, hw: r.video.hw, bitrate: r.video.bitrate },
+    video: { codec: r.video.codec, profile: r.video.codecProfile, encoder: r.video.encoderName, class: r.video.class, hw: r.video.hw, bitrate: r.video.bitrate },
     audio: {
       codec: r.audio.codec,
-      encoder: r.audio.encoder,
-      rate: r.audio.rate,
+      encoder: r.audio.encoderName,
+      rate: r.audio.sampleRate,
       channels: r.audio.channels,
       bitrate: r.audio.bitrate,
       priming: r.audio.priming,
-      loudness: { target: l.target ?? null, before: loud(l.before), after: loud(l.after), gainDb: l.gainDb, limited: l.limited, ceiling: l.ceiling ?? null },
+      loudness: { target: l.loudnessTarget ?? null, before: loud(l.measuredBefore), after: loud(l.measuredAfter), gainDb: l.gainDb, limited: l.limited, ceiling: l.ceiling ?? null },
     },
     avOffsetSamples: r.avOffsetSamples,
     fellBack: r.fellBack,
     verify: { frames: r.verify.frames, samples: r.verify.samples, first: quality(r.verify.first), last: quality(r.verify.last), loudnessLu: r.verify.loudnessLu ?? null },
-    digests: { plan: r.digests.plan },
+    digests: { plan: r.digests.planDigest },
     warnings: r.warnings.map((w) => w.code).sort(),
     renderVersion: r.renderVersion,
     audioVersion: r.audioVersion,
@@ -123,7 +127,7 @@ export function checkRenderGolden(report, machine, { dir = GOLDEN_DIR, bless = b
     const old = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, "utf8")) : {};
     mkdirSync(dir, { recursive: true });
     writeFileSync(plansPath, `${JSON.stringify(report.planSamples, null, 2)}\n`);
-    const doc = { note: GOLDEN_NOTE, report: view, mix: { ...(old.mix ?? {}), [machine]: report.digests.mix } };
+    const doc = { note: GOLDEN_NOTE, report: view, mix: { ...(old.mix ?? {}), [machine]: report.digests.mixDigest } };
     writeFileSync(reportPath, `${JSON.stringify(doc, null, 2)}\n`);
     note(`blessed plans.json and report.json (${machine})`);
     return;
@@ -142,7 +146,7 @@ export function checkRenderGolden(report, machine, { dir = GOLDEN_DIR, bless = b
   }
   const mix = golden.mix?.[machine];
   if (mix === undefined) note(`mixDigest: none recorded for ${machine} (Task 22 records the other OSes): not compared`);
-  else if (mix !== report.digests.mix) throw new Error(`mixDigest ${report.digests.mix} is not ${machine}'s ${mix}`);
+  else if (mix !== report.digests.mixDigest) throw new Error(`mixDigest ${report.digests.mixDigest} is not ${machine}'s ${mix}`);
   else note(`mixDigest equals ${machine}'s`);
 }
 

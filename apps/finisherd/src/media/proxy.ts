@@ -79,7 +79,7 @@ export interface ProxyAnswer {
 
 export interface ProxyServiceDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued" | "promote">;
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   readonly cache: () => MediaCache | undefined;

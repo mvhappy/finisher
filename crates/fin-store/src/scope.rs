@@ -32,7 +32,7 @@ use crate::names::{ManifestName, SegmentName, SnapName};
 use crate::{ReadOnlyReason, StoreError};
 
 /// Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchReadOnly {
     /// `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`).

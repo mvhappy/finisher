@@ -113,7 +113,9 @@ pub struct ForeignFile {
 /// conflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the
 /// project's. A write's reason is the project's, else its subtree's, else the lease's
 /// (`Store::read_only_for`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReadOnlyReason {
     LeaseHeld,

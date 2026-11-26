@@ -41,9 +41,9 @@ pub struct StatusOutput {
     #[serde(default)]
     pub server: Option<bool>,
     #[serde(default)]
-    pub lease: Option<crate::registry_output::Object>,
+    pub lease: Option<fin_store::lease::LeaseState>,
     #[serde(default)]
-    pub read_only: Option<crate::registry_output::Object>,
+    pub read_only: Option<fin_store::ReadOnly>,
     /// Unix ms of the last export, when one ran.
     #[serde(default)]
     pub last_export: Option<i64>,
@@ -116,19 +116,19 @@ pub struct TrackSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontsSummary {
     #[serde(default)]
-    pub missing: Option<Vec<Value>>,
+    pub missing: Option<Vec<fin_store::wire::FontMissing>>,
     #[serde(default)]
     pub missing_total: Option<usize>,
     #[serde(default)]
     pub missing_next: Option<String>,
     #[serde(default)]
-    pub fetching: Option<Vec<Value>>,
+    pub fetching: Option<Vec<fin_store::wire::FontFetching>>,
     #[serde(default)]
     pub fetching_total: Option<usize>,
     #[serde(default)]
     pub fetching_next: Option<String>,
     #[serde(default)]
-    pub failed: Option<Vec<Value>>,
+    pub failed: Option<Vec<fin_store::wire::FontFailed>>,
     #[serde(default)]
     pub failed_total: Option<usize>,
     #[serde(default)]

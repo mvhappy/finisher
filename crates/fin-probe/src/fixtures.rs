@@ -3,8 +3,10 @@
 //! [`audio`] (AIFF, CAF, FLAC, Ogg, MP3). No media is committed.
 
 pub mod audio;
+mod export;
 mod tables;
 
+pub use export::write_export_mp4;
 pub use tables::{write_fragmented_mp4, write_pcm_mov, write_sample_table_mp4};
 
 use std::io::{Cursor, Write};

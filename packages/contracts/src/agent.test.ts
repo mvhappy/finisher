@@ -53,7 +53,7 @@ const session = {
   title: "Trim the intro",
 } as const;
 const run = { id: "r1", sessionId: "s1", seq: 1, trigger: "prompt", status: "completed", startedAt: 1, endedAt: 2, headAtStart: 12, stopReason: "endTurn", usage } as const;
-const node = { id: "n1", runId: "r1", sessionId: "s1", seq: 3, kind: "toolCall", providerId: "call_1", callId: "c1", payload: { argv: ["view"] }, createdAt: 3 } as const;
+const node = { id: "n1", runId: "r1", sessionId: "s1", seq: 3, kind: "toolCall", providerId: "call_1", callId: "c1", payload: { v: 2, kind: "fin", commands: [{ id: "view", name: "view", argv: ["view"] }], raw: { tool: "fin", input: { argv: ["view"] } } }, createdAt: 3 } as const;
 const approval = {
   id: "a1",
   sessionId: "s1",

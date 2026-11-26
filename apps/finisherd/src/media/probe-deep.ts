@@ -11,6 +11,7 @@ import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_PROBE_DEEP } from "../jobs/kinds/media.probeDeep.ts";
 import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import { hdrWire, jobMediaWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** How long the RPC is held, the capability answer it needs and the job together (the budget
@@ -56,12 +57,12 @@ function renderVersionOf(report: unknown): number | undefined {
 }
 
 /** The job's result as the answer names it: its `media` (the `job.done` diagnostics) says
- * `resolutionClass` for the stored `resolution` bucket. */
+ * `resolutionClass` for the stored `resolution` bucket (#571), its `hdr` the mastering display's
+ * `displayPrimaries` (#771). */
 function answerOf(result: unknown): unknown {
-  const r = result as { media?: { resolution?: unknown } } | null;
-  if (r === null || typeof r !== "object" || r.media === undefined || r.media === null) return result;
-  const { resolution, ...media } = r.media;
-  return { ...r, media: { ...media, ...(resolution === undefined ? {} : { resolutionClass: resolution }) } };
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+  const r = result as Record<string, unknown>;
+  return { ...r, ...("media" in r && r.media != null ? { media: jobMediaWire(r.media) } : {}), ...("hdr" in r ? { hdr: hdrWire(r.hdr) } : {}) };
 }
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {

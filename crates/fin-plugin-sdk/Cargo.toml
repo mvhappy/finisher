@@ -31,6 +31,9 @@ libc = "0.2.191"
 # The tests cover `files` too.
 fin-plugin-sdk = { path = ".", features = ["files"] }
 tempfile = "3"
-# The public-surface gate parses `src/model.rs` (arch D45; already locked, no new crate).
-syn = { version = "=2.0.119", features = ["full", "parsing", "printing"] }
+# The public-surface gate parses `src/model.rs` (arch D45) and the telemetry tripwire every Rust
+# file (`visit`; #157); already locked, no new crate.
+syn = { version = "=2.0.119", features = ["full", "parsing", "printing", "visit"] }
 quote = "=1.0.47"
+# The telemetry tripwire walks macro tokens (`tests/onnx_telemetry.rs`; already locked, no new crate).
+proc-macro2 = "=1.0.107"

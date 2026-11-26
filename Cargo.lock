@@ -1563,6 +1563,7 @@ dependencies = [
  "fin-plugin-sdk",
  "fin-shm",
  "libc",
+ "proc-macro2",
  "quote",
  "serde",
  "serde_json",

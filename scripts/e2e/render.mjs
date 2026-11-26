@@ -134,14 +134,14 @@ async function h264Export(sd, project, jobs, tmp) {
   const want = h264ExportEncoders(process.platform);
   need(want, `no H.264 export encoders are known for ${process.platform}`);
   const v = report.video;
-  assertEqual([v.codec, v.encoder, v.class, v.level, report.audio.codec, report.audio.encoder], ["h264", want.video, "os", 40, "aac", want.audio], "the H.264 report");
+  assertEqual([v.codec, v.encoderName, v.class, v.level, report.audio.codec, report.audio.encoderName], ["h264", want.video, "os", 40, "aac", want.audio], "the H.264 report");
   assertEqual([report.frames, report.verify.frames, report.dimensions, report.fellBack], [FRAMES, FRAMES, { width: 1080, height: 1920 }, []], "the H.264 export");
   const o = oracle(aside, file, join(tmp, "left-h264.f32"));
   assertEqual([o.frames.length, o.rangeFrames, o.size], [FRAMES, FRAMES, [1080, 1920]], "decoded H.264 frames");
   const bad = t5Failures(o.frames);
   need(bad.length === 0, `H.264 T5 fails on ${bad.length} frames: ${JSON.stringify(bad.slice(0, 5))}`);
   const worst = t5Worst(o.frames);
-  log(`H.264 through ${v.encoder} (hw ${v.hw}) + ${report.audio.encoder}: ${report.bytes} bytes, T5 worst PSNR ${worst.psnr[0].toFixed(2)} dB (frame ${worst.psnr[1]}), SSIM ${worst.ssim[0].toFixed(4)} (frame ${worst.ssim[1]})`);
+  log(`H.264 through ${v.encoderName} (hw ${v.hw}) + ${report.audio.encoderName}: ${report.bytes} bytes, T5 worst PSNR ${worst.psnr[0].toFixed(2)} dB (frame ${worst.psnr[1]}), SSIM ${worst.ssim[0].toFixed(4)} (frame ${worst.ssim[1]})`);
   return report;
 }
 
@@ -255,18 +255,19 @@ export async function run() {
     });
     const file = join(project, report.file.path);
     need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
-    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
+    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoderName, report.audio.encoderName], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
-    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
-    // The report's plan hashes (its samples, `digests.plan`) cover device-tagged ids, random per
-    // run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame` gives with tags as `<tag>`
-    // instead, the samples grouped as the report's hashes, `digests.plan` over every exported frame.
+    log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mixDigest.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
+    // The report's plan hashes (its samples, `digests.planDigest`, stored `plan`, #771) cover
+    // device-tagged ids, random per run (spec 4 §4.9.1): the goldens pin the plans `fin eval frame`
+    // gives with tags as `<tag>` instead, the samples grouped as the report's hashes,
+    // `digests.planDigest` over every exported frame.
     assertEqual(report.range, { from: "0", to: "4" }, "the export's range");
     const evalPlan = (at) => fin(sd, project, ["eval", "frame", "--at", at]).plan;
     const pinned = {
       ...report,
       planSamples: planGolden(evalPlan, report.planSamples.map((s) => s.at), report.planSamples.map((s) => s.blake3)),
-      digests: { ...report.digests, plan: digest(Array.from({ length: FRAMES }, (_, k) => untag(evalPlan(frameTime(k, 30))))) },
+      digests: { ...report.digests, planDigest: digest(Array.from({ length: FRAMES }, (_, k) => untag(evalPlan(frameTime(k, 30))))) },
     };
     checkRenderGolden(pinned, machineClass(), { note: log });
 
@@ -368,12 +369,12 @@ export async function run() {
       need(notices.some((n) => n.asset === a2 && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.stills[0])}`);
       // The notice is said before the proxy is decoded: the layer must also be drawn, and be the clip.
       assertEqual([look.stills[0].source, look.skipped], ["proxy", []], "the offline look: from the proxy, nothing skipped");
-      const psnr = psnrRgb(readPng(look.stills[0].file), readPng(online.stills[0].file));
+      const psnr = psnrRgb(readPng(look.stills[0].path), readPng(online.stills[0].path));
       need(psnr >= 30, `the offline look is not the clip: ${psnr.toFixed(2)} dB against the original's look (≥ 30)`);
       log(`the offline look against the original's: ${psnr.toFixed(2)} dB`);
       // A default look is fitted to 2000 px and about 1.3 MP (#362): this 640x360 timeline is in
       // both, so either source draws it at its own size.
-      const sizes = [online, look].map((l) => readPng(l.stills[0].file)).map((p) => [p.width, p.height]);
+      const sizes = [online, look].map((l) => readPng(l.stills[0].path)).map((p) => [p.width, p.height]);
       assertEqual(sizes, [[640, 360], [640, 360]], "the default look's size from the original and from the proxy");
     });
 

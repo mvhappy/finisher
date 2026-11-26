@@ -6,59 +6,61 @@ use serde::{Deserialize, Deserializer};
 
 use super::class::Name;
 use super::names::NameTable;
+use super::names_jobs_gen::MEDIA_JOB_KINDS;
 
-/// Job kinds. `test.*` (`test.stage` is the `library` family's test kind), 5D's `library.*`,
-/// sub-project 6's `media.*` (6A: `media.look`, `media.capabilities`; 6B-1: `media.probeDeep`;
-/// `media.shaderCache`, sp6 §26.7 answer 8; 6D: `media.svgCheck`, `media.matteEncode` and the
-/// test-hooks `media.testMatteProducer`; 6E: `media.render`, `media.encoderQuality`);
-/// 8C adds its own.
-pub static JOB_KINDS: NameTable = NameTable::new(
-    "JOB_KINDS",
-    &[
-        "test.sleep",
-        "test.echo",
-        "test.progressFlood",
-        "test.warm",
-        "test.crash",
-        "test.hang",
-        "test.stall",
-        "test.spawn",
-        "test.files",
-        "test.checkpoint",
-        "test.oom",
-        "test.call",
-        "test.diag",
-        "test.garbage",
-        "test.exitAfterResult",
-        "test.helper",
-        "test.badHello",
-        "test.pluginMinor",
-        "test.fail",
-        "test.stage",
-        "library.scan",
-        "library.probe",
-        "library.hash",
-        "media.look",
-        "media.capabilities",
-        "media.probeDeep",
-        "media.proxy",
-        "media.thumbs",
-        "media.frames",
-        "media.pcm",
-        "media.waveform",
-        "media.listen",
-        "media.shaderCache",
-        "media.svgCheck",
-        "media.templateCheck",
-        "media.templateSizeCheck",
-        "media.matteEncode",
-        "media.testMatteProducer",
-        "media.render",
-        "media.encoderQuality",
-        "media.previewFrames",
-        "media.hash",
-    ],
-);
+/// Job kinds: the hand-kept [`OTHER_JOB_KINDS`], then sub-project 6's media kinds
+/// (`fin_media::jobs::kinds`, generated into `names_jobs_gen.rs`; `pnpm regen`). Its order is not
+/// observable (a table is looked up by name).
+pub static JOB_KINDS: NameTable = NameTable::new("JOB_KINDS", &JOB_KIND_ENTRIES);
+
+const JOB_KIND_ENTRIES: [&str; OTHER_JOB_KINDS.len() + MEDIA_JOB_KINDS.len()] =
+    concat(OTHER_JOB_KINDS, MEDIA_JOB_KINDS);
+
+/// The job kinds no generated mirror holds: `test.*` (`test.stage` is the `library` family's
+/// test kind), 5D's `library.*` and arch D40's `media.hash` (run by the `library` family); 8C adds
+/// its own. A media kind of `fin-media` is its descriptor's, never a line here.
+const OTHER_JOB_KINDS: &[&str] = &[
+    "test.sleep",
+    "test.echo",
+    "test.progressFlood",
+    "test.warm",
+    "test.crash",
+    "test.hang",
+    "test.stall",
+    "test.spawn",
+    "test.files",
+    "test.checkpoint",
+    "test.oom",
+    "test.call",
+    "test.diag",
+    "test.garbage",
+    "test.exitAfterResult",
+    "test.helper",
+    "test.badHello",
+    "test.pluginMinor",
+    "test.fail",
+    "test.qos",
+    "test.stage",
+    "library.scan",
+    "library.probe",
+    "library.hash",
+    "media.hash",
+];
+
+/// `a` then `b`.
+const fn concat<const N: usize>(a: &[&'static str], b: &[&'static str]) -> [&'static str; N] {
+    let mut all = [""; N];
+    let mut i = 0;
+    while i < a.len() {
+        all[i] = a[i];
+        i += 1;
+    }
+    while i < N {
+        all[i] = b[i - a.len()];
+        i += 1;
+    }
+    all
+}
 
 /// Worker families (`fin-workers <family>`). `testbad` and `testplugin` are the test-only
 /// families of `test.badHello` and `test.pluginMinor`.

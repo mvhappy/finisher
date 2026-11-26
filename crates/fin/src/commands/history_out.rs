@@ -10,7 +10,6 @@ use fin_core::branch::BranchState;
 use fin_store::wire::SetAside;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// A committed record: `{rev, txId}`, plus `dryRun` when it was planned only (`checkpoint`,
 /// `branch rename`, `branch archive`).
@@ -40,7 +39,7 @@ macro_rules! history_result {
             pub tx_id: Option<String>,
             /// Where each item a ripple restore or move put back went (`fin_core`'s
             /// `Placement`), at most 20.
-            pub placements: Vec<Value>,
+            pub placements: Vec<fin_core::rebase::placement::Placement>,
             #[serde(default)]
             pub placements_total: Option<usize>,
             /// One line on the relocated items, when one was relocated.
@@ -98,10 +97,10 @@ pub struct MergeSummary {
     #[serde(default)]
     pub merged_total: Option<usize>,
     /// Conflicts (`fin_core`'s `Conflict`) left on the source.
-    pub skipped: Vec<Value>,
+    pub skipped: Vec<fin_core::Conflict>,
     #[serde(default)]
     pub skipped_total: Option<usize>,
-    pub excluded: Vec<Value>,
+    pub excluded: Vec<fin_core::Conflict>,
     #[serde(default)]
     pub excluded_total: Option<usize>,
     #[serde(default)]
@@ -112,7 +111,7 @@ pub struct MergeSummary {
     pub dry_run: bool,
     #[serde(default)]
     pub origins: Option<Vec<String>>,
-    pub placements: Vec<Value>,
+    pub placements: Vec<fin_core::rebase::placement::Placement>,
     #[serde(default)]
     pub placements_total: Option<usize>,
     #[serde(default)]
@@ -196,7 +195,7 @@ macro_rules! log_entry {
             pub branch: String,
             /// Who the record was written through (`fin_core`'s `Via`).
             #[serde(default)]
-            pub via: Option<crate::registry_output::Object>,
+            pub via: Option<fin_core::Via>,
             #[serde(default)]
             pub undoes: Option<Vec<String>>,
             #[serde(default)]
@@ -236,10 +235,10 @@ macro_rules! log_entry {
             /// A transfer's or foreign archive's `{seq, hash}`, the link's `at` (spec 4 §4.9.4;
             /// renamed: `at` is a string elsewhere, #571).
             #[serde(default)]
-            pub at_head: Option<crate::registry_output::Object>,
+            pub at_head: Option<fin_core::LogPos>,
             /// A `merge` record's source head, `{seq, hash}` (format 4).
             #[serde(default)]
-            pub source_at: Option<crate::registry_output::Object>,
+            pub source_at: Option<fin_core::LogPos>,
             #[serde(default)]
             pub drops: Option<Vec<String>>,
             #[serde(default)]
@@ -265,13 +264,16 @@ log_entry!(
     /// One record (`fin log <txId>`): its ops and changes (`fin_core`'s), with `shifts` and
     /// `bindings`, each cut to 20 with `<key>Total`.
     LogEntry {
-        pub ops: Vec<Value>,
+        #[schemars(extend("x-stored" = true))]
+        pub ops: Vec<fin_core::Op>,
         #[serde(default)]
         pub ops_total: Option<usize>,
-        pub changes: Vec<Value>,
+        #[schemars(extend("x-stored" = true))]
+        pub changes: Vec<fin_core::Change>,
         #[serde(default)]
         pub changes_total: Option<usize>,
-        pub shifts: Vec<Value>,
+        #[schemars(extend("x-stored" = true))]
+        pub shifts: Vec<fin_core::Shift>,
         #[serde(default)]
         pub shifts_total: Option<usize>,
         pub bindings: BTreeMap<String, String>,

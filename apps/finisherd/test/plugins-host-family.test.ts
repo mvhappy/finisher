@@ -11,7 +11,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { exitPluginId, type KindSpec, makeKindRegistry, MAX_PLUGIN_WARM_SLOTS } from "../src/jobs/kinds.ts";
 import { warmOverrun } from "../src/jobs/schedule.ts";
-import { mapPluginError, PLUGIN_LIMITS, pluginFamily, type PluginFamilyDeps, pluginProgram, registerPluginFamily } from "../src/plugins/host/family.ts";
+import { mapPluginError, ORT_TELEMETRY_ENV, PLUGIN_LIMITS, pluginFamily, type PluginFamilyDeps, pluginProgram, registerPluginFamily } from "../src/plugins/host/family.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, type RootSessionOf, sessionRoots } from "../src/plugins/host/keys.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
 import { type AuthorityGenerations, authorityOfWarmKey, memoryGenerations } from "../src/plugins/host/authority.ts";
@@ -185,10 +185,11 @@ describe("the plugin family's process", () => {
       };
       // Plugin protocol 1.0 (arch D46): the protocol and the roots of the process's handles; no
       // `data` root without `fs pluginData`.
-      const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", "FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP", ...(platformVars[process.platform] ?? [])]);
+      // ONNX Runtime's telemetry switch is in every plugin process (#157).
+      const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", "FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP", "ORT_DISABLE_TELEMETRY", ...(platformVars[process.platform] ?? [])]);
       expect(Object.keys(env).filter((k) => !allowed.has(k) && !k.startsWith("LC_"))).toEqual([]);
       const tmp = keyTmpDir(p.serverData, p.keyOf({ project: "p1" }));
-      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_PKG: dir, FIN_PLUGIN_ROOT_TMP: tmp });
+      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_PKG: dir, FIN_PLUGIN_ROOT_TMP: tmp, ORT_DISABLE_TELEMETRY: "1" });
       for (const k of ["TMPDIR", "TEMP", "TMP"]) expectKeyTmp(env[k], tmp);
       expect(realpathSync(r.cwd as string)).toBe(tmp);
       if (process.platform !== "win32") expect(statSync(tmp).mode & 0o777).toBe(0o700);
@@ -466,6 +467,35 @@ describe("the plugin family's configuration", () => {
     expect(() => pluginProgram(deps(sd, { platform: "darwin-arm64" }), job(PERSON))).toThrow(/darwin-arm64/);
     writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ id: ID, version: "1.0.0", kind: "code", runtime: { type: "native", exec: { "linux-x64": "../escape" } } }));
     expect(() => pluginProgram(deps(sd, { platform: "linux-x64" }), job(PERSON))).toThrow(/outside its package/);
+  });
+
+  test("ort_telemetry_off_in_every_plugin_process (#157): native and node, the parent's value never wins", () => {
+    const sd = tempData();
+    placeProbe(sd, "1.0.0");
+    const dir = storeDirOf(sd, row());
+    const saved = process.env.ORT_DISABLE_TELEMETRY;
+    // finisherd's own environment never decides it: a parent's `0` is not passed through.
+    process.env.ORT_DISABLE_TELEMETRY = "0";
+    try {
+      const envOf = (platform?: string) => {
+        const p = pluginProgram(deps(sd, platform === undefined ? {} : { platform }), job(PERSON));
+        return "path" in p ? p.process?.env : undefined;
+      };
+      expect(envOf()?.[ORT_TELEMETRY_ENV.name]).toBe(ORT_TELEMETRY_ENV.value);
+      // A native plugin (the shape of 8C's `fin-analyze`, which loads ONNX Runtime) too.
+      writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ id: ID, version: "1.0.0", kind: "code", runtime: { type: "native", exec: { "linux-x64": "bin/tool" } } }));
+      expect(envOf("linux-x64")?.ORT_DISABLE_TELEMETRY).toBe("1");
+    } finally {
+      if (saved === undefined) delete process.env.ORT_DISABLE_TELEMETRY;
+      else process.env.ORT_DISABLE_TELEMETRY = saved;
+    }
+  });
+
+  test("ort_telemetry_switch_matches_the_rust_sdk (#157)", () => {
+    // The Rust SDK checks the same variable and value before it loads ONNX Runtime.
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "crates", "fin-plugin-sdk", "src", "onnx_telemetry.rs"), "utf8");
+    expect(src).toContain(`pub const DISABLE_ENV: &str = "${ORT_TELEMETRY_ENV.name}";`);
+    expect(src).toContain(`pub const DISABLE_VALUE: &str = "${ORT_TELEMETRY_ENV.value}";`);
   });
 
   test("electron_run_as_node_only_under_electron", () => {

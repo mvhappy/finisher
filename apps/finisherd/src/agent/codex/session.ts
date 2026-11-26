@@ -49,7 +49,7 @@ import type { Closed, UserInput as CodexInput } from "./generated/protocol.ts";
 import type { CodexMode, CodexTools } from "./launch.ts";
 import { CodexMapper, turnEnd, type UsageSource } from "./map.ts";
 import { CodexItems, type CodexRequestPort } from "./permissions.ts";
-import { type InstanceFacts, type InstanceItem, versionError } from "./probe-check.ts";
+import { type AgentPlaces, type InstanceFacts, type InstanceItem, versionError } from "./probe-check.ts";
 import type { CodexRpc, KnownNotification, ServerNotification } from "./rpc.ts";
 
 /** Decision 16: how long `turn/completed` may take after `turn/interrupt`. */
@@ -74,7 +74,7 @@ export interface CodexInstanceOptions {
   readonly child: SandboxedChild;
   readonly rpc: CodexRpc;
   /** The instance's check of its facts (the adapter's: `checkInstance` against the plan). */
-  readonly check: (facts: InstanceFacts) => FinError | null;
+  readonly check: (facts: InstanceFacts, places: AgentPlaces) => FinError | null;
   /** Makes the instance's server-request port (the adapter's: `codexPermissions`), over the items it saw start. */
   readonly requests: (emit: (e: ProviderEvent) => void, items: CodexItems) => CodexRequestPort;
   /** The instance's mode and the role's tools (the backstop's, AM-4). */
@@ -148,7 +148,7 @@ export class CodexInstance implements CliInstance {
   private constructor(o: CodexInstanceOptions, queue: Queue.Queue<BoundEvent, Cause.Done>) {
     this.#o = o;
     this.#queue = queue;
-    this.#gate = eventGate<Item>((item) => (item.kind === "facts" ? o.check(item.facts) : versionError("instanceFacts", "an event was checked in place of the instance's facts")));
+    this.#gate = eventGate<Item>((item) => (item.kind === "facts" ? o.check(item.facts, item.places) : versionError("instanceFacts", "an event was checked in place of the instance's facts")));
     this.#map = new CodexMapper(o.usage);
     this.#pending = [...(o.notices ?? [])];
   }
@@ -188,9 +188,9 @@ export class CodexInstance implements CliInstance {
    * (releasing the held notifications, then the adapter's own events) and the server requests
    * start being served; a failure kills the group and is returned.
    */
-  verify(facts: InstanceFacts, threadId: string): FinError | null {
+  verify(facts: InstanceFacts, threadId: string, places: AgentPlaces): FinError | null {
     this.#thread = threadId;
-    const step = this.#gate.verify({ kind: "facts", facts });
+    const step = this.#gate.verify({ kind: "facts", facts, places });
     if (step.kind === "refuse") {
       this.#refuse(step.error);
       return step.error;

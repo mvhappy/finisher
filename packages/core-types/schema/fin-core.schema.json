@@ -7025,12 +7025,105 @@
       ],
       "type": "object"
     },
+    "ExportCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.exportCheck` v1: check the export bound as [`media_probe_input`] against `expect`.",
+      "properties": {
+        "expect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportExpect"
+            }
+          ],
+          "description": "What the render worker's report says of the export."
+        },
+        "fingerprint": {
+          "description": "The in-process check's fingerprint of the export (the host checks the binding against\nit): the worker's must equal it, else the job fails `FILE_CHANGED`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "expect"
+      ],
+      "type": "object"
+    },
     "ExportConfine": {
       "description": "Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP\nprincipal's export, whose destination's real folder must lie inside the project's real\nfolder (no library root, no link out), at preflight and again at the commit; absent: a\nperson's, anywhere but the protected folders (Decision 17).",
       "enum": [
         "project"
       ],
       "type": "string"
+    },
+    "ExportExpect": {
+      "additionalProperties": false,
+      "description": "What an export's check holds the file against (`fin_probe::check_export`): the facts of the\nrender worker's report it reads, and no more (no free text the worker wrote).",
+      "properties": {
+        "audioCodec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "bytes": {
+          "description": "The file's size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The video's duration, `frames / rate`."
+        },
+        "frames": {
+          "description": "The video's frames (samples, and frames presented).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "description": "The audio's sample rate and channels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "samples": {
+          "description": "The audio samples presented after the priming and padding.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The encoded frame."
+        },
+        "videoCodec": {
+          "$ref": "#/$defs/VideoCodec"
+        }
+      },
+      "required": [
+        "bytes",
+        "videoCodec",
+        "size",
+        "frames",
+        "duration",
+        "audioCodec",
+        "rate",
+        "channels",
+        "samples"
+      ],
+      "type": "object"
     },
     "ExportFile": {
       "additionalProperties": false,
@@ -7810,7 +7903,8 @@
           "type": "string"
         },
         "retryAt": {
-          "format": "int64",
+          "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+          "format": "unix-ms",
           "type": "integer"
         },
         "sha256": {
@@ -10006,6 +10100,19 @@
           "required": [
             "t",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Raise this process to utility QoS (an interactive request joined its background job;\nspec 5 §6.2): [`crate::qos::raise_to_utility`]. Bundled processes only.",
+          "properties": {
+            "t": {
+              "const": "promote",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t"
           ],
           "type": "object"
         }
@@ -15626,7 +15733,8 @@
           "items": {
             "$ref": "#/$defs/CommittedTx"
           },
-          "type": "array"
+          "type": "array",
+          "x-stored": true
         },
         "dryRun": {
           "type": "boolean"
@@ -26498,6 +26606,43 @@
       },
       "required": [
         "n"
+      ],
+      "type": "object"
+    },
+    "TestQosParams": {
+      "additionalProperties": false,
+      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.",
+      "properties": {
+        "waitMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "waitMs"
+      ],
+      "type": "object"
+    },
+    "TestQosResult": {
+      "description": "`test.qos`: its class at the start and at the end (`default`, `utility`, `background`),\nand the encoder-hang deadline a 2 s base gets now (milliseconds).",
+      "properties": {
+        "before": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "encoderHangMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "before",
+        "class",
+        "encoderHangMs"
       ],
       "type": "object"
     },

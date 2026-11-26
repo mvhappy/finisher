@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 mod audio;
 mod bounded;
 pub mod create;
+mod export;
 mod fingerprint;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
@@ -37,6 +38,7 @@ mod text;
 pub mod tree;
 mod wav;
 
+pub use export::{check_export, export_limit};
 use fin_core::{
     AssetKind, AudioInfo, CoreError, FontFile, ImageInfo, LottieInfo, LutInfo, Rational, VideoInfo,
 };

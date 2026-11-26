@@ -192,6 +192,8 @@ export interface Explained {
   readonly portable?: string;
   /** What the decision resolved each target to, for a request that binds (`RequestPaths.opened`): the built-in tools open exactly that. */
   readonly opened?: readonly Decided[];
+  /** An ask's workspace real path, as the decision's path job resolved it (`RequestPaths.workspace`): a built-in card names its path relative to it. */
+  readonly workspace?: string;
   /**
    * What did not answer in time, when the decision failed closed for it: a deny so caused is the
    * retryable `decisionLate` (first decision or one taken again after a card, `builtin/workspace-rules.ts`,
@@ -283,10 +285,17 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
   if (typeof d.platform !== "object") void (d.paths ?? pathWorker()).prewarm();
   const decide = (s: Session, req: ProviderRequest, facts: Facts) =>
     Effect.gen(function* () {
-      const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      // The project's rule files read off the event loop first (#530 re-check, `rule-layers.ts`).
+      const files = d.rules.prefetch === undefined ? undefined : yield* Effect.promise(() => d.rules.prefetch!({ session: s }));
+      const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s, ...(files === undefined ? {} : { files }) }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
       const text = textOf(req.input);
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
+      // Not read in time: denied, late (retryable), never decided without the project's rules.
+      if (layered.late !== undefined) {
+        facts.late = layered.late;
+        return { decision: "deny", reason: "rule", rule: "project.unreadable", layer: "project", command: names[0]! } satisfies Explained;
+      }
       const dirOfSession = d.dirOf(s.projectId);
       // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
       // the fallback's project folder is looked up again where each check runs (after the waits),
@@ -304,6 +313,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         text,
         ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
         ...(layered.roots === undefined ? {} : { roots: layered.roots }),
+        ...(d.paths === undefined ? {} : { worker: d.paths }),
       };
       // A file tool's cards and lifts name its targets' resolved paths (module docs), resolved once
       // and only when an ask needs them (`path-rules.ts` "Cost"): until then it is never lifted.
@@ -406,13 +416,15 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const facts: Facts = {};
       const x: Explained = yield* decide(s, req, facts);
       const opened = facts.paths?.opened();
+      // A card's root (`builtin/workspace-rules.ts`): only an ask carries it.
+      const workspace = x.decision === "ask" ? facts.paths?.workspace() : undefined;
       // A deny that waited on nothing late (a matching rule, a check answered in time) stands as it is.
       const late = x.decision === "deny" && facts.certain === true ? undefined : (facts.late ?? facts.paths?.late);
       // A file tool's rememberable ask: its card's target by its portable name, when it has one.
       const paths = facts.paths;
       const files = x.decision === "ask" && x.remember !== false && paths?.class === "file" ? yield* Effect.orElseSucceed(Effect.tryPromise(() => paths.targets()), () => null) : undefined;
       const portable = files?.find((t) => t.name === x.command)?.portable;
-      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late === undefined ? {} : { late }), ...(portable === undefined ? {} : { portable }) } satisfies Explained;
+      return { ...x, ...(opened === undefined ? {} : { opened }), ...(workspace === undefined ? {} : { workspace }), ...(late === undefined ? {} : { late }), ...(portable === undefined ? {} : { portable }) } satisfies Explained;
     });
   return {
     explain,

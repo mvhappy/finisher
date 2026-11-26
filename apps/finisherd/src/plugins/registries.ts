@@ -139,7 +139,9 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       onFailure: (error) =>
         Effect.sync(() => {
           tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: false, code: error.code });
-          return { id, kind: "failed" as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
+          // `details` is an error's facts, an object (absent details are not sent either way).
+          const details = error.details as { readonly [k: string]: unknown } | undefined;
+          return { id, kind: "failed" as const, error: { code: error.code, message: error.message, ...(details === undefined ? {} : { details }), ...(error.fix === undefined ? {} : { fix: error.fix }) } };
         }),
       onSuccess: (r) =>
         Effect.sync(() => {

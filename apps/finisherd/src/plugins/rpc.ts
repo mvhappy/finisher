@@ -179,7 +179,7 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
           ),
           Effect.map(({ updates: _updates, ...r }) => ({
             ...r,
-            results: r.results.map((x) => (x.kind === "refreshed" ? { ...x, registryView: entryFor(by, x.registryView) } : seesPaths(by) ? x : { ...x, error: scrubParts(x.error) })),
+            results: r.results.map((x) => (x.kind === "refreshed" ? { ...x, registryView: entryFor(by, x.registryView) } : seesPaths(by) ? x : { ...x, error: scrubParts(x.error) as { code: string; message: string; details: { readonly [k: string]: unknown }; fix?: string } })),
           })),
         ),
       );
