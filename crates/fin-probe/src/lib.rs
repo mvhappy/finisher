@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 mod audio;
 mod bounded;
 pub mod create;
+mod export;
 mod fingerprint;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
@@ -37,6 +38,7 @@ mod text;
 pub mod tree;
 mod wav;
 
+pub use export::{check_export, export_limit};
 use fin_core::{
     AssetKind, AudioInfo, CoreError, FontFile, ImageInfo, LottieInfo, LutInfo, Rational, VideoInfo,
 };
@@ -46,8 +48,8 @@ pub use fingerprint::{
     fp1_reader, fp2_reader,
 };
 pub use gate::{
-    HeldPermit, PERMIT_WAIT, PROBE_PERMITS, container_parses_peak, hold_permit_for_test,
-    set_permit_wait_for_test,
+    HeldPermit, PERMIT_HOLD, PERMIT_WAIT, PROBE_PERMITS, STALLED_PERMITS, container_parses_peak,
+    hold_permit_for_test, set_permit_hold_for_test, set_permit_wait_for_test,
 };
 pub use media::{
     CONTAINER_MAX_SAMPLES, HeaderProbe, IN_PROCESS_MAX_SAMPLES, WORKER_MAX_SAMPLES,

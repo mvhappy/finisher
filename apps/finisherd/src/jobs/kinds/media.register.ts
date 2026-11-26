@@ -6,6 +6,7 @@ import type { KindRegistry } from "../kinds.ts";
 import { registerShaderCacheKind } from "../../media/shader-cache.ts";
 import * as capabilities from "./media.capabilities.ts";
 import * as encoderQuality from "./media.encoderQuality.ts";
+import * as exportCheck from "./media.exportCheck.ts";
 import * as frames from "./media.frames.ts";
 import * as listen from "./media.listen.ts";
 import * as look from "./media.look.ts";
@@ -29,6 +30,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: look.MediaKindD
   capabilities.register(registry, deps);
   encoderQuality.register(registry, deps);
   probe.register(registry, deps);
+  exportCheck.register(registry, deps);
   registerShaderCacheKind(registry, deps);
   svgCheck.register(registry, deps);
   templateCheck.register(registry, deps);

@@ -494,6 +494,27 @@ fn identity_taken_before_and_after_hash() {
     assert_eq!(v.identities[0], store::identity("m.onnx", &file).unwrap());
 }
 
+/// #13: a link to a model file is refused, never followed to its target's identity (Unix by
+/// `symlink_metadata`, Windows by opening the reparse point itself).
+#[test]
+fn identity_refuses_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real.onnx");
+    fs::write(&real, b"weights").unwrap();
+    let link = tmp.path().join("m.onnx");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    #[cfg(windows)]
+    if let Err(e) = std::os::windows::fs::symlink_file(&real, &link) {
+        // Creating a symlink needs Developer Mode or the privilege; without it there is nothing to test.
+        eprintln!("identity_refuses_a_link: skipped, no symlink here: {e}");
+        return;
+    }
+    assert!(store::identity("m.onnx", &real).is_ok());
+    let e = store::identity("m.onnx", &link).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+}
+
 #[cfg(unix)]
 #[test]
 fn verified_files_read_only() {

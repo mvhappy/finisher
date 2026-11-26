@@ -18,8 +18,7 @@
 // - `onSucceeded`: the first item's error fails the job (so a waiting caller sees the cause and a
 //   poisoned item fails it `POISON_ITEM`); otherwise `out/<key>/` is committed by
 //   `MediaCache.commit` (rename, then insert) for the project that asked.
-import { realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ThumbsParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";

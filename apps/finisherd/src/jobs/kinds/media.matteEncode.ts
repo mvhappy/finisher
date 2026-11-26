@@ -63,6 +63,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PrepareCtx } from "../kinds.ts";
 import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_MATTE_ENCODE = "media.matteEncode";
 export const MEDIA_TEST_MATTE_PRODUCER = "media.testMatteProducer";
@@ -304,7 +305,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const done = yield* deps.projects.onBranch<{ rev: number }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
-          engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")),
+          // It reads the matte's source original on the libuv pool: one place under the limiter for originals (#218).
+          ORIGINAL_FS.call(`the matte inputs of job ${ctx.job.id}`, () => engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")), { kind: "batch", mark: false }),
         );
         yield* Effect.tryPromise({ try: () => rm(staged, { recursive: true, force: true }), catch: toFinError });
         return { extra: { rev: done.rev } };

@@ -8529,6 +8529,59 @@ export interface Expect {
   size: number;
 }
 /**
+ * `media.exportCheck` v1: check the export bound as [`media_probe_input`] against `expect`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportCheckParams".
+ */
+export interface ExportCheckParams {
+  /**
+   * What the render worker's report says of the export.
+   */
+  expect: ExportExpect;
+  /**
+   * The in-process check's fingerprint of the export (the host checks the binding against
+   * it): the worker's must equal it, else the job fails `FILE_CHANGED`.
+   */
+  fingerprint: string;
+}
+/**
+ * What an export's check holds the file against (`fin_probe::check_export`): the facts of the
+ * render worker's report it reads, and no more (no free text the worker wrote).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportExpect".
+ */
+export interface ExportExpect {
+  audioCodec: AudioCodec;
+  /**
+   * The file's size.
+   */
+  bytes: number;
+  channels: number;
+  /**
+   * The video's duration, `frames / rate`.
+   */
+  duration: Rational;
+  /**
+   * The video's frames (samples, and frames presented).
+   */
+  frames: number;
+  /**
+   * The audio's sample rate and channels.
+   */
+  rate: number;
+  /**
+   * The audio samples presented after the priming and padding.
+   */
+  samples: number;
+  /**
+   * The encoded frame.
+   */
+  size: Size;
+  videoCodec: VideoCodec;
+}
+/**
  * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
  * the next request's `cursor`; absent on the last page. `redacted`: content fields (and the
  * blob references inside them) were removed, as for a caller that is not a person (5A

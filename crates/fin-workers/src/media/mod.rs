@@ -49,7 +49,9 @@
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
 //! - `media.probe` v1 (readiness audit MEDIAIO-2 part 2, cold and single-use): the shallow probe
 //!   of a file whose tables are over `finisherd`'s in-process limit, under an address-space
-//!   limit and the worker's sample limit (`media_probe.rs`).
+//!   limit and the worker's sample limit (`media_probe.rs`); `media.exportCheck` v1 (#778), its
+//!   sibling, checks an export over that limit against its report at the container's default
+//!   limit (`media_probe::run_export_check`).
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
 //!   or a client's commit accepts it (`template_check.rs`); `media.templateSizeCheck` v1 (#238)
@@ -147,6 +149,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new(k::capabilities::NAME, k::capabilities::VERSION),
     KindVersion::new(k::probe_deep::NAME, k::probe_deep::VERSION),
     KindVersion::new(k::probe::NAME, k::probe::VERSION),
+    KindVersion::new(k::export_check::NAME, k::export_check::VERSION),
     KindVersion::new(k::proxy::NAME, k::proxy::VERSION),
     KindVersion::new(k::thumbs::NAME, k::thumbs::VERSION),
     KindVersion::new(k::frames::NAME, k::frames::VERSION),
@@ -340,6 +343,9 @@ impl Family for MediaFamily {
             }
             (k::probe::NAME, k::probe::VERSION) => {
                 media_probe::run(job, ctx, &self.state, self.warm)
+            }
+            (k::export_check::NAME, k::export_check::VERSION) => {
+                media_probe::run_export_check(job, ctx, &self.state, self.warm)
             }
             (k::proxy::NAME, k::proxy::VERSION) => proxy::run(job, ctx, &mut self.state),
             (k::thumbs::NAME, k::thumbs::VERSION) => thumbs::run(job, ctx, &mut self.state),

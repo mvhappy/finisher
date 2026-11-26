@@ -314,8 +314,8 @@ describe("the media family's warm read roots", () => {
     const deps = { serverData: join(base, "data"), projects: { dirOf: (id: string) => (id === "p1" ? join(base, "P") : undefined) } as never, libraryRoots: () => [join(base, "lib-link"), join(base, "gone")] };
     const job = (over: object) => ({ id: "j", kind: "media.look", params: {}, ...over }) as never;
     // Canonical; a root that does not resolve is left out; `project`, else the params' `projectId`.
-    expect(mediaWarmReads(deps, job({ params: { projectId: "p1" } }))).toEqual([join(base, "P", "sources"), join(base, "lib"), join(base, "data", "fonts")]);
-    expect(mediaWarmReads(deps, job({ project: "p1", params: { projectId: "other" } }))[0]).toBe(join(base, "P", "sources"));
-    expect(mediaWarmReads(deps, job({}))).toEqual([join(base, "lib"), join(base, "data", "fonts")]);
+    expect(await mediaWarmReads(deps, job({ params: { projectId: "p1" } }))).toEqual([join(base, "P", "sources"), join(base, "lib"), join(base, "data", "fonts")]);
+    expect((await mediaWarmReads(deps, job({ project: "p1", params: { projectId: "other" } })))[0]).toBe(join(base, "P", "sources"));
+    expect(await mediaWarmReads(deps, job({}))).toEqual([join(base, "lib"), join(base, "data", "fonts")]);
   });
 });

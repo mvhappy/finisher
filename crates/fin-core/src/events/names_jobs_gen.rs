@@ -6,6 +6,7 @@
 pub(super) const MEDIA_JOB_KINDS: &[&str] = &[
     "media.capabilities",
     "media.encoderQuality",
+    "media.exportCheck",
     "media.frames",
     "media.listen",
     "media.look",

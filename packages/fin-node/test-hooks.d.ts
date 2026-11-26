@@ -11,6 +11,8 @@ export declare const testHooks:
         path: string,
         opts?: { seconds?: number; fps?: number; audio?: boolean; sampleRate?: number },
       ): void;
+      /** Writes an export of `frames` frames as a render worker writes one (AV1 320x180 at 30000/1001 fps, Opus) to the new file `path`; returns the worker's report of it (#778). */
+      writeExportFixture(path: string, frames: number): import("@finisher/core-types").ExportReport;
       /** macOS: the paths process `pid` holds open or mapped (`proc_pidinfo`); throws `IO_ERROR` when they cannot be read, and elsewhere. */
       heldPaths(pid: number): string[];
       /** While `hang` is true the stat of library root `root` blocks, as on a dead hard mount. */

@@ -25,7 +25,7 @@
 //   tried again at the next open or commit.
 import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
-import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
+import { type MediaCache, mediaProxyPlan } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
 import { Context, Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
@@ -205,15 +205,20 @@ export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly cap
 /**
  * `e` with the absolute `path` of asset `asset`'s file kept out of it (Task 15's review): fin-node's
  * probe names the file it could not read, which no answer passes on; `details.asset` says which.
+ * The limiter's `mount` (#218, a prefix of the path) goes the same way; the server log keeps both.
  */
 export function scrubPath(e: FinError, path: string, asset: string): FinError {
-  const hide = (v: string): string => v.split(path).join(`asset ${asset}'s file`);
-  const details = isObj(e.details) ? Object.fromEntries(Object.entries(e.details).filter(([k]) => k !== "path").map(([k, v]) => [k, typeof v === "string" ? hide(v) : v])) : {};
+  const mount = isObj(e.details) && typeof e.details.mount === "string" && e.details.mount !== "" ? e.details.mount : undefined;
+  const hide = (v: string): string => {
+    const out = v.split(path).join(`asset ${asset}'s file`);
+    return mount === undefined ? out : out.split(mount).join(`the volume of asset ${asset}'s file`);
+  };
+  const details = isObj(e.details) ? Object.fromEntries(Object.entries(e.details).filter(([k]) => k !== "path" && k !== "mount").map(([k, v]) => [k, typeof v === "string" ? hide(v) : v])) : {};
   return finErrorRaw(e.code, hide(e.message), { ...details, asset }, e.fix === undefined ? undefined : hide(e.fix));
 }
 
 export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
-  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }), probeFile);
+  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }));
   const log = deps.log ?? (() => {});
   /** The source codec and duration of a file, by path and fingerprint (a new fingerprint probes again). */
   const codecs = new Map<string, { readonly codec: string; readonly audio?: SourceAudio; readonly duration?: string }>();

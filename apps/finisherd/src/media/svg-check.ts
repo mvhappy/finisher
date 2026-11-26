@@ -48,7 +48,7 @@
 // of the fingerprint would submit the same stale font, so a look's search for one ends (#584).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { RenderManifest, SvgCheckResult, SvgChecked, SvgChecks as SvgChecksFile, SvgFace } from "@finisher/core-types";
@@ -64,6 +64,7 @@ import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { type FaceSource, facesFor, facesKey, facesRefused, faceSources, sortedFaces } from "./svg-faces.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { readBinding } from "../jobs/materialiser.ts";
+import { ORIGINAL_FS, type OriginalFs } from "./original-fs.ts";
 
 /** How long `asset.probe` waits for a check: its queue time and its own few seconds, a second
  * run after a lost staging included (one deadline, `deadline.ts`; D4). */
@@ -87,8 +88,9 @@ export interface SvgCheckDeps {
   /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`, also the backstop's: #569) and the store's bound (`SVG_VERDICTS_KEPT`). */
   readonly hungBackoffMs?: number;
   readonly keep?: number;
-  /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it). */
+  /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it), and the limiter its reads of originals run under (#218; tests: deadlines). */
   readonly stage?: (path: string, stage: string) => Promise<string>;
+  readonly originals?: OriginalFs;
   /** The check's deadline (tests); default [`SVG_CHECK_WAIT_MS`]. */
   readonly waitMs?: number;
   /** The server's looks' queue, shared with the template checks (`wiring.ts`); else one of its own, of `queueMax` (tests). */
@@ -191,7 +193,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   const ensuring = new Map<string, Promise<EnsureOutcome>>();
   /** Looks' back-off after a hang, a sampler's kill or an interruption, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
-  const stageProbe = deps.stage ?? probe;
+  const originals = deps.originals ?? ORIGINAL_FS;
+  const stageProbe = (path: string, stage: string) => originals.call(path, () => (deps.stage ?? probe)(path, stage), { kind: "probe" });
   /** Looks' checks, whole and one at a time (module docs). */
   const looks = deps.looks ?? makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
   /** Stagings and in-place hashes, one at a time: each reads a whole file on the libuv pool. */
@@ -376,8 +379,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
    */
   const hashInPlace = (path: string): Promise<string | undefined> => {
     const hashed = staging.then(async () => {
-      const st = await lstat(path);
-      return st.isFile() && st.size <= SVG_CHECK_MAX_BYTES ? stagedBlake3(path) : undefined;
+      const st = await originals.lstat(path);
+      return st.isFile() && st.size <= SVG_CHECK_MAX_BYTES ? originals.call(path, () => stagedBlake3(path), { kind: "read" }) : undefined;
     });
     staging = hashed.catch(() => undefined);
     return hashed.catch(() => undefined);
@@ -444,7 +447,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         // bytes (`blake3`, hashed from a regular file) are staged only from one (6D's `lstat` rule,
         // as `hashInPlace`; #277): a link, a FIFO or a device at the `lstat` is refused unopened. A
         // link swapped in after it is followed, but the staged bytes carry their own BLAKE3.
-        const copied = staging.then(async () => (blake3 !== undefined && !(await lstat(path)).isFile() ? undefined : stageProbe(path, stage)));
+        const copied = staging.then(async () => (blake3 !== undefined && !(await originals.lstat(path)).isFile() ? undefined : stageProbe(path, stage)));
         staging = copied.catch(() => undefined);
         const out = await copied;
         if (out === undefined) return { kind: "changed" };

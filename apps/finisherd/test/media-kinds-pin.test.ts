@@ -45,7 +45,7 @@ const full = {
 };
 
 const family = (...hooks: string[]) => ({ family: "media", hooks: ["warmReads", ...hooks] });
-const base = ["media.look@1", "media.capabilities@2", "media.encoderQuality@1", "media.probe@1"];
+const base = ["media.look@1", "media.capabilities@2", "media.encoderQuality@1", "media.probe@1", "media.exportCheck@1"];
 const producer = testHooks === undefined ? [] : ["media.testMatteProducer@1"];
 const onBranchProxy = ["media.probeDeep@1", "media.proxy@1", "media.thumbs@1", "media.frames@1", "media.previewFrames@1", "media.pcm@1", "media.waveform@1", "media.listen@1", "media.render@1"];
 
@@ -118,6 +118,7 @@ describe("media kinds", () => {
       checking: fullProxy.checking,
       hooks: every.renderHooks,
       swept: every.exportsSwept,
+      mediaProbes: every.mediaProbes,
       projects: { onBranch, dirOf },
     });
     expect(renderKindDeps({ serverData: "/sd", projects: { prepareMediaJob: unused, dirOf, onBranch } })).toStrictEqual({ serverData: "/sd", projects: { onBranch, dirOf } });

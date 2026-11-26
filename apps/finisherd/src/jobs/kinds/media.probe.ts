@@ -44,7 +44,7 @@ export interface MediaProbeHost {
   readonly path: string;
 }
 
-const isHost = (h: unknown): h is MediaProbeHost => typeof (h as Partial<MediaProbeHost> | null)?.path === "string";
+export const isHost = (h: unknown): h is MediaProbeHost => typeof (h as Partial<MediaProbeHost> | null)?.path === "string";
 
 /** The request that binds the job's one input (module docs). */
 export function probeRequest(p: MediaProbeParams, host: unknown): MaterialiseRequest {
@@ -53,12 +53,21 @@ export function probeRequest(p: MediaProbeParams, host: unknown): MaterialiseReq
     return libraryRequest(file, (root) => libraryFileReads({ root, rel: file.rel }));
   }
   if (!isHost(host)) throw finError("JOB_FAILED", "a media.probe job carries no file to probe", { reason: "noHost" });
+  return pathRequest(p.fingerprint, host.path);
+}
+
+/**
+ * The request that binds the file at `path` (canonical, absolute) as the input `asset:probe`,
+ * whose content the materialiser checks against `fingerprint` before it grants it (`media.probe`
+ * and `media.exportCheck`).
+ */
+export function pathRequest(fingerprint: string, path: string): MaterialiseRequest {
   const name = `asset:${MEDIA_PROBE_ASSET}`;
   return {
-    inputs: { version: 1, inputs: [{ name, kind: "file", source: { type: "asset", asset: MEDIA_PROBE_ASSET, legacy: true }, identity: { fingerprint: p.fingerprint } }] },
+    inputs: { version: 1, inputs: [{ name, kind: "file", source: { type: "asset", asset: MEDIA_PROBE_ASSET, legacy: true }, identity: { fingerprint } }] },
     // An absolute `legacy` path is found by itself; the roots only have to exist.
-    roots: JSON.stringify({ project: dirname(host.path), libraries: {}, folders: {} }),
-    legacy: { [MEDIA_PROBE_ASSET]: host.path },
+    roots: JSON.stringify({ project: dirname(path), libraries: {}, folders: {} }),
+    legacy: { [MEDIA_PROBE_ASSET]: path },
   };
 }
 

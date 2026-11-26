@@ -22,6 +22,7 @@ import { attempt, finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportDestination, exportDestination } from "./destination.ts";
 import { freeBytes } from "./space.ts";
+import { ORIGINAL_FS } from "./original-fs.ts";
 
 /**
  * The item kinds the export path cannot draw yet: an export renders through `fin-workers`'
@@ -151,7 +152,8 @@ export interface ExportPreflight {
 export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPreflightRequest): Effect.Effect<ExportPreflight, FinError> {
   return Effect.gen(function* () {
     const render = yield* deps.projects.onBranch<RenderFacts>(req.projectId, req.branch, (engine, branch, roots) =>
-      engine.renderFacts(roots, branch, req.timeline, req.from ?? null, req.to ?? null, req.rev === undefined ? null : { rev: req.rev }),
+      // It reads every original's headers on the libuv pool: one place under the limiter for originals (#218).
+      ORIGINAL_FS.call(`the render facts of timeline ${req.timeline}`, () => engine.renderFacts(roots, branch, req.timeline, req.from ?? null, req.to ?? null, req.rev === undefined ? null : { rev: req.rev }), { kind: "batch", mark: false }),
     );
     const dir = deps.projects.dirOf(req.projectId);
     if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${req.projectId} is not open here`, { projectId: req.projectId }));
