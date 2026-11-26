@@ -46,6 +46,9 @@ export interface RuleSource {
   prefetch?(ctx: RuleContext): Promise<FileSnapshot>;
 }
 
+/** What `prefetch` holds an untrusted project's files as (never read). */
+const UNTRUSTED = "untrusted";
+
 /** The project ids of a call (`RuleContext`): the session's first. */
 const idsOf = (ctx: RuleContext): string[] => [...new Set([...(ctx.session === undefined ? [] : [ctx.session.projectId]), ...(ctx.projectIds ?? [])])];
 
@@ -99,16 +102,30 @@ export class LayeredRules implements RuleSource {
     const snap = await prefetchFiles(trusted.flatMap((d) => projectFiles(d)), this.#d.worker);
     if (untrusted.length === 0) return snap;
     // With no trust row neither file applies (`trust.ts`): never read, so a dead mount there denies nothing (held unread: no prune).
+    // A path a trusted project reads too (two ids, one folder) keeps its read: never the placeholder (#530 re-check).
     const files = new Map(snap.files);
-    for (const d of untrusted) for (const f of projectFiles(d)) files.set(f.path, { error: "untrusted" });
+    for (const d of untrusted) for (const f of projectFiles(d)) if (!files.has(f.path)) files.set(f.path, { error: UNTRUSTED });
     return { ...snap, files };
+  }
+
+  /** Whether a project of `ctx` has a trust row now but its files were held unread as untrusted at `prefetch` (trusted since): late. */
+  #trustedSince(ctx: RuleContext, files: FileSnapshot): boolean {
+    return idsOf(ctx).some((id) => {
+      const dir = this.#d.dirOf(id);
+      if (dir === undefined || this.#d.store.trustOf(id) === undefined) return false;
+      return projectFiles(dir).some((f) => {
+        const got = files.files.get(f.path);
+        return got !== undefined && "error" in got && got.error === UNTRUSTED;
+      });
+    });
   }
 
   layers(ctx: RuleContext): Layered {
     if (ctx.files === undefined) return this.#layers(ctx);
     const files = ctx.files;
     const layered = withSnapshot(files, () => this.#layers(ctx));
-    if (!files.late) return layered;
+    // Trusted between `prefetch` and now: its files were never read for this decision, so it is late too.
+    if (!files.late && !this.#trustedSince(ctx, files)) return layered;
     // Not read in time (a project on a mount that does not answer): denied, late, never decided without its rules.
     return { ...layered, rules: [unreadable("project", RULES_FILE), ...layered.rules], late: { what: "rulesFile" } };
   }
