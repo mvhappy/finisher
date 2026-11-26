@@ -79,6 +79,10 @@ impl Fx {
     }
 
     fn reference(&mut self, name: &str) {
+        self.reference_as("ref", name);
+    }
+
+    fn reference_as(&mut self, tx_id: &str, name: &str) {
         let op = fin_core::AssetAdd::media(
             "$a",
             AssetLocation::project(format!("assets/{name}")),
@@ -96,10 +100,10 @@ impl Fx {
         );
         self.store
             .commit(Tx {
-                tx_id: "ref".into(),
+                tx_id: tx_id.into(),
                 author: "test".into(),
                 branch: MAIN.into(),
-                base_rev: 0,
+                base_rev: self.store.head(MAIN),
                 schema_version: SCHEMA_VERSION,
                 args_hash: None,
                 via: None,
@@ -527,4 +531,556 @@ fn a_leftover_probe_older_than_the_minimum_age_is_removed() {
     let r = sweep(&mut f.store, 0).unwrap();
     assert_eq!(r.removed.len(), 1);
     assert!(!fs::exists(&p).unwrap());
+}
+
+// --- Own-placed mattes on storage that is not local (#363, owner decision 2026-11-26) ---
+
+impl Fx {
+    /// The matte hook's placement of `bytes` (`place_own_matte`): recorded, then placed.
+    fn place_own(&mut self, bytes: &[u8]) -> (String, PathBuf) {
+        let tmp = self.put(".job.tmp", bytes);
+        let store = &self.store;
+        let placed = matte_sweep::place_own_matte(
+            &tmp,
+            &self.assets(),
+            |d| store.note_placed_matte(d).map_err(Into::into),
+            |d| forget(store, d),
+        )
+        .unwrap();
+        fs::remove_file(&tmp).ok();
+        let path = self.assets().join(&placed.name);
+        (placed.name, path)
+    }
+
+    /// The same project, reopened on storage the store takes for a sync folder.
+    fn on_sync_storage(self) -> Fx {
+        let Fx {
+            _tmp,
+            root,
+            dir,
+            store,
+        } = self;
+        store.close().unwrap();
+        let file = dir.join("finisher.project.json");
+        let mut v: Value = serde_json::from_slice(&read(&file)).unwrap();
+        v["storageOverride"] = "sync:dropbox".into();
+        fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        let store = Store::open(&root.join("data"), &dir).unwrap();
+        assert!(store.lease().is_some());
+        Fx {
+            _tmp,
+            root,
+            dir,
+            store,
+        }
+    }
+}
+
+/// Drops `digest` from `store`'s record.
+fn forget(store: &Store, digest: &str) -> Result<(), fin_core::CoreError> {
+    store
+        .forget_placed_mattes(&std::iter::once(digest.to_owned()).collect())
+        .map_err(Into::into)
+}
+
+fn digest_of(name: &str) -> String {
+    name["matte-".len()..name.len() - ".mp4".len()].to_owned()
+}
+
+#[test]
+fn on_sync_storage_an_own_placed_orphan_is_removed() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    assert_eq!(
+        name,
+        format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex())
+    );
+    assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Swept, "{:?}", r.doubts);
+    assert_eq!(r.removed.len(), 1);
+    assert_eq!(r.removed[0].name, name);
+    assert_eq!(r.unrecorded, 0);
+    assert!(!fs::exists(&path).unwrap());
+    // The removed file's entry goes with it.
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn on_sync_storage_an_unrecorded_matte_is_kept() {
+    let mut f = fx().on_sync_storage();
+    // Another machine's matte, synced ahead of the segment naming it.
+    let theirs = f.put(&matte("theirs"), b"their matte");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Kept);
+    assert_eq!(r.doubts, vec!["storageNotLocal".to_owned()]);
+    assert_eq!(r.unrecorded, 1);
+    assert!(fs::exists(&theirs).unwrap());
+    // Beside an own-placed orphan: only that one goes.
+    let (name, own) = f.place_own(b"own matte");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Swept);
+    assert_eq!(r.removed.len(), 1);
+    assert_eq!(r.removed[0].name, name);
+    assert_eq!(r.unrecorded, 1);
+    assert!(!fs::exists(&own).unwrap());
+    assert!(fs::exists(&theirs).unwrap());
+    let lines = f.lines();
+    assert!(
+        lines.iter().all(|l| l["name"] != matte("theirs").as_str()),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn on_local_storage_the_record_changes_nothing() {
+    let mut f = fx();
+    let theirs = f.put(&matte("by hand"), b"x");
+    let (_, own) = f.place_own(b"own matte");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Swept);
+    assert_eq!(r.removed.len(), 2);
+    assert_eq!(r.unrecorded, 0);
+    assert!(!fs::exists(&theirs).unwrap());
+    assert!(!fs::exists(&own).unwrap());
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn an_own_placed_matte_a_committed_asset_add_names_is_kept() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    // The commit took its entry out of the record, in its own transaction.
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty());
+    assert!(fs::exists(&path).unwrap());
+    // On local storage too: referenced.
+    let mut f = fx();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!((r.outcome, r.referenced), (Outcome::Swept, 1));
+    assert!(fs::exists(&path).unwrap());
+}
+
+#[test]
+fn a_named_entry_left_in_the_record_is_dropped_by_a_sweep_and_its_file_kept() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    // Recorded again after its commit (a second job of the same bytes that did not commit).
+    f.store.note_placed_matte(&digest_of(&name)).unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!((r.outcome, r.referenced), (Outcome::Swept, 1));
+    assert!(fs::exists(&path).unwrap());
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn the_record_is_written_before_the_file_appears() {
+    let f = fx().on_sync_storage();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            assert!(!fs::exists(&target).unwrap(), "recorded before it appears");
+            store.note_placed_matte(d).map_err(Into::into)
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert_eq!(placed.name, name);
+    assert!(placed.created);
+    assert!(fs::exists(&target).unwrap());
+    fs::remove_file(&tmp).ok();
+}
+
+#[test]
+fn a_crash_between_the_record_and_the_placement_leaves_only_a_harmless_entry() {
+    let mut f = fx().on_sync_storage();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let store = &f.store;
+    // The record is durable; the process dies before the placement (here: the record's caller
+    // fails after writing it).
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            store.note_placed_matte(d).unwrap();
+            Err(fin_core::CoreError::new("INTERNAL", "crashed"))
+        },
+        |_| panic!("a crash forgets nothing"),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "INTERNAL");
+    fs::remove_file(&tmp).unwrap();
+    assert!(
+        !fs::exists(f.assets().join(&name)).unwrap(),
+        "nothing placed"
+    );
+    assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+    // Harmless: nothing to sweep, nothing removed.
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::None);
+    assert!(r.removed.is_empty());
+    // The next sweep that reads the log drops the entry of a file that is not there.
+    let (other, _) = f.place_own(b"another own matte");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.removed.len(), 1);
+    assert_eq!(r.removed[0].name, other);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    // A replayed hook records and places again, and its commit takes the entry out.
+    let (again, path) = f.place_own(b"own matte");
+    assert_eq!(again, name);
+    f.reference(&again);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    assert!(fs::exists(&path).unwrap());
+}
+
+#[test]
+fn a_failed_record_places_nothing() {
+    let f = fx().on_sync_storage();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |_| Err(fin_core::CoreError::new("DB_ERROR", "disk full")),
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "DB_ERROR");
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    assert!(!fs::exists(f.assets().join(name)).unwrap());
+    assert!(fs::exists(&tmp).unwrap());
+}
+
+#[test]
+fn every_other_doubt_still_keeps_own_placed_files() {
+    // Younger than the minimum age.
+    let mut f = fx().on_sync_storage();
+    let (_, path) = f.place_own(b"own matte");
+    let r = sweep(&mut f.store, 3600).unwrap();
+    assert_eq!((r.outcome, r.young), (Outcome::None, 1));
+    assert!(fs::exists(&path).unwrap());
+    // A failing lease check.
+    f.store.set_test_lease(1, false);
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Kept);
+    assert!(r.doubts.iter().any(|d| d == "leaseCheck"), "{:?}", r.doubts);
+    assert!(
+        r.doubts.iter().any(|d| d == "storageNotLocal"),
+        "{:?}",
+        r.doubts
+    );
+    assert!(fs::exists(&path).unwrap());
+    // The log's doubts, each written into this server's database: a broken sole-writer chain,
+    // an incomplete salvage (a branch that could not be read), a gap in a branch's log.
+    for (code, sql) in [
+        (
+            "otherWriter",
+            "UPDATE meta SET value = 'broken' WHERE key = 'soleWriterEpoch'",
+        ),
+        (
+            "salvageIncomplete",
+            r#"INSERT INTO meta (key, value) VALUES ('salvageIncomplete', '[{"copy":"c.fdb","errors":["x"],"at":0}]')"#,
+        ),
+        ("logGap", "DELETE FROM txs WHERE tx_id = 'ref'"),
+    ] {
+        let mut f = fx().on_sync_storage();
+        let (name, path) = f.place_own(b"own matte");
+        if code == "logGap" {
+            f.reference("other.mp4");
+            f.reference_as("ref2", "other2.mp4");
+            let db = rusqlite::Connection::open(f.store.db_path()).unwrap();
+            db.execute(sql, []).unwrap();
+        } else {
+            let db = rusqlite::Connection::open(f.store.db_path()).unwrap();
+            assert_eq!(db.execute(sql, []).unwrap(), 1, "{code}");
+        }
+        let r = sweep(&mut f.store, 0).unwrap();
+        assert_eq!(r.outcome, Outcome::Kept, "{code}");
+        assert!(r.doubts.iter().any(|d| d == code), "{code}: {:?}", r.doubts);
+        assert!(fs::exists(&path).unwrap(), "{code}");
+        assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+    }
+    // A chain never started: a database without it, opened on sync storage (which may not
+    // start one).
+    let f = fx();
+    let db = rusqlite::Connection::open(f.store.db_path()).unwrap();
+    db.execute("DELETE FROM meta WHERE key = 'soleWriterEpoch'", [])
+        .unwrap();
+    drop(db);
+    let mut f = f.on_sync_storage();
+    let (_, path) = f.place_own(b"own matte");
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Kept);
+    assert!(
+        r.doubts.iter().any(|d| d == "otherWriter"),
+        "{:?}",
+        r.doubts
+    );
+    assert!(fs::exists(&path).unwrap());
+}
+
+// --- A placement never records a file another machine wrote (#363 review) ---
+
+#[test]
+fn a_different_bytes_collision_fails_and_leaves_no_entry() {
+    let mut f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    // Another file under our content name, holding other bytes.
+    let other = f.put(&name, b"other bytes");
+    let tmp = f.put(".job.tmp", b"own matte");
+    let store = &f.store;
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| store.note_placed_matte(d).map_err(Into::into),
+        |d| forget(store, d),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "CONFLICT");
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    assert_eq!(read(&other), b"other bytes");
+    // The sweep on sync storage keeps it.
+    fs::remove_file(&tmp).unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty());
+    assert!(fs::exists(&other).unwrap());
+}
+
+#[test]
+fn a_collision_that_appears_after_the_record_fails_and_drops_the_new_entry() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            let noted = store.note_placed_matte(d).map_err(Into::into);
+            // Synced in between the record and the placement.
+            fs::write(&target, b"other bytes").unwrap();
+            noted
+        },
+        |d| forget(store, d),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "CONFLICT");
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_entry_removal_returns_the_placement_error_and_leaves_the_entry() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let mut forgets = 0;
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            let noted = store.note_placed_matte(d).map_err(Into::into);
+            fs::write(&target, b"other bytes").unwrap();
+            noted
+        },
+        |_| {
+            forgets += 1;
+            Err(fin_core::CoreError::new("DB_ERROR", "disk full"))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.code, "CONFLICT",
+        "the placement's error, not the removal's"
+    );
+    assert_eq!(forgets, 1);
+    assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+}
+
+#[test]
+fn a_same_bytes_foreign_file_is_reused_but_never_recorded() {
+    let mut f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    // Another machine's byte-identical matte, already here.
+    let theirs = f.put(&name, b"own matte");
+    let (placed, _) = f.place_own(b"own matte");
+    assert_eq!(placed, name);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty());
+    assert!(fs::exists(&theirs).unwrap());
+    // One that arrives between the record and the placement: the new entry goes again.
+    let f = fx().on_sync_storage();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            let noted = store.note_placed_matte(d).map_err(Into::into);
+            fs::write(&target, b"own matte").unwrap();
+            noted
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert!(!placed.created);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn a_replay_reusing_our_own_recorded_orphan_keeps_its_entry() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    // The hook crashed before its commit; its replay places the same bytes again.
+    let (again, _) = f.place_own(b"own matte");
+    assert_eq!(again, name);
+    assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.removed.len(), 1);
+    assert!(!fs::exists(&path).unwrap());
+}
+
+// --- Review 2 (#363) ---
+
+#[test]
+fn a_leftover_entry_never_claims_an_identical_file_that_arrives_before_the_placement() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    // A crash after the record and before the placement left the entry.
+    f.store.note_placed_matte(&digest_of(&name)).unwrap();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    // The replay: another machine's identical file arrives after its existence check.
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            fs::write(&target, b"own matte").unwrap();
+            store.note_placed_matte(d).map_err(Into::into)
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert!(!placed.created);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn same_bytes_arriving_between_the_check_and_the_record_are_never_recorded() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            fs::write(&target, b"own matte").unwrap();
+            store.note_placed_matte(d).map_err(Into::into)
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert!(!placed.created);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn an_undone_asset_add_whose_entry_was_dropped_keeps_its_file() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    f.store
+        .undo(fin_store::HistoryReq {
+            tx_id: "u1".into(),
+            author: "test".into(),
+            stack: None,
+            branch: MAIN.into(),
+            dry_run: false,
+            args_hash: None,
+            to: None,
+            after_seq: None,
+        })
+        .unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty(), "{r:?}");
+    assert!(fs::exists(&path).unwrap());
+    // On local storage the undone record still names it.
+    let mut f = fx();
+    let (name, path) = f.place_own(b"own matte");
+    f.reference(&name);
+    f.store
+        .undo(fin_store::HistoryReq {
+            tx_id: "u1".into(),
+            author: "test".into(),
+            stack: None,
+            branch: MAIN.into(),
+            dry_run: false,
+            args_hash: None,
+            to: None,
+            after_seq: None,
+        })
+        .unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.referenced, 1);
+    assert!(fs::exists(&path).unwrap());
+}
+
+#[test]
+fn a_database_restored_from_before_a_commit_keeps_the_committed_matte() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    let db = f.store.db_path().to_path_buf();
+    let backup = f.root.join("backup.fdb");
+    // A backup with the entry and without the commit (VACUUM INTO: one consistent file).
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute("VACUUM INTO ?1", [backup.to_string_lossy()])
+            .unwrap();
+    }
+    f.reference(&name);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    let Fx {
+        _tmp,
+        root,
+        dir,
+        store,
+    } = f;
+    store.close().unwrap();
+    // The restore: the old database back under the same server id.
+    for ext in ["-wal", "-shm"] {
+        let p = PathBuf::from(format!("{}{ext}", db.display()));
+        if fs::exists(&p).unwrap() {
+            fs::remove_file(&p).unwrap();
+        }
+    }
+    fs::copy(&backup, &db).unwrap();
+    let mut store = Store::open(&root.join("data"), &dir).unwrap();
+    assert!(
+        store.placed_mattes().unwrap().contains(&digest_of(&name)),
+        "the restored record holds the old entry"
+    );
+    let r = sweep(&mut store, 0).unwrap();
+    // The open imported the commit's segment from the folder: the log names the matte.
+    assert_eq!((r.outcome, r.referenced), (Outcome::Swept, 1), "{r:?}");
+    assert!(r.removed.is_empty(), "{r:?}");
+    assert!(fs::exists(&path).unwrap());
+    drop(_tmp);
 }

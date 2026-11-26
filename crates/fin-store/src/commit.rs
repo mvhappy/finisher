@@ -298,6 +298,8 @@ fn plan(
     let author = tx.author.clone();
     #[cfg(any(test, feature = "test-hooks"))]
     probe::mark(1);
+    // A matte this server placed is referenced from here on (#363): its record entry goes.
+    crate::placed_mattes::forget_named(txn, &tx)?;
     let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,

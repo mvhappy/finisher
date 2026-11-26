@@ -187,7 +187,8 @@ pub(crate) fn note_segment_writer(conn: &Connection, id: &str) -> Result<(), Sto
 
 /// Keeps only `id` in [`server_ids`]: `id` was minted by a copy-class renewal, so every other
 /// id there is from before the copy and its segments are not this device's
-/// (`crate::server_id::copied`, spec 4 §4.9.2 "Privacy"). Idempotent.
+/// (`crate::server_id::copied`, spec 4 §4.9.2 "Privacy"); the record of placed mattes goes
+/// with them. Idempotent.
 pub(crate) fn forget_past_server_ids(conn: &Connection, id: &str) -> Result<(), StoreError> {
     let ids = server_ids(conn)?;
     if ids.iter().any(|i| i != id) {
@@ -198,7 +199,8 @@ pub(crate) fn forget_past_server_ids(conn: &Connection, id: &str) -> Result<(), 
             .collect();
         set_meta(conn, "serverIds", &serde_json::to_string(&kept)?)?;
     }
-    Ok(())
+    // The record of placed mattes is a past id's too (#363).
+    crate::placed_mattes::clear(conn)
 }
 
 /// Adds `id` to [`server_ids`].
