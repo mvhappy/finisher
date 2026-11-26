@@ -37,8 +37,9 @@ pub(crate) const PLACED_MATTES: &str = "placedMattes";
 
 impl Store {
     /// Records, durably, that this server is about to place `assets/matte-<digest>.mp4`
-    /// (module docs). `digest` is 64 lower-case hex digits (`INVALID_REQUEST` otherwise).
-    pub fn note_placed_matte(&self, digest: &str) -> Result<(), StoreError> {
+    /// (module docs); `true` when it was not recorded before. `digest` is 64 lower-case hex
+    /// digits (`INVALID_REQUEST` otherwise).
+    pub fn note_placed_matte(&self, digest: &str) -> Result<bool, StoreError> {
         if !is_digest(digest) {
             return Err(CoreError::new(
                 "INVALID_REQUEST",
@@ -48,10 +49,11 @@ impl Store {
             .into());
         }
         let mut set = recorded(&self.conn)?;
-        if set.insert(digest.to_owned()) {
-            write(&self.conn, &set)?;
+        if !set.insert(digest.to_owned()) {
+            return Ok(false);
         }
-        Ok(())
+        write(&self.conn, &set)?;
+        Ok(true)
     }
 
     /// The digests of the mattes this server recorded as placed (module docs).

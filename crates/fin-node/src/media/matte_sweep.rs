@@ -46,15 +46,28 @@ impl Engine {
     ) -> Result<Object<'e>> {
         let store = self.inner.clone();
         self.offload(env, move || {
-            let placed = sweep::place_own_matte(Path::new(&from), Path::new(&assets), |d| {
-                let mut noted = Ok(());
+            let on_store = |f: &mut dyn FnMut(&mut fin_store::Store)| {
                 with_store(&store, |s| {
-                    noted = s.note_placed_matte(d).map_err(Into::into);
+                    f(s);
                     Ok(())
                 })
-                .map_err(|_| closed("closed"))?;
-                noted
-            })
+                .map_err(|_| closed("closed"))
+            };
+            let placed = sweep::place_own_matte(
+                Path::new(&from),
+                Path::new(&assets),
+                |d| {
+                    let mut noted = Ok(false);
+                    on_store(&mut |s| noted = s.note_placed_matte(d).map_err(Into::into))?;
+                    noted
+                },
+                |d| {
+                    let mut forgot = Ok(());
+                    let one = std::iter::once(d.to_owned()).collect();
+                    on_store(&mut |s| forgot = s.forget_placed_mattes(&one).map_err(Into::into))?;
+                    forgot
+                },
+            )
             .map_err(reject)?;
             encode(&json!({ "name": placed.name, "created": placed.created }))
         })

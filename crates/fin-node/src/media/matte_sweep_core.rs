@@ -284,19 +284,47 @@ pub fn sweep_with(
 
 /// The matte hook's placement (#363, owner decision 2026-11-26): the host's own finished,
 /// synced file `from` into `assets` as `matte-<blake3>.mp4` (fin-store's write-once chain),
-/// its digest given to `record` first, so no file appears under a name `record` did not take
-/// (the record this server's sweep on storage that is not local trusts). A failed record
-/// places nothing; a crash after it leaves only an entry (the next sweep that reads the log
-/// drops it).
+/// its digest given to `note` first (`true`: newly recorded), so no file appears under a name
+/// `note` did not take (the record this server's sweep on storage that is not local trusts).
+/// A failed record places nothing; a crash after it leaves only an entry (the next sweep that
+/// reads the log drops it).
+///
+/// A file another machine wrote is never left in the record:
+/// - a file already under the name (or one whose presence cannot be told) is reused and not
+///   recorded: if it is ours, a replay's of our own orphan, its entry is there already (an
+///   entry goes only with its file, or once the log names it), so recording it again could
+///   only claim another machine's copy;
+/// - a placement that finds one only after the record (synced in between: `created` false)
+///   drops the entry it just made (`forget`);
+/// - a failed placement drops the entry it made, and any entry of the name when the name holds
+///   other bytes (`CONFLICT`: not our file), before it returns its error. A failed `forget`
+///   leaves the entry (the sweep's log check still protects a named file) and the
+///   placement's own result stands (a reuse's commit drops the entry in its transaction).
 pub fn place_own_matte(
     from: &Path,
     assets: &Path,
-    record: impl FnOnce(&str) -> Result<(), CoreError>,
+    note: impl FnOnce(&str) -> Result<bool, CoreError>,
+    forget: impl FnOnce(&str) -> Result<(), CoreError>,
 ) -> Result<fin_store::fsio::Placed, CoreError> {
     let hash = fin_store::fsio::blake3_file(from).map_err(place_error(assets))?;
-    record(&hash)?;
-    fin_store::fsio::place_hashed(from, assets, &format!("matte-{hash}.mp4"), &hash)
-        .map_err(place_error(assets))
+    let name = format!("matte-{hash}.mp4");
+    let there = std::fs::exists(assets.join(&name)).unwrap_or(true);
+    let fresh = !there && note(&hash)?;
+    match fin_store::fsio::place_hashed(from, assets, &name, &hash) {
+        Ok(placed) => {
+            if fresh && !placed.created {
+                let _ = forget(&hash);
+            }
+            Ok(placed)
+        }
+        Err(e) => {
+            let e = place_error(assets)(e);
+            if fresh || e.code == "CONFLICT" {
+                let _ = forget(&hash);
+            }
+            Err(e)
+        }
+    }
 }
 
 /// A placement's I/O error as `placeContentOnce` answers it: `CONFLICT {reason:

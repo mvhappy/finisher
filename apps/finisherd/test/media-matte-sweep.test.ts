@@ -11,7 +11,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
 import type { BranchCreated } from "@finisher/core-types";
-import { testHooks } from "@finisher/fin-node";
+import { blake3Hex, testHooks } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
@@ -168,6 +168,18 @@ describe("the orphan matte sweep at project open (#363)", () => {
       expect(existsSync(theirs)).toBe(true);
       // Only another machine's: kept, and the report says why.
       expect(await sweeper(r).atOpen(projectId)).toMatchObject({ outcome: "kept", doubts: ["storageNotLocal"], unrecorded: 1 });
+      expect(existsSync(theirs)).toBe(true);
+    });
+
+    test("another machine's byte-identical matte is reused but never recorded, so never swept", async () => {
+      const r = await registry();
+      const { projectId, dir } = await project(r);
+      await onSync(r, projectId, dir);
+      const theirs = place(dir, `matte-${blake3Hex(Buffer.from("own matte"))}.mp4`);
+      writeFileSync(theirs, "own matte");
+      expect(await placeOwn(r, projectId, dir, "own matte")).toBe(theirs);
+      await aged();
+      expect(await sweeper(r).atOpen(projectId)).toMatchObject({ outcome: "kept", doubts: ["storageNotLocal"], unrecorded: 1, removed: [] });
       expect(existsSync(theirs)).toBe(true);
     });
 

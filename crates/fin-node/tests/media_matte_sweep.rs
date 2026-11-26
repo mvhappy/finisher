@@ -540,9 +540,12 @@ impl Fx {
     fn place_own(&mut self, bytes: &[u8]) -> (String, PathBuf) {
         let tmp = self.put(".job.tmp", bytes);
         let store = &self.store;
-        let placed = matte_sweep::place_own_matte(&tmp, &self.assets(), |d| {
-            store.note_placed_matte(d).map_err(Into::into)
-        })
+        let placed = matte_sweep::place_own_matte(
+            &tmp,
+            &self.assets(),
+            |d| store.note_placed_matte(d).map_err(Into::into),
+            |d| forget(store, d),
+        )
         .unwrap();
         fs::remove_file(&tmp).ok();
         let path = self.assets().join(&placed.name);
@@ -571,6 +574,13 @@ impl Fx {
             store,
         }
     }
+}
+
+/// Drops `digest` from `store`'s record.
+fn forget(store: &Store, digest: &str) -> Result<(), fin_core::CoreError> {
+    store
+        .forget_placed_mattes(&std::iter::once(digest.to_owned()).collect())
+        .map_err(Into::into)
 }
 
 fn digest_of(name: &str) -> String {
@@ -675,10 +685,15 @@ fn the_record_is_written_before_the_file_appears() {
     let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
     let target = f.assets().join(&name);
     let store = &f.store;
-    let placed = matte_sweep::place_own_matte(&tmp, &f.assets(), |d| {
-        assert!(!fs::exists(&target).unwrap(), "recorded before it appears");
-        store.note_placed_matte(d).map_err(Into::into)
-    })
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            assert!(!fs::exists(&target).unwrap(), "recorded before it appears");
+            store.note_placed_matte(d).map_err(Into::into)
+        },
+        |d| forget(store, d),
+    )
     .unwrap();
     assert_eq!(placed.name, name);
     assert!(placed.created);
@@ -694,10 +709,15 @@ fn a_crash_between_the_record_and_the_placement_leaves_only_a_harmless_entry() {
     let store = &f.store;
     // The record is durable; the process dies before the placement (here: the record's caller
     // fails after writing it).
-    let e = matte_sweep::place_own_matte(&tmp, &f.assets(), |d| {
-        store.note_placed_matte(d).unwrap();
-        Err(fin_core::CoreError::new("INTERNAL", "crashed"))
-    })
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            store.note_placed_matte(d).unwrap();
+            Err(fin_core::CoreError::new("INTERNAL", "crashed"))
+        },
+        |_| panic!("a crash forgets nothing"),
+    )
     .unwrap_err();
     assert_eq!(e.code, "INTERNAL");
     fs::remove_file(&tmp).unwrap();
@@ -728,9 +748,12 @@ fn a_crash_between_the_record_and_the_placement_leaves_only_a_harmless_entry() {
 fn a_failed_record_places_nothing() {
     let f = fx().on_sync_storage();
     let tmp = f.put(".job.tmp", b"own matte");
-    let e = matte_sweep::place_own_matte(&tmp, &f.assets(), |_| {
-        Err(fin_core::CoreError::new("DB_ERROR", "disk full"))
-    })
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |_| Err(fin_core::CoreError::new("DB_ERROR", "disk full")),
+        |_| Ok(()),
+    )
     .unwrap_err();
     assert_eq!(e.code, "DB_ERROR");
     let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
@@ -804,4 +827,129 @@ fn every_other_doubt_still_keeps_own_placed_files() {
         r.doubts
     );
     assert!(fs::exists(&path).unwrap());
+}
+
+// --- A placement never records a file another machine wrote (#363 review) ---
+
+#[test]
+fn a_different_bytes_collision_fails_and_leaves_no_entry() {
+    let mut f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    // Another file under our content name, holding other bytes.
+    let other = f.put(&name, b"other bytes");
+    let tmp = f.put(".job.tmp", b"own matte");
+    let store = &f.store;
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| store.note_placed_matte(d).map_err(Into::into),
+        |d| forget(store, d),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "CONFLICT");
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    assert_eq!(read(&other), b"other bytes");
+    // The sweep on sync storage keeps it.
+    fs::remove_file(&tmp).unwrap();
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty());
+    assert!(fs::exists(&other).unwrap());
+}
+
+#[test]
+fn a_collision_that_appears_after_the_record_fails_and_drops_the_new_entry() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            let noted = store.note_placed_matte(d).map_err(Into::into);
+            // Synced in between the record and the placement.
+            fs::write(&target, b"other bytes").unwrap();
+            noted
+        },
+        |d| forget(store, d),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "CONFLICT");
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_entry_removal_returns_the_placement_error_and_leaves_the_entry() {
+    let f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let mut forgets = 0;
+    let e = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            let noted = store.note_placed_matte(d).map_err(Into::into);
+            fs::write(&target, b"other bytes").unwrap();
+            noted
+        },
+        |_| {
+            forgets += 1;
+            Err(fin_core::CoreError::new("DB_ERROR", "disk full"))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.code, "CONFLICT",
+        "the placement's error, not the removal's"
+    );
+    assert_eq!(forgets, 1);
+    assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+}
+
+#[test]
+fn a_same_bytes_foreign_file_is_reused_but_never_recorded() {
+    let mut f = fx().on_sync_storage();
+    let name = format!("matte-{}.mp4", blake3::hash(b"own matte").to_hex());
+    // Another machine's byte-identical matte, already here.
+    let theirs = f.put(&name, b"own matte");
+    let (placed, _) = f.place_own(b"own matte");
+    assert_eq!(placed, name);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert!(r.removed.is_empty());
+    assert!(fs::exists(&theirs).unwrap());
+    // One that arrives between the record and the placement: the new entry goes again.
+    let f = fx().on_sync_storage();
+    let tmp = f.put(".job.tmp", b"own matte");
+    let target = f.assets().join(&name);
+    let store = &f.store;
+    let placed = matte_sweep::place_own_matte(
+        &tmp,
+        &f.assets(),
+        |d| {
+            let noted = store.note_placed_matte(d).map_err(Into::into);
+            fs::write(&target, b"own matte").unwrap();
+            noted
+        },
+        |d| forget(store, d),
+    )
+    .unwrap();
+    assert!(!placed.created);
+    assert!(f.store.placed_mattes().unwrap().is_empty());
+}
+
+#[test]
+fn a_replay_reusing_our_own_recorded_orphan_keeps_its_entry() {
+    let mut f = fx().on_sync_storage();
+    let (name, path) = f.place_own(b"own matte");
+    // The hook crashed before its commit; its replay places the same bytes again.
+    let (again, _) = f.place_own(b"own matte");
+    assert_eq!(again, name);
+    assert!(f.store.placed_mattes().unwrap().contains(&digest_of(&name)));
+    let r = sweep(&mut f.store, 0).unwrap();
+    assert_eq!(r.removed.len(), 1);
+    assert!(!fs::exists(&path).unwrap());
 }
