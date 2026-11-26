@@ -63,9 +63,6 @@ use super::render_video::RenderFrames;
 use super::sources::micros_since;
 use super::{Warm, job_error};
 
-/// The kind's name.
-pub const KIND: &str = "media.render";
-
 /// A job's cancel and progress for the audio phases (in samples), and the book its stage
 /// timings go to (diagnostics on).
 struct AudioJob<'c, 'a>(&'c mut JobCtx<'a>, Option<&'c mut RenderBook>);

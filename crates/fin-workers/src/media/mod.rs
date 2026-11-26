@@ -70,6 +70,7 @@ use fin_compositor::{Compositor, Gpu};
 use fin_jobs::worker::{Family, JobCtx};
 use fin_jobs::{JobError, KindVersion, Retry, StartJob};
 use fin_media::jobs::BackendAvoid;
+use fin_media::jobs::kinds as k;
 use serde_json::Value;
 
 #[cfg(all(test, windows))]
@@ -136,30 +137,38 @@ mod thumbs;
 mod thumbs_source;
 mod wave;
 
-/// The kinds `hello` lists. The `test-hooks` probes (the escape suite's `media.testEscape`,
+/// The kinds `hello` lists, by their descriptors (`fin_media::jobs::kinds`);
+/// `scripts/registries/media-kinds.mjs` checks that every descriptor is listed here and
+/// dispatched below. The `test-hooks` probes (the escape suite's `media.testEscape`,
 /// `escape.rs`, and the export frames' `media.testRenderVideo`, `render_probe.rs`) are not
 /// among them: they are no fin-core kinds and no host ever submits them.
 static KINDS: &[KindVersion] = &[
-    KindVersion::new("media.look", 1),
-    KindVersion::new("media.capabilities", 2),
-    KindVersion::new("media.probeDeep", 1),
-    KindVersion::new("media.probe", 1),
-    KindVersion::new("media.proxy", 1),
-    KindVersion::new("media.thumbs", 1),
-    KindVersion::new("media.frames", 1),
-    KindVersion::new("media.pcm", 1),
-    KindVersion::new("media.waveform", 1),
-    KindVersion::new("media.listen", 1),
-    KindVersion::new("media.shaderCache", 1),
-    KindVersion::new("media.svgCheck", 2),
-    KindVersion::new("media.templateCheck", 2),
-    KindVersion::new("media.templateSizeCheck", 1),
-    KindVersion::new("media.matteEncode", 1),
+    KindVersion::new(k::look::NAME, k::look::VERSION),
+    KindVersion::new(k::capabilities::NAME, k::capabilities::VERSION),
+    KindVersion::new(k::probe_deep::NAME, k::probe_deep::VERSION),
+    KindVersion::new(k::probe::NAME, k::probe::VERSION),
+    KindVersion::new(k::proxy::NAME, k::proxy::VERSION),
+    KindVersion::new(k::thumbs::NAME, k::thumbs::VERSION),
+    KindVersion::new(k::frames::NAME, k::frames::VERSION),
+    KindVersion::new(k::pcm::NAME, k::pcm::VERSION),
+    KindVersion::new(k::waveform::NAME, k::waveform::VERSION),
+    KindVersion::new(k::listen::NAME, k::listen::VERSION),
+    KindVersion::new(k::shader_cache::NAME, k::shader_cache::VERSION),
+    KindVersion::new(k::svg_check::NAME, k::svg_check::VERSION),
+    KindVersion::new(k::template_check::NAME, k::template_check::VERSION),
+    KindVersion::new(
+        k::template_size_check::NAME,
+        k::template_size_check::VERSION,
+    ),
+    KindVersion::new(k::matte_encode::NAME, k::matte_encode::VERSION),
     #[cfg(feature = "test-hooks")]
-    KindVersion::new("media.testMatteProducer", 1),
-    KindVersion::new(render::KIND, 1),
-    KindVersion::new("media.encoderQuality", 1),
-    KindVersion::new(preview_frames::KIND, 1),
+    KindVersion::new(
+        k::test_matte_producer::NAME,
+        k::test_matte_producer::VERSION,
+    ),
+    KindVersion::new(k::render::NAME, k::render::VERSION),
+    KindVersion::new(k::encoder_quality::NAME, k::encoder_quality::VERSION),
+    KindVersion::new(k::preview_frames::NAME, k::preview_frames::VERSION),
 ];
 
 /// The GPU state a warm worker keeps.
@@ -318,36 +327,52 @@ impl Family for MediaFamily {
         // `media.capabilities` probes the full set and opens no source: it leaves a warm look
         // worker's sources (and their avoid set) as they are.
         let avoid = backends::avoid_of(job)?;
-        if job.kind != "media.capabilities" {
+        if job.kind != k::capabilities::NAME {
             self.state.use_avoid(avoid);
         }
         let out = match (job.kind.as_str(), job.kind_version) {
-            ("media.look", 1) => look::run(job, ctx, &mut self.state),
-            ("media.capabilities", 2) => caps::run(job, ctx, &mut self.state),
-            ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
-            ("media.probe", 1) => media_probe::run(job, ctx, &self.state, self.warm),
-            ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
-            ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
-            ("media.frames", 1) => frames::run(job, ctx, &mut self.state),
+            (k::look::NAME, k::look::VERSION) => look::run(job, ctx, &mut self.state),
+            (k::capabilities::NAME, k::capabilities::VERSION) => {
+                caps::run(job, ctx, &mut self.state)
+            }
+            (k::probe_deep::NAME, k::probe_deep::VERSION) => {
+                probe_deep::run(job, ctx, &mut self.state)
+            }
+            (k::probe::NAME, k::probe::VERSION) => {
+                media_probe::run(job, ctx, &self.state, self.warm)
+            }
+            (k::proxy::NAME, k::proxy::VERSION) => proxy::run(job, ctx, &mut self.state),
+            (k::thumbs::NAME, k::thumbs::VERSION) => thumbs::run(job, ctx, &mut self.state),
+            (k::frames::NAME, k::frames::VERSION) => frames::run(job, ctx, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (escape::KIND, 1) => escape::run(job),
             #[cfg(feature = "test-hooks")]
             (render_probe::KIND, 1) => render_probe::run(job, ctx, &mut self.state),
-            ("media.pcm", 1) => pcm::run(job, ctx, &mut self.state),
-            ("media.waveform", 1) => wave::run(job, ctx, &mut self.state),
-            ("media.listen", 1) => listen::run(job, ctx, &mut self.state),
-            ("media.shaderCache", 1) => shader_cache::run(job),
-            ("media.svgCheck", 2) => svg_check::run(job, ctx, self.warm),
-            ("media.templateCheck", 2) => template_check::run(job, ctx, self.warm),
-            ("media.templateSizeCheck", 1) => template_check::run_sized(job, ctx, self.warm),
-            ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
+            (k::pcm::NAME, k::pcm::VERSION) => pcm::run(job, ctx, &mut self.state),
+            (k::waveform::NAME, k::waveform::VERSION) => wave::run(job, ctx, &mut self.state),
+            (k::listen::NAME, k::listen::VERSION) => listen::run(job, ctx, &mut self.state),
+            (k::shader_cache::NAME, k::shader_cache::VERSION) => shader_cache::run(job),
+            (k::svg_check::NAME, k::svg_check::VERSION) => svg_check::run(job, ctx, self.warm),
+            (k::template_check::NAME, k::template_check::VERSION) => {
+                template_check::run(job, ctx, self.warm)
+            }
+            (k::template_size_check::NAME, k::template_size_check::VERSION) => {
+                template_check::run_sized(job, ctx, self.warm)
+            }
+            (k::matte_encode::NAME, k::matte_encode::VERSION) => {
+                matte_encode::run(job, ctx, self.warm, &mut self.state)
+            }
             #[cfg(feature = "test-hooks")]
-            (crate::test_family::matte_producer::KIND, 1) => {
+            (k::test_matte_producer::NAME, k::test_matte_producer::VERSION) => {
                 crate::test_family::matte_producer::run(job, ctx, self.warm)
             }
-            (render::KIND, 1) => render::run(job, ctx, &mut self.state),
-            ("media.encoderQuality", 1) => encoder_quality::run(job, ctx, &mut self.state),
-            (preview_frames::KIND, 1) => preview_frames::run(job, ctx, &mut self.state),
+            (k::render::NAME, k::render::VERSION) => render::run(job, ctx, &mut self.state),
+            (k::encoder_quality::NAME, k::encoder_quality::VERSION) => {
+                encoder_quality::run(job, ctx, &mut self.state)
+            }
+            (k::preview_frames::NAME, k::preview_frames::VERSION) => {
+                preview_frames::run(job, ctx, &mut self.state)
+            }
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",
                 format!("family media has no kind {kind} v{version}"),

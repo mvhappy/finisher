@@ -74,6 +74,7 @@ fn hello_lists_the_media_kinds() {
             "media.look",
             "media.capabilities",
             "media.probeDeep",
+            "media.probe",
             "media.proxy",
             "media.thumbs",
             "media.frames",
