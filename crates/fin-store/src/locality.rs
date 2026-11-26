@@ -1,5 +1,5 @@
 //! Server data only on a known local filesystem (review #4, architecture spec §6.7): a
-//! project's database runs SQLite in WAL mode and holds OS locks (`db.lock`, `lease.lock`),
+//! project's database runs SQLite in WAL mode and holds OS locks (`db.lock`, `beat.lock`),
 //! which are only safe on this machine's own disk. A network share, a FUSE or sync folder, or
 //! a container's overlayfs (which hides the disk under it) is refused with
 //! `SERVER_DATA_NOT_LOCAL` unless the person sets [`ALLOW_NONLOCAL_ENV`]. Symlinks and

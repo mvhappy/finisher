@@ -42,6 +42,11 @@ pub(crate) trait Idle: Send + Sync {
         untrust: &mut dyn FnMut(),
         before_write: &mut dyn FnMut(),
     ) -> Option<Released>;
+
+    /// The table was fenced (its deadline passed, or a twin was found): nothing of it writes the
+    /// lease's record any more, so this process may re-take it at once (`registry`, as a
+    /// project lease whose heartbeat thread ended).
+    fn stopped(&self) {}
 }
 
 /// A held lease's idle window, in its table.

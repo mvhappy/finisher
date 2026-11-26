@@ -10,9 +10,13 @@
 //!   content names the branch). It scopes like a fork.
 //! - A conflict copy of a per-device file under `devices/` (a claim or a claim set) is listed
 //!   only: each device writes its own, so it makes nothing read-only (§4.9.2).
-//! - Any other conflict copy (a Finisher file under a name not its own, a lease file, a copy
-//!   that cannot be read) keeps the project-wide `CONFLICT_COPY` (owner review 2026-11-25,
-//!   fix 5: lease files are stage 3's).
+//! - A conflict copy of a branch's lease record or claim (`leases/<b>.json`,
+//!   `leases/<b>.claim-*`) maps to that branch (U2 stage 3); a copy of a beat
+//!   (`leases/<hash>.beat`) or of a probe (`lease.probe-<hash>`) is listed only: each server
+//!   writes its own.
+//! - Any other conflict copy (a Finisher file under a name not its own, an `OLD_LAYOUT`
+//!   folder's `lease.json` or `lease.claim-*`, any other file in `leases/`, a copy that cannot
+//!   be read) keeps the project-wide `CONFLICT_COPY` (owner review 2026-11-25, fix 5).
 //!
 //! The scopes are recomputed by every import pass ([`compute`]) from the pass's forks and
 //! foreign files. Within one branch `CHAIN_FORK` outranks `CONFLICT_COPY` (§3.7's order),
@@ -73,6 +77,14 @@ pub(crate) fn copy_scope(folder: &dyn SegmentStore, path: &Path, provider: Provi
         && conflict_names::classify_device_file(file).is_some()
     {
         return CopyScope::Listed;
+    }
+    if let [".finisher", crate::lease::names::LEASES_DIR, file] = parts.as_slice() {
+        use crate::lease::names::LeaseFile;
+        return match conflict_names::original_leases_file(file) {
+            Some(LeaseFile::Record(b) | LeaseFile::Claim(b, _)) => CopyScope::Branch(b),
+            Some(LeaseFile::Beat(_)) => CopyScope::Listed,
+            None => CopyScope::Project,
+        };
     }
     let scoped = match parts.as_slice() {
         // A conflicted branch directory.

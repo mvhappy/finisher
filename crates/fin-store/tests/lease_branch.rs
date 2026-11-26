@@ -719,11 +719,11 @@ fn an_unlistable_segment_directory_refuses_the_fallback_floor() {
 // --- through the authority -----------------------------------------------------------------
 
 #[test]
-fn the_folder_authority_dispatches_on_scope_and_project_is_unchanged() {
+fn the_folder_authority_dispatches_on_scope_and_the_project_is_only_observed() {
     let (_t, dot) = folder();
     let c = FakeClock::new();
-    let auth = FolderLeaseAuthority::new(&dot, local(&c), None).for_project(PROJECT);
-    let who = Holder::new(ME, "holder a");
+    let auth = FolderLeaseAuthority::new(&dot, local(&c)).for_project(PROJECT);
+    let who = Holder::new(ME);
     assert!(
         !auth
             .observe(&LeaseScope::Branch("main".into()))
@@ -745,19 +745,19 @@ fn the_folder_authority_dispatches_on_scope_and_project_is_unchanged() {
     );
     assert!(!auth.observe(&LeaseScope::Project).record_present);
     assert!(!dot.join(names::RECORD).exists());
-    // The project lease: lease.json in `.finisher/`, its raw server id, beside the branch's.
+    // The project lease (lease.json) is no longer taken: refused, nothing written.
     let p = auth
         .contender(&LeaseScope::Project, &who)
-        .try_acquire(&mut || Ok(0))
-        .unwrap();
-    assert_eq!(p.epoch(), 1);
+        .try_acquire(&mut || Ok(0));
+    assert!(matches!(p, Err(LeaseState::Lost { .. })), "{p:?}");
+    assert!(!dot.join(names::RECORD).exists());
+    // An older build's lease.json is still observed (a creator waiting for it).
+    fs::write(dot.join(names::RECORD), b"").unwrap();
     assert!(auth.observe(&LeaseScope::Project).record_present);
-    let r = record::decode(&fs::read(dot.join(names::RECORD)).unwrap()).unwrap();
-    assert_eq!(r.server_id, ME);
     assert_eq!(read_record(&dot, "main").server_id, hash(ME));
     // A branch scope without the project id cannot name this server: refused, nothing written.
     let (_t, dot) = folder();
-    let bare = FolderLeaseAuthority::new(&dot, local(&c), None);
+    let bare = FolderLeaseAuthority::new(&dot, local(&c));
     let refused = bare
         .contender(&LeaseScope::Branch("main".into()), &who)
         .try_acquire(&mut || Ok(0));
