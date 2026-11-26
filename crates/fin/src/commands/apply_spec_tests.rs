@@ -146,3 +146,85 @@ fn a_bad_envelope_names_its_index() {
         assert_eq!(e.details["field"], field, "{bad}: {e:?}");
     }
 }
+
+fn paper_edit(edit: Value) -> Result<Edit, CoreError> {
+    parse(&spec(vec![edit]).to_string())
+        .unwrap()
+        .map(|mut s| s.edits.remove(0))
+        .map_err(|(i, e)| {
+            assert_eq!(i, 0);
+            e
+        })
+}
+
+/// Task 5: a paper edit's envelope, `{cmd: "paper", clip, quotes | words, mode, noFillers?}`.
+#[test]
+fn reads_a_paper_edit() {
+    let e = paper_edit(json!({ "cmd": "paper", "clip": "c3", "quotes": ["we never shipped it"],
+                               "mode": "cut" }))
+    .unwrap();
+    assert_eq!(
+        e,
+        Edit::Paper(Paper {
+            clip: "c3".into(),
+            by: PaperBy::Quotes(vec!["we never shipped it".into()]),
+            mode: PaperMode::Cut,
+            no_fillers: false,
+        })
+    );
+    let e = paper_edit(json!({ "cmd": "paper", "clip": "$clip0", "words": ["w:4..w:9", "w:12"],
+                               "mode": "keep", "noFillers": true }))
+    .unwrap();
+    assert_eq!(
+        e,
+        Edit::Paper(Paper {
+            clip: "$clip0".into(),
+            by: PaperBy::Words(vec![
+                WordRange { first: 4, last: 9 },
+                WordRange { first: 12, last: 12 }
+            ]),
+            mode: PaperMode::Keep,
+            no_fillers: true,
+        })
+    );
+}
+
+#[test]
+fn a_bad_paper_envelope_is_refused_with_its_field() {
+    let base = || json!({ "cmd": "paper", "clip": "c3", "quotes": ["a"], "mode": "cut" });
+    let with = |key: &str, v: Value| {
+        let mut e = base();
+        e[key] = v;
+        e
+    };
+    let without = |key: &str| {
+        let mut e = base();
+        e.as_object_mut().unwrap().remove(key);
+        e
+    };
+    for (edit, code, field) in [
+        (with("args", json!({})), "USAGE", "args"),
+        (without("clip"), "USAGE", "clip"),
+        (with("clip", json!(" ")), "USAGE", "clip"),
+        (without("mode"), "USAGE", "mode"),
+        (with("mode", json!("trim")), "USAGE", "mode"),
+        (with("noFillers", json!("yes")), "USAGE", "noFillers"),
+        (with("quotes", json!([])), "USAGE", "quotes"),
+        (with("quotes", json!(["ok", ""])), "USAGE", "quotes"),
+        (with("quotes", json!("one")), "USAGE", "quotes"),
+        (without("quotes"), "USAGE", "quotes"),
+        (with("words", json!(["w:1"])), "USAGE", "words"),
+    ] {
+        let e = paper_edit(edit.clone()).unwrap_err();
+        assert_eq!((e.code.as_str(), &e.details["field"]), (code, &json!(field)), "{edit}: {e:?}");
+    }
+    // A word range is parsed with the spec: 8C's code and reason.
+    let e = paper_edit(with("words", json!(["w:9..w:4"])).as_object().map(|m| {
+        let mut m = m.clone();
+        m.remove("quotes");
+        Value::Object(m)
+    }).unwrap())
+    .unwrap_err();
+    assert_eq!(e.code, "WORD_RANGE_INVALID");
+    assert_eq!(e.details["reason"], "reversed");
+}
