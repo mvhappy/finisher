@@ -164,6 +164,8 @@ pub enum LogOutput {
 pub struct LogPage {
     pub branch: String,
     pub head: u64,
+    /// The rev the page was read at: the head, under the key every read answers (#688).
+    pub rev: u64,
     pub records: Vec<LogLine>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]

@@ -79,8 +79,9 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
     // Its memory preflight runs after the kind's `prepare`, which knows the pcm48 entries (#224).
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
-    // The job by its id (#571 item 4).
-    if (req.wait === false) return { job: job.id };
+    // The job by its id (#571 item 4) and the head it measures (#688; a waited answer's
+    // `ListenResult` names it too): `fin listen` marks it as read.
+    if (req.wait === false) return { job: job.id, rev: snap.rev };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: LISTEN_WAIT_MS }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the listen keeps running: fin wait <job>") : e)),
     );

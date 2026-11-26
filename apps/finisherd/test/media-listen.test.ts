@@ -144,8 +144,9 @@ describe("the RPC and the job", () => {
     const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob("main", "tl1", from, to, inDir), catch: toFinError })));
     expect((await prep("0", "1000000000")).code).toBe("INVALID_RANGE");
     expect((await prep("0", "4")).code).toBe("INVALID_RANGE");
-    // `wait: false` answers the job's id at once (#571 item 4).
-    const { job } = (await run(listen(deps, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string };
+    // `wait: false` answers the job's id at once (#571 item 4), and the head it measures (#688).
+    const { job, rev } = (await run(listen(deps, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string; rev: number };
+    expect(rev).toBe(JSON.parse(await engines[0]!.snapshot("main")).rev);
     expect((await t.wait(job, 120_000)).state).toBe("succeeded");
   }, 180_000);
 

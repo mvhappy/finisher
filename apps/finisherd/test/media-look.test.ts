@@ -99,8 +99,8 @@ const noGpu = (e: FinError): boolean => {
   return false;
 };
 
-/** `media.look`'s answer: the job's `LookResult`, its `frames` as `stills` (#571), each frame's `file` and `plan` as `path` and `planDigest` (#771). */
-type LookAnswer = Omit<LookResult, "frames"> & { stills: ReadonlyArray<WireKeys<LookResult["frames"][number], { readonly file: "path"; readonly plan: "planDigest" }>> };
+/** `media.look`'s answer: the job's `LookResult`, its `frames` as `stills` (#571), each frame's `file` and `plan` as `path` and `planDigest` (#771), and the `rev` drawn (#688). */
+type LookAnswer = Omit<LookResult, "frames"> & { rev: number; stills: ReadonlyArray<WireKeys<LookResult["frames"][number], { readonly file: "path"; readonly plan: "planDigest" }>> };
 
 /** The look's answer, or `undefined` where there is no GPU. */
 async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<LookAnswer | undefined> {
@@ -117,6 +117,8 @@ describe("media.look", () => {
     const r = await rendered(s, { at: ["0", "1/10", "7/10"], size: { width: 80, height: 45 } });
     if (r === undefined) return;
     expect(r.stills.map((f) => f.at)).toEqual(["0", "1/10", "7/10"]);
+    // The head the handler read and the job drew (#688: `fin look` marks it as read).
+    expect(r.rev).toBe(1);
     const dest = join(s.p.dir, "workspace", "shared", "look");
     for (const f of r.stills) {
       expect(dirname(f.path)).toBe(dest);
@@ -176,10 +178,10 @@ describe("media.look", () => {
     expect(existsSync(join(s.p.dir, "assets", "looks"))).toBe(false);
   });
 
-  test("wait: false answers {job} (its id, #571 item 4) at once and the job ends with the same result", async () => {
+  test("wait: false answers {job, rev} (its id, #571 item 4; the head it draws, #688) at once and the job ends with the same result", async () => {
     const s = await setup();
-    const answer = (await Effect.runPromise(s.look({ at: ["0", "1/10"], size: { width: 40, height: 24 }, wait: false }))) as { job: string };
-    expect(Object.keys(answer)).toEqual(["job"]);
+    const answer = (await Effect.runPromise(s.look({ at: ["0", "1/10"], size: { width: 40, height: 24 }, wait: false }))) as { job: string; rev: number };
+    expect(answer).toEqual({ job: answer.job, rev: 1 });
     expect(await Effect.runPromise(s.t.engine.get(answer.job))).toMatchObject({ kind: "media.look", family: "media", project: s.p.engine.projectId });
     const done = await s.t.wait(answer.job);
     if (done.state === "failed" && done.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;

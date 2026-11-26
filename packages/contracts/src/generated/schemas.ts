@@ -662,6 +662,7 @@ export const hdrInfoMatches: Same<typeof HdrInfoSchema.Type, T.HdrInfo> = true;
 export const HdrSourceSchema = Schema.Union([Schema.Literal("container"), Schema.Literal("sei"), Schema.Literal("containerAndSei")], { mode: "oneOf" });
 export const hdrSourceMatches: Same<typeof HdrSourceSchema.Type, T.HdrSource> = true;
 export const HistoryLogSchema = Schema.Struct({
+  generation: GenerationSchema,
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   records: Schema.mutable(Schema.Array(CommittedTxSchema)),
 });

@@ -32,9 +32,10 @@ pub const FEATURE: &str = "tx.seenRev";
 
 // The commands that report what they show to `branch.seen` (Task 7 point 1) carry
 // `Mark::Sees` in their registry row (arch D54 Task 6: the flag follows the command, not its
-// spelling). Part 7a; `look`, `listen`, `log` and `fonts.ls` join in part 7b (see `LATER` in the
-// tests), after #571's pass over their outputs. Each one's declared output takes `since`
-// (`registry_output::read_output_of`). Read by the tests here and `tests/cli_seen.rs`.
+// spelling). Part 7a; `look`, `listen`, `log` and `fonts.ls` joined in part 7b (#688). An answer
+// of theirs that shows no branch state marks nothing (`NOT_READ` in the tests). Each one's
+// declared output takes `since` (`registry_output::read_output_of`). Read by the tests here and
+// `tests/cli_seen.rs`.
 
 /// `branch.seen`'s answer (contracts `BranchSeenSuccess`; `fromRev` and `moreTotal` on the wire,
 /// #571).
@@ -79,8 +80,21 @@ static PENDING: Mutex<Option<Ack>> = Mutex::new(None);
 /// The read `doc` (answered from `snap` of the branch reference `branch`) with `since` when
 /// other authors committed since the reader's cursor; its acknowledgement waits for
 /// [`delivered`]. Any failure leaves `doc` as it is.
-pub fn saw(backend: &dyn Backend, branch: &str, snap: &Snapshot, mut doc: Value) -> Value {
-    if let Some((since, ack)) = ask(backend, branch, snap) {
+pub fn saw(backend: &dyn Backend, branch: &str, snap: &Snapshot, doc: Value) -> Value {
+    saw_at(backend, branch, snap.rev, snap.generation.as_ref(), doc)
+}
+
+/// [`saw`] for a read answered at `rev`, the branch read at `generation` (`None`: an older
+/// server's answer, which marks nothing): a look or a listen, which the server drew at the head
+/// it read again, and a log page (`history.log`'s head and generation, #688).
+pub fn saw_at(
+    backend: &dyn Backend,
+    branch: &str,
+    rev: u64,
+    generation: Option<&Value>,
+    mut doc: Value,
+) -> Value {
+    if let Some((since, ack)) = ask(backend, branch, rev, generation) {
         if let (Some(s), Some(m)) = (since, doc.as_object_mut()) {
             m.insert("since".into(), s);
         }
@@ -92,11 +106,13 @@ pub fn saw(backend: &dyn Backend, branch: &str, snap: &Snapshot, mut doc: Value)
 fn ask(
     backend: &dyn Backend,
     branch: &str,
-    snap: &Snapshot,
+    rev: u64,
+    generation: Option<&Value>,
 ) -> Option<(Option<Value>, Option<Ack>)> {
     if backend.dry_run_only() || !backend.has_feature(FEATURE) {
         return None;
     }
+    let generation = generation?;
     // A person's own cursor, by branch id (`None` under an agent credential: the server keeps it).
     let file = match backend.config_scope().ok()? {
         Some((sd, project_id)) => {
@@ -110,16 +126,16 @@ fn ask(
     let from = file
         .as_ref()
         .and_then(|(.., c)| c.as_ref())
-        .filter(|c| snap.generation.as_ref() == Some(&c.generation))
+        .filter(|c| generation == &c.generation)
         .map(|c| c.rev);
-    let mut payload = json!({ "branch": branch, "upTo": snap.rev });
+    let mut payload = json!({ "branch": branch, "upTo": rev });
     if let Some(from) = from {
         payload["from"] = json!(from);
     }
     let answer: Answer =
         serde_json::from_value(backend.project_call("branch.seen", payload).ok()?).ok()?;
     // A rewind between the snapshot and this answer: what it lists is not what was shown.
-    if snap.generation.as_ref() != Some(&answer.generation) {
+    if generation != &answer.generation {
         return None;
     }
     let mut others = answer.others;
@@ -129,12 +145,12 @@ fn ask(
         let me = crate::commands::author();
         others.retain(|n| n["author"].as_str() != Some(me.as_str()));
     }
-    let since = (!others.is_empty() || answer.through < snap.rev).then(|| {
+    let since = (!others.is_empty() || answer.through < rev).then(|| {
         since(
             answer.kept,
             answer.from,
             answer.through,
-            snap.rev,
+            rev,
             &others,
             answer.more,
         )

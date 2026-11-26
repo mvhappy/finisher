@@ -9599,6 +9599,14 @@
       "additionalProperties": false,
       "description": "`history.log`: the branch's head rev and a window of its records, oldest first (review\nbatch L; `fin log` summarises them).",
       "properties": {
+        "generation": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Generation"
+            }
+          ],
+          "description": "The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it)."
+        },
         "head": {
           "format": "uint64",
           "minimum": 0,
@@ -9613,6 +9621,7 @@
       },
       "required": [
         "head",
+        "generation",
         "records"
       ],
       "type": "object"

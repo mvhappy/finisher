@@ -1,5 +1,5 @@
 //! Reads answer their rev and move the read cursor (arch D41, #303; plan
-//! `2026-11-23-arch-seen-rev.md` Task 7, part 7a). Against a scripted fake server that announces
+//! `2026-11-23-arch-seen-rev.md` Task 7, parts 7a and 7b). Against a scripted fake server that announces
 //! `tx.seenRev` (the real server announces it from #634 on), and one that does not.
 //!
 //! A read asks `branch.seen {branch, upTo, from?}` (nothing moves), puts `since` into its answer
@@ -10,6 +10,7 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -32,6 +33,10 @@ const READS: &[(&str, &[&str])] = &[
     ("style.ls", &["style", "ls"]),
     ("eval.frame", &["eval", "frame", "--at", "0"]),
     ("eval.audio", &["eval", "audio", "--range", "0..1"]),
+    ("look", &["look", "--at", "0"]),
+    ("listen", &["listen"]),
+    ("log", &["log"]),
+    ("fonts.ls", &["fonts", "ls", "--pinned"]),
 ];
 
 fn generation(incarnation: &str) -> Value {
@@ -55,17 +60,52 @@ fn nothing_since(p: &Value) -> Reply {
 struct Fake {
     fake: Scripted,
     now: Arc<Mutex<Value>>,
+    /// The rev `media.look` and `media.listen` say they drew at (the server reads the head
+    /// again; default [`HEAD`]).
+    drawn: Arc<AtomicU64>,
+    /// Answers that replace the usual ones, by tag ([`Fake::answer`]).
+    over: Arc<Mutex<BTreeMap<String, Value>>>,
+}
+
+/// `media.look`'s answer once the stills are drawn (`LookResult` as the answer names it).
+fn look_drawn(rev: u64) -> Value {
+    json!({
+        "stills": [], "skipped": [], "rev": rev,
+        "adapter": {
+            "adaptersSeen": 1, "backend": "vulkan", "deviceId": 0, "deviceType": "cpu",
+            "name": "llvmpipe", "pick": "software", "pinSource": "none", "pinned": false,
+            "software": true, "vendor": 0,
+        },
+        "stats": { "deviceReused": false, "sourcesOpened": 0, "sourcesReused": 0, "workerJobs": 1 },
+    })
+}
+
+/// `media.listen`'s job result (`ListenResult`).
+fn listen_result(rev: u64) -> Value {
+    let mix = json!({ "integrated": -16.0, "range": 0.4, "truePeak": -1.2, "samplePeak": -1.3,
+                      "clipped": { "samples": 0 }, "silences": [], "loudest": [] });
+    json!({
+        "timeline": "tl1", "rev": rev, "from": "0", "to": "1", "mix": mix, "tracks": [],
+        "notes": [], "stats": { "sourcesFromCache": 0, "sourcesDecoded": 0 },
+    })
 }
 
 impl Fake {
     fn start(features: &[&str], seen: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Fake {
         let now = Arc::new(Mutex::new(generation("g1")));
         let g = now.clone();
+        let drawn = Arc::new(AtomicU64::new(HEAD));
+        let d = drawn.clone();
+        let over: Arc<Mutex<BTreeMap<String, Value>>> = Arc::default();
+        let o = over.clone();
         let seen: Arc<Seen> = Arc::new(seen);
         let fake = Scripted::start_with(features, move |tag, p| {
             let mut snapshot = empty_snapshot();
             snapshot["rev"] = json!(HEAD);
             snapshot["generation"] = g.lock().unwrap().clone();
+            if let Some(v) = o.lock().unwrap().get(tag) {
+                return Reply::Ok(v.clone());
+            }
             match tag {
                 "project.open" => Reply::Ok(json!({ "projectId": PROJECT })),
                 "snapshot.get" => Reply::Ok(snapshot),
@@ -94,10 +134,36 @@ impl Fake {
                 "eval.audio" => {
                     Reply::Ok(json!({ "timeline": "tl1", "from": "0", "to": "1", "items": [] }))
                 }
+                // A look or a listen reads the head again and answers the rev it drew at.
+                "media.look" if p["wait"] == false => {
+                    Reply::Ok(json!({ "job": "01look", "rev": d.load(Ordering::SeqCst) }))
+                }
+                "media.look" => Reply::Ok(look_drawn(d.load(Ordering::SeqCst))),
+                "media.listen" => {
+                    Reply::Ok(json!({ "job": "01listen", "rev": d.load(Ordering::SeqCst) }))
+                }
+                "jobs.wait" => Reply::Ok(json!({ "jobs": [{
+                    "id": "01listen", "state": "succeeded",
+                    "result": listen_result(d.load(Ordering::SeqCst)),
+                }] })),
+                // The head and its generation, read together (#688).
+                "history.log" => Reply::Ok(json!({
+                    "head": HEAD, "generation": g.lock().unwrap().clone(), "records": [],
+                })),
                 _ => Reply::fail("NOT_FOUND", json!({ "unexpected": tag })),
             }
         });
-        Fake { fake, now }
+        Fake {
+            fake,
+            now,
+            drawn,
+            over,
+        }
+    }
+
+    /// From now on the fake answers `tag` with `v`.
+    fn answer(&self, tag: &str, v: Value) {
+        self.over.lock().unwrap().insert(tag.into(), v);
     }
 
     fn person() -> Fake {
@@ -524,4 +590,97 @@ fn a_read_through_a_live_alias_records_what_it_saw() {
         fake.cursor(),
         json!({ "rev": HEAD, "generation": generation("g1") })
     );
+}
+
+/// 7b (#688): a look or a listen answers the rev the server drew or measured at (it reads the
+/// head again, which may be past the snapshot `fin` resolved the timeline from), and marks that.
+#[test]
+fn look_and_listen_answer_rev() {
+    for args in [
+        &["look", "--at", "0"][..],
+        &["listen"][..],
+        &["listen", "--json"][..],
+    ] {
+        let fake = Fake::person();
+        fake.drawn.store(HEAD + 2, Ordering::SeqCst);
+        let doc = fake.read(args);
+        assert_eq!(doc["rev"], HEAD + 2, "{args:?}: {doc}");
+        assert_eq!(fake.sent("branch.seen")[0]["upTo"], HEAD + 2, "{args:?}");
+        assert_eq!(fake.cursor()["rev"], HEAD + 2, "{args:?}");
+    }
+}
+
+/// `--no-wait` shows nothing yet: the answer names the rev the job draws at, and no cursor
+/// moves (the job's result, read later with `fin wait`, is not a read either).
+#[test]
+fn a_queued_look_or_listen_answers_rev_and_marks_nothing() {
+    for args in [
+        &["look", "--at", "0", "--no-wait"][..],
+        &["listen", "--no-wait"][..],
+    ] {
+        let fake = Fake::person();
+        let doc = fake.read(args);
+        assert_eq!(doc["kind"], "queued", "{args:?}: {doc}");
+        assert_eq!(doc["rev"], HEAD, "{args:?}: {doc}");
+        assert!(fake.sent("branch.seen").is_empty(), "{args:?}");
+        assert!(fake.config().get("seen").is_none(), "{args:?}");
+    }
+}
+
+/// A log page answers `rev` (the head it was read at, beside `head`) and marks it at the
+/// generation `history.log` read with it; a rewind since then moves nothing.
+#[test]
+fn a_log_page_marks_the_head_it_was_read_at() {
+    let fake = Fake::person();
+    let doc = fake.read(&["log", "--limit", "5"]);
+    assert_eq!(doc["kind"], "page", "{doc}");
+    assert_eq!(
+        (doc["rev"].clone(), doc["head"].clone()),
+        (json!(HEAD), json!(HEAD))
+    );
+    assert_eq!(
+        fake.cursor(),
+        json!({ "rev": HEAD, "generation": generation("g1") })
+    );
+    // `history.log` read the branch at g2; `branch.seen` answers for g1.
+    let fake = Fake::person();
+    *fake.now.lock().unwrap() = generation("g2");
+    let doc = fake.read(&["log"]);
+    assert_eq!(doc["rev"], HEAD);
+    assert!(doc.get("since").is_none(), "{doc}");
+    assert!(fake.config().get("seen").is_none(), "{}", fake.config());
+}
+
+/// A server whose `history.log` answers no generation (before #688): no cursor is written.
+#[test]
+fn a_log_without_a_generation_marks_nothing() {
+    let fake = Fake::start(&[FEATURE], nothing_since);
+    fake.answer("history.log", json!({ "head": HEAD, "records": [] }));
+    let doc = fake.read(&["log"]);
+    assert_eq!(doc["rev"], HEAD, "{doc}");
+    assert!(fake.sent("branch.seen").is_empty());
+    assert!(fake.config().get("seen").is_none(), "{}", fake.config());
+}
+
+/// Not reads of the branch: one record (`log <txId>`) and the font catalog answer no rev and
+/// move nothing.
+#[test]
+fn a_log_record_and_the_font_catalog_mark_nothing() {
+    let fake = Fake::person();
+    fake.answer(
+        "tx.get",
+        json!({ "kind": "record", "record": {
+        "rev": 3, "tx": { "txId": "01tx3", "author": "fin", "branch": "main", "ops": [] },
+        "diff": { "changes": [], "shifts": [] } } }),
+    );
+    fake.answer(
+        "fonts.catalog",
+        json!({ "catalogVersion": "1", "entries": [] }),
+    );
+    for args in [&["log", "01tx3"][..], &["fonts", "ls"][..]] {
+        let doc = fake.read(args);
+        assert!(doc.get("rev").is_none(), "{args:?}: {doc}");
+    }
+    assert!(fake.sent("branch.seen").is_empty());
+    assert!(fake.config().get("seen").is_none(), "{}", fake.config());
 }

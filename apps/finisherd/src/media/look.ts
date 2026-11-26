@@ -1,7 +1,8 @@
 // `media.look` (6A plan Task 13): the RPC that submits a `media.look` job for a timeline at some
 // times and, with `wait`, answers its `LookResult` once the frames are in their final place.
 //
-// The handler reads the branch head once (`rev`, the timelines, their extents), resolves the
+// The handler reads the branch head once (`rev`, which every answer names, #688; the timelines,
+// their extents), resolves the
 // timeline to its id, refuses times outside `[0, extent]` (`INVALID_RANGE`: `eval_frame` past
 // the end answers an empty plan, which is not an error there), and submits the job with the
 // head it read, so equal looks of one head coalesce (`lookDedupe`). Unless `FIN_GPU=software` it
@@ -217,10 +218,12 @@ export function look(deps: LookDeps, owner: JobOwner, req: LookRequest, origin: 
     const host: LookHost | undefined = req.out !== undefined && agent ? { agentOut: true } : undefined;
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId, ...(host === undefined ? {} : { host }) });
     // The job by its id, as every answer names a job (#571 item 4): `jobs.get` has its view.
-    if (req.wait === false) return { job: job.id };
+    // Every answer names the head it draws (`rev`, #688): `fin look` marks it as read.
+    if (req.wait === false) return { job: job.id, rev: snap.rev };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the look keeps running: ask for its result with its job id") : e)),
     );
-    return yield* resultOf(done as JobView, agent ? (deps.heldRoots ?? []) : []);
+    const result = yield* resultOf(done as JobView, agent ? (deps.heldRoots ?? []) : []);
+    return { ...(result as object), rev: snap.rev };
   });
 }

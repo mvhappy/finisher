@@ -26,6 +26,8 @@ pub enum LookOutput {
 pub struct LookDrawn {
     pub timeline: String,
     pub times: Vec<Rational>,
+    /// The branch head the stills were drawn at (#688).
+    pub rev: u64,
     /// In `times` order: each frame's file, size, plan digest and source.
     pub stills: Vec<M::LookFrame>,
     /// The layers left out, and why.
@@ -40,6 +42,8 @@ pub struct LookDrawn {
 pub struct LookQueued {
     pub timeline: String,
     pub times: Vec<Rational>,
+    /// The branch head the job draws (#688).
+    pub rev: u64,
     /// The job's id.
     pub job: String,
 }
@@ -58,6 +62,8 @@ pub enum ListenOutput {
 #[serde(deny_unknown_fields)]
 pub struct ListenLines {
     pub timeline: String,
+    /// The branch rev measured (#688).
+    pub rev: u64,
     pub from: Rational,
     pub to: Rational,
     /// The mix, each track and each note, one line each.
@@ -84,6 +90,8 @@ pub struct ListenResult {
 #[serde(deny_unknown_fields)]
 pub struct ListenQueued {
     pub timeline: String,
+    /// The branch head the job measures (#688).
+    pub rev: u64,
     /// The job's id.
     pub job: String,
     #[serde(default)]

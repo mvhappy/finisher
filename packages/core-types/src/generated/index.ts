@@ -9794,6 +9794,10 @@ export interface HelperGrant {
  * via the `definition` "HistoryLog".
  */
 export interface HistoryLog {
+  /**
+   * The branch's generation, read with `head` (#688: `fin log` marks the read cursor at it).
+   */
+  generation: Generation;
   head: number;
   records: CommittedTx[];
 }
