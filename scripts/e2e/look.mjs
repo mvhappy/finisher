@@ -439,7 +439,7 @@ async function killedLook(sd, project, tmp, jobs, root) {
   const workers = WIN && warm.length > 0 ? warm : mediaWorkers(root);
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
   // A listed worker may exit before the kill (#382: an idle warm worker, or one the engine
-  // replaced): ESRCH is "already gone". The retry below is what proves the job's own worker died.
+  // replaced): ESRCH is "already gone". The job's `attempts: 2` in the journal (checked below) proves its own worker died.
   const gone = [];
   const killed = workers.filter((pid) => {
     try {
