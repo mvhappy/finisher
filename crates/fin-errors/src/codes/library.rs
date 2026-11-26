@@ -58,6 +58,27 @@ pub const CODES: &[Entry] = &[
     // `fontPinned`, `tooShort`, `slotsMissing`, `sameContent`); a `fin guide` topic the server
     // does not have (`details.topic`, `topics`).
     Entry::open(F, "ASSET_UPDATE_INVALID", Validation),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "CATALOG_ARGS_INVALID", Internal),
+    Entry::open(F, "CATALOG_ARG_NOT_CLONEABLE", Internal),
+    Entry::open(F, "CATALOG_EXTENSION_UNKNOWN", Internal),
+    Entry::open(F, "CATALOG_OP_FAILED", Internal),
+    Entry::open(F, "CATALOG_OP_UNKNOWN", Internal),
+    Entry::open(F, "CATALOG_RESULT_NOT_CLONEABLE", Internal),
+    Entry::open(F, "CATALOG_TEST_FAULT", Internal),
+    Entry::open(F, "CATALOG_THREAD_EXITED", Internal),
+    Entry::open(F, "CATALOG_THREAD_FAILED", Internal),
+    Entry::open(F, "FILE_NOT_LISTED", Internal),
+    Entry::open(F, "LIBRARY_BATCH_INVALID", Internal),
+    Entry::open(F, "LIBRARY_BATCH_REFUSED", Internal),
+    // #100: refusing to accept a root that looks unmounted or empty, a listing that would mark
+    // most of a library missing after an accepted volume, and a watch that does not fit the
+    // kernel's limit (the library is polled): wait, or the owner acts, as `ROOT_EMPTY_SUSPECT`
+    // and the other watch reasons (exit 5).
+    Entry::open(F, "LIBRARY_ROOT_SUSPECT", Unavailable),
+    Entry::open(F, "ROOT_DROP_SUSPECT", Unavailable),
+    Entry::open(F, "WATCH_LIMIT", Unavailable),
 ];
 
 /// `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.

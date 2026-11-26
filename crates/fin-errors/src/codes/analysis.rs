@@ -22,4 +22,8 @@ pub const CODES: &[Entry] = &[
     // `details.stage` (a library stage, `analyze:<plugin>:<analyzer>`); of a model being
     // fetched or checked: `details.reason` (`fetching` or `verifying`) instead.
     Entry::open(F, "MODEL_IN_USE", Unavailable),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "ANALYSIS_FAILED", Internal),
+    Entry::open(F, "ANALYSIS_LANGUAGE_UNSUPPORTED", Internal),
 ];

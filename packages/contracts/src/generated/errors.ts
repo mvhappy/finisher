@@ -52,6 +52,12 @@ export interface ErrorDetails {
   ALREADY_LINKED: {
     [k: string]: unknown;
   };
+  ANALYSIS_FAILED: {
+    [k: string]: unknown;
+  };
+  ANALYSIS_LANGUAGE_UNSUPPORTED: {
+    [k: string]: unknown;
+  };
   APPLY_INVALID: {
     [k: string]: unknown;
   };
@@ -71,6 +77,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   APPROVAL_REQUIRED: {
+    [k: string]: unknown;
+  };
+  ARTIFACT_STALE: {
     [k: string]: unknown;
   };
   ASSET_CHANGED: {
@@ -97,6 +106,12 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   AUDIO_EFFECT_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  AUDIO_NON_FINITE: {
+    [k: string]: unknown;
+  };
+  AUDIO_STRETCH_EXTREME: {
     [k: string]: unknown;
   };
   AUTO_MERGE_UNAVAILABLE: {
@@ -132,10 +147,19 @@ export interface ErrorDetails {
   BRANCH_PROTECTED: {
     [k: string]: unknown;
   };
+  BRANCH_RECORDS_IGNORED: {
+    [k: string]: unknown;
+  };
   BUDGET_EXCEEDED: {
     [k: string]: unknown;
   };
   CACHE_IO: {
+    [k: string]: unknown;
+  };
+  CALL_LIMIT: {
+    [k: string]: unknown;
+  };
+  CALL_TOO_LARGE: {
     [k: string]: unknown;
   };
   CANCELLED: {
@@ -153,13 +177,43 @@ export interface ErrorDetails {
   CATALOGUE_INVALID: {
     [k: string]: unknown;
   };
+  CATALOG_ARGS_INVALID: {
+    [k: string]: unknown;
+  };
+  CATALOG_ARG_NOT_CLONEABLE: {
+    [k: string]: unknown;
+  };
+  CATALOG_EXTENSION_UNKNOWN: {
+    [k: string]: unknown;
+  };
   CATALOG_NOT_OPEN: {
+    [k: string]: unknown;
+  };
+  CATALOG_OP_FAILED: {
+    [k: string]: unknown;
+  };
+  CATALOG_OP_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  CATALOG_RESULT_NOT_CLONEABLE: {
+    [k: string]: unknown;
+  };
+  CATALOG_TEST_FAULT: {
+    [k: string]: unknown;
+  };
+  CATALOG_THREAD_EXITED: {
+    [k: string]: unknown;
+  };
+  CATALOG_THREAD_FAILED: {
     [k: string]: unknown;
   };
   CATALOG_TOO_NEW: {
     [k: string]: unknown;
   };
   CATALOG_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  CHECKPOINT_TOO_LARGE: {
     [k: string]: unknown;
   };
   CLIP_EMPTY: {
@@ -171,13 +225,22 @@ export interface ErrorDetails {
   CLIP_OVERLAP: {
     [k: string]: unknown;
   };
+  CLOCK_IGNORES_SLEEP: {
+    [k: string]: unknown;
+  };
   CLOCK_SUSPECT: {
     [k: string]: unknown;
   };
   CODEC_UNAVAILABLE: {
     [k: string]: unknown;
   };
+  COLOUR_PROFILE_UNSUPPORTED: {
+    [k: string]: unknown;
+  };
   COMMAND_RETIRED: CommandRetired;
+  COMPACTION_ABANDONED: {
+    [k: string]: unknown;
+  };
   CONFIRMATION_REQUIRED: {
     [k: string]: unknown;
   };
@@ -191,6 +254,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   CONTROL_DB_BUSY: {
+    [k: string]: unknown;
+  };
+  CONTROL_DB_TOO_NEW: {
     [k: string]: unknown;
   };
   COPYLEFT_NOT_ACCEPTED: {
@@ -214,13 +280,25 @@ export interface ErrorDetails {
   DB_CORRUPT: {
     [k: string]: unknown;
   };
+  DB_ERROR: {
+    [k: string]: unknown;
+  };
   DB_IN_USE: {
+    [k: string]: unknown;
+  };
+  DB_REBUILT: {
     [k: string]: unknown;
   };
   DB_TOO_NEW: {
     [k: string]: unknown;
   };
   DECODER_HUNG: {
+    [k: string]: unknown;
+  };
+  DECODE_FAILED: {
+    [k: string]: unknown;
+  };
+  DEFECT: {
     [k: string]: unknown;
   };
   DEPTH_EXCEEDED: {
@@ -230,6 +308,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   DEVICE_REVOKED: {
+    [k: string]: unknown;
+  };
+  DEVICE_TAG_COLLISION: {
     [k: string]: unknown;
   };
   DIR_EMPTY_SUSPECT: {
@@ -286,6 +367,9 @@ export interface ErrorDetails {
   ENV_MOVED: {
     [k: string]: unknown;
   };
+  ERROR_BROKEN_PIPE: {
+    [k: string]: unknown;
+  };
   EVENT_INVALID: {
     [k: string]: unknown;
   };
@@ -295,7 +379,13 @@ export interface ErrorDetails {
   EVENT_TOO_LARGE: {
     [k: string]: unknown;
   };
+  EXPORT_ASPECT_FIT: {
+    [k: string]: unknown;
+  };
   EXPORT_DESTINATION: {
+    [k: string]: unknown;
+  };
+  EXPORT_QUALITY_LOW: {
     [k: string]: unknown;
   };
   EXPORT_TEMPLATE_UNSUPPORTED: {
@@ -308,6 +398,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   FILE_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  FILE_NOT_LISTED: {
     [k: string]: unknown;
   };
   FILE_TOO_LARGE: {
@@ -336,6 +429,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   FONT_UNPINNED: {
+    [k: string]: unknown;
+  };
+  FOREIGN_FILES: {
     [k: string]: unknown;
   };
   FORMAT_TEMPLATE_INVALID: {
@@ -374,6 +470,9 @@ export interface ErrorDetails {
   HOOK_TIMEOUT: {
     [k: string]: unknown;
   };
+  HOST_GONE: {
+    [k: string]: unknown;
+  };
   HOST_REFUSED: {
     [k: string]: unknown;
   };
@@ -386,10 +485,19 @@ export interface ErrorDetails {
   IDENTITY_MISMATCH: {
     [k: string]: unknown;
   };
+  INCOMPLETE_FILES: {
+    [k: string]: unknown;
+  };
   INSERT_INSIDE_CLIP: {
     [k: string]: unknown;
   };
   INTERNAL: {
+    [k: string]: unknown;
+  };
+  INVALID_ARGS: {
+    [k: string]: unknown;
+  };
+  INVALID_ARGUMENT: {
     [k: string]: unknown;
   };
   INVALID_FORMAT: {
@@ -404,6 +512,9 @@ export interface ErrorDetails {
   INVALID_OP: {
     [k: string]: unknown;
   };
+  INVALID_PATCH: {
+    [k: string]: unknown;
+  };
   INVALID_PATH: {
     [k: string]: unknown;
   };
@@ -414,6 +525,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   INVALID_TIME: {
+    [k: string]: unknown;
+  };
+  INVALID_TX: {
     [k: string]: unknown;
   };
   IO_ERROR: {
@@ -429,10 +543,16 @@ export interface ErrorDetails {
   JOB_FAILED: {
     [k: string]: unknown;
   };
+  JOB_FILE_MISSING: {
+    [k: string]: unknown;
+  };
   JOB_INPUT_INVALID: {
     [k: string]: unknown;
   };
   JOB_INTERRUPTED: {
+    [k: string]: unknown;
+  };
+  JOB_ITEM_INVALID: {
     [k: string]: unknown;
   };
   JOB_KIND_UNKNOWN: {
@@ -453,19 +573,37 @@ export interface ErrorDetails {
   JOB_TIMEOUT: {
     [k: string]: unknown;
   };
+  JOURNAL_BUSY: {
+    [k: string]: unknown;
+  };
+  JOURNAL_TIMEOUT: {
+    [k: string]: unknown;
+  };
   JOURNAL_UNAVAILABLE: {
     [k: string]: unknown;
   };
   KEYFRAME_EXISTS: {
     [k: string]: unknown;
   };
+  KEY_FILE_INVALID: {
+    [k: string]: unknown;
+  };
   LAYER_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  LEASE_CHECK: {
     [k: string]: unknown;
   };
   LEASE_LOST: {
     [k: string]: unknown;
   };
   LEASE_TAKEOVER_REFUSED: {
+    [k: string]: unknown;
+  };
+  LIBRARY_BATCH_INVALID: {
+    [k: string]: unknown;
+  };
+  LIBRARY_BATCH_REFUSED: {
     [k: string]: unknown;
   };
   LIBRARY_ID_TAKEN: LibraryIdTaken;
@@ -490,6 +628,9 @@ export interface ErrorDetails {
   LIBRARY_ROOT_INVALID: {
     [k: string]: unknown;
   };
+  LIBRARY_ROOT_SUSPECT: {
+    [k: string]: unknown;
+  };
   LIBRARY_ROOT_UNREADABLE: {
     [k: string]: unknown;
   };
@@ -497,6 +638,15 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   LISTEN_NEEDS_TLS: {
+    [k: string]: unknown;
+  };
+  LOCAL_ENDPOINT_UNENCRYPTED: {
+    [k: string]: unknown;
+  };
+  LOCKED_FILES: {
+    [k: string]: unknown;
+  };
+  LOUDNESS_TARGET_UNREACHABLE: {
     [k: string]: unknown;
   };
   LUT_INVALID: {
@@ -517,7 +667,13 @@ export interface ErrorDetails {
   MEDIA_CORRUPT: {
     [k: string]: unknown;
   };
+  MEDIA_FETCH_FAILED: {
+    [k: string]: unknown;
+  };
   MEDIA_LIMIT: {
+    [k: string]: unknown;
+  };
+  MISSING_FROM_FOLDER: {
     [k: string]: unknown;
   };
   MODEL_CONTEXT_EXCEEDED: {
@@ -545,6 +701,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   MOVE_INTO_ITSELF: {
+    [k: string]: unknown;
+  };
+  NAMESPACE_UNCLAIMED: {
     [k: string]: unknown;
   };
   NAME_COLLISION: {
@@ -626,6 +785,18 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   PENDING_FULL: PendingFull;
+  PIPE_BUSY: {
+    [k: string]: unknown;
+  };
+  PIPE_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  PIPE_SQUATTED: {
+    [k: string]: unknown;
+  };
+  PIPE_UNSUPPORTED: {
+    [k: string]: unknown;
+  };
   PLAN_EXPIRED: {
     [k: string]: unknown;
   };
@@ -716,6 +887,9 @@ export interface ErrorDetails {
   POLICY_BUSY: {
     [k: string]: unknown;
   };
+  PREVIEW_SESSION_CLOSED: {
+    [k: string]: unknown;
+  };
   PRICING_UNKNOWN: {
     [k: string]: unknown;
   };
@@ -734,6 +908,9 @@ export interface ErrorDetails {
   PROJECT_EXISTS: {
     [k: string]: unknown;
   };
+  PROJECT_FILE_CONFLICT: {
+    [k: string]: unknown;
+  };
   PROJECT_HOOKS_UNTRUSTED: {
     [k: string]: unknown;
   };
@@ -747,6 +924,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   PROJECT_READ_ONLY: {
+    [k: string]: unknown;
+  };
+  PROTOCOL_ERROR: {
     [k: string]: unknown;
   };
   PROTOCOL_MISMATCH: {
@@ -777,6 +957,12 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   PROXY_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  QUARANTINE: {
+    [k: string]: unknown;
+  };
+  REBUILD_CANCELLED: {
     [k: string]: unknown;
   };
   REBUILD_DEFERRED: {
@@ -815,6 +1001,9 @@ export interface ErrorDetails {
   RESOURCE_STUCK: {
     [k: string]: unknown;
   };
+  RESULT_TOO_LARGE: {
+    [k: string]: unknown;
+  };
   REVIEW_CLOSED: {
     [k: string]: unknown;
   };
@@ -837,6 +1026,9 @@ export interface ErrorDetails {
   REV_UNAVAILABLE: {
     [k: string]: unknown;
   };
+  REWOUND: {
+    [k: string]: unknown;
+  };
   ROLE_INVALID: {
     [k: string]: unknown;
   };
@@ -844,6 +1036,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   ROLLBACK_INCOMPLETE: RollbackIncomplete;
+  ROOT_DROP_SUSPECT: {
+    [k: string]: unknown;
+  };
   ROOT_EMPTY_SUSPECT: {
     [k: string]: unknown;
   };
@@ -860,6 +1055,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   RULE_DENIED: {
+    [k: string]: unknown;
+  };
+  SALVAGE_INCOMPLETE: {
     [k: string]: unknown;
   };
   SANDBOX_DISABLED: {
@@ -883,6 +1081,12 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   SEARCH_QUERY_INVALID: {
+    [k: string]: unknown;
+  };
+  SECRETS_FILE_STORE: {
+    [k: string]: unknown;
+  };
+  SECRETS_KEYCHAIN_UNAVAILABLE: {
     [k: string]: unknown;
   };
   SECRETS_KEY_INVALID: {
@@ -909,6 +1113,18 @@ export interface ErrorDetails {
   SECRET_STORE_UNSAFE: {
     [k: string]: unknown;
   };
+  SEED_DIFFERS: {
+    [k: string]: unknown;
+  };
+  SEED_PARTIAL: {
+    [k: string]: unknown;
+  };
+  SEED_UNCOMPARED: {
+    [k: string]: unknown;
+  };
+  SEGMENTS_MISSING: {
+    [k: string]: unknown;
+  };
   SEGMENT_COLLISION: {
     [k: string]: unknown;
   };
@@ -916,6 +1132,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   SERVER_DATA_UNSAFE: {
+    [k: string]: unknown;
+  };
+  SERVER_ID_RENEWED: {
     [k: string]: unknown;
   };
   SERVER_ID_SHARED: {
@@ -967,7 +1186,28 @@ export interface ErrorDetails {
   SLOT_UNKNOWN: {
     [k: string]: unknown;
   };
+  SOCKET_PATH_TOO_LONG: {
+    [k: string]: unknown;
+  };
+  SOURCE_OUT_OF_RANGE: {
+    [k: string]: unknown;
+  };
+  SPLIT_BRAIN_SUSPECTED: {
+    [k: string]: unknown;
+  };
+  SRT_EMPTY_CUE: {
+    [k: string]: unknown;
+  };
   SRT_INVALID: {
+    [k: string]: unknown;
+  };
+  SRT_OVERLAP_TRIMMED: {
+    [k: string]: unknown;
+  };
+  SRT_SHORT_CUE: {
+    [k: string]: unknown;
+  };
+  STORAGE_OVERRIDE: {
     [k: string]: unknown;
   };
   STYLE_IN_USE: {
@@ -982,10 +1222,19 @@ export interface ErrorDetails {
   SVG_UNSAFE: {
     [k: string]: unknown;
   };
+  SYNC_ARRIVING: {
+    [k: string]: unknown;
+  };
   TEMPLATE_INVALID: {
     [k: string]: unknown;
   };
   TEMPLATE_UNCHECKED: {
+    [k: string]: unknown;
+  };
+  TEST_FAIL: {
+    [k: string]: unknown;
+  };
+  TEST_FAULT: {
     [k: string]: unknown;
   };
   THIRD_PARTY_CODE_NOT_ACCEPTED: {
@@ -1016,6 +1265,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   TOKEN_RATE_LIMITED: {
+    [k: string]: unknown;
+  };
+  TOOL_NAME_COLLISION: {
     [k: string]: unknown;
   };
   TOOL_TIMEOUT: {
@@ -1078,10 +1330,16 @@ export interface ErrorDetails {
   UNBOUND_PLACEHOLDER: {
     [k: string]: unknown;
   };
+  UNKNOWN_MESSAGE: {
+    [k: string]: unknown;
+  };
   UNSUPPORTED_CONTAINER: {
     [k: string]: unknown;
   };
   UNSUPPORTED_HASH: {
+    [k: string]: unknown;
+  };
+  UNSUPPORTED_PIXEL_FORMAT: {
     [k: string]: unknown;
   };
   UNSUPPORTED_TRANSFORM: {
@@ -1105,7 +1363,13 @@ export interface ErrorDetails {
   WATCH_LAGGING: {
     [k: string]: unknown;
   };
+  WATCH_LIMIT: {
+    [k: string]: unknown;
+  };
   WATCH_OVERFLOW: {
+    [k: string]: unknown;
+  };
+  WORD_RANGE_INVALID: {
     [k: string]: unknown;
   };
   WORKER_CRASHED: {
@@ -1115,6 +1379,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   WORKER_OOM: {
+    [k: string]: unknown;
+  };
+  WORKER_PROTOCOL: {
     [k: string]: unknown;
   };
   WORKER_PROTOCOL_MISMATCH: {

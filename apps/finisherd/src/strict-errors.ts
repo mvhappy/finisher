@@ -24,9 +24,10 @@ const CODE = /^[A-Z][A-Z0-9_]*$/;
 const isError = (o: Record<string, unknown>): boolean => typeof o.code === "string" && typeof o.message === "string" && CODE.test(o.code);
 
 /**
- * Every error in `value` whose details its code's row refuses (`checkDetails`). An error is an
- * object with a `code` of the code grammar and a string `message`; missing details are `{}`. A
- * code the catalogue does not list is not checked.
+ * Every error in `value` whose details its code's row refuses (`checkDetails`), or whose code has
+ * no row at all (#100, #669: every code sent has one, so none falls back to `internal` unseen).
+ * An error is an object with a `code` of the code grammar and a string `message`, a warning's
+ * too; missing details are `{}`.
  */
 export function refusedErrors(value: unknown, path = "$", out: Refusal[] = []): Refusal[] {
   if (Array.isArray(value)) {
@@ -35,7 +36,9 @@ export function refusedErrors(value: unknown, path = "$", out: Refusal[] = []): 
   }
   if (typeof value !== "object" || value === null) return out;
   const o = value as Record<string, unknown>;
-  if (isError(o)) {
+  if (isError(o) && !Object.hasOwn(ERROR_CLASS, o.code as string)) {
+    out.push({ code: o.code as string, path: `${path}.code`, reason: "the code has no row in the error catalogue (crates/fin-errors/src/codes/)" });
+  } else if (isError(o)) {
     const reason = checkDetails(o.code as string, Object.hasOwn(o, "details") ? o.details : {});
     if (reason !== undefined) out.push({ code: o.code as string, path: `${path}.details`, reason });
   }

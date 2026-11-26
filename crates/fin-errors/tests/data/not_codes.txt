@@ -1,0 +1,17 @@
+ADMIT	the DPoP check's own result tag (auth/dpop.ts); the refusal it carries is answered with its own code
+CACHED	a library stage row's state code, a row with no message, never sent as an error
+ELOOP	an errno name on a Node error, read back by the caller (fs-links.ts)
+ENDED	an admit refusal's tag inside the pairing flow (auth/pair-http.ts), never sent as an error
+ENOENT	an errno name on a Node error, read back by the caller (media/asset-url.ts)
+ENOTREG	an errno-style name on a Node error, read back by the caller (media/svg-verdict.ts)
+ESRCH	an errno name on a Node error, read back by the caller (sandbox/marked-sweep.ts)
+JOB_LOST	a library stage row's state code, a row with no message, never sent as an error
+METADATA_ONLY	a library probe row's state code, a row with no message, never sent as an error
+NOT_APPLICABLE	a library stage row's state code, a row with no message, never sent as an error
+PROBE_FAILED	a root probe's state code; the library goes offline as ROOT_UNREACHABLE
+SANDBOX_VIOLATION	the sandbox's log line on stderr, no message, never sent as an error
+SEGMENT_CORRUPT	an entry of `fin project verify`'s report, no message, never sent as an error
+SEGMENT_LOCKED	an entry of `fin project verify`'s report, no message, never sent as an error
+SESSION_QUEUED	an agent notice node's payload, no message, never sent as an error
+STAGE_ITEM_UNANSWERED	a library stage outcome's code, kept on a stage row, never sent as an error
+THREAD	a root probe's state code (fin-node rootprobe); the library goes offline as ROOT_UNREACHABLE
