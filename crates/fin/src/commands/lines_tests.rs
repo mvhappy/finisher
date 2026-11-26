@@ -536,6 +536,8 @@ fn caption_import_plan_confines_its_files() {
                 track: "t7".into(),
                 words,
                 srt,
+                from_transcript: None,
+                range: None,
                 style: "s".into(),
                 at: None,
             }),

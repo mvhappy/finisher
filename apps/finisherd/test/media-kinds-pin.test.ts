@@ -33,7 +33,7 @@ const registered = (deps: Omit<Partial<MediaKindDeps>, "projects"> & { readonly 
 const unused = () => Effect.die("unused");
 const proxy = { cache: () => undefined, report: () => undefined };
 const checks = { svgChecks: {} as never, templateChecks: {} as never, shaderCache: {} as never };
-const matteReads = { snapshot: unused, commit: unused, txGet: unused, branches: unused, ensure: unused, resolveBranch: unused };
+const matteReads = { snapshot: unused, commit: unused, txGet: unused, branches: unused, ensure: unused, resolveBranch: unused, on: unused };
 const full = {
   proxy,
   ...checks,

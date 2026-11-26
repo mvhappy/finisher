@@ -52,14 +52,14 @@ pub use gate::{
     hold_permit_for_test, set_permit_hold_for_test, set_permit_wait_for_test,
 };
 pub use media::{
-    CONTAINER_MAX_SAMPLES, HeaderProbe, IN_PROCESS_MAX_SAMPLES, WORKER_MAX_SAMPLES,
+    HeaderProbe, IN_PROCESS_MAX_SAMPLES, WORKER_HEAP_HELD, WORKER_HEAP_PEAK, WORKER_MAX_SAMPLES,
     header_probe_reader, in_process_limit,
 };
 use media::{handed_off, parse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-pub use table::video_table;
+pub use table::{VIDEO_TABLE_MAX_SAMPLES, video_table};
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
 /// catalog stores it per file; a higher number re-queues only the probe stage, re-probing every
@@ -72,8 +72,10 @@ pub use table::video_table;
 /// as media (6C Task 17). 9 (6C Task 15 follow-ups): an MP4 AAC track's channels are its
 /// AudioSpecificConfig's; with no edit list `iTunSMPB` sets its trim and duration; signalled
 /// HE-AAC (MP4, CAF) reports the decoder's rate and channels; an AAC CAF whose `pakt` does not
-/// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`.
-pub const PROBE_VERSION: u32 = 9;
+/// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`. 10 (#224): a library scan
+/// reads up to the workers' 16 Mi samples a track (was 10 M), and a WebM reads its audio track
+/// before its video.
+pub const PROBE_VERSION: u32 = 10;
 
 /// What the server needs to register an asset: its kind and that kind's fields (the
 /// `asset.add` fields, plan 4C Task 7). Its serde form is what `asset.probe` answers
@@ -390,8 +392,8 @@ pub fn probe_reader<R: Read + Seek + Send + Sync>(
 }
 
 /// [`probe_reader`] that expands at most `max_samples` samples a track (a worker's own
-/// limit: [`WORKER_MAX_SAMPLES`] for `media.probe`, the container's default for a library
-/// scan), with no in-process hand-off: past it the file is a plain `MEDIA_LIMIT`.
+/// limit, [`WORKER_MAX_SAMPLES`]: `media.probe`'s and a library scan's), with no in-process
+/// hand-off: past it the file is a plain `MEDIA_LIMIT`.
 pub fn probe_reader_with_limit<R: Read + Seek + Send + Sync>(
     r: R,
     meta: FileMeta,

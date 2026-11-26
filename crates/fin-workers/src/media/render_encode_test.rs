@@ -1202,15 +1202,28 @@ fn reordered_packet_fails() {
     assert!(!m.path.exists(), "no partial export left in out/");
 }
 
-/// Resident memory in bytes (Linux), else `None`.
-fn rss() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    Some(pages * 4096)
+/// Resident memory and its peak so far, in bytes (Linux), else `None`.
+fn rss() -> Option<(u64, u64)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb = |key: &str| -> Option<u64> {
+        let line = status.lines().find_map(|l| l.strip_prefix(key))?;
+        let kb: u64 = line.trim().trim_end_matches("kB").trim().parse().ok()?;
+        Some(kb << 10)
+    };
+    Some((kb("VmRSS:")?, kb("VmHWM:")?))
 }
 
+/// The export holds back the frames it has not encoded: at most `QUEUE + 2` in flight, and its
+/// memory peak far below the 830 MB of all 600 frames. The peak is the process's own, so the test
+/// measures it in a process where it runs alone: here, other tests' threads would count (#364).
 #[test]
 fn pipeline_memory_bounded() {
+    if rss().is_some() && !crate::test_alone::is_child() {
+        let (_, path) = module_path!().split_once("::").unwrap();
+        let log = crate::test_alone::run(&format!("{path}::pipeline_memory_bounded"));
+        eprintln!("{}", log.lines().find(|l| l.contains("grew")).unwrap_or(""));
+        return;
+    }
     let j = job();
     let size = Size::new(1280, 720);
     let rg = range(20); // 600 frames, 1.4 MB each: 830 MB if nothing held them back
@@ -1233,12 +1246,10 @@ fn pipeline_memory_bounded() {
         "{} frames in flight",
         out.max_in_flight
     );
-    if let (Some(b), Some(a)) = (before, rss()) {
-        assert!(
-            a.saturating_sub(b) < 300 << 20,
-            "RSS grew by {} MB",
-            a.saturating_sub(b) >> 20
-        );
+    if let (Some((b, _)), Some((_, peak))) = (before, rss()) {
+        let grew = peak.saturating_sub(b) >> 20;
+        eprintln!("pipeline_memory_bounded: the peak RSS grew by {grew} MB");
+        assert!(grew < 300, "the peak RSS grew by {grew} MB");
     }
 }
 

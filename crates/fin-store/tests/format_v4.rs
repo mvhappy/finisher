@@ -148,8 +148,8 @@ fn every_segment_and_pack_written_is_v4() {
             segment::DROP_VERSION,
             segment::READER_VERSION
         ),
-        (4, 4, 3, 4),
-        "DROP_VERSION stays for decoding old folders only"
+        (4, 4, 3, 5),
+        "DROP_VERSION stays for decoding old folders only; 5 reads a present mark's file (#639)"
     );
     let e = env();
     let mut a = e.create("a");

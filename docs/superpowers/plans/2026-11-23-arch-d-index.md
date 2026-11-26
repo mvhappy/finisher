@@ -44,7 +44,7 @@ D46 (#312, #439), D47 artifact kinds (#313, #451), D52 (#324), D42/D43 (`2026-11
    build them on one rider branch. Masks (vocabularies Task 6) and caption pins (Task 4) are later
    additive steps; step numbers are taken when each lands.
 5. **Migration numbers** (owner, 2026-11-23). Schema 9 keeps store migration `m0012`; U2 stage 2
-   renumbers to `m0013` and stage 3 to `m0014`.
+   renumbers to `m0013` and stage 3 to `m0014`. (Later, 2026-11-26: #639's present mark took `m0014`; stage 3 is `m0015`/15, sub-project 4 §4.9.5.)
 
 ## Build order
 

@@ -20,7 +20,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
-use super::merge::{Binders, Paths, common_point, on_skipped, path_after, unit_record_in};
+use super::candidates::unit_record_in;
+use super::merge::{Binders, Paths, common_point, on_skipped, path_after};
 use super::origin::{Roots, holds, root};
 use super::rerun::rerun_mode;
 use super::undo::{intent, try_rebase_over};

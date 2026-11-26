@@ -59,7 +59,7 @@ impl Details for ArtifactNotFound {
 
 /// `ARTIFACT_STALE` (pl §13): an artifact is not the one the caller holds. No `reason`: a
 /// caption cites `artifact`, which is not the `current` transcript and was not given
-/// (`caption.resync`); `wordsChanged` (8C Task 19): caption `item`'s `words` no longer stand
+/// (`caption.resync`), or which the project cannot read (`fin caption resync`, caption `item`); `wordsChanged` (8C Task 19): caption `item`'s `words` no longer stand
 /// for `wordRange` of `artifact`; `content` (`analysis.get`): `expected`, the first page's
 /// content hash sent as `expect`, is not the artifact's now (`actual`).
 #[derive(Serialize, Deserialize, JsonSchema)]

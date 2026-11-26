@@ -61,7 +61,12 @@ impl Backend for Recording {
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
         Ok(TxLookup::Unknown)
     }
-    fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
+    fn project_call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
+        // Asset a1's transcript, one page (8C Task 20a): the paper edits and the import from a
+        // transcript plan against it.
+        if tag == "analysis.get" && (payload["asset"] == "a1" || payload["ref"].is_string()) {
+            return Ok(a1_transcript());
+        }
         Err(CoreError::new("SERVER_UNAVAILABLE", tag))
     }
     fn rebuild(&self) -> Result<(Value, bool), CoreError> {
@@ -206,7 +211,32 @@ fn recording(words: &Path) -> Recording {
 
 /// The examples that cannot plan without a server (the font catalog; a matte asset is
 /// probed by the server only): both paths must still refuse alike.
-const REFUSED_ALIKE: &[&str] = &["fonts.pin", "fonts.repin", "asset.add --matte"];
+/// The snapshot's captions cite no transcript, so `caption.resync` is refused alike too.
+const REFUSED_ALIKE: &[&str] = &[
+    "fonts.pin",
+    "fonts.repin",
+    "asset.add --matte",
+    "caption.resync",
+];
+
+/// One `analysis.get` page holding asset a1's transcript: "one two three" at 1, 2 and 3 s.
+fn a1_transcript() -> Value {
+    let w = |text: &str, s: u64| {
+        json!({ "text": text, "startMs": s, "endMs": s + 400, "conf": 0.9, "timing": "aligned",
+                "filler": false })
+    };
+    json!({
+        "artifact": "ar:transcript:0123456789abcdef", "kind": "transcript", "fingerprint": "a1",
+        "contentBlake3": "h", "bytes": 1, "durationMs": 60_000, "createdAt": 1,
+        "analyzer": "transcribe", "analyzerVersion": "1.0.0", "wordCount": 3, "cursor": 0,
+        "nextCursor": null, "firstWord": 0, "firstSegment": 0, "firstSilence": 0,
+        "transcript": { "language": "en",
+                        "models": { "asr": "a", "aligner": "b", "corrector": "c" },
+                        "words": [w("one", 1000), w("two", 2000), w("three", 3000)],
+                        "segments": [{ "startMs": 1000, "endMs": 3400, "words": [0, 3] }],
+                        "silences": [] },
+    })
+}
 
 /// The idempotency key both paths plan under (so `argsHash` is computed).
 fn keyed(g: Globals) -> Globals {

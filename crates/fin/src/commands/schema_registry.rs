@@ -143,12 +143,9 @@ mod tests {
         // Client ops no command sends: the server commits them as the system author
         // (`asset.hash`, plan arch-schema9 Task 11; `fin asset hash` asks the server over RPC).
         const SERVER_AUTHORED: &[&str] = &["asset.hash"];
-        // Client ops whose command lands later: `caption.setWords` is client-accepted since
-        // plan 8C Task 19 (Decision 22); `fin caption resync` (Task 20) sends it.
-        const COMMAND_LATER: &[&str] = &["caption.setWords"];
         let named = named_ops();
         for op in fin_core::Op::NAMES {
-            if INTERNAL.contains(op) || SERVER_AUTHORED.contains(op) || COMMAND_LATER.contains(op) {
+            if INTERNAL.contains(op) || SERVER_AUTHORED.contains(op) {
                 continue;
             }
             assert!(named.contains(op), "no row names the op {op}");

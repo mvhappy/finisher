@@ -52,13 +52,14 @@ pub(super) fn owner(
 }
 
 /// A placeholder's kind, without the batch line a step's suffix gave it (`$split2_3` →
-/// `$split`, `$clip3` → `$clip`, `$audio` → `$audio`).
+/// `$split`, `$clip3` → `$clip`, `$audio` → `$audio`) nor a paper edit's member number
+/// (`$cut2_1_3` → `$cut`).
 pub(super) fn root(placeholder: &str) -> &str {
     let head = match placeholder.rsplit_once('_') {
         Some((head, line)) if digits(line) => head,
         _ => placeholder,
     };
-    head.trim_end_matches(|c: char| c.is_ascii_digit())
+    head.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_')
 }
 
 fn digits(s: &str) -> bool {
@@ -78,7 +79,7 @@ fn placeholder_line(p: &str) -> Option<(&str, usize)> {
             (head, &p[head.len()..])
         }
     };
-    let root = head.trim_end_matches(digit);
+    let root = head.trim_end_matches(|c: char| digit(c) || c == '_');
     if root.len() < 2 || !digits(line) {
         return None;
     }
@@ -106,6 +107,8 @@ pub(super) fn may_allocate(cmd: &str) -> &'static [&'static str] {
         "timeline.add" => &["$timeline"],
         "caption.import" | "caption.split" => &["$cap"],
         "transition.set" => &["$transition"],
+        // A paper edit's split parts, its links again and its transient stand-ins (8C Task 19).
+        "transcript.cut" | "transcript.keep" => &["$cut", "$link", "$gap"],
         _ => &[],
     }
 }
@@ -128,6 +131,8 @@ const KINDS: &[&str] = &[
     "$timeline",
     "$cap",
     "$transition",
+    "$cut",
+    "$gap",
 ];
 
 /// The fields naming an op's target, with their values.

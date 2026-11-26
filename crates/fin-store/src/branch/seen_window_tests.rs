@@ -44,6 +44,7 @@ fn store() -> (tempfile::TempDir, Store, CommittedTx, CommittedTx) {
     };
     let opts = CommitOpts {
         expect_rev: None,
+        active_only: false,
         seen_generation: Some(s.generation_token(MAIN)),
     };
     let judged = s

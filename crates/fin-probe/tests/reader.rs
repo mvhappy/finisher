@@ -164,7 +164,7 @@ fn fp_survives_probe_failure() {
 
 #[test]
 fn probe_version_is_exported() {
-    assert_eq!(PROBE_VERSION, 9);
+    assert_eq!(PROBE_VERSION, 10);
 }
 
 /// A file that grew after its metadata was captured reads as it was: the audio scan stops at the

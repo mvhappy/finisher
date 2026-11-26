@@ -144,6 +144,12 @@ pub(crate) fn schema_of<T: JsonSchema>(name: &str) -> Value {
     schema
 }
 
+/// Adds "exactly one of `keys`" to an object schema.
+pub(crate) fn one_of_any(mut schema: Value, keys: &[&str]) -> Value {
+    schema["oneOf"] = keys.iter().map(|k| json!({ "required": [k] })).collect();
+    schema
+}
+
 /// Adds "exactly one of `a` and `b`" to an object schema.
 pub(crate) fn one_of(mut schema: Value, a: &str, b: &str) -> Value {
     schema["oneOf"] = json!([{ "required": [a] }, { "required": [b] }]);
