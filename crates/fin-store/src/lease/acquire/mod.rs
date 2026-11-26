@@ -72,6 +72,7 @@ use std::time::Instant;
 
 use fin_core::CoreError;
 
+mod evidence;
 mod missing;
 mod own_lost;
 mod publish;
@@ -82,6 +83,7 @@ use super::record::{self, LeaseRecord, Seen};
 use super::refusal::refused;
 use super::registry::{self, Mine};
 use super::{Lease, LeaseLost, LeaseState, Params, ServerLock, server_lock, valid_server_id};
+use evidence::{Evidence, Fingerprint, Judged};
 use own_lost::OwnLost;
 
 /// A server that wants the lease of one folder. Keep one across attempts: staleness needs two
@@ -124,23 +126,6 @@ pub struct Contender {
 /// Test hook run after the record is written ([`Contender::after_write_for_test`]).
 #[cfg(any(test, feature = "test-hooks"))]
 type AfterWrite = Box<dyn FnOnce(&Path) + Send + Sync>;
-
-/// What is now in the folder, since when (monotonic) it has been seen unchanged, and since
-/// when it has been seen stale.
-#[derive(Debug)]
-struct Evidence {
-    seen: Fingerprint,
-    first_seen: Instant,
-    stale_since: Option<Instant>,
-    last_at: Instant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Fingerprint {
-    Record(LeaseRecord),
-    Claims(Vec<u64>),
-    Placeholder(Vec<u64>),
-}
 
 /// What [`Contender::take`] expects to replace.
 #[derive(Debug, Clone)]
@@ -511,7 +496,7 @@ impl Contender {
         }
     }
 
-    /// Step 3 of an observation.
+    /// Step 3 of an observation ([`evidence::judge`]).
     #[allow(clippy::too_many_arguments)]
     fn judge(
         &mut self,
@@ -523,55 +508,19 @@ impl Contender {
         epoch: u64,
         expected: Expected,
     ) -> Verdict {
-        let p = &self.params;
-        // Evidence is about what is in the folder now and recent: a change, or a gap of more
-        // than 2 × stale-after since the last look, starts it over.
-        let ev = match self.evidence.take() {
-            Some(e)
-                if e.seen == seen
-                    && at.saturating_duration_since(e.last_at) <= p.stale_after * 2 =>
-            {
-                Evidence { last_at: at, ..e }
-            }
-            _ => Evidence {
-                seen,
-                first_seen: at,
-                stale_since: None,
-                last_at: at,
-            },
-        };
-        let ev = self.evidence.insert(ev);
-        let held = |why| Verdict::Held {
-            holder: holder.clone(),
-            epoch,
-            age,
-            expected: Some(expected.clone()),
-            why,
-        };
-        if !counts {
-            // Undecided this round: keep what was seen before.
-            return held(if ev.stale_since.is_some() {
-                "STALE_UNCONFIRMED"
-            } else {
-                "HELD"
-            });
-        }
-        let stale_ms = i64::try_from(p.stale_after.as_millis()).unwrap_or(i64::MAX);
-        if !age.is_some_and(|a| a > stale_ms) {
-            ev.stale_since = None;
-            return held("HELD");
-        }
-        let since = *ev.stale_since.get_or_insert(at);
-        if at.saturating_duration_since(since) >= p.confirm_gap
-            && at.saturating_duration_since(ev.first_seen) >= p.min_unchanged
-        {
-            Verdict::Stale {
+        match evidence::judge(&mut self.evidence, &self.params, seen, at, counts, age) {
+            Judged::Stale => Verdict::Stale {
                 holder,
                 epoch,
                 expected,
-            }
-        } else {
-            held("STALE_UNCONFIRMED")
+            },
+            Judged::Held(why) => Verdict::Held {
+                holder,
+                epoch,
+                age,
+                expected: Some(expected),
+                why,
+            },
         }
     }
 }
