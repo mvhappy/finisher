@@ -83,8 +83,11 @@ describe.skipIf(!fifoOk)("a hung original", () => {
     expect(e.code).toBe("MEDIA_BUSY");
     // The folder holding it is stuck (`placeOf`), not the whole mount.
     expect(e.details).toMatchObject({ reason: "stalled", path: hung, mount: join(work, "a", "clips") });
-    // Its thread is still taken: it keeps its place in the budget.
+    // Its thread is still taken: it keeps its place in the budget. It is marked stuck once it has
+    // run a whole deadline from its own start, which under load can be a few ms after the caller's
+    // deadline (counted from the ask) fired.
     expect(fs.running).toBe(1);
+    await until(() => fs.stuck().length > 0);
     expect(fs.stuck()).toEqual([{ mount: join(work, "a", "clips"), calls: 1 }]);
 
     // (c) A later call under the same mount fails at once, never reaching the file system.
@@ -325,6 +328,16 @@ describe("where a stuck call's place is (#218 review)", () => {
     expect((await failed(fs.call("/mnt/nas/clips/a.mov", async () => 1))).details).toMatchObject({ reason: "stalled", mount: "/mnt/nas" });
     const mac = new OriginalFs({ platform: "darwin", mounts: () => ["/", "/Volumes/NAS", "/Volumes/USB"], home: "/Users/u" });
     expect(mac.placeOf("/Volumes/NAS")).toBe("/Volumes/NAS");
+  });
+
+  test("one lane per Windows drive or share whatever its case; a firmlinked darwin top-level folder is too broad to mark (#218 review)", () => {
+    const win = new OriginalFs({ platform: "win32", systemDrive: "C:", home: "C:\\Users\\u" });
+    expect(win.lane("D:\\a\\b.mov").key).toBe(win.lane("d:\\x\\y.mov").key);
+    expect(win.lane("\\\\SRV\\Share\\a.mov").key).toBe(win.lane("\\\\srv\\share\\b.mov").key);
+    const mac = new OriginalFs({ platform: "darwin", mounts: () => ["/", "/System/Volumes/Data", "/Volumes/NAS"], home: "/Users/u" });
+    // `/System/Volumes/Data/opt` folds to the top-level `/opt`: only the file itself is marked.
+    expect(mac.placeOf("/System/Volumes/Data/opt/f.mov")).toBe("/System/Volumes/Data/opt/f.mov");
+    expect(mac.placeOf("/System/Volumes/Data/opt/clips/f.mov")).toBe("/System/Volumes/Data/opt/clips");
   });
 
   test("on any mount a link marks the folder holding the file, not the mount (Linux /home, a Windows data drive)", async () => {

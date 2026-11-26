@@ -171,7 +171,7 @@ export class OriginalFs {
     this.#mounts = this.#defaultMounts;
     this.#sep = { platform: this.#platform, path: { sep: this.#platform === "win32" ? "\\" : "/" } };
     this.#systemDrive = o.systemDrive;
-    this.#home = o.home ?? homedir();
+    this.#home = o.home ?? homeOrNone();
     this.#log = o.log ?? (() => undefined);
   }
 
@@ -407,9 +407,10 @@ export class OriginalFs {
     if (this.#platform === "win32") {
       const root = win32.parse(winForm(path)).root;
       // A share's root in one spelling (`\\server\share\`), whether the path ends at it or goes on.
-      if (root.startsWith("\\\\")) return root.endsWith("\\") ? root : `${root}\\`;
+      // Case-folded, as `under()` compares: `\\SRV\Share\` and `\\srv\share\` are one lane.
+      if (root.startsWith("\\\\")) return (root.endsWith("\\") ? root : `${root}\\`).toLowerCase();
       const system = (this.#systemDrive ?? process.env.SystemDrive ?? "C:").slice(0, 2).toLowerCase();
-      return /^[A-Za-z]:/.test(root) && root.slice(0, 2).toLowerCase() !== system ? root : undefined;
+      return /^[A-Za-z]:/.test(root) && root.slice(0, 2).toLowerCase() !== system ? root.toLowerCase() : undefined;
     }
     const m = this.mountOf(path);
     if (m !== path) return m;
@@ -455,9 +456,21 @@ export class OriginalFs {
     const f = fold(dir).replace(/[\\/]+$/, "");
     const root = p.parse(dir).root;
     if (dir === root || p.dirname(dir) === root) return true;
+    // Folded too: darwin's `/System/Volumes/Data/opt` is the top-level `/opt`.
+    const froot = p.parse(f).root;
+    if (f === froot || f === "" || p.dirname(f) === froot) return true;
     if (mount !== undefined && fold(winFormIf(this.#platform, mount)).replace(/[\\/]+$/, "") === f) return true;
     if ((this.#table_() ?? []).some((t) => fold(t).replace(/[\\/]+$/, "") === f)) return true;
     return this.#home !== "" && this.#under(this.#home, dir);
+  }
+}
+
+/** The server's home, or none: `os.homedir()` throws when HOME is unset and the uid has no passwd entry (a bare container). */
+function homeOrNone(): string {
+  try {
+    return homedir();
+  } catch {
+    return "";
   }
 }
 
