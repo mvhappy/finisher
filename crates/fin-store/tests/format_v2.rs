@@ -421,6 +421,8 @@ fn pack_version_is_highest_of_contents() {
     assert_eq!(pack_versions("ekeek"), [(2, 2)]);
     // After a pack, a run starts from the chain's version, so nothing after it is stranded.
     assert_eq!(pack_versions("ekee|ek"), [(2, 2), (2, 2)]);
+    // …but a raise after a pack still ends the run before it: the format 1 pack stands alone.
+    assert_eq!(pack_versions("ee|ek"), [(1, 1)]);
 }
 
 #[test]

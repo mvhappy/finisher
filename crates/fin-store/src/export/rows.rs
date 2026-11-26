@@ -228,6 +228,59 @@ pub(crate) struct ChainNeed {
     need: u32,
 }
 
+/// The most the records of `branch` in seqs `(from, through]` need, as far as it is above
+/// `need` (no kind needs more than [`segment::DROP_VERSION`], so it stops there). A `drop` is
+/// found through the `drops` index; the other kinds by one scan of the range that leaves out
+/// `edit` when it cannot raise `need`, stopping at the first that reaches the top.
+fn range_need(
+    conn: &Connection,
+    branch: &str,
+    from: u64,
+    through: u64,
+    mut need: u32,
+) -> Result<u32, StoreError> {
+    use fin_core::RecordKind;
+    let top = segment::reader_version_of(branch, Some(RecordKind::Drop));
+    let range = (to_i64(from)?, to_i64(through)?);
+    if need < top
+        && conn
+            .query_row(
+                "SELECT 1 FROM drops WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 LIMIT 1",
+                params![branch, range.0, range.1],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+    {
+        return Ok(top);
+    }
+    if need >= top {
+        return Ok(need);
+    }
+    let name = |k: RecordKind| json!(k).as_str().unwrap_or_default().to_string();
+    let edit = segment::reader_version_of(branch, Some(RecordKind::Edit));
+    let skip = if edit <= need {
+        name(RecordKind::Edit)
+    } else {
+        String::new()
+    };
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT kind FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3
+         AND kind <> ?4",
+    )?;
+    let kinds = stmt.query_map(params![branch, range.0, range.1, skip], |r| {
+        r.get::<_, String>(0)
+    })?;
+    for kind in kinds {
+        let kind = serde_json::from_value(json!(kind?)).ok();
+        need = need.max(segment::reader_version_of(branch, kind));
+        if need >= top {
+            break;
+        }
+    }
+    Ok(need)
+}
+
 /// The highest `minReaderVersion` the records of `branch` before seq `first` need (at least
 /// [`segment::floor_for_branch`]): what the chain's files so far need, from the stored records
 /// alone, so every host computes the same (#59). Read once per branch and then only past the
@@ -256,16 +309,7 @@ pub(super) fn chain_need(
         (from, need) = (c.through, c.need);
     }
     if through > from {
-        let mut stmt = conn.prepare_cached(
-            "SELECT DISTINCT kind FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3",
-        )?;
-        let kinds = stmt.query_map(params![branch, to_i64(from)?, to_i64(through)?], |r| {
-            r.get::<_, String>(0)
-        })?;
-        for kind in kinds {
-            let kind = serde_json::from_value(json!(kind?)).ok();
-            need = need.max(segment::reader_version_of(branch, kind));
-        }
+        need = need.max(range_need(conn, branch, from, through, need)?);
     }
     match hash_at(through)? {
         Some(tx_hash) => {

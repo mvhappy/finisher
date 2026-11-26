@@ -11,6 +11,7 @@ use std::fs;
 use fin_core::{SCHEMA_VERSION, Tx};
 use fin_store::segment::{self, SegError};
 use fin_store::{BranchCreate, CheckpointReq, DropReq, MAIN, Store};
+use integration_support::diverge::{split, winner};
 use integration_support::*;
 
 fn checkpoint(s: &mut Store, id: &str) {
@@ -207,4 +208,152 @@ fn no_cut_once_the_chain_needs_that_version() {
     let mut two = ids("s", 1);
     two.push("k3".into());
     assert_eq!(shape(&e.dir)[4], ((2, 2), two));
+}
+
+/// `(versions, txIds)` of every segment in `branch`'s directory, by first seq.
+fn shape_of(dir: &std::path::Path, branch: &str) -> Vec<((u32, u32), Vec<String>)> {
+    let d = dir.join(".finisher").join("segments").join(branch);
+    let mut segs: Vec<segment::Segment> = fs::read_dir(d)
+        .unwrap()
+        .map(|f| segment::decode(&fs::read(f.unwrap().path()).unwrap()).unwrap())
+        .collect();
+    segs.sort_by_key(|s| s.header.first_seq);
+    segs.iter()
+        .map(|seg| {
+            let ids = seg
+                .records
+                .iter()
+                .map(|r| {
+                    let v: serde_json::Value = serde_json::from_slice(r).unwrap();
+                    v["txId"].as_str().unwrap().to_string()
+                })
+                .collect();
+            let h = &seg.header;
+            ((h.format_version, h.min_reader_version), ids)
+        })
+        .collect()
+}
+
+fn feature(s: &mut Store, id: &str, name: &str, from: &str) -> String {
+    s.create_branch(BranchCreate {
+        tx_id: id.into(),
+        author: "test".into(),
+        name: Some(name.into()),
+        from: from.into(),
+        at: None,
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap()
+    .branch
+    .id
+}
+
+fn edit_on(s: &mut Store, id: &str, branch: &str) {
+    let base = s.head(branch);
+    let a1 = tg(s, "a1");
+    s.commit(Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: branch.into(),
+        base_rev: base,
+        schema_version: SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
+        ops: vec![insert(0, &a1)],
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_drop_on_a_branch_is_cut_at_the_branch_floor() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/a.mov")]);
+    let br1 = feature(&mut a, "b1", "feature", MAIN);
+    edit_on(&mut a, "x1", &br1);
+    let br2 = feature(&mut a, "b2", "child", &br1);
+    edit_on(&mut a, "y1", &br2);
+    e.flush(&mut a);
+    // One batch on br1 (format 2 so far): an edit, a drop (format 3), an edit.
+    edit_on(&mut a, "x2", &br1);
+    a.drop(DropReq {
+        tx_id: "d".into(),
+        author: "test".into(),
+        into: br1.clone(),
+        from: br2,
+        drops: vec!["y1".into()],
+        undrops: vec![],
+        dry_run: false,
+        args_hash: None,
+        source_generation: None,
+    })
+    .unwrap();
+    edit_on(&mut a, "x3", &br1);
+    e.flush(&mut a);
+    let got = shape_of(&e.dir, &br1);
+    let (before, batch) = got.split_at(got.len() - 2);
+    assert!(before.iter().all(|s| s.0 == (2, 2)), "{before:?}");
+    assert_eq!(
+        batch,
+        [
+            ((2, 2), vec!["x2".to_string()]),
+            ((3, 3), vec!["d".to_string(), "x3".to_string()])
+        ]
+    );
+}
+
+/// The cached chain need is dropped once the record it was taken at is gone: A's exported
+/// checkpoint loses to B's edit at its seq, and A's next checkpoint raises the chain again.
+#[test]
+fn a_rewound_chain_is_read_again() {
+    let e = env();
+    let mut s = split(
+        &e,
+        |_| {},
+        |a| {
+            checkpoint(a, "k1");
+            e.flush(a);
+            // Exported after the checkpoint: the cache now holds format 2 at `k1`.
+            commit(a, "x1", vec![asset("/m/x1.mov")]);
+        },
+        winner,
+    );
+    s.a.set_test_lease(1, false);
+    e.poll(&mut s.a);
+    assert_eq!(
+        s.a.quarantined_for_test().len(),
+        2,
+        "A's k1 and x1 are set aside"
+    );
+    assert_eq!(s.a.head(MAIN), 2, "t0 and B's u1");
+    s.a.set_test_lease(3, true);
+    edits(&mut s.a, "p", 1);
+    checkpoint(&mut s.a, "k2");
+    e.flush(&mut s.a);
+    let at3: Vec<((u32, u32), Vec<String>)> = segments(&e.dir)
+        .iter()
+        .filter(|(_, _, seg)| seg.header.epoch == 3)
+        .map(|(_, _, seg)| {
+            let ids = seg
+                .records
+                .iter()
+                .map(|r| {
+                    let v: serde_json::Value = serde_json::from_slice(r).unwrap();
+                    v["txId"].as_str().unwrap().to_string()
+                })
+                .collect();
+            (
+                (seg.header.format_version, seg.header.min_reader_version),
+                ids,
+            )
+        })
+        .collect();
+    assert_eq!(
+        at3,
+        [((1, 1), ids("p", 1)), ((2, 2), vec!["k2".to_string()])]
+    );
 }
