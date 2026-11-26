@@ -306,6 +306,54 @@ describe("a mix's audio readers", () => {
     expect(check("media.render", [{ ...atCap, readers: 1 }], render)?.code).toBe("MEDIA_LIMIT");
     expect(checkPrepared("media.listen", [{ ...atCap, readers: 2 }], render)?.code).toBe("MEDIA_LIMIT");
   });
+
+  test("frame-aligned cuts, which end inside the mixes' 1 s blocks, on two tracks: a render passes, a listen as its pools grow (review of 6153dc8cb)", () => {
+    // 300 cuts of 601 frames (24.04 s) at 25 fps, starting and cut on frames, on A1 and A2 alike.
+    const facts = { duration: "7200", video: { rate: "25" }, audio: { sampleRate: 48_000 } };
+    const SRC = 7200 * 25;
+    const DUR = 601;
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648);
+    const render = allowedOn(BATCH_MEMORY, 8 * GiB);
+    const mib = (b: number) => Math.round(b / MiB);
+    const listened: Array<[number, string]> = [];
+    for (const jump of [0, 0.1, 0.2, 1]) {
+      const at: Array<{ si: number; t: number }> = [];
+      let s = 0;
+      for (let i = 0; i < 300; i++) {
+        const si = rnd() < jump ? Math.floor(rnd() * (SRC - DUR)) : s + DUR <= SRC ? s : 0;
+        s = si + DUR;
+        at.push({ si, t: i * DUR });
+      }
+      const mk = (pre: string) => at.map((x, i) => ({ id: `${pre}${i}`, kind: "clip", asset: "a", start: `${x.t}/25`, duration: `${DUR}/25`, sourceIn: `${x.si}/25` }));
+      const tl = { id: "t", tracks: [{ id: "V1", kind: "video", items: mk("v") }, { id: "A1", kind: "audio", items: mk("a") }, { id: "A2", kind: "audio", items: mk("b") }] };
+      const items = mixItems([tl], tl, 0, (300 * DUR) / 25);
+      // Straight cuts end inside a block: the next one takes a second decoder (the cuts before the
+      // last, which wraps back to the source's start: a cut back, a third).
+      if (jump === 0) {
+        const a1 = items.filter((i) => i.track === "A1");
+        expect(poolSize(a1.slice(0, 299))).toBe(2);
+        expect(poolSize(a1)).toBe(3);
+      }
+      const src = (n: number) => ({ ...sourceTables(facts, "a")!, readers: n });
+      const profile = { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true };
+      const needed = tableMemory([src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)!], profile);
+      expect(mib(needed), `render jump ${jump}`).toBe(1631);
+      expect(check("media.render", [src(renderReaders(items).get("a")!), exportTables(300 * DUR, 300 * DUR * 1920)], render)).toBeUndefined();
+      const heard = tableMemory([src(listenReaders(items).get("a")!)], { audio: 1 });
+      const refused = checkPrepared("media.listen", [src(listenReaders(items).get("a")!)], render);
+      listened.push([mib(heard), refused?.code ?? "runs"]);
+    }
+    // Straight and 10 % jumps as the review computed them. Every cut random with both tracks cut
+    // alike: the whole mix holds two of the asset's items at every moment and each pass its own
+    // pool, 132 decoders with no pcm48 entry (a listen's usual case reads the entry instead).
+    expect(listened).toEqual([
+      [687, "runs"],
+      [1305, "runs"],
+      [1717, "runs"],
+      [2232, "MEDIA_LIMIT"],
+    ]);
+  });
 });
 
 describe("a listen's sources, after prepare", () => {

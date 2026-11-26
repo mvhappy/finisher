@@ -8,7 +8,7 @@ host fail before the worker gets them: MEDIA_LIMIT {limit: memory, needed, allow
 - Engine: KindSpec.memoryCheck at dispatch and after prepare (when extra); cause memory, never retried.
 - Estimate: media/table-memory.ts (render phases as a max); pools: media/audio-readers.ts (sounding
   tracks, 1 s block release); prepared sources: media/prepared-tables.ts (look, preview, listen w/o pcm48).
-- Review rounds @f7d04812d and @e425fa4f0 addressed (B1-B3, packets 1024, honest claims, nits).
+- Review rounds @f7d04812d, @e425fa4f0 and @6153dc8cb addressed.
 
 ## Next step
 - Owner review; merge into sp4c-edit-breadth (not done here).
@@ -17,8 +17,7 @@ host fail before the worker gets them: MEDIA_LIMIT {limit: memory, needed, allow
 - None.
 
 ## Last verification
-- Merged home/sp4c-edit-breadth again (clean; no fin-node Rust changed, addon not rebuilt).
-- vitest: media-table-memory (23) + media frames/listen/pcm/pools/probe-deep/probe-worker/proxy/
-  render-kind/render-rpc/thumbs/wave/look*/preview-frames + test/jobs: 47 files, 655 pass, 2 skipped.
-- Reviewer's interview scenarios (8 GiB, 2,048 MiB): render 1,631; listen 559/739/842/1,357 MiB.
+- vitest media-table-memory (24) + media-listen: 32 pass; earlier round: 47 media/jobs files, 655 pass.
+- Frame-aligned interview, asset on A1+A2 (8 GiB, 2,048): render 1,631 at every jump rate; listen
+  687 / 1,305 / 1,717 run, 2,232 (every cut random, no pcm48 entry) refused.
 - apps/finisherd tsc clean. No Rust changed.
