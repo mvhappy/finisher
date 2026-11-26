@@ -29,8 +29,9 @@
 //! after listing the parent or looking the path up). On macOS network shares
 //! each retry first refreshes the listings of the folder's parent and the folder (at most once
 //! a second, `scan::refresh_listing`), which shows the new folder at once there; on Windows
-//! that does not help, so only the wait does. Anywhere else (local disks, sync folders: a
-//! typo) a folder without `.finisher/` fails at once.
+//! that does not help, so only the wait does. On a macOS share a folder whose parent is hidden
+//! too is retried the same way, its grandparent's listing refreshed as well (#58). Anywhere
+//! else (local disks, sync folders: a typo) a folder without `.finisher/` fails at once.
 //! Transient errors ([`crate::fsio::is_transient`]: Windows sharing violations and access
 //! denied while another process replaces the file, `EINTR`/`EAGAIN`/`EBUSY`/`ESTALE`) are
 //! retried for the same 15 s.
@@ -432,7 +433,9 @@ mod tests {
                 .count()
         };
         assert_eq!((temps(tmp.path()), temps(&dir)), (0, 0), "no probe left");
-        // A typo above the folder (its parent is missing too) fails at once.
+        // A folder whose parent is missing too fails at once locally (#58: on this macOS share
+        // it is retried, below).
+        network_for_test(None);
         let t = Instant::now();
         not_found(read_project_file(&tmp.path().join("typo").join("p")));
         assert!(t.elapsed() < Duration::from_millis(150));
@@ -445,6 +448,10 @@ mod tests {
         let t = Instant::now();
         not_found(read_project_file_once(&gone));
         assert!(t.elapsed() < Duration::from_millis(150));
+        // A missing parent too: retried within the bound, then not found (#58).
+        let t = Instant::now();
+        not_found(read_project_file(&tmp.path().join("typo").join("p")));
+        assert!(t.elapsed() >= Duration::from_millis(300));
         network_for_test(None);
     }
 

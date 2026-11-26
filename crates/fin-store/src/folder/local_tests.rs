@@ -298,3 +298,61 @@ mod links {
         assert_eq!((got[0].m.what, got[0].m.len), (What::File, 1));
     }
 }
+
+/// #58: which missing project files are retried. On a network share a folder or a parent the
+/// cache hides is; a hidden parent only on a macOS share (its grandparent's listing refreshed);
+/// a local folder, a missing grandparent and a missing parent elsewhere fail at once.
+#[test]
+fn a_hidden_parent_is_retried_only_on_a_macos_share() {
+    let w = Duration::from_secs(12);
+    let zero = (Duration::ZERO, false);
+    assert_eq!(missing_retry(0, StorageKind::Network, true, w), (w, true));
+    assert_eq!(missing_retry(1, StorageKind::Network, false, w), (w, false));
+    assert_eq!(missing_retry(2, StorageKind::Network, true, w), (w, true));
+    assert_eq!(missing_retry(2, StorageKind::Network, false, w), zero);
+    assert_eq!(missing_retry(1, StorageKind::Local, false, w), zero);
+    assert_eq!(missing_retry(2, StorageKind::Local, false, w), zero);
+}
+
+/// #58: on a macOS share (the test hook) a project whose parent another host makes after the
+/// open began opens once the parent shows, the grandparent's listing refreshed meanwhile. A
+/// project that never shows still fails `PROJECT_NOT_FOUND` after the window. No real smbfs:
+/// the hook stands in for the share.
+#[test]
+fn a_project_in_a_parent_the_share_hides_opens_when_it_shows() {
+    use crate::project_file::{Genesis, ProjectFile, network_for_test, read_project_file};
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("run");
+    let dir = parent.join("p");
+    network_for_test(Some(Duration::from_secs(10)));
+    let refreshes = crate::scan::refreshes();
+    let file = ProjectFile::new(
+        "01jbcdefghjkmnpqrstvwxyz00",
+        Genesis {
+            name: "Demo".into(),
+            rate: fin_core::Rational::from_int(30),
+        },
+        "network".into(),
+    );
+    let creator = std::thread::spawn({
+        let dir = dir.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(400));
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::project_file::write(&LocalFolder::new(dir, StorageKind::Local), &file).unwrap();
+        }
+    });
+    let t = std::time::Instant::now();
+    assert_eq!(read_project_file(&dir).unwrap().name, "Demo");
+    assert!(t.elapsed() >= Duration::from_millis(350));
+    creator.join().unwrap();
+    assert!(crate::scan::refreshes() > refreshes, "listings refreshed");
+    network_for_test(Some(Duration::from_millis(300)));
+    let t = std::time::Instant::now();
+    match read_project_file(&tmp.path().join("never").join("p")) {
+        Err(crate::StoreError::Core(e)) => assert_eq!(e.code, "PROJECT_NOT_FOUND"),
+        other => panic!("{other:?}"),
+    }
+    assert!(t.elapsed() >= Duration::from_millis(300));
+    network_for_test(None);
+}
