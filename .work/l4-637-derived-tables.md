@@ -15,4 +15,4 @@ writes; the newer binary must rebuild them on reopen (arch D39).
 - None.
 
 ## Last verification
-- See the latest commit message.
+- 2026-11-26: cargo test -p fin-store all passed; clippy -p fin-store --all-targets -D warnings clean.
