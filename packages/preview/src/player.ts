@@ -514,35 +514,38 @@ export async function mount(o: PlayerOptions): Promise<Player> {
   await s.ready;
   const worker = new Worker(new URL("./render-worker.js", import.meta.url), { type: "module" });
   const client = new RenderWorkerClient(worker as never, o.rpc);
+  let audio: WorkletAudio | undefined;
   try {
     await client.canvas(o.canvas.transferControlToOffscreen());
     const names = await client.providers();
     const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
     const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end };
     const engine = PROVIDER_ORDER.filter((n) => names.includes(n)).map((n) => () => client.provider(n, ctx));
-    const audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets }) });
+    audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets }) });
     const video = videoBeside(o.canvas);
     const caps = new CapUrls({ rpc: o.rpc, baseUrl: location.origin });
-    const player = await createPlayer({
+    let add: ((n: FinErrorLike) => void) | undefined;
+    const notice = (n: FinErrorLike): void => add?.(n);
+    client.onNotice = notice;
+    audio.onNotice = notice;
+    const out = audio;
+    return await createPlayer({
       ...o,
       ...pageClock(),
       session: s,
       engine,
-      audio,
+      audio: out,
       serverFrames: () => client.provider("serverFrames", ctx),
-      video: () => new VideoPlayback({ video, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t) }),
-      connect: (add) => {
-        client.onNotice = add;
-        audio.onNotice = add;
-      },
+      video: () => new VideoPlayback({ video, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
+      connect: (a) => (add = a),
       onClose: () => {
         client.close();
         worker.terminate();
         video.remove();
       },
     });
-    return player;
   } catch (e) {
+    audio?.close();
     client.close();
     worker.terminate();
     await s.close();

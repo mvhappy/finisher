@@ -91,8 +91,7 @@ export class WorkletAudio {
   async start(planJson: string, sample: number): Promise<number> {
     this.#plan = planJson;
     this.#startSample = sample;
-    const sources = await this.#client.request({ rw: "audioPlan", json: planJson, target: this.#target() });
-    this.#client.send({ rw: "audioPlayhead", t: sample / RATE });
+    const sources = await this.#client.request({ rw: "audioPlan", json: planJson, target: this.#target(), t: sample / RATE });
     const before = Atomics.load(this.#head, PLAYED);
     this.#playedAt = before;
     if (this.#ahead) await this.#client.request({ rw: "audioAhead", module: this.#module, json: planJson, sample });

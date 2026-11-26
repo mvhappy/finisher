@@ -125,7 +125,7 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
           return;
         case "audioPlan":
           audio ??= new WorkerAudio(port, rpc as PreviewRpc, caps, m.target as AudioTarget, notice);
-          return reply(m.id, await audio.setPlan(m.json as string));
+          return reply(m.id, await audio.setPlan(m.json as string, m.t as number));
         case "audioPlayhead":
           return audio?.setPlayhead(m.t as number, m.at as number | undefined);
         case "audioAhead":
@@ -189,10 +189,15 @@ class WorkerAudio {
     this.#port.postMessage({ rw: "worklet", msg });
   }
 
-  /** The plan's sources (those open within the grace), as the worklet's `plan` message takes them. */
-  async setPlan(json: string): Promise<unknown> {
+  /**
+   * The plan's sources (those open within the grace), as the worklet's `plan` message takes them,
+   * with the rings filled around timeline second `t` first: the mixer's first quantum reads them.
+   */
+  async setPlan(json: string, t: number): Promise<unknown> {
     const plan = JSON.parse(json) as AudioPlanLike;
     this.#sources = await this.#feeder.setPlan(plan);
+    this.#feeder.setPlayhead(t);
+    await this.#feeder.pump();
     return ringsOf(this.#sources);
   }
 
