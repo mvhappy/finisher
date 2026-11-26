@@ -8,4 +8,4 @@ Next step: the lead lands it into sp4c-edit-breadth.
 
 Blockers/questions: none.
 
-Last verification: pending for the merge (tsc clean).
+Last verification: tsc clean; vitest 28 files (Task 8 tests, media-export-check, media-original-fs*) passed bar agent-jobs-modes (fixed by sp4c a52bcf2e9, merged; passes); pnpm gates 56/57: check-clippy-config fails on sp4c too (export_check.rs, #778).
