@@ -1175,28 +1175,130 @@ fn webp_lossy_alpha_plane() {
 const LOSSY_ALPHA_256X192_FNV: u64 = 0x8e708a521fc278fa;
 const LOSSY_ALPHA_512X384_FNV: u64 = 0x273416f90714fbd9;
 
-/// A PNG `sRGB` chunk wins over an `iCCP` profile beside it: a Display P3 profile with `sRGB`
-/// is sRGB, without it Display P3.
+/// A PNG's colour chunks in the PNG specification's order (#128): `cICP`, then `iCCP`, then
+/// `sRGB`, then `gAMA`/`cHRM`. A Display P3 profile beside `sRGB` is Display P3 (the profile
+/// comes first; until #128 `sRGB` won), and `cICP` wins over both.
 #[test]
-fn png_srgb_chunk_overrides_iccp() {
+fn png_colour_chunks_in_the_specs_order() {
     let px = [10u8, 20, 30, 255];
     let p3 = profile(icc::DISPLAY_P3, icc::D50, 2.4);
-    for (srgb, want) in [(true, ImageColour::Srgb), (false, ImageColour::DisplayP3)] {
+    let cases = [
+        (Some(p3.clone()), true, None, ImageColour::DisplayP3),
+        (Some(p3.clone()), false, None, ImageColour::DisplayP3),
+        (None, true, None, ImageColour::Srgb),
+        (
+            Some(p3.clone()),
+            true,
+            Some([1, 13, 0, 1]),
+            ImageColour::Srgb,
+        ),
+        (None, false, Some([12, 13, 0, 1]), ImageColour::DisplayP3),
+    ];
+    for (icc, srgb, cicp, want) in cases {
         let meta = Meta {
-            icc: Some(p3.clone()),
+            icc,
             srgb,
+            cicp,
+            // Linear, so they would warn were they read: they never are with any chunk above.
+            gama: Some(1.0),
             ..Meta::default()
         };
         let bytes = testing::png(1, 1, &px, &meta);
-        assert!(bytes.windows(4).any(|c| c == b"iCCP"));
         assert_eq!(bytes.windows(4).any(|c| c == b"sRGB"), srgb);
+        assert_eq!(bytes.windows(4).any(|c| c == b"cICP"), cicp.is_some());
         let img = ok(&bytes);
+        assert_eq!((img.colour, img.warnings.len()), (want, 0), "{meta:?}");
+    }
+}
+
+/// The colour and warning of a 1×1 PNG carrying `meta`: `(colour, (reason, chunk))`.
+fn png_colour(meta: &Meta) -> (ImageColour, Option<(String, String)>) {
+    let img = ok(&testing::png(1, 1, &[10, 20, 30, 255], meta));
+    assert!(img.warnings.len() <= 1, "{:?}", img.warnings);
+    let w = img.warnings.first().map(|w| {
+        assert_eq!(w.code, "COLOUR_PROFILE_UNSUPPORTED");
+        assert_eq!(w.details["format"], "png");
+        let s = |k: &str| w.details[k].as_str().unwrap().to_owned();
+        (s("reason"), s("chunk"))
+    });
+    (img.colour, w)
+}
+
+/// `cICP` (#128): sRGB's or P3's primaries with a display transfer and full range are drawn as
+/// such; other primaries, PQ, HLG, linear and narrow range are drawn as sRGB with the warning.
+#[test]
+fn png_cicp_classified() {
+    let cicp = |c: [u8; 4]| {
+        png_colour(&Meta {
+            cicp: Some(c),
+            ..Meta::default()
+        })
+    };
+    for t in [1, 6, 13, 14, 15] {
         assert_eq!(
-            (img.colour, img.warnings.len()),
-            (want, 0),
-            "sRGB chunk {srgb}"
+            cicp([1, t, 0, 1]),
+            (ImageColour::Srgb, None),
+            "transfer {t}"
+        );
+        assert_eq!(
+            cicp([12, t, 0, 1]),
+            (ImageColour::DisplayP3, None),
+            "transfer {t}"
         );
     }
+    let warns = |c, reason: &str| {
+        assert_eq!(
+            cicp(c),
+            (
+                ImageColour::Srgb,
+                Some((reason.to_owned(), "cICP".to_owned()))
+            ),
+            "{c:?}"
+        );
+    };
+    warns([9, 13, 0, 1], "primaries");
+    warns([5, 13, 0, 1], "primaries");
+    warns([9, 16, 0, 1], "trc");
+    warns([1, 18, 0, 1], "trc");
+    warns([1, 8, 0, 1], "trc");
+    warns([1, 13, 0, 0], "range");
+}
+
+/// `gAMA` and `cHRM` (#128), with no `cICP`, `iCCP` or `sRGB`: a display gamma and sRGB's or
+/// P3's primaries with a D65 white are drawn as such; a linear gamma, another white or other
+/// primaries are drawn as sRGB with the warning naming the chunk.
+#[test]
+fn png_gama_and_chrm_classified() {
+    let chrm = |p: [[f64; 2]; 3]| Some([icc::D65_XY, p[0], p[1], p[2]]);
+    let m = |gama, chrm| Meta {
+        gama,
+        chrm,
+        ..Meta::default()
+    };
+    let srgb = (ImageColour::Srgb, None);
+    assert_eq!(png_colour(&m(Some(0.454_55), None)), srgb);
+    assert_eq!(png_colour(&m(Some(1.0 / 1.8), None)), srgb);
+    assert_eq!(png_colour(&m(Some(0.454_55), chrm(icc::SRGB))), srgb);
+    assert_eq!(png_colour(&m(None, chrm(icc::SRGB))), srgb);
+    assert_eq!(
+        png_colour(&m(Some(0.454_55), chrm(icc::DISPLAY_P3))),
+        (ImageColour::DisplayP3, None)
+    );
+    let warn = |reason: &str, chunk: &str| Some((reason.to_owned(), chunk.to_owned()));
+    assert_eq!(
+        png_colour(&m(Some(1.0), None)),
+        (ImageColour::Srgb, warn("trc", "gAMA"))
+    );
+    let adobe = [[0.64, 0.33], [0.21, 0.71], [0.15, 0.06]];
+    assert_eq!(
+        png_colour(&m(Some(0.454_55), chrm(adobe))),
+        (ImageColour::Srgb, warn("primaries", "cHRM"))
+    );
+    let d50 = Some([[0.3457, 0.3585], icc::SRGB[0], icc::SRGB[1], icc::SRGB[2]]);
+    assert_eq!(
+        png_colour(&m(None, d50)),
+        (ImageColour::Srgb, warn("whitePoint", "cHRM"))
+    );
 }
 
 /// The sRGB transfer curve sampled at `n` points, as a `curv` table.

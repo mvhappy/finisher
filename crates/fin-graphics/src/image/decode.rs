@@ -1,6 +1,6 @@
 //! The three decoders behind [`super::decode`]: each counts its working set from the header
-//! ([`check_limits`]), then decodes into straight RGBA8 and hands back the ICC profile and EXIF
-//! orientation it found.
+//! ([`check_limits`]), then decodes into straight RGBA8 and hands back the ICC profile (or a
+//! PNG's other colour chunks' answer, [`super::png_colour`]) and EXIF orientation it found.
 
 use std::io::{Cursor, ErrorKind};
 
@@ -21,6 +21,9 @@ pub(super) struct Raw {
     /// Straight RGBA8.
     pub rgba: Vec<u8>,
     pub icc: Option<Vec<u8>>,
+    /// A PNG's `cICP`, `sRGB` or `gAMA`/`cHRM` answer (`Err((reason, chunk))`), when one
+    /// decides its colour instead of `icc` ([`super::png_colour`]).
+    pub chunk_colour: Option<Result<super::ImageColour, (&'static str, &'static str)>>,
     /// The EXIF orientation (1 to 8).
     pub orientation: u8,
     pub format: &'static str,
@@ -74,10 +77,11 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
     let mut reader = d.read_info().map_err(png_error)?;
     let info = reader.info();
     let (width, height) = (info.width, info.height);
-    // An `sRGB` chunk says sRGB whatever profile is beside it.
-    let icc = match info.srgb {
-        Some(_) => None,
-        None => info.icc_profile.as_ref().map(|p| p.to_vec()),
+    // `cICP`, then `iCCP`, then `sRGB`, then `gAMA`/`cHRM` (#128).
+    let (icc, chunk_colour) = match super::png_colour::choose(info) {
+        super::png_colour::Chosen::None => (None, None),
+        super::png_colour::Chosen::Icc(p) => (Some(p), None),
+        super::png_colour::Chosen::Chunk(c) => (None, Some(c)),
     };
     let orientation = orientation(info.exif_metadata.as_deref());
     let (color, depth) = reader.output_color_type();
@@ -150,6 +154,7 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
         height,
         rgba,
         icc,
+        chunk_colour,
         orientation,
         format: "png",
     })
@@ -324,6 +329,7 @@ fn jpeg_decode(
         height,
         rgba,
         icc,
+        chunk_colour: None,
         orientation,
         format: "jpeg",
     })
@@ -450,6 +456,7 @@ fn webp(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
         height,
         rgba: buf,
         icc,
+        chunk_colour: None,
         orientation,
         format: "webp",
     })
