@@ -504,7 +504,7 @@ async function journal(sd, tmp, project, report, h264) {
   assertEqual([ok.codec, ok.frames, ok.cacheHit], ["av1", FRAMES, false], "job.done.media");
   if (h264) {
     const v = succeeded("h264");
-    assertEqual(v?.encoder, { codec: "h264", backend: h264.video.encoder, hw: h264.video.hw }, "the H.264 job.done.media.encoder");
+    assertEqual(v?.encoder, { codec: "h264", backend: h264.video.encoderName, hw: h264.video.hw }, "the H.264 job.done.media.encoder");
   }
   const name = report.file.path.split("/").pop();
   const secrets = [tmp, project, "a.mp4", "b.mp4", "c.mp4", "beeps.wav", "b-away", "long-", "look-online", "look-offline", name, report.file.path, H264_OUT];
