@@ -11,10 +11,18 @@
 // `onnxruntime.json` naming the library file, the version and the library's SHA-256 for the
 // host (`PluginContext.onnx`). Headers, import libraries, debug symbols, the shared-provider
 // library, symlinks and docs are never written. Network access needed for a cold cache.
-import { createReadStream, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+//
+// Sources (#791): GitHub's release asset first, then each `backups` template of the pin, a copy
+// of the same archives in the forge's generic package registry, checked against the same pins.
+// A template's `${FIN_ORT_BACKUP}` is that registry's base URL for the owner
+// (`<forge>/api/packages/<owner>/generic`): the `FIN_ORT_BACKUP` variable, else derived from
+// `GITEA_INSTANCE_URL` and the owner of this checkout's remote on that forge. No host is named
+// in the repository.
+import { execFileSync } from "node:child_process";
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractTarGz, extractZip, fetchPinned } from "./archive.mjs";
+import { extractTarGz, extractZip, fetchPinned, verifyFile } from "./archive.mjs";
 
 /** The four shipped platforms (plan Task 1: macOS arm64, Windows x64, Linux x64, Linux arm64). */
 export const PLATFORMS = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-x64"];
@@ -28,13 +36,102 @@ export function hostPlatform(platform = process.platform, arch = process.arch) {
   return PLATFORMS.includes(p) ? p : undefined;
 }
 
+/** The backup registry's base URL (no trailing `/`): `FIN_ORT_BACKUP`, else the generic package
+ * registry on `GITEA_INSTANCE_URL` of the owner of the first `remotes` URL on that forge
+ * (https, ssh:// or scp-style; a forge under a subpath keeps it, which only https remotes carry). A `FIN_ORT_BACKUP` with
+ * credentials or a query is refused, so no secret reaches a URL or a log line; an unusable
+ * `GITEA_INSTANCE_URL` gives no backup. */
+export function backupBase(env, remotes) {
+  if (env.FIN_ORT_BACKUP) {
+    let u;
+    try {
+      u = new URL(env.FIN_ORT_BACKUP);
+    } catch {
+      throw new Error("FIN_ORT_BACKUP is not a URL");
+    }
+    if (!/^https?:$/.test(u.protocol)) throw new Error("FIN_ORT_BACKUP must be an http(s) URL");
+    if (u.username || u.password || u.search || u.hash) throw new Error("FIN_ORT_BACKUP must carry no credentials, query or fragment (the registry is read anonymously)");
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+  }
+  let forge;
+  try {
+    forge = new URL(env.GITEA_INSTANCE_URL ?? "");
+  } catch {
+    return undefined;
+  }
+  const prefix = forge.pathname.replace(/\/+$/, "");
+  for (const r of remotes) {
+    // scp-style `[user@]host:owner/repo` has no `://`; anything else is read as a URL.
+    const scp = r.includes("://") ? null : r.match(/^(?:[^/@:]+@)?([^:/]+):(.*)$/);
+    // Only an http(s) remote carries the forge's subpath; an ssh one starts at the owner.
+    let host, path, web = false;
+    if (scp) [, host, path] = scp;
+    else {
+      try {
+        const u = new URL(r);
+        host = u.hostname;
+        path = u.pathname;
+        web = /^https?:$/.test(u.protocol);
+      } catch {
+        continue;
+      }
+    }
+    const under = web ? prefix : "";
+    path = `/${path.replace(/^\/+/, "")}`;
+    if (host.toLowerCase() !== forge.hostname || !path.startsWith(`${under}/`)) continue;
+    const owner = path.slice(under.length + 1).split("/")[0];
+    if (owner) return `${forge.origin}${prefix}/api/packages/${owner}/generic`;
+  }
+  return undefined;
+}
+
+/** `url` without userinfo or query, for messages. */
+const shown = (url) => {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return "<unparsable url>";
+  }
+};
+
+const FIELDS = ["FIN_ORT_BACKUP", "version", "archive"];
+
+/** The URLs one platform's archive is fetched from, in order: GitHub's, then each backup
+ * template of the pin whose base is known. */
+export function sources(pin, e, backup) {
+  const vals = { FIN_ORT_BACKUP: backup, version: pin.version, archive: e.archive };
+  const fill = (t) => t.replace(/\$\{(\w+)\}/g, (m, k) => (FIELDS.includes(k) && vals[k] ? vals[k] : m));
+  const backups = backup ? (pin.backups ?? []).map(fill).filter((u) => !u.includes("${")) : [];
+  return [e.url, ...backups];
+}
+
 /** Places one platform's library and notices under `outDir/<platform>/`. Returns
- * `{dir, lib, sha256}`; any failure leaves no file of that platform behind. */
-export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch }) {
+ * `{dir, lib, sha256}`; any failure leaves no file of that platform behind. A source that
+ * failed before a later one served the archive is reported through `warn`. */
+export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch, backup, warn = console.error }) {
   const e = pin.platforms?.[platform];
   if (!e) throw new Error(`third_party/onnxruntime.json has no ${platform} entry`);
   const archive = join(cacheDir, e.archive);
-  await fetchPinned(e.url, archive, e.sha256, { fetchFn, label: e.archive, bytes: e.bytes });
+  if (existsSync(archive)) await verifyFile(archive, e.sha256, e.archive);
+  else {
+    const failed = [];
+    let ok = false;
+    for (const url of sources(pin, e, backup)) {
+      try {
+        await fetchPinned(url, archive, e.sha256, { fetchFn, label: shown(url), bytes: e.bytes });
+        ok = true;
+        break;
+      } catch (err) {
+        failed.push(err.message);
+      }
+    }
+    if (!ok) {
+      if (!backup && pin.backups?.length) failed.push("no backup: set FIN_ORT_BACKUP (or GITEA_INSTANCE_URL with a remote on that forge)");
+      throw new Error(`${e.archive}: ${failed.join("; ")}`);
+    }
+    for (const f of failed) warn(`fetch-onnxruntime: ${e.archive}: ${f}; served by a later source, same pin`);
+  }
   const dir = join(outDir, platform);
   rmSync(dir, { recursive: true, force: true });
   const want = new Map([[e.lib, { dest: join(dir, basename(e.lib)), sha256: e.libSha256 }]]);
@@ -57,6 +154,15 @@ function arg(argv, flag) {
   return i === -1 ? undefined : argv[i + 1];
 }
 
+function remoteUrls(root) {
+  try {
+    const out = execFileSync("git", ["-C", root, "remote", "-v"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return [...new Set(out.split("\n").map((l) => l.split(/\s+/)[1]).filter(Boolean))];
+  } catch {
+    return [];
+  }
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const root = arg(argv, "--root") ?? process.cwd();
   const pin = readPin(root);
@@ -64,8 +170,9 @@ export async function main(argv = process.argv.slice(2)) {
   if (!platforms[0]) throw new Error(`no pinned ONNX Runtime for ${process.platform}-${process.arch}; pass --platform`);
   const cacheDir = arg(argv, "--cache") ?? join(root, ".cache/onnxruntime");
   const outDir = arg(argv, "--out") ?? join(root, "resources/native/onnxruntime");
+  const backup = backupBase(process.env, remoteUrls(root));
   for (const p of platforms) {
-    const r = await place(pin, p, { cacheDir, outDir });
+    const r = await place(pin, p, { cacheDir, outDir, backup });
     console.log(`onnxruntime ${pin.version} ${p}: ${r.lib}`);
   }
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkAges, hfLicence } from "./check-model-age.mjs";
+import { checkAges, hfLicence, httpSource } from "./check-model-age.mjs";
 
 const C1 = "1".repeat(40);
 const C2 = "2".repeat(40);
@@ -41,7 +41,7 @@ const ort = () => ({
 });
 
 /** A fake host API: `dates` and `licences` keyed by commit; the ORT release. */
-function source({ dates = {}, licences = {}, release } = {}) {
+function source({ dates = {}, licences = {}, release, packageDate = null } = {}) {
   return {
     async commitDate({ commit }) {
       return dates[commit] ?? null;
@@ -51,6 +51,9 @@ function source({ dates = {}, licences = {}, release } = {}) {
     },
     async release() {
       return release === undefined ? { publishedAt: "2026-10-09T04:51:32Z", assets: { "onnxruntime-linux-x64-1.31.0.tgz": H("a") } } : release;
+    },
+    async packageDate() {
+      return packageDate;
     },
   };
 }
@@ -126,4 +129,38 @@ test("hfLicence reads the card's YAML licence tag; `other` keeps its name", () =
   assert.equal(hfLicence("---\nlicense: apache-2.0\n---\n"), "Apache-2.0");
   assert.equal(hfLicence("---\nlicense: other\nlicense_name: nvidia-open-model-license\n---\n"), "other:nvidia-open-model-license");
   assert.equal(hfLicence("# no front matter\nlicense: mit\n"), null);
+});
+
+test("no GitHub release page: the ORT age comes from the package registries' publish date (#791)", async () => {
+  const g = good();
+  const gone = (packageDate) => ({ ...g, release: async () => null, packageDate: async () => packageDate });
+  assert.deepEqual(await run([], gone({ publishedAt: "2026-10-09T04:38:14.1Z", from: "NuGet" })), []);
+  assert.match(at(await run([], gone({ publishedAt: "2026-11-13T09:36:22Z", from: "NuGet" }))), /ORT_AGE: 1\.31\.0: published 2026-11-13T09:36:22Z on NuGet, need >= 7 days/);
+  assert.match(at(await run([], gone(null))), /ORT_AGE: 1\.31\.0: no release on GitHub, and neither NuGet nor PyPI gives a publish date/);
+  const broken = { ...g, release: async () => null, packageDate: async () => { throw new Error("pypi.org: HTTP 503"); } };
+  assert.match(at(await run([], broken)), /ORT_AGE: 1\.31\.0: .*HTTP 503/);
+  // A GitHub error that is not a missing page still fails closed, without asking the registries.
+  const down = { ...g, release: async () => { throw new Error("api.github.com: HTTP 502"); }, packageDate: async () => assert.fail("not asked") };
+  assert.match(at(await run([], down)), /ORT_AGE: 1\.31\.0: api\.github\.com: HTTP 502/);
+});
+
+/** A fetch over a fixed URL → [status, JSON body] table; any other URL is a 404. */
+const table = (rows) => async (url) => {
+  const r = rows[url];
+  return r ? new Response(JSON.stringify(r[1]), { status: r[0] }) : new Response("{}", { status: 404 });
+};
+const NUGET = "https://api.nuget.org/v3/registration5-semver1/microsoft.ml.onnxruntime/1.31.0.json";
+const PYPI = "https://pypi.org/pypi/onnxruntime/1.31.0/json";
+
+test("packageDate: NuGet's listed version first, else PyPI's earliest unyanked upload", async () => {
+  const pypi = [200, { info: { yanked: false }, urls: [{ upload_time_iso_8601: "2026-10-09T04:20:00Z" }, { upload_time_iso_8601: "2026-10-09T04:18:03.504315Z" }] }];
+  const date = (rows) => httpSource(table(rows), {}).packageDate("1.31.0");
+  assert.deepEqual(await date({ [NUGET]: [200, { published: "2026-10-09T04:38:14.1+00:00", listed: true }], [PYPI]: pypi }), { publishedAt: "2026-10-09T04:38:14.1+00:00", from: "NuGet" });
+  assert.deepEqual(await date({ [PYPI]: pypi }), { publishedAt: "2026-10-09T04:18:03.504315Z", from: "PyPI" });
+  assert.deepEqual(await date({ [NUGET]: [200, { published: "2026-10-09T04:38:14Z", listed: false }], [PYPI]: pypi }), { publishedAt: "2026-10-09T04:18:03.504315Z", from: "PyPI" });
+  assert.equal(await date({ [PYPI]: [200, { info: { yanked: true }, urls: pypi[1].urls }] }), null);
+  assert.equal(await date({}), null);
+  await assert.rejects(date({ [NUGET]: [503, {}] }), /api\.nuget\.org.*HTTP 503/);
+  await assert.rejects(date({ [PYPI]: [503, {}] }), /pypi\.org.*HTTP 503/);
+  assert.deepEqual(await date({ [NUGET]: [200, { listed: true }], [PYPI]: pypi }), { publishedAt: "2026-10-09T04:18:03.504315Z", from: "PyPI" }, "no NuGet date: PyPI's");
 });
