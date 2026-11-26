@@ -78,6 +78,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     // `pinned` needs the project open (its pins are the engine's): opened on demand.
     "fonts.fetch": (req) =>
       guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
-    "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
+    "fonts.plan": ({ projectId, branch, ops, schemaVersion, minSchemaVersion }) =>
+      guard("fonts.plan", registry.fontsPlan(projectId, branch, ops, { schemaVersion, minSchemaVersion })),
   });
 };

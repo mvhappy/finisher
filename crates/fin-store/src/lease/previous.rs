@@ -1,7 +1,9 @@
 //! What an acquisition replaced ([`Previous`]), for the owner's ordering rule (module docs
 //! of [`super`]).
 
-/// What an acquisition replaced: the owner needs it for the ordering rule (module docs).
+/// What an acquisition replaced: the owner needs it for the ordering rule (module docs). For a
+/// branch's lease (`super::branch`) every id in it is a device hash, and
+/// [`Previous::other_writer_since`] is asked with this server's own ([`super::names::own_id`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Previous {
     /// The server id of the `lease.json` record that was replaced (`None`: it was missing or

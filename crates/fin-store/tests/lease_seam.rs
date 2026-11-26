@@ -62,6 +62,10 @@ impl LeaseAuthority for Observing {
             record_present: seen.record_present && self.sees,
         }
     }
+
+    fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> fin_store::lease::authority::FencePass {
+        self.inner.fence_pass(held)
+    }
 }
 
 fn with_authority(e: &Env, authority: Arc<dyn LeaseAuthority>) -> OpenOptions {

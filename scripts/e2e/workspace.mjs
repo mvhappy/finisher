@@ -12,9 +12,9 @@
 //   (`workspace.watch`) registers `logo.svg` once the session is merged to main; 10. after the
 //   session ends, a second session's `fin workspace gc` asks, a person approves the very list, the
 //   first session's unregistered files go and `assets/` and the linked file stay; 11. the paper
-//   edit by quote is skipped (8C's `compose::paper_edit` is not on this branch, Task 5 is not
-//   built); 12. D54: `fin schema --registry` rows carry `id`, `fin schema status --output` is a
-//   schema. Step 8's drawing (look, a waited render) needs a GPU adapter (`FIN_GPU=software` on
+//   edit by quote is skipped (built, Task 5, but no analyzer makes a transcript on a server yet:
+//   8C Task 17's run half; `crates/fin/tests/cli_apply_paper.rs` covers it on a seeded cache);
+//   12. D54: `fin schema --registry` rows carry `id`, `fin schema status --output` is a schema. Step 8's drawing (look, a waited render) needs a GPU adapter (`FIN_GPU=software` on
 //   lavapipe): without one those assertions are skipped with a reason, unless `FIN_REQUIRE_GPU=1`;
 //   what does not draw (the job's admission, the card, the approval) is asserted either way.
 import { createHash } from "node:crypto";
@@ -54,7 +54,7 @@ const byId = (value, id) => {
 // logo once merged, and a second session's `fin workspace gc` (a person approves the list; the
 // ended session's drafts go, `assets/` and the linked file stay); D54's registry ids and output
 // schemas. The drawing steps need a GPU adapter (`FIN_GPU`) and are skipped without one unless
-// `FIN_REQUIRE_GPU=1`; the paper edit step is skipped until 8C's `compose::paper_edit` lands.
+// `FIN_REQUIRE_GPU=1`; the paper edit step is skipped until an analyzer can make the transcript.
 export const SCENARIO = { order: 230 };
 
 export async function run() {
@@ -285,7 +285,7 @@ export async function run() {
     need(!done.deletedFiles.some((p) => !p.startsWith("workspace/") && !p.startsWith(".finisher/")), `gc deleted only workspace files: ${JSON.stringify(done.deletedFiles)}`);
 
     step(11);
-    log("SKIP paper edit by quote: 8C Task 19 (compose::paper_edit) is not merged and 7G Task 5 is not built (fin apply refuses `paper` as an unknown edit)");
+    log("SKIP paper edit by quote: no analyzer makes a transcript on this server yet (8C Task 17 run half); cli_apply_paper.rs covers it on a seeded cache");
 
     step(12);
     const registry = person(["schema", "--registry"], tmp);

@@ -324,6 +324,7 @@ export interface ErrorDetails {
   DUPLICATE_PLACEHOLDER: {
     [k: string]: unknown;
   };
+  EDIT_TOO_NEW: EditTooNew;
   EGRESS_DENIED: {
     [k: string]: unknown;
   };
@@ -702,6 +703,7 @@ export interface ErrorDetails {
   MODE_INVALID: {
     [k: string]: unknown;
   };
+  MOUNT_CACHE_UNSAFE: MountCacheUnsafe;
   MOVE_INTO_ITSELF: {
     [k: string]: unknown;
   };
@@ -1544,6 +1546,34 @@ export interface CommandRetired {
   use: string;
 }
 /**
+ * `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
+ * ahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not
+ * final: the client stays writable, and its edits that use nothing new are committed at the
+ * server's version. The fix is to update the server.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "EditTooNew".
+ */
+export interface EditTooNew {
+  /**
+   * The model schema the client wrote the edit at.
+   */
+  clientSchema: number;
+  /**
+   * The key the server's strict read did not read, or, for an edit that failed at apply,
+   * the parameter path (or effect kind) the server has no spec for.
+   */
+  key?: string | null;
+  /**
+   * The op the server cannot read, or the op holding the key it cannot read.
+   */
+  op?: string | null;
+  /**
+   * The model schema the server runs.
+   */
+  serverSchema: number;
+}
+/**
  * `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are
  * unmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).
  *
@@ -1586,6 +1616,25 @@ export interface LibraryIdTaken {
    * The id asked for.
    */
   id: string;
+}
+/**
+ * `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
+ * client serve the lease files and listings from a cache longer than the lease's timing allows
+ * (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
+ * `vers=1.0`; NFS `nocto`). The fix is a remount.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "MountCacheUnsafe".
+ */
+export interface MountCacheUnsafe {
+  /**
+   * The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).
+   */
+  fsType: string;
+  /**
+   * The offending options, as the mount table spells them.
+   */
+  options: string[];
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -1907,6 +1956,13 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const EditTooNewSchema = Schema.Struct({
+  clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  op: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const editTooNewMatches: Same<typeof EditTooNewSchema.Type, EditTooNew> = true;
 export const FontMissingSchema = Schema.Struct({
   key: Schema.String,
   reason: Schema.String,
@@ -1922,6 +1978,11 @@ export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const MountCacheUnsafeSchema = Schema.Struct({
+  fsType: Schema.String,
+  options: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const mountCacheUnsafeMatches: Same<typeof MountCacheUnsafeSchema.Type, MountCacheUnsafe> = true;
 export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias", "removedEarly", "notRemoved"]);
 export const nameChangeReasonMatches: Same<typeof NameChangeReasonSchema.Type, NameChangeReason> = true;
 export const NameChangeSchema = Schema.Struct({
@@ -2015,9 +2076,11 @@ export const ERROR_DETAILS_SCHEMA = {
   ASSET_HASH_MISSING: AssetHashMissingSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
+  EDIT_TOO_NEW: EditTooNewSchema,
   FONT_MISSING: FontMissingSchema,
   JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
+  MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
   PENDING_FULL: PendingFullSchema,
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,

@@ -23,7 +23,7 @@ use zeno::{Fill, Scratch, Style};
 use crate::animate::{self, Clearance, LineMotion, Motion, WordInk};
 use crate::emoji;
 use crate::limits::{self, Plan};
-use crate::paint::{Accum, Plane, fade, length, premultiply, word_colour};
+use crate::paint::{Accum, Plane, fade, length, premultiply, unit, word_colour};
 use crate::raster::{Faces, FontFile, Mask, Pen, WordOutlines, font_bytes, unmeasured, validate};
 use crate::{CaptionRaster, FontBytes, Scaled, ShapedText, Size, WordQuad, boxes, stroke};
 
@@ -74,8 +74,8 @@ pub(crate) fn prepare<'a>(
     let mut plan = Plan::default();
     let rects = boxes::line_boxes(layout, &caption.paint, scale, &lines, &mut plan)?;
     let origin = caption.paint.origin;
-    let pen = |m: &Motion, i: usize, scale: f64, grow: f64| {
-        let o = [origin[0] + m.offset[0], origin[1] + m.offset[1]];
+    let pen = |offset: [f64; 2], i: usize, scale: f64, grow: f64| {
+        let o = [origin[0] + offset[0], origin[1] + offset[1]];
         let c = animate::box_centre(layout, o, i);
         let mut stroke = 2.0 * reach * scale;
         if grow != 1.0 {
@@ -87,10 +87,18 @@ pub(crate) fn prepare<'a>(
             stroke: stroke as f32,
             grow,
             centre: [c[0] * scale, c[1] * scale],
+            foreground: word_colour(&caption.paint, &caption.words[i]).map(unit),
         }
     };
     let mut faces = Faces::new(fonts);
     let mut scratch = Scratch::new();
+    // Which `COLR` glyphs draw is decided once, every word at rest, so it holds at every frame.
+    let allowed = shaped
+        .words
+        .iter()
+        .enumerate()
+        .map(|(i, word)| faces.colr_at_rest(word, &pen([0.0; 2], i, scale, 1.0)))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut words = Vec::with_capacity(shaped.words.len());
     for (i, word) in shaped.words.iter().enumerate() {
         let m = &motions[i];
@@ -99,9 +107,9 @@ pub(crate) fn prepare<'a>(
             continue;
         }
         // Quads mode leaves only words at scale 1 here; inline, the scale is drawn.
-        let p = pen(m, i, scale, m.scale);
+        let p = pen(m.offset, i, scale, m.scale);
         let fill = fill_colour(caption, i, m)[3] > 0.0;
-        words.push(faces.word(word, &p, fill, &mut plan, &mut scratch)?);
+        words.push(faces.word(word, &p, fill, &allowed[i], &mut plan, &mut scratch)?);
     }
     let mut quads = Vec::new();
     for (i, word) in shaped.words.iter().enumerate() {
@@ -110,9 +118,13 @@ pub(crate) fn prepare<'a>(
             continue;
         }
         plan.next_raster();
-        let p = pen(m, i, animate::quad_scale(scale), 1.0);
+        let p = pen(m.offset, i, animate::quad_scale(scale), 1.0);
         let fill = fill_colour(caption, i, m)[3] > 0.0;
-        quads.push((i, faces.word(word, &p, fill, &mut plan, &mut scratch)?));
+        let allowed = &allowed[i];
+        quads.push((
+            i,
+            faces.word(word, &p, fill, allowed, &mut plan, &mut scratch)?,
+        ));
     }
     Ok(Prepared {
         rects,

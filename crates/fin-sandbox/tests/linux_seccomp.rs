@@ -11,6 +11,8 @@
 //! - **Real programs** under the `agent` filter: Node (libuv with io_uring refused), git, and
 //!   the installed Claude Code and Codex CLIs where they are found (`FIN_REQUIRE_CLIS=1` makes a
 //!   missing one a failure).
+//! - **Full CLI sessions** (`--ignored`, issue #256): one real model turn of Claude Code and of
+//!   Codex, on the person's sign-in, that runs a shell command and writes a file.
 #![cfg(target_os = "linux")]
 
 mod linux_support;
@@ -871,4 +873,215 @@ fn installed_agent_clis_start_under_the_agent_filter() {
         );
         assert!(out.contains("codex"), "{out}");
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Full CLI sessions under the `agent` filter (issue #256 item 3, spec §25.4): one real model
+// turn that runs a shell command and writes a file in the workspace, the CLI process on its
+// own home (`cli_home`) as `finisherd` starts it in launcher mode. Each spends the person's
+// sign-in and a model turn, so they run only when asked (`--ignored`); a CLI that is missing
+// or not signed in is skipped (`FIN_REQUIRE_CLIS=1` makes it a failure). The test's own tree is
+// removed afterwards, but the CLI records the session in the home it was given (transcripts and
+// a project entry for the deleted workspace), as any `claude -p` or `codex exec` run does.
+
+/// What the session's turn is asked to do, and what it must leave in the workspace.
+const TURN: &str = "Use your shell tool to run exactly this command in the current directory: \
+     printf '%s' \"$(uname -s)\" > by-shell.txt . Then create the file note.txt in the current \
+     directory containing exactly the word sandboxed (with your file-writing tool if you have \
+     one, otherwise with the shell). Reply DONE when both files exist.";
+
+/// `argv` under the `agent` profile of `harness`, in the workspace, with `cli_home` granted to
+/// it and `roots` added to its toolchain; its output, whatever its exit.
+fn session_runs(
+    t: &Tree,
+    harness: Harness,
+    roots: &[PathBuf],
+    cli_home: &[PathBuf],
+    argv: &[&str],
+    env: &[(&str, &str)],
+) -> std::process::Output {
+    let mut req = t.agent_with(roots);
+    if let LaunchRequest::Agent(i) = &mut req {
+        i.harness = harness;
+        i.cli_home = cli_home.to_vec();
+    }
+    let bytes = serde_json::to_vec(&req).unwrap();
+    let mut args = vec!["--policy-fd", "3", "--"];
+    args.extend(argv);
+    let tmp = s(&t.p("data/agents/s1/tmp"));
+    let mut all = vec![
+        ("PATH", "/usr/bin:/bin"),
+        ("HOME", tmp.as_str()),
+        ("TMPDIR", tmp.as_str()),
+        ("LANG", "C.UTF-8"),
+        NS_OFF,
+    ];
+    all.extend(env);
+    let (mut cmd, _keep) = linux_support::launch_cmd(Some(&bytes), &args, &all);
+    cmd.current_dir(t.p("p/workspace/s1"));
+    cmd.output().expect("run fin-sandbox-exec")
+}
+
+/// The session's profile has the filter on: `unshare(0)`, which succeeds unconfined on every
+/// host (no namespace is asked for) and which Landlock leaves alone, is refused `EPERM` under
+/// the same request (`unshare` is refused whatever its flags).
+fn filter_on(t: &Tree, harness: Harness, roots: &[PathBuf], cli_home: &[PathBuf]) {
+    let op = ["sys", "unshare-none"];
+    let control = probed(&["--none".to_string()], &op);
+    assert_eq!(control, Ended::Ran(None), "unconfined control");
+    let argv = [PROBE, "--none", op[0], op[1]];
+    let under = ended(session_runs(t, harness, roots, cli_home, &argv, &[]));
+    assert_eq!(under, Ended::Ran(Some(libc::EPERM)), "the session's filter");
+}
+
+/// The turn's two files, read back from the workspace.
+fn turn_left(t: &Tree, test: &str, out: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    eprintln!(
+        "{test}: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+        out.status
+    );
+    assert!(out.status.success(), "{test}: the session failed");
+    let read = |f: &str| std::fs::read_to_string(t.p("p/workspace/s1").join(f)).unwrap_or_default();
+    assert_eq!(
+        read("by-shell.txt"),
+        "Linux",
+        "{test}: the shell command's file"
+    );
+    assert_eq!(
+        read("note.txt").trim(),
+        "sandboxed",
+        "{test}: the written file"
+    );
+}
+
+/// Whether one of `files`, a sign-in the session can use, exists; a printed skip if none does.
+fn signed_in(test: &str, cli: &str, files: &[PathBuf]) -> bool {
+    let found = files.iter().any(|f| f.is_file());
+    if !found {
+        assert_ne!(
+            std::env::var("FIN_REQUIRE_CLIS").as_deref(),
+            Ok("1"),
+            "{test}: FIN_REQUIRE_CLIS=1 but {cli} is not signed in"
+        );
+        eprintln!("{test}: skipped, {cli} is not signed in");
+    }
+    found
+}
+
+fn user_home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+}
+
+#[test]
+#[ignore = "a real model turn on the person's sign-in: run with --ignored (issue #256)"]
+fn a_claude_code_session_runs_under_the_agent_filter() {
+    let test = "a_claude_code_session_runs_under_the_agent_filter";
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
+    let Some(claude) = find(test, "claude") else {
+        return;
+    };
+    // `CLAUDE_CONFIG_DIR` is the home `finisherd` hands the CLI in launcher mode; without it,
+    // the default `~/.claude` and `~/.claude.json`.
+    let (homes, config) = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(d) => {
+            let d = std::fs::canonicalize(d).unwrap();
+            (vec![d.clone()], Some(d))
+        }
+        None => {
+            let h = user_home();
+            (vec![h.join(".claude"), h.join(".claude.json")], None)
+        }
+    };
+    let creds = homes[0].join(".credentials.json");
+    if !signed_in(test, "claude", &[creds]) {
+        return;
+    }
+    let t = Tree::new();
+    let mut roots = vec![install_root(&claude, 1)];
+    roots.extend(
+        fin_sandbox::data::toolchain_harness(Os::Linux, Harness::ClaudeCode)
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists()),
+    );
+    let model = std::env::var("FIN_CLI_SESSION_MODEL").unwrap_or_else(|_| "haiku".into());
+    let argv = [
+        claude.to_str().unwrap(),
+        "-p",
+        TURN,
+        "--model",
+        &model,
+        "--allowedTools",
+        "Bash Write",
+        "--max-turns",
+        "8",
+    ];
+    let config = config.map(|d| s(&d));
+    // Launcher mode hands the CLI the person's own `HOME` (`cliEnv`); without a config
+    // directory Claude Code reads `~/.claude` under `HOME`, so it must be the person's.
+    let home = s(&user_home());
+    let mut env = vec![("DISABLE_AUTOUPDATER", "1"), ("HOME", home.as_str())];
+    if let Some(d) = &config {
+        env.push(("CLAUDE_CONFIG_DIR", d.as_str()));
+    }
+    let homes: Vec<PathBuf> = homes.into_iter().filter(|p| p.exists()).collect();
+    filter_on(&t, Harness::ClaudeCode, &roots, &homes);
+    // Private: Claude Code refuses a group-writable directory on its inbox socket's path
+    // (`$TMPDIR/cc-socks`) before calling `socket`, and then the filter would not be met.
+    for d in [
+        "",
+        "data",
+        "data/agents",
+        "data/agents/s1",
+        "data/agents/s1/tmp",
+    ] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(t.p(d), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let out = session_runs(&t, Harness::ClaudeCode, &roots, &homes, &argv, &env);
+    turn_left(&t, test, &out);
+}
+
+#[test]
+#[ignore = "a real model turn on the person's sign-in: run with --ignored (issue #256)"]
+fn a_codex_session_runs_under_the_agent_filter() {
+    let test = "a_codex_session_runs_under_the_agent_filter";
+    let Some(_) = landlock_or_skip(test) else {
+        return;
+    };
+    let (Some(codex), Some(node)) = (find(test, "codex"), find(test, "node")) else {
+        return;
+    };
+    let home =
+        std::env::var_os("CODEX_HOME").map_or_else(|| user_home().join(".codex"), PathBuf::from);
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    if !signed_in(test, "codex", &[home.join("auth.json")]) {
+        return;
+    }
+    let t = Tree::new();
+    let tree = codex
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "node_modules"))
+        .map_or_else(|| install_root(&codex, 1), Path::to_path_buf);
+    let roots = [tree, install_root(&node, 2)];
+    let path = format!("{}:/usr/bin:/bin", node.parent().unwrap().display());
+    let codex_home = s(&home);
+    // Codex's own sandbox cannot start under the filter (`unshare` is refused, #259), so the
+    // session runs as `finisherd`'s fallback does: `danger-full-access`, inside this profile.
+    let argv = [
+        codex.to_str().unwrap(),
+        "exec",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "danger-full-access",
+        TURN,
+    ];
+    let env = [("PATH", path.as_str()), ("CODEX_HOME", codex_home.as_str())];
+    filter_on(&t, Harness::Codex, &roots, std::slice::from_ref(&home));
+    let out = session_runs(&t, Harness::Codex, &roots, &[home], &argv, &env);
+    turn_left(&t, test, &out);
 }

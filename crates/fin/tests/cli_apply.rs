@@ -292,6 +292,49 @@ fn keyed_retry_after_landing_answers_commit() {
     assert_error(&r, 3, "IDEM_KEY_REUSED");
 }
 
+/// A keyed apply retried after it landed (a fresh process, which no longer has the ops it
+/// sent) echoes each edit's own committed values: edit `i`'s placeholders are suffixed `i`
+/// (`$clip0`), from 0, not a batch's line numbers from 1 (#787). Also when the first edit
+/// allocates nothing, and for a keyed `--dry-run` retry.
+#[test]
+fn keyed_retry_from_the_log_echoes_each_edits_placeholders() {
+    let Some(server) = Server::start("keyed_retry_from_the_log_echoes_each_edits_placeholders")
+    else {
+        return;
+    };
+    let (dir, t) = project(&server);
+    let sd = &server.sd;
+    let insert = edit(
+        "clip.insert",
+        json!({ "track": "t1", "at": "end", "asset": t.id("a1"), "dur": "1s" }),
+    );
+    let marker = edit("marker.add", json!({ "at": "1s", "label": "m" }));
+    let trim = edit("clip.trim", json!({ "clip": t.id("c1"), "end": "-1s" }));
+    // The trim's edge is read from the state after the commit, which a later edit changed,
+    // so a replay cannot tell it (`echo.rs`): null, as for a batch line.
+    let specs = [
+        ("apply-first", vec![insert.clone(), marker], None),
+        ("apply-later", vec![trim, insert], Some(0)),
+    ];
+    for (key, edits, unknown_edge) in specs {
+        let s = spec(edits, None);
+        let first = ok(apply(sd, &dir, &["--idem-key", key], &s));
+        let at = (first["steps"].as_array().unwrap().iter())
+            .position(|s| s["cmd"] == "clip.insert")
+            .unwrap();
+        assert!(first["steps"][at]["resolved"]["at"].is_string(), "{first}");
+        let mut want = first["steps"].clone();
+        if let Some(i) = unknown_edge {
+            want[i]["resolved"]["edgePosition"] = Value::Null;
+        }
+        for args in [&["--idem-key", key][..], &["--dry-run", "--idem-key", key]] {
+            let again = ok(apply(sd, &dir, args, &s));
+            assert_eq!(again["rev"], first["rev"], "{again}");
+            assert_eq!(again["steps"], want, "{key} {args:?}");
+        }
+    }
+}
+
 /// `--dry-run` answers the planned delta and commits nothing; with a stale `expect` it answers
 /// `headMoved`, as the commit would.
 #[test]

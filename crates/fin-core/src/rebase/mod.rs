@@ -26,6 +26,7 @@ mod seen_legs;
 mod seen_pos;
 mod seen_reads;
 mod seen_rewind;
+mod seen_sweep;
 mod steps;
 
 pub use conflict::{Conflict, Conflicts, reasons};

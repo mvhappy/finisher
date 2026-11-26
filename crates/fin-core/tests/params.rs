@@ -405,7 +405,7 @@ fn range_errors_carry_details_and_fix_text() {
     assert_eq!(
         e.details,
         json!({ "path": "opacity", "value": 1.5, "min": 0.0, "max": 1.0, "unit": null,
-                "item": "c1", "opIndex": 0 })
+                "specOnly": true, "item": "c1", "opIndex": 0 })
     );
     assert_eq!(e.fix.as_deref(), Some("use an opacity from 0 to 1"));
 

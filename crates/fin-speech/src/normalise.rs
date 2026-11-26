@@ -1,10 +1,13 @@
 //! The aligner's view of a transcript (plan 8C Task 7, Decision 7): every language is aligned
 //! by wav2vec2-base-960h, whose letters are `A`–`Z` and `'` with `|` between words, so each
 //! display word is verbalised first ([`crate::verbalise`]), then its spoken words are
-//! upper-cased, stripped of accents (`é` → `E`, `ß` → `SS`), Cyrillic is transliterated by one
-//! fixed table (no position rules: `є` is always `YE`), a combining mark joins the letter before
-//! it (decomposed text reads like precomposed), and anything else splits words. No
-//! Unicode tables are consulted, so the output is the same on every target and toolchain.
+//! upper-cased, stripped of accents (`é` → `E`, `ß` → `SS`), Ukrainian is romanised by the
+//! official 2010 rules (Cabinet of Ministers resolution 55; owner, 2026-11-18, #158: `є ї й ю я`
+//! are `YE YI Y YU YA` at the start of a word and `IE I I IU IA` elsewhere, `зг` is `ZGH`, so
+//! `Київ` is `KYIV`), the Russian letters ASR may give keep one fixed table, a combining mark
+//! joins the letter before it (decomposed text reads like precomposed), and anything else
+//! splits words. No Unicode tables are consulted, so the output is the same on every target and
+//! toolchain.
 
 use crate::verbalise::{Lang, verbalise};
 
@@ -62,8 +65,24 @@ fn letters(c: char) -> Option<&'static str> {
     })
 }
 
-/// The fixed transliteration of (lower-case) Ukrainian letters, and the Russian letters ASR
-/// output may contain.
+/// A (lower-case) Cyrillic letter in a word: at its `start`, after `prev` (the word's previous
+/// letter, lower-case), by the 2010 rules (module docs). Other letters as [`letters`].
+fn letters_at(c: char, start: bool, prev: Option<char>) -> Option<&'static str> {
+    let f = crate::verbalise::fold_char(c);
+    Some(match f {
+        'є' | 'ї' | 'й' | 'ю' | 'я' if !start => match f {
+            'є' => "IE",
+            'ї' | 'й' => "I",
+            'ю' => "IU",
+            _ => "IA",
+        },
+        'г' if prev == Some('з') => "GH",
+        _ => return letters(c),
+    })
+}
+
+/// The transliteration of (lower-case) Ukrainian letters at the start of a word (elsewhere see
+/// [`letters_at`]), and the fixed table of the Russian letters ASR output may contain.
 fn cyrillic(c: char) -> Option<&'static str> {
     Some(match c {
         'а' => "A",
@@ -126,8 +145,8 @@ fn is_mark(c: char) -> bool {
 /// No full NFC composition is needed: every precomposed Latin letter in [`letters`] maps to
 /// its base letter's output, so dropping the mark gives the same result. The Cyrillic letters
 /// of the table whose output differs from their base's are composed here by a fixed list
-/// (`і` + U+0308 → `ї` `YI`, `е` + U+0308 → `ё` `YO`; `и` + U+0306 → `й` for clarity, both
-/// `Y`). Any other mark is dropped and ends nothing. No Unicode tables are consulted.
+/// (`і` + U+0308 → `ї`, `YI` at the start of a word; `е` + U+0308 → `ё` `YO`; `и` + U+0306 →
+/// `й` for clarity, `Y` at the start of a word). Any other mark is dropped and ends nothing. No Unicode tables are consulted.
 fn compose(text: &str) -> Vec<char> {
     let mut out: Vec<char> = Vec::with_capacity(text.len());
     for c in text.chars() {
@@ -158,18 +177,20 @@ fn is_latin(c: char) -> bool {
 }
 
 /// The aligner words of a spoken text. An apostrophe between two Latin letters is kept
-/// (`DON'T`, `L'HOMME`); elsewhere it is dropped inside a word (`п'ять` → `PYAT`, as the
-/// Ukrainian national transliteration does) and ends nothing. Digits, which verbalisation
+/// (`DON'T`, `L'HOMME`); elsewhere it is dropped inside a word (`п'ять` → `PIAT`, as the
+/// 2010 Ukrainian romanisation does) and ends nothing. Digits, which verbalisation
 /// never leaves, are not letters.
 pub fn normalise(text: &str) -> Vec<String> {
     let chars = compose(text);
     let mut out = Vec::new();
     let mut word = String::new();
     let mut open = false;
+    let mut prev: Option<char> = None;
     for (k, &c) in chars.iter().enumerate() {
-        if let Some(l) = letters(c) {
+        if let Some(l) = letters_at(c, word.is_empty(), prev) {
             word.push_str(l);
             open = true;
+            prev = Some(crate::verbalise::fold_char(c));
             continue;
         }
         let apostrophe = crate::verbalise::fold_char(c) == '\'';
@@ -187,6 +208,7 @@ pub fn normalise(text: &str) -> Vec<String> {
             out.push(std::mem::take(&mut word));
         }
         open = false;
+        prev = None;
     }
     if !word.is_empty() {
         out.push(word);

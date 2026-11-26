@@ -37,6 +37,7 @@ import type { MediaKindRegister } from "./media.look.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_FRAMES = "media.frames";
 
@@ -89,6 +90,8 @@ export function mediaFramesKind(deps: FramesKindDeps): KindSpec<FramesParams, un
     journal: mediaJournal,
     rememberPoison: true,
     memory: (p) => mediaBatchMemory(p.display),
+    // A frame reader and its table copied (`thumbs_source.rs`).
+    memoryCheck: memoryCheck("media.frames", { frames: 1, copies: 1 }),
     files: () => [
       { name: "in/manifest.json", mode: "read" as const },
       ...INPUT_FILES,

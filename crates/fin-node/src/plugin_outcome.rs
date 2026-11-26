@@ -4,10 +4,18 @@
 //! client-op upcasters first (arch D45), so a step that refuses an op (8 → 9 refuses `asset.add`
 //! and `asset.update`, arch D40) answers `invalid` with the step's error, which the host reports
 //! as `PLUGIN_TX_INVALID`. A transaction's asset locations are checked against the project the
-//! plugin read first (#439, `fin_core::plugin_paths`).
+//! plugin read first (#439, `fin_core::plugin_paths`). One stamped above the host with a floor
+//! the host meets (`minSchemaVersion`: a plugin built one additive model step ahead, #720, owner
+//! ruling option 1) is restamped to the host's version and read by the same strict read, as a
+//! client's edit is (`fin_core::upgrade::accept_ahead`): an op or key the host leaves unread, or
+//! an apply-time refusal that depends on the host model's specs alone (a parameter or effect
+//! kind it has no spec for, an enum value or a bound beyond its spec:
+//! `fin_core::upgrade::too_new_at_apply`), is `invalid` with `EDIT_TOO_NEW`, the error a
+//! client's edit gets.
 
 use fin_core::plugin_paths::{check_plugin_ops, check_plugin_ops_seen};
 use fin_core::upgrade::client_ops::{client_ops_readable, upcast_client_tx};
+use fin_core::upgrade::{accept_ahead, edit_too_new};
 use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::CommandOut;
 use serde::Deserialize;
@@ -49,16 +57,20 @@ fn unread_schema(at: u64) -> Option<CoreError> {
 }
 
 /// A plugin's `tx` answer at an older model schema, brought up to the host's before it decodes
-/// (arch D45, #311: `fin_core::upgrade::client_ops`); the refusal when the host cannot read
-/// that schema. A `data` answer, or one without `schemaVersion`, is left.
-fn upcast_plugin_tx(sent: &mut Value) -> Option<CoreError> {
+/// (arch D45, #311: `fin_core::upgrade::client_ops`); one ahead of the host whose floor it meets
+/// restamped to the host's (#720: `Ok(Some(plugin's version))`, for [`edit_too_new`]); the
+/// refusal when the host cannot read that schema. A `data` answer, or one without
+/// `schemaVersion`, is left.
+fn upcast_plugin_tx(sent: &mut Value) -> Result<Option<u32>, CoreError> {
     if sent["kind"] != "tx" {
-        return None;
+        return Ok(None);
     }
+    let ahead = accept_ahead(sent)?;
     if let Some(e) = sent["schemaVersion"].as_u64().and_then(unread_schema) {
-        return Some(e);
+        return Err(e);
     }
-    upcast_client_tx(sent).err()
+    upcast_client_tx(sent)?;
+    Ok(ahead)
 }
 
 /// Decodes a `plugin.command` job's result (`CommandOut`) and, for a transaction, builds it on
@@ -83,20 +95,33 @@ pub fn command_outcome(
     // read (a newer one may hold an op or a value it does not know) are `SCHEMA_VERSION` with
     // the fix, never a protocol error (audit PLUG-1); ops of an older one it reads are upcast
     // first, and decode and are checked as upcast (D45).
-    if let Some(e) = upcast_plugin_tx(&mut sent) {
-        return Ok(json!({ "ok": false, "invalid": e }));
-    }
+    let ahead = match upcast_plugin_tx(&mut sent) {
+        Ok(ahead) => ahead,
+        Err(e) => return Ok(json!({ "ok": false, "invalid": e })),
+    };
+    // What the host cannot read of a newer plugin's ops is that outcome's refusal (#720), not a
+    // protocol error.
+    let too_new = |e: CoreError| match ahead {
+        Some(at) if e.code == "INVALID_OP" => edit_too_new(&sent, at, &e),
+        _ => e,
+    };
     let out: CommandOut = match serde_json::from_value(sent.clone()) {
         Ok(o) => o,
+        Err(e) if ahead.is_some() => {
+            let e = CoreError::new("INVALID_OP", format!("the ops do not decode: {e}"));
+            return Ok(json!({ "ok": false, "invalid": too_new(e) }));
+        }
         Err(e) => return Ok(protocol(e)),
     };
     let mut ops = match out {
         CommandOut::Data { value } => {
             return Ok(json!({ "ok": true, "kind": "data", "value": value }));
         }
+        // The floor was read off before decoding (`accept_ahead`).
         CommandOut::Tx {
             ops,
             schema_version,
+            ..
         } => {
             if let Some(e) = schema_version.and_then(|at| unread_schema(at.into())) {
                 return Ok(json!({ "ok": false, "invalid": e }));
@@ -106,7 +131,7 @@ pub fn command_outcome(
     };
     // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
     if let Err(e) = check_ops_fields(&sent["ops"], &ops) {
-        return Ok(json!({ "ok": false, "invalid": e }));
+        return Ok(json!({ "ok": false, "invalid": too_new(e) }));
     }
     let f: CommandTxFields = serde_json::from_str(tx_json).map_err(|e| {
         CoreError::new(
@@ -156,7 +181,14 @@ pub fn command_outcome(
             Ok(a) => {
                 json!({ "ok": true, "kind": "tx", "tx": tx, "bindings": a.bindings, "diff": a.diff })
             }
-            Err(e) => json!({ "ok": false, "invalid": e }),
+            // What a plugin ahead names that only its model knows (#720).
+            Err(e) => {
+                let e = match ahead {
+                    Some(at) => fin_core::upgrade::too_new_at_apply(at, e),
+                    None => e,
+                };
+                json!({ "ok": false, "invalid": e })
+            }
         },
     )
 }

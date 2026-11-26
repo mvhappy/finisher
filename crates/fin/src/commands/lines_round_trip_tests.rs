@@ -170,6 +170,7 @@ impl Recording {
                 rev: 7,
                 project: fin_core::upcast_snapshot(base()).unwrap(),
                 generation: None,
+                served_schema: None,
             },
             sent: RefCell::default(),
         }
@@ -204,6 +205,7 @@ fn recording(words: &Path) -> Recording {
             rev: 7,
             project: b.work.clone(),
             generation: None,
+            served_schema: None,
         },
         sent: RefCell::default(),
     }

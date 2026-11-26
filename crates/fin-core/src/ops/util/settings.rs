@@ -75,8 +75,9 @@ fn structural_bounds(spec: &ParamSpec, path: &str, value: &ParamValue) -> Result
     if !bad {
         return Ok(());
     }
-    // Always out of range, so the registry's range error names it (min, max, unit, fix).
-    params::check_range(spec, path, value)?;
+    // Always out of range, so the registry's range error names it (min, max, unit, fix); a
+    // bound the model cannot hold anything outside of, in every version, so not the spec's alone.
+    params::check_range(spec, path, value).map_err(params::not_spec_only)?;
     Err(
         CoreError::new("INVALID_RANGE", format!("{path} is out of range"))
             .with_details(json!({ "path": path, "unit": spec.unit }))

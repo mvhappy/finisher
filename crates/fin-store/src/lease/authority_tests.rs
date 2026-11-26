@@ -351,3 +351,38 @@ fn a_local_contender_waiting_on_the_server_lock_proceeds_when_the_owner_drops_wi
     assert_eq!(fence.check(), Err(let_go()));
     assert!(!fence.is(l.as_ref()));
 }
+
+/// `LeaseScope::Branch` through the traits (U2 stage 3 Task 2): the folder authority, given
+/// the project id, hands out a branch contender whose held lease fences, gives a fence for
+/// its own lease only, and releases; a branch's lease never answers for another's.
+#[test]
+fn a_branch_scope_goes_through_the_traits() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let auth: Arc<dyn LeaseAuthority> =
+        Arc::new(FolderLeaseAuthority::new(&dot, params(&c), None).for_project("p"));
+    let who = Holder::new(A, "holder a");
+    let main = LeaseScope::Branch("main".into());
+    let mut k = auth.contender(&main, &who);
+    let held = acquire(k.as_mut()).unwrap();
+    assert_eq!((held.epoch(), held.check()), (1, Ok(1)));
+    let fence = held.fence();
+    assert!(fence.is(held.as_ref()));
+    let br1 = auth
+        .contender(&LeaseScope::Branch("br1".into()), &who)
+        .try_acquire(&mut || Ok(0))
+        .unwrap();
+    assert!(!fence.is(br1.as_ref()), "another branch's lease");
+    // Not a branch id: refused, nothing written.
+    let bad = auth
+        .contender(&LeaseScope::Branch("lease".into()), &who)
+        .try_acquire(&mut || Ok(0));
+    assert!(matches!(bad, Err(LeaseState::Lost { .. })));
+    assert!(held.release());
+    assert!(fence.check().is_err(), "a released lease's fence refuses");
+    let other = auth
+        .contender(&main, &Holder::new(B, "holder b"))
+        .try_acquire(&mut || Ok(0))
+        .unwrap();
+    assert_eq!(other.epoch(), 2);
+}

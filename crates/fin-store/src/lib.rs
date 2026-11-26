@@ -89,6 +89,9 @@ pub use compact::{
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use copies::mount_root_for_test as copies_mount_root_for_test;
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use copies::unmount_for_test as copies_unmount_for_test;
 pub use create::validate_name;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use create::{
@@ -262,6 +265,8 @@ pub struct Store {
     export: export::ExportState,
     import: import::ImportState,
     storage_warning: Option<String>,
+    /// What the mount table says about the project folder's mount (`storage_kind::mount_facts`).
+    mount: storage_kind::MountFacts,
     /// The lease as this store drives it: acquisition, re-checks, the ordering rule.
     ctl: tick::LeaseCtl,
     /// What the last import passes found, for status.

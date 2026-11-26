@@ -134,6 +134,12 @@ fn trace_copies_carry_provenance_keyed_and_stream_turns_have_no_prompt_hashes() 
     let stored = serde_json::to_value(received("agent.turn", exact)).unwrap();
     assert_eq!(stored["bodyBlake3"], B3);
     assert_eq!(stored["bodyHash"], json!(keyed(B3)));
+    // #329: a turn's images (blobs the trace store attached) are stored as sent.
+    let images = json!([{ "hash": format!("kb:{}", "a".repeat(64)), "bytes": 3_000_000, "mediaType": "image/png" }]);
+    let mut exact = turn_in("acme/x", None);
+    exact["images"] = images.clone();
+    let stored = serde_json::to_value(received("agent.turn", exact)).unwrap();
+    assert_eq!(stored["images"], images);
 }
 
 #[test]

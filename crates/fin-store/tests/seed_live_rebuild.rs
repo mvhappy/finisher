@@ -127,7 +127,7 @@ fn a_database_changed_while_it_built_is_not_swapped() {
     assert!(files_starting(data_dir(&s), "project.fdb.replaced-").is_empty());
     assert!(!s.seed_rebuild_due(), "waits before trying again");
     // `WAIT_CHANGED`: a minute on the lease clock.
-    e.advance(61);
+    e.advance_held(&s, 61);
     assert!(s.seed_rebuild_due());
     assert!(rebuild_now(&mut s).is_some());
     assert!(!seed_differs(&s));
@@ -195,7 +195,9 @@ fn transient(n: u32) -> fin_store::StoreError {
 }
 
 /// Disk-full and transient I/O failures wait and retry with a growing backoff while the branch
-/// stays read-only (#762, owner ruling 2026-11-25 amending #578); nothing is recorded.
+/// stays read-only (#762, owner ruling 2026-11-25 amending #578); nothing is recorded. The
+/// waits (7 min of test clock in all) keep the lease: with a plain advance, a heartbeat thread
+/// starved on a loaded Windows host slept through the 20 s self-fence (`LEASE_LOST`, #755).
 #[test]
 fn a_disk_full_or_io_failure_waits_and_retries_with_backoff() {
     let e = env();
@@ -212,9 +214,9 @@ fn a_disk_full_or_io_failure_waits_and_retries_with_backoff() {
         let err: CoreError = try_commit(&mut s, "late", vec![asset("/m/late.mov")]).unwrap_err();
         assert_eq!(err.details["reason"], "CATCHING_UP", "{err:?}");
         // Not before the wait, which doubles each time.
-        e.advance(wait - 1);
+        e.advance_held(&s, wait - 1);
         assert!(!s.seed_rebuild_due(), "try {n}: due before {wait} s");
-        e.advance(2);
+        e.advance_held(&s, 2);
         assert!(s.seed_rebuild_due(), "try {n}: not due after {wait} s");
         wait *= 2;
     }
@@ -355,7 +357,7 @@ fn a_write_through_the_store_discards_the_build_and_status_says_so() {
             "{k} is not in DETAIL_KEYS"
         );
     }
-    e.advance(61);
+    e.advance_held(&s, 61);
     assert_eq!(seed_warning(&s)["rebuild"], "due");
     assert!(rebuild_now(&mut s).is_some());
 }

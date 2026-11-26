@@ -11,6 +11,7 @@ use fin_core::{Item, ItemBody, Rational};
 use fin_jobs::plugin_wire;
 use fin_jobs::worker::Channel;
 use fin_jobs::{HostMsg, JobError, KindVersion, Retry, Role, WorkerMsg};
+use fin_plugin_api::features::TX_FLOOR;
 use fin_plugin_sdk::command::{error_from_job, error_to_job};
 use fin_plugin_sdk::prelude::*;
 use fin_plugin_sdk::runtime::{self, warm_from_args};
@@ -78,6 +79,7 @@ impl Plugin for TestPlugin {
                 return Ok(CommandOut::Tx {
                     ops: vec![op],
                     schema_version: None,
+                    min_schema_version: None,
                 });
             }
             "panic" => panic!("boom"),
@@ -680,14 +682,45 @@ fn bad_jobs_are_protocol_errors() {
 #[test]
 fn results_context_and_log() {
     let (m, _) = run_one("tx", 1, unanswered);
+    // Stamped with this build's schema (PLUG-1), and with no floor for a host that does not
+    // announce it reads one (#720): byte for byte the form a host built before the key reads,
+    // which refuses any other key (`deny_unknown_fields`).
+    let v = fin_core::model::SCHEMA_VERSION;
+    let old_host = result(m);
     assert_eq!(
-        result(m),
-        json!({
-            "kind": "tx",
-            "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
-            "schemaVersion": fin_core::model::SCHEMA_VERSION,
-        })
+        serde_json::to_string(&old_host).unwrap(),
+        format!(
+            r#"{{"kind":"tx","ops":[{{"item":"i1","mode":"lift","op":"item.delete"}}],"schemaVersion":{v}}}"#
+        )
     );
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    enum PreFloorOut {
+        Tx {
+            #[allow(dead_code)]
+            ops: Vec<Value>,
+            #[serde(rename = "schemaVersion")]
+            #[allow(dead_code)]
+            schema_version: Option<u32>,
+        },
+    }
+    assert!(serde_json::from_value::<PreFloorOut>(old_host).is_ok());
+    // A host announcing `wire:tx.minSchemaVersion` gets the floor beside the version.
+    let announce = |s: &mut fin_jobs::Start| {
+        s.job.extra.as_mut().unwrap()["features"] = json!([TX_FLOOR.id()]);
+    };
+    let (mut host, run) = start(false);
+    host.hello();
+    host.send(&command_with("j1", "tx", json!({}), 1, announce));
+    let mut want = json!({
+        "kind": "tx",
+        "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
+        "schemaVersion": v,
+    });
+    let floor = fin_core::upgrade::floor_for(v).expect("the last step is additive");
+    want["minSchemaVersion"] = json!(floor);
+    assert_eq!(result(host.serve(unanswered).0), want);
+    run.join().unwrap();
     let (m, _) = run_one("context", 1, unanswered);
     assert_eq!(
         result(m)["value"],

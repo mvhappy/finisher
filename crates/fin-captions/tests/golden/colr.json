@@ -1,0 +1,11 @@
+{
+  "hashes": {
+    "colr-hostile-degenerate": "2501f0176c168759bf6578a92f1f718cae3143f863ab62c8213e821403e9b4a0",
+    "colr-lines-100": "996d210a1ee1b2077819b75819c198fe748787a55c5f8966edbe307b2b8c5fcd",
+    "colr-mixed-48": "fa5e680ea19f48fc50f795c037698ec63df7b50e10228a0bcf0be300384ad197",
+    "colr-scaled-33x1.37": "e289e65db1950e9d64f931e5f8257de1725ac48725c4562c25da9c285e19608f",
+    "colr-v0-100": "ceee2d69ba0a74151ec222ad84cd3ee94968c9d63ba497b6510d1af6f99fac68",
+    "colr-v1-100": "1c132eeb2db7f9c63623a40249c933f1b884886ab93f2d53ab98c51f87c00f0b"
+  },
+  "note": "BLAKE3 of fin-captions COLR emoji rasters (tests/colr.rs `hash`): T0 on every architecture and on wasm32-wasip1. Rewrite with FIN_CAPTIONS_BLESS=1 (native) only when RENDER_VERSION moves; while RENDER_VERSION 5 is unreleased (#203), re-blessing under it is allowed."
+}

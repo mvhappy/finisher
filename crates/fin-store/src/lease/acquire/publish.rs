@@ -47,7 +47,7 @@ use crate::{fsio, names};
 /// record holds the name. An error means our record is not in place: a publish reported as
 /// failed that did land (a lost reply) is recognised by reading the record back. The temp
 /// file is removed on every path but a crash; [`remove_temps`] sweeps those.
-pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(in crate::lease) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     #[cfg(any(test, feature = "test-hooks"))]
     if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
@@ -65,7 +65,11 @@ pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result
 
 /// Replaces the empty `lease.json` at `path` (judged stale, re-read empty) by `bytes`: staged
 /// whole and renamed over it (module docs).
-pub(super) fn replace_placeholder(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(in crate::lease) fn replace_placeholder(
+    dir: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     let moved = move_over(&tmp, path, bytes);
     let _ = std::fs::remove_file(&tmp);
@@ -154,7 +158,9 @@ fn name_then_move(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> io::Resu
 
 /// `tmp` renamed over the empty `lease.json` at `path`. A rename reported as failed whose
 /// record is ours on reading back landed; a transient error ([`fsio::is_transient`]) is
-/// retried as reads are. Only a rename the share refuses ([`rename_refused`]) falls back to
+/// retried as reads are: that covers Windows refusing it while another process holds
+/// `lease.json` open (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`). Only a rename the
+/// share refuses ([`rename_refused`]; on Unix that includes `EACCES`/`EPERM`) falls back to
 /// writing `bytes` into the empty file (not crash-safe; the file is emptied again if that
 /// write fails, as it was never valid); any other error fails this attempt.
 fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -198,13 +204,22 @@ fn rename_refused(e: &io::Error) -> bool {
     false
 }
 
-/// `std::fs::rename`; a test may make the share refuse it (`refuse_rename_for_test`).
+/// `std::fs::rename`; a test may make the share refuse it (`refuse_rename_for_test`) or the
+/// file busy (`busy_renames_for_test`).
 fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(dir) = path.parent()
-        && super::super::hooks::faults(dir, |f| f.refuse_rename)
+        && let Some(e) = super::super::hooks::faults(dir, |f| {
+            f.renames += 1;
+            if f.busy_renames > 0 {
+                f.busy_renames -= 1;
+                Some(super::super::hooks::busy_error())
+            } else {
+                f.refuse_rename.then(|| ErrorKind::PermissionDenied.into())
+            }
+        })
     {
-        return Err(ErrorKind::PermissionDenied.into());
+        return Err(e);
     }
     std::fs::rename(tmp, path)
 }
@@ -212,7 +227,7 @@ fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
 /// Best effort, once we hold the lease: removes temp files in `dir` left by a
 /// [`create_record`] that crashed. Only that writes temp files directly in `.finisher/`, and
 /// with `lease.json` in place any creation still in progress fails anyway.
-pub(super) fn remove_temps(dir: &Path) {
+pub(in crate::lease) fn remove_temps(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -220,6 +235,31 @@ pub(super) fn remove_temps(dir: &Path) {
         if e.file_name().to_str().is_some_and(names::is_temp)
             && crate::reserved::no_links(dir).is_ok()
         {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// [`remove_temps`] for `leases/`, which every branch's acquisition publishes in: only the
+/// temps older than `older_ms` by their mtime in server time (`server_now`), so another
+/// branch's publish in flight keeps its temp; none without server time.
+pub(in crate::lease) fn remove_old_temps(dir: &Path, server_now: Option<i64>, older_ms: i64) {
+    let Some(now) = server_now else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        if !e.file_name().to_str().is_some_and(names::is_temp) {
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        let mtime = std::fs::File::open(e.path()).and_then(|f| fsio::modified_on_server(&f));
+        #[cfg(not(target_os = "linux"))]
+        let mtime = e.metadata().and_then(|m| m.modified());
+        let old = mtime.is_ok_and(|m| now - super::super::clock::unix_ms(m) > older_ms);
+        if old && crate::reserved::no_links(dir).is_ok() {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -238,7 +278,7 @@ mod tests {
             if no_links {
                 crate::lease::no_hard_links_for_test(dir);
             }
-            let path = dir.join("lease.json");
+            let path = dir.join(crate::lease::names::RECORD);
             create_record(dir, &path, b"first").unwrap();
             let e = create_record(dir, &path, b"second").unwrap_err();
             assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{no_links}: {e}");

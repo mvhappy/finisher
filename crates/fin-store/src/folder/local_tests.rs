@@ -341,19 +341,77 @@ mod links {
     }
 }
 
-/// #58: which missing project files are retried. On a network share a folder or a parent the
-/// cache hides is; a hidden parent only on a macOS share (its grandparent's listing refreshed);
-/// a local folder, a missing grandparent and a missing parent elsewhere fail at once.
+/// #58, #43: which missing project files are retried. On a network share a folder or a parent
+/// the cache hides is; a hidden parent only where the cache can hide it that long (a macOS
+/// share, its grandparent's listing refreshed; a Linux NFS mount's negative lookups); a local
+/// folder, a missing grandparent and a missing parent elsewhere fail at once.
 #[test]
-fn a_hidden_parent_is_retried_only_on_a_macos_share() {
+fn a_hidden_parent_is_retried_only_where_the_cache_hides_it() {
     let w = Duration::from_secs(12);
     let zero = (Duration::ZERO, false);
-    assert_eq!(missing_retry(0, StorageKind::Network, true, w), (w, true));
-    assert_eq!(missing_retry(1, StorageKind::Network, false, w), (w, false));
-    assert_eq!(missing_retry(2, StorageKind::Network, true, w), (w, true));
-    assert_eq!(missing_retry(2, StorageKind::Network, false, w), zero);
-    assert_eq!(missing_retry(1, StorageKind::Local, false, w), zero);
-    assert_eq!(missing_retry(2, StorageKind::Local, false, w), zero);
+    assert_eq!(
+        missing_retry(0, StorageKind::Network, true, true, w),
+        (w, true)
+    );
+    assert_eq!(
+        missing_retry(1, StorageKind::Network, false, false, w),
+        (w, false)
+    );
+    assert_eq!(
+        missing_retry(2, StorageKind::Network, true, true, w),
+        (w, true)
+    );
+    assert_eq!(
+        missing_retry(2, StorageKind::Network, false, true, w),
+        (w, false)
+    );
+    assert_eq!(
+        missing_retry(2, StorageKind::Network, false, false, w),
+        zero
+    );
+    assert_eq!(missing_retry(1, StorageKind::Local, false, true, w), zero);
+    assert_eq!(missing_retry(2, StorageKind::Local, true, true, w), zero);
+}
+
+/// Only "not found" and "not a directory" (and a non-directory) count as missing.
+#[test]
+fn only_a_missing_path_is_not_maybe_a_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("f");
+    std::fs::write(&file, b"x").unwrap();
+    assert!(may_be_dir(tmp.path()));
+    assert!(!may_be_dir(&tmp.path().join("missing")));
+    assert!(!may_be_dir(&file));
+    assert!(!may_be_dir(&file.join("below")));
+}
+
+/// #43: a Linux NFS client answers "not found" from a cached negative lookup until the parent
+/// directory's attributes time out (measured 30 s at the defaults), so the project file's read
+/// retries the folder's negative-lookup window, a hidden parent included; elsewhere 12 s.
+#[test]
+fn a_linux_nfs_share_retries_a_missing_project_file_for_its_negative_lookups() {
+    use crate::storage_kind::DirCache;
+    let twelve = crate::project_file::NETWORK_RETRY;
+    assert_eq!(twelve, Duration::from_secs(12));
+    assert_eq!(network_retry(DirCache::default()), (twelve, false));
+    let mac = DirCache {
+        refresh: true,
+        ..DirCache::default()
+    };
+    assert_eq!(network_retry(mac), (twelve, true));
+    let nfs = DirCache {
+        window: Duration::from_secs(65),
+        refresh: false,
+        negative_lookups: Some(Duration::from_secs(65)),
+    };
+    assert_eq!(network_retry(nfs), (Duration::from_secs(65), true));
+    // A long cache (`actimeo=600`) does not make a typo'd path wait ten minutes.
+    let long = DirCache {
+        window: Duration::from_secs(605),
+        refresh: false,
+        negative_lookups: Some(Duration::from_secs(605)),
+    };
+    assert_eq!(network_retry(long), (NFS_RETRY_CAP, true));
 }
 
 /// #58: on a macOS share (the test hook) a project whose parent another host makes after the
@@ -414,4 +472,29 @@ fn a_relative_roots_grandparent_is_the_working_directory() {
     assert_eq!(root, cwd.join("run/p"));
     assert_eq!(parent.as_deref(), Some(cwd.join("run").as_path()));
     assert_eq!(grand.as_deref(), Some(cwd.as_path()));
+}
+
+/// A branch's floor (U2 stage 3 Task 2) reads only `segments/<branch>/`: another branch's
+/// higher epoch does not count, and neither does its unreadable listing.
+#[test]
+fn a_branch_floor_reads_only_its_own_segments() {
+    let (_tmp, f) = temp_folder();
+    let seg = |b: &str, e: u32| {
+        let dir = f.path(&FolderKey::segments(b).unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!(
+                "{e:08}-000000000001-000000000001-0123456789ab.fseg"
+            )),
+            b"x",
+        )
+        .unwrap();
+    };
+    seg("main", 20);
+    seg("br1", 9);
+    let store: &dyn SegmentStore = &f;
+    assert_eq!(store.highest_segment_epoch().unwrap(), 20);
+    assert_eq!(store.highest_branch_segment_epoch("br1").unwrap(), 9);
+    assert_eq!(store.highest_branch_segment_epoch("main").unwrap(), 20);
+    assert_eq!(store.highest_branch_segment_epoch("br2").unwrap(), 0);
 }

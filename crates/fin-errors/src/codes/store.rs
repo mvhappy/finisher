@@ -62,6 +62,10 @@ pub const CODES: &[Entry] = &[
     // in full (`details.importError`); the next open tries again (SYNC-7).
     Entry::open(F, "REBUILD_DEFERRED", Unavailable),
     Entry::typed::<ServerTooOld>(F, Validation),
+    Entry::typed::<EditTooNew>(F, Validation),
+    // A status warning (#43, #54): the project folder's mount lets its client cache what the
+    // lease reads longer than the lease's timing allows; the fix is a remount.
+    Entry::typed::<MountCacheUnsafe>(F, Unavailable),
     // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
     // (exit 6), details `Open`; another class is a listed break (D39).
     Entry::open(F, "DB_ERROR", Internal),
@@ -105,4 +109,45 @@ pub struct ServerTooOld {
 
 impl Details for ServerTooOld {
     const CODE: &'static str = "SERVER_TOO_OLD";
+}
+
+/// `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
+/// ahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not
+/// final: the client stays writable, and its edits that use nothing new are committed at the
+/// server's version. The fix is to update the server.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditTooNew {
+    /// The model schema the server runs.
+    pub server_schema: u32,
+    /// The model schema the client wrote the edit at.
+    pub client_schema: u32,
+    /// The op the server cannot read, or the op holding the key it cannot read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    /// The key the server's strict read did not read, or, for an edit that failed at apply,
+    /// the parameter path (or effect kind) the server has no spec for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl Details for EditTooNew {
+    const CODE: &'static str = "EDIT_TOO_NEW";
+}
+
+/// `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
+/// client serve the lease files and listings from a cache longer than the lease's timing allows
+/// (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
+/// `vers=1.0`; NFS `nocto`). The fix is a remount.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MountCacheUnsafe {
+    /// The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).
+    pub fs_type: String,
+    /// The offending options, as the mount table spells them.
+    pub options: Vec<String>,
+}
+
+impl Details for MountCacheUnsafe {
+    const CODE: &'static str = "MOUNT_CACHE_UNSAFE";
 }

@@ -65,7 +65,7 @@ pub struct Builder<'a> {
     behind: Option<u64>,
 }
 
-/// `$name` with a batch line's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
+/// `$name` with a step's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
 pub(super) fn suffixed(placeholder: &str, suffix: &str) -> String {
     if suffix.is_empty() {
         placeholder.to_string()
@@ -442,6 +442,7 @@ impl<'a> Builder<'a> {
         let mut tx = self.tx(self.ops.clone());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         tx.args_hash = self.hash.clone();
+        opts.min_schema_version = self.base.served_schema.and_then(crate::backend::send_floor);
         crate::seen::write::for_write(self.backend, &self.branch, &self.base, &mut tx, &mut opts)?;
         let dry = globals.dry_run || self.backend.dry_run_only();
         // Nothing committed under the key when it was looked up: the first failure (a held op
@@ -466,7 +467,7 @@ impl<'a> Builder<'a> {
         let mut earlier = self.replay.take();
         let mut fonts = None;
         if earlier.is_none() {
-            match self.plan_fonts() {
+            match self.plan_fonts(opts.min_schema_version) {
                 Ok((pins, echo)) => {
                     fonts = echo;
                     tx.ops.splice(0..0, pins);
@@ -557,7 +558,7 @@ impl<'a> Builder<'a> {
         // Which committed op is which step's: this attempt's own record for a commit it sent,
         // else what the commit proves (`echo_owner`).
         let sent = (!replayed).then_some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
-        let owner = echo_owner::owner(resolved.is_array(), sent, &committed.tx.ops, &self.inputs);
+        let owner = echo_owner::owner(&resolved, sent, &committed.tx.ops, &self.inputs);
         // A retry answered from the log, a lost answer found again or a rebased commit: the
         // plan's values are not the commit's (review #48). Revs are per branch, so the plan's
         // base says nothing of a commit on another branch (the default moved since).

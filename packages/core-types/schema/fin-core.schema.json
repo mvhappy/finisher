@@ -589,6 +589,14 @@
         "harness": {
           "$ref": "#/$defs/StoredName"
         },
+        "images": {
+          "items": {
+            "$ref": "#/$defs/BlobRef"
+          },
+          "type": "array",
+          "x-fin-class": "content",
+          "x-fin-content": "modelInput"
+        },
         "inputTokens": {
           "format": "uint64",
           "minimum": 0,
@@ -2017,7 +2025,7 @@
       "type": "object"
     },
     "AudioEffectPlan": {
-      "description": "One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in\norder; `values` are the params that do not move (enums, bools, text).",
+      "description": "One effect of an audio item: `numbers` cover the item's span without gaps, in order:\n`[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the\nitem's whole evaluation (the first may start before that span and the last end after it);\n`values` are the params that do not move (enums, bools, text).",
       "properties": {
         "id": {
           "type": "string"
@@ -2068,7 +2076,7 @@
       "type": "object"
     },
     "AudioItem": {
-      "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.",
+      "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll, uncut by that span like `gain` and\n`pan` (#567).",
       "properties": {
         "asset": {
           "type": "string"
@@ -4015,6 +4023,12 @@
             "kind": {
               "const": "tx",
               "type": "string"
+            },
+            "minSchemaVersion": {
+              "description": "The oldest model schema that reads these ops (#720, owner ruling option 1),\n`fin_core::upgrade::floor_for` of `schema_version`: a host one step behind the plugin\nthat meets it reads the ops strictly and commits them at its own version. The SDKs\nset it only for a host announcing [`crate::features::TX_FLOOR`] (one built before it\nrefuses the key); absent: `schema_version` itself.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             },
             "ops": {
               "items": {
@@ -24227,7 +24241,7 @@
           "type": "object"
         },
         {
-          "description": "Today's behaviour (Landlock alone), with `SANDBOX_SOCKETS_EXPOSED`.",
+          "description": "No namespace: the seccomp filter alone refuses Unix sockets (plan 7C Task 4); no warning.",
           "properties": {
             "kind": {
               "const": "unavailable",

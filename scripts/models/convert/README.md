@@ -4,7 +4,8 @@
 releases, so anyone can reproduce a shipped file (plan 8C, Task 1, owner questions 3 (c) and
 9 (a)). It is **tooling**: never shipped, never run by the product, and the repository's only
 Python. The product never downloads anything from here; it fetches the published files by the
-SHA-256 pinned in `resources/plugins/bundled/speech/models.lock.json`.
+SHA-256 pinned in the speech package's `models.lock.json` (staged in
+`resources/plugins/staged/speech/` until the package lands).
 
 | Model | Upstream (pinned commit) | Source | Licence | Output set |
 |---|---|---|---|---|
@@ -128,7 +129,8 @@ uv --no-config pip compile requirements.in --excludes excludes.txt --overrides o
 PyPI and download.pytorch.org. `node scripts/check-dep-age.mjs` (and `check-pypi-age.mjs` on
 its own) checks every pinned file against PyPI: each `--hash` must match one of the release's
 files (`digests.sha256`), the release is dated by the **latest** upload among the pinned files,
-and a yanked release or pinned file fails. Its cache (`target/pypi-age-cache.json`) is trusted for
+and a yanked release or pinned file fails. Its cache (`pypi-age-cache.json` under `CARGO_TARGET_DIR`, else the user cache dir; see
+`scripts/cache-root.mjs`) is trusted for
 6 hours per release, so a later yank is seen on the next run after that. A `+cpu` build is the one exception to the hash match
 (its wheels are on download.pytorch.org, not PyPI): it is dated by its public release's latest
 upload and fails if that release is yanked. A missing lock fails; option lines (`-e`,
