@@ -10,7 +10,7 @@ Gitea #793 (owner decision 2026-11-26): the CLI-home guard leaves Codex's `~/.co
 - Review, then merge into sp4c-edit-breadth; close #793 citing the merge commit.
 
 ## Blockers/questions
-- Push to Gitea pending if the DNS outage persists.
+- none
 
 ## Last verification
 - vitest apps/finisherd/test/agent-cli-*.test.ts + agent-workspace-capture.test.ts: 30 files, 1556 passed, 5 skipped.
