@@ -6,7 +6,9 @@
 // the library argument (the first; `process.dlopen`'s second) must be a string literal naming a listed library (RUNTIME_LIB_UNLISTED).
 // ONNX Runtime (8C Decision 12) is the one library loaded by a path from the plugin context, not
 // by a literal name: `ort`'s `init_from(`, under any name it is imported as, appears only in the
-// SDK's `onnx` module and in `fin-analyze` (RUNTIME_LIB_ORT).
+// SDK's `onnx` module and in `fin-analyze` (RUNTIME_LIB_ORT). The SDK's `onnx` module also maps
+// that library itself first (libloading, `load_with_flags` on Windows; 8C Task 11, for the
+// Windows search flag and the reported version), the one non-literal load allowed (ORT_PATH_LOAD).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +27,7 @@ function calls(text) {
   for (const m of text.matchAll(/use\s+libloading(?:::[\w:]*)?::\{?([^;]*)\}?\s*;/g))
     for (const a of m[1].matchAll(/\bLibrary\s+as\s+(\w+)/g)) names.push(a[1]);
   const lib = names.map((n) => n.replace(/[^\w]/g, "")).join("|");
-  return new RegExp(`\\b(process\\s*\\.\\s*)?(?:(?:${lib})\\s*::\\s*(?:new|open)|dlopen|LoadLibrary(?:ExW|ExA|W|A|Ex)?)\\s*\\(\\s*`, "g");
+  return new RegExp(`\\b(process\\s*\\.\\s*)?(?:(?:${lib})\\s*::\\s*(?:new|open|load_with_flags)|dlopen|LoadLibrary(?:ExW|ExA|W|A|Ex)?)\\s*\\(\\s*`, "g");
 }
 
 /** The source with comments (and, with `strings`, string contents) replaced by spaces; same
@@ -74,6 +76,10 @@ export function loaderUsers(doc, crates) {
 /** Where `ort::init_from` may be called: the SDK's onnx module and the analyzer binary. */
 export const ORT_LOADERS = [/^crates\/fin-plugin-sdk\/src\/onnx(\.rs|\/)/, /^crates\/fin-analyze\//];
 
+/** Where a library may be loaded by a non-literal path: the SDK's onnx/library.rs, which maps the
+ * ONNX Runtime library the plugin context names before `ort::init_from` opens it. */
+export const ORT_PATH_LOAD = /^crates\/fin-plugin-sdk\/src\/onnx\/library\.rs$/;
+
 /** `init_from(` call sites in a blanked Rust source: the bare name, `ort::` paths and aliases. */
 function ortLoads(blanked) {
   const names = ["init_from"];
@@ -98,6 +104,7 @@ export function violations(path, src, names) {
     let rest = text.slice(m.index + m[0].length);
     if (m[1]) rest = rest.replace(/^[\w.]+\s*,\s*/, "");
     const lit = rest.match(/^(?:(?:[a-zA-Z_]\w*!|Some)\s*\(\s*)?(?:b|c|L)?["'`]([^"'`]*)["'`]/);
+    if (!lit && ORT_PATH_LOAD.test(path)) continue;
     if (!lit) out.push(`RUNTIME_LIB_UNLISTED: ${path}:${line}: loads a library whose name is not a string literal; load listed names through a literal`);
     else if (!names.includes(lit[1])) out.push(`RUNTIME_LIB_UNLISTED: ${path}:${line}: loads "${lit[1]}", which third_party/runtime.json does not list`);
   }
