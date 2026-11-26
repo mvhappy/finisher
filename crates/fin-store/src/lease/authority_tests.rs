@@ -47,10 +47,7 @@ fn authority(dot: &std::path::Path, clock: &Arc<FakeClock>) -> Arc<dyn LeaseAuth
 fn contender(auth: &Arc<dyn LeaseAuthority>, id: &str) -> Box<dyn LeaseContender> {
     auth.contender(
         &LeaseScope::Project,
-        &Holder {
-            server_id: id.to_string(),
-            description: format!("holder {id}"),
-        },
+        &Holder::new(id, format!("holder {id}")),
     )
 }
 

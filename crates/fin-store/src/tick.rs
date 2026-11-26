@@ -367,10 +367,7 @@ impl Store {
             authority,
             ..
         } = &mut self.ctl;
-        let who = Holder {
-            server_id: self.server_id.clone(),
-            description: holder.clone(),
-        };
+        let who = Holder::new(self.server_id.clone(), holder.clone());
         contender
             .get_or_insert_with(|| authority.contender(&LeaseScope::Project, &who))
             .as_mut()

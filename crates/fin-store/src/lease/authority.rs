@@ -39,10 +39,23 @@ pub enum LeaseScope {
 
 /// Who contends: this server's id and the description recorded for others to read
 /// (`describe_holder`).
+///
+/// Non-exhaustive: stage 3 adds `relayFor` (a holder acting for another server), so build one
+/// with [`Holder::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Holder {
     pub server_id: String,
     pub description: String,
+}
+
+impl Holder {
+    pub fn new(server_id: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            server_id: server_id.into(),
+            description: description.into(),
+        }
+    }
 }
 
 /// What [`LeaseAuthority::observe`] saw. Nothing was written or claimed to see it.
@@ -102,6 +115,13 @@ pub trait HeldLease: Send + Sync + Debug {
 
     /// Lets the lease go and marks it released, so others take it at once
     /// ([`Lease::release`]): whether it was marked.
+    ///
+    /// A release whose write fails is not final: the authority keeps it and retries it, and the
+    /// lease reads as held until the write lands (sub-project 4 spec §4.9.3, "Idle release"). The
+    /// folder authority does not do that yet: it returns `false`, the lease is gone either way and
+    /// others wait out its staleness (the store-side caller's contract today, `export::close`).
+    /// Stage 3 (#216) moves the retry into the authority, which then owns it: the caller
+    /// releases once and never re-sends.
     fn release(self: Box<Self>) -> bool;
 
     /// The fence for I/O run without the owner ([`LeaseFence`]).
