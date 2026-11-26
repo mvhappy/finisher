@@ -653,7 +653,7 @@ describe("the cliHome rule (spec §7.4)", () => {
 
   test("encoded_workspace_as_the_cli_names_it", () => {
     // Verified on 2.1.321 (Task 19 Step 0): every character but `[A-Za-z0-9]` becomes `-`.
-    expect(encodeProjectPath("/home/olhapi/wt-sp7e2/A/project/workspace/01J0")).toBe("-home-olhapi-wt-sp7e2-A-project-workspace-01J0");
+    expect(encodeProjectPath("/home/u/wt-sp7e2/A/project/workspace/01J0")).toBe("-home-u-wt-sp7e2-A-project-workspace-01J0");
     expect(encodeProjectPath("/a.b_c d")).toBe("-a-b-c-d");
   });
 });
