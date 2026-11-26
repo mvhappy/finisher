@@ -5,18 +5,16 @@ Seen-rev Task 7b (arch D41, #688): `fin look`, `fin listen`, `fin log` and `fin 
 answer their rev and move the read cursor, as 7a did for the other reads.
 
 ## Status
-- Tests first: `cli_seen.rs` READS gains the four; unit tests for the union branch of
-  `with_read_keys` and the reads' non-read branches.
-- Server: `media.look` answers `rev` (drawn and queued), `media.listen` queued answers `rev`;
-  `history.log` answers the branch `generation` read with its head.
-- fin: `seen::saw_at`; look/listen mark the rev drawn (queued: rev, no mark); log page answers
-  `rev` beside `head`; `fonts ls --pinned` marks, the catalog does not.
+Built and verified; not merged. Review, then merge into sp4c-edit-breadth.
 
 ## Next step
-Implement, regen, verify, spec lines (arch §2 D15, D41 rows, §9; sp7 §11.2, §19), plan status.
+Review the branch; on merge, set the merge SHA in plan Task 7's status line and the sp7 §19 row.
 
 ## Blockers/questions
-None.
+- `media-listen.test.ts` "released when it fails" fails here (job submitted directly, worker
+  test-hooks crash fault); not caused by this branch.
 
 ## Last verification
-Not run yet.
+2026-11-26: cli_seen 23, cli_seen_live 5, cli_output_schema 12, cli_log 5, cli_bounded 3,
+cli_look_online 9, cli_seen_write 17 pass; fin unit 373/374 (#794 pre-existing); fin-store
+store_log_windows; clippy clean; contracts rpc-results; pnpm regen; pnpm gates 57/57.
