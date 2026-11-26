@@ -3,14 +3,17 @@
 //! and checked here (its size before it is parsed, its edit count before any edit is), each
 //! edit's envelope too; what an edit means is `lines.rs`'s, as for a `batch` line.
 //!
-//! The one edit kind is a line (`{cmd, args}`, any composable command). Paper edits (`{cmd:
-//! "paper", clip, quotes | words, mode, noFillers?}`, Decision 8) are Task 5's: until then
-//! `paper` names no command, and the edit is refused like any unknown one.
+//! An edit is a line (`{cmd, args}`, any composable command) or a paper edit (`{cmd: "paper",
+//! clip, quotes | words, mode, noFillers?}`, Decision 8, Task 5: `apply_paper.rs`), whose
+//! envelope is checked here: exactly one of `quotes` (non-empty strings) and `words` (`w:` ranges,
+//! parsed here with 8C's `parse_words`), at least one, and `mode` `cut` or `keep`.
 
 use std::io::Read;
 use std::path::Path;
 
 use fin_core::CoreError;
+use fin_core::analysis::{WordRange, parse_words};
+use fin_core::compose::PaperMode;
 use serde_json::{Map, Value, json};
 
 use crate::output::usage;
@@ -35,7 +38,43 @@ pub struct Spec {
 pub enum Edit {
     /// `{cmd, args}`: a composable command, parsed as its command line is (`lines.rs`).
     Line { cmd: String, args: Value },
-    // Task 5 (8C's `compose::paper_edit`): `Paper { clip, quotes | words, mode, no_fillers }`.
+    /// `{cmd: "paper", …}`: words of a clip cut or kept by its transcript (Decision 8).
+    Paper(Paper),
+}
+
+/// A paper edit's envelope: the clip (an id or an earlier edit's placeholder), what it names,
+/// the mode and `noFillers`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paper {
+    pub clip: String,
+    pub by: PaperBy,
+    pub mode: PaperMode,
+    pub no_fillers: bool,
+}
+
+/// What a paper edit names: quotes of the transcript's text, or word ranges.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PaperBy {
+    Quotes(Vec<String>),
+    Words(Vec<WordRange>),
+}
+
+impl Paper {
+    /// The edit as its spec gave it (`{clip, quotes | words, mode, noFillers}`), for `argsHash`.
+    pub fn args(&self) -> Value {
+        let mode = match self.mode {
+            PaperMode::Cut => "cut",
+            PaperMode::Keep => "keep",
+        };
+        let mut args = json!({ "clip": self.clip, "mode": mode, "noFillers": self.no_fillers });
+        match &self.by {
+            PaperBy::Quotes(q) => args["quotes"] = json!(q),
+            PaperBy::Words(w) => {
+                args["words"] = json!(w.iter().map(ToString::to_string).collect::<Vec<_>>());
+            }
+        }
+        args
+    }
 }
 
 /// The spec's text: from stdin for `-`, else from the file `source` names (relative to the
@@ -199,8 +238,72 @@ fn envelope(edit: &Value) -> Result<Edit, CoreError> {
             fix,
         ));
     };
-    // Task 5 matches `"paper"` here, before the line's envelope.
+    if cmd == "paper" {
+        return paper(map);
+    }
     line(cmd, map, fix)
+}
+
+const PAPER_FIELDS: [&str; 6] = ["cmd", "clip", "quotes", "words", "mode", "noFillers"];
+
+/// A paper edit's envelope (module docs).
+fn paper(map: &Map<String, Value>) -> Result<Edit, CoreError> {
+    let fix = "send {\"cmd\": \"paper\", \"clip\": \"c3\", \"quotes\": [\"…\"] | \"words\": [\"w:4..w:9\"], \"mode\": \"cut\" | \"keep\", \"noFillers\"?: true} (fin schema apply)";
+    let bad = |field: &str, message: String| {
+        usage(message, json!({ "field": field, "cmd": "paper" }), fix)
+    };
+    if let Some(field) = map.keys().find(|k| !PAPER_FIELDS.contains(&k.as_str())) {
+        return Err(usage(
+            format!("the paper edit has an unknown field {field:?}"),
+            json!({ "field": field, "cmd": "paper", "allowed": PAPER_FIELDS }),
+            fix,
+        ));
+    }
+    let clip = match map.get("clip").and_then(Value::as_str) {
+        Some(c) if !c.trim().is_empty() => c.to_string(),
+        _ => return Err(bad("clip", "the paper edit names no \"clip\"".into())),
+    };
+    let mode = match map.get("mode").and_then(Value::as_str) {
+        Some("cut") => PaperMode::Cut,
+        Some("keep") => PaperMode::Keep,
+        _ => return Err(bad("mode", "the paper edit's \"mode\" is not \"cut\" or \"keep\"".into())),
+    };
+    let no_fillers = match map.get("noFillers") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| bad("noFillers", "\"noFillers\" is not true or false".into()))?,
+    };
+    let strings = |field: &str| -> Result<Option<Vec<String>>, CoreError> {
+        let Some(v) = map.get(field) else {
+            return Ok(None);
+        };
+        let list: Option<Vec<String>> = v.as_array().and_then(|a| {
+            a.iter()
+                .map(|s| s.as_str().filter(|s| !s.trim().is_empty()).map(String::from))
+                .collect()
+        });
+        match list {
+            Some(l) if !l.is_empty() => Ok(Some(l)),
+            _ => Err(bad(field, format!("\"{field}\" is not a list of non-empty strings"))),
+        }
+    };
+    let by = match (strings("quotes")?, strings("words")?) {
+        (Some(q), None) => PaperBy::Quotes(q),
+        (None, Some(w)) => PaperBy::Words(
+            w.iter().map(|s| parse_words(s)).collect::<Result<_, _>>()?,
+        ),
+        (q, _) => {
+            let field = if q.is_some() { "words" } else { "quotes" };
+            return Err(bad(field, "a paper edit names its words by one of \"quotes\" and \"words\"".into()));
+        }
+    };
+    Ok(Edit::Paper(Paper {
+        clip,
+        by,
+        mode,
+        no_fillers,
+    }))
 }
 
 fn line(cmd: &str, map: &Map<String, Value>, fix: &str) -> Result<Edit, CoreError> {
