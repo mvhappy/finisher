@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { finError, toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { MEDIA_CAPABILITIES } from "../src/jobs/kinds/media.capabilities.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PCM, mediaPcmKind, pcmDedupe } from "../src/jobs/kinds/media.pcm.ts";
 import type { StageFile, StageSpec } from "../src/library/api.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";

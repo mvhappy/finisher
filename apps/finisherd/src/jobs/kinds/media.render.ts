@@ -43,6 +43,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal, mediaObject } from "./media.journal.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_RENDER = "media.render";
@@ -366,3 +367,14 @@ async function postRenderOnce(deps: RenderKindDeps, job: Parameters<RenderHooks[
     warnings: report.warnings.map((w) => w.code),
   });
 }
+
+/** Registers the kind given `projects.onBranch` (6E Task 13) (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  if (onBranch === undefined) return;
+  const { renderHooks, exportsSwept } = deps;
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  const checking = deps.proxy?.checking === undefined ? {} : { checking: deps.proxy.checking };
+  const render = { ...report, ...checking, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }) };
+  registry.registerKind(mediaRenderKind({ serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } }));
+};

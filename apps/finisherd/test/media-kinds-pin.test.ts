@@ -5,7 +5,8 @@ import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import type { FamilySpec, KindRegistry, KindSpec } from "../src/jobs/kinds.ts";
-import { type MediaKindDeps, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import type { MediaKindDeps } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 
 type Entry = string | { readonly family: string; readonly hooks: ReadonlyArray<string> };
 
@@ -19,7 +20,7 @@ function recording(): { readonly registry: KindRegistry; readonly log: Entry[] }
   return { registry, log };
 }
 
-const registered = (deps: Partial<MediaKindDeps> & { readonly projects?: Partial<MediaKindDeps["projects"]> }): Entry[] => {
+const registered = (deps: Omit<Partial<MediaKindDeps>, "projects"> & { readonly projects?: Partial<MediaKindDeps["projects"]> }): Entry[] => {
   const { registry, log } = recording();
   const projects = { prepareMediaJob: () => Effect.die("unused"), dirOf: () => undefined, ...deps.projects };
   registerMediaKinds(registry, { serverData: "/sd", ...deps, projects } as MediaKindDeps);

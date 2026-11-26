@@ -24,6 +24,7 @@ import type { KindSpec, MemoryRule } from "../kinds.ts";
 import { bindInputs, INPUT_FILES, libraryRequest, type MaterialiseRequest, workerLibraryFile } from "../materialiser.ts";
 import { libraryFileReads } from "./media.proxy.ts";
 import { mediaJournal } from "./media.journal.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 
 export const MEDIA_PROBE = "media.probe";
 /** The probe's time limit (s): an open at the worker's sample limit takes a few seconds. */
@@ -92,3 +93,6 @@ export function mediaProbeKind(over: { readonly timeoutS?: number; readonly memo
       Effect.flatMap(Effect.try({ try: () => probeRequest(ctx.job.params, ctx.host), catch: toFinError }), (request) => Effect.asVoid(bindInputs(ctx, request))),
   };
 }
+
+/** Registers the kind: `asset.probe`'s cold probe of a file over the in-process sample limit (MEDIAIO-2 part 2; #230 plan Task 8). */
+export const register: MediaKindRegister = (registry) => registry.registerKind(mediaProbeKind());
