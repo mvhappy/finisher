@@ -1368,6 +1368,7 @@ name = "fin-graphics"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "crc32fast",
  "fin-captions",
  "fin-core",
  "fin-graphics",

@@ -1293,6 +1293,37 @@ fn png_cicp_the_decoder_refuses_is_dropped_with_a_warning() {
     }
 }
 
+/// A `cICP` whose CRC fails is skipped by `png`, so it never fails the decode and decides
+/// nothing: beside a Display P3 profile the image is Display P3, with no warning, even when
+/// what the chunk says would be refused (#128 review).
+#[test]
+fn png_cicp_with_a_bad_crc_is_skipped() {
+    let px = [10u8, 20, 30, 255];
+    for c in [[1, 13, 1, 1], [1, 13, 0, 2], [9, 16, 0, 1]] {
+        let meta = Meta {
+            icc: Some(profile(icc::DISPLAY_P3, icc::D50, 2.4)),
+            cicp: Some(c),
+            ..Meta::default()
+        };
+        let mut bytes = testing::png(1, 1, &px, &meta);
+        let at = bytes.windows(4).position(|w| w == b"cICP").unwrap();
+        bytes[at + 8] ^= 0xff; // the chunk's CRC
+        let img = ok(&bytes);
+        assert_eq!(
+            (img.colour, img.warnings.len()),
+            (ImageColour::DisplayP3, 0),
+            "{c:?}"
+        );
+    }
+    // Both bad: `range`, as `png` checks it first.
+    let meta = Meta {
+        cicp: Some([1, 13, 1, 2]),
+        ..Meta::default()
+    };
+    let img = ok(&testing::png(1, 1, &px, &meta));
+    assert_eq!(img.warnings[0].details["reason"], "range");
+}
+
 /// `gAMA` and `cHRM` (#128), with no `cICP`, `iCCP` or `sRGB`: a display gamma and sRGB's or
 /// P3's primaries with a D65 white are drawn as such; a linear gamma, another white or other
 /// primaries are drawn as sRGB with the warning naming the chunk.

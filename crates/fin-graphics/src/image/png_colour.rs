@@ -104,24 +104,33 @@ fn gama_chrm(
     }
 }
 
-/// A `cICP` chunk `png` 0.18 refuses as a whole-file error: matrix coefficients other than 0 or
-/// a range flag above 1 make its `parse_cicp` answer `IoError(InvalidData)`, which, unlike the
-/// format errors it skips in other ancillary chunks, fails the decode. Its byte range (the whole
-/// chunk) and why (`matrix`, `range`), found before `PLTE` and `IDAT` (where a `cICP` must be;
-/// one after them `png` skips as a format error). The caller decodes without the chunk and
-/// draws the image as sRGB with the warning (#128 review).
+/// A `cICP` chunk `png` 0.18 refuses as a whole-file error: a range flag above 1 or matrix
+/// coefficients other than 0 make its `parse_cicp` answer `IoError(InvalidData)` (checked in
+/// that order), which, unlike the format errors it skips in other ancillary chunks, fails the
+/// decode. Its byte range (the whole chunk) and why (`range`, `matrix`), found before `PLTE`
+/// and `IDAT` (where a `cICP` must be; one after them `png` skips as a format error), and only
+/// when its CRC holds (`png` skips an ancillary chunk whose CRC fails, so that one is never
+/// read). The caller decodes without the chunk and draws the image as sRGB with the warning
+/// (#128 review).
 pub(super) fn refused_cicp(bytes: &[u8]) -> Option<(std::ops::Range<usize>, &'static str)> {
-    let mut at = 8;
-    while let Some(head) = bytes.get(at..at + 8) {
+    let mut at: usize = 8;
+    while let Some(head) = bytes.get(at..at.checked_add(8)?) {
         let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let end = at.checked_add(12)?.checked_add(len)?;
+        let data = at.checked_add(8)?;
+        let crc_at = data.checked_add(len)?;
+        let end = crc_at.checked_add(4)?;
         match &head[4..8] {
             b"PLTE" | b"IDAT" => return None,
             b"cICP" if len == 4 => {
-                let data = bytes.get(at + 8..at + 12)?;
-                return match (data[2], data[3]) {
-                    (0, 0 | 1) => None,
-                    (0, _) => Some((at..end, "range")),
+                let crc = bytes.get(crc_at..end)?;
+                let crc = u32::from_be_bytes([crc[0], crc[1], crc[2], crc[3]]);
+                if crc32fast::hash(bytes.get(at.checked_add(4)?..crc_at)?) != crc {
+                    return None;
+                }
+                let d = bytes.get(data..crc_at)?;
+                return match (d[2], d[3]) {
+                    (_, 2..) => Some((at..end, "range")),
+                    (0, _) => None,
                     _ => Some((at..end, "matrix")),
                 };
             }

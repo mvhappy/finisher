@@ -62,7 +62,8 @@ pub struct ImageLimits {
     /// - **PNG:** the RGBA8 picture `4P`, filled row by row (interlaced passes put in place),
     ///   and the decoder's inflate and unfiltering buffers: 5× the raw data up to 448 KiB, plus
     ///   8 rows. (Very wide 16-bit images can hold about 3 rows more, bounded by the row size:
-    ///   some 870 KB at 32 768 px.)
+    ///   some 870 KB at 32 768 px.) A PNG whose `cICP` `png` would refuse is decoded from a copy
+    ///   without that chunk: plus the file's size.
     /// - **JPEG:** the RGBA8 picture `4P`; each component's row of blocks and, when subsampled,
     ///   its upsampling rows (about 170 bytes a column at 4:2:0); and, for progressive JPEGs (or
     ///   a first scan without every component), every component's i16 coefficients (`2 × 64`
