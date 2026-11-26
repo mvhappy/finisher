@@ -118,7 +118,7 @@ pub struct CommitAnswer {
 /// the server's font summary merged in (`fonts`, and its warnings after the store's; 4C
 /// Decision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type
 /// names the result for the schema.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStatusView {
     #[serde(flatten)]
@@ -133,7 +133,7 @@ pub struct ProjectStatusView {
 }
 
 /// The long call a status was answered during (`status()`'s `busy`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Busy {
     pub operation: String,
@@ -143,7 +143,7 @@ pub struct Busy {
 
 /// A project's font summary (fin-node, 4C Decision 34): the pinned files missing on this
 /// server, being fetched, and whose fetch failed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontsSummary {
     pub missing: Vec<FontMissing>,
@@ -153,7 +153,7 @@ pub struct FontsSummary {
 
 /// A pinned font file not available: `key` (the face key), its `sha256` and why (`offline`,
 /// `notInCatalog`, `notFetched`, `damaged`, `hashMismatch`, or an asset file's problem).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontMissing {
     pub key: String,
@@ -162,7 +162,7 @@ pub struct FontMissing {
 }
 
 /// A pinned font file being fetched (queued: `bytes` 0): `bytes` of `total` so far.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFetching {
     pub key: String,
@@ -172,12 +172,14 @@ pub struct FontFetching {
 }
 
 /// A pinned font file whose fetch failed, retried after `retry_at` (unix ms).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFailed {
     pub key: String,
     pub sha256: String,
     pub reason: String,
+    /// A timestamp (the output conventions, #571): `format: unix-ms`.
+    #[schemars(extend("format" = "unix-ms"))]
     pub retry_at: i64,
 }
 
@@ -278,6 +280,8 @@ pub struct HistoryResult {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeReport {
     pub merge_id: String,
+    // Stored records: the output conventions' stored boundary (#740).
+    #[schemars(extend("x-stored" = true))]
     pub committed: Vec<CommittedTx>,
     pub merged: Vec<String>,
     pub skipped: Vec<Conflict>,

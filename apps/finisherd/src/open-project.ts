@@ -31,6 +31,27 @@ export interface OpenProject {
   ownLongs?: number;
 }
 
+/**
+ * `run` on `p`'s engine after the registry's own long call on it (`ownLong`: the matte sweep at
+ * open, #363), and run again once that call is over whenever it met its `ENGINE_BUSY` (sent
+ * just before the long call took the store; the engine refuses it before doing anything, so
+ * running it again is safe): the promise counterpart of the registry's `afterOwnLong`, for the
+ * engine calls made at open outside `call` (`pushRoots`, `holdLibraries`). A promise awaited,
+ * never a parked thread (NODE-3); a client's own long call's `ENGINE_BUSY` stays its answer.
+ */
+export async function pastOwnLong<T>(p: Pick<OpenProject, "ownLong" | "ownLongs">, run: () => Promise<T>): Promise<T> {
+  for (;;) {
+    const seen = p.ownLongs ?? 0;
+    if (p.ownLong !== undefined) await p.ownLong;
+    try {
+      return await run();
+    } catch (e) {
+      const busy = (e as { code?: unknown } | null | undefined)?.code === "ENGINE_BUSY";
+      if (!busy || (p.ownLong === undefined && (p.ownLongs ?? 0) === seen)) throw e;
+    }
+  }
+}
+
 const MAIN = "main";
 
 /** What `prepareMediaJob` resolves to: the rev written, the plan's BLAKE3 at each time and the `legacy` assets' stored strings (the materialiser's, #327). */
@@ -55,9 +76,17 @@ export interface OpenExpect {
 /** The roots of the project at `dir` (arch D40): its folder and the server's libraries and linked folders now. */
 export const rootsFor = (dir: string, dirs: (() => RootDirs) | undefined): Roots => projectRoots(dir, dirs?.());
 
-/** Tells `p`'s engine where its locations lead (`Engine.setRoots`: its font assets' files); a closed engine's refusal is dropped. */
-export function pushRoots(p: Pick<OpenProject, "engine" | "dir">, dirs: (() => RootDirs) | undefined): void {
-  void p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs))).catch(() => undefined);
+/**
+ * Tells `p`'s engine where its locations lead (`Engine.setRoots`: its font assets' files). It
+ * runs on the engine's worker, in order with the long calls there (the matte sweep's included),
+ * and through `pastOwnLong` all the same; a closed engine's refusal is dropped, any other
+ * failure logged.
+ */
+export function pushRoots(p: Pick<OpenProject, "engine" | "dir" | "ownLong" | "ownLongs">, dirs: (() => RootDirs) | undefined): void {
+  void pastOwnLong(p, () => p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs)))).catch((e: unknown) => {
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    if (code !== "ENGINE_CLOSED") process.stderr.write(`finisherd: the roots of project ${p.engine.projectId} were not updated: ${String(message ?? e)}\n`);
+  });
 }
 
 /**
@@ -89,7 +118,7 @@ export function holdLibraries(
   use: (libraryIds: ReadonlyArray<string>, projectId: string) => { release(): void },
   dirs?: () => RootDirs,
 ): void {
-  void p.engine.snapshot(MAIN).then(
+  void pastOwnLong(p, () => p.engine.snapshot(MAIN)).then(
     (json) => {
       const assets = (JSON.parse(json) as { project?: { assets?: unknown } }).project?.assets;
       const held = use(libraryIdsOf(assets, dirs?.().libraries, p.dir), p.engine.projectId);

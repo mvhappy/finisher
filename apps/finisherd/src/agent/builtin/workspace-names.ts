@@ -6,7 +6,8 @@
 // the workspace instead, and says which root it is relative to (`Subject.workspace`):
 //
 // - `relativeName` turns the decided name into the card's: a path at or under the workspace's
-//   real path (`real`, as `realpathSync.native` resolves it, the rules' view) or its configured
+//   real path (`real`, as the decision's path job resolved it, the rules' view; #530: never
+//   resolved on the event loop, and without it only the configured spelling counts) or its configured
 //   spelling (`given`, `<project>/workspace/<session>`), compared as the file system folds names
 //   (`foldFor`; on Windows both sides with `/`, as the rules spell names), becomes relative, spelled as the tool's input is (`./a/b`, with `/` on every
 //   OS, `.` for the workspace itself, so a folder `~` never reads as the home); a name with no absolute path stays as it
@@ -16,9 +17,9 @@
 //   as the rules spell a name (on Windows with `/`, `path-rules.ts` `targetOf`, #485, which
 //   `RuleCommand` accepts), so the
 //   remembered rule is exactly the decided name the card was made from. The real root is
-//   resolved again at remember time; a workspace whose links changed since remembers a rule
-//   that lifts nothing (the next call asks again: fail safe).
-import { realpathSync } from "node:fs";
+//   resolved again at answer time, off the event loop (`remember.ts` `portableNowOf`); a
+//   workspace whose links changed since remembers a rule that lifts nothing (the next call asks
+//   again: fail safe), and one that did not resolve remembers nothing.
 import { posix, win32 } from "node:path";
 import { foldFor } from "../cli-kernel.ts";
 import { rulePath } from "../rule-path.ts";
@@ -48,34 +49,27 @@ function under(given: string, at: string, platform: NodeJS.Platform): string | u
   return `./${path.slice(base.length + 1).split(sep).join("/")}`;
 }
 
-/** The real path of the workspace spelled `given` (`realpathSync.native`, as the rules resolve it), else `given` itself (module docs). */
-export function realWorkspace(given: string): string {
-  try {
-    return realpathSync.native(given);
-  } catch {
-    return given;
-  }
-}
-
-/** The card's name for decided name `command` (module docs). */
-export function relativeName(command: string, given: string, real = realWorkspace(given), platform: NodeJS.Platform = process.platform): { readonly command: string; readonly workspace?: WorkspaceRoot } | undefined {
+/** The card's name for decided name `command` (module docs); `real` undefined: under `given` only. */
+export function relativeName(command: string, given: string, real: string | undefined, platform: NodeJS.Platform = process.platform): { readonly command: string; readonly workspace?: WorkspaceRoot } | undefined {
   const m = NAME.exec(command);
   if (m === null || !pathsOf(platform).isAbsolute(m[2]!)) return { command };
   for (const [root, at] of [["real", real], ["given", given]] as const) {
+    if (at === undefined) continue;
     const rel = under(m[2]!, at, platform);
     if (rel !== undefined) return { command: `${m[1]}(${rel})`, workspace: root };
   }
   return undefined;
 }
 
-/** The decided name a card named `command` relative to `root` was made from, spelled as the rules spell it (module docs). */
+/** The decided name a card named `command` relative to `root` was made from, spelled as the rules spell it (module docs); undefined for `real` without the real path. */
 export function decidedName(command: string, root: WorkspaceRoot, given: string, platform: NodeJS.Platform = process.platform, real?: string): string | undefined {
   const { isAbsolute } = pathsOf(platform);
   // Windows: `/`, as the rules spell a name (`targetOf`, #485) and `RuleCommand` accepts.
   const sep = platform === "win32" ? "/" : pathsOf(platform).sep;
   const m = NAME.exec(command);
   if (m === null || isAbsolute(m[2]!)) return undefined;
-  const raw = root === "real" ? (real ?? realWorkspace(given)) : given;
+  const raw = root === "real" ? real : given;
+  if (raw === undefined) return undefined;
   const base = rulePath(raw, platform);
   const trimmed = base.endsWith(sep) && base.length > 1 ? base.slice(0, -1) : base;
   const rel = m[2]!.startsWith("./") ? m[2]!.slice(2) : m[2]!;

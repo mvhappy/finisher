@@ -236,6 +236,7 @@ export function makeProjectRegistry(
     const call = <A>(p: OpenProject, f: (engine: Engine, roots: string) => Promise<string>): Effect.Effect<A, FinError> =>
       using(p, afterOwnLong(p, engineCall<A>(p, f)));
 
+
     /**
      * `f` on the open project; when the registry closed the engine under it (between `get` and
      * the call: a closed engine refuses a call before doing anything), once more on a reopened one.

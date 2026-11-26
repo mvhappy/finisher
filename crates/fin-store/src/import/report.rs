@@ -107,7 +107,9 @@ pub struct ForeignFile {
 /// content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
 /// nor `OldLayout` ever takes the lease), then
 /// `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReadOnlyReason {
     LeaseHeld,

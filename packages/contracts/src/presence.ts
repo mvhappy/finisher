@@ -21,6 +21,7 @@
 import { Schema } from "effect";
 import { ClientId, ClientSelected, ClientTime } from "./client-context.ts";
 import { open, otherTyped } from "./agent-nodes.ts";
+import { stored } from "./generated/schemas.ts";
 
 /** The encoded state's size at most, in bytes of JSON. */
 export const PRESENCE_STATE_MAX_BYTES = 16 * 1024;
@@ -121,7 +122,8 @@ export const PresenceStateView = Schema.Struct({
   selection: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: open(ClientSelected.fields.kind), id: Schema.String }))),
   selectionTotal: Schema.optionalKey(Schema.Number),
   focus: Schema.optionalKey(Schema.Struct({ items: Schema.optionalKey(Schema.Array(Schema.String)), timeline: Schema.optionalKey(Schema.String) })),
-  drag: Schema.optionalKey(Schema.Struct({ branch: Schema.String, ops: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) })),
+  /** The drag's ops as sent, kept whole: fin-core's `Op`s, a stored type (#740). */
+  drag: Schema.optionalKey(Schema.Struct({ branch: Schema.String, ops: Schema.Array(stored<{ readonly [k: string]: unknown }>("Op")) })),
 }).pipe(Schema.encodeKeys({ at: "seen" }));
 export type PresenceStateView = typeof PresenceStateView.Type;
 

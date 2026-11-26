@@ -7,6 +7,7 @@ import { Rpc } from "effect/rpc";
 import { AuditListPayload, AuditListSuccess, AuditPurgePayload, AuditPurgeSuccess, AuthProvePayload, AuthProveSuccess, AuthTicketPayload, AuthTicketSuccess, AuthWhoamiSuccess, ConsoleChallengeSuccess } from "../auth.ts";
 import { CredentialListPayload, CredentialListSuccess, CredentialMintPayload, CredentialMintSuccess, CredentialRevokePayload, CredentialRevokeSuccess, CredentialRotateMasterPayload, CredentialRotateMasterSuccess } from "../credentials.ts";
 import { FinError } from "../errors.ts";
+import { EmptySuccess } from "../rpc-results.ts";
 import type { RulesFor } from "./rule.ts";
 
 export const RPCS = [
@@ -15,7 +16,7 @@ export const RPCS = [
   // 5A Task 6: one-time WebSocket tickets, the caller's principal, a credential revoking itself.
   Rpc.make("auth.ticket", { payload: AuthTicketPayload, success: AuthTicketSuccess, error: FinError }),
   Rpc.make("auth.whoami", { payload: Schema.Struct({}), success: AuthWhoamiSuccess, error: FinError }),
-  Rpc.make("auth.revokeSelf", { payload: Schema.Struct({}), success: Schema.Struct({}), error: FinError }),
+  Rpc.make("auth.revokeSelf", { payload: Schema.Struct({}), success: EmptySuccess, error: FinError }),
   Rpc.make("console.challenge", { payload: Schema.Struct({}), success: ConsoleChallengeSuccess, error: FinError }),
   // 5A Task 8: the owner's audit log.
   Rpc.make("auth.audit.list", { payload: AuditListPayload, success: AuditListSuccess, error: FinError }),

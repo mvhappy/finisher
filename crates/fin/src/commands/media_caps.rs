@@ -1,9 +1,12 @@
 //! `fin media caps` (plan 6A Task 13; v2, 6B-1 Task 8): what the server's media worker can do
 //! on this machine, from `media.capabilities` v2 (the capability probe's report): `{codecs:
-//! [{codec, profile, bitDepth, decode, encode, backends: [{name, class, direction, hw}],
+//! [{codec, codecProfile, bitDepth, decode, encode, backends: [{name, class, direction, hw}],
 //! guidance?}], audioCodecs: [...], encoders: [{backend, class, codec, hw, intraOnly, intraFps?,
-//! sessionLimit?, adapter?}], excluded?: [{backend, class, codec, reason, code}], dropped?:
-//! [{backend, class, codec, reason}], provisional?, gpu, worker}`, plus `guidance`: one line
+//! sessionLimit?, adapter?, exportQuality?: {pass, psnr, ssim, at, qualityGuidance?}}],
+//! excluded?: [{backend, class, codec, reason, code}], dropped?: [{backend, class, codec,
+//! reason}], provisional?, gpu: {…, deviceId, …}, workerInfo}` (#771: the rows' `codecProfile`,
+//! `qualityGuidance` and the GPU's `deviceId` are the report's `profile`, `guidance` and
+//! `device`), plus `guidance`: one line
 //! per gap (`"<codec> <profile> <depth>-bit: <code>[ <batch>]: <fix>"`) and per encoder and
 //! decoder the probe left out (no job opens those: the server hands each job the list). `decode` and `encode` are `hw`, `sw` or `none`;
 //! `gpu: null` means no adapter (not even a software one) can be opened, so nothing renders. The
@@ -100,7 +103,7 @@ pub fn guidance_lines(doc: &Value) -> Vec<String> {
         .map(|r| ("video", r))
         .chain(rows("audioCodecs").into_iter().map(|r| ("audio", r)))
     {
-        let name = match (kind, row["profile"].as_str(), row["bitDepth"].as_u64()) {
+        let name = match (kind, row["codecProfile"].as_str(), row["bitDepth"].as_u64()) {
             ("video", Some(p), Some(d)) => format!("{} {p} {d}-bit", text(&row["codec"])),
             _ => text(&row["codec"]).to_string(),
         };
@@ -143,7 +146,7 @@ pub fn guidance_lines(doc: &Value) -> Vec<String> {
                 text(&e["codec"]),
                 q["psnr"],
                 q["ssim"],
-                text(&q["guidance"]["fix"])
+                text(&q["qualityGuidance"]["fix"])
             ));
         }
     }
@@ -158,10 +161,10 @@ mod tests {
     fn guidance_lines_name_the_row_the_code_and_the_fix() {
         let doc = json!({
             "codecs": [
-                { "codec": "h264", "profile": "high", "bitDepth": 8, "decode": "none",
+                { "codec": "h264", "codecProfile": "high", "bitDepth": 8, "decode": "none",
                   "guidance": [{ "code": "laterBatch", "batch": "6B-2", "fix": "VA-API" },
                                { "code": "codecPlugin", "fix": "the plugin exports it" }] },
-                { "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw" }
+                { "codec": "av1", "codecProfile": "main", "bitDepth": 8, "decode": "sw" }
             ],
             "audioCodecs": [{ "codec": "aac", "guidance": [{ "code": "laterBatch", "batch": "6C", "fix": "OS AAC" }] }],
             "excluded": [{ "backend": "mf-hw", "class": "gpu", "codec": "h264", "reason": "hung", "code": "ENCODER_HUNG" }],
@@ -189,7 +192,7 @@ mod tests {
         );
         let doc = json!({ "encoders": [
             { "backend": "mf-hw", "codec": "h264", "exportQuality": { "pass": false, "psnr": 31.5, "ssim": 0.91,
-              "at": "2026-11-18T16:00:00Z", "guidance": { "code": "gpuDriver", "fix": "update the GPU driver" } } },
+              "at": "2026-11-18T16:00:00Z", "qualityGuidance": { "code": "gpuDriver", "fix": "update the GPU driver" } } },
             { "backend": "mf-ms", "codec": "h264" },
             { "backend": "videotoolbox", "codec": "h264", "exportQuality": { "pass": true, "psnr": 47.0, "ssim": 0.99, "at": "x" } }
         ] });

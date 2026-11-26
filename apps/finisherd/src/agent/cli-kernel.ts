@@ -47,6 +47,12 @@ export interface PathEnv {
    * Windows) or the env models none (a virtual file system).
    */
   readonly mounts?: (() => readonly string[]) | undefined;
+  /**
+   * Runs `f`, a file system call of the caller's own on `p` (an open, a read, a write), as this
+   * env's own calls run: in the path worker traced and avoiding stuck places
+   * (`path-worker-serve.ts`, #530 re-check). Absent: `f` runs as it is.
+   */
+  readonly around?: (<T>(p: string, f: () => T) => T) | undefined;
 }
 
 /** The platform whose path functions resolve against this host's file system. */

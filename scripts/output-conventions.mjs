@@ -29,46 +29,63 @@
 //   key whose value is genuinely open (`OPEN_OBJECT_KEYS`: an error's `details`, a job's
 //   `params` and `result`, …, each only in the object it belongs to, told by sibling keys);
 //   under any other key it hides its shape, so type it. `allOf: [{type: object}]`, a map with
-//   untyped values and no `type`, and untyped `patternProperties` are open objects too. A list's
-//   element or a map's value is not a key: an untyped one is outside this rule. It judges the
-//   outputs `openObjects` names (the RPC results and stream elements); `fin`'s own
-//   `registry_output::Object` values stay outside it until they are typed (agent spec §11.2).
+//   untyped values and no `type`, and untyped `patternProperties` are open objects too. It
+//   judges the outputs `openObjects` names (every output since #740, agent spec §11.2).
+// - A list's element or a map's value (#740; in the outputs `elements` names) is judged under
+//   the key holding it: untyped is OUTPUT_UNTYPED, an object naming none of its keys
+//   OUTPUT_OPEN_OBJECT (path `<key>[]` or `<key>{}`), unless the key is genuinely open; a list
+//   without `items` has untyped elements. An object
+//   with properties that admits other keys is a tolerant record, not a map: its other values are
+//   not judged.
+//
+// - The whole answer is judged as any value (#740 review): untyped or naming none of its keys is
+//   a finding at `(root)` (key `(root)`), and so is a root list's untyped element (`(root)[]`).
+//
+// Without a `type`, an empty `properties` or untyped `items` says nothing (`{properties: {}}` is
+// untyped, #740).
 //
 // Every property is walked: objects, `anyOf`/`oneOf`/`allOf`, lists, tuples (`prefixItems`, an
 // `items` list), maps (`additionalProperties`, `patternProperties`).
 //
 // `exceptions` ([{rule, key, at, reason}]) lists what may still break a rule, each for the
-// outputs it names: `at` holds output ids (`fin` command ids, `rpc:<method>`,
-// `stream:<method>`), or `"<id> <path>"` for one place in it, so a new output cannot use it. It
-// only shrinks (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`). An
-// `at` entry whose output is checked but has no such finding is stale and fails
-// (OUTPUT_EXCEPTION_STALE), as does an exception without `at` (OUTPUT_EXCEPTION_SCOPE), so the
-// list cannot outlive its fixes; an entry for an output not in this run is judged only when the
-// run holds every output (`complete`: the contracts test), where it is stale too.
+// places it names: `at` holds `"<id> <path>"` entries (the output id: a `fin` command id,
+// `rpc:<method>` or `stream:<method>`; the path as findings print it), so neither a new output
+// nor a new place in an excepted one can use it (#740: an `at` naming a whole output is
+// OUTPUT_EXCEPTION_SCOPE). It only shrinks, but for a growth `APPROVALS` lists
+// (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`). An `at` entry whose output is checked but has no such finding is stale
+// and fails (OUTPUT_EXCEPTION_STALE), as does an exception without `at`
+// (OUTPUT_EXCEPTION_SCOPE), so the list cannot outlive its fixes; an entry for an output not in
+// this run is judged only when the run holds every output (`complete`: the contracts test),
+// where it is stale too.
 
 const TIMESTAMP_KEY = /^(at|[a-z][A-Za-z0-9]*At)$/;
 const UNIT_SUFFIX = /At(Ms|S|Secs|Seconds|Us|Ns)$/;
 const SESSION_KEY = /^(child|childId|childSession|childSessionId|sessionId|[a-z][A-Za-z0-9]*SessionId)$/;
 const WARNING_KEYS = new Set(["code", "message", "details", "fix"]);
 
-/**
- * Keys whose value is an object of any shape on purpose: what a caller, a kind or a plugin
- * puts there is its own. Each is open only in the object it belongs to, told by sibling keys
- * (the object holding it has every key of one of the sets); anywhere else it types its object
- * like every other key.
- */
-export const OPEN_OBJECT_KEYS = new Map([
-  // An error's, a warning's or an audit row's facts (`code`; spec §19), as each code has its
-  // own; a merge note's or problem's (`reason`) and a verify check's (`name`, `ok`).
-  ["details", [["code"], ["reason"], ["name", "ok"]]],
-  // A job kind's own params and result (each kind, a plugin's among them, has its own): the
-  // job view (`kind`, `state`).
-  ["params", [["kind", "state"]]],
-  ["result", [["kind", "state"]]],
-  // An approval card's subject (`kind`, `status`): the command and its resolved arguments,
-  // or a budget's ask.
-  ["subject", [["kind", "status"]]],
-]);
+import { OPEN_OBJECT_KEYS, STORED_DEFS, STORED_KEYS } from "./output-conventions-lists.mjs";
+
+export { OPEN_OBJECT_KEYS, STORED_DEFS, STORED_KEYS };
+
+/** An `allOf` member that is only a stored key's marker (`{"x-stored": "<Name>"}`, a filter's JSON Schema). */
+const keyMarker = (m) => m && typeof m === "object" && Object.keys(m).length === 1 && typeof m["x-stored"] === "string" && STORED_KEYS.has(m["x-stored"]);
+
+/** The stored key `s` is marked as (`x-stored` on it, or a marker among its `allOf`), when `STORED_KEYS` lists it. */
+function storedKeyOf(s) {
+  if (typeof s["x-stored"] === "string" && STORED_KEYS.has(s["x-stored"])) return s["x-stored"];
+  return (Array.isArray(s.allOf) ? s.allOf.find(keyMarker) : undefined)?.["x-stored"];
+}
+
+/** `s` without its stored-key marker: the value's own schema. */
+function unmarked(s) {
+  const { "x-stored": _, ...rest } = s;
+  if (Array.isArray(rest.allOf)) {
+    const others = rest.allOf.filter((m) => !keyMarker(m));
+    if (others.length === 0) delete rest.allOf;
+    else rest.allOf = others;
+  }
+  return rest;
+}
 
 /** Whether `key` is genuinely open in the object `s` holding it (`OPEN_OBJECT_KEYS`). */
 function openIn(key, s) {
@@ -126,9 +143,18 @@ function isUntyped(s, res, depth = 0) {
   s = res(s);
   if (s === true) return true;
   if (!s || typeof s !== "object" || depth > 8) return false;
-  // `{not: …}` alone says what the value is not, never what it is: untyped too.
-  if (Array.isArray(s.allOf) && SAYS.every((k) => k === "allOf" || !(k in s))) return s.allOf.every((b) => isUntyped(b, res, depth + 1));
-  return !SAYS.some((k) => k in s);
+  // `{not: …}` alone says what the value is not, never what it is: untyped too. Without a
+  // `type`, an empty `properties` or untyped `items` says nothing either (#740).
+  const says = SAYS.filter((k) => k in s && !(s.type === undefined && emptyPart(k, s, res, depth)));
+  if (Array.isArray(s.allOf) && says.every((k) => k === "allOf")) return s.allOf.every((b) => isUntyped(b, res, depth + 1));
+  return says.length === 0;
+}
+
+/** Whether `s[k]` says nothing: an empty `properties`, or `items` that are untyped. */
+function emptyPart(k, s, res, depth) {
+  if (k === "properties") return Object.keys(s.properties ?? {}).length === 0;
+  if (k === "items") return !Array.isArray(s.items) && isUntyped(s.items, res, depth + 1);
+  return false;
 }
 
 const saysObject = (s) => s.type === "object" || (Array.isArray(s.type) && s.type.includes("object"));
@@ -206,12 +232,12 @@ function checkUnion(s, res, where, out) {
   const br = variants(s, res);
   if (br.length < 2 || !br.some(isObject)) return;
   if (!br.every(isObject)) {
-    out.push(finding("OUTPUT_UNION_TAG", where.key, where, `${where.id}: ${where.path}: a union mixes objects and other values; give it one type`));
+    out.push(finding("OUTPUT_UNION_TAG", where.key || ROOT, where, `${where.id}: ${where.path}: a union mixes objects and other values; give it one type`));
     return;
   }
   const keys = new Set(br.flatMap((b) => Object.keys(b.properties ?? {})));
   if (![...keys].some((k) => tags(br, k, res))) {
-    out.push(finding("OUTPUT_UNION_TAG", where.key, where, `${where.id}: ${where.path}: a union of ${br.length} objects has no tag (a key every branch requires, with string literals no other branch has)`));
+    out.push(finding("OUTPUT_UNION_TAG", where.key || ROOT, where, `${where.id}: ${where.path}: a union of ${br.length} objects has no tag (a key every branch requires, with string literals no other branch has)`));
   }
 }
 
@@ -259,16 +285,109 @@ function checkTimestamp(key, s, res, where, fin, out) {
   }
 }
 
+/** Whether `s` says nothing beside a definition's marker but `type: object` (and the keys `also`). */
+const onlyObject = (s, also) => SAYS.filter((k) => k in s && !also.includes(k)).every((k) => k === "type" && s.type === "object");
+
+const isNullType = (b) => b && (b.type === "null" || (Array.isArray(b.type) && b.type.length === 1 && b.type[0] === "null"));
+const REF = /^#\/(\$defs|definitions)\/(.+)$/;
+
+/**
+ * The schemas a stored reference `p` names, when the marker stands on `p` or on the way to them
+ * (a nullable's branch, `allOf` of one, a list's items, a map's values); `null`: no marker.
+ */
+function storedLeaves(p) {
+  let marked = false;
+  const leaves = [];
+  const visit = (s, depth) => {
+    if (!s || typeof s !== "object" || depth > 6) return void leaves.push(s);
+    // A stored key (#771): its value typed inline beside the marker.
+    const key = storedKeyOf(s);
+    if (key !== undefined) {
+      marked = true;
+      return void leaves.push({ storedKey: key, schema: unmarked(s) });
+    }
+    if (s["x-stored"] === true) marked = true;
+    // The marker naming its definition (Effect's `stored`, whose schema cannot hold a `$ref`):
+    // that definition, typed `object` or `allOf: [{x-stored: name}]` beside it.
+    if (typeof s["x-stored"] === "string") {
+      marked = true;
+      if (!onlyObject(s, [])) return void leaves.push({ beside: s["x-stored"] });
+      return void leaves.push({ $ref: `#/$defs/${s["x-stored"]}` });
+    }
+    if (typeof s.$ref === "string") return void leaves.push(s);
+    if (Array.isArray(s.allOf) && s.allOf.length === 1 && typeof s.allOf[0]?.["x-stored"] === "string") {
+      // Beside anything but `type: object`, inline members would hide under the marker (S1).
+      if (!onlyObject(s, ["allOf"])) return void ((marked = true), leaves.push({ beside: s.allOf[0]["x-stored"] }));
+      return visit(s.allOf[0], depth + 1);
+    }
+    const br = branchesOf(s) ?? (Array.isArray(s.allOf) && s.allOf.length === 1 ? s.allOf : undefined);
+    if (br) return void br.filter((b) => !isNullType(b)).forEach((b) => visit(b, depth + 1));
+    if (s.items !== undefined && !Array.isArray(s.items)) return visit(s.items, depth + 1);
+    const ap = s.additionalProperties;
+    if (ap && typeof ap === "object" && Object.keys(s.properties ?? {}).length === 0) return visit(ap, depth + 1);
+    leaves.push(s);
+  };
+  visit(p, 0);
+  return marked ? leaves : null;
+}
+
+/** A stored reference at `where` (#740): each leaf a `$ref` to a listed definition, typed. */
+function checkStored(leaves, res, defs, where, ctx) {
+  for (const leaf of leaves) {
+    if (leaf?.beside !== undefined) {
+      ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: x-stored names ${leaf.beside} beside a schema of its own; the marker stands alone or beside \`type: object\``));
+      continue;
+    }
+    if (leaf?.storedKey !== undefined) {
+      const entry = STORED_KEYS.get(leaf.storedKey);
+      if (entry.key !== where.key || !entry.at.includes(`${where.id} ${where.path}`)) {
+        ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: the stored key ${leaf.storedKey} is \`${entry.key}\` at ${entry.at.join(", ")} only (STORED_KEYS)`));
+        continue;
+      }
+      ctx.storedKeys.add(leaf.storedKey);
+      if (isUntyped(leaf.schema, res) || isOpenObject(leaf.schema, res)) {
+        ctx.out.push(finding("OUTPUT_UNTYPED", where.key, where, `${where.id}: ${where.path}: the stored key ${leaf.storedKey} says nothing of its type`));
+      }
+      continue;
+    }
+    const name = typeof leaf?.$ref === "string" ? leaf.$ref.match(REF)?.[2] : undefined;
+    const def = name === undefined ? undefined : (defs[name] ?? ctx.models[name]);
+    if (name === undefined && (leaf === undefined || isUntyped(leaf, res))) {
+      ctx.out.push(finding("OUTPUT_UNTYPED", where.key, where, `${where.id}: ${where.path}: a stored value that says nothing of its type; reference its definition`));
+    } else if (name === undefined || !STORED_DEFS.has(name)) {
+      ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: x-stored marks only a reference to a stored definition (${[...STORED_DEFS.keys()].join(", ")}), not ${name ?? "an inline schema"}`));
+    } else if (def === undefined) {
+      ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: ${name} names no definition (the output's $defs or the model contract's)`));
+    } else {
+      ctx.stored.add(name);
+      if (isUntyped(def, res) || isOpenObject(def, res)) {
+        ctx.out.push(finding("OUTPUT_UNTYPED", where.key, where, `${where.id}: ${where.path}: the stored definition ${name} says nothing of its type`));
+      }
+    }
+  }
+}
+
 function walk(s, res, where, ctx, seen) {
   s = res(s);
   if (!s || typeof s !== "object") return;
   if (seen.has(s)) return;
   seen.add(s);
+  if (s["x-stored"] !== undefined) {
+    ctx.out.push(finding("OUTPUT_STORED_REF", where.key, where, `${where.id}: ${where.path}: x-stored marks where a stored type is referenced (a property, a list's items, a map's values), not a definition or a union's member`));
+  }
   checkUnion(s, res, where, ctx.out);
   for (const b of branchesOf(s) ?? []) walk(b, res, where, ctx, seen);
   for (const b of s.allOf ?? []) walk(b, res, where, ctx, seen);
   for (const [key, p] of Object.entries(s.properties ?? {})) {
     const at = { id: where.id, key, path: where.path === "(root)" ? key : `${where.path}.${key}` };
+    const stored = storedLeaves(p);
+    if (stored !== null) {
+      // A stored type (#740): typed by its reference, its members outside the rules.
+      checkStored(stored, res, ctx.defs, at, ctx);
+      // A stored key keeps its stored name (#771); a stored definition's reference does not.
+      if (SESSION_KEY.test(key) && !stored.every((l) => l?.storedKey !== undefined)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));
+      continue;
+    }
     const types = typesOf(p, res);
     const loc = `${at.id} (${at.path})`;
     if (types.length > 0) {
@@ -288,15 +407,54 @@ function walk(s, res, where, ctx, seen) {
       ctx.out.push(finding("OUTPUT_OPEN_OBJECT", key, at, `${at.id}: ${at.path}: an object that names none of its keys; type it (only a genuinely open key, OPEN_OBJECT_KEYS, may hold any object)`));
     }
     if (SESSION_KEY.test(key)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));
-    walk(p, res, at, ctx, new Set(seen));
+    walk(p, res, { ...at, open }, ctx, new Set(seen));
   }
   const list = { ...where, path: `${where.path}[]` };
-  if (Array.isArray(s.items)) s.items.forEach((b) => walk(b, res, list, ctx, seen));
-  else if (s.items && typeof s.items === "object") walk(s.items, res, list, ctx, seen);
-  for (const b of s.prefixItems ?? []) walk(b, res, list, ctx, seen);
+  // A list with neither `items` nor `prefixItems` says nothing of its elements (Effect's
+  // `Array(Unknown)`): its element is untyped (#740).
+  const bare = (s.type === "array" || (Array.isArray(s.type) && s.type.includes("array"))) && s.prefixItems === undefined;
+  const items = Array.isArray(s.items) ? s.items : s.items !== undefined ? [s.items] : bare ? [{}] : [];
+  for (const b of [...items, ...(s.prefixItems ?? [])]) element(b, res, list, ctx, seen, true);
   const map = { ...where, path: `${where.path}{}` };
-  if (s.additionalProperties && typeof s.additionalProperties === "object") walk(s.additionalProperties, res, map, ctx, seen);
-  for (const b of Object.values(s.patternProperties ?? {})) walk(b, res, map, ctx, seen);
+  // A map's values are judged when it is only a map: one whose values are untyped is an open
+  // object, judged as its key's value above, and an object with properties that admits other
+  // keys (`additionalProperties: true` or `{}`) is a tolerant record, not a map.
+  const judge = Object.keys(s.properties ?? {}).length === 0 && !isOpenObject(s, res);
+  const values = [s.additionalProperties, ...Object.values(s.patternProperties ?? {})].filter((b) => b && typeof b === "object");
+  for (const b of values) element(b, res, map, ctx, seen, judge);
+}
+
+/**
+ * A list's element or a map's value at `where` (#740): untyped (OUTPUT_UNTYPED) or an object
+ * naming none of its keys (OUTPUT_OPEN_OBJECT) is a finding under the key holding the list,
+ * unless that key is genuinely open (`where.open`); then walked like any value.
+ */
+function element(b, res, where, ctx, seen, judge) {
+  if (judge && ctx.elements(where.id) && !where.open) {
+    const untyped = isUntyped(b, res) || variants(b, res).some((v) => isUntyped(v, res));
+    if (untyped) {
+      ctx.out.push(finding("OUTPUT_UNTYPED", where.key || ROOT, where, `${where.id}: ${where.path}: an element that says nothing of its type ({}, true, \`Value\`); type it`));
+    } else if (ctx.openObjects(where.id) && variants(b, res).some((v) => isOpenObject(v, res))) {
+      ctx.out.push(finding("OUTPUT_OPEN_OBJECT", where.key || ROOT, where, `${where.id}: ${where.path}: an element that names none of its keys; type it`));
+    }
+  }
+  if (b && typeof b === "object") walk(b, res, where, ctx, seen);
+}
+
+/** The key a finding about a whole answer names (`"<id> (root)"` in the allow-list). */
+const ROOT = "(root)";
+
+/**
+ * The whole answer at `where` (#740 review): untyped (`{}`, `{not: null}`, a union with such a
+ * branch) is OUTPUT_UNTYPED, an object naming none of its keys OUTPUT_OPEN_OBJECT, as any value.
+ */
+function judgeRoot(root, res, where, ctx) {
+  const at = { ...where, key: ROOT };
+  if (isUntyped(root, res) || variants(root, res).some((b) => isUntyped(b, res))) {
+    ctx.out.push(finding("OUTPUT_UNTYPED", ROOT, at, `${where.id}: ${where.path}: an answer that says nothing of its type ({}, \`Unknown\`); type it`));
+  } else if (ctx.openObjects(where.id) && variants(root, res).some((b) => isOpenObject(b, res))) {
+    ctx.out.push(finding("OUTPUT_OPEN_OBJECT", ROOT, at, `${where.id}: ${where.path}: an answer that names none of its keys; type it`));
+  }
 }
 
 const sample = (locs) => `${[...new Set(locs)].slice(0, 3).join(", ")}${new Set(locs).size > 3 ? ", …" : ""}`;
@@ -306,15 +464,35 @@ const sample = (locs) => `${[...new Set(locs)].slice(0, 3).join(", ")}${new Set(
  * key's types, `OUTPUT_KEY_TYPE: <key> is …`). `fin`: which outputs are fin's own (a timestamp
  * is a `UnixMs`): true, false, or a function of the output id. `exceptions`: [{rule, key, at}]
  * still allowed where `at` says; an `at` entry of a checked output that matches no finding is a
- * finding, as is an exception without `at`. `openObjects`: which outputs OUTPUT_OPEN_OBJECT judges
- * (true, false, or a function of the output id). `complete`: `outputs` holds every output there
- * is, so an `at` naming an output not among them is stale too.
+ * finding, as is an exception without `at` or with an `at` naming a whole output.
+ * `openObjects`: which outputs OUTPUT_OPEN_OBJECT judges (true, false, or a function of the
+ * output id); `elements`: in which ones a list's element or a map's value is judged too.
+ * `complete`: `outputs` holds every output there is, so an `at` naming an output not among them
+ * is stale too.
  */
-export function conventions(outputs, { fin = false, exceptions = [], openObjects = true, complete = false } = {}) {
-  const ctx = { out: [], keys: {}, untyped: {}, fin: typeof fin === "function" ? fin : () => fin, openObjects: typeof openObjects === "function" ? openObjects : () => openObjects };
+export function conventions(outputs, { fin = false, exceptions = [], openObjects = true, elements = true, complete = false, models = {} } = {}) {
+  const fn = (v) => (typeof v === "function" ? v : () => v);
+  const ctx = { out: [], keys: {}, untyped: {}, stored: new Set(), storedKeys: new Set(), models, fin: fn(fin), openObjects: fn(openObjects), elements: fn(elements) };
   for (const id of Object.keys(outputs).sort()) {
     const root = outputs[id];
-    walk(root, resolver(root), { id, key: "", path: "(root)" }, ctx, new Set());
+    const res = resolver(root);
+    ctx.defs = root.$defs ?? root.definitions ?? {};
+    const where = { id, key: "", path: "(root)" };
+    // A whole answer may be a stored type (`tx.commit`'s CommitAnswer).
+    const stored = storedLeaves(root);
+    if (stored !== null) checkStored(stored, res, ctx.defs, where, ctx);
+    else {
+      judgeRoot(root, res, where, ctx);
+      walk(root, res, where, ctx, new Set());
+    }
+  }
+  if (complete) {
+    for (const name of STORED_DEFS.keys()) {
+      if (!ctx.stored.has(name)) ctx.out.push(finding("OUTPUT_STORED_STALE", name, null, `${name} is a stored definition no output references; remove it from STORED_DEFS`));
+    }
+    for (const name of STORED_KEYS.keys()) {
+      if (!ctx.storedKeys.has(name)) ctx.out.push(finding("OUTPUT_STORED_STALE", name, null, `${name} is a stored key no output marks; remove it from STORED_KEYS`));
+    }
   }
   for (const [key, byType] of Object.entries(ctx.keys)) {
     const types = Object.keys(byType);
@@ -327,14 +505,18 @@ export function conventions(outputs, { fin = false, exceptions = [], openObjects
     if (untyped !== undefined) ctx.out.push(finding("OUTPUT_KEY_TYPE", key, null, `${key} is untyped in ${sample(untyped)}; ${where} elsewhere (type it)`));
   }
   const checked = new Set(Object.keys(outputs));
-  const allows = (e, f) => e.rule === f.rule && e.key === f.key && f.id !== null && (e.at ?? []).some((a) => a === f.id || a === `${f.id} ${f.path}`);
+  const allows = (e, f) => e.rule === f.rule && e.key === f.key && f.id !== null && (e.at ?? []).some((a) => a === `${f.id} ${f.path}`);
   const out = ctx.out.filter((f) => !exceptions.some((e) => allows(e, f))).map((f) => `${f.rule}: ${f.msg}`);
   for (const e of exceptions) {
     if (!Array.isArray(e.at) || e.at.length === 0) {
-      out.push(`OUTPUT_EXCEPTION_SCOPE: ${e.rule} ${e.key} names no output; give it \`at\`: the output ids (or "<id> <path>") it holds for`);
+      out.push(`OUTPUT_EXCEPTION_SCOPE: ${e.rule} ${e.key} names no output; give it \`at\`: each "<id> <path>" it holds for`);
       continue;
     }
     for (const a of e.at) {
+      if (!a.includes(" ")) {
+        out.push(`OUTPUT_EXCEPTION_SCOPE: ${e.rule} ${e.key} at ${a} names a whole output; pin it to one place, "<id> <path>"`);
+        continue;
+      }
       if (!checked.has(a.split(" ")[0])) {
         if (complete) out.push(`OUTPUT_EXCEPTION_STALE: ${e.rule} ${e.key} at ${a} names no output there is; remove it from the allow-list`);
         continue;
@@ -345,10 +527,65 @@ export function conventions(outputs, { fin = false, exceptions = [], openObjects
   return [...new Set(out)];
 }
 
-/** The exception entries (`rule key at`) `after` lists that `before` did not (`undefined`: no such file). */
-export function exceptionsAdded(before, after) {
+/**
+ * The one-time growths of the allow-list a coordinator or owner approved, by the issue that
+ * records the approval, each with the exact entries (`"<rule> <key> at <id> <path>"`) it
+ * allows: an entry new in a branch with `approved` naming one of these, a place in its list
+ * and a `reason` citing an issue or a plan, is no addition (`exceptionsAdded`). A new approval,
+ * or a place added to one, is a reviewed change to this map.
+ */
+export const APPROVALS = new Map([
+  [
+    "#740",
+    {
+      why: "coordinator 2026-11-25 (#740 review B2): a whole RPC answer with no generated type, where writing one is disproportionate, is pinned at `(root)`",
+      places: [
+        "OUTPUT_UNION_TAG (root) at rpc:media.look (root)",
+        "OUTPUT_UNION_TAG (root) at rpc:media.listen (root)",
+        "OUTPUT_UNION_TAG (root) at rpc:media.render (root)",
+        "OUTPUT_UNTYPED (root) at rpc:diagnostics.export (root)",
+        "OUTPUT_UNTYPED (root) at rpc:fonts.catalog (root)",
+        "OUTPUT_UNTYPED (root) at rpc:jobs.workers (root)",
+        "OUTPUT_UNTYPED (root) at rpc:media.frames (root)",
+        "OUTPUT_UNTYPED (root) at rpc:media.previewFrames (root)",
+        "OUTPUT_UNTYPED (root) at rpc:plugin.command.run (root)",
+        "OUTPUT_UNTYPED (root) at rpc:plugin.plan (root)",
+        "OUTPUT_UNTYPED (root) at plugin:<id>/<command> (root)",
+      ],
+    },
+  ],
+]);
+
+/** What a reason must cite: an issue (`#771`) or a plan file. */
+const REASON_CITES = /#\d+|plans?\/\S+\.md|plan \S+\.md/;
+
+/**
+ * The exception entries (`rule key at`) `after` lists that `before` did not (`undefined`: no
+ * such file). A place (`<id> <path>`) inside an output `before` excepted whole is no addition:
+ * pinning narrows an exception (#740). Nor is an entry new here that carries an approval
+ * (`approved`, one of `approvals`) listing that exact place, and a `reason` of at least 20
+ * characters citing an issue or a plan; an `approved` that fails any of these is reported as
+ * an addition whatever the base held, with what is wrong.
+ */
+export function exceptionsAdded(before, after, approvals = APPROVALS) {
   if (before === undefined || after === undefined) return [];
-  const ids = (text) => JSON.parse(text).flatMap((e) => (Array.isArray(e.at) && e.at.length > 0 ? e.at.map((a) => `${e.rule} ${e.key} at ${a}`) : [`${e.rule} ${e.key}`]));
-  const had = new Set(ids(before));
-  return ids(after).filter((k) => !had.has(k));
+  const places = (e) => (Array.isArray(e.at) && e.at.length > 0 ? e.at.map((a) => `${e.rule} ${e.key} at ${a}`) : [`${e.rule} ${e.key}`]);
+  const had = new Set(JSON.parse(before).flatMap(places));
+  const out = [];
+  for (const e of JSON.parse(after)) {
+    const all = places(e);
+    const added = all.filter((k) => !had.has(k) && !had.has(k.replace(/^(\S+ \S+ at \S+) .*$/, "$1")));
+    if (e.approved === undefined) {
+      out.push(...added);
+      continue;
+    }
+    const approval = approvals.get(e.approved);
+    const reason = String(e.reason ?? "");
+    for (const k of added) {
+      if (approval === undefined) out.push(`${k} (approved: ${e.approved} is no approval)`);
+      else if (!approval.places.includes(k)) out.push(`${k} (approved: ${e.approved} does not list this place)`);
+      else if (reason.length < 20 || !REASON_CITES.test(reason)) out.push(`${k} (approved: ${e.approved} needs a reason of 20+ characters citing an issue or a plan)`);
+    }
+  }
+  return out;
 }
