@@ -1,25 +1,33 @@
-// #224's memory preflight (the owner's decision of 2026-11-26): a batch media job whose sources'
+// #224's memory preflight (the owner's decision of 2026-11-26): a media job whose sources'
 // sample tables need more than the job's memory rule gives it on this host is refused before it
 // runs, `MEDIA_LIMIT {limit: memory, needed, allowed}`; small sources never are, and a source
 // whose counts are unknown runs (the workers' own limits stay its backstop).
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveMemoryRule } from "@finisher/fin-node";
+import type { JobView } from "@finisher/contracts";
+import type { WaveParams } from "@finisher/core-types";
+import { mediaPcmPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
-import type { KindSpec, MemoryRule } from "../src/jobs/kinds.ts";
+import { finError } from "../src/errors.ts";
+import type { KindSpec, MemoryAllowance, MemoryRule } from "../src/jobs/kinds.ts";
 import { mediaFramesKind } from "../src/jobs/kinds/media.frames.ts";
+import { MEDIA_MEMORY, mediaLookKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaListenKind } from "../src/jobs/kinds/media.listen.ts";
 import { mediaPcmKind } from "../src/jobs/kinds/media.pcm.ts";
+import { mediaPreviewFramesKind } from "../src/jobs/kinds/media.previewFrames.ts";
 import { mediaProbeDeepKind } from "../src/jobs/kinds/media.probeDeep.ts";
 import { mediaProxyKind } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaRenderKind } from "../src/jobs/kinds/media.render.ts";
 import { mediaThumbsKind } from "../src/jobs/kinds/media.thumbs.ts";
 import { mediaWaveformKind } from "../src/jobs/kinds/media.waveform.ts";
-import { clipAssets } from "../src/media/listen.ts";
+import { memoryAllowance } from "../src/jobs/runner.ts";
+import { listenReaders, type MixItem, mixItems, poolSize, renderReaders } from "../src/media/audio-readers.ts";
+import { lookTables } from "../src/media/look-tables.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import {
-  RENDER_FRAMES_OPEN,
+  FRAME_BUDGET_BYTES,
   type SourceTables,
   TABLE_BASE_BYTES,
   TABLE_BYTES,
@@ -30,6 +38,8 @@ import {
   tablesHost,
   tablesOf,
 } from "../src/media/table-memory.ts";
+import { makeWaveService } from "../src/media/wave.ts";
+import { fakeFp2 } from "./support/media.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
 afterEach(closeTestEngines);
@@ -39,8 +49,11 @@ const GiB = 1024 * MiB;
 /** The workers' sample cap (`fin_probe::WORKER_MAX_SAMPLES`). */
 const CAP = 1 << 24;
 
-/** The bytes `rule` gives a job on a host of `ram` bytes (fin-node, as the runner resolves it). */
-const allowedOn = (rule: MemoryRule, ram: number): number => resolveMemoryRule(rule, ram)!;
+/** What `rule` allows a job on a host of `ram` bytes with kernel limits, as the engine resolves it. */
+const allowedOn = (rule: MemoryRule, ram: number): MemoryAllowance => {
+  const env = { host: { caps: () => ({ cgroupMemory: true }) }, totalMem: ram } as never;
+  return memoryAllowance(env, { priority: "normal", params: {} } as never, { memory: rule } as never, {} as never)!;
+};
 
 /** A source of `hours` at `fps` with 48 kHz audio, as an asset stores its probe facts. */
 const asset = (hours: number, fps: number, audio = true) => ({
@@ -53,7 +66,7 @@ const asset = (hours: number, fps: number, audio = true) => ({
 const atCap: SourceTables = { asset: "long", video: CAP, audio: CAP };
 
 const none = () => undefined;
-const projects = { onBranch: () => Effect.die("unused") } as never;
+const projects = { onBranch: () => Effect.die("unused"), prepareMediaJob: () => Effect.die("unused"), dirOf: none } as never;
 const deps = { serverData: "/sd", projects, cache: none, report: none } as never;
 
 /** Every kind the preflight covers, as registered. */
@@ -66,106 +79,220 @@ const KINDS: ReadonlyArray<KindSpec<never, unknown>> = [
   mediaWaveformKind(deps),
   mediaListenKind(deps),
   mediaRenderKind(deps),
+  mediaLookKind(deps),
+  mediaPreviewFramesKind(deps),
 ] as never;
 
 const kind = (name: string): KindSpec<never, unknown> => KINDS.find((k) => k.kind === name)!;
-const check = (name: string, sources: ReadonlyArray<SourceTables | undefined>, allowed: number) => kind(name).memoryCheck!({ params: {} as never, host: tablesHost(sources) }, allowed);
+const check = (name: string, sources: ReadonlyArray<SourceTables | undefined>, allowed: MemoryAllowance) => kind(name).memoryCheck!({ params: {} as never, host: tablesHost(sources) }, allowed);
+/** A look's or a preview frame's check after its `prepare`: the sources in its `extra`. */
+const checkPrepared = (name: string, tables: ReadonlyArray<SourceTables>, allowed: MemoryAllowance) => kind(name).memoryCheck!({ params: {} as never, host: undefined, extra: { planSamples: [], tables } }, allowed);
 
 describe("the estimate", () => {
-  test("the per-sample costs reproduce the measured peaks at the cap (fin-probe worker_memory)", () => {
+  test("the per-sample costs come out a little above the measured peaks at the cap (fin-probe worker_memory)", () => {
     // A full open (a frame reader) peaked at 3,264 MiB, under WORKER_HEAP_PEAK (3.5 GiB).
     const full = tableMemory([atCap], { frames: 1 }) - TABLE_BASE_BYTES;
     expect(full).toBeGreaterThanOrEqual(3264 * MiB);
     expect(full).toBeLessThanOrEqual(3584 * MiB);
     // The audio track alone peaked at up to 1,665 MiB.
     expect(tableMemory([atCap], { audio: 1 }) - TABLE_BASE_BYTES).toBeGreaterThanOrEqual(1665 * MiB);
-    // Held tables add up; the largest build counts once.
+    // Held tables add up; the largest build counts once; the open cache's frames go on the base.
     const held = CAP * (TABLE_BYTES.videoHeld + 2 * TABLE_BYTES.audioHeld + TABLE_BYTES.copy);
     const build = CAP * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld);
     expect(tableMemory([atCap], { frames: 1, audio: 1, copies: 1 })).toBe(TABLE_BASE_BYTES + held + build);
+    expect(tableMemory([atCap], { frames: 1, audio: 1, copies: 1, frameBudget: true })).toBe(TABLE_BASE_BYTES + FRAME_BUDGET_BYTES + held + build);
+    // A source's own counts win over the kind's.
+    expect(tableMemory([{ ...atCap, readers: 3, copies: 0 }], { frames: 1, audio: 1, copies: 1 })).toBe(TABLE_BASE_BYTES + CAP * (TABLE_BYTES.videoHeld + 4 * TABLE_BYTES.audioHeld) + build);
   });
 
   test("counts come from the probe facts an asset stores", () => {
-    expect(sourceTables(asset(2, 60), "a1")).toEqual({ asset: "a1", video: 432_000, audio: 360_000 });
+    expect(sourceTables(asset(2, 60), "a1")).toEqual({ asset: "a1", video: 432_000, audio: 720_000 });
     expect(sourceTables({ duration: "10", video: { rate: "30000/1001" } })).toEqual({ video: 300, audio: 0 });
-    expect(sourceTables({ duration: "60", audio: { sampleRate: 44_100, channels: 1 } })).toEqual({ video: 0, audio: 2757 });
+    expect(sourceTables({ duration: "60", audio: { sampleRate: 44_100, channels: 1 } })).toEqual({ video: 0, audio: 5513 });
     // Unknown: no duration, no track counted, not a media asset's facts.
     expect(sourceTables({ video: { rate: "30" } })).toBeUndefined();
     expect(sourceTables({ duration: "10" })).toBeUndefined();
     expect(sourceTables({ kind: "image", image: { width: 10, height: 10 } })).toBeUndefined();
     expect(sourceTables(null)).toBeUndefined();
-    expect(exportTables(7200 * 30, 7200 * 48_000)).toEqual({ video: 216_000, audio: 360_000 });
+    expect(exportTables(7200 * 30, 7200 * 48_000)).toEqual({ video: 216_000, audio: 720_000 });
   });
 
   test("a job's host is read defensively", () => {
     expect(tablesOf(undefined)).toEqual([]);
     expect(tablesOf({ tables: "x" })).toEqual([]);
-    expect(tablesOf({ tables: [{ asset: 3, video: -1, audio: 1.5 }, null, { video: 10 }] })).toEqual([
+    expect(tablesOf({ tables: [{ asset: 3, video: -1, audio: 1.5, readers: -2 }, null, { video: 10, frames: 0, copies: 2 }] })).toEqual([
       { video: 0, audio: 0 },
-      { video: 10, audio: 0 },
+      { video: 10, audio: 0, frames: 0, copies: 2 },
     ]);
     expect(tablesHost([undefined])).toBeUndefined();
   });
 
-  test("normal sources pass on an 8 GiB host's rules", () => {
-    const small = 8 * GiB;
-    // A 2 h 4K source at 60 fps: a proxy, thumbnails, a frame feed, a deep probe (above 1080p).
-    for (const name of ["media.proxy", "media.thumbs", "media.frames", "media.probeDeep"]) {
-      expect(check(name, [sourceTables(asset(2, 60), "a")], allowedOn(BATCH_MEMORY_LARGE, small))).toBeUndefined();
-      expect(check(name, [sourceTables(asset(2, 60), "a")], allowedOn(BATCH_MEMORY, small))).toBeUndefined();
-    }
-    // Its audio feeds, and a 1080p render of eight 2 h sources with their export.
-    for (const name of ["media.pcm", "media.waveform", "media.listen"]) expect(check(name, [sourceTables(asset(2, 60), "a")], allowedOn(BATCH_MEMORY, small))).toBeUndefined();
-    const eight = Array.from({ length: 8 }, (_, i) => sourceTables(asset(2, 60), `a${i}`));
-    expect(check("media.render", [...eight, exportTables(2 * 3600 * 60, 2 * 3600 * 48_000)], allowedOn(BATCH_MEMORY, small))).toBeUndefined();
+  test("the allowance says whether the RAM's share or the rule's cap bound it", () => {
+    expect(allowedOn(BATCH_MEMORY, 8 * GiB)).toEqual({ bytes: 2 * GiB, ramBound: true });
+    expect(allowedOn(BATCH_MEMORY, 64 * GiB)).toEqual({ bytes: 6 * GiB, ramBound: false });
+    expect(allowedOn(BATCH_MEMORY, 24 * GiB)).toEqual({ bytes: 6 * GiB, ramBound: false });
+    expect(allowedOn(BATCH_MEMORY_LARGE, 16 * GiB).ramBound).toBe(true);
+    expect(allowedOn({ fixedMiB: 64 }, 64 * GiB)).toEqual({ bytes: 64 * MiB, ramBound: false });
   });
 
-  test("a source at the cap is refused on 8 and 16 GiB hosts and accepted on 64 GiB", () => {
+  test("normal sources pass on an 8 GiB host's rules", () => {
+    const small = 8 * GiB;
+    const two = (id: string) => sourceTables(asset(2, 60), id);
+    // A 2 h 4K source at 60 fps: a proxy, thumbnails, a frame feed, a deep probe, its audio.
+    for (const name of ["media.proxy", "media.thumbs", "media.frames", "media.probeDeep", "media.pcm", "media.waveform", "media.listen"]) {
+      expect(check(name, [two("a")], allowedOn(BATCH_MEMORY, small))).toBeUndefined();
+      expect(check(name, [two("a")], allowedOn(BATCH_MEMORY_LARGE, small))).toBeUndefined();
+    }
+    // A 1080p render of it with its export; a 4K render of eight of them.
+    const exported = exportTables(2 * 3600 * 60, 2 * 3600 * 48_000);
+    expect(check("media.render", [two("a"), exported], allowedOn(BATCH_MEMORY, small))).toBeUndefined();
+    const eight = Array.from({ length: 8 }, (_, i) => two(`a${i}`));
+    expect(check("media.render", [...eight, exported], allowedOn(BATCH_MEMORY_LARGE, small))).toBeUndefined();
+    // A look and a preview frame of eight of them, proxied or not, on its rule (half the RAM).
+    for (const name of ["media.look", "media.previewFrames"]) {
+      expect(checkPrepared(name, eight.map((t, i) => ({ ...t!, frames: 1, copies: i % 2 })), allowedOn(MEDIA_MEMORY, small))).toBeUndefined();
+    }
+  });
+
+  test("a source at the cap is refused where the RAM's share binds, with more memory as the fix", () => {
     for (const ram of [8 * GiB, 16 * GiB]) {
       const allowed = allowedOn(BATCH_MEMORY, ram);
       const e = check("media.proxy", [atCap], allowed);
       expect(e?.code).toBe("MEDIA_LIMIT");
-      expect(e?.details).toEqual({ limit: "memory", needed: tableMemory([atCap], { frames: 1, audio: 1, copies: 1 }), allowed, asset: "long" });
-      expect(e?.message).toContain(`and this machine allows it ${allowed / MiB === 2048 ? "2,048" : "4,096"} MiB`);
+      expect(e?.details).toEqual({ limit: "memory", needed: tableMemory([atCap], { frames: 1, audio: 1, copies: 1 }), allowed: allowed.bytes, asset: "long" });
+      expect(e?.message).toContain(`and this machine allows it ${ram === 8 * GiB ? "2,048" : "4,096"} MiB`);
       expect(e?.message).toContain("asset long is the longest");
       expect(e?.fix).toContain("more memory");
+      expect(e?.fix).not.toContain("fewer long sources");
     }
-    // 1080p and below (6 GiB) and above it (8 GiB).
+  });
+
+  test("a source at the cap is accepted where the cap binds (64 GiB), by every kind", () => {
     for (const name of ["media.proxy", "media.thumbs", "media.frames", "media.probeDeep", "media.pcm", "media.waveform", "media.listen", "media.render"]) {
       expect(check(name, [atCap], allowedOn(BATCH_MEMORY, 64 * GiB))).toBeUndefined();
       expect(check(name, [atCap], allowedOn(BATCH_MEMORY_LARGE, 64 * GiB))).toBeUndefined();
     }
+    for (const name of ["media.look", "media.previewFrames"]) expect(checkPrepared(name, [{ ...atCap, frames: 1, copies: 1 }], allowedOn(MEDIA_MEMORY, 64 * GiB))).toBeUndefined();
   });
 
-  test("a render sums its sources: frame readers of those open at once, an audio reader of each", () => {
+  test("past the rule's cap no machine helps: the fix is shorter sources or fewer at once", () => {
     const tenMi = (id: string): SourceTables => ({ asset: id, video: 10 << 20, audio: 10 << 20 });
     const allowed = allowedOn(BATCH_MEMORY, 64 * GiB);
     expect(check("media.render", [tenMi("a")], allowed)).toBeUndefined();
     const e = check("media.render", [tenMi("a"), tenMi("b"), tenMi("c")], allowed);
     expect(e?.code).toBe("MEDIA_LIMIT");
-    expect((e?.details as { needed: number }).needed).toBeGreaterThan(allowed);
-    // Twelve sources: nine frame readers (eight open and the export's), twelve audio readers.
+    expect((e?.details as { needed: number }).needed).toBeGreaterThan(allowed.bytes);
+    expect(e?.message).toContain("a media.render job may use at most 6,144 MiB on any machine");
+    expect(e?.fix).not.toContain("more memory");
+    expect(e?.fix).toContain("trim or split the long source");
+    expect(e?.fix).toContain("fewer long sources at once");
+  });
+
+  test("a render counts frame readers of those open at once, and each source's audio readers", () => {
     const src: SourceTables = { video: 1000, audio: 1000 };
     const frame = 1000 * (TABLE_BYTES.videoHeld + TABLE_BYTES.audioHeld);
     const audio = 1000 * TABLE_BYTES.audioHeld;
     const build = 1000 * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld);
-    expect(tableMemory(Array.from({ length: 12 }, () => src), { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN })).toBe(TABLE_BASE_BYTES + 9 * frame + 12 * audio + build);
+    const base = TABLE_BASE_BYTES + FRAME_BUDGET_BYTES;
+    const profile = { frames: 1, audio: 1, framesOpen: 9, frameBudget: true };
+    // Twelve sources: nine frame readers (eight open and the export's), twelve audio readers.
+    expect(tableMemory(Array.from({ length: 12 }, () => src), profile)).toBe(base + 9 * frame + 12 * audio + build);
+    // A source whose mix opens three decoders counts three.
+    expect(tableMemory([{ ...src, readers: 3 }], profile)).toBe(base + frame + 3 * audio + build);
   });
 
   test("unknown counts never refuse", () => {
     for (const k of KINDS) {
-      expect(k.memoryCheck!({ params: {} as never, host: undefined }, 1)).toBeUndefined();
-      expect(k.memoryCheck!({ params: {} as never, host: tablesHost([sourceTables({})]) }, 1)).toBeUndefined();
+      const allowed = { bytes: 1, ramBound: true };
+      expect(k.memoryCheck!({ params: {} as never, host: undefined }, allowed)).toBeUndefined();
+      expect(k.memoryCheck!({ params: {} as never, host: tablesHost([sourceTables({})]), extra: { planSamples: [] } }, allowed)).toBeUndefined();
+    }
+  });
+});
+
+describe("a mix's audio readers", () => {
+  const item = (asset: string, start: number, end: number, sourceIn: number, track = "t"): MixItem => ({ asset, track, start, end, sourceIn, sourceOut: sourceIn + end - start });
+
+  test("cuts forward walk one decoder; overlaps and cuts back add one each", () => {
+    expect(poolSize([item("a", 0, 10, 0), item("a", 10, 20, 30), item("a", 20, 30, 60)])).toBe(1);
+    expect(poolSize([item("a", 0, 10, 0), item("a", 5, 15, 100)])).toBe(2);
+    expect(poolSize([item("a", 0, 10, 50), item("a", 10, 20, 0)])).toBe(2);
+    // A freed decoder past the read point is not reused; one at or before it is.
+    expect(poolSize([item("a", 0, 10, 50), item("a", 10, 20, 0), item("a", 20, 30, 70)])).toBe(2);
+  });
+
+  test("a listen keeps the whole mix and each outer track's pass alive; a render one pass", () => {
+    const its = [item("a", 0, 10, 0, "v1"), item("a", 10, 20, 10, "v2"), item("b", 0, 5, 0, "v1")];
+    expect(renderReaders(its)).toEqual(new Map([["a", 1], ["b", 1]]));
+    expect(listenReaders(its)).toEqual(new Map([["a", 3], ["b", 2]]));
+  });
+
+  test("the timeline's clips in range, nested ones through their window", () => {
+    const clip = (asset: string, start: string, duration: string, sourceIn = "0") => ({ kind: "clip", asset, start, duration, sourceIn, id: `${asset}${start}` });
+    const inner = { id: "t2", tracks: [{ id: "i1", items: [clip("deep", "0", "100", "7")] }] };
+    const tl = {
+      id: "t1",
+      tracks: [{ id: "v1", items: [clip("a", "0", "10"), clip("b", "10", "10", "5")] }, { id: "v2", items: [{ kind: "nested", timeline: "t2", start: "20", duration: "5", sourceIn: "30", id: "n" }] }],
+    };
+    expect(mixItems([tl, inner], tl, 0, 10)).toEqual([{ asset: "a", track: "v1", start: 0, end: 10, sourceIn: 0, sourceOut: 10 }]);
+    expect(mixItems([tl, inner], tl, 15, 25)).toEqual([
+      { asset: "b", track: "v1", start: 15, end: 20, sourceIn: 10, sourceOut: 15 },
+      { asset: "deep", track: "v2", start: 20, end: 25, sourceIn: 37, sourceOut: 42 },
+    ]);
+  });
+});
+
+describe("a look's and a preview frame's sources, after prepare", () => {
+  test("the manifest's media assets with their facts: a proxied one's table copied", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-look-tables-"));
+    try {
+      const manifest = { version: 1, assets: [{ asset: "a", kind: "media", proxies: [{ tier: "1080" }] }, { asset: "b", kind: "media" }, { asset: "img", kind: "image" }, { asset: "c", kind: "media" }] };
+      const snapshot = { branch: "main", rev: 1, project: { assets: { a: asset(1, 30), b: asset(2, 60, false), img: { kind: "image" }, c: { kind: "media" } } } };
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+      writeFileSync(join(dir, "snapshot.json"), JSON.stringify(snapshot));
+      expect(await lookTables(dir)).toEqual({
+        tables: [
+          { asset: "a", video: 108_000, audio: 360_000, frames: 1, copies: 1 },
+          { asset: "b", video: 432_000, audio: 0, frames: 1, copies: 0 },
+        ],
+      });
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ version: 1, assets: [] }));
+      expect(await lookTables(dir)).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("a listen counts the clips overlapping its range and nested timelines' clips", () => {
-    const clip = (asset: string, start: string, duration: string) => ({ kind: "clip", asset, start, duration, sourceIn: "0", id: asset });
-    const inner = { id: "t2", tracks: [{ items: [clip("deep", "0", "5")] }] };
-    const tl = { id: "t1", tracks: [{ items: [clip("a", "0", "10"), clip("b", "10", "10"), { kind: "nested", timeline: "t2", start: "20", duration: "5", id: "n" }] }] };
-    const r = (n: bigint) => ({ n, d: 1n });
-    expect(clipAssets([tl, inner], tl, r(0n), r(10n))).toEqual(["a"]);
-    expect(clipAssets([tl, inner], tl, r(5n), r(25n))).toEqual(["a", "b", "deep"]);
+  test("eight sources at the cap pass a look's rule nowhere; one passes at 64 GiB", () => {
+    const eight = Array.from({ length: 8 }, (_, i) => ({ ...atCap, asset: `s${i}`, frames: 1, copies: 1 }));
+    const e = checkPrepared("media.look", eight, allowedOn(MEDIA_MEMORY, 64 * GiB));
+    expect(e?.code).toBe("MEDIA_LIMIT");
+    expect(e?.message).toContain("a media.look job may use at most 6,144 MiB on any machine");
+    expect(checkPrepared("media.previewFrames", eight.slice(0, 1), allowedOn(MEDIA_MEMORY, 64 * GiB))).toBeUndefined();
+    expect(checkPrepared("media.previewFrames", eight.slice(0, 1), allowedOn(MEDIA_MEMORY, 8 * GiB))?.fix).toContain("more memory");
+  });
+});
+
+describe("a waveform decoded from the original", () => {
+  test("carries its source's counts; a count that cannot be read leaves them out, not the job", async () => {
+    const fp = fakeFp2("w");
+    const pcm = { ...mediaPcmPlan({ fingerprint: fp, recipe: "pcm48", channels: 2 }), fingerprint: fp, asset: "a1", projectId: "p1", branch: "main" };
+    const submitted: Array<{ params: WaveParams; host?: unknown }> = [];
+    const engine = {
+      submit: (_owner: unknown, req: { params: WaveParams; host?: unknown }) => Effect.sync(() => (submitted.push(req), { id: `w${submitted.length}`, state: "queued" } as unknown as JobView)),
+      wait: (ids: string[]) => Effect.succeed([{ id: ids[0], state: "succeeded", result: { items: {} } } as unknown as JobView]),
+      get: () => Effect.die("unused"),
+      failQueued: () => Effect.die("unused"),
+      promote: () => {},
+    };
+    const cache = { lookup: async () => null, serve: async () => undefined } as never;
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b) };
+    const counted = sourceTables(asset(2, 60), "a1");
+    for (const tablesOf of [() => Effect.succeed(counted), () => Effect.fail(finError("ENGINE_BUSY", "busy"))]) {
+      const wave = makeWaveService({ registry: registry as never, pcm: { planFeed: () => Effect.succeed(pcm as never), tablesOf }, engine: engine as never, cache: () => cache });
+      await Effect.runPromise(wave.request({ kind: "person", id: "p" }, { projectId: "p1", asset: "a1", wait: false }));
+    }
+    expect(submitted.map((s) => s.host)).toEqual([{ tables: [counted] }, undefined]);
   });
 });
 
@@ -180,9 +307,21 @@ describe("the refusal in the engine", () => {
     expect(v.attempts).toBe(1);
     expect(v.error?.code).toBe("MEDIA_LIMIT");
     expect(v.error?.details).toEqual({ limit: "memory", needed: tableMemory([atCap], { frames: 1, audio: 1 }), allowed: 2048 * MiB, asset: "long" });
-    expect(v.error?.message).toMatch(/^this test\.sleep job needs about 4,496 MiB of memory .* allows it 2,048 MiB$/);
+    // A fixed rule is the same on every machine.
+    expect(v.error?.message).toMatch(/^this test\.sleep job needs about 4,496 MiB of memory .* a test\.sleep job may use at most 2,048 MiB on any machine$/);
     expect(t.sink.exits).toEqual([]);
     expect(existsSync(join(t.serverData, "jobs", v.id))).toBe(false);
+  });
+
+  test("a job whose prepare finds sources over its rule fails before its process, never retried", async () => {
+    const prepare = () => Effect.succeed({ extra: { tables: [atCap] } });
+    const t = await testEngine({ testKinds: { overrides: { "test.sleep": { ...overrides["test.sleep"], prepare } } } });
+    const v = await t.runJob("test.sleep", { ms: 10 }, { maxAttempts: 3 });
+    expect(v.state).toBe("failed");
+    expect(v.attempts).toBe(1);
+    expect(v.error?.code).toBe("MEDIA_LIMIT");
+    expect(v.error?.details).toMatchObject({ limit: "memory", allowed: 2048 * MiB, asset: "long" });
+    expect(t.sink.exits).toEqual([]);
   });
 
   test("a job within its rule, or of sources not counted, runs", async () => {

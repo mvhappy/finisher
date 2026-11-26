@@ -104,7 +104,10 @@ export function makeWaveService(deps: WaveServiceDeps): WaveService {
    */
   const submit = (owner: JobOwner, p: WaveParams, priority?: "normal"): Effect.Effect<JobView, FinError> =>
     Effect.flatMap(
-      p.pcmKey != null || p.asset == null || p.projectId == null || deps.pcm.tablesOf === undefined ? Effect.succeed(undefined) : deps.pcm.tablesOf(p.projectId, p.branch ?? "main", p.asset),
+      // Best effort: a count that cannot be read leaves the preflight out, never the waveform.
+      p.pcmKey != null || p.asset == null || p.projectId == null || deps.pcm.tablesOf === undefined
+        ? Effect.succeed(undefined)
+        : deps.pcm.tablesOf(p.projectId, p.branch ?? "main", p.asset).pipe(Effect.orElseSucceed(() => undefined)),
       (tables) => deps.engine.submit(owner, { kind: MEDIA_WAVEFORM, params: p, project: p.projectId!, ...(priority === undefined ? {} : { priority }), ...hostOf(tables) }),
     ).pipe(Effect.flatMap((job) => (endedWithout(job) ? Effect.fail(errorOf(job)) : Effect.succeed(job))));
 

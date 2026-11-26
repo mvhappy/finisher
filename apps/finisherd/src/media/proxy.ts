@@ -199,6 +199,9 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
   "CODEC_UNAVAILABLE",
   "ASSET_TYPE_UNSUPPORTED",
   "ASSET_CHANGED",
+  // A source past the workers' sample cap, or whose tables need more memory than this machine
+  // gives the job (#224's preflight, `{limit: memory}`): the same again until the file changes.
+  "MEDIA_LIMIT",
 ]);
 
 /** A job that ended without its proxy (failed, cancelled; a poisoned job included). */

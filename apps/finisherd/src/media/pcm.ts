@@ -271,7 +271,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
           );
           asking.delete(seen);
           // Asked for, or failed for good: not again this run. A transient failure is tried again.
-          if (asked._tag === "Success" || CONTENT_FAILURES.has(asked.failure.code) || asked.failure.code === "MEDIA_LIMIT") used.add(seen);
+          if (asked._tag === "Success" || CONTENT_FAILURES.has(asked.failure.code)) used.add(seen);
           if (asked._tag === "Failure") log(`finisherd: media pcm: no pcm48 of ${id} in ${projectId} (${asked.failure.code})`);
         }
       }),

@@ -67,7 +67,7 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
     stallS: 600,
     maxAttempts: 2,
     memory: BATCH_MEMORY,
-    // An audio reader (`listen.rs`).
+    // Each source's audio readers as its submitter counted the mix's and the tracks' pools (else one).
     memoryCheck: memoryCheck("media.listen", { audio: 1 }),
     files: [
       { name: "in/snapshot.json", mode: "read" },

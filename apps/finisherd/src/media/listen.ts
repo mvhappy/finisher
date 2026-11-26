@@ -13,7 +13,8 @@ import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, show } from "./look.ts";
-import { sourceTables, tablesHost } from "./table-memory.ts";
+import { listenReaders, mixItems } from "./audio-readers.ts";
+import { sourceTables, tablesHost, withReaders } from "./table-memory.ts";
 import { listenWire } from "./wire-names.ts";
 
 /** How long `wait` waits for the job (an hour-long timeline decodes in about a minute). */
@@ -29,47 +30,6 @@ export interface ListenRequest {
 }
 
 const ZERO: Rat = { n: 0n, d: 1n };
-
-/** An item as `clipAssets` reads it. */
-interface ItemRefs {
-  readonly kind?: string;
-  readonly asset?: unknown;
-  readonly timeline?: unknown;
-  readonly start: string;
-  readonly duration: string;
-}
-
-/** `start + duration` of an item, when both are rationals. */
-function endOf(start: Rat, duration: string): Rat | undefined {
-  const d = rational(duration);
-  return d === undefined ? undefined : { n: start.n * d.d + d.n * start.d, d: start.d * d.d };
-}
-
-/**
- * The assets of `tl`'s clips that overlap `from` to `to`, and of every clip of a nested timeline
- * that does (all of it, at any depth): the sources a listen may decode, counted for its memory
- * preflight (#224).
- */
-export function clipAssets(timelines: ReadonlyArray<TimelineJson>, tl: TimelineJson, from: Rat, to: Rat): string[] {
-  const assets = new Set<string>();
-  const seen = new Set<string>();
-  const walk = (t: TimelineJson, whole: boolean): void => {
-    if (seen.has(t.id)) return;
-    seen.add(t.id);
-    for (const track of t.tracks ?? []) {
-      for (const item of (track.items ?? []) as ReadonlyArray<ItemRefs>) {
-        const start = rational(item.start);
-        const end = start === undefined ? undefined : endOf(start, item.duration);
-        if (!whole && (start === undefined || end === undefined || le(to, start) || le(end, from))) continue;
-        if (item.kind === "clip" && typeof item.asset === "string") assets.add(item.asset);
-        const nested = item.kind === "nested" ? timelines.find((x) => x.id === item.timeline) : undefined;
-        if (nested !== undefined) walk(nested, true);
-      }
-    }
-  };
-  walk(tl, false);
-  return [...assets];
-}
 
 const rangeError = (message: string, details: Record<string, unknown>, fix: string): FinError => finError("INVALID_RANGE", message, details, fix);
 
@@ -121,7 +81,9 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
     // The sample counts of the clips' sources, for the job's memory preflight (#224).
     const assets = ((snap.project as { assets?: Record<string, unknown> } | null)?.assets ?? {}) as Record<string, unknown>;
-    const tables = tablesHost(clipAssets(timelines, tl, from, to).map((id) => sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id)));
+    const secs = (r: Rat): number => Number(r.n) / Number(r.d);
+    const readers = listenReaders(mixItems(timelines, tl, secs(from), secs(to)));
+    const tables = tablesHost([...readers].map(([id, n]) => withReaders(sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id), n)));
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId, ...(tables === undefined ? {} : { host: tables }) });
     // The job by its id (#571 item 4).
     if (req.wait === false) return { job: job.id };

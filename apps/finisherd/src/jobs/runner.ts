@@ -21,7 +21,7 @@ import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
 import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict, refusedBySandbox, sandboxRefusal } from "./host.ts";
-import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
+import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryAllowance, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
 import { inputReadsOf, materialiseFor, withInputReads } from "./materialiser.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
@@ -75,7 +75,7 @@ export type FailureCause =
   | "stopped"
   /** A warm worker held a file of the job directory past its `ready` (Decision 36, test-hooks builds). */
   | "heldFiles"
-  /** The kind's memory preflight refused the job before its run started (#224, `memoryRefusal`). */
+  /** The kind's memory preflight refused the job, at dispatch or after `prepare` (#224, `memoryPreflight`). */
   | "memory";
 
 export type AttemptOutcome = AttemptFacts & Outcome;
@@ -101,15 +101,29 @@ export function memoryRule(kind: KindSpec, family: FamilySpec, view: JobView): M
 }
 
 /**
- * The kind's memory preflight (#224, `KindSpec.memoryCheck`) against the job's memory rule as
- * this host resolves it for the job's group: its refusal, or `undefined` (no check, no rule).
+ * What the job's memory rule allows it, as this host resolves the rule for the job's group
+ * (`KindSpec.memoryCheck`): `undefined` without a rule. The RAM's share bound it when the rule
+ * has one and its cap (if any) is above it.
  */
-export function memoryRefusal(env: Pick<RunnerEnv, "host" | "totalMem">, row: JobRow, kind: KindSpec, family: FamilySpec, params: unknown): FinError | undefined {
-  if (kind.memoryCheck === undefined) return undefined;
+export function memoryAllowance(env: Pick<RunnerEnv, "host" | "totalMem">, row: JobRow, kind: KindSpec, family: FamilySpec): MemoryAllowance | undefined {
   const rule = memoryRule(kind, family, row);
   if (rule === undefined) return undefined;
-  const allowed = resolveMemoryRule(hostMemoryRule(rule, env.host.caps().cgroupMemory), env.totalMem);
-  return allowed === undefined ? undefined : kind.memoryCheck({ params, host: row.host }, allowed);
+  const resolved = hostMemoryRule(rule, env.host.caps().cgroupMemory);
+  const bytes = resolveMemoryRule(resolved, env.totalMem);
+  if (bytes === undefined) return undefined;
+  const ramBound = resolved.fixedMiB === undefined && resolved.ramFraction !== undefined && (resolved.capMiB === undefined || bytes < resolved.capMiB * 2 ** 20);
+  return { bytes, ramBound };
+}
+
+/**
+ * The kind's memory preflight (#224, `KindSpec.memoryCheck`) of a run of `params`, with
+ * `prepare`'s `extra` once it ran: its refusal, or `undefined` (no check, no rule, no family).
+ */
+export function memoryPreflight(env: Pick<RunnerEnv, "host" | "totalMem" | "registry">, row: JobRow, kind: KindSpec, params: unknown, extra?: unknown): FinError | undefined {
+  if (kind.memoryCheck === undefined) return undefined;
+  const family = env.registry.family(kind.family);
+  const allowed = family === undefined ? undefined : memoryAllowance(env, row, kind, family);
+  return allowed === undefined ? undefined : kind.memoryCheck({ params, host: row.host, ...(extra === undefined ? {} : { extra }) }, allowed);
 }
 
 /** An attempt's job directory, files and `prepare` done: what the worker's part starts from. */
@@ -183,6 +197,9 @@ export async function attemptWith(
     return finish({ ok: false, error: err, cause: err.code === "JOB_FAILED" ? "tampered" : "files" });
   }
   if (control.requested !== undefined) return finish({ ok: false, error: stopped(), cause: "stopped" });
+  // The memory preflight again with what `prepare` found (#224: the sources a look reads).
+  const refused = extra === undefined ? undefined : memoryPreflight(env, row, kind, params, extra);
+  if (refused !== undefined) return finish({ ok: false, error: refused, cause: "memory" });
   return body({ dirs, files, helpers, extra, facts }).then(finish);
 }
 

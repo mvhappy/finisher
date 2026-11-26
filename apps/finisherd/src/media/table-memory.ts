@@ -1,22 +1,25 @@
-// The memory preflight of the batch media kinds (#224, the owner's decision of 2026-11-26): a
-// worker reads up to 16 Mi samples a track, and a source near that costs its readers several GiB
-// of sample tables, more than a media job's memory rule gives it on a smaller host (a quarter of
-// the RAM, `media/memory.ts`). Such a job is refused before it runs, with what it needs and what
-// this machine allows, instead of ending late as a memory failure the engine retries.
+// The memory preflight of the media kinds (#224, the owner's decision of 2026-11-26): a worker
+// reads up to 16 Mi samples a track, and a source near that costs its readers several GiB of
+// sample tables, more than a media job's memory rule gives it on a smaller host (a share of the
+// RAM, `media/memory.ts`). Such a job is refused before it runs, with what it needs and what it
+// is allowed, instead of ending late as a memory failure the engine retries.
 //
 // The estimate (`tableMemory`): each source's sample counts, from what its probe stored on the
 // asset (`sourceTables`), times what a sample costs in the readers the job opens of it, plus a
 // fixed base. Readers open one after another (a source's frame reader, then its audio reader;
 // `fin-container` builds a file's audio track, then its video track), so what is open at the
-// worst moment is every table held plus the largest one's build above its held size. The bytes
-// are measured, in release, at 16 Mi samples a track (`fin-probe` `tests/worker_memory.rs`, which
-// prints them; spec 6 §6.1's MEDIAIO-2 note, beside `fin_probe::WORKER_HEAP_PEAK`): the video
-// track alone (`Demuxer::open_video`) peaks at 2,624 MiB and holds 1,664 MiB, the audio track
-// alone (`open_audio`) peaks at up to 1,665 MiB (a WebM's block list) and holds 640 MiB, and a
-// full open of both (a frame reader's) peaks at 3,264 MiB, the video's peak plus the audio held,
-// which the rule reproduces from the per-track figures.
+// worst moment is counted as every table held plus the largest one's build above its held size.
+// The bytes are measured, in release, at 16 Mi samples a track (`fin-probe`
+// `tests/worker_memory.rs`, which prints them; spec 6 §6.1's MEDIAIO-2 note, beside
+// `fin_probe::WORKER_HEAP_PEAK`): the video track alone (`Demuxer::open_video`) peaks at 2,624
+// MiB and holds 1,664 MiB, the audio track alone (`open_audio`) peaks at up to 1,665 MiB (a
+// WebM's block list) and holds 640 MiB. A full open of both (a frame reader's) peaked at 3,264
+// MiB, the video's peak plus the audio held; the per-track figures put it at 3,344 MiB, a little
+// above (the audio's build, the larger one above its held size, is counted instead of the
+// video's).
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../errors.ts";
+import type { MemoryAllowance } from "../jobs/kinds.ts";
 
 const MIB = 1 << 20;
 
@@ -40,29 +43,42 @@ export const TABLE_BYTES = {
 
 /**
  * What a job needs beside its sources' tables: the decoder's and the encoder's frames, the
- * worker's own code and buffers. Not measured (spec 6 §14's budget rows are pending): a floor
- * so that the estimate is never the tables alone. A normal source needs well under it in
- * tables (a 2 h 4K source at 60 fps about 120 MiB), so the estimate of any normal job stays
- * under every batch rule of an 8 GiB host (2 GiB, 2.8 GiB above 1080p).
+ * worker's own code and buffers. **Not measured** (spec 6 §14's budget rows are pending): an
+ * estimate that errs low, so that the estimate is never the tables alone. Erring low only means
+ * a job near its limit is accepted and the workers' own limits stay its backstop; it never
+ * refuses a job that fits. A normal source needs far less in tables (a 2 h 4K source at 60 fps
+ * under 200 MiB), so the estimate of a normal job stays under every batch rule of an 8 GiB host
+ * (2 GiB, 2.8 GiB above 1080p).
  */
 export const TABLE_BASE_BYTES = 512 * MIB;
 
 /**
- * The audio samples (packets) a second of audio is counted as, per sample of its rate: the
- * stored facts name no codec, so the shortest common packet, Opus's 20 ms (960 at 48 kHz). AAC's
- * 1,024, MP3's 1,152 and AC-3's 1,536 are longer, so their counts come out a little high; a PCM
- * table in a MOV is not expanded at all (`fin-container` `demux/samples.rs`), so its count is
- * high too, which matters only at lengths no source has (93 hours at 48 kHz reach the cap).
+ * The decoded frames a worker's open sources keep together (`fin-workers`
+ * `open_cache::FRAME_BUDGET`, 1 GiB): added to the base of the kinds that read sources through
+ * it (a render, a look, a preview frame).
  */
-export const AUDIO_PACKET_SAMPLES = 960;
+export const FRAME_BUDGET_BYTES = 1024 * MIB;
+
+/**
+ * The audio samples (packets) a second of audio is counted as, per sample of its rate: the
+ * stored facts name no codec, so a short packet, Opus's 10 ms (480 at 48 kHz). Not a bound: Opus
+ * goes down to 2.5 ms, and AMR's, Vorbis's and E-AC-3's packets vary; AAC's 1,024, MP3's 1,152
+ * and AC-3's 1,536 come out high. A PCM table in a MOV is not expanded at all (`fin-container`
+ * `demux/samples.rs`), so its count is high too, which matters only at lengths no source has.
+ * The facts give the movie's duration, not the audio track's own: an edit list that presents a
+ * little of a long track undercounts it (the workers' limits stay its backstop).
+ */
+export const AUDIO_PACKET_SAMPLES = 480;
 
 /**
  * The sources whose frame readers a render keeps open at once (`fin-workers`
  * `open_cache::MAX_OPEN`), and its export, which its verification opens (`render_verify.rs`)
- * while they may still be open. Its mix keeps an audio reader of every source it has read
- * (`mix_sources.rs`), so those are not capped.
+ * while they may still be open.
  */
 export const RENDER_FRAMES_OPEN = 8 + 1;
+
+/** The sources a look's or a preview frame's worker keeps open at once (`open_cache::MAX_OPEN`). */
+export const LOOK_FRAMES_OPEN = 8;
 
 /** A source's sample counts as a worker's readers expand them (0: no such track). */
 export interface SourceTables {
@@ -70,6 +86,12 @@ export interface SourceTables {
   readonly asset?: string;
   readonly video: number;
   readonly audio: number;
+  /** Its frame readers, when its submitter knows them (else the kind's `OpenProfile`). */
+  readonly frames?: number;
+  /** Copies of its frame reader's table, when known (else the kind's). */
+  readonly copies?: number;
+  /** Its audio readers, when known (else the kind's): a mix's pools (`media/audio-readers.ts`). */
+  readonly readers?: number;
 }
 
 /** The submitter's state a media job carries for its memory preflight (`SubmitSpec.host`). */
@@ -77,7 +99,7 @@ export interface TablesHost {
   readonly tables: ReadonlyArray<SourceTables>;
 }
 
-/** What a job opens of each source. */
+/** What a job opens of each source, unless the source says otherwise. */
 export interface OpenProfile {
   /** Frame readers: each a full open of the video and the audio track (`Demuxer::open`). */
   readonly frames?: number;
@@ -87,6 +109,8 @@ export interface OpenProfile {
   readonly copies?: number;
   /** At most this many sources' frame readers (and copies) open at once: the largest are counted. */
   readonly framesOpen?: number;
+  /** It reads sources through the open cache: its frames (`FRAME_BUDGET_BYTES`) go on the base. */
+  readonly frameBudget?: boolean;
 }
 
 /** A positive rational spelled `"n"` or `"n/d"`, as a number. */
@@ -137,20 +161,26 @@ export function tablesHost(tables: ReadonlyArray<SourceTables | undefined>): Tab
   return known.length === 0 ? undefined : { tables: known };
 }
 
+/** `t` with its audio readers counted by its mix's pools (`media/audio-readers.ts`). */
+export function withReaders(t: SourceTables | undefined, readers: number): SourceTables | undefined {
+  return t === undefined ? undefined : { ...t, readers };
+}
+
 /** `SubmitSpec` fields of a single-source job: its `host` when its source is counted. */
 export function hostOf(tables: SourceTables | undefined): { readonly host?: TablesHost } {
   return tables === undefined ? {} : { host: { tables: [tables] } };
 }
 
-/** The sources a job's `host` names (persisted JSON: anything else is none). */
-export function tablesOf(host: unknown): ReadonlyArray<SourceTables> {
-  const list = obj(host)?.tables;
+/** The sources `state` names (a job's `host` or `extra`, persisted JSON: anything else is none). */
+export function tablesOf(state: unknown): ReadonlyArray<SourceTables> {
+  const list = obj(state)?.tables;
   if (!Array.isArray(list)) return [];
   return list.flatMap((t) => {
     const o = obj(t);
     if (o === undefined) return [];
+    const opt = (k: "frames" | "copies" | "readers") => (typeof o[k] === "number" && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0 ? { [k]: o[k] as number } : {});
     const asset = typeof o.asset === "string" ? { asset: o.asset } : {};
-    return [{ ...asset, video: count(o.video), audio: count(o.audio) }];
+    return [{ ...asset, video: count(o.video), audio: count(o.audio), ...opt("frames"), ...opt("copies"), ...opt("readers") }];
   });
 }
 
@@ -166,7 +196,8 @@ const audioTrack = (s: SourceTables): Track => [s.audio * TABLE_BYTES.audioHeld,
 function frameTracks(s: SourceTables, p: OpenProfile): Track[] {
   const b = TABLE_BYTES;
   const video: Track = [s.video * b.videoHeld, s.video * (b.videoPeak - b.videoHeld)];
-  return [...n(p.frames, video), ...n(p.frames, audioTrack(s)), ...n(p.copies, [s.video * b.copy, 0])];
+  const frames = s.frames ?? p.frames;
+  return [...n(frames, video), ...n(frames, audioTrack(s)), ...n(s.copies ?? p.copies, [s.video * b.copy, 0])];
 }
 
 const heldOf = (ts: ReadonlyArray<Track>): number => ts.reduce((a, [h]) => a + h, 0);
@@ -174,8 +205,10 @@ const heldOf = (ts: ReadonlyArray<Track>): number => ts.reduce((a, [h]) => a + h
 /** The bytes a job that opens `profile` of each of `sources` needs at its worst moment. */
 export function tableMemory(sources: ReadonlyArray<SourceTables>, profile: OpenProfile): number {
   const frames = sources.map((s) => frameTracks(s, profile)).sort((a, b) => heldOf(b) - heldOf(a));
-  const open = [...frames.slice(0, profile.framesOpen ?? frames.length).flat(), ...sources.flatMap((s) => n(profile.audio, audioTrack(s)))];
-  return TABLE_BASE_BYTES + heldOf(open) + open.reduce((m, [, x]) => Math.max(m, x), 0);
+  const audio = sources.flatMap((s) => n(s.readers ?? profile.audio, audioTrack(s)));
+  const open = [...frames.slice(0, profile.framesOpen ?? frames.length).flat(), ...audio];
+  const base = TABLE_BASE_BYTES + (profile.frameBudget === true ? FRAME_BUDGET_BYTES : 0);
+  return base + heldOf(open) + open.reduce((m, [, x]) => Math.max(m, x), 0);
 }
 
 /** Bytes for a person: MiB under 10 GiB, else GiB to one place. */
@@ -183,29 +216,38 @@ export function memoryText(bytes: number): string {
   return bytes < 10 * 1024 * MIB ? `${Math.ceil(bytes / MIB).toLocaleString("en-US")} MiB` : `${(bytes / (1024 * MIB)).toFixed(1)} GiB`;
 }
 
-/** The refusal of a job that needs `needed` bytes where `allowed` are given. */
-export function memoryRefusal(kind: string, needed: number, allowed: number, asset?: string): FinError {
+/**
+ * The refusal of a job that needs `needed` bytes where `allowed` are given. Where the RAM's
+ * share bound them, a machine with more memory runs it; where the rule's cap did, no machine
+ * does, so only shorter sources (or fewer long ones at once) help.
+ */
+export function tablesRefusal(kind: string, needed: number, allowed: MemoryAllowance, sources: number, asset?: string): FinError {
   const of = asset === undefined ? "" : ` (asset ${asset} is the longest)`;
+  const fewer = sources > 1 ? ", or use fewer long sources at once" : "";
+  const [where, fix] = allowed.ramBound
+    ? [`this machine allows it ${memoryText(allowed.bytes)}`, `run it on a machine with more memory, or trim or split the long source into shorter files${fewer}`]
+    : [`a ${kind} job may use at most ${memoryText(allowed.bytes)} on any machine`, `trim or split the long source into shorter files${fewer}`];
   return finError(
     "MEDIA_LIMIT",
-    `this ${kind} job needs about ${memoryText(needed)} of memory for its sources' sample tables and its work${of}, and this machine allows it ${memoryText(allowed)}`,
-    { limit: "memory", needed, allowed, ...(asset === undefined ? {} : { asset }) },
-    "run it on a machine with more memory, or trim or split the long source into shorter files",
+    `this ${kind} job needs about ${memoryText(needed)} of memory for its sources' sample tables and its work${of}, and ${where}`,
+    { limit: "memory", needed, allowed: allowed.bytes, ...(asset === undefined ? {} : { asset }) },
+    fix,
   );
 }
 
 /**
- * `KindSpec.memoryCheck` for a kind that opens `profile` of each source its `host` names: a
- * job whose estimate passes the bytes allowed is refused; one whose sources are not counted runs
- * (the workers' own limits stay its backstop).
+ * `KindSpec.memoryCheck` for a kind that opens `profile` of each source its `host` (at
+ * dispatch) and its `prepare`'s `extra` (after it) name: a job whose estimate passes the bytes
+ * allowed is refused; one whose sources are not counted runs (the workers' own limits stay its
+ * backstop).
  */
-export function memoryCheck(kind: string, profile: OpenProfile): (job: { readonly host: unknown }, allowedBytes: number) => FinError | undefined {
+export function memoryCheck(kind: string, profile: OpenProfile): (job: { readonly host: unknown; readonly extra?: unknown }, allowed: MemoryAllowance) => FinError | undefined {
   return (job, allowed) => {
-    const sources = tablesOf(job.host);
+    const sources = [...tablesOf(job.host), ...tablesOf(job.extra)];
     if (sources.length === 0) return undefined;
     const needed = tableMemory(sources, profile);
-    if (needed <= allowed) return undefined;
+    if (needed <= allowed.bytes) return undefined;
     const longest = sources.reduce((a, b) => (b.video + b.audio > a.video + a.audio ? b : a));
-    return memoryRefusal(kind, needed, allowed, longest.asset);
+    return tablesRefusal(kind, needed, allowed, sources.length, longest.asset);
   };
 }
