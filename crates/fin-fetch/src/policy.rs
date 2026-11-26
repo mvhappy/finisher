@@ -266,17 +266,20 @@ pub(crate) fn target_of(uri: &Uri) -> Result<(String, u16), ureq::Error> {
 }
 
 /// `host` lowercase and without brackets; `None` for a bracketed host that is not an IPv6
-/// address.
+/// address, and for any other host with a character outside `a-z`, `0-9`, `.`, `-` and `_`
+/// (a URI's host may hold sub-delimiters, `a;b` or `a$b`, and by RFC 3986 percent-escapes, which
+/// no resolver here reads as the name a proxy would).
 fn bare_host(host: &str) -> Option<String> {
-    let host = match host.strip_prefix('[') {
-        Some(inner) => {
-            let inner = inner.strip_suffix(']')?;
-            inner.parse::<std::net::Ipv6Addr>().ok()?;
-            inner
-        }
-        None => host,
-    };
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+    if let Some(inner) = host.strip_prefix('[') {
+        let inner = inner.strip_suffix(']')?;
+        inner.parse::<std::net::Ipv6Addr>().ok()?;
+        return Some(inner.to_ascii_lowercase());
+    }
+    let host = host.to_ascii_lowercase();
+    let plain = host
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_'));
+    (plain && !host.is_empty()).then_some(host)
 }
 
 fn refused(e: AddressRefused) -> ureq::Error {
@@ -445,6 +448,14 @@ mod tests {
             "https://[models.test]/",
             "https://[fe80::1%25eth0]/",
             "https://[1.2.3.4]/",
+            "https://internal%2ecorp/",
+            "https://a;b.test/",
+            "https://a$b.test/",
+            "https://a+b.test/",
+            "https://a!b.test/",
+            "https://a'b.test/",
+            "https://a=b.test/",
+            "https://a,b.test/",
         ] {
             assert_eq!(host_of(url), None, "{url}");
             if let Ok(uri) = url.parse::<Uri>() {
@@ -458,5 +469,26 @@ mod tests {
         assert!(target_of(&uri).is_err());
         let uri: Uri = "https://[::1]:9/".parse().unwrap();
         assert_eq!(target_of(&uri).unwrap(), ("::1".to_string(), 9));
+        // `http` 1.5 refuses a percent-escape in a host itself; sub-delimiters it admits.
+        assert!("https://internal%2ecorp/".parse::<Uri>().is_err());
+        let uri: Uri = "https://a;b.test/".parse().expect("a URI admits it");
+        assert!(matches!(target_of(&uri), Err(ureq::Error::BadUri(_))));
+        assert_eq!(
+            host_of("https://Cdn-1.Models_X.test./x").as_deref(),
+            Some("cdn-1.models_x.test.")
+        );
+        assert_eq!(host_of("https://10.0.0.1/x").as_deref(), Some("10.0.0.1"));
+    }
+
+    #[test]
+    fn the_veto_lookup_without_a_test_resolver_answers() {
+        // The production branch of `local_answers` (no test resolver), on a literal, which
+        // `to_socket_addrs` reads without DNS: offline and deterministic. It does not show more
+        // than 16 answers kept; no portable offline name has that many.
+        let policy = ModelPolicy::new(Origins::Any);
+        let ips = policy
+            .local_answers("127.0.0.1", 443, Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(ips, Some(vec![IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)]));
     }
 }

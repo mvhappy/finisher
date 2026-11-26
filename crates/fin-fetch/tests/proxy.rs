@@ -605,7 +605,7 @@ fn the_local_lookup_spends_the_proxy_legs_budget() {
 }
 
 #[test]
-fn a_bracketed_name_or_zoned_address_never_reaches_the_proxy() {
+fn an_unusable_host_never_reaches_the_proxy() {
     let srv = Server::https();
     let body = bytes(28, 1000);
     srv.route("/m", Route::new(body.clone()));
@@ -621,6 +621,10 @@ fn a_bracketed_name_or_zoned_address_never_reaches_the_proxy() {
     for url in [
         bracketed.clone(),
         format!("https://[models.test]:{}/m", srv.port),
+        format!("https://other%2etest:{}/m", srv.port),
+        format!("https://models;x.test:{}/m", srv.port),
+        format!("https://models$x.test:{}/m", srv.port),
+        format!("https://models+x.test:{}/m", srv.port),
         "https://[fe80::1%25eth0]/m".to_string(),
         "https://[fe80::1%eth0]/m".to_string(),
     ] {
@@ -683,7 +687,9 @@ fn every_local_answer_is_checked() {
     let body = bytes(30, 1000);
     srv.route("/m", Route::new(body.clone()));
     let proxy = Proxy::plain(Mode::Tunnel);
-    // Sixteen public answers, then a private one: a resolver keeping the first 16 would pass it.
+    // Sixteen public answers, then a private one: the veto checks all of them. This runs the
+    // test resolver; the production branch (`to_socket_addrs`, every answer kept) is not run
+    // here, since no name resolves offline to that many addresses.
     let http = http(
         Origins::Any,
         local_dns(&srv, |_| {
