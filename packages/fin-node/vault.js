@@ -38,6 +38,24 @@ export function identityKey(vault, expectedSpki) {
   return sync(() => native.identityKey(vault.native, expectedSpki ?? undefined)) ?? undefined;
 }
 
+/** Remembers keychain calls past their deadline while the server starts (#76); see `vault.d.ts`. */
+export function keychainAtStart(on) {
+  sync(() => native.keychainAtStart(on));
+}
+
+/**
+ * Waits at most `ms` for a keychain call a person may be answering (#76): `answered`, `waiting`
+ * or `idle` (none waits); see `vault.d.ts`.
+ */
+export function keychainWait(ms) {
+  return sync(() => native.keychainWait(ms));
+}
+
+/** @internal `test-hooks` builds only: a fake keychain in place of the OS one (`undefined`: the OS one). */
+export const keychainFakeForTest = native.keychainFakeForTest;
+/** @internal `test-hooks` builds only: the fake keychain's raw calls so far. */
+export const keychainFakeCallsForTest = native.keychainFakeCallsForTest;
+
 /** A new identity key, stored nowhere yet. */
 export function generateIdentityKey() {
   return sync(() => native.generateIdentityKey());
