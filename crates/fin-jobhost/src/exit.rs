@@ -197,7 +197,7 @@ impl Inner {
 /// `ExitInfo` from the process alone (also when the host is gone).
 pub(crate) fn bare_exit_info(p: &Proc, raw: RawExit) -> ExitInfo {
     let st = p.state();
-    let reason = match &st.kill {
+    let reason = match st.kill.as_ref().or(st.broke.as_ref()) {
         Some(r) => r.clone(),
         None if !st.hello
             && p.self_sandbox.is_some()
@@ -232,6 +232,32 @@ mod tests {
         assert!(text.ends_with(&"b".repeat(6000)));
         t.push(&vec![b'c'; 20_000]);
         assert_eq!(t.text(), "c".repeat(STDERR_TAIL));
+    }
+
+    /// A worker that broke the protocol and exited before its kill: the protocol error (#267).
+    #[test]
+    fn a_protocol_error_outlives_an_exit_before_its_kill() {
+        let p = Proc::new(
+            crate::ProcId(1),
+            GroupId(1),
+            1,
+            false,
+            None,
+            false,
+            crate::EventSink::new(|_| {}),
+        );
+        let exit = RawExit {
+            code: Some(70),
+            signal: None,
+        };
+        assert_eq!(bare_exit_info(&p, exit).reason, ExitReason::Exited);
+        p.state().broke = Some(ExitReason::ProtocolError("json".into()));
+        assert_eq!(
+            bare_exit_info(&p, exit).reason,
+            ExitReason::ProtocolError("json".into())
+        );
+        p.mark_kill(ExitReason::Hung);
+        assert_eq!(bare_exit_info(&p, exit).reason, ExitReason::Hung);
     }
 
     #[test]
