@@ -19,6 +19,13 @@
 //   edit it), so its hooks apply only while its hash is `project_trust.hooksHash`; untrusted,
 //   changed, deleted or unreadable it simply applies nothing. Trusting binds what the person
 //   saw (`checkTrustedHooks`, from `agent.project.trust`'s `expectedHooksHash`).
+// - **A dispatch reads the project off the event loop** (#781, `project-read.ts`): its hooks
+//   file (`head`), and when the engine resolves again, the files its hooks name and their real
+//   paths (`files`), all in the path worker, bounded (`lateMs`); `resolve` and `applies` then
+//   take them from that snapshot, never from the disk. Not read in time (a mount that does not
+//   answer), the project's hooks are replaced by its `project.late` hooks, one per
+//   `blockingBefore` event, which block (`engine.ts`); every other event runs without them.
+//   Listing, the start warning and trusting still read the project on the caller's thread.
 // - **`hooksHash` binds the project files the hooks name** (review of Task 2): each `run[0]`
 //   with a separator and each `file` that is project content (relative, or absolute inside the
 //   project folder) is read like the hooks file at every read, and `hooksHash` (`hooksHashOf`)
@@ -37,16 +44,17 @@
 //   anything but `node` must be an `.exe`: a `.cmd`, `.bat` or other file a shell would run
 //   makes the file unreadable (nothing runs through a shell, Decision 9).
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { type AgentHooksListSuccess, type AgentWarning, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, HookSpec, type ListedHook } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
-import { firstLine, type Read, readCached, readCachedBytes } from "../agent/file-cache.ts";
+import { FILES_DEADLINE_MS, firstLine, type Read, readCached, readCachedBytes, withSnapshot } from "../agent/file-cache.ts";
+import { pathWorker, type PathWorker } from "../agent/path-worker.ts";
 import type { ProjectTrust } from "../agent/rule-store.ts";
 import { type CommandNaming, NAMING } from "../agent/command-of.ts";
 import { MANAGED_SETTINGS, NO_FILE } from "../agent/trust.ts";
+import { type HookFiles, type HooksHead, LATE_FILES, readHead, readRest, realPath, withFiles } from "./project-read.ts";
 
 export const HOOKS_FILE = "finisher.hooks.json";
 /** The local layer's file in `<server-data>/projects/<id>/`. */
@@ -107,6 +115,8 @@ export interface ConfiguredHook {
   readonly dir?: string;
   /** The synthetic hook of an unreadable layer: it blocks. */
   readonly unreadable?: true;
+  /** The synthetic hook of a trusted project whose hooks were not read in time (#781): it blocks. */
+  readonly late?: true;
   /** A plugin handler's plugin id (`id` is then its handler), its timeout and its `onTimeout`. */
   readonly plugin?: string;
   readonly timeoutS?: number;
@@ -142,6 +152,10 @@ export interface HookConfigDeps {
   readonly plugins?: () => readonly PluginHookRow[];
   /** How a hook's `match` is reported among old names (default the exported registry's; the server's knows plugin commands, #550). */
   readonly naming?: CommandNaming;
+  /** Reads a trusted project's hooks off the event loop (module docs); default this finisherd's path worker. */
+  readonly worker?: PathWorker;
+  /** Each of those reads' bound (ms; default `FILES_DEADLINE_MS`). */
+  readonly lateMs?: number;
 }
 
 const BLOCKING: readonly HookEvent[] = (Object.keys(HOOK_CLASSES) as HookEvent[]).filter((e) => HOOK_CLASSES[e] === "blockingBefore");
@@ -154,6 +168,11 @@ const hasSeparator = (p: string) => p.includes("/") || (process.platform === "wi
 /** The synthetic hooks of a layer that cannot be read: one per event whose block refuses an action. */
 function unreadableHooks(layer: HookLayer, source: string): ConfiguredHook[] {
   return BLOCKING.map((event) => ({ layer, source, id: `${layer}.unreadable`, event, unreadable: true }));
+}
+
+/** The synthetic hooks of a trusted project whose hooks were not read in time (#781): one per event whose block refuses an action. */
+function lateHooks(): ConfiguredHook[] {
+  return BLOCKING.map((event) => ({ layer: "project", source: HOOKS_FILE, id: "project.late", event, late: true }));
 }
 
 /** One file's hooks, decoded one by one so an error names the hook (`hook "<id>": …`). */
@@ -201,6 +220,9 @@ function layerHooks(read: Read<ConfiguredHook[]>, layer: HookLayer, source: stri
   return "hash" in read && read.value !== undefined ? read.value : unreadableHooks(layer, source);
 }
 
+/** The project's hooks file's cache slot (`hooksFile`'s, read here or in the path worker). */
+const projectSlot = (path: string) => `hooks\0project\0${path}`;
+
 function readProject(dir: string): Read<ConfiguredHook[]> {
   return hooksFile(join(dir, HOOKS_FILE), "project", "project", HOOKS_FILE, dir, false);
 }
@@ -223,13 +245,34 @@ interface Problem {
   readonly invalid: string;
 }
 
-/** `p` resolved, through links where it exists. */
+/** `p` resolved, through links where it exists (from the dispatch's snapshot while one is in force, `project-read.ts`). */
 function real(p: string): string {
   try {
-    return realpathSync(p);
+    return realPath(p);
   } catch {
     return resolve(p);
   }
+}
+
+/** The paths a hook names as its program or its own file (`run[0]` with a separator, `file`), as written. */
+const namedOf = (h: ConfiguredHook): string[] => {
+  const program = h.spec?.run[0];
+  return [...(program !== undefined && hasSeparator(program) ? [program] : []), ...(h.spec?.file === undefined ? [] : [h.spec.file])];
+};
+
+/** The project files `hooks` name, as `hashFiles` reads them, and the paths whose real paths `unbound` and `hashFiles` check: what a dispatch reads in the path worker (#781). */
+function toRead(dir: string, hooks: readonly ConfiguredHook[]): { readonly files: string[]; readonly reals: string[] } {
+  const files = new Set<string>();
+  const reals = new Set<string>([dir]);
+  for (const h of hooks) {
+    for (const path of namedOf(h)) {
+      const rel = relative(dir, resolve(dir, path));
+      if (inside(rel)) files.add(join(dir, ...rel.split(sep)));
+    }
+    for (const a of h.spec?.run.slice(1) ?? []) if (isAbsolute(a)) reals.add(a);
+  }
+  for (const f of files) reals.add(f);
+  return { files: [...files], reals: [...reals] };
 }
 
 /**
@@ -261,9 +304,7 @@ function referenced(dir: string, hooks: readonly ConfiguredHook[]): { files: str
   for (const h of hooks) {
     const why = unbound(dir, h);
     if (why !== undefined) return { reason: "invalidHooks", invalid: why };
-    const program = h.spec?.run[0];
-    const named = [...(program !== undefined && hasSeparator(program) ? [program] : []), ...(h.spec?.file === undefined ? [] : [h.spec.file])];
-    for (const path of named) {
+    for (const path of namedOf(h)) {
       const rel = relative(dir, resolve(dir, path));
       if (inside(rel)) files.add(rel.split(sep).join("/"));
       else if (!isAbsolute(path)) return { reason: "invalidHooks", invalid: `hook "${h.id}": ${path} is outside the project` };
@@ -279,7 +320,7 @@ function hashFiles(dir: string, files: readonly string[]): Array<[string, string
     const path = join(dir, ...rel.split("/"));
     const read = readCachedBytes(path, `hookfile\0${path}`, () => {
       // On every change of the file's key: a symlink (of the file or a folder) out of the project is not project content.
-      if (!inside(relative(realpathSync(dir), realpathSync(path)))) throw new Error(`${rel} resolves outside the project`);
+      if (!inside(relative(realPath(dir), realPath(path)))) throw new Error(`${rel} resolves outside the project`);
       return true;
     }, REFERENCED_MAX);
     if ("absent" in read) return { reason: "unreadable", invalid: `${rel} does not exist` };
@@ -361,7 +402,7 @@ export function checkTrustedHooks(dir: string, projectId: string, expected: stri
 }
 
 /** What makes a configured hook the same hook: where it is declared, as it is configured, as resolved. */
-const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.onTimeout, h.unreadable]);
+const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.onTimeout, h.unreadable, h.late]);
 
 /** The events whose `match` names commands (arch D54: old names in it are reported). */
 const COMMAND_EVENTS: ReadonlySet<HookEvent> = new Set<HookEvent>(["PreCommand", "PostCommand"]);
@@ -424,8 +465,9 @@ export class HookConfig {
 
   /**
    * What `hooks(projectId)` depends on, without touching a file (Decision 5's cost contract):
-   * the configuration files that apply (managed, user; local for a project; its hooks file only
-   * while trusted with a hash other than `none`), the trusted hash and the project's folder.
+   * the server's configuration files that apply (managed, user; local for a project), the
+   * trusted hash, and the project's folder while its hooks file applies (trusted with a hash
+   * other than `none`): that file is read in the path worker (`head`), never stated here.
    */
   sources(projectId: string | undefined): { readonly paths: readonly string[]; readonly trusted?: string; readonly dir?: string } {
     const data = this.#d.serverData;
@@ -434,7 +476,29 @@ export class HookConfig {
     const trusted = this.#d.trustOf(projectId)?.hooksHash;
     const dir = trusted === undefined || trusted === NO_FILE ? undefined : this.#d.dirOf(projectId);
     const local = SAFE_ID.test(projectId) ? [join(data, "projects", projectId, LOCAL_HOOKS)] : [];
-    return { paths: [...server, ...(dir === undefined ? [] : [join(dir, HOOKS_FILE)]), ...local], ...(trusted === undefined ? {} : { trusted }), ...(dir === undefined ? {} : { dir }) };
+    return { paths: [...server, ...local], ...(trusted === undefined ? {} : { trusted }), ...(dir === undefined ? {} : { dir }) };
+  }
+
+  /** A trusted project's hooks file read in the path worker (module docs); undefined when none applies. */
+  async head(projectId: string): Promise<HooksHead | undefined> {
+    const trusted = this.#d.trustOf(projectId)?.hooksHash;
+    const dir = trusted === undefined || trusted === NO_FILE ? undefined : this.#d.dirOf(projectId);
+    if (dir === undefined) return undefined;
+    const path = join(dir, HOOKS_FILE);
+    return readHead(dir, path, projectSlot(path), this.#d.worker ?? pathWorker(), this.#d.lateMs ?? FILES_DEADLINE_MS);
+  }
+
+  /** `head` (read now when not given) with the project files its hooks name and their real paths, read in the path worker (module docs). */
+  async files(projectId: string, given?: HooksHead): Promise<HookFiles | undefined> {
+    const head = given ?? (await this.head(projectId));
+    if (head === undefined) return undefined;
+    const worker = this.#d.worker ?? pathWorker();
+    const ms = this.#d.lateMs ?? FILES_DEADLINE_MS;
+    if (head.late) return readRest(head, [], [], worker, ms);
+    const read = withSnapshot(head.snapshot, () => readProject(head.dir));
+    const hooks = "hash" in read ? read.value : undefined;
+    const want = hooks === undefined ? { files: [], reals: [] } : toRead(head.dir, hooks);
+    return readRest(head, want.files.map((path) => ({ path, slot: `hookfile\0${path}`, max: REFERENCED_MAX })), want.reals, worker, ms);
   }
 
   /** A project's hooks file and whether it applies. */
@@ -452,24 +516,35 @@ export class HookConfig {
 
   /**
    * `hooks(projectId)`, and whether a trusted project file is `changed` (deleted, edited, or a
-   * script it binds edited): the engine keeps no index while it is (Decision 5).
+   * script it binds edited): the engine keeps no index while it is (Decision 5). With `files`
+   * (`files`, read in the path worker) the project is taken from them, never from the disk; late,
+   * or read from another folder than the project's now, its hooks are its `project.late` hooks
+   * (`late`, module docs).
    */
-  resolve(projectId: string | undefined): { readonly hooks: readonly ConfiguredHook[]; readonly projectChanged: boolean } {
+  resolve(projectId: string | undefined, files?: HookFiles): { readonly hooks: readonly ConfiguredHook[]; readonly projectChanged: boolean; readonly late?: true } {
     if (projectId === undefined) return { hooks: [...this.#server(), ...this.#plugins()], projectChanged: false };
-    const trusted = this.#d.trustOf(projectId)?.hooksHash;
-    const project = trusted === undefined || trusted === NO_FILE ? undefined : this.project(projectId);
-    return { hooks: [...this.#server(), ...(project?.hooks ?? []), ...this.#local(projectId), ...this.#plugins()], projectChanged: project?.status === "changed" };
+    const trust = this.#d.trustOf(projectId);
+    const dir = trust?.hooksHash === undefined || trust.hooksHash === NO_FILE ? undefined : this.#d.dirOf(projectId);
+    const late = dir !== undefined && files !== undefined && (files.late || files.dir !== dir);
+    const project = dir === undefined || late ? undefined : withFiles(files, () => projectHooks(dir, trust));
+    const hooks = late ? lateHooks() : (project?.hooks ?? []);
+    return { hooks: [...this.#server(), ...hooks, ...this.#local(projectId), ...this.#plugins()], projectChanged: project?.status === "changed", ...(late ? { late: true as const } : {}) };
   }
 
   /**
-   * Whether `h` (from `hooks(projectId)`) still applies, every layer re-read as a dispatch does:
-   * the check right before a hook's process starts (a project hook's file or script changed
-   * while it waited for a slot no longer runs).
+   * Whether `h` (from `hooks(projectId)`) still applies, every layer re-read as a dispatch does
+   * (a trusted project's in the path worker): the check right before a hook's process starts (a
+   * project hook's file or script changed while it waited for a slot no longer runs). `late`: a
+   * project hook whose project was not read in time (module docs).
    */
-  applies(projectId: string | undefined, h: ConfiguredHook): boolean {
+  async applies(projectId: string | undefined, h: ConfiguredHook): Promise<boolean | "late"> {
+    // None asked for (no trusted hooks file): a project trusted meanwhile is then late, never read here.
+    const files = projectId === undefined ? undefined : await this.files(projectId).then((f) => f ?? LATE_FILES, () => LATE_FILES);
+    const now = this.resolve(projectId, files);
+    if (now.late === true && h.layer === "project") return "late";
     // By what it is, not by object: a file changed within `RACY_MS` is parsed again at each read.
     const key = hookKey(h);
-    return this.hooks(projectId).some((x) => x === h || hookKey(x) === key);
+    return now.hooks.some((x) => x === h || hookKey(x) === key);
   }
 
   /** `agent.hooks.list`'s answer: every layer's hooks, a project file's with whether it applies. */
