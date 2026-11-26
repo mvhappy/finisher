@@ -158,6 +158,8 @@ describe("order and chain (Decision 4)", () => {
     expect(out.blocked).toEqual({ hook: "user.unreadable", reason: "unreadable", layer: "user" });
     expect(f.audits).toMatchObject([{ kind: "hook.block", outcome: "denied", details: { event: "PreMerge", hookId: "user.unreadable", layer: "user", projectId: "p1", session: "s1" } }]);
     expect((await fire(e, "SessionStart")).blocked).toBeUndefined();
+    // A person's command too: the stand-in has no `principals` to keep it to agents (#781 review).
+    expect((await fire(e, "PreCommand", at({ principal: LOCAL }))).blocked).toEqual({ hook: "user.unreadable", reason: "unreadable", layer: "user" });
     expect(e.stats().unreadable).toEqual(["user"]);
     // Fixed: it clears at once (a project's last view of the server layers does not keep it).
     user(f, []);

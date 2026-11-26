@@ -2,13 +2,14 @@
 // project's hooks file and the files its hooks name in the path worker, never on the event loop
 // (`hooks/project-read.ts`). Not read in time, a blocking event is refused `HOOK_BLOCKED {reason:
 // late}`, an observe event runs without the project's hooks (logged once), and a later dispatch
-// under the same stuck mount is refused at once. The mount is `support/path-worker-dead.ts`'s: any
+// under the same stuck mount is refused at once; the session start's hooks warning reads the
+// project the same way, and a slow project's observe events never drop another's. The mount is `support/path-worker-dead.ts`'s: any
 // call under it blocks on a FIFO (a real syscall), as an offline NFS server's would.
 import { execFileSync } from "node:child_process";
-import { closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HookEvent, Principal, Session } from "@finisher/contracts";
+import { auditDetailsValid, type HookEvent, type Principal, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -22,9 +23,14 @@ import { HookSlots } from "../src/hooks/process.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
-const AGENT: Principal = { kind: "agent", id: "s1", scopes: [], projects: "*", branches: "*", human: false };
-const SESSION = { id: "s1", projectId: "p1", harness: "fake", role: "editor", mode: "draft", rootBranch: "b1" } as unknown as Session;
-const at: HookAt = { projectId: "p1", principal: AGENT, session: SESSION };
+/** Ids as the audit log takes them (`auditDetailsValid`). */
+const P1 = "01m6yfjx51brn5wdjt6gsrsq7g";
+const P2 = "01m6yfjx51brn5wdjt6gsrsq7h";
+const S1 = "01m6yfjx51brn5wdjt6gsrsq7j";
+const AGENT: Principal = { kind: "agent", id: S1, scopes: [], projects: "*", branches: "*", human: false };
+const PERSON: Principal = { kind: "local", id: "local", scopes: [], projects: "*", branches: "*", human: true };
+const SESSION = { id: S1, projectId: P1, harness: "fake", role: "editor", mode: "draft", rootBranch: "b1" } as unknown as Session;
+const at: HookAt = { projectId: P1, principal: AGENT, session: SESSION };
 /** A read's bound in these tests (ms). */
 const LATE_MS = 400;
 
@@ -46,30 +52,32 @@ interface Fixture {
   readonly dir: string;
   readonly audits: AuditInput[];
   readonly logs: string[];
+  readonly config: HookConfig;
   readonly engine: HookEngineImpl;
 }
 
-/** Server data, a project folder `P` whose `hooks` are trusted, the user layer's `user`, a config reading through `worker`. */
-function fixture(worker: PathWorker, hooks: unknown[], user: unknown[], over: Partial<HookEngineDeps> = {}): Fixture {
+/** Server data, a project folder `P` whose `hooks` are trusted (unless `trust` is false), the user layer's `user`, a config reading through `worker`; `p2` is an untrusted project `Q`. */
+function fixture(worker: PathWorker, hooks: unknown[], user: unknown[], over: Partial<HookEngineDeps> = {}, trust = true): Fixture {
   const serverData = join(tmp, "server-data");
   const dir = join(tmp, "nas", "P");
-  mkdirSync(join(serverData, "projects", "p1"), { recursive: true });
+  mkdirSync(join(serverData, "projects", P1), { recursive: true });
   mkdirSync(dir, { recursive: true });
+  mkdirSync(join(tmp, "Q"), { recursive: true });
   copyFileSync(FAKE, join(dir, "fake-hook.mjs"));
   copyFileSync(FAKE, join(serverData, "fake-hook.mjs"));
   writeFileSync(join(serverData, "settings.json"), JSON.stringify({ hooks: user }));
   writeFileSync(join(dir, "finisher.hooks.json"), JSON.stringify({ hooks }));
   const trusts = new Map<string, ProjectTrust>();
-  const config = new HookConfig({ serverData, trustOf: (id) => trusts.get(id), dirOf: (id) => (id === "p1" ? dir : undefined), worker, lateMs: LATE_MS });
+  const config = new HookConfig({ serverData, trustOf: (id) => trusts.get(id), dirOf: (id) => (id === P1 ? dir : id === P2 ? join(tmp, "Q") : undefined), worker, lateMs: LATE_MS });
   // Trusted as listed (read here, on this thread: the mount is dead only to the worker).
-  const hooksHash = config.list("p1").hooksHash;
+  const hooksHash = config.list(P1).hooksHash;
   if (hooksHash === undefined) throw new Error("not trustable");
-  trusts.set("p1", { projectId: "p1", rulesHash: "none", hooksHash, trustedAt: 0, by: "console:owner" });
+  if (trust) trusts.set(P1, { projectId: P1, rulesHash: "none", hooksHash, trustedAt: 0, by: "console:owner" });
   const audits: AuditInput[] = [];
   const logs: string[] = [];
   const engine = makeHookEngine({ config, serverData, audit: { append: (a) => void audits.push(a) }, process: { status: DIRECT }, log: (m) => void logs.push(m), ...over });
   cleanups.push(() => engine.close());
-  return { serverData, dir, audits, logs, engine };
+  return { serverData, dir, audits, logs, config, engine };
 }
 
 /** A path worker whose calls under `dead` block on a FIFO; `mount`: the mount a stuck place is taken as. Released and closed after the test. */
@@ -93,7 +101,8 @@ function deadWorker(dead: string, mount: string): PathWorker {
   return w;
 }
 
-const fire = (e: HookEngineImpl, event: HookEvent) => Effect.runPromise(e.fire(event, at, {}));
+const fire = (e: HookEngineImpl, event: HookEvent, a: HookAt = at) => Effect.runPromise(e.fire(event, a, {}));
+const hookWarnings = (f: Fixture) => Effect.runPromise(f.config.withWarnings(P1, Effect.succeed({ warnings: [] }))).then((r) => r.warnings);
 const LATE_BLOCK = { hook: "project.late", reason: "late", layer: "project", late: true };
 
 describe.skipIf(process.platform === "win32")("a trusted project's hooks on a dead mount (#781)", () => {
@@ -115,12 +124,18 @@ describe.skipIf(process.platform === "win32")("a trusted project's hooks on a de
     expect(err).toMatchObject({ code: "HOOK_BLOCKED", details: { hook: "project.late", reason: "late", event: "PreCommand", layer: "project" } });
     expect(err.message).toContain("did not answer in time");
     expect(err.fix).toContain("reachable");
-    expect(f.audits).toEqual([expect.objectContaining({ kind: "hook.block", details: expect.objectContaining({ hookId: "project.late", layer: "project", projectId: "p1" }) })]);
+    expect(f.audits).toEqual([expect.objectContaining({ kind: "hook.block", details: expect.objectContaining({ hookId: "project.late", layer: "project", projectId: P1 }) })]);
+    // The row as the audit log takes it (never stripped to `{}`).
+    expect(auditDetailsValid("hook.block", f.audits[0]!.details ?? {})).toBe(true);
     // Under the same stuck mount: refused at once, no second thread lost.
     const t0 = performance.now();
     expect(await fire(f.engine, "PreCommand")).toEqual({ ran: 0, blocked: LATE_BLOCK });
     expect(performance.now() - t0).toBeLessThan(LATE_MS);
     expect(w.stuck).toBe(1);
+    // A person's command too, though the project's own hook is kept to agents (#781 review).
+    expect(await fire(f.engine, "PreCommand", { projectId: P1, principal: PERSON })).toEqual({ ran: 0, blocked: LATE_BLOCK });
+    // A session's start: the hooks warning says the project did not answer; the start stands.
+    expect(await hookWarnings(f)).toEqual([expect.objectContaining({ code: "PROJECT_HOOKS_UNTRUSTED", details: { projectId: P1, reason: "late" } })]);
     // An observe event: the user layer's hook runs, the project's does not; said once.
     f.engine.observe("JobDone", at, {});
     await f.engine.settled();
@@ -138,6 +153,41 @@ describe.skipIf(process.platform === "win32")("a trusted project's hooks on a de
     const t0 = performance.now();
     expect(await fire(f.engine, "PreCommand")).toEqual({ ran: 0, blocked: LATE_BLOCK });
     expect(performance.now() - t0).toBeLessThan(LATE_MS);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the session start's hooks warning on a dead mount (#781 review)", () => {
+  test("an untrusted project's hooks file is read off the loop: late, a warning, the loop turning", { timeout: 30_000 }, async () => {
+    const dir = join(tmp, "nas", "P");
+    const w = deadWorker(dir, dir);
+    const f = fixture(w, [hook("pc", "PreCommand", ["--reply", "allow"])], [], {}, false);
+    let ticks = 0;
+    const tick = setInterval(() => ticks++, 10);
+    cleanups.push(() => clearInterval(tick));
+    expect(await hookWarnings(f)).toEqual([expect.objectContaining({ code: "PROJECT_HOOKS_UNTRUSTED", details: { projectId: P1, reason: "late" } })]);
+    expect(ticks).toBeGreaterThan(LATE_MS / 10 / 4);
+  });
+});
+
+describe("observe events of a slow project (#781 review)", () => {
+  test("each project has its own queue and they take turns: a slow one drops only its own events", { timeout: 60_000 }, async () => {
+    const real = new PathWorker();
+    cleanups.push(() => real.close());
+    // A folder that answers, slowly: every read waits 100 ms.
+    const worker = { run: (...a: Parameters<PathWorker["run"]>) => new Promise((r) => setTimeout(r, 100)).then(() => real.run(...a)) } as unknown as PathWorker;
+    const log = join(tmp, "ran.log");
+    const f = fixture(worker, [], [hook("uj", "JobDone", ["--append", log])]);
+    for (let i = 0; i < 300; i++) f.engine.observe("JobDone", at, {});
+    for (let i = 0; i < 3; i++) f.engine.observe("JobDone", { projectId: P2, principal: AGENT }, {});
+    // The slow project's events past its own 256 are dropped; the other project's are not.
+    expect(f.engine.stats().dropped).toBe(300 - 1 - 256);
+    const ran = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => l.includes(`"${P2}"`)).length : 0);
+    const t0 = Date.now();
+    while (ran() < 3 && Date.now() - t0 < 30_000) await new Promise((r) => setTimeout(r, 50));
+    expect(ran()).toBe(3);
+    // In turn with the slow project, not behind its 256.
+    const p1 = readFileSync(log, "utf8").split("\n").filter((l) => l.includes(`"${P1}"`)).length;
+    expect(p1).toBeLessThan(10);
   });
 });
 

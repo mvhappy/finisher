@@ -45,7 +45,7 @@
 //   makes the file unreadable (nothing runs through a shell, Decision 9).
 import { createHash } from "node:crypto";
 import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
-import { type AgentHooksListSuccess, type AgentWarning, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, HookSpec, type ListedHook } from "@finisher/contracts";
+import { type AgentHooksListSuccess, type AgentWarning, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, HookSpec } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
@@ -53,8 +53,11 @@ import { FILES_DEADLINE_MS, firstLine, type Read, readCached, readCachedBytes, w
 import { pathWorker, type PathWorker } from "../agent/path-worker.ts";
 import type { ProjectTrust } from "../agent/rule-store.ts";
 import { type CommandNaming, NAMING } from "../agent/command-of.ts";
+import { listedHook } from "./listed.ts";
 import { MANAGED_SETTINGS, NO_FILE } from "../agent/trust.ts";
 import { type HookFiles, type HooksHead, LATE_FILES, readHead, readRest, realPath, withFiles } from "./project-read.ts";
+
+export { listedHook } from "./listed.ts";
 
 export const HOOKS_FILE = "finisher.hooks.json";
 /** The local layer's file in `<server-data>/projects/<id>/`. */
@@ -404,31 +407,6 @@ export function checkTrustedHooks(dir: string, projectId: string, expected: stri
 /** What makes a configured hook the same hook: where it is declared, as it is configured, as resolved. */
 const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.onTimeout, h.unreadable, h.late]);
 
-/** The events whose `match` names commands (arch D54: old names in it are reported). */
-const COMMAND_EVENTS: ReadonlySet<HookEvent> = new Set<HookEvent>(["PreCommand", "PostCommand"]);
-
-/** A configured hook as `agent.hooks.list` shows it. */
-export function listedHook(h: ConfiguredHook, applies: boolean, naming: CommandNaming = NAMING): ListedHook {
-  const timeoutS = h.spec?.timeoutS ?? h.timeoutS;
-  const onTimeout = h.spec?.onTimeout ?? h.onTimeout;
-  return {
-    layer: h.layer,
-    source: h.source,
-    id: h.id,
-    event: h.event,
-    applies,
-    ...(h.plugin === undefined ? {} : { plugin: h.plugin }),
-    ...(h.spec === undefined ? {} : { run: [...h.spec.run] }),
-    ...(h.spec?.match === undefined ? {} : { match: h.spec.match }),
-    ...(h.spec?.file === undefined ? {} : { file: h.spec.file }),
-    ...(h.spec?.principals === undefined ? {} : { principals: h.spec.principals }),
-    ...(h.spec?.fin === undefined ? {} : { fin: h.spec.fin }),
-    ...(timeoutS === undefined ? {} : { timeoutS }),
-    ...(onTimeout === undefined ? {} : { onTimeout }),
-    ...(h.spec?.match === undefined || !COMMAND_EVENTS.has(h.event) ? {} : naming.renameOf(h.spec.match)),
-  };
-}
-
 /** Every layer's hooks, read fresh at each call (see the module docs). */
 export class HookConfig {
   readonly #d: HookConfigDeps;
@@ -479,10 +457,10 @@ export class HookConfig {
     return { paths: [...server, ...local], ...(trusted === undefined ? {} : { trusted }), ...(dir === undefined ? {} : { dir }) };
   }
 
-  /** A trusted project's hooks file read in the path worker (module docs); undefined when none applies. */
-  async head(projectId: string): Promise<HooksHead | undefined> {
+  /** A trusted project's hooks file read in the path worker (module docs); undefined when none applies (`any`: the file of any project, trusted or not). */
+  async head(projectId: string, any = false): Promise<HooksHead | undefined> {
     const trusted = this.#d.trustOf(projectId)?.hooksHash;
-    const dir = trusted === undefined || trusted === NO_FILE ? undefined : this.#d.dirOf(projectId);
+    const dir = !any && (trusted === undefined || trusted === NO_FILE) ? undefined : this.#d.dirOf(projectId);
     if (dir === undefined) return undefined;
     const path = join(dir, HOOKS_FILE);
     return readHead(dir, path, projectSlot(path), this.#d.worker ?? pathWorker(), this.#d.lateMs ?? FILES_DEADLINE_MS);
@@ -565,13 +543,34 @@ export class HookConfig {
   }
 
   /** `start` (a session's start, a spawn, a saved prompt's run) with `warnings(projectId)` added to its warnings. */
+  /**
+   * `start` with the project's hooks warnings added (`warnings`), the project read in the path
+   * worker (#781 review): never on the event loop; not read in time, a warning says so (the start stands).
+   */
   withWarnings<A extends { readonly warnings: readonly AgentWarning[] }, E>(projectId: string, start: Effect.Effect<A, E>): Effect.Effect<A, E> {
-    return Effect.map(start, (r) => ({ ...r, warnings: [...r.warnings, ...this.warnings(projectId)] }));
+    return Effect.flatMap(start, (r) => Effect.map(Effect.promise(() => this.#projectNow(projectId)), (p) => ({ ...r, warnings: [...r.warnings, ...this.warnings(projectId, p)] })));
   }
 
-  /** `PROJECT_HOOKS_UNTRUSTED` while the project has a hooks file that does not apply (Owner question 8). */
-  warnings(projectId: string): AgentWarning[] {
-    const p = this.project(projectId);
+  /** The project's hooks file and the files it names, trusted or not, read in the path worker: `late` when not in time. */
+  async #projectNow(projectId: string): Promise<ProjectHooks | "late"> {
+    const head = await this.head(projectId, true).catch(() => undefined);
+    if (head === undefined) return this.#d.dirOf(projectId) === undefined ? projectHooks(undefined, undefined) : "late";
+    const files = (await this.files(projectId, head).catch(() => undefined)) ?? LATE_FILES;
+    return files.late ? "late" : withFiles(files, () => projectHooks(files.dir, this.#d.trustOf(projectId)));
+  }
+
+  /** `PROJECT_HOOKS_UNTRUSTED` while the project has a hooks file that does not apply (Owner question 8), or could not be read in time (`late`). */
+  warnings(projectId: string, p: ProjectHooks | "late" = this.project(projectId)): AgentWarning[] {
+    if (p === "late") {
+      return [
+        {
+          code: "PROJECT_HOOKS_UNTRUSTED",
+          message: `the project's ${HOOKS_FILE} could not be read in time: its hooks were not checked (while they are trusted, its blocking events are refused until it answers)`,
+          details: { projectId, reason: "late" },
+          fix: "the project's folder did not answer (a network share or a mount that stopped responding?): make it reachable again",
+        },
+      ];
+    }
     if (p.status !== "untrusted" && p.status !== "changed" && p.reason === undefined) return [];
     return [
       {

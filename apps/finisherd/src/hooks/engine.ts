@@ -38,8 +38,9 @@
 //   "unreadable"`. An event in a project this server does not know fails each command hook
 //   (`unavailable`).
 // - **Off the caller's path** (`observe`: `PostCommand` and the observe-only events): one FIFO
-//   per server, one event at a time, at most `HOOK_LIMITS.queue` waiting (the next is dropped
-//   and counted). An event with no hook when it is observed is not queued (it takes no slot);
+//   per project (and one for server-scoped events), drained one event at a time, the projects
+//   taking turns, at most `HOOK_LIMITS.queue` waiting in each (the next is dropped and counted),
+//   so a project whose folder answers slowly delays, but never drops, another's events (#781 review). An event with no hook when it is observed is not queued (it takes no slot);
 //   a queued event's hooks are resolved again when it is taken off the queue, so a
 //   configuration change while it waits applies to it. Its outcome (context, a `PostCommand` block) goes to
 //   `SessionNotices.deliver` (Task 6 steers or holds it).
@@ -270,7 +271,8 @@ class Engine implements HookEngineImpl {
   readonly #slots: HookSlots;
   readonly #indexes: EventIndexes;
   readonly #counters = Object.fromEntries(EVENTS.map((e) => [e, { runs: 0, blocks: 0, timeouts: 0, failures: 0 }])) as Record<HookEvent, HookCounters>;
-  readonly #queue: Queued[] = [];
+  /** Each project's FIFO (server-scoped events: `""`), in turn order (module docs). */
+  readonly #queues = new Map<string, Queued[]>();
   /** Aborted by `close`: running processes are killed, none starts after it. */
   readonly #stopping = new AbortController();
   /** Hook runs under way (`close` waits for them, so their temps are removed). */
@@ -309,8 +311,14 @@ class Engine implements HookEngineImpl {
     // trusted project's hooks are read off the loop: queued, resolved when it runs (module docs).
     if (!this.#indexes.async(at.projectId) && this.#applying(event, at, this.#indexes.of(at.projectId) as EventIndex).length === 0) return;
     if (this.#draining !== undefined) {
-      if (this.#queue.length >= HOOK_LIMITS.queue) this.#dropped += 1;
-      else this.#queue.push({ event, at, payload });
+      const slot = at.projectId ?? "";
+      const queue = this.#queues.get(slot) ?? [];
+      if (queue.length >= HOOK_LIMITS.queue) this.#dropped += 1;
+      else {
+        queue.push({ event, at, payload });
+        // A project already waiting keeps its turn (a `Map` keeps a key's place); a new one is last.
+        this.#queues.set(slot, queue);
+      }
       return;
     }
     this.#draining = this.#drain({ event, at, payload });
@@ -319,7 +327,7 @@ class Engine implements HookEngineImpl {
   async #drain(first: Queued): Promise<void> {
     // Never settles within `observe`: `#draining` is set before this clears it.
     await null;
-    for (let item: Queued | undefined = first; item !== undefined && !this.#closed; item = this.#queue.shift()) {
+    for (let item: Queued | undefined = first; item !== undefined && !this.#closed; item = this.#next()) {
       try {
         // Resolved now, not when it was queued (Decision 4).
         const hooks = this.#applying(item.event, item.at, await this.#indexes.of(item.at.projectId));
@@ -333,13 +341,24 @@ class Engine implements HookEngineImpl {
     this.#draining = undefined;
   }
 
+  /** The next event: the head of the first project's FIFO, that project then last in turn (module docs). */
+  #next(): Queued | undefined {
+    for (const [slot, queue] of this.#queues) {
+      this.#queues.delete(slot);
+      const item = queue.shift();
+      if (queue.length > 0) this.#queues.set(slot, queue);
+      if (item !== undefined) return item;
+    }
+    return undefined;
+  }
+
   async settled(): Promise<void> {
     while (this.#draining !== undefined) await this.#draining;
   }
 
   async close(): Promise<void> {
     this.#closed = true;
-    this.#queue.length = 0;
+    this.#queues.clear();
     // Kills the running processes (their group, as at a deadline); their temps are removed as they end.
     this.#stopping.abort();
     await Promise.allSettled([...this.#running]);
@@ -365,7 +384,8 @@ class Engine implements HookEngineImpl {
     if (all === undefined) return [];
     const commands = event === "PreCommand" || event === "PostCommand";
     return all.filter((h) => {
-      if (commands && !isAgentSession(at.principal) && h.spec?.principals !== "all") return false;
+      // A layer or project that fails closed (`*.unreadable`, `project.late`) stands for every principal (#781 review).
+      if (commands && h.unreadable !== true && h.late !== true && !isAgentSession(at.principal) && h.spec?.principals !== "all") return false;
       const match = h.spec?.match;
       return match === undefined || (at.names ?? []).some((n) => globMatch(match, n));
     });
