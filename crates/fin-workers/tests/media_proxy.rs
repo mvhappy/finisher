@@ -836,6 +836,13 @@ fn proxy_v2_has_opus_audio() {
         let m = meta(&job, &r.key);
         m.check().unwrap();
         assert_eq!(m.recipe_version, PROXY_540.version, "{name}");
+        // Opus decodes in software everywhere; AAC in software on Linux, by the OS elsewhere.
+        let class = if codec == AudioCodec::Aac && !cfg!(target_os = "linux") {
+            "os"
+        } else {
+            "software"
+        };
+        assert_eq!(m.params["audio"], json!({ "decoded": class }), "{name}");
         assert_eq!(
             m.params["audio"],
             serde_json::to_value(audio).unwrap(),
