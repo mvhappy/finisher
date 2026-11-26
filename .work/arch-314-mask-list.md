@@ -6,14 +6,19 @@ footprints, eval), `fin mask add|update|move|drop|ls`, additive model step 11 ->
 Do not merge before Task 7 (compositors, stacked branch).
 
 ## Status
-- Failing tests written: tests/ops_mask_list.rs, tests/eval_frame_masks.rs (red: unknown op
-  `mask.add`, `masks` ignored by eval).
+- Built: model, ops, params, footprints, eval (Layer.masks, per-instance mattes), step files,
+  fin mask commands, spec notes (6.4). Tests 6.1 written and green.
 
 ## Next step
-- Model (`model/mask.rs`), ids (`mk`), ops, params, eval, then step files and `fin mask`.
+- Owner decision on the eval corpus coverage gate (below), then Task 7 stacks on this branch.
+- At merge time: re-pin third_party/skew-client.json to integration's last schema-11 commit.
 
 ## Blockers/questions
-- none
+- `eval_corpus::corpus_covers_the_plan` wants bezier keys on the new animatable
+  `masks.<id>.*` paths: needs a new corpus case (the corpus was to stay unchanged). Asked.
+- fin server tests not run here (no fin-node build).
 
 ## Last verification
-- cargo test -p fin-core --test ops_mask_list --test eval_frame_masks: red, as intended.
+- cargo test -p fin-core: all green but corpus_covers_the_plan.
+- cargo test -p fin-store: green. cargo test -p fin --bin fin: green but
+  every_composable_command_round_trips (transcript.cut, pre-existing on base, #794).

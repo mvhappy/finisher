@@ -52,6 +52,7 @@ mod tests {
             frame_blend: fin_core::model::FrameBlend::None,
             effects: vec![],
             mask: None,
+            masks: vec![],
             transition: None,
             caption: None,
             graphic: None,
@@ -111,6 +112,7 @@ mod tests {
             },
             layers,
             text_engine: None,
+            mattes: Default::default(),
         }
     }
 
