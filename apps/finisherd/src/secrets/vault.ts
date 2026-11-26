@@ -170,10 +170,12 @@ export function recoverStaged(vault: Vault, recordedSpki: string | undefined): "
     try {
       return vault.get(name);
     } catch (e) {
-      // A keychain that does not answer (a dialog, #76, waited on at start; a refused one;
-      // locked; absent) is no unreadable entry: dropping it would lose a committed key.
-      if (unavailableReason(e) !== undefined) throw e;
-      // Sealed for another environment (a reset that never committed), or damaged.
+      // Only an entry that does not open is unreadable: sealed for another environment (a
+      // reset that never committed), or damaged. Anything else (a keychain that does not
+      // answer, #76: a dialog, waited on at start, a refused one, locked, absent; a file store
+      // that cannot be read) is no unreadable entry: dropping it would lose a committed key.
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code !== "SECRET_CORRUPT" && code !== "SECRETS_KEY_INVALID") throw e;
       unreadable = true;
       return undefined;
     }

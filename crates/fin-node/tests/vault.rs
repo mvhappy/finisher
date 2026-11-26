@@ -760,7 +760,9 @@ fn a_write_past_its_deadline_leaves_nothing_to_wait_for() {
     memo.remember(false);
 }
 
-/// #76 re-review: only a person refusing a dialog is `Refused`, told by its `OSStatus`.
+/// #76 re-review: only a person refusing a dialog is `Refused`, told by its `OSStatus`. The
+/// strings are security-framework 3.7's `Debug` of its `Error` (`base.rs`), which keyring 3.6
+/// boxes into `PlatformFailure`: a version bump that changes that format must update them.
 #[test]
 fn a_refusal_is_told_by_its_os_status() {
     assert_eq!(
