@@ -34,7 +34,9 @@
 //!   server's is drawn at the size computed from the first (the RPC is unchanged: it draws the
 //!   size it is sent).
 //! - `--out` is a folder (relative to the current directory); without it the frames go to
-//!   `workspace/shared/look/` of the project. It needs `project.write`.
+//!   `workspace/shared/look/` of the project, or to the server's held-frames folder while the
+//!   owner withholds frames from agents for the project (#365), where an agent may not name one.
+//!   It needs `project.write`.
 
 use clap::Args;
 use fin_core::CoreError;
@@ -55,7 +57,8 @@ pub struct LookArgs {
     /// One or more times, comma-separated (1 to 64).
     #[arg(long, value_name = "t[,t…]", allow_hyphen_values = true)]
     pub at: String,
-    /// The folder for the files (default: workspace/shared/look/ of the project).
+    /// The folder for the files (default: workspace/shared/look/ of the project; while frames are
+    /// withheld from agents, a server-only folder, and an agent may not name one).
     #[arg(long, value_name = "dir")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,

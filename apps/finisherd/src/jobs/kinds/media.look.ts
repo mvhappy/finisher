@@ -12,9 +12,16 @@
 //   (review B1). The name of every destination is built from the host's own params and plan
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
+// - With `agents.frames` withholding frames for the project when the frames are moved (#365,
+//   `media/held-frames.ts`): a look naming no folder goes to the server-only held folder, never
+//   `workspace/shared/look/`, and an agent's look naming one (an agent or MCP owner, or the
+//   `agentOut` mark `media/look.ts` leaves in the host state) fails `EXPORT_DESTINATION
+//   {reason: framesWithheld}` before anything is moved. A rerun after a crash takes a frame the
+//   earlier run already moved from wherever it went (the held folder or the workspace's), so a
+//   setting changed in between neither loses it nor moves it.
 import { realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { actsForAgent, type FinError, type JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
 import { commitJobOutput } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -24,7 +31,8 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
-import { inside, lookDestination } from "../../media/destination.ts";
+import { inside, LOOK_DIR, lookDestination } from "../../media/destination.ts";
+import { heldFramesDir, heldLookDestination, heldOutRefused, isAgentOut, sweepHeldFrames } from "../../media/held-frames.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import type { ShaderCache } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
@@ -69,7 +77,7 @@ export interface MediaKindDeps {
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure" | "resolveBranch" | "rootsOf">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure" | "resolveBranch" | "rootsOf" | "on">>;
   /** The durable auth store `media.matteEncode` checks its caller's credential against. */
   readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
@@ -98,6 +106,11 @@ export interface MediaKindDeps {
   readonly renderHooks?: RenderHooks;
   /** The start-up sweep of export commit temporaries, which every export commit waits for. */
   readonly exportsSwept?: Promise<unknown> | undefined;
+  /**
+   * Whether `agents.frames` withholds frames for a project now (#365, `media/held-frames.ts`),
+   * asked when a look's frames are moved; absent: never (the server wires `framesHeld`).
+   */
+  readonly framesHeld?: (projectId: string) => boolean;
 }
 
 /** A media kind's own registration, holding its condition (#230 plan Task 8; ordered by `media.register.ts`). */
@@ -108,10 +121,15 @@ export type LookJobParams = LookParams;
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.look with its project, branch and rev");
 
-/** The `(project, branch, rev, timeline, at, size, out, originals)` a look is: equal looks coalesce. */
-export function lookDedupe(p: LookJobParams): string | undefined {
+/**
+ * The `(project, branch, rev, timeline, at, size, out, originals)` a look is: equal looks coalesce.
+ * An agent's look naming a folder (`agentOut` in its host state, #365) keys apart, so it never
+ * joins an unmarked job, whose folder the job would not refuse once frames are withheld.
+ */
+export function lookDedupe(p: LookJobParams, host?: unknown): string | undefined {
   if (p.projectId == null || p.branch == null || p.rev == null) return undefined;
-  return JSON.stringify([p.projectId, p.branch, p.rev, p.timeline, p.at, p.size ?? null, p.outName, p.outDir ?? null, p.originals === true]);
+  const key = [p.projectId, p.branch, p.rev, p.timeline, p.at, p.size ?? null, p.outName, p.outDir ?? null, p.originals === true];
+  return JSON.stringify(isAgentOut(host) ? [...key, "agentOut"] : key);
 }
 
 const RATIONAL = /^-?\d{1,38}(?:\/\d{1,38})?$/;
@@ -132,6 +150,16 @@ export function finalName(timeline: string, at: string, size: { readonly width: 
   const [n, d] = at.split("/");
   const safe = timeline.replace(/[^A-Za-z0-9_-]/g, "_");
   return `${safe}-${n}_${d ?? "1"}-${size.width}x${size.height}-${plan.slice(0, 8)}${source === "proxy" ? "-proxy" : ""}.png`;
+}
+
+/** `err` with the held folder `dir` (server data, #365) unnamed in its message and details: a job's error reaches an agent owner too. */
+function scrubHeld(err: FinError, dir: string | undefined): FinError {
+  if (dir === undefined) return err;
+  const details = JSON.stringify(err.details ?? {});
+  const inJson = JSON.stringify(dir).slice(1, -1);
+  if (!err.message.includes(dir) && !details.includes(inJson)) return err;
+  const hide = (s: string, what: string) => s.split(what).join("<held frames>");
+  return finErrorRaw(err.code, hide(err.message, dir), JSON.parse(hide(details, inJson)) as unknown, err.fix);
 }
 
 /** A file `fin-shm` refused, with the job directory's absolute path made job-relative. */
@@ -331,7 +359,19 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           const p = ctx.job.params;
           const dir = p.projectId == null ? undefined : deps.projects.dirOf(p.projectId);
           if (dir === undefined) throw finError("PROJECT_NOT_FOUND", `project ${p.projectId ?? ""} is not open`, { projectId: p.projectId ?? null }, "open the project and look again");
-          const dest = await lookDestination(dir, p.outDir, [deps.serverData]);
+          // `agents.frames` as it is now (#365): withheld, the server-only folder, and no folder an agent names.
+          const held = deps.framesHeld?.(p.projectId!) === true;
+          if (held && p.outDir != null && (actsForAgent(ctx.job.owner) || isAgentOut(ctx.host))) throw heldOutRefused(p.outDir);
+          const dest = held && p.outDir == null ? await heldLookDestination(deps.serverData, p.projectId!) : await lookDestination(dir, p.outDir, [deps.serverData]);
+          // A rerun's other default folder, where the earlier run may have moved a frame (module docs).
+          const other = async (): Promise<string | undefined> => {
+            if (p.outDir != null) return undefined;
+            try {
+              return held ? join(await ORIGINAL_FS.realpath(dir), ...LOOK_DIR) : await realpath(heldFramesDir(deps.serverData, p.projectId!));
+            } catch {
+              return undefined;
+            }
+          };
           const jobDir = jobDirs(root, ctx.job.id).job;
           // #238: a template skipped for its size class has that class checked, unwaited.
           await noteTemplateSizeSkips(join(jobDir, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined);
@@ -356,15 +396,23 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
             if (f.source !== "proxy" && f.source !== "original") throw finError("JOB_FAILED", "the worker did not say where a frame was read from", { frame: i });
             const to = join(dest, finalName(p.timeline, at, { width: f.width, height: f.height }, f.plan, f.source));
             if (dirname(to) !== dest) throw finError("JOB_FAILED", "a frame's destination is outside its folder", { frame: i });
+            let file = to;
             try {
               await commitJobOutput(join(jobDir, "out", f.file), to, MAX_FRAME_BYTES, true);
             } catch (e) {
-              const err = refusal(e, jobDir);
-              // A rerun after a crash: this file was moved by the run before.
-              if (!(ctx.rerun && (err.details as { reason?: unknown })?.reason === "missing" && (await exists(to)))) throw err;
+              const err = scrubHeld(refusal(e, jobDir), held && p.outDir == null ? dest : undefined);
+              // A rerun after a crash: this file was moved by the run before, here or (the setting
+              // changed since) to the other default folder.
+              if (!(ctx.rerun && (err.details as { reason?: unknown })?.reason === "missing")) throw err;
+              if (!(await exists(to))) {
+                const alt = await other();
+                if (alt === undefined || !(await exists(join(alt, basename(to))))) throw err;
+                file = join(alt, basename(to));
+              }
             }
-            frames.push({ ...f, at, file: to });
+            frames.push({ ...f, at, file });
           }
+          if (held && p.outDir == null) await sweepHeldFrames(deps.serverData, { projectId: p.projectId! });
           return { ...ctx.result, frames };
         },
         catch: toFinError,

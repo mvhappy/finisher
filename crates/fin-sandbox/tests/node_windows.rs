@@ -203,15 +203,20 @@ fn node_inherit_and_ignore_stdio_still_work() {
 const cp = require("node:child_process");
 const fs = require("node:fs");
 const one = (code, stdio) => {
-  const r = cp.spawnSync("cmd.exe", ["/c", `exit ${code}`], { stdio });
+  let r;
+  try { r = cp.spawnSync("cmd.exe", ["/c", `exit ${code}`], { stdio }); }
+  catch (e) { return { thrown: `${e.code}: ${e.message}` }; }
   return r.status !== null ? r.status : { error: r.error ? `${r.error.code}: ${r.error.message}` : null, signal: r.signal };
 };
-let nul;
-try { fs.closeSync(fs.openSync("\\\\.\\NUL", "r+")); nul = "ok"; } catch (e) { nul = e.code; }
+const opens = (mode) => { try { fs.closeSync(fs.openSync("\\\\.\\NUL", mode)); return "ok"; } catch (e) { return e.code; } };
+const nul = opens("r+"), nulR = opens("r"), nulW = opens("w");
 const a = one(7, "ignore");
 const b = one(9, "inherit");
 const c = one(5, "ignore");
-console.log(JSON.stringify({ nul, a, b, c }));
+// The array form: an ignored stdin needs NUL for reading only, an ignored stdout for writing.
+const d = one(3, ["ignore", "inherit", "inherit"]);
+const e = one(4, ["inherit", "ignore", "inherit"]);
+console.log(JSON.stringify({ nul, nulR, nulW, a, b, c, d, e }));
 "#;
     let (r, _) = st.node(script, &[]);
     assert_eq!(r.code, Some(0), "{r:?}");
@@ -219,27 +224,36 @@ console.log(JSON.stringify({ nul, a, b, c }));
     let (admits, dacl) = nul_admits_containers();
     if !admits {
         // The OS's NUL device denies AppContainers: `ignore` cannot work in any container here.
-        // The test then proves exactly that (an access error, `inherit` unaffected), or fails
-        // under `FIN_REQUIRE_NUL=1` (a host whose NUL admits containers).
+        // The test then proves exactly that (the guard's `WINDOWS_NODE_NUL` naming the cause,
+        // `inherit` unaffected), or fails under `FIN_REQUIRE_NUL=1` (a host whose NUL admits
+        // containers).
         assert_ne!(
             std::env::var("FIN_REQUIRE_NUL").as_deref(),
             Ok("1"),
             "FIN_REQUIRE_NUL=1 but this Windows' NUL device denies AppContainers: {dacl:?} {r:?}"
         );
         eprintln!(
-            "node_inherit_and_ignore_stdio_still_work: notice: this Windows' NUL device has no ALL APPLICATION PACKAGES write ACE ({dacl:?}), so `stdio: \"ignore\"` fails in every container; checking that it fails with an access error and `inherit` works: {r:?}"
+            "node_inherit_and_ignore_stdio_still_work: notice: this Windows' NUL device has no ALL APPLICATION PACKAGES write ACE ({dacl:?}), so `stdio: \"ignore\"` fails in every container; checking that the guard refuses it with WINDOWS_NODE_NUL and `inherit` works: {r:?}"
         );
         assert!(
             matches!(v["nul"].as_str(), Some("EACCES" | "EPERM")),
             "{r:?}"
         );
         assert_eq!(v["b"].as_i64(), Some(9), "{r:?}");
+        let refused = |k: &str| {
+            let e = v[k]["thrown"].as_str().unwrap_or_default();
+            e.starts_with("WINDOWS_NODE_NUL") && e.contains("NUL device denies AppContainers")
+        };
         for k in ["a", "c"] {
-            let e = v[k]["error"].as_str().unwrap_or_default();
-            assert!(
-                e.starts_with("EACCES") || e.starts_with("EPERM"),
-                "{k}: {r:?}"
-            );
+            assert!(refused(k), "{k}: {r:?}");
+        }
+        // Each array form is refused only when its own mode is denied (#210 review).
+        for (k, mode, status) in [("d", "nulR", 3), ("e", "nulW", 4)] {
+            if v[mode] == "ok" {
+                assert_eq!(v[k].as_i64(), Some(status), "{k}: {r:?}");
+            } else {
+                assert!(refused(k), "{k}: {r:?}");
+            }
         }
         return;
     }
@@ -247,6 +261,11 @@ console.log(JSON.stringify({ nul, a, b, c }));
     assert_eq!(
         (v["a"].as_i64(), v["b"].as_i64(), v["c"].as_i64()),
         (Some(7), Some(9), Some(5)),
+        "{r:?}"
+    );
+    assert_eq!(
+        (v["d"].as_i64(), v["e"].as_i64()),
+        (Some(3), Some(4)),
         "{r:?}"
     );
 }

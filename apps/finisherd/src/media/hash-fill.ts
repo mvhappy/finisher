@@ -145,8 +145,8 @@ interface InFlight {
 
 type FillResult = "changed" | "noEngine" | "missing" | { readonly job: string };
 
-/** A file's stat, `undefined` when it is not a regular file now. */
-async function statOf(path: string): Promise<FileStat | undefined> {
+/** A file's stat, `undefined` when it is not a regular file now (also the analysis reach's live check, `analysis/reach.ts`). */
+export async function statOf(path: string): Promise<FileStat | undefined> {
   try {
     const s = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true }));
     return s.isFile() ? { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: String(s.dev), ino: String(s.ino) } : undefined;
@@ -157,8 +157,8 @@ async function statOf(path: string): Promise<FileStat | undefined> {
   }
 }
 
-/** Whether `path` holds the content `fingerprint` names, by its samples (`fp2`/`fp1`); a `blake3:` value is left to the job (`undefined`). */
-async function sampledMatch(path: string, fingerprint: string, s: FileStat): Promise<boolean | undefined> {
+/** Whether `path` holds the content `fingerprint` names, by its samples (`fp2`/`fp1`); a `blake3:` value is left to the job (`undefined`). Also the analysis reach's live check. */
+export async function sampledMatch(path: string, fingerprint: string, s: FileStat): Promise<boolean | undefined> {
   if (fingerprint.startsWith("blake3:")) return undefined;
   // The open and the sampled reads, as one call under the shared limiter (#218): a stalled volume throws `MEDIA_BUSY`.
   return ORIGINAL_FS.call(

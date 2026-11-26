@@ -12,7 +12,7 @@ export interface ServerKindDeps {
   readonly pluginCommand: KindSpec;
   readonly media: Pick<MediaWiring, "kindDeps" | "svgChecks" | "templateChecks" | "templateJobs" | "renderHooks" | "exportsSwept" | "shaderCache" | "hashKindDeps" | "mediaProbes">;
   /** The `media` family's server-side reads (the rest is the media wiring's). */
-  readonly mediaKinds: Pick<MediaKindDeps, "serverData" | "projects" | "credentials" | "libraryRoots" | "looked">;
+  readonly mediaKinds: Pick<MediaKindDeps, "serverData" | "projects" | "credentials" | "libraryRoots" | "looked" | "framesHeld">;
   /** A test build's own kinds (`jobs.register`). */
   readonly extra?: ((r: KindRegistry) => void) | undefined;
   readonly libraries: { register(r: KindRegistry): void };

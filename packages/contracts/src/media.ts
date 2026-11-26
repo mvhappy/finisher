@@ -33,8 +33,10 @@ export const EvalAudioPayload = Schema.Struct({
  * Plan 6A Task 13: frames of a timeline as PNGs, rendered by a `media.look` job on the media
  * worker. `at`: 1 to 64 rational times (`"12"`, `"1001/30000"`, canonical; past the timeline's
  * end is `INVALID_RANGE`). `branch` defaults to `main`, `timeline` to the first. `out`: an
- * absolute folder for the files (`workspace/shared/look/` of the project when absent; never
- * inside `.finisher/`, `assets/` or the server's data, `EXPORT_DESTINATION`); naming it needs
+ * absolute folder for the files (`workspace/shared/look/` of the project when absent, or the
+ * server's held-frames folder while the owner's `agents.frames` withholds frames for the project,
+ * #365; never inside `.finisher/`, `assets/` or the server's data, `EXPORT_DESTINATION`; an
+ * agent's, while frames are withheld, `EXPORT_DESTINATION {reason: framesWithheld}`); naming it needs
  * `project.write` on top of `project.read` and `jobs.submit`; an agent or MCP principal writes
  * only inside its project's folder, a device inside the server's allowed roots (5B Decision 32). `size`: each side 1 to 8192 (the timeline's resolution when
  * absent). `wait` (default true) answers the `LookResult` (frames with their final paths, what

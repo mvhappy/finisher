@@ -24,7 +24,9 @@ mod props;
 mod sample;
 mod transform;
 
-pub(crate) use com::{Hr, Mfplat, Missing, hide_media_foundation, startup};
+#[cfg(feature = "testing")]
+pub(crate) use com::hide_media_foundation;
+pub(crate) use com::{Hr, Mfplat, Missing, startup};
 pub(crate) use d3d::{D3d, adapter, adapters, default_luid, dxva, video_device};
 pub(crate) use enumerate::{Found, Side, enumerate};
 pub(crate) use os::{ltsc, os_build, umd_version};
