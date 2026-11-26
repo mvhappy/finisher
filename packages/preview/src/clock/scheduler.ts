@@ -260,7 +260,12 @@ export class Scheduler {
     this.#probe.restart(); // re-measure the pipeline depth on the first rAF of the new run
   }
 
-  /** Holds the frame of the audio heard at `nowMs` (not the last tick's, which may be stale). */
+  /**
+   * Holds the frame of the audio clock at `nowMs`, never earlier than the last tick's (the clock
+   * never runs backwards, so shortly after a tick this is the frame last drawn, which can be a
+   * frame or two ahead of what is heard at `nowMs`; resume stays in sync because the audio side
+   * plays `position()` from its new start). A stale tick (a long rAF gap) is not used.
+   */
   pause(nowMs: number): void {
     this.#freeze(nowMs);
     this.#endStall(nowMs);
@@ -381,8 +386,9 @@ export class Scheduler {
   }
 
   /**
-   * Playing → held: the frame of the audio heard at `nowMs` becomes the position. Read from the
-   * audio clock, not the last tick, which is stale after a long rAF gap (a hidden tab).
+   * Playing → held: the audio clock's frame at `nowMs` (never behind the last tick's, see
+   * `pause`) becomes the position. Read from the audio clock, not the last tick, which is stale
+   * after a long rAF gap (a hidden tab).
    */
   #freeze(nowMs: number): void {
     if (!this.#playing || this.#startCtx === undefined) return;

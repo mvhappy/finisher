@@ -347,6 +347,23 @@ describe("Scheduler", () => {
     }
   });
 
+  it("play after pause probes again on the first rAF", () => {
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
+    s.play(0, 1000);
+    const probes: (number | null)[] = [];
+    for (let i = 0; i < 7; i++) {
+      clock.now = 1000 + i * 16;
+      probes.push(s.tick(clock.now).probe);
+    }
+    expect(probes.filter((p) => p !== null)).toHaveLength(1); // the first rAF only; 7 is not a multiple of 30
+    clock.now = 1200;
+    s.pause(1200);
+    s.play(0.5, 1300);
+    clock.now = 1316;
+    expect(s.tick(1316).probe).not.toBeNull();
+  });
+
   it("pause after a stale tick takes the audio position", () => {
     const { clock, src } = fakeAudio({ startMs: 1000 });
     const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
