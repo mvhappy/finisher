@@ -37,7 +37,7 @@ pub mod stack_key;
 pub mod undo;
 pub mod work;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::apply::ApplyEnv;
 use crate::error::CoreError;
@@ -148,11 +148,12 @@ pub trait LogView {
     fn drops_on(&self, lineage: &Lineage) -> Result<Vec<DropMark>, CoreError> {
         drops::marks_from_records(self, lineage)
     }
-    /// The source txIds the `present` marks on `lineage` name (#639), in lineage order
-    /// ([`present::named_from_records`], the default, which reads the records). A store answers
-    /// from the records of that kind alone.
-    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
-        present::named_from_records(self, lineage)
+    /// The origin roots of the txIds the `present` marks on `lineage` name (#639)
+    /// ([`present::roots_from_records`], the default, which reads the records and follows each
+    /// id's chain). A store answers from its link rows: an id without an `origin` link is its
+    /// own root, so no record is read for it.
+    fn present_on(&self, lineage: &Lineage) -> Result<BTreeSet<String>, CoreError> {
+        present::roots_from_records(self, lineage)
     }
     /// The measurer the planned record's re-run at the head checks caption overflow with
     /// (plan 4C Task 20); `None` (the default) measures nothing.

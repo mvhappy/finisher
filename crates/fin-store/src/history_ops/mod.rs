@@ -442,8 +442,11 @@ impl LogView for SqlLog<'_> {
         Ok(crate::drops_index::marks(self.conn, lineage)?)
     }
 
-    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
-        Ok(crate::present_marks::named(self.conn, lineage, true)?)
+    fn present_on(
+        &self,
+        lineage: &Lineage,
+    ) -> Result<std::collections::BTreeSet<String>, CoreError> {
+        Ok(crate::present_marks::roots(self.conn, lineage, true)?)
     }
 }
 

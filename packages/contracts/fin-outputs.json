@@ -63509,7 +63509,7 @@
               "type": "object"
             },
             {
-              "description": "Merge group `merge_id` of branch `from` left out the source records `present` as\nalready present on this record's branch (its file facts held by the target's own\nrecords), with the undos, redos and reverts it excluded because of them (#639). Counts\nas the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,\nnon-empty ([`Link::new_present`]); record format 5 ([`super::PRESENT_FORMAT`]).",
+              "description": "Merge group `merge_id` of branch `from` left out the source records `present` as\nalready present on this record's branch (its file facts held by the target's own\nrecords), with the undos, redos and reverts it excluded because of them (#639). Counts\nas the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,\nnon-empty ([`Link::present_marks`]); record format 5 ([`super::PRESENT_FORMAT`]).",
               "properties": {
                 "from": {
                   "type": "string"

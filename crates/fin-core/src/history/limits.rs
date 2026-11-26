@@ -10,7 +10,9 @@
 //! bound. The rest stay on the source, are reported as `notIncluded` (origin roots, oldest
 //! first) and count as skipped: what depends on them is `DEPENDS_ON_SKIPPED`, a conflict.
 //! `include: []` merges nothing. Records left out as `DROPPED` or `UNDOES_TARGET_RECORDS`
-//! keep that reason, whatever the limits say.
+//! keep that reason, whatever the limits say. A record `include` leaves out within
+//! `sourceUpTo` that the target already holds (its file facts) is still marked present, and so
+//! is an undo tied to one (#639): a mark copies nothing.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -34,11 +36,15 @@ pub struct MergeLimits<'a> {
 impl MergeLimits<'_> {
     /// Whether the candidate `rec` (origin root `root`) of a merge from `from` passes.
     fn admits(&self, rec: &LogRec, root: &str, from: &str) -> bool {
-        let included = self.include.is_none_or(|i| i.contains(root));
-        let in_bound = self
-            .source_up_to
-            .is_none_or(|n| rec.branch != from || rec.seq <= n);
-        included && in_bound
+        self.include.is_none_or(|i| i.contains(root)) && self.in_bound(rec, from)
+    }
+
+    /// Whether `rec` is within `sourceUpTo` (a record of `from` itself at most that seq). The
+    /// planner marks a present record `include` leaves out when it is (#639: marking copies
+    /// nothing, and a review never lists the target's own file facts).
+    pub(super) fn in_bound(&self, rec: &LogRec, from: &str) -> bool {
+        self.source_up_to
+            .is_none_or(|n| rec.branch != from || rec.seq <= n)
     }
 }
 

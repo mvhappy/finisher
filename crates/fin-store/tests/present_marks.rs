@@ -310,7 +310,8 @@ fn the_mark_is_a_format_5_segment_and_an_older_follower_stops_there() {
     assert_eq!(state(&b, &br1), BranchState::Merged);
 }
 
-/// A format-4 segment holding a mark is damage: its label is below what the record needs.
+/// A format-4 segment or pack holding a mark is damage: its label is below what the record
+/// needs (#639 review).
 #[test]
 fn a_mark_in_a_format_4_segment_is_corrupt() {
     let e = is::env();
@@ -329,4 +330,231 @@ fn a_mark_in_a_format_4_segment_is_corrupt() {
         Err(SegError::Corrupt(why)) => assert!(why.contains("format 5"), "{why}"),
         other => panic!("{other:?}"),
     }
+    // A pack (an older folder's records kept verbatim) is checked by its kinds: the same.
+    header.pack = true;
+    header.replaces = vec![segment::Replaced {
+        hash: format!("blake3:{}", "c".repeat(64)),
+        last_tx_hash: format!("blake3:{}", "d".repeat(64)),
+    }];
+    let (bytes, _) = segment::encode(&header, &recs);
+    match segment::decode(&bytes) {
+        Err(SegError::Corrupt(why)) => assert!(why.contains("format 5"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    (header.format_version, header.min_reader_version) = (5, 5);
+    let (bytes, _) = segment::encode(&header, &recs);
+    segment::decode(&bytes).unwrap();
+}
+
+fn merge_with(s: &mut Store, r: MergeReq) -> MergeReport {
+    s.merge(r).unwrap()
+}
+
+fn req(id: &str, from: &str, into: &str) -> MergeReq {
+    MergeReq {
+        tx_id: id.into(),
+        author: "carol".into(),
+        from: from.into(),
+        into: into.into(),
+        skip_conflicting: false,
+        dry_run: false,
+        args_hash: None,
+        include: None,
+        source_up_to: None,
+        source_generation: None,
+    }
+}
+
+/// #639 review B1: a review merge includes only what its review lists, and a review never
+/// lists a record the target already holds (`alreadyPresent`). With nothing else on the source
+/// (`include: []`, `sourceUpTo` the reviewed head), it still writes the mark: the source is
+/// merged and its undo stack dropped.
+#[test]
+fn a_review_merge_including_nothing_marks_and_merges() {
+    use fin_core::history::EntryStatus;
+    let e = env();
+    let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
+    let br1 = setup(&mut s);
+    hashed_on_both(&mut s, &br1);
+    let plan = s.review_plan(&br1, MAIN).unwrap();
+    let statuses: Vec<_> = plan
+        .entries
+        .iter()
+        .map(|x| (x.tx_id.as_str(), x.status))
+        .collect();
+    assert_eq!(statuses, [("h-br", EntryStatus::AlreadyPresent)]);
+    let include: Vec<String> = plan
+        .entries
+        .iter()
+        .filter(|x| x.status != EntryStatus::AlreadyPresent)
+        .map(|x| x.origin.clone())
+        .collect();
+    let r = merge_with(
+        &mut s,
+        MergeReq {
+            include: Some(include),
+            source_up_to: Some(plan.source.seq),
+            ..req("m", &br1, MAIN)
+        },
+    );
+    assert!(r.not_included.is_empty(), "{r:?}");
+    assert_eq!(r.present, ["h-br"]);
+    assert_eq!(r.committed.len(), 1);
+    assert!(matches!(
+        r.committed[0].link.as_deref(),
+        Some(Link::Present { .. })
+    ));
+    assert_eq!(r.source_state, BranchState::Merged);
+    assert_eq!(
+        undo(&mut s, &br1, "system:media"),
+        Err("NOTHING_TO_UNDO".into())
+    );
+}
+
+/// One merge that copies and marks: the copies first (`m-1`), the mark numbered on (`m-2`);
+/// the argsHash rides on `m-1` only; a retry answers with both.
+#[test]
+fn a_merge_that_copies_and_marks_numbers_the_mark_after_the_copies() {
+    let e = env();
+    let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
+    let br1 = setup(&mut s);
+    hashed_on_both(&mut s, &br1);
+    let c = clip(&s, 0);
+    edit(&mut s, &br1, "e1", "alice", vec![c]);
+    let args = format!("blake3:{}", "a".repeat(64));
+    let with_args = || MergeReq {
+        args_hash: Some(args.clone()),
+        ..req("m", &br1, MAIN)
+    };
+    let r = merge_with(&mut s, with_args());
+    let ids: Vec<&str> = r.committed.iter().map(|c| c.tx.tx_id.as_str()).collect();
+    assert_eq!(ids, ["m-1", "m-2"]);
+    assert!(matches!(
+        r.committed[0].link.as_deref(),
+        Some(Link::Merge { .. })
+    ));
+    assert!(matches!(
+        r.committed[1].link.as_deref(),
+        Some(Link::Present { .. })
+    ));
+    let hashes: Vec<Option<&str>> = r
+        .committed
+        .iter()
+        .map(|c| c.tx.args_hash.as_deref())
+        .collect();
+    assert_eq!(hashes, [Some(args.as_str()), None]);
+    assert_eq!(r.source_state, BranchState::Merged);
+    let again = merge_with(&mut s, with_args());
+    assert_eq!(again.committed, r.committed);
+}
+
+/// A follower that gets the mark before the source's records (its segments arrive later)
+/// derives the source merged once they arrive, as the writer does.
+#[test]
+fn a_follower_importing_the_mark_first_derives_merged() {
+    let e = is::env();
+    let mut a = e.create("a");
+    let br1 = setup(&mut a);
+    hashed_on_both(&mut a, &br1);
+    merge(&mut a, "m", &br1);
+    e.flush(&mut a);
+    let segs = e.dir.join(".finisher").join("segments");
+    let aside = e.root.join("br1-aside");
+    std::fs::rename(segs.join(&br1), &aside).unwrap();
+    let mut b = e.open("b");
+    e.poll(&mut b);
+    assert_eq!(b.head(MAIN), a.head(MAIN), "the mark arrived");
+    std::fs::rename(&aside, segs.join(&br1)).unwrap();
+    e.poll(&mut b);
+    e.advance(3);
+    e.poll(&mut b);
+    assert_eq!(state(&b, &br1), BranchState::Merged);
+    let v = b.verify();
+    assert!(v.ok, "{v:?}");
+}
+
+/// Merged through another branch: B's held record copied to T, T merged into main where the
+/// copy is held. The mark names T's copy and reads as present by B's root, so T and B are both
+/// merged, and B merged straight into main later copies and marks nothing.
+#[test]
+fn a_mark_through_another_branch_covers_the_root() {
+    let e = env();
+    let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
+    let t = setup(&mut s);
+    s.create_branch(BranchCreate {
+        tx_id: "b2".into(),
+        author: "alice".into(),
+        name: Some("sub".into()),
+        from: t.clone(),
+        at: None,
+        dry_run: false,
+        args_hash: None,
+    })
+    .unwrap();
+    let b = format!("br2_{}", is::tag(&s));
+    let h = hash(&s);
+    edit(&mut s, MAIN, "h-main", "system:media", vec![h.clone()]);
+    edit(&mut s, &b, "h-b", "system:media", vec![h]);
+    let c = clip(&s, 0);
+    edit(&mut s, &b, "e1", "alice", vec![c]);
+    let into_t = merge_with(&mut s, req("mt", &b, &t));
+    assert_eq!(into_t.merged, ["h-b", "e1"]);
+    let into_main = merge_with(&mut s, req("mm", &t, MAIN));
+    assert_eq!(into_main.present, ["mt-1"]);
+    assert_eq!(into_main.source_state, BranchState::Merged);
+    assert_eq!(state(&s, &b), BranchState::Merged);
+    let head = s.head(MAIN);
+    let direct = merge_with(&mut s, req("mb", &b, MAIN));
+    assert!(
+        direct.committed.is_empty() && direct.present.is_empty(),
+        "{direct:?}"
+    );
+    assert_eq!(s.head(MAIN), head);
+    s.recompute_derived_for_test().unwrap();
+    assert_eq!(
+        (state(&s, &t), state(&s, &b)),
+        (BranchState::Merged, BranchState::Merged)
+    );
+}
+
+/// The server's own file facts ask for an active branch (`activeOnly`): refused on a merged one
+/// inside the write, whenever the merge landed (#639 review).
+#[test]
+fn an_active_only_commit_is_refused_on_a_merged_branch() {
+    let e = env();
+    let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
+    let br1 = setup(&mut s);
+    hashed_on_both(&mut s, &br1);
+    let c = clip(&s, 0);
+    let tx = |id: &str, base: u64| Tx {
+        tx_id: id.into(),
+        author: "system:media".into(),
+        branch: br1.clone(),
+        base_rev: base,
+        schema_version: SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
+        ops: vec![c.clone()],
+    };
+    let opts = fin_store::CommitOpts {
+        active_only: true,
+        ..Default::default()
+    };
+    merge(&mut s, "m", &br1);
+    let base = s.head(&br1);
+    let e1 =
+        fin_core::CoreError::from(s.commit_expecting(tx("x1", base), None, &opts).unwrap_err());
+    assert_eq!(
+        (e1.code.as_str(), &e1.details["reason"]),
+        ("CONFLICT", &serde_json::json!("branchMerged"))
+    );
+    assert_eq!(s.head(&br1), base, "nothing written");
+    assert_eq!(state(&s, &br1), BranchState::Merged);
+    // Without it, an edit there is any edit: the branch is active again.
+    s.commit(tx("x2", base)).unwrap();
+    assert_eq!(state(&s, &br1), BranchState::Active);
+    s.commit_expecting(tx("x3", base + 1), None, &opts).unwrap();
 }

@@ -845,6 +845,7 @@ const ADDED: &[&str] = &[
     "snapshots_kind",
     "sqlite_autoindex_drops_1",
     "record_links_present",
+    "record_links_present_from",
     "sqlite_autoindex_id_counters_1",
     "txs_newer",
 ];
@@ -947,7 +948,8 @@ fn migration_0014_adds_the_present_index() {
     Connection::open(&db)
         .unwrap()
         .execute_batch(
-            "DROP INDEX record_links_present; PRAGMA user_version = 13; \
+            "DROP INDEX record_links_present; DROP INDEX record_links_present_from; \
+             PRAGMA user_version = 13; \
              UPDATE meta SET value = '13' WHERE key IN ('formatVersion', 'minReaderVersion');",
         )
         .unwrap();
@@ -967,6 +969,20 @@ fn migration_0014_adds_the_present_index() {
     assert!(
         plan.iter().any(|p| p.contains("record_links_present")),
         "{plan:?}"
+    );
+    let from: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT branch, targets FROM record_links
+             WHERE kind = 'present' AND from_branch = ?1",
+        )
+        .unwrap()
+        .query_map(rusqlite::params!["br1"], |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        from.iter().any(|p| p.contains("record_links_present_from")),
+        "{from:?}"
     );
 }
 

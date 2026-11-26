@@ -18,7 +18,7 @@
 use std::collections::HashSet;
 
 use super::LogRec;
-use super::merge::unit_record_in;
+use super::candidates::unit_record_in;
 use crate::model::Project;
 use crate::ops::Op;
 use crate::ops::util::asset_file;

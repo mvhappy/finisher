@@ -18,7 +18,8 @@
 
 use std::collections::HashSet;
 
-use super::merge::{common_point, path_after, unit_record_in};
+use super::candidates::unit_record_in;
+use super::merge::{common_point, path_after};
 use super::origin::Roots;
 use super::{Lineage, LogView, candidates};
 use crate::branch::BranchIndex;

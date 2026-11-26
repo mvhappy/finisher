@@ -240,6 +240,8 @@ pub fn decode_with_reader(bytes: &[u8], reader_version: u32) -> Result<Segment, 
     // `check_record_format`); a pack may carry an older folder's records verbatim.
     if header.format_version < FORMAT_VERSION || !header.pack {
         check_records(&header, &frame.lines)?;
+    } else {
+        check_present_label(&header, &frame.lines)?;
     }
     match (&header.branch_record, header.branch == crate::MAIN) {
         (Some(_), true) => return Err(corrupt("a main segment names a branch record")),
@@ -300,6 +302,21 @@ fn check_records(header: &Header, lines: &[&[u8]]) -> Result<(), SegError> {
         {
             return Err(corrupt(e.message));
         }
+    }
+    Ok(())
+}
+
+/// A pack carries an older folder's records verbatim, so only its label is checked against its
+/// kinds: a `present` mark needs [`PRESENT_VERSION`] (#639).
+fn check_present_label(header: &Header, lines: &[&[u8]]) -> Result<(), SegError> {
+    if header.format_version >= PRESENT_VERSION {
+        return Ok(());
+    }
+    if kinds(lines).contains(&Some(fin_core::RecordKind::Present)) {
+        return Err(corrupt(format!(
+            "a format {} pack holds a present record, which needs format {PRESENT_VERSION}",
+            header.format_version
+        )));
     }
     Ok(())
 }

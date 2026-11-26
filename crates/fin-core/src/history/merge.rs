@@ -38,7 +38,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::json;
 
-use super::candidates::candidates;
+use super::candidates::{candidates, unit_record_in};
 use super::limits::MergeLimits;
 use super::origin::Roots;
 use super::review::ReviewEntry;
@@ -48,7 +48,7 @@ use crate::rebase::{
     Conflict, Conflicts, Mirrored, Prepared, PreparedRebase, Step, committed_footprints, reasons,
     rebase_prepared, steps_with_units,
 };
-use crate::record::{Link, Record, RecordKind};
+use crate::record::Link;
 use crate::replay::BoundIds;
 use crate::tx::{CommittedTx, Tx};
 
@@ -344,7 +344,7 @@ pub fn plan_merge_limited(
     let roots = Roots::new(log, &target_l, &source, &target)?;
     let dropped = super::dropped_for(log, &target_l)?;
     let mut cands = candidates(&source, &roots, &dropped);
-    let left = super::limits::apply(&mut cands, &source, &roots, from, &limits);
+    let mut left = super::limits::apply(&mut cands, &source, &roots, from, &limits);
     let mut paths = Paths::new(&source, &target, &roots)?.prepared();
     let binders = Binders::new(&source, &roots.source, &target, &roots.target);
     let (mut seq, mut head) = log.head(into)?;
@@ -359,7 +359,7 @@ pub fn plan_merge_limited(
             .iter()
             .map(|&(i, reason)| Conflict::new(&source[i].record.tx_id, 0, reason, None))
             .collect(),
-        not_included: super::limits::roots_of(&left, &roots),
+        not_included: Vec::new(),
         present: Vec::new(),
         marked: Vec::new(),
         placements: Vec::new(),
@@ -384,9 +384,19 @@ pub fn plan_merge_limited(
         paths.adopt(i);
         held.insert(&source[i].record.tx_id);
     }
-    for &i in &cands.picks {
+    // The candidates in order, with those `include` left out (within `sourceUpTo`): not
+    // copied, but marked when present or tied to a present one (#639: marking is no copy).
+    let limited: Vec<usize> = left
+        .iter()
+        .copied()
+        .filter(|&i| limits.in_bound(&source[i], from))
+        .collect();
+    let mut order: Vec<usize> = cands.picks.iter().chain(&limited).copied().collect();
+    order.sort_unstable();
+    for i in order {
         let src = &source[i];
         let r = &src.record;
+        let only_mark = limited.binary_search(&i).is_ok();
         // An undo, redo or revert of a record left out as present would undo or redo the
         // target's own edit of the same values: excluded, as one of a target record is.
         if unit_record_in(&source[..i], r, |t| held.contains(t)).is_some() {
@@ -395,6 +405,18 @@ pub fn plan_merge_limited(
             plan.marked.push(r.tx_id.clone());
             held.insert(&r.tx_id);
             skipped.insert(&r.tx_id);
+            left.retain(|&j| j != i);
+            continue;
+        }
+        if only_mark {
+            if super::same_file::held_by(&head, &r.intent.ops) {
+                paths.adopt(i);
+                plan.present.push(r.tx_id.clone());
+                plan.marked.push(r.tx_id.clone());
+                held.insert(&r.tx_id);
+                skipped.remove(r.tx_id.as_str());
+                left.retain(|&j| j != i);
+            }
             continue;
         }
         // An undo, redo or revert of a unit this merge does not copy would apply an inverse
@@ -500,6 +522,7 @@ pub fn plan_merge_limited(
             placements,
         });
     }
+    plan.not_included = super::limits::roots_of(&left, &roots);
     if let Some(sink) = explain {
         super::review::explain(&source, &roots, &plan, &left, sink);
     }
@@ -507,32 +530,6 @@ pub fn plan_merge_limited(
         return Err(all.into());
     }
     Ok(plan)
-}
-
-/// The first record of the units `r` addresses (an `undo`'s units, a `redo`'s undo, a
-/// `revert`'s merge group) among `before` (the source path before `r`) for which `pick`
-/// holds: units named in order, each unit's records oldest first. `None` for other kinds (a
-/// copy of an undo from another branch addresses nothing here).
-pub(super) fn unit_record_in(
-    before: &[LogRec],
-    r: &Record,
-    pick: impl Fn(&str) -> bool,
-) -> Option<String> {
-    let units: Vec<&str> = match r.kind {
-        RecordKind::Undo => r.undoes.iter().flatten().map(String::as_str).collect(),
-        RecordKind::Redo => r.redoes.iter().map(String::as_str).collect(),
-        RecordKind::Revert => r.reverts.iter().map(String::as_str).collect(),
-        _ => return None,
-    };
-    units.into_iter().find_map(|u| {
-        before
-            .iter()
-            .map(|b| &b.record)
-            .filter(|b| b.tx_id == u || b.merge_id.as_deref() == Some(u))
-            .map(|b| b.tx_id.as_str())
-            .find(|t| pick(t))
-            .map(str::to_string)
-    })
 }
 
 /// `c`, as `DEPENDS_ON_SKIPPED` when the record it blames is a skipped candidate (its inverse

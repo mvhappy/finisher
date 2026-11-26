@@ -252,3 +252,31 @@ fn marks_split_at_the_id_limit() {
     assert!(!RecordKind::Present.has_ops() && !RecordKind::Present.is_content());
     assert!(Link::present_marks("m1", "br", vec![]).is_empty());
 }
+
+/// A review merge names what it copies (`include`) and never lists a record the target already
+/// holds; the planner still marks such a record (and an undo tied to it) within `sourceUpTo`,
+/// as marking copies nothing (#639 review B1). Past `sourceUpTo` it is left for a later merge.
+#[test]
+fn a_merge_limited_by_include_still_marks_what_is_present() {
+    use fin_core::history::{MergeLimits, plan_merge_limited};
+    use std::collections::BTreeSet;
+    let log = hash_undone_on_source();
+    let none = BTreeSet::new();
+    let plan = |up_to: Option<u64>| {
+        let limits = MergeLimits {
+            include: Some(&none),
+            source_up_to: up_to,
+        };
+        plan_merge_limited(&log, "br", "main", "bob", "m1", false, limits, None).unwrap()
+    };
+    let all = plan(None);
+    assert!(all.planned.is_empty(), "{all:?}");
+    assert_eq!(all.marked, ["h-br", "u-br"]);
+    assert_eq!(all.present, ["h-br"]);
+    assert!(all.not_included.is_empty(), "{all:?}");
+    // `sourceUpTo` below the undo: the hash is marked, the undo is not included.
+    let h = log.records("br", 0, u64::MAX >> 1).unwrap()[0].seq;
+    let bounded = plan(Some(h));
+    assert_eq!(bounded.marked, ["h-br"]);
+    assert_eq!(bounded.not_included, ["u-br"]);
+}

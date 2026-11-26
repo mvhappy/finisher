@@ -125,7 +125,7 @@ pub enum Link {
     /// already present on this record's branch (its file facts held by the target's own
     /// records), with the undos, redos and reverts it excluded because of them (#639). Counts
     /// as the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,
-    /// non-empty ([`Link::new_present`]); record format 5 ([`super::PRESENT_FORMAT`]).
+    /// non-empty ([`Link::present_marks`]); record format 5 ([`super::PRESENT_FORMAT`]).
     Present {
         merge_id: String,
         from: String,

@@ -11,7 +11,10 @@
 //! along the lineage as `drop` marks are, so a branch forked after a mark inherits it; from
 //! the records alone, so a writer, a follower and a rebuild agree.
 
+use std::collections::{BTreeSet, HashSet};
+
 use super::merge::TO_HEAD;
+use super::origin::MAX_CHAIN;
 use super::{Lineage, LogView};
 use crate::error::CoreError;
 use crate::record::{Link, RecordKind};
@@ -37,6 +40,28 @@ pub fn named_from_records<L: LogView + ?Sized>(
                 out.extend(present);
             }
         }
+    }
+    Ok(out)
+}
+
+/// The origin roots of what the `present` records on `lineage` name ([`named_from_records`],
+/// each id's `origin` chain followed while the log holds the record, as `origin::root` does;
+/// a chain that loops or runs past `MAX_CHAIN` stops there): the default of
+/// [`LogView::present_on`].
+pub fn roots_from_records<L: LogView + ?Sized>(
+    log: &L,
+    lineage: &Lineage,
+) -> Result<BTreeSet<String>, CoreError> {
+    let mut out = BTreeSet::new();
+    for mut id in named_from_records(log, lineage)? {
+        let mut seen = HashSet::new();
+        while seen.insert(id.clone()) && seen.len() <= MAX_CHAIN {
+            match log.find(&id)?.and_then(|r| r.record.origin) {
+                Some(o) => id = o,
+                None => break,
+            }
+        }
+        out.insert(id);
     }
     Ok(out)
 }

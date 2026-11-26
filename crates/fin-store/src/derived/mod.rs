@@ -357,7 +357,7 @@ struct IndexLog<'a> {
     /// [`LogView::drops_on`] answers, by lineage: the pairs of one target share it.
     drops: std::cell::RefCell<BTreeMap<Segs, Vec<DropMark>>>,
     /// [`LogView::present_on`] answers, by lineage, as `drops`.
-    present: std::cell::RefCell<BTreeMap<Segs, Vec<String>>>,
+    present: std::cell::RefCell<BTreeMap<Segs, BTreeSet<String>>>,
 }
 
 /// A lineage's segments ([`Lineage::segs`]), as a cache key.
@@ -479,15 +479,15 @@ impl LogView for IndexLog<'_> {
         Ok(marks)
     }
 
-    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
+    fn present_on(&self, lineage: &Lineage) -> Result<BTreeSet<String>, CoreError> {
         if let Some(hit) = self.present.borrow().get(&lineage.segs) {
             return Ok(hit.clone());
         }
-        let named = crate::present_marks::named(self.conn, lineage, self.links)?;
+        let roots = crate::present_marks::roots(self.conn, lineage, self.links)?;
         self.present
             .borrow_mut()
-            .insert(lineage.segs.clone(), named.clone());
-        Ok(named)
+            .insert(lineage.segs.clone(), roots.clone());
+        Ok(roots)
     }
 }
 

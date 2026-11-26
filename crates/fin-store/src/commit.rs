@@ -221,6 +221,18 @@ fn plan(
     {
         return Err(head_moved(tx, expected, head.rev).into());
     }
+    if opts.active_only && crate::branch::index::get(txn, &tx.branch)?.is_some_and(|i| i.merged) {
+        return Err(CoreError::new(
+            "CONFLICT",
+            format!(
+                "branch {} is merged: the commit asked for an active branch",
+                tx.branch
+            ),
+        )
+        .with_details(json!({ "reason": "branchMerged", "txId": tx.tx_id, "branch": tx.branch }))
+        .with_fix("commit it on an active branch, or without activeOnly")
+        .into());
+    }
     if tx.base_rev > head.rev {
         return Err(CoreError::new("BASE_REV_AHEAD", format!("baseRev {} is ahead of head {}", tx.base_rev, head.rev))
             .with_details(json!({ "txId": tx.tx_id, "baseRev": tx.base_rev, "head": head.rev, "branch": tx.branch }))
@@ -321,6 +333,10 @@ pub struct CommitOpts {
     /// write lock as a base's generation is, against `seenRev`. Required with `seenRev`;
     /// ignored without one (`branch::seen_window::check_cursor` says why).
     pub seen_generation: Option<Generation>,
+    /// Refuse the commit on a branch that is `merged` (`CONFLICT {reason: branchMerged}`),
+    /// checked in the write transaction: the server's own file facts (#639), which must not make
+    /// a merged branch active again, whenever a merge lands.
+    pub active_only: bool,
 }
 
 /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4): the store's refusal

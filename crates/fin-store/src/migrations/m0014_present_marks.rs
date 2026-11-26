@@ -4,8 +4,10 @@
 //!
 //! - sets `meta` `formatVersion` and `minReaderVersion` to `"14"` (the runner sets
 //!   `user_version` 14);
-//! - adds the partial index `record_links_present` on `record_links (branch, seq)` for the
-//!   kind `present`: the marks along a lineage are a probe of it, not a scan of its links.
+//! - adds the partial indexes `record_links_present` on `record_links (branch, seq)` and
+//!   `record_links_present_from` on `record_links (from_branch)`, both for the kind `present`:
+//!   the marks along a lineage, and those a source's undo stacks read as merged away, are a
+//!   probe, not a scan of the links.
 //!
 //! No data rewritten. A merge now writes a `present` record (record format 5) and the
 //! derived `merged` flags count it as the merge (arch D39: a changed derived computation needs
@@ -17,9 +19,10 @@ use rusqlite::Transaction;
 
 use crate::StoreError;
 
-/// The index (module docs), as a fresh database creates it too (`crate::db`).
+/// The indexes (module docs), as a fresh database creates them too (`crate::db`).
 pub(crate) const PRESENT_INDEX: &str = "
 CREATE INDEX IF NOT EXISTS record_links_present ON record_links (branch, seq) WHERE kind = 'present';
+CREATE INDEX IF NOT EXISTS record_links_present_from ON record_links (from_branch) WHERE kind = 'present';
 ";
 
 pub(super) fn run(txn: &Transaction<'_>) -> Result<(), StoreError> {

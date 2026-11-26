@@ -118,7 +118,7 @@ impl Roots {
         source: &[LogRec],
         target: &[LogRec],
     ) -> Result<Roots, CoreError> {
-        let named = log.present_on(target_l)?;
+        let marked = log.present_on(target_l)?;
         let known = Known::new(log, [source, target]);
         let log: &dyn LogView = &known;
         let target_roots: Vec<String> = target
@@ -126,14 +126,7 @@ impl Roots {
             .map(|t| root_of(log, t))
             .collect::<Result<_, _>>()?;
         let copied: HashSet<&str> = target_roots.iter().map(String::as_str).collect();
-        let mut marked: HashSet<String> = HashSet::new();
-        for id in named {
-            let root = match log.find(&id)? {
-                Some(r) => root_of(log, &r)?,
-                None => id,
-            };
-            marked.insert(root);
-        }
+
         let mut ties = Ties {
             log,
             target_l,
@@ -352,7 +345,10 @@ impl LogView for Known<'_> {
         self.log.drops_on(lineage)
     }
 
-    fn present_on(&self, lineage: &Lineage) -> Result<Vec<String>, CoreError> {
+    fn present_on(
+        &self,
+        lineage: &Lineage,
+    ) -> Result<std::collections::BTreeSet<String>, CoreError> {
         self.log.present_on(lineage)
     }
 
