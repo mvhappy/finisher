@@ -157,7 +157,7 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 **Files:** `lease/scheduler.rs` (new: the one thread, the deadline), `lease/beat.rs`, `lease/heartbeat.rs` (214: the beat step beside today's per-lease loop, which stays for the project lease until Task 5a), `lease/server_lock.rs` (68: `beat.lock` beside `lease.lock`; `same_host` goes in Task 5a), `lease/mod.rs` (594: split `Params`/`LeaseState` out first), `open.rs:310-321`; tests `tests/lease_beat.rs` (new).
 
-- [ ] **Failing tests:**
+- [x] **Failing tests:**
   - **one scheduler thread for N held leases** (§4.9.6): with 1, 3 and 10 held branch leases (through the authority, not the store), the process has exactly one `fin-lease-beat` thread per open project (counted through a test hook, not by OS thread listing); two open projects have two;
   - the thread beats every 5 s (60 s sync): re-probe if due, the shared fence pass (Task 4; here a stub that passes), the in-memory deadline, rewrite the beat with `beat + 1` and read it back, then the due idle releases (Task 5);
   - **`SERVER_ID_SHARED` from a beat with a foreign run** (§4.9.6): a read-back naming another `run` loses every lease of the project and raises today's twin state (`devices/twin.rs`);
@@ -165,12 +165,21 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
   - `beat.lock` (`<server-data>/projects/<id>/beat.lock`) is held by one process for its life; a second process of the same server data does not beat (follows); a new `run` in the beat file proves the previous process gone;
   - **the restart shortcut per branch** (§4.9.3, §4.9.6): a record naming our server with another `run` and a free `beat.lock` → re-taken at once at a fresh epoch when the branch has unexported rows, released at open otherwise;
   - **the shortcut only after the copy-class renewal** (judge, 2026-11-26): a server data directory copied to another machine (`otherMachine`; also `otherDirectory`, `sharedId`) opens, the renewal mints a new id first, and the record naming the old id is **not** re-taken by the shortcut (it is judged like any other server's record, by the beat); a test that runs the shortcut with the renewal skipped (a test hook) shows the double holder this ordering prevents.
-- [ ] **Implement.** For branch leases, a lease is an entry in the scheduler's table, not a thread; `Drop` of a `HeldLease` removes its entry (letting go, as today). The restart shortcut is `beat.lock` free + our (hashed) server id + a different `run`, evaluated after the renewal (the open path asserts the order). The store's project lease keeps its thread until Task 5a.
-- [ ] **Done:** `cargo test -p fin-store --test lease_beat --test lease_branch`, and the lease regression set.
+- [x] **Implement.** For branch leases, a lease is an entry in the scheduler's table, not a thread; `Drop` of a `HeldLease` removes its entry (letting go, as today). The restart shortcut is `beat.lock` free + our (hashed) server id + a different `run`, evaluated after the renewal (the open path asserts the order). The store's project lease keeps its thread until Task 5a.
+- [x] **Done:** `cargo test -p fin-store --test lease_beat --test lease_branch`, and the lease regression set.
+
+**Built notes (Task 3).**
+- *No split:* `lease/mod.rs` was 540 lines (`Params` had moved to `lease/params.rs` earlier) and grows by two lines; `LeaseState` stays.
+- *The table* (`lease/scheduler/mod.rs`): one per folder, device hash and run (a process-global map of weak handles), so two authorities of one server in a process share it. A `BranchLease` is an entry; releasing or losing it removes the entry. Dropping it while held lets it go (its fence refuses at once) but keeps the entry, beaten for, until no fence of it remains; then step 5 (`lease/scheduler/let_go.rs`) writes its release after the release's looks (review fix B: before, a dropped lease's record stayed fresh under the table's beat and other servers found it held for as long as the table beat; releasing in `drop` would reopen #429's in-flight-export window). A fenced table writes no such release. The thread starts with the first entry and beats only while the table is not empty (an idle table has no deadline; the acquisition that refills it restarts the deadline at its stamp). The first beat comes at once. The beat counter goes on from our beat file (any run). Once the deadline passes or a twin is found the table is fenced for good: its thread ends and the next acquisition makes a new table. `beat.lock` is one hold per lock path and run (`server_lock::hold_beat`, an `Arc` in a process-global map of weak handles) shared by every table of the run on it and so by every lease and fence of them; it goes only with the last (review fix A: it used to go when a fenced table's thread ended, while that process and its lease objects lived, so another process of the server data took the branch at once by the shortcut). A fenced table's successor in the process shares the hold instead of finding it busy. The authority keeps the table it joined for its life (`with_beat_lock`), so `beat.lock` is held while the project is open, once a branch attempt was made.
+- *Twins:* a read-back under another run marks the id shared (`server_id::mark_shared`, the `server-data` path comes with `BeatLock`), so every store open under it refuses writes as today and the next open renews it (`sharedId`).
+- *`BeatLock`:* `BeatLock::after_renewal(server_data, data_dir, &ServerIdentity, local)` is the only public constructor (plus the test hook `skipping_renewal_for_test`), and `ServerIdentity`'s fields are private (getters `id`, `renewed`, `renewed_reason`, `shortcut_ok`; review fix D): only `server_identity` (which runs the renewal) makes one that may serve the shortcut, and the crate's rebuild paths make theirs through `ServerIdentity::without_shortcut`; that is how the open path asserts the order. The shortcut serves only a holder whose id is the identity's (tested: `the_restart_shortcut_serves_only_the_id_the_renewal_left`). `open.rs` gives the store's authority its project id and `beat.lock`; the store still takes only the project lease (Task 5a).
+- *The shortcut* is a verdict in the branch contender (our hash, another run, not released, `beat.lock` ours and `shortcut`) → re-taken at a fresh epoch through a claim. "Released at open otherwise" is `FolderLeaseAuthority::restart(who, unexported)` (`lease/branch/restart.rs`): each of our records of another run is attempted once, kept when the branch has unexported rows, else released, so the release is the re-take's record marked released (a release needs a lease). Task 5a/6 calls it from the open path.
+- *Fence pass and idle releases:* step 2 of the beat is empty until Task 4; each lease's own check still does its looks. Step 5 holds only the let-go releases (above) until Task 5 adds the idle ones; it runs every poll, not only after a beat.
+- *Gate:* `tests/folder_io_gate.rs` lists the scheduler's beat write/read-back and the restart listing (class `Lease`); a branch lease's release write moved with its looks to `lease/branch/ours.rs` (`Ours::mark_released`), which the let-go release shares.
 
 ## Task 4: the shared fence pass
 
-**Files:** `lease/authority.rs` (the new method), `lease/fence.rs` (131), `lease/scheduler.rs`, `lease/handle.rs` (55), `tests/seam_support/mem_lease.rs` (the double implements it); tests `tests/lease_fence_pass.rs` (new).
+**Files:** `lease/authority.rs` (the new method), `lease/fence.rs` (131), `lease/scheduler/mod.rs`, `lease/handle.rs` (55), `tests/seam_support/mem_lease.rs` (the double implements it); tests `tests/lease_fence_pass.rs` (new).
 
 - [ ] **Failing tests:**
   - **one listing per fence pass whatever N** (§4.9.6): a counting hook on the folder authority sees one uncached listing of `leases/` and N record reads per pass for N = 1, 5, 20;
@@ -183,7 +192,7 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 ## Task 5: idle release, the activity signal, the release retry
 
-**Files:** `lease/authority.rs` (`HeldLease` activity/binding signal), `lease/release.rs` (143), `lease/scheduler.rs`; tests `tests/lease_idle.rs` (new).
+**Files:** `lease/authority.rs` (`HeldLease` activity/binding signal), `lease/release.rs` (143), `lease/scheduler/{mod,let_go}.rs`; tests `tests/lease_idle.rs` (new).
 
 - [ ] **Failing tests** (§4.9.6 "idle release after its window and never while bound or unexported"):
   - a held lease with no commit, no unexported row, no write in flight and no binding for 6 beats (30 s; 10 beats, 10 min, on sync) is released by the release write (§3.5 "Release on a clean close", per branch);
@@ -191,7 +200,7 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
   - **a lease with a pending gate is not idle-released** (D2; the gate itself is Task 7's, here an activity flag the store will set);
   - a release whose write failed is retried at the next beat, and until it lands the lease reads as held (§4.9.3 step 5); the retry is the authority's (`HeldLease::release`'s doc), not the store's;
   - re-taking one's own released record needs no directory-cache wait (§4.9.3, checked in Task 7's gate test too).
-- [ ] **Implement.** `HeldLease` gains an activity signal (a trait object the store implements, or counters the store sets: the implementer's choice); it must keep the authority free of database access.
+- [ ] **Implement.** `HeldLease` gains an activity signal (a trait object the store implements, or counters the store sets: the implementer's choice); it must keep the authority free of database access. Step 5 already exists (`lease/scheduler/let_go.rs`, Task 3's review fix): the table's pending-release set of leases dropped while held, released once no fence of them remains. Task 5 extends step 5 with the idle releases beside it (and may move that set's retry under the release retry here).
 - [ ] **Done:** `cargo test -p fin-store --test lease_idle`, and the lease regression set.
 
 ## Task 5a: the switch — the store takes `main` through `leases/`

@@ -4,12 +4,14 @@
 
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::Arc;
 
 use super::super::acquire::publish::{create_record, remove_old_temps, replace_placeholder};
 use super::super::claim;
 use super::super::clock::counted_server_ms;
 use super::super::record::{self, BranchRecord, Seen};
 use super::super::registry;
+use super::super::scheduler::Handle;
 use super::super::{LeaseLost, LeaseState, Previous};
 use super::{BranchContender, BranchLease, Expected};
 use crate::fsio;
@@ -22,6 +24,7 @@ impl BranchContender {
         &mut self,
         expected: Expected,
         floor_of_data: &mut dyn FnMut() -> Result<u64, LeaseLost>,
+        sched: &Arc<Handle>,
     ) -> Result<BranchLease, LeaseState> {
         self.evidence = None;
         let mono = self.params.clock.clone();
@@ -185,6 +188,7 @@ impl BranchContender {
             self.params.clone(),
             self.clock.clone(),
             stamped,
+            sched.clone(),
         ))
     }
 

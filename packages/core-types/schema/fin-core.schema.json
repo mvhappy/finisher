@@ -24241,7 +24241,7 @@
           "type": "object"
         },
         {
-          "description": "Today's behaviour (Landlock alone), with `SANDBOX_SOCKETS_EXPOSED`.",
+          "description": "No namespace: the seccomp filter alone refuses Unix sockets (plan 7C Task 4); no warning.",
           "properties": {
             "kind": {
               "const": "unavailable",

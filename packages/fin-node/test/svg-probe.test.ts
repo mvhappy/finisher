@@ -56,7 +56,9 @@ describe("an SVG probe is a sniff", () => {
     expect(p.fingerprint).toMatch(/^fp2:/);
     expect(readFileSync(stage).equals(bytes)).toBe(true);
     // The old pre-pass took 1.3–50 s and up to 4 GB here; a sniff and a copy take milliseconds.
-    expect(ms).toBeLessThan(500);
+    // Wall-clock, so load-sensitive (the repository pattern, #281: 641 ms at load 9): 500 ms only
+    // with `FIN_STRICT_TIMING=1` (a quiet machine), else 5 s, still far below the old pre-pass.
+    expect(ms).toBeLessThan(process.env.FIN_STRICT_TIMING === "1" ? 500 : 5_000);
     expect(grew).toBeLessThan(48);
   });
 

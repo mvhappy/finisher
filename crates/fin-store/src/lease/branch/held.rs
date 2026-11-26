@@ -1,60 +1,53 @@
 //! [`BranchLease`]: one branch's lease, held (module docs of [`super`]).
 //!
-//! Until the beat and its scheduler (plan Task 3) nothing renews it: it self-fences at its
-//! acquisition + 2×TTL, and others judge it by its record's `stampServerMs` (no beat), so it
-//! goes stale for them only after it fenced itself. Its fence ([`BranchLease::check`]) is the
+//! It is an entry in its server's table for the project ([`super::super::scheduler`]), whose
+//! beat keeps it alive: it is lost when the table's one self-fence deadline passes (the last
+//! beat that passed every step + 2×TTL) or the beat finds a twin (`SERVER_ID_SHARED`), and
+//! others judge it by that beat. Releasing or losing it removes its entry. Dropping it while
+//! held lets it go: its fence refuses from then on, and its entry waits in the table until no
+//! fence of it remains, when the beat thread writes its release ([`Dropped`]; never in `drop`
+//! itself, which would release under an export still past its fence, #429).
+//! Its fence ([`BranchLease::check`]) is the
 //! project lease's looks over the branch's own files (`super::super::fence`): the record must
 //! still name this server's device hash, run and epoch, and no claim of the branch above the
 //! epoch may be younger than stale-after. A look that cannot tell refuses the write only
 //! ([`LeaseLost::transient`]). Task 4's shared fence pass replaces this per-lease check.
 
 use std::any::Any;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use super::super::authority::{HeldLease, LeaseFence};
-use super::super::claim;
 use super::super::clock::{ServerClock, lock};
-use super::super::names::{self, Claims};
-use super::super::record::{self, BranchRecord, Seen};
+use super::super::names;
+use super::super::record::BranchRecord;
 use super::super::registry;
+use super::super::scheduler::{Handle, LetGo};
 use super::super::{LeaseLost, LeaseState, Params, Previous};
-use crate::fsio;
+use super::ours::{Look, Ours};
 
-/// A held branch lease (module docs). Dropping it lets the lease go without releasing it
-/// (others wait out its staleness); [`BranchLease::release`] marks it released.
+/// A held branch lease (module docs). Dropping it lets the lease go, released by the beat once
+/// no fence of it remains; [`BranchLease::release`] marks it released at once.
 pub struct BranchLease {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    /// `.finisher/leases/`.
-    dir: PathBuf,
-    branch: String,
+    ours: Arc<Ours>,
     key: registry::Key,
-    mine: BranchRecord,
     previous: Previous,
-    params: Params,
-    clock: ServerClock,
     /// Every look at and write of the record, so a check never reads half of the release.
     io: Mutex<()>,
     status: Mutex<Status>,
     /// Dropped or released: its fence refuses from now on.
     let_go: AtomicBool,
+    /// The table this lease is an entry of, which beats for it.
+    sched: Arc<Handle>,
 }
 
 struct Status {
     lost: Option<String>,
-    /// The monotonic instant the acquisition stamped (Task 3's beat moves it).
-    last_ok: Instant,
-}
-
-/// Why a look refused (as `super::super::fence::Fence`).
-enum Look {
-    Lost(String),
-    Unsure(String),
 }
 
 impl BranchLease {
@@ -67,34 +60,46 @@ impl BranchLease {
         params: Params,
         clock: ServerClock,
         stamped: Instant,
+        sched: Arc<Handle>,
     ) -> BranchLease {
         let (key, _) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
-        BranchLease {
+        // A table fenced since this attempt joined it: the lease is lost from the start.
+        let lost = sched.register(branch, mine.epoch, stamped).err();
+        let lease = BranchLease {
             inner: Arc::new(Inner {
-                dir: dot.join(names::LEASES_DIR),
-                branch: branch.to_string(),
-                key,
-                mine,
-                previous,
-                params,
-                clock,
-                io: Mutex::new(()),
-                status: Mutex::new(Status {
-                    lost: None,
-                    last_ok: stamped,
+                ours: Arc::new(Ours {
+                    dir: dot.join(names::LEASES_DIR),
+                    branch: branch.to_string(),
+                    mine,
+                    params,
+                    clock,
                 }),
+                key,
+                previous,
+                io: Mutex::new(()),
+                status: Mutex::new(Status { lost: None }),
                 let_go: AtomicBool::new(false),
+                sched,
             }),
+        };
+        if let Some(reason) = lost {
+            lease.inner.set_lost(reason);
         }
+        lease
+    }
+
+    /// The table that beats for this lease (counters and test hooks).
+    pub fn scheduler(&self) -> &Arc<Handle> {
+        &self.inner.sched
     }
 
     pub fn epoch(&self) -> u64 {
-        self.inner.mine.epoch
+        self.inner.ours.mine.epoch
     }
 
     /// The branch this lease covers.
     pub fn branch(&self) -> &str {
-        &self.inner.branch
+        &self.inner.ours.branch
     }
 
     /// What this acquisition replaced ([`Previous`]; its ids are device hashes).
@@ -134,52 +139,75 @@ impl BranchLease {
         }
         inner.set_lost("released".to_string());
         inner.let_go.store(true, Ordering::SeqCst);
-        let path = inner.path();
-        if crate::reserved::no_links(&inner.dir).is_err() {
-            return false;
-        }
-        let mut released = inner.mine.clone();
-        released.released = true;
-        let bytes = record::encode_branch(&released);
-        if fsio::write_in_place(&path, &bytes).is_err() {
-            let _ = fsio::write_in_place(&path, &record::encode_branch(&inner.mine));
-            return false;
-        }
-        matches!(record::read_branch_settled(&path), Ok(Seen::Valid(r)) if r == released)
+        inner.ours.mark_released()
     }
 }
 
 impl Drop for BranchLease {
+    /// Lets the lease go (its fence refuses from now on). Held until now (neither released nor
+    /// lost), its entry stays in the table, beaten for, until the beat thread finds no fence of
+    /// it left and writes its release ([`Dropped`]).
     fn drop(&mut self) {
-        self.inner.let_go.store(true, Ordering::SeqCst);
-        registry::stopped(&self.inner.key, self.inner.mine.epoch);
+        let inner = &self.inner;
+        inner.let_go.store(true, Ordering::SeqCst);
+        let (branch, epoch) = (&inner.ours.branch, inner.ours.mine.epoch);
+        let held = lock(&inner.status).lost.is_none();
+        registry::stopped(&inner.key, epoch);
+        if held {
+            let dropped = Dropped {
+                ours: inner.ours.clone(),
+                lease: Arc::downgrade(inner),
+            };
+            inner.sched.let_go(branch, epoch, Box::new(dropped));
+        } else {
+            inner.sched.unregister(branch, epoch);
+        }
+    }
+}
+
+/// A lease dropped while held, waiting in its table for its release (module docs).
+struct Dropped {
+    ours: Arc<Ours>,
+    /// Gone once neither the lease nor any fence of it remains.
+    lease: Weak<Inner>,
+}
+
+impl LetGo for Dropped {
+    fn ready(&self) -> bool {
+        self.lease.strong_count() == 0
+    }
+
+    /// The release, after the same looks as [`BranchLease::release`]: done once marked, or once
+    /// the record is not ours any more; tried again when a look cannot tell or the write fails.
+    fn release(&self) -> bool {
+        match self.ours.verify().and_then(|()| self.ours.no_newer_claim()) {
+            Ok(()) => self.ours.mark_released(),
+            Err(Look::Lost(_)) => true,
+            Err(Look::Unsure(_)) => false,
+        }
     }
 }
 
 impl std::fmt::Debug for BranchLease {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BranchLease")
-            .field("branch", &self.inner.branch)
-            .field("epoch", &self.inner.mine.epoch)
+            .field("branch", &self.inner.ours.branch)
+            .field("epoch", &self.inner.ours.mine.epoch)
             .field("state", &self.state())
             .finish()
     }
 }
 
 impl Inner {
-    fn path(&self) -> PathBuf {
-        self.dir.join(names::branch_record(&self.branch))
-    }
-
+    /// Lost before, or the table's one deadline passed (or it found a twin).
     fn deadline(&self) -> Result<(), LeaseLost> {
-        let now = self.params.clock.now();
+        let table = self.sched.deadline();
         let mut s = lock(&self.status);
-        if s.lost.is_none() && now >= s.last_ok + self.params.self_fence {
-            s.lost = Some(format!(
-                "self-fenced: no successful beat for {} s",
-                self.params.self_fence.as_secs()
-            ));
-            registry::stopped(&self.key, self.mine.epoch);
+        if let (None, Err(reason)) = (&s.lost, table) {
+            s.lost = Some(reason);
+            registry::stopped(&self.key, self.ours.mine.epoch);
+            self.sched
+                .unregister(&self.ours.branch, self.ours.mine.epoch);
         }
         match &s.lost {
             Some(reason) => Err(LeaseLost {
@@ -194,7 +222,9 @@ impl Inner {
         let mut s = lock(&self.status);
         if s.lost.is_none() {
             s.lost = Some(reason);
-            registry::stopped(&self.key, self.mine.epoch);
+            registry::stopped(&self.key, self.ours.mine.epoch);
+            self.sched
+                .unregister(&self.ours.branch, self.ours.mine.epoch);
         }
         LeaseLost {
             transient: false,
@@ -209,7 +239,7 @@ impl Inner {
 
     fn check_locked(&self) -> Result<u64, LeaseLost> {
         self.deadline()?;
-        match self.verify().and_then(|()| self.no_newer_claim()) {
+        match self.ours.verify().and_then(|()| self.ours.no_newer_claim()) {
             Ok(()) => {}
             Err(Look::Lost(reason)) => return Err(self.set_lost(reason)),
             Err(Look::Unsure(reason)) => {
@@ -220,55 +250,7 @@ impl Inner {
             }
         }
         self.deadline()?;
-        Ok(self.mine.epoch)
-    }
-
-    /// The record still names this lease: our device hash, run and epoch, not released.
-    fn verify(&self) -> Result<(), Look> {
-        let what = format!("{}'s lease record", self.branch);
-        match record::read_branch_settled(&self.path()) {
-            Err(e) => Err(Look::Unsure(format!("{what} is unreadable: {e}"))),
-            Ok(Seen::Missing) => Err(Look::Lost(format!("{what} is missing"))),
-            Ok(Seen::Placeholder) => Err(Look::Unsure(format!("{what} reads empty"))),
-            Ok(Seen::Corrupt(_)) => Err(Look::Unsure(format!(
-                "{what} fails its checksum (damaged, torn, or being rewritten by another server)"
-            ))),
-            Ok(Seen::Valid(r)) if r == self.mine => Ok(()),
-            Ok(Seen::Valid(r)) => Err(Look::Lost(format!(
-                "{what} now names {} (run {}) at epoch {}{}; this lease was epoch {}",
-                r.server_id,
-                r.run,
-                r.epoch,
-                if r.released { ", released" } else { "" },
-                self.mine.epoch
-            ))),
-        }
-    }
-
-    /// No claim of the branch above our epoch younger than stale-after (an unknown age counts
-    /// as young), as the project lease's (`super::super::fence`).
-    fn no_newer_claim(&self) -> Result<(), Look> {
-        let claims = Claims::Branch(&self.branch);
-        let found = claim::list_in(&self.dir, claims)
-            .map_err(|e| Look::Unsure(format!("cannot list {}: {e}", self.dir.display())))?;
-        let server_now = self.clock.now_server_ms(self.params.clock.now());
-        let stale_ms = i64::try_from(self.params.stale_after.as_millis()).unwrap_or(i64::MAX);
-        let young = |c: &claim::ClaimFile| match (server_now, c.server_ms) {
-            (Some(now), Some(m)) => now - m <= stale_ms,
-            _ => true,
-        };
-        match found
-            .iter()
-            .rev()
-            .find(|c| c.epoch > self.mine.epoch && young(c))
-        {
-            Some(c) => Err(Look::Lost(format!(
-                "a newer claim {} exists; this lease was epoch {}",
-                claims.name(c.epoch),
-                self.mine.epoch
-            ))),
-            None => Ok(()),
-        }
+        Ok(self.ours.mine.epoch)
     }
 }
 
@@ -335,7 +317,7 @@ impl LeaseFence for BranchFence {
 
     fn quick_check(&self) -> Result<u64, LeaseLost> {
         self.let_go()?;
-        self.0.deadline().map(|()| self.0.mine.epoch)
+        self.0.deadline().map(|()| self.0.ours.mine.epoch)
     }
 
     fn is(&self, lease: &dyn HeldLease) -> bool {

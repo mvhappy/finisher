@@ -18,7 +18,10 @@
 //! What stage 3 (#216, sub-project 4 §4.9.3) adds, recorded so it does not re-cut the trait:
 //! [`LeaseScope::Branch`] (built, Task 2: [`super::branch`], on `.finisher/leases/`; the
 //! authority needs the project id, [`FolderLeaseAuthority::for_project`], to name this server
-//! by its device hash); one method on [`LeaseAuthority`] for the shared fence pass over a set
+//! by its device hash); the beat and its table per project (built, Task 3:
+//! [`super::scheduler`]; the authority keeps the table it joined, and `beat.lock` with it, for
+//! its life, [`FolderLeaseAuthority::with_beat_lock`]; the restart shortcut at open,
+//! [`FolderLeaseAuthority::restart`]); one method on [`LeaseAuthority`] for the shared fence pass over a set
 //! of held leases; idle release as a [`HeldLease`] policy inside the local authority.
 //!
 //! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
@@ -43,10 +46,12 @@ use std::time::Duration;
 
 use fin_core::CoreError;
 
-use super::branch::BranchContender;
+use super::branch::{self, BranchContender, Keep};
 pub use super::handle::FolderLeaseFence;
 use super::refusal::refused;
-use super::{Contender, Lease, LeaseLost, LeaseState, Params, Previous, ServerLock, names};
+use super::{
+    BeatLock, Contender, Lease, LeaseLost, LeaseState, Params, Previous, ServerLock, names,
+};
 
 /// What a lease covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +177,13 @@ pub struct FolderLeaseAuthority {
     lock: Option<ServerLock>,
     /// The project's id: a branch's lease files name this server by its device hash in it.
     project_id: Option<String>,
+    /// `beat.lock`, taken by every branch attempt ([`BeatLock`]).
+    beat_lock: Option<BeatLock>,
+    /// The process run branch leases are taken as (`None`: [`branch::process_run`]).
+    run: Option<String>,
+    /// The table this authority's branch attempts joined, kept while it lives (shared by
+    /// clones).
+    table: Keep,
 }
 
 impl FolderLeaseAuthority {
@@ -181,7 +193,56 @@ impl FolderLeaseAuthority {
             params,
             lock,
             project_id: None,
+            beat_lock: None,
+            run: None,
+            table: Keep::default(),
         }
+    }
+
+    /// The same, with `beat.lock` for its branch leases (the beat's one writer per server data,
+    /// and the restart shortcut where the lock allows it).
+    pub fn with_beat_lock(mut self, lock: BeatLock) -> FolderLeaseAuthority {
+        self.beat_lock = Some(lock);
+        self
+    }
+
+    /// The same, taking branch leases as process run `run` (a test standing in for another
+    /// process, or a harness): a server-id-shaped ULID.
+    pub fn with_run(mut self, run: &str) -> FolderLeaseAuthority {
+        self.run = Some(run.to_string());
+        self
+    }
+
+    fn run(&self) -> &str {
+        self.run.as_deref().unwrap_or_else(|| branch::process_run())
+    }
+
+    /// The restart shortcut at open, per branch (spec 4 §4.9.3; `branch::restart`): every
+    /// record naming `who` under another run is attempted once; with the shortcut it is
+    /// re-taken at a fresh epoch, then kept when `unexported(branch)` and released otherwise.
+    /// The leases kept, by branch. Call it only with the identity's id the renewal left (the
+    /// order [`BeatLock::after_renewal`] carries).
+    pub fn restart(
+        &self,
+        who: &Holder,
+        unexported: &mut dyn FnMut(&str) -> bool,
+    ) -> Vec<(String, Box<dyn HeldLease>)> {
+        let Some(project_id) = &self.project_id else {
+            return Vec::new();
+        };
+        let r = branch::Restart {
+            dot: &self.dot,
+            project_id,
+            server_id: &who.server_id,
+            run: self.run(),
+            params: &self.params,
+            lock: self.beat_lock.as_ref(),
+            keep: Some(self.table.clone()),
+        };
+        branch::restart(&r, unexported)
+            .into_iter()
+            .map(|(b, l)| (b, Box::new(l) as Box<dyn HeldLease>))
+            .collect()
     }
 
     /// The same, for project `project_id`: needed by [`LeaseScope::Branch`] (without it a
@@ -196,13 +257,16 @@ impl LeaseAuthority for FolderLeaseAuthority {
     fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
         if let LeaseScope::Branch(b) = scope {
             return match &self.project_id {
-                Some(p) if names::is_branch_id(b) => Box::new(BranchContender::new(
-                    &self.dot,
-                    p,
-                    b,
-                    &who.server_id,
-                    self.params.clone(),
-                )),
+                Some(p) if names::is_branch_id(b) => {
+                    let c =
+                        BranchContender::new(&self.dot, p, b, &who.server_id, self.params.clone())
+                            .with_run(self.run())
+                            .keeping_table(self.table.clone());
+                    Box::new(match &self.beat_lock {
+                        Some(l) => c.with_beat_lock(l.clone()),
+                        None => c,
+                    })
+                }
                 Some(_) => Box::new(Refusing(format!("{b:?} is not a branch id"))),
                 None => Box::new(Refusing(
                     "the lease authority has no project id to name this server by".to_string(),

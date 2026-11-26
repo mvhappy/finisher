@@ -4,7 +4,8 @@
 releases, so anyone can reproduce a shipped file (plan 8C, Task 1, owner questions 3 (c) and
 9 (a)). It is **tooling**: never shipped, never run by the product, and the repository's only
 Python. The product never downloads anything from here; it fetches the published files by the
-SHA-256 pinned in `resources/plugins/bundled/speech/models.lock.json`.
+SHA-256 pinned in the speech package's `models.lock.json` (staged in
+`resources/plugins/staged/speech/` until the package lands).
 
 | Model | Upstream (pinned commit) | Source | Licence | Output set |
 |---|---|---|---|---|
