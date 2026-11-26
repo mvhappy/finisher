@@ -192,10 +192,10 @@ pub(crate) fn watch_commits(conn: &mut Connection, commits: &Arc<Commits>) {
     let rolled = conn.rollback_hook(Some(move || {
         r.pending.store(0, Ordering::SeqCst);
     }));
-    if [installed, committed, rolled, readable, restorable]
-        .iter()
-        .any(Result::is_err)
-    {
+    // Without the hooks nothing is counted: blind. Without the two functions a rolled-back
+    // savepoint's rows still count, which only discards a build once more.
+    let _ = (readable, restorable);
+    if [installed, committed, rolled].iter().any(Result::is_err) {
         commits.blind.store(true, Ordering::SeqCst);
     }
 }
@@ -203,7 +203,8 @@ pub(crate) fn watch_commits(conn: &mut Connection, commits: &Arc<Commits>) {
 /// The rows changed so far in `conn`'s open transaction, if `conn` counts them
 /// ([`watch_commits`]; a build's own connection does not).
 pub(crate) fn rows_pending(conn: &Connection) -> Option<i64> {
-    conn.query_row(&format!("SELECT {PENDING_FN}()"), [], |r| r.get(0))
+    conn.prepare_cached(&format!("SELECT {PENDING_FN}()"))
+        .and_then(|mut q| q.query_row([], |r| r.get(0)))
         .ok()
 }
 
@@ -211,9 +212,9 @@ pub(crate) fn rows_pending(conn: &Connection) -> Option<i64> {
 /// Should this fail, the undone rows still count: a build discarded once more, never one
 /// swapped in over a change.
 pub(crate) fn restore_rows_pending(conn: &Connection, at: i64) {
-    let _ = conn.query_row(&format!("SELECT {RESTORE_FN}(?1)"), [at], |r| {
-        r.get::<_, i64>(0)
-    });
+    let _ = conn
+        .prepare_cached(&format!("SELECT {RESTORE_FN}(?1)"))
+        .and_then(|mut q| q.query_row([at], |r| r.get::<_, i64>(0)));
 }
 
 /// The in-session seed rebuild, to run off the store (module docs).
@@ -532,5 +533,16 @@ mod tests {
         s.conn.execute_batch("COMMIT").unwrap();
         assert_eq!(fingerprint(&s).unwrap().commits, at.commits + 1);
         assert_eq!(crate::db::meta(&s.conn, "undone").unwrap(), None);
+        // Nested: the inner one undone and the outer kept counts the outer's row only.
+        s.conn.execute_batch("BEGIN").unwrap();
+        crate::diffs::savepoint(&s.conn, "outer", || -> Result<(), StoreError> {
+            crate::db::set_meta(&s.conn, "outer", "x")?;
+            failing("inner");
+            Ok(())
+        })
+        .unwrap();
+        s.conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(fingerprint(&s).unwrap().commits, at.commits + 2);
+        assert_eq!(crate::db::meta(&s.conn, "inner").unwrap(), None);
     }
 }
