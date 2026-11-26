@@ -46,6 +46,8 @@ export interface ServerSecrets {
   readonly box: SecretBox;
   /** `server.status` warnings about where secrets are kept. */
   readonly warnings: () => ReadonlyArray<Record<string, unknown>>;
+  /** Why `identity` is unavailable: the vault's reason for the keychain that holds it ([`keychainMissing`]). */
+  readonly missing?: string;
   /**
    * A change of key or environment is **staged, committed, promoted** (review of Task 5), so a
    * crash leaves the old state or the new one, never a server that refuses to start:
@@ -148,12 +150,7 @@ export function secretsWarnings(backend: VaultBackend): ReadonlyArray<Record<str
         backend.kind === "fileWrapped"
           ? "the server keeps its secrets in encrypted files in its data folder"
           : "the server keeps its secrets in files in its private data folder: that folder's permissions are their only protection",
-      fix:
-        backend.reason === "keychainLocked"
-          ? "Unlock the system keychain and restart the server to keep secrets there."
-          : backend.reason === "keychainPrompt"
-            ? "Answer the Keychain dialog on this Mac (Always Allow), then restart the server to keep secrets there."
-            : "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.",
+      fix: fileStoreFix(backend.reason),
     },
   ];
 }
@@ -217,11 +214,34 @@ function unavailableBox(reason: string): SecretBox {
 }
 
 /** What the person does when the keychain holding the secrets does not answer for `reason` (the vault's). */
-export function keychainFix(reason: string): string {
-  // The macOS Keychain is showing its access dialog (#76): unlocking is not the step.
+export function keychainFix(reason: string | undefined): string {
+  // macOS, past the deadline (#76): most likely a Keychain dialog, which may be the locked
+  // keychain's password prompt (no Always Allow there).
   return reason === "keychainPrompt"
-    ? "Answer the Keychain dialog on this Mac (Always Allow), then restart the server."
+    ? "Unlock or answer the Keychain dialog on this Mac, then restart the server."
     : "Unlock the system keychain, then restart the server.";
+}
+
+/**
+ * The details and fix of `SECRET_STORE_UNAVAILABLE` while the identity key is unavailable
+ * (`ServerSecrets.missing`: the vault's reason, #76), for every path that needs the key.
+ */
+export function identityUnavailable(reason: string | undefined): { details: Record<string, unknown>; fix: string } {
+  return { details: reason === undefined ? {} : { reason }, fix: keychainFix(reason) };
+}
+
+/**
+ * `SECRETS_FILE_STORE`'s fix. The file store chosen at a first start sticks (`meta.secretsBackend`;
+ * `auto` stays on it), so a restart never moves the secrets: only `FIN_SECRETS=keychain` does, and
+ * the identity key is then new (a rotation: paired devices pair again).
+ */
+function fileStoreFix(reason: string | undefined): string {
+  const move = "and start the server with FIN_SECRETS=keychain (its identity key is then new: paired devices pair again).";
+  if (reason === "keychainLocked") return `The secrets stay in these files when the server restarts. To keep them in the system keychain instead, unlock it ${move}`;
+  if (reason === "keychainPrompt") {
+    return `The secrets stay in these files when the server restarts. To keep them in the system keychain instead, unlock or answer the Keychain dialog on this Mac ${move}`;
+  }
+  return "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.";
 }
 
 /** `server.status`'s warning while the keychain recorded as holding the secrets does not answer (`reason`: the vault's). */
@@ -252,6 +272,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
       identity: undefined,
       box: unavailableBox(reason),
       warnings: () => [warning],
+      missing: reason,
       stageIdentity: refuse,
       promoteIdentity: refuse,
       stageEnv: refuse,

@@ -19,7 +19,8 @@ import { serve, StderrLogger } from "../src/main.ts";
 import { identityBox } from "../src/secrets/box.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { DEK_NAME, vaultBox } from "../src/secrets/vault-box.ts";
-import { effectiveMode, IDENTITY_SPKI_META, keychainMissing, keychainWarning, loadIdentity, openSecrets, openVault, SECRETS_BACKEND_META, secretsWarnings } from "../src/secrets/vault.ts";
+import { Environment, type EnvironmentDeps } from "../src/env/descriptor.ts";
+import { effectiveMode, IDENTITY_SPKI_META, identityUnavailable, keychainMissing, keychainWarning, loadIdentity, openSecrets, openVault, SECRETS_BACKEND_META, secretsWarnings } from "../src/secrets/vault.ts";
 import { connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
 
 const ENV = "01envenvenvenvenvenvenvenv";
@@ -164,11 +165,31 @@ describe("the identity key", () => {
     expect(keychainMissing("keychain", { kind: "file" })).toBeUndefined();
     expect(keychainMissing("keychain", { kind: "keychain" })).toBeUndefined();
     expect(keychainMissing("file", { kind: "file", reason: "keychainAbsent" })).toBeUndefined();
-    // The macOS Keychain's access dialog (#76): a reason of its own, and a fix that says to answer it.
+    // Past the deadline on macOS, most likely a Keychain dialog (#76): a reason of its own, and a
+    // fix that says to unlock or answer it (no Always Allow: the probe's dialog is a password prompt).
     expect(keychainMissing("keychain", { kind: "file", reason: "keychainPrompt" })).toBe("keychainPrompt");
-    expect(keychainWarning("keychainPrompt")).toMatchObject({ details: { reason: "keychainPrompt" }, fix: "Answer the Keychain dialog on this Mac (Always Allow), then restart the server." });
+    const prompt = "Unlock or answer the Keychain dialog on this Mac, then restart the server.";
+    expect(keychainWarning("keychainPrompt")).toMatchObject({ details: { reason: "keychainPrompt" }, fix: prompt });
     expect(keychainWarning("keychainAbsent")).toMatchObject({ fix: "Unlock the system keychain, then restart the server." });
-    expect(secretsWarnings({ kind: "file", reason: "keychainPrompt" })[0]).toMatchObject({ details: { reason: "keychainPrompt" }, fix: expect.stringMatching(/^Answer the Keychain dialog/) });
+    // Every path that needs the missing identity key says the same (#76 review).
+    expect(identityUnavailable("keychainPrompt")).toEqual({ details: { reason: "keychainPrompt" }, fix: prompt });
+    expect(identityUnavailable(undefined)).toEqual({ details: {}, fix: "Unlock the system keychain, then restart the server." });
+    // A file store chosen at a first start sticks: a restart does not move it, FIN_SECRETS=keychain does.
+    for (const reason of ["keychainLocked", "keychainPrompt"]) {
+      const fix = String(secretsWarnings({ kind: "file", reason: reason as "keychainLocked" })[0]!.fix);
+      expect(fix).toMatch(/^The secrets stay in these files when the server restarts\. .*FIN_SECRETS=keychain .*paired devices pair again/);
+      expect(fix).not.toMatch(/Always Allow/);
+    }
+    expect(String(secretsWarnings({ kind: "file", reason: "keychainPrompt" })[0]!.fix)).toMatch(/unlock or answer the Keychain dialog on this Mac/);
+    // The environment refuses a rotation with the vault's reason and its fix.
+    const silent = new Environment({ secrets: { identity: undefined, missing: "keychainPrompt" } } as unknown as EnvironmentDeps);
+    let refused: unknown;
+    try {
+      silent.rotateIdentity("owner", { kind: "system", id: "test" });
+    } catch (e) {
+      refused = e;
+    }
+    expect(refused).toMatchObject({ code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainPrompt" }, fix: prompt });
     // The first start records the store.
     const deps = open();
     openSecrets({ ...deps, serverData, env: fileEnv });
