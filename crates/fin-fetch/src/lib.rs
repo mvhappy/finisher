@@ -80,8 +80,9 @@ impl Failure {
             }
             "proxy" => {
                 "Check that this machine reaches the proxy the message names (from HTTPS_PROXY, \
-                 ALL_PROXY or the system proxy settings) and that it allows CONNECT to the \
-                 model's host on port 443, or bypass it for that host with NO_PROXY"
+                 ALL_PROXY or the system proxy settings) and that it allows CONNECT to the model \
+                 download's address the message names, on port 443; or set NO_PROXY for the \
+                 model's host to go direct"
             }
             _ => {
                 "Check that this machine reaches the model's host: model downloads go through \

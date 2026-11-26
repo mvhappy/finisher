@@ -110,17 +110,19 @@ unsafe fn get(d: CFTypeRef, key: &str) -> CFTypeRef {
     unsafe { CFDictionaryGetValue(d, k.0) }
 }
 
-pub(super) fn read() -> Option<OsProxy> {
+pub(super) fn read() -> Result<Option<OsProxy>, String> {
     // SAFETY: a null store asks for the current settings; the result follows the Create rule.
     let d = unsafe { SCDynamicStoreCopyProxies(std::ptr::null()) };
     if d.is_null() {
-        return None;
+        return Err("SCDynamicStoreCopyProxies returned no settings".into());
     }
     let d = Owned(d);
     // SAFETY: `d.0` is live for this function; every value read is checked for its type.
     unsafe {
         if CFGetTypeID(d.0) != CFDictionaryGetTypeID() {
-            return None;
+            return Err(
+                "SCDynamicStoreCopyProxies returned something other than a dictionary".into(),
+            );
         }
         let enabled = number(get(d.0, "HTTPSEnable")) == Some(1);
         let host = string(get(d.0, "HTTPSProxy"));
@@ -135,6 +137,6 @@ pub(super) fn read() -> Option<OsProxy> {
                 }
             }
         }
-        macos_proxy(enabled, host, port, exceptions, simple)
+        Ok(macos_proxy(enabled, host, port, exceptions, simple))
     }
 }

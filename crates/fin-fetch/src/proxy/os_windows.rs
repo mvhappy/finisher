@@ -1,6 +1,9 @@
 //! Windows: the user's Internet Options proxy (`WinHttpGetIEProxyConfigForCurrentUser`), else the
 //! machine's WinHTTP proxy (`WinHttpGetDefaultProxyConfiguration`, `netsh winhttp set proxy`).
-//! Auto-detection (WPAD) and PAC files are not run: only a static proxy is used.
+//! Auto-detection (WPAD) and PAC files are not run: only a static proxy is used. A user list
+//! without an `https=` entry means direct (the machine's proxy is not consulted then). The
+//! user's settings may be missing (a service account); the machine's must be readable, or the
+//! fetch fails rather than going direct.
 
 use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::Networking::WinHttp::{
@@ -9,7 +12,7 @@ use windows_sys::Win32::Networking::WinHttp::{
 };
 use windows_sys::core::PWSTR;
 
-use super::{OsProxy, windows_bypass, windows_https_server};
+use super::{OsProxy, WinList, windows_bypass, windows_list};
 
 /// Copies a WinHTTP-allocated string and frees it (`GlobalFree`, as WinHTTP documents).
 ///
@@ -31,17 +34,16 @@ unsafe fn take(p: PWSTR) -> Option<String> {
     Some(s)
 }
 
-fn proxy(list: Option<String>, bypass: Option<String>, source: &'static str) -> Option<OsProxy> {
-    let server = windows_https_server(list.as_deref()?)?;
-    Some(OsProxy {
+fn proxy(server: String, bypass: Option<String>, source: &'static str) -> OsProxy {
+    OsProxy {
         server,
         bypass: bypass.as_deref().map(windows_bypass).unwrap_or_default(),
         simple: false,
         source,
-    })
+    }
 }
 
-pub(super) fn read() -> Option<OsProxy> {
+pub(super) fn read() -> Result<Option<OsProxy>, String> {
     let mut ie = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
     // SAFETY: a valid out pointer; on success the strings are ours to free (`take`).
     if unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut ie) } != 0 {
@@ -53,19 +55,33 @@ pub(super) fn read() -> Option<OsProxy> {
                 take(ie.lpszProxyBypass),
             )
         };
-        if let Some(p) = proxy(list, bypass, "the Windows Internet Options proxy settings") {
-            return Some(p);
+        match windows_list(list.as_deref()) {
+            WinList::Proxy(server) => {
+                return Ok(Some(proxy(
+                    server,
+                    bypass,
+                    "the Windows Internet Options proxy settings",
+                )));
+            }
+            WinList::Direct => return Ok(None),
+            WinList::Unset => {}
         }
     }
     let mut info = WINHTTP_PROXY_INFO::default();
     // SAFETY: a valid out pointer; on success the strings are ours to free (`take`).
     if unsafe { WinHttpGetDefaultProxyConfiguration(&mut info) } == 0 {
-        return None;
+        let code = std::io::Error::last_os_error();
+        return Err(format!(
+            "WinHttpGetDefaultProxyConfiguration failed ({code})"
+        ));
     }
     // SAFETY: each string comes from this call and is taken once.
     let (list, bypass) = unsafe { (take(info.lpszProxy), take(info.lpszProxyBypass)) };
     if info.dwAccessType != WINHTTP_ACCESS_TYPE_NAMED_PROXY {
-        return None;
+        return Ok(None);
     }
-    proxy(list, bypass, "the Windows WinHTTP proxy settings")
+    Ok(match windows_list(list.as_deref()) {
+        WinList::Proxy(server) => Some(proxy(server, bypass, "the Windows WinHTTP proxy settings")),
+        WinList::Direct | WinList::Unset => None,
+    })
 }

@@ -12,6 +12,7 @@ use std::io::{self, Write};
 
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, Resolver};
+use ureq::unversioned::transport::time::{Duration, Instant};
 use ureq::unversioned::transport::{
     Buffers, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
     TransportAdapter,
@@ -156,8 +157,18 @@ impl TunnelConnector {
             tcp.boxed()
         };
 
+        // One deadline for the whole exchange: the connection's budget, measured from its start
+        // (a proxy dripping a byte at a time cannot hold the fetch past it).
+        let timed_out = || {
+            Stop(failed(
+                "proxy",
+                true,
+                format!("the proxy {shown} did not answer CONNECT in time"),
+            ))
+        };
+        let left = || time_left(details).ok_or_else(timed_out);
         let mut w = TransportAdapter::new(transport, details.current_time.clone());
-        w.set_timeout(details.timeout);
+        w.set_timeout(left()?);
         let mut head = format!(
             "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: {}\r\n",
             self.user_agent
@@ -173,15 +184,15 @@ impl TunnelConnector {
 
         let status = loop {
             let input = transport.buffers().input();
-            if let Some(end) = input.windows(4).position(|w| w == b"\r\n\r\n") {
+            if let Some(end) = head_end(input) {
                 let status = status_of(&input[..end]);
-                transport.buffers().input_consume(end + 4);
+                transport.buffers().input_consume(end);
                 break status;
             }
             if input.len() > MAX_HEAD {
                 break None;
             }
-            match transport.await_input(details.timeout) {
+            match transport.await_input(left()?) {
                 Ok(true) => {}
                 Ok(false) => {
                     return Err(Stop(failed(
@@ -219,9 +230,39 @@ impl TunnelConnector {
     }
 }
 
+/// The connection's budget left (`None` once spent; an unbounded budget stays unbounded).
+fn time_left(details: &ConnectionDetails) -> Option<NextTimeout> {
+    let mut t = details.timeout;
+    if let (Duration::Exact(budget), Instant::Exact(start), Instant::Exact(now)) =
+        (t.after, details.now, (details.current_time)())
+    {
+        let left = budget.saturating_sub(now.saturating_duration_since(start));
+        if left.is_zero() {
+            return None;
+        }
+        t.after = Duration::Exact(left);
+    }
+    Some(t)
+}
+
+/// The length of an answer head through its blank line: `CRLF CRLF`, or bare `LF LF` (and
+/// mixtures), which some proxies send.
+fn head_end(input: &[u8]) -> Option<usize> {
+    input.iter().enumerate().find_map(|(i, b)| {
+        if *b != b'\n' {
+            return None;
+        }
+        match input.get(i + 1..) {
+            Some([b'\n', ..]) => Some(i + 2),
+            Some([b'\r', b'\n', ..]) => Some(i + 3),
+            _ => None,
+        }
+    })
+}
+
 /// The status code of an HTTP/1.x status line (`HTTP/1.1 200 …`).
 fn status_of(head: &[u8]) -> Option<u16> {
-    let line = head.split(|b| *b == b'\r').next()?;
+    let line = head.split(|b| *b == b'\r' || *b == b'\n').next()?;
     let line = std::str::from_utf8(line).ok()?;
     let mut parts = line.split(' ');
     let version = parts.next()?;
@@ -234,10 +275,20 @@ fn status_of(head: &[u8]) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::status_of;
+    use super::{head_end, status_of};
+
+    #[test]
+    fn finds_the_end_of_the_head() {
+        assert_eq!(head_end(b"HTTP/1.1 200 OK\r\n\r\nTLS"), Some(19));
+        assert_eq!(head_end(b"HTTP/1.1 200 OK\n\nTLS"), Some(17));
+        assert_eq!(head_end(b"HTTP/1.1 200 OK\r\nX: y\n\r\n"), Some(24));
+        assert_eq!(head_end(b"HTTP/1.1 200 OK\r\n"), None);
+        assert_eq!(head_end(b"HTTP/1.1 200 OK\r\n\r"), None);
+    }
 
     #[test]
     fn reads_status_lines() {
+        assert_eq!(status_of(b"HTTP/1.1 200 OK\nX: y"), Some(200));
         assert_eq!(status_of(b"HTTP/1.1 200 Connection established"), Some(200));
         assert_eq!(status_of(b"HTTP/1.0 407 Proxy Auth\r\nX: y"), Some(407));
         assert_eq!(status_of(b"HTTP/1.1 200"), Some(200));

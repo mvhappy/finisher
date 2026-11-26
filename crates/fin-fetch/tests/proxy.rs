@@ -6,6 +6,7 @@ mod support;
 
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use fin_fetch::{Failure, Origins, Proxies, ProxySettings, Target, TestHooks, download};
 use support::proxy::{Mode, Proxy};
@@ -254,7 +255,9 @@ fn credentials_reach_the_proxy_only() {
         Some("Basic dXNlcjpzM2NyZXQ6IQ==")
     );
     // The model server never sees them.
-    assert_eq!(srv.hits("/m").len(), 1);
+    let hits = srv.hits("/m");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].proxy_authorization, None);
 
     let settings = ProxySettings::new(&proxy.url_with("user:wr0ngpass"), "").unwrap();
     let shown = format!("{settings:?} {}", settings.describe());
@@ -296,4 +299,69 @@ fn model_error_fix_names_the_proxy_settings() {
         );
         assert_eq!(e.details["reason"], reason);
     }
+}
+
+#[test]
+fn a_proxy_terminating_tls_itself_is_refused() {
+    let srv = Server::https();
+    let body = bytes(19, 1000);
+    srv.route("/m", Route::new(body.clone()));
+    // Its own certificate for the model's name, from no trusted root.
+    let proxy = Proxy::plain(Mode::Mitm(vec!["models.test".into()]));
+    let untrusted = http(Origins::Any, hooks(&srv), via(&proxy.url(), ""));
+    let f = get(&untrusted, &srv.url("/m"), &body).unwrap_err();
+    assert_eq!((f.reason.as_str(), f.retry), ("tls", false), "{f:?}");
+    // A trusted certificate that does not name the model's host.
+    let proxy = Proxy::plain(Mode::Mitm(vec!["127.0.0.1".into()]));
+    let mut h = hooks(&srv);
+    h.roots.push(proxy.mitm_der.clone());
+    let misnamed = http(Origins::Any, h, via(&proxy.url(), ""));
+    let f = get(&misnamed, &srv.url("/m"), &body).unwrap_err();
+    assert_eq!((f.reason.as_str(), f.retry), ("tls", false), "{f:?}");
+    assert!(srv.hits("/m").is_empty());
+}
+
+#[test]
+fn split_and_bare_lf_answers_are_read() {
+    let srv = Server::https();
+    let body = bytes(20, 30_000);
+    srv.route("/m", Route::new(body.clone()));
+    let gap = Duration::from_millis(50);
+    for pieces in [
+        vec![
+            &b"HTTP/1.1 200 Conn"[..],
+            b"ection established\r",
+            b"\nVia: test\r\n\r",
+            b"\n",
+        ],
+        vec![&b"HTTP/1.0 200 OK\n\n"[..]],
+        vec![&b"HTTP/1.1 200 OK\nVia: test\n"[..], b"\n"],
+    ] {
+        let proxy = Proxy::plain(Mode::Answer(pieces.clone(), gap));
+        let http = http(Origins::Any, hooks(&srv), via(&proxy.url(), ""));
+        assert_eq!(
+            get(&http, &srv.url("/m"), &body).unwrap(),
+            body,
+            "{pieces:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dripping_proxy_is_cut_off_at_the_connect_deadline() {
+    let srv = Server::https();
+    let body = bytes(21, 1000);
+    srv.route("/m", Route::new(body.clone()));
+    // A byte every second: each read alone is well inside the 10 s connect timeout.
+    let proxy = Proxy::plain(Mode::Drip(Duration::from_secs(1)));
+    let http = http(Origins::Any, hooks(&srv), via(&proxy.url(), ""));
+    let start = Instant::now();
+    let f = get(&http, &srv.url("/m"), &body).unwrap_err();
+    let took = start.elapsed();
+    assert_eq!((f.reason.as_str(), f.retry), ("proxy", true), "{f:?}");
+    assert!(
+        took < Duration::from_secs(15),
+        "one 10 s budget for the whole answer, took {took:?}"
+    );
+    assert!(srv.hits("/m").is_empty());
 }

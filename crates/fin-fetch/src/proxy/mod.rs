@@ -103,7 +103,7 @@ const NO_PROXY_VARS: [&str; 2] = ["no_proxy", "NO_PROXY"];
 /// The settings from `var` (an environment) and `os` (see [`ProxySettings::from_system`]).
 pub(crate) fn select(
     var: &dyn Fn(&str) -> Option<String>,
-    os: impl FnOnce() -> Option<OsProxy>,
+    os: impl FnOnce() -> Result<Option<OsProxy>, String>,
 ) -> Result<Option<ProxySettings>, Failure> {
     let set = |name: &str| var(name).filter(|v| !v.trim().is_empty());
     let no_proxy = NO_PROXY_VARS
@@ -126,7 +126,17 @@ pub(crate) fn select(
             }));
         }
     }
-    let Some(o) = os() else { return Ok(None) };
+    let o = match os() {
+        Ok(Some(o)) => o,
+        Ok(None) => return Ok(None),
+        Err(why) => {
+            return Err(Failure::new(
+                "proxyConfig",
+                format!("the system proxy settings could not be read: {why}"),
+                false,
+            ));
+        }
+    };
     let url = ProxyUrl::parse(&o.server).map_err(|why| {
         Failure::new(
             "proxyConfig",
@@ -289,8 +299,11 @@ fn percent_decode(s: &str) -> Option<String> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            let hex = b.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
             i += 3;
         } else {
             out.push(b[i]);
@@ -332,13 +345,13 @@ mod tests {
         move |k: &str| m.get(k).cloned()
     }
 
-    fn os_proxy() -> Option<OsProxy> {
-        Some(OsProxy {
+    fn os_proxy() -> Result<Option<OsProxy>, String> {
+        Ok(Some(OsProxy {
             server: "os-proxy.corp:8080".into(),
             bypass: vec!["*.corp".into()],
             simple: true,
             source: "the system proxy settings",
-        })
+        }))
     }
 
     #[test]
@@ -369,6 +382,9 @@ mod tests {
             "",
             "socks5://p:1080",
             "ftp://p",
+            "http://u:%+f@p",
+            "http://u:%-1@p",
+            "http://u:%4@p",
             "http://:80",
             "http://p:0",
             "http://p:x",
@@ -401,17 +417,17 @@ mod tests {
                 ("https_proxy", "http://lower:1"),
                 ("HTTPS_PROXY", "http://upper:1"),
             ]),
-            || None,
+            || Ok(None),
         )
         .unwrap()
         .unwrap();
         assert_eq!(s.url.host, "lower");
-        let s = select(&env(&[("ALL_PROXY", "http://all:1")]), || None)
+        let s = select(&env(&[("ALL_PROXY", "http://all:1")]), || Ok(None))
             .unwrap()
             .unwrap();
         assert_eq!(s.url.host, "all");
         assert!(
-            select(&env(&[("HTTP_PROXY", "http://plain:1")]), || None)
+            select(&env(&[("HTTP_PROXY", "http://plain:1")]), || Ok(None))
                 .unwrap()
                 .is_none()
         );
@@ -438,7 +454,7 @@ mod tests {
                 .unwrap()
                 .bypasses("huggingface.co", 443)
         );
-        assert!(select(&env(&[]), || None).unwrap().is_none());
+        assert!(select(&env(&[]), || Ok(None)).unwrap().is_none());
     }
 
     #[test]
@@ -448,11 +464,21 @@ mod tests {
         assert!(f.message.starts_with("HTTPS_PROXY "), "{}", f.message);
         assert!(!f.message.contains("secret"));
         let bad_os = || {
-            Some(OsProxy {
+            Ok(Some(OsProxy {
                 server: "http://[nope".into(),
                 ..OsProxy::default()
-            })
+            }))
         };
         assert_eq!(select(&env(&[]), bad_os).unwrap_err().reason, "proxyConfig");
+        // Settings that cannot be read are not "no proxy": the fetch fails, never goes direct.
+        let f = select(&env(&[]), || Err("the call failed".into())).unwrap_err();
+        assert_eq!((f.reason.as_str(), f.retry), ("proxyConfig", false));
+        assert!(f.message.contains("the call failed"), "{}", f.message);
+        // The environment is read first, so a broken OS setting does not matter then.
+        assert!(
+            select(&env(&[("HTTPS_PROXY", "http://env:1")]), || Err("x".into()))
+                .unwrap()
+                .is_some()
+        );
     }
 }

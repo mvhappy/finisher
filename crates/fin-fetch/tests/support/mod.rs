@@ -61,6 +61,8 @@ pub struct Hit {
     pub path: String,
     pub host: String,
     pub range: Option<String>,
+    /// A `Proxy-Authorization` header, which must never reach the server.
+    pub proxy_authorization: Option<String>,
 }
 
 #[derive(Default)]
@@ -196,7 +198,7 @@ fn serve<S: Read + Write>(stream: S, st: &Mutex<State>, active: &AtomicUsize, ma
             return;
         }
         let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
-        let (mut range, mut host) = (None, String::new());
+        let (mut range, mut host, mut proxy_authorization) = (None, String::new(), None);
         loop {
             let mut h = String::new();
             if reader.read_line(&mut h).unwrap_or(0) == 0 {
@@ -213,6 +215,9 @@ fn serve<S: Read + Write>(stream: S, st: &Mutex<State>, active: &AtomicUsize, ma
             if let Some(v) = lower.strip_prefix("host:") {
                 host = v.trim().to_string();
             }
+            if lower.starts_with("proxy-authorization:") {
+                proxy_authorization = Some(h.to_string());
+            }
         }
         let n = active.fetch_add(1, Ordering::SeqCst) + 1;
         max.fetch_max(n, Ordering::SeqCst);
@@ -223,6 +228,7 @@ fn serve<S: Read + Write>(stream: S, st: &Mutex<State>, active: &AtomicUsize, ma
                 path: path.clone(),
                 host,
                 range: range.clone(),
+                proxy_authorization,
             });
             let nth = s.hits.iter().filter(|h| h.path == path).count();
             (s.routes.get(&path).cloned(), nth)

@@ -1,6 +1,8 @@
 //! A loopback `CONNECT` proxy for `fin-fetch`'s proxy tests: it records each request line and
 //! `Proxy-Authorization`, then tunnels to the address the request names, answers a fixed status,
-//! or asks for credentials. Plain, or TLS with its own per-run certificate for `127.0.0.1`.
+//! or asks for credentials; or misbehaves (a split or bare-`LF` answer, an answer dripped a byte
+//! at a time, TLS terminated at the proxy). Plain, or TLS with its own per-run certificate for
+//! `127.0.0.1`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -18,6 +20,13 @@ pub enum Mode {
     Status(u16),
     /// Tunnels when `Proxy-Authorization` is exactly this value, else answers `407`.
     Auth(String),
+    /// Sends these pieces of an answer, `gap` apart, then tunnels (plain proxy only).
+    Answer(Vec<&'static [u8]>, Duration),
+    /// Starts a `200` answer and never ends its head: a byte every `gap`, for up to 60 s.
+    Drip(Duration),
+    /// Answers `200`, then terminates the client's TLS itself with a certificate of its own
+    /// for these names (`Proxy::mitm_der`).
+    Mitm(Vec<String>),
 }
 
 #[derive(Debug, Clone)]
@@ -34,7 +43,24 @@ pub struct Proxy {
     pub tls: bool,
     /// The certificate a TLS proxy presents (DER).
     pub cert_der: Vec<u8>,
+    /// The certificate a `Mitm` proxy presents inside the tunnel (DER).
+    pub mitm_der: Vec<u8>,
     requests: Arc<Mutex<Vec<Request>>>,
+}
+
+fn server_config(names: Vec<String>) -> (Arc<rustls::ServerConfig>, Vec<u8>) {
+    let ck = rcgen::generate_simple_self_signed(names).unwrap();
+    let der = ck.cert.der().to_vec();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![CertificateDer::from(der.clone())], key)
+    .unwrap();
+    (Arc::new(cfg), der)
 }
 
 impl Proxy {
@@ -49,25 +75,18 @@ impl Proxy {
     fn start(mode: Mode, tls: bool) -> Proxy {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
-        let cert_der = ck.cert.der().to_vec();
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
-        let cfg = Arc::new(
-            rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![CertificateDer::from(cert_der.clone())], key)
-            .unwrap(),
-        );
+        let (cfg, cert_der) = server_config(vec!["127.0.0.1".to_string()]);
+        let (mitm, mitm_der) = match &mode {
+            Mode::Mitm(names) => server_config(names.clone()),
+            _ => (cfg.clone(), Vec::new()),
+        };
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                let (mode, seen, cfg) = (mode.clone(), seen.clone(), cfg.clone());
+                let (mode, seen, cfg, mitm) =
+                    (mode.clone(), seen.clone(), cfg.clone(), mitm.clone());
                 std::thread::spawn(move || {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
                     if tls {
@@ -77,7 +96,7 @@ impl Proxy {
                         let Ok(raw) = stream.try_clone() else { return };
                         serve_tls(rustls::StreamOwned::new(conn, stream), raw, &mode, &seen);
                     } else {
-                        serve_plain(stream, &mode, &seen);
+                        serve_plain(stream, &mode, &seen, mitm);
                     }
                 });
             }
@@ -86,6 +105,7 @@ impl Proxy {
             port,
             tls,
             cert_der,
+            mitm_der,
             requests,
         }
     }
@@ -148,6 +168,7 @@ fn answer(req: &Request, mode: &Mode) -> Option<u16> {
         Mode::Status(s) => Some(*s),
         Mode::Auth(want) if req.authorization.as_deref() == Some(want.as_str()) => None,
         Mode::Auth(_) => Some(407),
+        Mode::Answer(..) | Mode::Drip(_) | Mode::Mitm(_) => None,
     }
 }
 
@@ -164,7 +185,12 @@ fn reply(out: &mut impl Write, status: u16) {
     let _ = out.flush();
 }
 
-fn serve_plain(stream: TcpStream, mode: &Mode, seen: &Mutex<Vec<Request>>) {
+fn serve_plain(
+    stream: TcpStream,
+    mode: &Mode,
+    seen: &Mutex<Vec<Request>>,
+    mitm: Arc<rustls::ServerConfig>,
+) {
     let Ok(write_half) = stream.try_clone() else {
         return;
     };
@@ -176,11 +202,49 @@ fn serve_plain(stream: TcpStream, mode: &Mode, seen: &Mutex<Vec<Request>>) {
         reply(&mut out, status);
         return;
     }
+    match mode {
+        Mode::Drip(gap) => {
+            let _ = out.write_all(b"HTTP/1.1 200 OK\r\nX-Pad: ");
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(*gap);
+                if out.write_all(b"a").and_then(|()| out.flush()).is_err() {
+                    return;
+                }
+            }
+            return;
+        }
+        Mode::Mitm(_) => {
+            let _ = out.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+            let Ok(mut conn) = rustls::ServerConnection::new(mitm) else {
+                return;
+            };
+            let mut client = reader.into_inner();
+            while conn.is_handshaking() {
+                if conn.complete_io(&mut client).is_err() {
+                    return;
+                }
+            }
+            return;
+        }
+        _ => {}
+    }
     let Ok(upstream) = TcpStream::connect(&req.target) else {
         reply(&mut out, 502);
         return;
     };
-    let _ = out.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+    match mode {
+        Mode::Answer(pieces, gap) => {
+            for p in pieces {
+                let _ = out.write_all(p);
+                let _ = out.flush();
+                std::thread::sleep(*gap);
+            }
+        }
+        _ => {
+            let _ = out.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+        }
+    }
     // Anything the client sent past the head is still in the reader's buffer.
     let buffered = reader.buffer().to_vec();
     let client = reader.into_inner();

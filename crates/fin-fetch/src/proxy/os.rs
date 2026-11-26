@@ -10,12 +10,33 @@ mod imp;
 #[path = "os_windows.rs"]
 mod imp;
 
-/// The OS's HTTPS proxy, when one is set.
-pub(crate) fn system_proxy() -> Option<OsProxy> {
+/// The OS's HTTPS proxy: `Ok(None)` when none is set, `Err` when the settings could not be
+/// read (the fetch then fails rather than going direct).
+pub(crate) fn system_proxy() -> Result<Option<OsProxy>, String> {
     #[cfg(any(target_os = "macos", windows))]
     return imp::read();
     #[cfg(not(any(target_os = "macos", windows)))]
-    None
+    Ok(None)
+}
+
+/// What a WinHTTP proxy list says for `https` targets.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum WinList {
+    /// This proxy.
+    Proxy(String),
+    /// A list is set, without an entry for `https`: direct.
+    Direct,
+    /// No list.
+    Unset,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn windows_list(list: Option<&str>) -> WinList {
+    match list.filter(|l| !l.trim().is_empty()) {
+        None => WinList::Unset,
+        Some(l) => windows_https_server(l).map_or(WinList::Direct, WinList::Proxy),
+    }
 }
 
 /// The proxy for `https` targets in a WinHTTP proxy list: one `host:port` for every scheme, or
@@ -102,6 +123,10 @@ mod tests {
             Some("http://proxy:8080")
         );
         assert_eq!(windows_https_server(" ; "), None);
+        assert_eq!(windows_list(None), WinList::Unset);
+        assert_eq!(windows_list(Some(" ")), WinList::Unset);
+        assert_eq!(windows_list(Some("http=a:80")), WinList::Direct);
+        assert_eq!(windows_list(Some("p:1")), WinList::Proxy("p:1".into()));
         assert_eq!(
             windows_bypass("<local>;*.corp.example; 10.*"),
             ["<local>", "*.corp.example", "10.*"]
