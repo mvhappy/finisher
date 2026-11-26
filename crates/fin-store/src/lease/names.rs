@@ -25,7 +25,8 @@ pub const LEASES_DIR: &str = "leases";
 /// The prefix of every probe file's name.
 pub const PROBE_PREFIX: &str = "lease.probe-";
 
-const PROJECT_CLAIM_PREFIX: &str = "lease.claim-";
+/// The prefix of every project-scope claim's name.
+pub const PROJECT_CLAIM_PREFIX: &str = "lease.claim-";
 const CLAIM_INFIX: &str = ".claim-";
 const RECORD_SUFFIX: &str = ".json";
 const BEAT_SUFFIX: &str = ".beat";

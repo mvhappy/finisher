@@ -49,6 +49,7 @@ impl Beat {
 /// The 512 bytes of `b`. Its id is a device hash and its run a server-id-shaped ULID, so the
 /// body always fits.
 pub fn encode(b: &Beat) -> [u8; RECORD_SIZE] {
+    debug_assert!(is_device_hash(&b.server_id), "a beat's id is a device hash");
     let body = serde_json::to_vec(b).unwrap_or_default();
     debug_assert!(body.len() + 10 <= RECORD_SIZE, "{} bytes", body.len());
     frame_cut(&body)

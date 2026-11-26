@@ -122,6 +122,13 @@ impl BranchRecord {
 /// The 512 bytes of `r`. Its ids are device hashes and its run a server-id-shaped ULID, so the
 /// body always fits.
 pub fn encode_branch(r: &BranchRecord) -> [u8; RECORD_SIZE] {
+    use super::names::is_device_hash;
+    debug_assert!(
+        is_device_hash(&r.server_id)
+            && is_device_hash(&r.holder)
+            && r.relay_for.as_deref().is_none_or(is_device_hash),
+        "a v4 record's ids are device hashes"
+    );
     let body = serde_json::to_vec(r).unwrap_or_default();
     debug_assert!(body.len() + 10 <= RECORD_SIZE, "{} bytes", body.len());
     frame_cut(&body)
