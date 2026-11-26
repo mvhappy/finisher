@@ -29,6 +29,7 @@ import { TIMELINE_SIZE, copyJobAside, filesDigest, finAsync, machineClass } from
 import { GOLDEN_DIR, blessing, checkT0, writeStills } from "./layers-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -119,6 +120,18 @@ async function lookPerf(sd, project, runs) {
 
 /** Top-level layer kinds of a plan. */
 const kindsOf = (plan) => plan.layers.map((l) => l.kind);
+
+// The "layers" scenario (scripts/e2e/layers*.mjs) draws every layer kind 6D renders (6D Task 25):
+// generated AV1 clips and an AV1 matte, a PNG, an SVG, a `.cube` LUT and a dotLottie template; a
+// graded clip under a dissolve, a blurred `fit cover` image, a nested timeline of the SVG and the
+// Lottie graphic, a masked clip, an adjustment layer and popping captions. `fin look` at five times
+// skips nothing; plan hashes against `layers-golden/plans.json`; every PNG within T1 of the CPU
+// reference that `fin-workers media --replay --reference` (the test-hooks worker) draws over the
+// same job directory, whose T0 hashes equal `layers-golden/t0.json`'s entry for the fixtures on
+// this machine class (`E2E_LAYERS_BLESS=1` rewrites them, refused under CI). Needs a GPU adapter
+// and the warmed font cache (`FIN_FONT_CACHE`), as "look"'s drawn captions.
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 210, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();
@@ -261,7 +274,7 @@ export async function run() {
 
     step(11, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
     if (!blessing() && !existsSync(join(GOLDEN_DIR, "plans.json"))) throw new Error("no golden layers-golden/plans.json (run with E2E_LAYERS_BLESS=1 to write it)");
-    checkGolden("plans.json", planGolden((at) => plans[AT.indexOf(at)], AT, result.stills.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans });
+    checkGolden("plans.json", planGolden((at) => plans[AT.indexOf(at)], AT, result.stills.map((fr) => fr.planDigest)), { dir: GOLDEN_DIR, bless: blessing(), plans });
 
     step(12, "the CPU reference over the same job directory (fin-workers media --replay --reference): T1 for every frame, T0 hashes");
     mkdirSync(join(asideDir, "out"), { recursive: true });
@@ -269,8 +282,8 @@ export async function run() {
     const reference = replayReference(asideDir);
     log(`the reference: ${AT.length} frames in ${((Date.now() - referenceStarted) / 1000).toFixed(1)}s`);
     assertEqual(reference.skipped, [], "the reference's skipped");
-    assertEqual(reference.frames.map((fr) => fr.plan), result.stills.map((fr) => fr.plan), "the reference's plan hashes");
-    const compared = comparePairs(reference.frames.map((fr, i) => [join(asideDir, "out", fr.file), result.stills[i].file]));
+    assertEqual(reference.frames.map((fr) => fr.plan), result.stills.map((fr) => fr.planDigest), "the reference's plan hashes");
+    const compared = comparePairs(reference.frames.map((fr, i) => [join(asideDir, "out", fr.file), result.stills[i].path]));
     for (const [i, c] of compared.entries()) {
       if (!c.t1.pass) throw new Error(`T1 at ${AT[i]}: ${JSON.stringify(c.t1)}`);
     }
@@ -279,7 +292,7 @@ export async function run() {
     if (process.env.E2E_LAYERS_PNG) {
       mkdirSync(process.env.E2E_LAYERS_PNG, { recursive: true });
       for (const [i, fr] of result.stills.entries()) {
-        copyFileSync(fr.file, join(process.env.E2E_LAYERS_PNG, `look-${i}.png`));
+        copyFileSync(fr.path, join(process.env.E2E_LAYERS_PNG, `look-${i}.png`));
         copyFileSync(join(asideDir, "out", reference.frames[i].file), join(process.env.E2E_LAYERS_PNG, `reference-${i}.png`));
       }
     }

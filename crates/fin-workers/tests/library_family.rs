@@ -1,6 +1,6 @@
 //! The `library` family as a whole (plan 5D Task 6): its hello, the name tables, the dataless
 //! policy and the rule that it starts no process.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod support;

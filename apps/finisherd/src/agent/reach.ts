@@ -41,7 +41,8 @@ import { Effect } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { branchNotAllowed } from "../chain/fixes.ts";
 import type { Outcome, PolicyRule } from "../chain/policy.ts";
-import { canonicalPath, type ChainProjects, resolveWrites, rootsOf } from "../chain/resolve.ts";
+import { canonicalKnown } from "../chain/canonical.ts";
+import { type ChainProjects, resolveWrites, rootsOf } from "../chain/resolve.ts";
 import { actorFor, headerOf } from "../diagnostics.ts";
 import { finError } from "../errors.ts";
 import { committedOf } from "../history.ts";
@@ -50,6 +51,7 @@ import { resumeDenied } from "./child-resume.ts";
 import { evalTagRefused } from "./eval-tag.ts";
 import type { SessionTx } from "./store-tables.ts";
 import { planRefusal } from "./job-policy.ts";
+import { rulesAddRefusal } from "./rules-unknown-where.ts";
 
 /** What reach reads of the agent store (`AgentStore` is one). */
 export interface SessionSource {
@@ -272,7 +274,8 @@ export class PathReach {
   extra(principal: Principal, only: string | undefined): Effect.Effect<ReadonlyArray<string>> {
     const s = isAgentSession(principal) ? this.#sessions.get(principal.id) : undefined;
     if (s === undefined || (only !== undefined && only !== s.projectId)) return Effect.succeed([]);
-    return Effect.flatMap(this.#libraries(s.projectId), (roots) => Effect.forEach(roots, (r) => Effect.promise(() => canonicalPath(r))));
+    // A root with no UTF-8 spelling (#543) is no root: its string names a sibling.
+    return Effect.flatMap(this.#libraries(s.projectId), (roots) => Effect.map(Effect.forEach(roots, canonicalKnown), (real) => real.filter((r): r is string => r !== undefined)));
   }
 
   /**
@@ -285,8 +288,8 @@ export class PathReach {
     if (s === undefined || s.projectId !== projectId) return [];
     const folders = (await Effect.runPromise(rootsOf(principal, this.#projects, projectId))) ?? [];
     const libraries = await Effect.runPromise(this.extra(principal, projectId));
-    const workspaces = await Promise.all(folders.map((f) => canonicalPath(join(f, "workspace", s.id))));
-    return [...folders, ...workspaces, ...libraries];
+    const workspaces = await Effect.runPromise(Effect.forEach(folders, (f) => canonicalKnown(join(f, "workspace", s.id))));
+    return [...folders, ...workspaces.filter((w): w is string => w !== undefined), ...libraries];
   }
 }
 
@@ -410,7 +413,9 @@ export function agentChainHooks(deps: AgentHookDeps): ChainHooks {
             return refused === undefined ? Effect.void : Effect.fail(refused);
           });
     },
-    ...(deps.gcList === undefined ? {} : { validate: deps.gcList }),
+    // Stage 4, before the policy stage and the challenge: an `agent.rules.add` naming `where.costOver`
+    // (#185, `rules-unknown-where.ts`), then a `workspace.gc` list the server does not keep.
+    validate: (tag, payload) => rulesAddRefusal(tag, payload) ?? deps.gcList?.(tag, payload),
     authorOf: (principal) => {
       const s = deps.reach.sessionOf(principal);
       return s === undefined ? undefined : sessionAuthor(s);

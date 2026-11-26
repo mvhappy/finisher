@@ -12,9 +12,10 @@
 //      must carry its connection's typed challenge (`auth/challenges.ts`, Decision 30:
 //      `CONFIRMATION_REQUIRED`);
 //   6. the handler, with the resolved payload and the guard (`options.guard`), which every
-//      write passes into `fin-node` for the store to check inside its write transaction; when
-//      it fails with a typed error that committed nothing (`UNCOMMITTED`), what the policy
-//      stage took for the call is given back (`Outcome.undo`: a one-time grant, 7B);
+//      write passes into `fin-node` for the store to check inside its write transaction, and the
+//      branch head a policy decided on (`options.read`, #20), which it acts on instead of reading
+//      the head again; when it fails with a typed error that committed nothing (`UNCOMMITTED`),
+//      what the policy stage took for the call is given back (`Outcome.undo`: a one-time grant, 7B);
 //   7. after (sub-project 7's hooks; nothing in 5A but `project.open`'s reach re-check).
 // A refusal at stages 2–5 is audited (`auth.denied`: tag, code, scope or rule, principal kind;
 // never the payload; a missing confirmation is `console.refused`) and counted in `rpc.stats`
@@ -36,6 +37,7 @@ import {
 } from "@finisher/contracts";
 import type { WriteGuard } from "@finisher/core-types";
 import { Effect, Stream } from "effect";
+import { Rpc } from "effect/rpc";
 import { answerChallenge, confirmationRequired, undoesOwnMint } from "../auth/challenges.ts";
 import { unauthenticated } from "../auth/handshake.ts";
 import { credentialRevoked, deviceRevoked } from "../auth/revoke.ts";
@@ -47,12 +49,12 @@ import { isReservedAuthor, withoutClientVia } from "./client-via.ts";
 import { type HostCommit, hostCommitOf } from "../plugins/host/commit-channel.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { approvalRequired, outOfReach, reservedAuthor } from "./fixes.ts";
-import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
+import { type Ask, branchLimited, DEFAULT_POLICIES, type HeadRead, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
 import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, actsOnBranch, resolve } from "./resolve.ts";
 import { dropSeenRev, type SeenDeps, type SeenStamp, stampSeen } from "./seen.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 
-export type { Ask, Outcome, PolicyRule } from "./policy.ts";
+export type { Ask, HeadRead, Outcome, PolicyRule } from "./policy.ts";
 
 /** The guard of a write no rule limits. */
 export const OPEN_GUARD: WriteGuard = { denyBranches: [] };
@@ -193,13 +195,15 @@ export interface ChainOptions {
   readonly origin?: AgentProcess;
   /** `tx.commit` of an `agent` or `mcp` principal: the `seenRev` stamped and its generation (arch D41, `seen.ts`). */
   readonly seen?: SeenStamp;
+  /** The branch head a policy decided on (#20, `HeadRead`): the handler acts on it, not on the head read again. */
+  readonly read?: HeadRead;
 }
 
 /** The chain's options of a handler call; `undefined` outside the chain (a write then refuses). */
 export function chainOf(options: object): ChainOptions | undefined {
   const o = options as Partial<ChainOptions>;
   if (o.guard === undefined || o.principal === undefined) return undefined;
-  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }), ...(o.origin === undefined ? {} : { origin: o.origin }), ...(o.seen === undefined ? {} : { seen: o.seen }) };
+  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }), ...(o.origin === undefined ? {} : { origin: o.origin }), ...(o.seen === undefined ? {} : { seen: o.seen }), ...(o.read === undefined ? {} : { read: o.read }) };
 }
 
 type Handler = (payload: unknown, options: { readonly client: { readonly id: number }; readonly [k: string]: unknown }) => unknown;
@@ -227,6 +231,16 @@ const DENIALS = new Map<string, string>([
   ["CONSENT_UI_ONLY", "deviceOnly"],
   ["CONFIRMATION_REQUIRED", "confirmation"],
 ]);
+
+/**
+ * The RPCs `fin` sends without reading the answer, closing the connection right after
+ * (`diagnostics.record`: a run's `cli.command` and `error.panic`). A closed connection interrupts
+ * its calls in flight, and the chain may yield before the handler runs, so these run
+ * uninterruptibly from their start (#297: a run's entry was lost when its connection closed first).
+ * Never a human-only RPC: once the connection is gone, the chain's lazy reads of its revocation and
+ * agent origin answer as for no connection, so an origin check would pass.
+ */
+export const DETACHED_RPCS: ReadonlySet<string> = new Set(["diagnostics.record"]);
 
 /** `handlers` with the chain in front of each one. */
 export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
@@ -333,7 +347,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const seen: { readonly payload: unknown; readonly seen?: SeenStamp } | undefined = tag !== "tx.commit" ? undefined : deps.seen === undefined ? { payload: dropSeenRev(principal, stamped) } : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
-      return { payload: seen?.payload ?? (tag === "tx.commit" ? dropSeenRev(principal, stamped) : stamped), guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };
+      return { payload: seen?.payload ?? (tag === "tx.commit" ? dropSeenRev(principal, stamped) : stamped), guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen, read: outcome.read };
     });
     return Effect.tapError(stages, deny(tag, principal, deps.connections.transport));
   };
@@ -358,6 +372,9 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     ...(c.openedProject === undefined ? {} : { openedProject: c.openedProject }),
     origin: c.origin,
     ...(c.seen === undefined ? {} : { seen: c.seen }),
+    // Always this call's: options a handler forwards into another chained call (the plugin
+    // host's `tx.commit`) never carry the outer call's read into it.
+    read: c.read,
   });
   /** A refusal counted in `rpc.stats` (streams too: only their refusals, review M5). */
   const counted = (tag: FinRpcTag, payload: unknown, clientId: number, headers: unknown, host?: HostCommit) =>
@@ -375,12 +392,14 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         );
       continue;
     }
-    out[tag] = (payload, options) =>
+    const chained: Handler = (payload, options) =>
       Effect.scoped(
         Effect.flatMap(counted(tag, payload, options.client.id, options.headers, hostCommitOf(options)), (c) =>
           Effect.flatMap(undoing(c, handler(c.payload, optionsOf(options, c)) as Effect.Effect<unknown, FinError>), after(tag, c, options.headers)),
         ),
       );
+    // The server forks a wrapped call's fiber uninterruptible: no window before its first step.
+    out[tag] = DETACHED_RPCS.has(tag) ? (payload, options) => Rpc.wrap({ uninterruptible: true })(chained(payload, options) as Effect.Effect<unknown, FinError>) : chained;
   }
   return out as H;
 }

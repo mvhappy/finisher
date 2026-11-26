@@ -7,7 +7,8 @@
 //! Adjustment and nested layers have no picture a provider gives (the compositor makes groups
 //! itself, 6D Decision 3): a nested group's children come through this same provider, which
 //! the walk tells the group's frame and target size while it draws them ([`Ctx::frame`],
-//! [`Ctx::out`]). What a drawn layer's picture leaves out (an SVG's unpinned text, #275) is
+//! [`Ctx::out`]). What a drawn layer's picture leaves out (an SVG's unpinned text, #275; an
+//! image's colour drawn as sRGB, #128) is
 //! asked once it is drawn ([`PictureProvider::notes`]) and reported as its part skips.
 //!
 //! Each module keeps its own `State` (its caches), held by the warm worker in [`States`] and
@@ -28,6 +29,7 @@ use serde_json::json;
 
 use super::bound::Inputs;
 use super::fonts::Fonts;
+use super::lottie_sizes::SizeAsk;
 use super::sources::Sources;
 use super::{captions_src, images, lotties, luts, mattes, svgs};
 
@@ -72,6 +74,8 @@ pub(super) struct Ctx<'a> {
     /// The passing `media.templateCheck`s (`in/template-checks.json`): a template is loaded only
     /// with one of the same bytes.
     pub template_checks: &'a TemplateChecks,
+    /// The job's questions to the host about a template's size class (#238), when it has a host.
+    pub template_sizes: Option<&'a SizeAsk>,
     /// The output size (the job's effective size; inside a nested group, the group target's):
     /// with `frame`, the `out / timeline` factor of a picture's raster size (Decision 13's
     /// ladder, `fin_media::raster::ladder_size`).
@@ -89,6 +93,8 @@ pub(super) struct Ctx<'a> {
 pub(crate) struct Checks {
     pub svgs: SvgChecks,
     pub templates: TemplateChecks,
+    /// A template's size class with no verdict listed: asked of the host (#238).
+    pub sizes: SizeAsk,
 }
 
 /// One frame's pictures: the clip sources and the other kinds' modules.
@@ -145,6 +151,7 @@ macro_rules! ctx {
             reads: $p.sources.reads,
             svg_checks: &$p.checks.svgs,
             template_checks: &$p.checks.templates,
+            template_sizes: Some(&$p.checks.sizes),
             out: $p.out,
             frame: $p.frame,
         }
@@ -211,11 +218,14 @@ impl PictureProvider for Pictures<'_> {
         luts::lut(&mut self.states.luts, &ctx, asset)
     }
 
-    /// An SVG layer's text left out (`FONT_UNPINNED`, `svgUnchecked {why: otherFaces}`; #275).
+    /// An SVG layer's text left out (`FONT_UNPINNED`, `svgUnchecked {why: otherFaces}`; #275);
+    /// an image's colour drawn as sRGB (`COLOUR_PROFILE_UNSUPPORTED`; #128).
     fn notes(&mut self, l: &Layer) -> Vec<LayerIssue> {
         if l.kind != ItemKind::Image {
             return Vec::new();
         }
-        svgs::notes(&mut self.states.svgs, l)
+        let mut notes = svgs::notes(&mut self.states.svgs, l);
+        notes.extend(images::notes(&mut self.states.images, l));
+        notes
     }
 }

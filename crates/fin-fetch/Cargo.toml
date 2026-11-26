@@ -24,6 +24,8 @@ ureq = { version = "3.5", default-features = false, features = ["rustls-no-provi
 
 [target.'cfg(windows)'.dependencies]
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
+# The model fetch's system proxy (WinHttpGetIEProxyConfigForCurrentUser, WinHTTP's default; #17).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
 
 [dev-dependencies]
 fin-fetch = { path = ".", features = ["test-hooks"] }

@@ -143,6 +143,12 @@ fn plan(
     let mut jobs = vec![];
     for hash in waiting {
         match reproduce(store, &hash)? {
+            // A branch read-only by its subtree writes nothing (`crate::scope`).
+            Found::Job(job)
+                if job
+                    .dir
+                    .name()
+                    .is_some_and(|b| store.import.scopes.contains_key(b)) => {}
             Found::Job(job) => jobs.push(job),
             Found::Tried(ids) => {
                 let r = &mut store.export.restore;
@@ -230,8 +236,11 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
     };
     let tried = store.export.restore.tried.get(hash);
     let mut writers: Vec<String> = vec![];
-    let candidates = std::iter::once(store.server_id.clone())
-        .chain(history::server_ids(conn)?)
+    // Device hashes (spec 4 §4.9.2 "Privacy"): this server's current one first, then those of
+    // its earlier ids.
+    let own = |id: String| crate::devices::device_hash(&store.project_id, &id);
+    let candidates = std::iter::once(own(store.server_id.clone()))
+        .chain(history::server_ids(conn)?.into_iter().map(own))
         .chain(history::segment_writers(conn)?.into_iter().rev())
         .chain(store.import.segrefs().map(|s| s.header().writer_id.clone()));
     for id in candidates {
@@ -256,7 +265,7 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
             let encoded = match &l.replaces {
                 Some(r) => p.encode_pack(&l.branch, &rows, l.epoch, prev.clone(), r.clone()),
                 None => p
-                    .encode(&l.branch, &rows, u64::MAX, prev.clone())
+                    .encode_as_written(&l.branch, &rows, u64::MAX, prev.clone())
                     .ok()
                     .filter(|a| a.last_seq == l.last)
                     .map(|a| (a.name, a.bytes, a.hash)),

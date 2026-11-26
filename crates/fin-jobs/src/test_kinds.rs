@@ -121,6 +121,11 @@ params! {
         #[schemars(with = "u32")]
         pub fail_until: Option<u32>,
     }
+    /// `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
+    /// waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+    QosParams as "TestQosParams" {
+        pub wait_ms: u64,
+    }
     /// `test.hang`: stops `alive`, stops reading stdin (EOF unseen, the pipe fills) and blocks.
     HangParams as "TestHangParams" {}
     /// `test.stall`: keeps `alive`, never reports progress, ends at cancel.
@@ -257,6 +262,9 @@ result! {
     CheckpointResult as "TestCheckpointResult" { pub steps: u32, pub resumed_from: u32 }
     OomResult as "TestOomResult" { pub mib: u64 }
     FailResult as "TestFailResult" { pub attempt: u32 }
+    /// `test.qos`: its class at the start and at the end (`default`, `utility`, `background`),
+    /// and the encoder-hang deadline a 2 s base gets now (milliseconds).
+    QosResult as "TestQosResult" { pub before: String, pub class: String, pub encoder_hang_ms: u64 }
     DiagResult as "TestDiagResult" { pub sent: bool }
     HelperResult as "TestHelperResult" { pub helpers: Vec<String> }
     PluginMinorResult as "TestPluginMinorResult" {
@@ -305,6 +313,7 @@ table! {
     "test.badHello" => BadHelloParams,
     "test.pluginMinor" => PluginMinorParams,
     "test.fail" => FailParams,
+    "test.qos" => QosParams,
 }
 
 /// Adds every test params and result type to `g` (`export_schema`).
@@ -320,6 +329,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<CheckpointResult>();
     g.subschema_for::<OomResult>();
     g.subschema_for::<FailResult>();
+    g.subschema_for::<QosResult>();
     g.subschema_for::<DiagResult>();
     g.subschema_for::<HelperResult>();
     g.subschema_for::<PluginMinorResult>();

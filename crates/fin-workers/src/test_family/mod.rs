@@ -4,7 +4,7 @@
 //! purpose (`test.spawn` starts processes, `test.garbage` breaks the protocol): they exist to
 //! test the host. This directory is outside the worker spawn gate (Decision 24).
 // Its kinds read and write the job's own files by path, never a library path
-// (`scripts/clippy-allow.json`).
+// (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{BufRead, BufReader};
@@ -42,6 +42,7 @@ static TEST_KINDS: &[KindVersion] = &[
     KindVersion::new("test.exitAfterResult", 1),
     KindVersion::new("test.helper", 1),
     KindVersion::new("test.fail", 1),
+    KindVersion::new("test.qos", 1),
 ];
 static TESTBAD_KINDS: &[KindVersion] = &[KindVersion::new("test.badHello", 1)];
 static TESTPLUGIN_KINDS: &[KindVersion] = &[KindVersion::new("test.pluginMinor", 1)];

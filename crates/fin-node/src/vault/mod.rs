@@ -8,6 +8,8 @@
 //! fallback is decided once, at open, so one environment never splits its secrets between two
 //! stores.
 
+#[cfg(feature = "test-hooks")]
+pub mod fake;
 pub mod file;
 pub mod keychain;
 
@@ -19,7 +21,7 @@ use napi_derive::napi;
 use crate::identity;
 use crate::{guarded, reject};
 use file::FileStore;
-use keychain::{Choice, Keychain, Mode, OsKeychain};
+use keychain::{Choice, Keychain, Mode};
 
 enum Backend {
     Keychain {
@@ -30,7 +32,8 @@ enum Backend {
 }
 
 /// Which store the vault uses: `keychain`, `file` or `fileWrapped`; `reason` says why a file
-/// store stands in for the keychain (`keychainLocked`, `keychainAbsent`, `keychainError`).
+/// store stands in for the keychain (`keychainLocked`, `keychainAbsent`, `keychainPrompt`,
+/// `keychainError`).
 #[napi(object)]
 pub struct VaultBackend {
     pub kind: String,
@@ -99,12 +102,12 @@ impl Vault {
                         ));
                     }
                     (true, _) => Choice::File { reason: None },
-                    (false, _) => keychain::choose(mode, &OsKeychain).map_err(reject)?,
+                    (false, _) => keychain::choose(mode, &os_keychain()).map_err(reject)?,
                 };
                 Ok(match choice {
                     Choice::Keychain => Vault {
                         backend: Backend::Keychain {
-                            kc: Box::new(OsKeychain),
+                            kc: Box::new(os_keychain()),
                             env_id,
                         },
                         reason: None,
@@ -164,6 +167,37 @@ impl Vault {
             || {},
         )
     }
+}
+
+/// The OS keychain, or a test's fake one (`test-hooks`).
+fn os_keychain() -> keychain::Deadlined {
+    #[cfg(feature = "test-hooks")]
+    if let Some(fake) = fake::current() {
+        return fake;
+    }
+    keychain::os()
+}
+
+/// Remembers keychain calls past their deadline (`true`, as the server starts) or no longer
+/// (`false`, once it started or gave up), #76 (`keychain::Remembered`): only the start waits on
+/// a Keychain dialog; every other call keeps the plain 2 s deadline.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi]
+pub fn keychain_at_start(on: bool) {
+    keychain::REMEMBERED.remember(on);
+}
+
+/// Waits at most `ms` for a keychain call a person may be answering (#76,
+/// `keychain::Remembered`): `answered` once one answered (asking again takes its answer),
+/// `waiting` while all still wait, `idle` when none waits (nothing to wait for). The start loops
+/// on it in short slices, so a signal still stops the server.
+#[cfg_attr(test, allow(dead_code))] // called from JS only
+#[napi]
+pub fn keychain_wait(ms: u32) -> String {
+    keychain::REMEMBERED
+        .wait(std::time::Duration::from_millis(u64::from(ms)))
+        .word()
+        .to_owned()
 }
 
 /// The identity key as JS sees it: the PEM (for the TLS context only), its pin, made now or not.

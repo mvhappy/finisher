@@ -63,6 +63,33 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "REBUILD_DEFERRED", Unavailable),
     Entry::typed::<ServerTooOld>(F, Validation),
     Entry::typed::<EditTooNew>(F, Validation),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "DB_ERROR", Internal),
+    Entry::open(F, "NAMESPACE_UNCLAIMED", Internal),
+    Entry::open(F, "REBUILD_CANCELLED", Internal),
+    Entry::open(F, "TEST_FAULT", Internal),
+    Entry::open(F, "BRANCH_RECORDS_IGNORED", Internal),
+    Entry::open(F, "CLOCK_IGNORES_SLEEP", Internal),
+    Entry::open(F, "COMPACTION_ABANDONED", Internal),
+    Entry::open(F, "DB_REBUILT", Internal),
+    Entry::open(F, "FOREIGN_FILES", Internal),
+    Entry::open(F, "INCOMPLETE_FILES", Internal),
+    Entry::open(F, "LEASE_CHECK", Internal),
+    Entry::open(F, "LOCKED_FILES", Internal),
+    Entry::open(F, "MISSING_FROM_FOLDER", Internal),
+    Entry::open(F, "PROJECT_FILE_CONFLICT", Internal),
+    Entry::open(F, "QUARANTINE", Internal),
+    Entry::open(F, "REWOUND", Internal),
+    Entry::open(F, "SALVAGE_INCOMPLETE", Internal),
+    Entry::open(F, "SEED_DIFFERS", Internal),
+    Entry::open(F, "SEED_PARTIAL", Internal),
+    Entry::open(F, "SEED_UNCOMPARED", Internal),
+    Entry::open(F, "SEGMENTS_MISSING", Internal),
+    Entry::open(F, "SERVER_ID_RENEWED", Internal),
+    Entry::open(F, "SPLIT_BRAIN_SUSPECTED", Internal),
+    Entry::open(F, "STORAGE_OVERRIDE", Internal),
+    Entry::open(F, "SYNC_ARRIVING", Internal),
 ];
 
 /// `SERVER_TOO_OLD` (#720): a client one model step ahead of its server, whose edits that server

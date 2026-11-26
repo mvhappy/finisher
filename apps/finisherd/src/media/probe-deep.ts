@@ -11,7 +11,9 @@ import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_PROBE_DEEP } from "../jobs/kinds/media.probeDeep.ts";
 import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import type { MediaRpcDeps } from "./look.ts";
+import { hdrWire, jobMediaWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
+import { hostOf, sourceTables } from "./table-memory.ts";
 
 /** How long the RPC is held, the capability answer it needs and the job together (the budget
  * table, D4: under the agent tool timeout; one deadline, `deadline.ts`). */
@@ -56,12 +58,12 @@ function renderVersionOf(report: unknown): number | undefined {
 }
 
 /** The job's result as the answer names it: its `media` (the `job.done` diagnostics) says
- * `resolutionClass` for the stored `resolution` bucket. */
+ * `resolutionClass` for the stored `resolution` bucket (#571), its `hdr` the mastering display's
+ * `displayPrimaries` (#771). */
 function answerOf(result: unknown): unknown {
-  const r = result as { media?: { resolution?: unknown } } | null;
-  if (r === null || typeof r !== "object" || r.media === undefined || r.media === null) return result;
-  const { resolution, ...media } = r.media;
-  return { ...r, media: { ...media, ...(resolution === undefined ? {} : { resolutionClass: resolution }) } };
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+  const r = result as Record<string, unknown>;
+  return { ...r, ...("media" in r && r.media != null ? { media: jobMediaWire(r.media) } : {}), ...("hdr" in r ? { hdr: hdrWire(r.hdr) } : {}) };
 }
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
@@ -108,7 +110,7 @@ export function probeDeep(deps: ProbeDeepDeps, owner: JobOwner, req: ProbeDeepRe
       ...(typeof width === "number" && typeof height === "number" ? { display: { width, height } } : {}),
       ...(renderVersion === undefined ? {} : { renderVersion, capsDigest: capsDigest(report) }),
     };
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_PROBE_DEEP, params, project: req.projectId });
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_PROBE_DEEP, params, project: req.projectId, ...hostOf(sourceTables(a, req.asset)) });
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the probe keeps running: ask for its result with its job id") : e)),
     );

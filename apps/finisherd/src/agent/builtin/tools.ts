@@ -104,6 +104,8 @@ export interface BuiltinToolsDeps {
   readonly timeoutMs?: number;
   /** The project folder of a session (the second root of `fin`'s path check, besides the workspace). */
   readonly projectDirOf?: (projectId: string) => string | undefined;
+  /** Server data, which the `fin` tool's answers never name (#212). */
+  readonly serverData?: string;
 }
 
 const interrupted = () => finError("SESSION_INTERRUPTED", "the tool call was stopped", {});
@@ -169,6 +171,7 @@ async function runOne(deps: BuiltinToolsDeps, call: ToolCall, signal: AbortSigna
         ...(deps.timeoutMs === undefined ? {} : { timeoutMs: deps.timeoutMs }),
         roots: project === undefined ? [call.cwd] : [call.cwd, project],
         index,
+        ...(deps.serverData === undefined ? {} : { serverData: deps.serverData }),
       },
     );
   }

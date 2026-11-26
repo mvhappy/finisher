@@ -7,11 +7,12 @@ import { isAbsolute, join } from "node:path";
 import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, TARGET_RPCS, WRITE_RPCS } from "@finisher/contracts";
 import { probe } from "@finisher/fin-node";
 import { type FinRpcTag, mayCall, PrincipalKind, RPC_SCOPES, type RuleFacts, ruleOf } from "@finisher/contracts";
-import { Effect, Exit, Stream } from "effect";
+import { Effect, Exit, Fiber, Stream } from "effect";
+import { Rpc } from "effect/rpc";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { unauthenticated } from "../src/auth/handshake.ts";
 import { authorize, checkScopes, ticketRefused } from "../src/chain/authorize.ts";
-import { type ChainDeps, chainOf, type PolicyRule, withChain, writeGuardOf } from "../src/chain/chain.ts";
+import { type ChainDeps, chainOf, DETACHED_RPCS, type PolicyRule, withChain, writeGuardOf } from "../src/chain/chain.ts";
 import { confirmationRequired, issueChallenge } from "../src/auth/challenges.ts";
 import { approvalRequired, branchNotAllowed, consentUiOnly, humanOnlyFixes, pathNotAllowed, scopeDenied } from "../src/chain/fixes.ts";
 import { canonicalPath, type ChainProjects, PROJECT_FILE_MAX, projectIdIn } from "../src/chain/resolve.ts";
@@ -1011,5 +1012,34 @@ describe("mayCall (arch D53, #309)", () => {
     expect(counts.accepted).toBeGreaterThan(0);
     expect(counts.refused).toBeGreaterThan(0);
     expect(counts.deviceOnlyRefused).toBeGreaterThan(0);
+  });
+});
+
+describe("detached RPCs (#297)", () => {
+  test("detached_rpc_outlives_its_connection: diagnostics.record runs to its end when interrupted at once", async () => {
+    expect([...DETACHED_RPCS]).toEqual(["diagnostics.record"]);
+    const connections = new Connections("socket", () => "/sd/run/fin.sock");
+    connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
+    connections.get(1)!.principal = LOCAL;
+    const recorded: unknown[] = [];
+    // The chain or the handler may yield before the record is queued (#297 injected 20 ms here).
+    const slow = (tag: string) => (payload: unknown) => Effect.andThen(Effect.sleep("20 millis"), Effect.sync(() => void recorded.push([tag, payload])));
+    const chained = withChain({ "diagnostics.record": slow("diagnostics.record"), "diagnostics.status": slow("diagnostics.status") }, { connections, projects, reviews }) as unknown as Record<
+      string,
+      (p: unknown, o: unknown) => unknown
+    >;
+    const options = { client: { id: 1 }, headers: {} };
+    const record = chained["diagnostics.record"]!({ kind: "cli.command", kv: 1, payload: {} }, options);
+    expect(Rpc.isWrapper(record as object) && (record as Rpc.Wrapper<unknown>).uninterruptible).toBe(true);
+    const status = chained["diagnostics.status"]!({}, options);
+    expect(Rpc.isWrapper(status as object)).toBe(false);
+    // As the RPC server runs them: a wrapped call's fiber starts uninterruptible; a client that
+    // disconnects interrupts its calls at once.
+    const run = (r: unknown) => {
+      const fiber = Effect.runFork(Rpc.unwrap(r as object) as Effect.Effect<unknown, FinError>, { uninterruptible: Rpc.isWrapper(r as object) && (r as Rpc.Wrapper<unknown>).uninterruptible });
+      return Effect.runPromise(Fiber.interrupt(fiber));
+    };
+    await Promise.all([run(record), run(status)]);
+    expect(recorded.map((r) => (r as [string])[0])).toEqual(["diagnostics.record"]);
   });
 });

@@ -1,7 +1,7 @@
 //! The per-directory inotify watch of a local root (`fin_library::watch`; plan 5D Decision 30,
 //! the Tasks 9–11 review): directories only, dot-directories and other mounts left out, new
 //! directories watched, every failure reported, never a partial watch.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(target_os = "linux")]
 
@@ -9,6 +9,8 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -64,8 +66,26 @@ fn quiet(rx: &Receiver<WatchMsg>, ms: u64) -> Vec<WatchMsg> {
     out
 }
 
-/// One write is several events (create, modify, close), which the thread may read in more than
-/// one batch: lets the repeats of `dir` land, and nothing else.
+/// Puts a file at `path` without ever holding it open for writing there: its bytes are written
+/// in a staging directory outside every watched tree and the file is hard-linked into place (one
+/// `IN_CREATE` in its directory, at once). A file written in place is open for writing for a
+/// moment, and a child another test in this process forks then (`unshare`, `bwrap`) holds a copy
+/// of that descriptor until its `exec`: its last close, and the `IN_CLOSE_WRITE` that names the
+/// file's directory, can come long after the write under load (#398: a setup file of `a`,
+/// written before the watch started, reported `a` once the watch was up).
+fn put(path: &Path) {
+    static STAGE: OnceLock<tempfile::TempDir> = OnceLock::new();
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let stage = STAGE.get_or_init(|| tempfile::tempdir().unwrap());
+    let staged = stage
+        .path()
+        .join(N.fetch_add(1, Ordering::Relaxed).to_string());
+    fs::write(&staged, b"x").unwrap();
+    fs::hard_link(&staged, path).unwrap();
+}
+
+/// The events of one change may be read in more than one batch: lets the repeats of `dir`
+/// land, and nothing else.
 fn settle(rx: &Receiver<WatchMsg>, dir: &RawRel) {
     for m in quiet(rx, 300) {
         assert_eq!(m, WatchMsg::Dirs(vec![dir.clone()]), "only {dir} again");
@@ -79,27 +99,27 @@ fn watches_directories_and_skips_dot_directories() {
     fs::create_dir_all(root.join("a/b")).unwrap();
     fs::create_dir_all(root.join(".cache/deep")).unwrap();
     for i in 0..20 {
-        fs::write(root.join(format!("a/f{i}.mov")), b"x").unwrap();
+        put(&root.join(format!("a/f{i}.mov")));
     }
     let (w, rx) = start(root, 100);
     // The root, `a` and `a/b`: no file and no dot-directory has a watch of its own.
     assert_eq!(ready(&rx), 3);
-    fs::write(root.join("a/b/new.mov"), b"x").unwrap();
+    put(&root.join("a/b/new.mov"));
     dirs_until(&rx, &rel(&["a", "b"]));
     settle(&rx, &rel(&["a", "b"]));
     // Dot-entries and anything in a dot-directory say nothing.
-    fs::write(root.join(".hidden"), b"x").unwrap();
-    fs::write(root.join(".cache/deep/x"), b"x").unwrap();
+    put(&root.join(".hidden"));
+    put(&root.join(".cache/deep/x"));
     assert_eq!(quiet(&rx, 300), vec![]);
     // A new directory is watched at once: a file written in it is reported by its directory.
     fs::create_dir(root.join("a/c")).unwrap();
     dirs_until(&rx, &rel(&["a"]));
     std::thread::sleep(Duration::from_millis(100));
-    fs::write(root.join("a/c/x.mov"), b"x").unwrap();
+    put(&root.join("a/c/x.mov"));
     dirs_until(&rx, &rel(&["a", "c"]));
     settle(&rx, &rel(&["a", "c"]));
     w.close();
-    fs::write(root.join("a/after.mov"), b"x").unwrap();
+    put(&root.join("a/after.mov"));
     assert_eq!(quiet(&rx, 300), vec![], "nothing after close");
 }
 
@@ -114,7 +134,7 @@ fn moved_directories_follow_their_new_path() {
     fs::rename(root.join("a/x"), root.join("b/x")).unwrap();
     dirs_until(&rx, &rel(&["b"]));
     std::thread::sleep(Duration::from_millis(100));
-    fs::write(root.join("b/x/f.mov"), b"x").unwrap();
+    put(&root.join("b/x/f.mov"));
     let got = dirs_until(&rx, &rel(&["b", "x"]));
     assert!(!got.contains(&rel(&["a", "x"])), "{got:?}");
 }

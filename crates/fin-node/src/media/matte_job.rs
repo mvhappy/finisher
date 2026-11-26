@@ -54,14 +54,18 @@ struct Prepared {
 }
 
 /// The source asset at `branch`'s head: its revision, the model's asset and its file's table,
-/// the file found under `roots`.
+/// the file found under `roots` (the project folder the store's, [`Roots::in_store`]).
 fn source_of(
     store: &Shared,
     roots: &Roots,
     branch: &str,
     asset: &str,
 ) -> Result<(u64, Project, SampleTable)> {
-    let (rev, project) = with_store(store, |s| s.snapshot(branch).map_err(reject))?;
+    let (rev, project, roots) = with_store(store, |s| {
+        let (rev, project) = s.snapshot(branch).map_err(reject)?;
+        Ok((rev, project, roots.clone().in_store(s.project_dir())))
+    })?;
+    let roots = &roots;
     let a = project.assets.get(asset).ok_or_else(|| {
         reject(
             CoreError::new("ASSET_NOT_FOUND", format!("no asset {asset} on {branch}"))
@@ -255,23 +259,7 @@ impl Task for PlaceTask {
             || {
                 let placed =
                     fin_store::fsio::place_content_once(from, dir, &self.prefix, &self.ext)
-                        .map_err(|e| {
-                            let at = json!({ "path": dir.to_string_lossy() });
-                            reject(match e.kind() {
-                        std::io::ErrorKind::InvalidData => CoreError::new(
-                            "CONFLICT",
-                            e.to_string(),
-                        )
-                        .with_details(
-                            json!({ "path": dir.to_string_lossy(), "reason": "contentMismatch" }),
-                        ),
-                        std::io::ErrorKind::InvalidInput => {
-                            CoreError::new("INVALID_REQUEST", e.to_string()).with_details(at)
-                        }
-                        _ => CoreError::new("IO_ERROR", format!("{}: {e}", dir.display()))
-                            .with_details(at),
-                    })
-                        })?;
+                        .map_err(|e| reject(super::matte_sweep::sweep::place_error(dir)(e)))?;
                 encode(&json!({ "name": placed.name, "created": placed.created }))
             },
             || {},

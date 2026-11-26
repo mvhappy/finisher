@@ -12,14 +12,14 @@
 |---|---|---|
 | 0 | The `u2s1` fixture: a folder written by today's build, before anything changes | A |
 | 1 | fin-core: one record format 4; `branch` gains `parent`, `appender`; `branchSet` the transfer and foreign-archive fields; `merge` gains `sourceAt`; the index fold reads format 4 on the branch's own log and format 2 on the parent's (old folders) | A |
-| 2 | fin-store write side: create and `branchSet` on the branch's own log; every segment written 4/4; `READER_VERSION` 4; `fin try`'s retry | A |
-| 3 | fin-store export: the first segment's `branchRecord`, parents-first export | A |
-| 4 | fin-store import: classify by the directory's own first segment; wait for the parent's `forkSeq` | A |
-| 5 | The orphan rule replaces the cascade (`ORPHANED`); generations; sessions | B |
+| 2 | fin-store write side: create and `branchSet` on the branch's own log; every segment written 4/4; `READER_VERSION` 4; `fin try`'s retry (in the flip) | A |
+| 3 | fin-store export: the first segment's `branchRecord`, parents-first export (in the flip) | A |
+| 4 | fin-store import: classify by the directory's own first segment; wait for the parent's `forkSeq` (in the flip) | A |
+| 5 | The orphan rule replaces the cascade (`ORPHANED`); generations; sessions (Decision 33 on per-branch logs and the cascade's fork-point join went into the flip) | B |
 | 6 | Subtree scope for `CHAIN_FORK` and branch conflict copies; `branches[].readOnly`; read-only precedence | B |
 | 7 | Branch authority: effective appender, transfers (`TRANSFERRED`), foreign archives, `replicaOf`, `REMOTE_OWNER` | B |
 | 8 | Privacy: the device hash in `writerId`, packs, snapshots, manifests and `recovered-*` names; own-records test across renewals | B |
-| 9 | Derived state, verify, compaction and recovery on per-branch logs | B |
+| 9 | `ORPHANED` in verify; recovery of orphans (derived state, verify, compaction, rebuild and recovery on per-branch logs went into the flip) | B |
 | 10 | Project file 3/3 (`replicaOf`), database 13/13 (`m0013`), `OLD_LAYOUT`, re-blessed fixtures and contracts; `fin server reset-id` | C |
 | 11 | Properties, e2e, spec "as built", the full set on three OSes | C |
 
@@ -84,7 +84,18 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 - [ ] **Implement.** `record_format` gains the two kinds. The fold (`Branches::absorb`, `fin-core/src/branch/mod.rs:250`) dispatches on the record's shape as above; no format is passed in. Parents-first order (`parents_first` `:471`) is unchanged: it orders by the fork relation, not by which log holds the record.
 - [ ] **Done:** `cargo test -p fin-core`, clippy. **Tasks 1 and 2 land as one commit** (Task 1's failing tests first, then both implementations): `Link::Branch`'s new required fields and `RECORD_FORMAT` 4 break fin-store until Task 2 writes them, so the branch is never left with fin-store red.
 
-## Task 2: create and `branchSet` on the branch's own log; one segment format (fin-store write side)
+## The flip: Tasks 2–4 and the per-branch-log parts of Tasks 5 and 9, one commit
+
+*Owner decision (plan owner, 2026-11-25), replacing the Batch A order above.* The write side cannot move alone: the first attempt at Task 2 alone left 139 fin-store tests red (followers learn a branch only from the parent's log; `derived::compute` and verify read branch records from parents' logs; Decision 33's collisions, the cascade, recovery, rebuild and compaction assume parent-log records). So Batch A's remaining work is **one commit, the flip**: `branch` and `branchSet` records move to the child's own log end to end, with everything `cargo test -p fin-core -p fin-store` and the `fin` RPC-fixture tests need to stay green in that commit:
+- Task 2 (write side), Task 3 (export), Task 4 (import classification and waiting; old layout kept by shape);
+- from Task 9: `derived::compute` and verify folding branch records from each branch's own log (old-layout folders by shape), recovery's `--create`, groups and rows on the child's log, rebuild seeding, compaction keyed to the branch's own first record;
+- from Task 5: Decision 33 on two first records of one branch id (`branch_collide` re-blessed);
+- the cascade kept, its join rewritten to the fork point (Task 5 replaces it with the orphan rule later);
+- every test whose value moves re-blessed in that commit, with the reason.
+
+The task sections below keep their test lists; the flip's commit message says what moved.
+
+## Task 2: create and `branchSet` on the branch's own log; one segment format (fin-store write side) — in the flip
 
 **Files:** `src/branch/create.rs` (435), `src/write.rs` (428), `src/commit.rs` (`same_scope`), `src/history_ops/merge.rs` (`sourceAt`), `src/compact/pack.rs` (`:222`, the pack version), `src/export/prepare.rs` (`:74,149`), `src/import/cascade.rs` (the join only), `crates/fin/src/commands/try_cmd.rs`, `apps/finisherd/src/history.ts` (if the generation check needs it), `src/segment.rs` (473: if it passes 600, move the version table to `segment/version.rs`), `tests/branches.rs` (1076: new cases go to `tests/branch_logs.rs`), `tests/format_v4.rs` (new; beside `format_v2.rs`, `format_v3.rs`).
 
@@ -102,14 +113,14 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 - [ ] **Implement.** `plan_create_with` stages the child (index row, fork snapshot), then appends `Link::Branch` through `metadata_draft(ctx, &child, …)` as the child's first record; the parent is read for `forkSeq`/`forkHash` and for `refuse_partial`, never written. `key_reused` (`create.rs:221,227`) compares against the child's parent. `plan_set` writes on the branch itself; `expect_head` still compares against the branch's head. `READER_VERSION` 4. Re-bless `create_branch_appends_branch_record_on_parent` and `rename_and_archive_are_branch_set_on_parent` into their own-log versions (each re-bless names the reason in its commit).
 - [ ] **Done:** `cargo test -p fin-store --test branches --test branch_logs --test format_v2 --test format_v3 --test format_v4`.
 
-## Task 3: export: the first segment names its own first record
+## Task 3: export: the first segment names its own first record — in the flip
 
 **Files:** `src/export/prepare.rs` (256), `src/export/rows.rs` (218), `src/compact/pack.rs` (`branchRecord` equality `:112,202`), `tests/branch_follow.rs` (947).
 
 - [ ] **Failing tests.** A child's first exported segment carries `branchRecord` naming the `branch` record it holds (seq `forkSeq + 1`), has no `prev`, and its first record's `parentHash` is `forkHash` (re-bless `export_branch_first_segment_has_no_prev_and_parent_is_fork_hash`); a `main` export after `branch new` holds no `branch` record; packing keeps `branchRecord` equality.
 - [ ] **Implement.** `prepare.rs:30-47,93,113,166` takes the header from the child's own first record; the parents-first rule in `export/rows.rs:25-45` stays (a child's first record refers to `forkHash` on its parent, which must be in the folder first), its comment re-justified by the fork reference instead of the parent's `branch` record.
 
-## Task 4: import classifies a directory by its own first segment and waits for the parent's `forkSeq`
+## Task 4: import classifies a directory by its own first segment and waits for the parent's `forkSeq` — in the flip
 
 **Files:** `src/import/{pass,branches,aside,records}.rs`, `src/import/mod.rs` (468), `src/branch/index.rs` (`hash_on`, `bad_fork`), `tests/branch_follow.rs`.
 
@@ -121,6 +132,8 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 - [ ] **Implement.** The worklist (`pass.rs`) seeds non-`main` directories from their first segment's `branchRecord`; `leftovers` (`aside.rs:81,96`) adds "parent's chain short of `forkSeq`" to the reasons a directory waits. `hash_on`/`bad_fork` read the fork from the child's first record.
 
 ## Task 5: the orphan rule replaces the cascade
+
+*After the flip:* what is left is the orphan rule replacing the cascade (with generations and sessions). Decision 33 on two first records of one branch id, and the cascade's join on the fork point, landed in the flip.
 
 **Files:** `src/import/cascade.rs` (202, replaced by `src/import/orphaned.rs`: `fin_store::orphans` is the crashed-create sweep, so the name differs), `src/import/rewind.rs` (464), `src/import/apply.rs` (315), `src/import/branches.rs`, `src/import/quarantine.rs`, `src/import/aside.rs`, `src/verify/branches.rs`; tests `tests/cascade.rs` → `tests/orphan.rs`, `tests/integration_rewind.rs`, `tests/branch_collide.rs` (1218: new cases to `tests/orphan_collide.rs`).
 
@@ -180,6 +193,8 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 
 ## Task 9: derived state, verify, compaction and recovery on per-branch logs
 
+*After the flip:* what is left is `ORPHANED` in verify's aside reasons and the recovery of orphans. `derived::compute` and verify on per-branch logs (old layouts by shape), rebuild seeding, compaction and recovery's `--create`, groups and rows on the child's log landed in the flip.
+
 **Files:** `src/derived.rs` (598: split first, e.g. `derived/branches.rs`), `src/verify/branches.rs` (315), `src/verify/folder.rs:156-165`, `src/compact/view.rs:230`, `src/branch/lineage.rs:529` (`branchRecord`/`fork_hash` readers), `src/compact/supersede.rs` (437), `src/rebuild/*`, `src/recover/{mod,run,rows,groups,marks,naming}.rs` (`recover/mod.rs` 546: new code to `recover/branch_logs.rs`); tests `tests/branch_collide.rs` (`compaction_never_packs_across_branch_records`, `rebuild_seeds_below_the_first_branch_record`), `tests/recover*.rs`, `tests/rebuild*.rs`.
 
 - [ ] **Failing tests:**
@@ -216,7 +231,8 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 
 ## Batches and review
 
-- **Batch A (Tasks 0–4): where the records live.** Mergeable into the stage branch on its own: create, `branchSet`, export and import on per-branch logs, with the cascade still in place (Task 2 keeps `created_seq` as the `branch` record's seq and rewrites the cascade join to the fork point, so `tests/cascade.rs` stays green until Task 5 replaces it). Review: a fresh reviewer.
+- **Batch A (Tasks 0, 1 and the flip): where the records live.** Task 0 (fixture), Task 1 (fin-core format 4) and the flip (Tasks 2–4 with the per-branch-log parts of Tasks 5 and 9, one commit; see "The flip"): create, `branchSet`, export, import, derived state, verify, recovery and Decision 33 on per-branch logs, with the cascade still in place (`created_seq` stays the `branch` record's seq; the cascade's trigger is the fork point, so `tests/cascade.rs` stays green until Task 5 replaces it). Review: a fresh reviewer.
+- *Amended (plan owner, 2026-11-25):* Batch B's Tasks 5 and 9 keep only what the flip left: the orphan rule replacing the cascade (generations, sessions), `ORPHANED` in verify, the recovery of orphans.
 - **Batch B (Tasks 5–9): what happens when a line is set aside, and who may append.** The orphan rule, scope, authority, privacy, derived state. Review, fresh; the arrival-order tests are the review's focus.
 - **Batch C (Tasks 10–11): versions and the full set.** The record and segment formats (4) and `READER_VERSION` 4 come with Task 1–2, where the records move; the project-file and database versions (which make today's folders `OLD_LAYOUT`) come last, in Task 10, so Batches A and B test against today's folders and Task 10 re-blesses in one place.
 

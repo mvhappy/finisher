@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { sampledFingerprintOf } from "../src/media/asset-url.ts";
 import { HASH_AUTHOR } from "../src/media/hash-fill.ts";
-import { LegacyRelink } from "../src/media/legacy-relink.ts";
+import { LegacyRelink, RELINK_HASH_MAX } from "../src/media/legacy-relink.ts";
 
 let work: string;
 beforeAll(() => {
@@ -61,6 +61,8 @@ async function setup(readOnly = false) {
   utimesSync(touched, new Date(), new Date(Date.now() + 60_000));
   const commits: Array<{ author: string; branch: string; ops: Array<Record<string, unknown>> }> = [];
   let rev = 4;
+  /** Branches the store answers CATCHING_UP for (status `SEED_DIFFERS` `details.readOnly`, #578). */
+  const state: { catchingUp?: string[] | undefined; mainState?: string | undefined; mergedInStore?: boolean | undefined } = {};
   /** Each runs once, before the next snapshot or commit: another writer's edit landing then. */
   const hooks: { beforeSnapshot?: (() => void) | undefined; beforeCommit?: (() => void) | undefined } = {};
   const apply = (ops: Array<Record<string, unknown>>) => {
@@ -77,26 +79,32 @@ async function setup(readOnly = false) {
       h?.();
       return Effect.succeed({ rev, project: { schemaVersion: 9, assets: structuredClone(assets) } });
     },
-    commit: (_: string, t: unknown, _g?: unknown, meta?: { expectRev?: number }) => {
+    commit: (_: string, t: unknown, _g?: unknown, meta?: { expectRev?: number; activeOnly?: boolean }) => {
       const tx = t as { author: string; branch: string; ops: Array<Record<string, unknown>> };
       const h = hooks.beforeCommit;
       hooks.beforeCommit = undefined;
       h?.();
       if (meta?.expectRev !== undefined && meta.expectRev !== rev) return Effect.fail(finError("CONFLICT", "head moved", { reason: "headMoved", expected: meta.expectRev, head: rev }));
+      // The store's guard (#639): a merge landed after the branch list was read.
+      if (meta?.activeOnly === true && state.mergedInStore === true) return Effect.fail(finError("CONFLICT", "branch merged", { reason: "branchMerged", branch: tx.branch }));
       commits.push(tx);
       apply(tx.ops);
       return Effect.succeed({ rev, tx: { txId: `t${rev}` } });
     },
     dirOf: () => dir,
     rootsOf: () => ({ project: dir, libraries: {}, folders: { [FOLDER]: outside } }),
-    status: () => Effect.succeed(readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
-    branches: () => Effect.succeed({ branches: [{ id: "main", state: "active" }] }),
+    status: () =>
+      Effect.succeed({
+        ...(readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
+        warnings: state.catchingUp === undefined ? [] : [{ code: "SEED_DIFFERS", message: "", details: { readOnly: state.catchingUp } }],
+      }),
+    branches: () => Effect.succeed({ branches: [{ id: "main", state: state.mainState ?? "active" }] }),
   } as never;
   const locate = async (_p: string, path: string) =>
     // The host's separator: on Windows the paths carry `\` (#707).
     path.startsWith(`${dir}${sep}`) ? { root: { kind: "project" as const }, path: relative(dir, path).replaceAll(sep, "/") } : { root: { kind: "folder" as const, id: FOLDER }, path: relative(outside, path).replaceAll(sep, "/") };
   const relink = new LegacyRelink({ registry, locate });
-  return { relink, assets, commits, inProject, elsewhere, dir, hooks, apply };
+  return { relink, assets, commits, inProject, elsewhere, dir, hooks, apply, state };
 }
 
 describe("legacy assets (Task 15)", () => {
@@ -127,6 +135,41 @@ describe("legacy assets (Task 15)", () => {
     await expect(Effect.runPromise(Effect.flip(relink.relink("p", "main", "a1")))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY" });
   });
 
+  test("a branch catching up is skipped at open and converted when it runs again after the swap (#762)", async () => {
+    const { relink, commits, assets, state } = await setup();
+    state.catchingUp = ["main"];
+    await relink.atOpen("p");
+    expect(commits).toHaveLength(0);
+    expect(assets.a1!.location.root.kind).toBe("legacy");
+    // The swap (the store's `rebuilt` event runs the open's conversion again, media/wiring.ts).
+    state.catchingUp = undefined;
+    await relink.atOpen("p");
+    expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
+  });
+
+  test("a merged or archived branch is never converted at open (#639): its conversion would make it active again", async () => {
+    for (const mainState of ["merged", "archived"]) {
+      const { relink, commits, assets, state } = await setup();
+      state.mainState = mainState;
+      await relink.atOpen("p");
+      expect(commits).toHaveLength(0);
+      expect(assets.a1!.location.root.kind).toBe("legacy");
+      state.mainState = "active";
+      await relink.atOpen("p");
+      expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
+    }
+  });
+
+  test("a merge landing after the branch list was read: the store refuses the open's conversion, not an explicit relink (#639)", async () => {
+    const { relink, commits, assets, state } = await setup();
+    state.mergedInStore = true;
+    await relink.atOpen("p");
+    expect(commits).toHaveLength(0);
+    expect(assets.a1!.location.root.kind).toBe("legacy");
+    const r = await Effect.runPromise(relink.relink("p", "main", "a1"));
+    expect(r).toMatchObject({ asset: "a1", relinked: true });
+  });
+
   test("asset.relink converts one asset and says why it cannot", async () => {
     const { relink, commits } = await setup();
     const r = await Effect.runPromise(relink.relink("p", "main", "a2"));
@@ -138,6 +181,16 @@ describe("legacy assets (Task 15)", () => {
     await expect(flip("a4")).resolves.toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a4" } });
     await expect(flip("a9")).resolves.toMatchObject({ code: "ASSET_NOT_FOUND" });
     expect(commits).toHaveLength(1);
+  });
+
+  test("asset.relink hashes a file whole only up to RELINK_HASH_MAX; a larger one's hash is the hash fill's (#218: within fin's call)", async () => {
+    const { relink, assets, dir } = await setup();
+    const big = join(dir, "footage", "big.wav");
+    writeFileSync(big, Buffer.alloc(RELINK_HASH_MAX + 1, 9));
+    assets.a5 = { kind: "media", location: { root: { kind: "legacy" }, path: relative(dir, big) }, fingerprint: await fp(big, "fp1"), duration: "10", audio: { sampleRate: 48000, channels: 2 } };
+    expect(await Effect.runPromise(relink.relink("p", "main", "a5"))).toMatchObject({ asset: "a5", relinked: true });
+    expect(assets.a5.fingerprint).toBe(await fp(big, "fp2"));
+    expect(assets.a5.contentHash).toBeUndefined();
   });
 
   test("a user's edit landing while an asset is converted is kept (review B4)", async () => {

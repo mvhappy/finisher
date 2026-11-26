@@ -540,7 +540,7 @@ fn the_bound_is_never_less_than_usvg_allocates() {
         Faces::new(&bytes, &pins),
         vec!['a', COMPLEX_CHAR],
     )];
-    // A real font, by path (`scripts/clippy-allow.json`: tests read fixtures by path).
+    // A real font, by path (`clippy-allow.json`: tests read fixtures by path).
     #[allow(clippy::disallowed_methods)]
     if let (Ok(path), Ok(family)) = (
         std::env::var("FIN_SVG_MEASURE_FONT"),

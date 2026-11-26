@@ -3,7 +3,7 @@
 //! canonical → resample → `fin_audio::peaks`, the same bytes whether the worker reads the
 //! source's `pcm48` entry or decodes the original, a valid `wave` entry, and the typed refusals.
 //! Fixtures are synthetic WAV files written at test time.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

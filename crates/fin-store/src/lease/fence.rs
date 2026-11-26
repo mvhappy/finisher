@@ -14,7 +14,9 @@
 //! trusting an earlier check ([`Inner::doubt`]).
 //!
 //! A persistently damaged record therefore fences its holder at the deadline, not at once,
-//! and is then held for everyone until a confirmed takeover replaces it (spec §3.5).
+//! and is then held for everyone until a confirmed takeover replaces it (spec §3.5), unless it
+//! is our own write torn: the heartbeat writes over that while no claim above ours exists
+//! (`super::heartbeat`, #55).
 
 use std::path::Path;
 
@@ -93,6 +95,7 @@ impl Inner {
         match record::read_settled(path) {
             Err(e) => Err(Fence::Unsure(format!("lease.json is unreadable: {e}"))),
             Ok(Seen::Missing) => Err(Fence::Lost("lease.json is missing".to_string())),
+            Ok(Seen::Placeholder) => Err(Fence::Unsure("lease.json reads empty".to_string())),
             Ok(Seen::Corrupt(_)) => Err(Fence::Unsure(
                 "lease.json fails its checksum (damaged, torn, or being rewritten by another \
                  server)"

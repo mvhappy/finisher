@@ -25,7 +25,9 @@ pub struct StatusArgs {}
 /// run): `server: false` and only the snapshot's parts. A list cut to
 /// [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.
 /// `lease`, `readOnly` and the font entries are the server's `project.status` parts as it
-/// sends them (`ProjectStatusView` in `@finisher/contracts`).
+/// sends them (`ProjectStatusView` in `@finisher/contracts`); `readOnly` is the project's, else
+/// the branch's own `branches[].readOnly` (`{reason, scope}`, a fork or conflict copy in its
+/// subtree).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
@@ -39,9 +41,9 @@ pub struct StatusOutput {
     #[serde(default)]
     pub server: Option<bool>,
     #[serde(default)]
-    pub lease: Option<crate::registry_output::Object>,
+    pub lease: Option<fin_store::lease::LeaseState>,
     #[serde(default)]
-    pub read_only: Option<crate::registry_output::Object>,
+    pub read_only: Option<fin_store::ReadOnly>,
     /// Unix ms of the last export, when one ran.
     #[serde(default)]
     pub last_export: Option<i64>,
@@ -114,19 +116,19 @@ pub struct TrackSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontsSummary {
     #[serde(default)]
-    pub missing: Option<Vec<Value>>,
+    pub missing: Option<Vec<fin_store::wire::FontMissing>>,
     #[serde(default)]
     pub missing_total: Option<usize>,
     #[serde(default)]
     pub missing_next: Option<String>,
     #[serde(default)]
-    pub fetching: Option<Vec<Value>>,
+    pub fetching: Option<Vec<fin_store::wire::FontFetching>>,
     #[serde(default)]
     pub fetching_total: Option<usize>,
     #[serde(default)]
     pub fetching_next: Option<String>,
     #[serde(default)]
-    pub failed: Option<Vec<Value>>,
+    pub failed: Option<Vec<fin_store::wire::FontFailed>>,
     #[serde(default)]
     pub failed_total: Option<usize>,
     #[serde(default)]
@@ -265,10 +267,17 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         .and_then(|v| v["id"].as_str())
         .unwrap_or(&reference)
         .to_string();
-    let head = st["branches"]
+    let row = st["branches"]
         .as_array()
-        .and_then(|bs| bs.iter().find(|b| b["branch"] == json!(id)))
-        .map_or(json!(snap.rev), |b| b["head"].clone());
+        .and_then(|bs| bs.iter().find(|b| b["branch"] == json!(id)));
+    let head = row.map_or(json!(snap.rev), |b| b["head"].clone());
+    // The project's reason, else the branch's own (a fork or conflict copy in its subtree,
+    // `{reason, scope}`, U2 stage 2).
+    let read_only = if st["readOnly"].is_null() {
+        row.map_or(Value::Null, |b| b["readOnly"].clone())
+    } else {
+        st["readOnly"].clone()
+    };
     let unmerged: Vec<Value> = views
         .iter()
         .filter(|v| v["state"] == "active" && v["id"] != "main")
@@ -283,7 +292,7 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "head": head,
         "rev": snap.rev,
         "lease": st["lease"],
-        "readOnly": st["readOnly"],
+        "readOnly": read_only,
         "lastExport": st["lastExportMs"],
         "unmergedBranches": unmerged,
         "timelines": timelines(p)?,

@@ -62,6 +62,13 @@ function makeRoot(base, name) {
   return root;
 }
 
+// The "eval" scenario (scripts/e2e/eval.mjs) runs `pnpm eval` on the `fake` variants in a temp checkout
+// (7H Task 13): the five structure tasks on the oracle, a variant failing one task (`report --against`
+// says `broke`, then `fixed`), an `openrouter` variant refused, a runner SIGKILLed and resumed (no key
+// twice, one ledger count each, no server left), `pnpm eval clean`, and the leak grep over the run folders.
+// Builds the scorer (`fin-eval`).
+export const SCENARIO = { order: 220, builds: [["cargo", ["build", "--release", "-p", "fin-eval"]]] };
+
 export async function run() {
   const started = Date.now();
   // The deepest socket of a run whose server data stays in its run folder (`server.ts` measures

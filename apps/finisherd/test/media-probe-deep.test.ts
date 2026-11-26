@@ -13,7 +13,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PROBE_DEEP, mediaProbeDeepKind, probeDeepDedupe } from "../src/jobs/kinds/media.probeDeep.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { capsDigest, probeDeep } from "../src/media/probe-deep.ts";
@@ -74,7 +74,7 @@ describe("the kind", () => {
     expect(memory(params())).toEqual(BATCH_MEMORY);
     expect(memory(params({ display: { width: 1920, height: 1080 } }))).toEqual(BATCH_MEMORY);
     expect(memory(params({ display: { width: 3840, height: 2160 } }))).toEqual(BATCH_MEMORY_LARGE);
-    expect(resolveMemoryRule(BATCH_MEMORY_LARGE, 64 * GiB)).toBe(6 * GiB);
+    expect(resolveMemoryRule(BATCH_MEMORY_LARGE, 64 * GiB)).toBe(8 * GiB);
     // Registered with the media kinds when the registry can reach a project's engine.
     const r = makeKindRegistry();
     registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: () => Effect.die(0), dirOf: () => undefined, onBranch: () => Effect.die(0) } });

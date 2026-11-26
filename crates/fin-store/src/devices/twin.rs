@@ -69,9 +69,9 @@ impl Store {
 
     /// Drops the lease of a twin (module docs).
     pub(crate) fn drop_shared(&mut self) {
-        if matches!(self.export.lease, StoreLease::Lease(_)) {
+        if self.export.lease.real().is_some() {
             // Dropping the lease stops and joins its heartbeat thread; nothing is released.
-            self.export.lease = StoreLease::NotHeld;
+            self.export.lease = StoreLease::default();
             self.ctl.check_error = None;
             self.ctl.gate = Gate::Open;
             self.phase.io_gen += 1;

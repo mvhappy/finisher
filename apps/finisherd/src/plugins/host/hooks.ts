@@ -8,7 +8,11 @@
 //   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
 //   can cause never switches a guard off; only a person's disable or removal does. An enabled
 //   plugin whose manifest cannot be read (or whose `hooks` list does not decode) stands as
-//   `plugin:<id>/.manifest` on every blocking event its grants name, blocking `unreadable` (Decision 8), until the manifest reads again. A
+//   `plugin:<id>/.manifest` on every blocking event its grants name, blocking `unreadable` (Decision 8), until the manifest reads again;
+//   one whose store folder is gone (deleted before a start, which `store-sync.ts` keeps enabled for
+//   a plugin with a blocking grant, or while the server runs: one `existsSync` a plugin at each
+//   digest) stands the same way, blocking `storeMissing` ("plugin files missing: reinstall";
+//   owner decision OD2, 7F plan Task 15) until it is reinstalled, or a person disables or removes it. A
 //   version's manifest is read once (the store is fixed per version; `program.ts` reads it the
 //   same way to start the process; install validated it). The engine orders them by plugin id,
 //   then manifest order (`config.ts`).
@@ -39,7 +43,7 @@
 //   `PLUGIN_TIMEOUT` a `timeout`, `PLUGIN_CRASHED` an `exit`, the plugin's own answers (`PLUGIN_PROTOCOL
 //   {unknownHook | badReply}`, its own error) `invalid`, anything else (not runnable, refused,
 //   cancelled) `unavailable`.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { actsForAgent, type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, isAgentSession, type JobView } from "@finisher/contracts";
 import type { HookContribution, JobRights, Permission, PluginHookRequest } from "@finisher/core-types";
@@ -53,6 +57,7 @@ import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { hostRoots } from "./log.ts";
+import { grantsOf } from "../store-sync.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
@@ -180,6 +185,15 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   };
   /** Versions (`<id>@<version>`) whose manifest could not be read at its last read. */
   const failed = new Set<string>();
+  /** Whether `row`'s store folder is gone (a developer plugin's own folder is not the store's; a bad `dir` is `unreadable`'s). */
+  const filesGone = (row: InstalledFull): boolean => {
+    if (row.source === "dev") return false;
+    try {
+      return !existsSync(storeDirOf(d.serverData, row));
+    } catch {
+      return false;
+    }
+  };
 
   /** A version's hooks; `undefined` while its manifest cannot be read (read again at each digest). */
   const hooksOf = (row: InstalledFull): readonly HookContribution[] | undefined => {
@@ -207,11 +221,14 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     return full === undefined || hooksOf(full) === undefined ? ":unreadable" : "";
   };
 
+  /** `row`'s hooks now: none readable while its store folder is gone, though its manifest was read before. */
+  const hooksNow = (row: InstalledFull): readonly HookContribution[] | undefined => (filesGone(row) ? undefined : hooksOf(row));
+
   const rowsOf = (): Array<{ readonly row: InstalledFull; readonly hooks: readonly HookContribution[] }> =>
     enabled()
       .map((r) => d.tables.installedFull(r.id))
       .filter((r): r is InstalledFull => r !== undefined && r.kind === "code" && r.enabled === true)
-      .map((row) => ({ row, hooks: applying(row, hooksOf(row)) }));
+      .map((row) => ({ row, hooks: applying(row, hooksNow(row)) }));
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
@@ -273,7 +290,10 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     },
     digest: () =>
       enabled()
-        .map((r) => `${r.id}@${r.version}:${r.source}:${r.state}${readability(r)}`)
+        .map((r) => {
+          const full = d.tables.installedFull(r.id);
+          return `${r.id}@${r.version}:${r.source}:${r.state}${full !== undefined && filesGone(full) ? ":storeMissing" : readability(r)}`;
+        })
         .join("\n"),
     rows: (): PluginHookRow[] => rowsOf().flatMap(({ row, hooks }) => hooks.map((c) => ({ plugin: row.id, event: c.event as HookEvent, handler: c.handler, timeoutS: timeoutOfEntry(c), ...(c.onTimeout === undefined ? {} : { onTimeout: c.onTimeout }) }))),
     timeoutOf: (plugin, event, handler) => {
@@ -286,20 +306,34 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const id = h.plugin;
       const row = id === undefined ? undefined : d.tables.installedFull(id);
       if (row === undefined || row.kind !== "code" || row.enabled !== true) return notReceived("the plugin is not enabled");
-      const hooks = hooksOf(row);
-      const closed = hooks === undefined ? "unreadable" : closedState(row.state);
+      const gone = filesGone(row);
+      const hooks = gone ? undefined : hooksOf(row);
+      const closed = gone ? "storeMissing" : hooks === undefined ? "unreadable" : closedState(row.state);
       if (row.state !== "active" && closed === undefined) return notReceived("the plugin is not enabled");
       const entry = applying(row, hooks).find((c) => c.event === h.event && c.handler === h.id);
-      if (entry === undefined) return notReceived("the plugin does not declare this handler");
-      const grants = d.tables.grants(row.id).map((g) => JSON.parse(g) as Permission);
+      // The engine listed `h` earlier in this dispatch (#192 review): the plugin's files may have
+      // gone, come back or changed (an update landing) since. On a blocking-before event none
+      // lets the call through: a handler of a plugin that cannot run now stands as its blocker
+      // whatever its id, and a listed handler the plugin no longer declares (a stand-in whose
+      // plugin reads again, a guard the new version dropped or renamed) fails (closed) once,
+      // as what replaces it was not listed.
+      const blocking = HOOK_CLASSES[h.event] === "blockingBefore";
+      const stale = entry === undefined && blocking && closed === undefined;
+      if (entry === undefined && !(blocking && closed !== undefined) && !stale) return notReceived("the plugin does not declare this handler");
+      const grants = grantsOf(d.tables.grants(row.id));
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
       const rights = d.rightsOf(at.principal, grants, isAgentSession(at.principal) ? sessionReach(at.session) : undefined);
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
-      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed };
+      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: { version: row.version, bundled: row.source === "bundled" } } : {}) };
+      if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
-      return runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
+      const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
+      // A failure because the folder went after the check above (before or while the job ran) is
+      // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
+      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: { version: row.version, bundled: row.source === "bundled" } };
+      return ran;
     },
   };
 }

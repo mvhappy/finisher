@@ -199,6 +199,20 @@ fn build(
     }
     db::init(&mut conn, &rev0, MAIN)?;
     copies::record(&conn, plan.project_dir)?;
+    // This server's earlier ids before the import pass, so the segments they wrote import as
+    // its own (spec 4 §4.9.2 "Privacy": device hashes of `meta serverIds`); salvage notes
+    // them again later.
+    if let Some(ids) = old
+        .and_then(|p| {
+            rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()
+        })
+        .and_then(|c| history::server_ids(&c).ok())
+    {
+        for id in ids {
+            history::note_server_id(&conn, &id)?;
+        }
+    }
     history::note_server_id(&conn, &plan.identity.id)?;
     let heads = std::collections::HashMap::from([(MAIN.to_string(), Head::made(rev0))]);
     let mut store = Store::new(
@@ -212,7 +226,7 @@ fn build(
         (plan.kind, None),
         plan.opts,
     );
-    store.export.lease = export::StoreLease::NotHeld;
+    store.export.lease = export::StoreLease::default();
     // The import pass stops between segments and records once cancelled.
     store.import.cancel = cancel.map(RebuildCancel::flag);
     let expected = db::meta(&store.conn, "genesisHash")?.unwrap_or_default();

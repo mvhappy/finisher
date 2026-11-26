@@ -221,6 +221,12 @@ impl<'de> Deserialize<'de> for StorageKind {
 /// an unknown provider, never `local`.
 pub const UNPROBED: StorageKind = StorageKind::Sync(Provider::Unknown);
 
+/// Whether `dir` is on network storage by its file system's type, positively (`None`: cannot
+/// be told; never the probe's `Network` fallback). See `probe::network_fs`.
+pub fn is_network_fs(dir: &Path) -> Option<bool> {
+    probe::network_fs(dir)
+}
+
 /// The storage kind of `dir`: `override_` when given, else what the OS reports. Never fails.
 pub fn detect(dir: &Path, override_: Option<StorageKind>) -> StorageKind {
     override_.unwrap_or_else(|| probe::probe(dir))

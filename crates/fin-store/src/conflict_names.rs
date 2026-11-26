@@ -33,12 +33,13 @@ pub enum Provider {
 /// directly in `.finisher/`.
 pub fn is_lease_name(name: &str) -> bool {
     let all = |s: &str, f: fn(u8) -> bool| !s.is_empty() && s.bytes().all(f);
-    name == "lease.json"
+    use crate::lease::names::{PROBE_PREFIX, PROJECT_CLAIM_PREFIX, RECORD};
+    name == RECORD
         || name
-            .strip_prefix("lease.claim-")
+            .strip_prefix(PROJECT_CLAIM_PREFIX)
             .is_some_and(|e| all(e, |b| b.is_ascii_digit()))
         || name
-            .strip_prefix("lease.probe-")
+            .strip_prefix(PROBE_PREFIX)
             .is_some_and(|id| all(id, |b| b.is_ascii_alphanumeric()))
 }
 
@@ -80,25 +81,55 @@ pub fn classify_project_file(name: &str) -> Option<Provider> {
     classify_with(name, |c| c == crate::PROJECT_FILE)
 }
 
+/// The canonical name a conflict copy `name` stands for (its provider's marker removed):
+/// a segment, snapshot, manifest or lease name; `None` when `name` is not such a copy.
+pub(crate) fn original(name: &str) -> Option<String> {
+    if is_own_name(name) {
+        return None;
+    }
+    copy_of(name, is_canonical).map(|(_, n)| n)
+}
+
+/// The branch directory name (`main`, `br<digits>`) a conflicted directory `name` copies.
+pub(crate) fn original_branch_dir(name: &str) -> Option<String> {
+    if crate::scan::valid_branch(name) {
+        return None;
+    }
+    copy_of(name, crate::scan::valid_branch).map(|(_, n)| n)
+}
+
 /// The first provider whose marker, removed from `name`, leaves a name `ours` accepts.
 fn classify_with(name: &str, ours: impl Fn(&str) -> bool) -> Option<Provider> {
+    copy_of(name, ours).map(|(p, _)| p)
+}
+
+/// [`classify_with`], with the name the marker's removal left.
+fn copy_of(name: &str, ours: impl Fn(&str) -> bool) -> Option<(Provider, String)> {
     // ASCII lowering keeps byte offsets; our canonical names are lowercase (lease probe ids
     // are alphanumeric either way).
     let s = name.to_ascii_lowercase();
-    let any = |c: Vec<String>| c.iter().any(|c| ours(c));
-    if any(dropbox(&s)) {
-        Some(Provider::Dropbox)
-    } else if any(syncthing(&s)) {
-        Some(Provider::Syncthing)
-    } else if any(icloud(&s)) {
-        Some(Provider::ICloud)
-    } else if any(onedrive(&s)) {
-        Some(Provider::OneDrive)
-    } else if any(google(&s)) {
-        Some(Provider::GoogleDrive)
-    } else {
-        None
+    let first = |c: Vec<String>| c.into_iter().find(|c| ours(c));
+    let found = [
+        (Provider::Dropbox, dropbox as fn(&str) -> Vec<String>),
+        (Provider::Syncthing, syncthing),
+        (Provider::ICloud, icloud),
+        (Provider::OneDrive, onedrive),
+        (Provider::GoogleDrive, google),
+    ];
+    found
+        .into_iter()
+        .find_map(|(p, f)| first(f(&s)).map(|n| (p, n)))
+}
+
+/// A conflict copy of a per-device file in `devices/` (a claim or a claim set): each device
+/// writes its own, so a copy is listed only (spec 4 §4.9.2).
+pub fn classify_device_file(name: &str) -> Option<Provider> {
+    let ours =
+        |c: &str| names::ClaimName::parse(c).is_some() || names::ClaimSetName::parse(c).is_some();
+    if ours(name) {
+        return None;
     }
+    classify_with(name, ours)
 }
 
 /// A conflict copy of a lease probe file: each server writes only its own probe, so a copy

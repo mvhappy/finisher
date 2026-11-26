@@ -26,7 +26,21 @@ export interface Ask {
  * one-time grant consumed for it, sub-project 7B Decision 10): run when a later rule denies
  * or asks, and by the chain when the handler fails with a typed error that committed nothing.
  */
-export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readonly undo?: Effect.Effect<void> } | { readonly deny: FinError } | { readonly ask: Ask };
+export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readonly undo?: Effect.Effect<void>; readonly read?: HeadRead } | { readonly deny: FinError } | { readonly ask: Ask };
+
+/**
+ * A branch head a rule read to decide (#20): the handler acts on this read, never on the head
+ * read again, so what the rule measured is what the call does (`media.render`'s minutes,
+ * `agent/render-minutes.ts`). The chain hands it to the handler (`ChainOptions.read`).
+ */
+export interface HeadRead {
+  readonly projectId: string;
+  /** The branch reference as the call sent it (its default when it sent none): a handler pins the read only for the same one. */
+  readonly ref: string;
+  /** The branch id read. */
+  readonly branch: string;
+  readonly snapshot: { readonly rev: number; readonly project: unknown };
+}
 
 export interface PolicyInput {
   readonly tag: FinRpcTag;
@@ -136,9 +150,15 @@ export const agentBranchLimitsExcept = (skip: (p: Principal) => boolean): Policy
 /** Agent branch limits, then protected branches (5E Decision 16). */
 export const DEFAULT_POLICIES: ReadonlyArray<PolicyRule> = [agentBranchLimits, protectedBranches];
 
+/** Whether two head reads name the same read (the same project, reference, branch and rev). */
+const sameRead = (a: HeadRead, b: HeadRead): boolean => a.projectId === b.projectId && a.ref === b.ref && a.branch === b.branch && a.snapshot.rev === b.snapshot.rev;
+
 /**
  * Runs `rules` in order: the first `deny` or `ask` wins (giving back what earlier allows took,
- * their `undo`s); the allows' guards are combined, and so are their `undo`s.
+ * their `undo`s, and carrying no read); the allows' guards are combined, and so are their
+ * `undo`s. The allows' head `read`s are the call's when they agree; two that do not (#20: only
+ * the command rules read one today) leave the call none, logged: its handler reads the head itself,
+ * as before there was a read, never one rule's read over another's.
  */
 export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput): Effect.Effect<Outcome, FinError> {
   const undos: Effect.Effect<void>[] = [];
@@ -146,6 +166,8 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
   const run = Effect.gen(function* () {
     const deny = new Set<string>();
     let allow: Set<string> | undefined;
+    let read: HeadRead | undefined;
+    let readsDisagree = false;
     for (const r of rules) {
       const o = yield* r(input);
       if (o === undefined) continue;
@@ -154,6 +176,14 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
         return o;
       }
       if (o.undo !== undefined) undos.push(o.undo);
+      if (o.read !== undefined && !readsDisagree) {
+        if (read === undefined) read = o.read;
+        else if (!sameRead(read, o.read)) {
+          readsDisagree = true;
+          read = undefined;
+          yield* Effect.logWarning(`finisherd: ${input.tag}: the policies read different branch heads; the handler reads the head itself`);
+        }
+      }
       for (const b of o.guard.denyBranches ?? []) deny.add(b);
       const only = o.guard.allowBranches;
       if (only !== undefined) allow = allow === undefined ? new Set(only) : new Set([...allow].filter((b) => only.includes(b)));
@@ -161,7 +191,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
     const guard: WriteGuard = { denyBranches: [...deny], ...(allow === undefined ? {} : { allowBranches: [...allow] }) };
     const given = undos.splice(0);
     const undo = given.length === 0 ? {} : { undo: Effect.forEach(given, (u) => u, { discard: true }) };
-    return { allow: true, guard, ...undo } satisfies Outcome;
+    return { allow: true, guard, ...undo, ...(read === undefined ? {} : { read }) } satisfies Outcome;
   });
   // A rule that fails gives back what the rules before it took.
   return Effect.tapError(run, () => undoAll);

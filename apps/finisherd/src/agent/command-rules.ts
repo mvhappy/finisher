@@ -15,12 +15,13 @@
 import { stat } from "node:fs/promises";
 import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
-import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
+import type { HeadRead, Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
 import { finError } from "../errors.ts";
 import { projectRoots } from "../media/roots.ts";
 import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
+import type { Measured } from "./render-minutes.ts";
 import { BUILTIN_GC_RULE, gcDeletes, managedLift } from "./rules-gc.ts";
 import { type Decided, decides, holds, type Layer, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -35,8 +36,12 @@ export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?
 }
 
 export interface CommandRulesOptions {
-  /** A render's output minutes (`where.minutesOver`, `renderMinutes`); none: not known, so it does not hold. */
-  readonly minutes?: (input: PolicyInput) => Effect.Effect<number | undefined>;
+  /**
+   * A render's output minutes (`where.minutesOver`, `renderMinutes`; none: not known, so it does
+   * not hold) and the head read they were measured at, which a call let through carries to its
+   * handler (`Outcome.read`, #20).
+   */
+  readonly minutes?: (input: PolicyInput) => Effect.Effect<Measured>;
   /** File sizes for `where.bytesOver` (tests); default: the size on disk. */
   readonly sizeOf?: (path: string) => Promise<number | undefined>;
   /** One-time grants (7B Task 5): an `ask` a person allowed for exactly this call goes ahead once. */
@@ -86,7 +91,7 @@ function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
  * Besides `from`, `branch` and the rule's `writes`/`targets`, the branches are its `branchFields`
  * (#533) and, for `jobs.submit`, the submitted kind's in `params` (`RuleFacts.kindBranchFields`, #534).
  */
-function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
+function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<{ readonly resolved: Resolved; readonly read?: HeadRead | undefined }> {
   return Effect.gen(function* () {
     const wheres = rules.flatMap((r) => (r.where === undefined || !names.some((n) => decides(r, n)) ? [] : [r.where]));
     const refNames = [...new Set(wheres.flatMap((w) => (w.branch === undefined ? [] : [w.branch])))];
@@ -133,8 +138,8 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       const sizes = paths === undefined ? undefined : yield* Effect.promise(() => Promise.all(paths.map((p) => (o.sizeOf ?? diskSize)(p))));
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }
-    const minutes = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : undefined;
-    return { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }) };
+    const { minutes, read }: Measured = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : {};
+    return { resolved: { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }) }, read };
   });
 }
 
@@ -159,7 +164,16 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const payloadProject = field(input.payload, "projectId");
       const projectIds = [...new Set([...(input.projectIds ?? []), ...(typeof payloadProject === "string" ? [payloadProject] : [])])];
       const projectId = session?.projectId ?? (typeof payloadProject === "string" ? payloadProject : projectIds[0]);
-      const { rules: all, lifts } = yield* Effect.try({ try: () => rules.layers({ ...(session === undefined ? {} : { session }), projectIds }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      // The projects' rule files read off the event loop first (#530 re-check). A non-agent principal's gc reads the managed layer alone (no project's files).
+      const ctx = agent ? { ...(session === undefined ? {} : { session }), projectIds } : {};
+      const files = !agent || rules.prefetch === undefined ? undefined : yield* Effect.promise(() => rules.prefetch!(ctx));
+      const { rules: all, lifts, late } = yield* Effect.try({ try: () => rules.layers({ ...ctx, ...(files === undefined ? {} : { files }) }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      // Not read in time (a project on a mount that does not answer): denied, and the denial says retry (#676's `decisionLate`).
+      if (agent && late !== undefined) {
+        return {
+          deny: finError("CONFLICT", "this call was not run: the project's rule files could not be read in time", { reason: "decisionLate", late: late.what }, "Retry this call. While the project's folder stays slow or unresponsive (an offline or hung mount), Finisher refuses it."),
+        } satisfies Outcome;
+      }
       const builtin = gc && !managedLift(all, (w) => holds(w, session, NOTHING_RESOLVED));
       if ((all.length === 0 || !agent) && !builtin) return undefined;
       const naming = options.naming ?? NAMING;
@@ -167,21 +181,23 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       // A plugin host's commit is named by its plugin command too (`via` from the host's channel only).
       const candidates = naming.candidatesOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
       const names = candidates.map((c) => c.spelling);
-      const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
+      const { resolved, read } = yield* resolveFor(set.rules, names, input, projectId, options);
+      // A call let through carries the head its minutes were measured at to its handler (#20).
+      const through: Outcome | undefined = read === undefined ? undefined : { allow: true, guard: { denyBranches: [] }, read };
       const decided = set.decide(candidates, session, resolved);
       const outcome: Decided = builtin && decided.effect !== "deny" ? { effect: "ask", rule: BUILTIN_GC_RULE, layer: "managed", command: "workspace.gc" } : decided;
       if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
       // The plugin host's dry-run commit says so beside the payload, never in it.
       const dryRun = isDryRun(input.tag, input.payload) || input.host?.dryRun === true;
-      if (outcome.effect === "ask" && dryRun) return undefined;
+      if (outcome.effect === "ask" && dryRun) return through;
       if (outcome.effect === "ask") {
         const command = outcome.command ?? names[0]!;
         const old = outcome.matchedAs === undefined ? "" : outcome.sibling === true ? ` (it names ${outcome.matchedAs}, another command its plugin's versions tied to ${command})` : ` (it names ${command} by its old name ${outcome.matchedAs})`;
         const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
         const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer };
         const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);
-        if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo } satisfies Outcome;
+        if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo, ...(read === undefined ? {} : { read }) } satisfies Outcome;
         return { ask } satisfies Outcome;
       }
       // The decision record of a lift (module docs): once per call the agent made, never for a dry run.
@@ -191,7 +207,7 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
         const lift = run === undefined || outcome.liftedFor !== run ? outcome : set.decide(candidates.filter((c) => (c.command ?? c.spelling) !== run), session, resolved);
         if (lift.effect === "allow" && lift.lifted !== undefined) yield* options.lifts(input, { command: lift.liftedFor ?? names[0]!, rule: lift.lifted.id, layer: lift.lifted.layer });
       }
-      return undefined;
+      return through;
     });
 }
 

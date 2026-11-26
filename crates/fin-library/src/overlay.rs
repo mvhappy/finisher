@@ -32,7 +32,7 @@
 //! automount directory. A correct walk and probe pass leave no line about a placeholder.
 
 // The overlay reads its own file by path and appends to its log: test builds only, never a
-// library file (`scripts/clippy-allow.json`).
+// library file (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

@@ -5,7 +5,9 @@
 //! A record's kind and its kind fields (4B, [`Link`]) are flat, optional fields right after
 //! `kind`, each omitted when absent, so an `edit` record is byte-identical to what 4A wrote.
 
+mod format;
 mod link;
+mod present;
 
 use std::collections::BTreeMap;
 
@@ -17,28 +19,44 @@ use crate::error::CoreError;
 use crate::ops::Op;
 use crate::tx::Tx;
 
+pub use format::{FROM_HOME, check_record_format, is_device_hash};
 pub use link::{Link, MAX_DROP_IDS, kind_name};
+pub use present::{MAX_PRESENT_IDS, PRESENT_FORMAT};
 
-/// Version of the record line format written by this code for every kind but `drop` (4B:
-/// record kinds); a `drop` record is format 3 ([`record_format`]).
-pub const RECORD_FORMAT: u32 = 2;
-/// The oldest reader that can read every record of a kind other than `drop` this code writes.
-/// Files holding only `edit` records stay readable by version 1
-/// (`fin_store::segment::version_for`).
-pub const MIN_READER: u32 = 2;
+/// A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a
+/// `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve
+/// only by arch D39's floors, so a later additive member is read as an unknown key like any
+/// other (counted by the tolerant read, ignored at this version), never refused.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LogPos {
+    pub seq: u64,
+    pub hash: String,
+}
+
+/// Version of the record line format written by this code for every kind but `present` (U2
+/// stage 2, owner decision C, spec 4 §4.9.2): no record is written at 2 or 3 any more. The one
+/// format step since is the `present` mark's ([`PRESENT_FORMAT`], #639, owner 2026-11-26); other
+/// evolution goes by arch D39's schema floors. Readers keep decoding 1-3 for older folders
+/// ([`check_record_format`]).
+pub const RECORD_FORMAT: u32 = 4;
+/// The oldest reader that can read every record of a kind other than `present`.
+pub const MIN_READER: u32 = 4;
 
 /// The record format a record of `kind` is written at and the oldest reader that reads it:
-/// `(3, 3)` for `drop` (plan 5E Decision 4), [`RECORD_FORMAT`] and [`MIN_READER`] otherwise.
-/// Every other kind stays byte-identical to what 4B wrote.
+/// [`PRESENT_FORMAT`] for a `present` mark (an older reader must stop at it, "update needed",
+/// rather than derive a merged state without it), [`RECORD_FORMAT`] and [`MIN_READER`] for
+/// every other kind.
 pub fn record_format(kind: RecordKind) -> (u32, u32) {
     match kind {
-        RecordKind::Drop => (3, 3),
+        RecordKind::Present => (PRESENT_FORMAT, PRESENT_FORMAT),
         _ => (RECORD_FORMAT, MIN_READER),
     }
 }
 
 /// What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
-/// `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+/// `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds
+/// `present` (a merge's mark of what it left out as already present, record format 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -53,6 +71,7 @@ pub enum RecordKind {
     Branch,
     BranchSet,
     Drop,
+    Present,
 }
 
 impl RecordKind {
@@ -69,11 +88,16 @@ impl RecordKind {
         )
     }
 
-    /// Whether the record carries ops: not `checkpoint`, `branch`, `branchSet` or `drop`.
+    /// Whether the record carries ops: not `checkpoint`, `branch`, `branchSet`, `drop` or
+    /// `present`.
     pub fn has_ops(self) -> bool {
         !matches!(
             self,
-            RecordKind::Checkpoint | RecordKind::Branch | RecordKind::BranchSet | RecordKind::Drop
+            RecordKind::Checkpoint
+                | RecordKind::Branch
+                | RecordKind::BranchSet
+                | RecordKind::Drop
+                | RecordKind::Present
         )
     }
 
@@ -89,7 +113,7 @@ impl RecordKind {
 /// - `resolved`: `intent.ops` with `bindings` substituted ([`resolve_ops`]).
 /// - `inverse`: the ops that undo it, with bound ids.
 /// - `parent_hash`: the previous record's hash on the branch, `None` for the first.
-/// - `undoes` … `undrops`: the kind's fields, read as a [`Link`] ([`Record::link`]).
+/// - `undoes` … `present`: the kind's fields, read as a [`Link`] ([`Record::link`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
@@ -111,7 +135,7 @@ pub struct Record {
     /// `merge`, `cherryPick`: the txId of the copied record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    /// `cherryPick`: the txHash of the copied record (its origin root), when known.
+    /// `cherryPick`: the txHash of its origin root (not of the record picked), when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_hash: Option<String>,
     /// `revert`: the merge group it reverts.
@@ -149,6 +173,24 @@ pub struct Record {
     /// `drop`: the origin roots it makes candidates again, as `drops`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undrops: Option<Vec<String>>,
+    /// `branch` (format 4, U2 stage 2): the parent branch id. The record is the first of its
+    /// own branch's log, so the parent is no longer implicit (spec 4 §4.9.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// `branch` (format 4): the creating device's hash (64 lowercase hex); `branchSet`: a
+    /// transfer's new appender (spec 4 §4.9.4 "Branch authority").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appender: Option<String>,
+    /// `branchSet`: a transfer's or a foreign archive's position `{seq, hash}` (§4.9.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<LogPos>,
+    /// `merge` (format 4), `present`: the source head it merged (§4.9.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_at: Option<LogPos>,
+    /// `present` (format 5, #639): the source txIds the merge left out as already present,
+    /// and the undos, redos and reverts it excluded because of them; sorted, deduplicated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<Vec<String>>,
     /// `undo`, `redo`, `cherryPick`, `revert`, `merge`: where each item a ripple restore or
     /// move put back landed, and why when it was relocated (owner decision of 2026-11-09,
     /// `rebase::placement`), so a retry answers with them. Ignored by replay. Absent when
@@ -203,6 +245,11 @@ impl PartialEq for Record {
             recovers,
             drops,
             undrops,
+            parent,
+            appender,
+            at,
+            source_at,
+            present,
             placements,
             schema_version,
             min_schema_version,
@@ -234,6 +281,11 @@ impl PartialEq for Record {
             && *recovers == o.recovers
             && *drops == o.drops
             && *undrops == o.undrops
+            && *parent == o.parent
+            && *appender == o.appender
+            && *at == o.at
+            && *source_at == o.source_at
+            && *present == o.present
             && *placements == o.placements
             && *schema_version == o.schema_version
             && *min_schema_version == o.min_schema_version
@@ -282,6 +334,11 @@ impl Record {
             recovers: None,
             drops: None,
             undrops: None,
+            parent: None,
+            appender: None,
+            at: None,
+            source_at: None,
+            present: None,
             placements: Vec::new(),
             schema_version,
             min_schema_version: crate::upgrade::floor_for(schema_version),

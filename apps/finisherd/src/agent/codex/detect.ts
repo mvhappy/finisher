@@ -388,7 +388,7 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
       Effect.flatMap((info) =>
         info.problem !== undefined
           ? Effect.succeed(info)
-          : Effect.promise(() => homeOverlapProblem("codex", deps.sandbox.serverData, deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.()).catch(() => undefined)).pipe(
+          : Effect.promise(() => homeOverlapProblem("codex", deps.sandbox.serverData, deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env, deps.sandbox.projectDirs?.() ?? [], deps.sandbox.sessionRoots?.(), undefined, (folders) => deps.sandbox.log?.(`codex providers line: the CLI-home overlap check left out ${folders.length} folder(s) on a mount that does not answer: ${folders.join(", ")}`)).catch(() => undefined)).pipe(
               Effect.map((o): ProviderInfo => (o === undefined ? info : { ...info, problem: { code: o.code, message: o.message, ...(o.fix === undefined ? {} : { fix: o.fix }) } })),
             ),
       ),

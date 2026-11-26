@@ -11,6 +11,9 @@
 //! - `.finisher/compaction/*`: compaction manifests (spec §3.9) are listed by name only
 //!   ([`Entry::Manifest`]; compaction reads them itself). Anything else there is foreign (a
 //!   sync client's copy of a manifest is a conflict copy), and so is any directory in it.
+//! - `.finisher/devices/*`: only sync clients' conflict copies are listed (`Foreign`, never
+//!   read): a copy of a per-device file makes nothing read-only (spec 4 §4.9.2,
+//!   `crate::scope`). The claims themselves are read by `crate::devices`.
 //! - Not scanned: any other directory.
 //!
 //! A path that is not a regular file (symlink, FIFO, socket, device) is `Foreign` and never
@@ -42,9 +45,7 @@
 //! snapshot above [`SNAPSHOT_CAP`] is `Damaged("too large")`; a foreign file above
 //! [`SEGMENT_CAP`] is listed without decoding.
 
-mod file;
-
-pub(crate) use file::file_identity;
+pub(crate) mod file;
 
 use std::collections::HashMap;
 use std::fs;
@@ -312,6 +313,8 @@ impl Scanner {
                 file::entry(&mut w, folder, &it, Place::Compaction);
             }
         }
+        listed.push(FolderKey::devices());
+        file::device_copies(&mut w, folder)?;
         // A link swapped in while the files were read: nothing read through it is used.
         folder.validate(&listed)?;
         self.cache = w.new;
@@ -561,38 +564,8 @@ pub fn refreshes() -> u32 {
 mod tests;
 
 #[cfg(any(test, feature = "test-hooks"))]
-fn hidden_set() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
-    static HIDDEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
-        std::sync::OnceLock::new();
-    HIDDEN.get_or_init(Default::default)
-}
-
+mod hidden;
 #[cfg(any(test, feature = "test-hooks"))]
-fn is_hidden(path: &Path) -> bool {
-    hidden_set()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(path)
-}
-
-/// Test hook: scans (on any thread) leave `path` out of their listing until
-/// [`unhide_for_test`], as a directory cache that has not seen a new file yet does (the
-/// Windows SMB client: up to 10 s).
+use hidden::is_hidden;
 #[cfg(any(test, feature = "test-hooks"))]
-#[doc(hidden)]
-pub fn hide_for_test(path: &Path) {
-    hidden_set()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(path.to_path_buf());
-}
-
-/// Test hook: undoes [`hide_for_test`].
-#[cfg(any(test, feature = "test-hooks"))]
-#[doc(hidden)]
-pub fn unhide_for_test(path: &Path) {
-    hidden_set()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(path);
-}
+pub use hidden::{hide_for_test, unhide_for_test};

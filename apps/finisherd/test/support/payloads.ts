@@ -3,6 +3,7 @@
 // a sample a type error there, and this one's makes a missing feature one, so tests that walk every
 // RPC cover it.
 import { AGENT_PAYLOADS } from "./payloads/agent.ts";
+import { ANALYSIS_PAYLOADS } from "./payloads/analysis.ts";
 import { ASSET_PAYLOADS } from "./payloads/asset.ts";
 import { AUTH_PAYLOADS } from "./payloads/auth.ts";
 import { BRANCH_PAYLOADS } from "./payloads/branch.ts";
@@ -35,6 +36,7 @@ export { type FinRpcTag, P } from "./payloads/shared.ts";
 
 export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknown> } = {
   ...AGENT_PAYLOADS,
+  ...ANALYSIS_PAYLOADS,
   ...ASSET_PAYLOADS,
   ...AUTH_PAYLOADS,
   ...BRANCH_PAYLOADS,

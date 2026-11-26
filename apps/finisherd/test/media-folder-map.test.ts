@@ -10,6 +10,8 @@ import { type FinError, FinRpcs, HUMAN_ONLY, type MediaFolderMapRequest, RPC_SCO
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { RPC_ONLY } from "../src/agent/command-of.ts";
+import { runConsole } from "../src/console/main.ts";
+import type { Prompt } from "../src/console/prompt.ts";
 import { issueChallenge } from "../src/auth/challenges.ts";
 import { withChain } from "../src/chain/chain.ts";
 import { Connections } from "../src/connections.ts";
@@ -18,6 +20,7 @@ import { openControlStore } from "../src/control/db.ts";
 import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { confirmed, connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
+import { person } from "./support/person.ts";
 
 // A hook after the handler's `stat` (the optional point of the second review of batch 2): a
 // folder removed right after it was checked. Unset, `stat` is the real one.
@@ -96,6 +99,55 @@ describe("media.folder.map on a running server", () => {
     ] as const) {
       expect(failed(await confirmed(owner, "media.folder.map", payload)), `${field} ${reason}`).toMatchObject({ code: "INVALID_REQUEST", details: { field, reason } });
     }
+    await owner.close();
+  });
+
+  // #641: the owner's verb (`finisherd folder map <id> <dir>`, as `library add`): a terminal and
+  // a `y`; each map or move is audited by the folder's id alone, never its root.
+  test("the_console_verb_maps_and_moves_and_each_is_audited", { timeout: 120_000 }, async () => {
+    server = await startServer(serverData);
+    const shoot = join(tmp, "shoot");
+    const moved = join(tmp, "moved");
+    mkdirSync(shoot);
+    mkdirSync(moved);
+    const finisherd = async (argv: string[], prompt: Prompt = person()) => {
+      let out = "";
+      let err = "";
+      const code = await runConsole([...argv, "--server-data", serverData], { prompt, output: { out: (t) => void (out += `${t}\n`), err: (t) => void (err += `${t}\n`) } });
+      return { code, out, err };
+    };
+    const notATerminal: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
+    const owner = await connectProved(server, "console");
+    const audited = async () => ok<{ entries: Array<{ principalKind: string; outcome: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", { kind: "media.folder.map" })).entries;
+    // Usage errors before the terminal is asked; no terminal, or a no, maps nothing.
+    for (const argv of [["folder"], ["folder", "move"], ["folder", "map"], ["folder", "map", ID], ["folder", "map", ID, shoot, "extra"], ["folder", "map", ID, shoot, "--bogus"]]) {
+      expect((await finisherd(argv)).code, argv.join(" ")).toBe(2);
+    }
+    const refused = await finisherd(["folder", "map", ID, shoot], notATerminal);
+    expect(refused.code).toBe(7);
+    expect(refused.err).toMatch(/^finisherd: CONSOLE_NEEDS_TTY: /);
+    expect((await finisherd(["folder", "map", ID, shoot], person("n"))).code).toBe(7);
+    expect(await audited()).toEqual([]);
+    const p = person();
+    const first = await finisherd(["folder", "map", ID, shoot], p);
+    expect(first.code, first.err).toBe(0);
+    expect(p.asked).toEqual(["Proceed? [y/N] "]);
+    expect(first.out).toBe(`Mapped linked folder ${ID.toLowerCase()} to ${shoot}.\n`);
+    // The same folder again changes nothing (no row); a new one moves it.
+    expect((await finisherd(["folder", "map", ID.toLowerCase(), shoot])).code).toBe(0);
+    const second = await finisherd(["folder", "map", ID, moved]);
+    expect(second.code, second.err).toBe(0);
+    // A refusal is the server's, printed as an error; nothing audited for it.
+    const missing = await finisherd(["folder", "map", ID, join(tmp, "missing")]);
+    expect(missing.code).toBe(3);
+    expect(missing.err).toContain("INVALID_REQUEST");
+    // Newest first.
+    const rows = await audited();
+    expect(rows.map((r) => [r.principalKind, r.outcome, r.details])).toEqual([
+      ["console", "ok", { folderId: ID.toLowerCase(), moved: true }],
+      ["console", "ok", { folderId: ID.toLowerCase() }],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(tmp);
     await owner.close();
   });
 });

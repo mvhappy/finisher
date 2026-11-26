@@ -18,8 +18,7 @@
 // - `onSucceeded`: the first item's error fails the job (so a waiting caller sees the cause and a
 //   poisoned item fails it `POISON_ITEM`); otherwise `out/<key>/` is committed by
 //   `MediaCache.commit` (rename, then insert) for the project that asked.
-import { realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ThumbsParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
@@ -31,9 +30,11 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_THUMBS = "media.thumbs";
 
@@ -87,6 +88,8 @@ export function mediaThumbsKind(deps: ThumbsKindDeps): KindSpec<ThumbsParams, un
     journal: mediaJournal,
     rememberPoison: true,
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
+    // A frame reader and its table copied (`thumbs_source.rs`).
+    memoryCheck: memoryCheck("media.thumbs", { frames: 1, copies: 1 }),
     files: () => [
       { name: "in/manifest.json", mode: "read" as const },
       ...INPUT_FILES,
@@ -129,3 +132,9 @@ export function mediaThumbsKind(deps: ThumbsKindDeps): KindSpec<ThumbsParams, un
       }),
   };
 }
+
+/** Registers the kind given `projects.onBranch` and `proxy` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, report: deps.proxy.report, cache: deps.proxy.cache, projects: { onBranch } }));
+};

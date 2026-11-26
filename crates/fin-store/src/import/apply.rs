@@ -46,9 +46,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use rusqlite::params;
 
 use super::Verdict;
-use super::cascade;
 use super::ctx::Ctx;
 use super::known::{self, broken};
+use super::orphaned;
 use super::quarantine::{self, Quarantined};
 use super::records::{Stop, one, record_segment, seed_for, unreplayed};
 use crate::chain::{QuarantineReason, Resolution, SegRef};
@@ -64,12 +64,12 @@ pub(super) struct Outcome {
     /// `txs` rows of this branch changed.
     pub(super) changed: bool,
     pub(super) verdict: Verdict,
-    /// The diverged tail that was set aside, then the children it cascaded to.
+    /// The diverged tail that was set aside, then the children it orphaned.
     pub(super) rewound: Vec<Rewind>,
 }
 
 /// Acts on `res` for `branch` (module docs). `head` is the branch head as committed; `dirs`
-/// are the folder segments of the branches not resolved yet (a diverged tail's cascade).
+/// are the folder segments of the branches not resolved yet (the children a diverged tail orphans).
 pub(super) fn branch(
     ctx: &mut Ctx,
     branch: &str,
@@ -127,7 +127,7 @@ pub(super) fn branch(
             })?
             .collect::<Result<_, _>>()?;
         if let Some(first) = rows.first().map(|r| r.0) {
-            let children = cascade::lost_children(txn, branch, to_u64(first)?)?;
+            let children = orphaned::lost_children(txn, branch, to_u64(first)?)?;
             let mut epochs = BTreeSet::new();
             for (seq, tx_id, tx_hash, bytes, epoch) in &rows {
                 epochs.insert(to_u64(*epoch)?);
@@ -162,7 +162,7 @@ pub(super) fn branch(
                 kind: "divergedTail".into(),
                 count,
                 own: count,
-                writers: vec![ctx.server_id.to_string()],
+                writers: vec![ctx.device.clone()],
                 epochs: epochs.into_iter().collect(),
                 winner_epoch: 0,
                 segments: 0,
@@ -170,6 +170,7 @@ pub(super) fn branch(
                 at: ctx.now,
                 acknowledged: false,
                 retired: false,
+                orphaned: false,
             };
             let generation = history::record(txn, branch, info)?;
             rewound.push(Rewind {
@@ -179,8 +180,8 @@ pub(super) fn branch(
                 own: true,
                 generation,
             });
-            let cause = cascade::Cause::diverged_tail();
-            rewound.extend(cascade::cascade(ctx, dirs, &children, &cause)?);
+            let cause = orphaned::Cause::diverged_tail();
+            rewound.extend(orphaned::orphan(ctx, dirs, &children, &cause)?);
             let mut fresh = HashMap::new();
             refresh(txn, &mut fresh, branch)?;
             head = fresh.remove(branch);
@@ -285,6 +286,10 @@ pub(super) fn branch(
             QuarantineReason::Malformed(m) => {
                 (quarantine::MALFORMED, format!("{}: {m}", slice.hash()))
             }
+            QuarantineReason::Transferred => (
+                quarantine::TRANSFERRED,
+                format!("{}: lost to a transfer of the branch", slice.hash()),
+            ),
         };
         for bytes in slice.records() {
             let tx_hash = hash_bytes(bytes);

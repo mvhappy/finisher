@@ -50,6 +50,7 @@ import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { MAX_FONT_FILE_BYTES } from "../../media/font-stage.ts";
 import { facesKey } from "../../media/svg-faces.ts";
@@ -144,3 +145,8 @@ async function copyInto(src: FileHandle, name: string, max: number, create: (nam
     await src.close();
   }
 }
+
+/** Registers the kind given `svgChecks` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
+};

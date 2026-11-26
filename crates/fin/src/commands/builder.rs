@@ -436,6 +436,9 @@ impl<'a> Builder<'a> {
             let inputs = self.inputs.clone();
             self.look_up(globals, &inputs)?;
         }
+        if let Some(doc) = (self.unchanged_repin(globals, &resolved)).or(self.noop(&resolved)) {
+            return Ok(doc);
+        }
         let mut tx = self.tx(self.ops.clone());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         tx.args_hash = self.hash.clone();
@@ -477,7 +480,7 @@ impl<'a> Builder<'a> {
         if dry && earlier.is_none() {
             let planned = with_fonts(resolved.clone(), &fonts);
             // The commit that landed meanwhile holds its own pins: this attempt's are not what
-            // it planned, so they are not echoed (as for a replay, `fonts` is unset).
+            // it planned, so they are not echoed (the commit's are, as for any replay, #682).
             // `dry_answer` looked the key up on a planning failure already (#617).
             earlier = Some(
                 match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts)? {
@@ -485,9 +488,7 @@ impl<'a> Builder<'a> {
                     None => self.replay.take().expect("adopted"),
                 },
             );
-            fonts = None;
         }
-        resolved = with_fonts(resolved, &fonts);
         let replayed = earlier.is_some();
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).
@@ -552,6 +553,8 @@ impl<'a> Builder<'a> {
         {
             return Err(super::idem_key_on_another_branch(&committed, &requested));
         }
+        // A commit answered from the log echoes its own pins, as its first answer did (#682).
+        let fonts = self.answered_fonts(replayed, &committed.tx.ops, fonts);
         // Which committed op is which step's: this attempt's own record for a commit it sent,
         // else what the commit proves (`echo_owner`).
         let sent = (!replayed).then_some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
@@ -590,7 +593,7 @@ impl<'a> Builder<'a> {
             "bindings": committed.bindings,
             "diff": committed.diff,
         });
-        put_echo(&mut doc, resolved, fonts);
+        put_echo(&mut doc, with_fonts(resolved, &fonts), fonts);
         Ok(doc)
     }
 }

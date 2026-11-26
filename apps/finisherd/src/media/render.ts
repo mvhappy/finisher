@@ -1,5 +1,8 @@
 // `media.render` (6E plan Task 14; Decisions 9, 17, 19, 21; owner answers 6 (b), 10, 12): the RPC
-// behind `fin render`. It reads the branch head once (the rev and the timelines), resolves
+// behind `fin render`. It reads the branch head once (the rev and the timelines), or takes the
+// head the chain's policy read to measure the render's minutes (`ChainOptions.read`, #20: an
+// agent's `where.minutesOver`, `agent/render-minutes.ts`), so a commit since cannot lengthen what
+// the rule measured: that snapshot is the one rendered. It resolves
 // - the timeline: the named one, else the project's first (its main timeline, as looks and
 //   listens take it); a time that is not a rational is `INVALID_TIME`;
 // - the template: a first-party name, or a content pack's `@pub/pack:name` (`content.templateByRef`,
@@ -23,13 +26,17 @@ import { actsForAgent, type FinError, isAgentSession, type JobOwner, type JobVie
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
 import { renderFactsDigest, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
+import type { HeadRead } from "../chain/policy.ts";
 import { finError, finErrorRaw } from "../errors.ts";
 import { type HookAt, type HookEngine, hookBlockedError, type SessionNotices } from "../hooks/engine.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportPreflight, type ExportPreflightDeps, exportPreflightOf, type PackTemplates, type ResolvedTemplate, resolveTemplateRef } from "./preflight.ts";
-import { rational } from "./look.ts";
+import { extent, rational, show, type TimelineJson as TimelineItems } from "./look.ts";
+import { renderWire } from "./wire-names.ts";
+import { mixItems, renderReaders } from "./audio-readers.ts";
+import { exportTables, sourceTables, tablesHost, withReaders } from "./table-memory.ts";
 
 export type { PackTemplate } from "./preflight.ts";
 
@@ -134,7 +141,8 @@ export function cacheProxyOf(cache: () => { currentProxy(fingerprint: string, pr
 export const confinedPrincipal = actsForAgent;
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(job.result);
+  // The stored report under the answers' names (#571, #771), as `fin render --json` names it.
+  if (job.state === "succeeded") return Effect.succeed(renderWire(job.result));
   const e = job.error;
   return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
@@ -142,13 +150,18 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
 /**
  * `media.render`. Errors: `PROJECT_NOT_FOUND`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (the timeline, the
  * template), 8A's pack codes, `INVALID_TIME`, `INVALID_RANGE`, `REV_UNAVAILABLE`, any refusal of
- * the preflight (with `details.refusals`), `HOOK_BLOCKED`, then the job's own.
+ * the preflight (with `details.refusals`), `HOOK_BLOCKED`, then the job's own. `read`: the head
+ * the chain's policy read for this call (#20), rendered instead of the head read again, up to the
+ * end measured there when the call sent no `to`.
  */
-export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderRequest): Effect.Effect<unknown, FinError> {
+export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderRequest, read?: HeadRead): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
     yield* deps.registry.ensure(req.projectId);
-    const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main");
-    const snap = yield* deps.registry.snapshot(req.projectId, branch);
+    // The policy resolved this payload's branch and read its head: that read is the render's
+    // (the same project and the reference as sent; any other read is not this call's).
+    const pinned = read !== undefined && read.projectId === req.projectId && read.ref === (req.branch ?? "main") ? read : undefined;
+    const branch = pinned?.branch ?? (yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main"));
+    const snap = pinned?.snapshot ?? (yield* deps.registry.snapshot(req.projectId, branch));
     const timelines = ((snap.project as { timelines?: ReadonlyArray<TimelineJson> } | null)?.timelines ?? []) as ReadonlyArray<TimelineJson>;
     const tl = req.timeline === undefined ? timelines[0] : timelines.find((t) => t.id === req.timeline);
     if (tl === undefined) {
@@ -160,6 +173,10 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
         return yield* Effect.fail(finError("INVALID_TIME", `${field} ${JSON.stringify(v)} is not a rational number of seconds`, { field, value: v }, 'send seconds as "12" or "1001/30000"'));
       }
     }
+    // A pinned render without `to` ends where the policy measured it: the timeline's end in the
+    // pinned snapshot. The facts are read by rev, and a rev can name another state after a
+    // rewind (4B's import reuses revs), so the range is never left to the end the facts find.
+    const to = req.to ?? (pinned === undefined ? undefined : show(extent(tl as unknown as TimelineItems)));
     const purpose: RenderPurpose = req.purpose ?? "export";
     const confine = confinedPrincipal(caller.principal);
     // The proxies by the model's fingerprints in the snapshot read above, at the rev the facts are read at.
@@ -176,7 +193,7 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     const preflightOf = (template: FormatTemplate): Effect.Effect<ExportPreflight, FinError> =>
       exportPreflightOf(
         { ...deps, projects: deps.registry, ...(proxies === undefined ? {} : { proxies }) },
-        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to: req.to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite, confine },
+        { projectId: req.projectId, branch, timeline: tl.id, from: req.from, to, rev: snap.rev, template, purpose, out: req.out, overwrite: req.overwrite, confine },
       );
 
     // The template (owner answers 6 (b) and 12).
@@ -239,7 +256,16 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       // An agent's or an MCP principal's: the commit holds the destination inside the project again.
       ...(confine ? { confine: "project" as const } : {}),
     };
-    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
+    // Its sources' sample counts, and its export's, for the job's memory preflight (#224).
+    const [lo, hi] = [rational(facts.range.from), rational(facts.range.to)];
+    const secs = (r: { n: bigint; d: bigint }): number => Number(r.n) / Number(r.d);
+    const readers = lo === undefined || hi === undefined ? new Map<string, number>() : renderReaders(mixItems(timelines, tl, secs(lo), secs(hi)), secs(lo));
+    const tables = tablesHost([
+      // A source's audio readers are its pool's; one the mix does not play (a picture only) has none.
+      ...facts.refs.assets.map((id) => withReaders(sourceTables(Object.hasOwn(assets, id) ? assets[id] : undefined, id), readers.get(id) ?? 0)),
+      exportTables(facts.range.frames, facts.range.samples),
+    ]);
+    const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId, ...(tables === undefined ? {} : { host: tables }) });
     // The job by its id (#571 item 4), and its state for the follow's first line.
     if (req.wait === false) return { job: job.id, state: job.state, ...said };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: RENDER_WAIT_MS }).pipe(

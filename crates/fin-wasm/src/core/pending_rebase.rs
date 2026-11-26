@@ -22,7 +22,7 @@
 //!   rest continue from their parts of the last prediction, the record's real ids written for
 //!   the placeholders they name, over the frame at `h`. Otherwise (a difference only the server
 //!   makes, or a held queue) they are rebased as when it is refused, with its record among the
-//!   records (mirroring the inverse when it holds the same ops).
+//!   records (its record mirroring the inverse whenever the head applied under its ids, #599).
 //! - **A refusal** of the sent tx (`reject`, [`crate::core::pending_resolve`]): the rest are
 //!   rebased with `rebase_apply` over `[its form inverted, unmirrored; the records since]`, with
 //!   the base-frame preparation (`places`, `anchors`) on their own frame; a tx that then
@@ -405,16 +405,16 @@ impl Pending {
         while let Some(g) = self.find(tx_id) {
             match self.excise_at(g) {
                 Ok(()) => return,
-                Err(conflict) => {
-                    let (t, e) = *conflict;
+                Err(blamed) => {
+                    let (t, e) = *blamed;
                     self.remove(t, Some((e, Some(tx_id.to_string()))));
                 }
             }
         }
     }
 
-    /// [`Pending::excise`] of entry `g`: `Err((t, error))` names the later entry `t` that
-    /// conflicts (boxed: a `CoreError` is at clippy's large-error size).
+    /// [`Pending::excise`] of entry `g`: the error, boxed (`CoreError` is large), is
+    /// `(t, error)` for the later entry `t` that conflicts.
     fn excise_at(&mut self, g: usize) -> Result<(), Box<(usize, CoreError)>> {
         let n = self.entries.len();
         if g + 1 == n {

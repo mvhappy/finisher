@@ -4,7 +4,13 @@
 //! of a project folder must never share the original's database.
 //!
 //! The recorded folder no longer holds the project: it **moved** (and `projectDir` is updated)
-//! only if both
+//! only if all of
+//! - the mount it was on is still mounted: `projectMount`, recorded with `projectDir`, names
+//!   the nearest mount root at or above the folder (and whether it is network storage), and
+//!   that path must still be a mount root (#52). A share or drive that is not mounted, even
+//!   where an empty mount point stays at its place (`/srv/nas`, a mount point in the home
+//!   folder), is unreachable, never a move; a folder renamed below the top folder of a
+//!   mounted share is a move (at its top, the next rule finds a mount root and refuses);
 //! - its absence can be trusted: the nearest existing ancestor is not a mount root, a mount
 //!   base or an empty mount point right below one, and can be listed (so it is not an
 //!   unmounted share or a disconnected drive; a renamed parent folder is a move), and
@@ -22,8 +28,9 @@
 //! `projectDir` is JSON, lossless for any OS path: `{"utf8": "<path>"}`, or for a path that is
 //! not valid Unicode `{"unix": "<hex bytes>"}` / `{"wide": "<hex of UTF-16 units>"}`.
 //!
-//! Known limit: a folder on a share that is unmounted while its copy is opened counts as
-//! moved; once the share is back, opening the original is then refused as the copy.
+//! A database recorded before #52 has no `projectMount`: only the last two rules apply, and a
+//! share unmounted with its mount point left behind still counts as moved until the next
+//! open of the original records its mount.
 
 use std::path::{Path, PathBuf};
 
@@ -35,6 +42,8 @@ use crate::folder::{FolderKey, SegmentStore, What};
 use crate::{StoreError, db, project_file};
 
 const KEY: &str = "projectDir";
+/// The mount `projectDir` was on when last recorded (module docs).
+pub(crate) const MOUNT_KEY: &str = "projectMount";
 
 /// The folder as recorded: canonical while it exists, else absolute.
 fn canonical(dir: &Path) -> PathBuf {
@@ -44,11 +53,14 @@ fn canonical(dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn encode(path: &Path) -> String {
-    let value = match path.to_str() {
+    encode_value(path).to_string()
+}
+
+fn encode_value(path: &Path) -> Value {
+    match path.to_str() {
         Some(s) => json!({ "utf8": s }),
         None => raw(path),
-    };
-    value.to_string()
+    }
 }
 
 #[cfg(unix)]
@@ -89,7 +101,10 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn decode(s: &str) -> Option<PathBuf> {
-    let v: Value = serde_json::from_str(s).ok()?;
+    decode_value(&serde_json::from_str(s).ok()?)
+}
+
+fn decode_value(v: &Value) -> Option<PathBuf> {
     if let Some(p) = v.get("utf8").and_then(Value::as_str) {
         return Some(PathBuf::from(p));
     }
@@ -205,6 +220,50 @@ fn reachable(recorded: &Path) -> bool {
     !(base(ancestor) || ancestor.parent().is_some_and(base))
 }
 
+/// The mount a project folder is on (`projectMount`, module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mount {
+    /// The nearest mount root at or above the folder.
+    root: PathBuf,
+    /// Network storage (a share) by its file system's type, `Some(false)` a local volume,
+    /// `None` when that could not be told (`storage_kind::is_network_fs`, never a guess).
+    network: Option<bool>,
+}
+
+/// The mount `dir` is on: the nearest of `dir` and its ancestors (canonical) that is a mount
+/// root. `None` only if none can be found.
+fn mount_of(dir: &Path) -> Option<Mount> {
+    let dir = canonical(dir);
+    let root = dir.ancestors().find(|a| is_mount_root(a))?.to_path_buf();
+    #[cfg(any(test, feature = "test-hooks"))]
+    if crate::project_file::network_hook().is_some() {
+        return Some(Mount {
+            root,
+            network: Some(true),
+        });
+    }
+    let network = crate::storage_kind::is_network_fs(&root);
+    Some(Mount { root, network })
+}
+
+/// Whether `mount` is still mounted: its root exists and is a mount root.
+fn mounted(mount: &Mount) -> bool {
+    mount.root.is_dir() && is_mount_root(&mount.root)
+}
+
+fn recorded_mount(conn: &Connection) -> Result<Option<Mount>, StoreError> {
+    let Some(stored) = db::meta(conn, MOUNT_KEY)? else {
+        return Ok(None);
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&stored) else {
+        return Ok(None);
+    };
+    Ok(v.get("root").and_then(decode_value).map(|root| Mount {
+        root,
+        network: v.get("network").and_then(Value::as_bool),
+    }))
+}
+
 /// Refuses `project_dir` if the database belongs to another copy of the project, or to a
 /// folder that cannot be reached to tell (module docs). `relocate`: the caller says the project
 /// moved here. Reads only.
@@ -227,26 +286,21 @@ pub(crate) fn check(
     let still_there = project_file::read_project_file_once(&recorded).is_ok_and(|f| f.id == id);
     let here = canonical(project_dir);
     if !still_there {
-        let reachable = reachable(&recorded);
-        if relocate || (reachable && holds_newest_segments(conn, folder)) {
+        let unmounted = recorded_mount(conn)?.filter(|m| !mounted(m));
+        // Still what it says (review D2): whether the folder's parent can be reached.
+        let parent_reachable = reachable(&recorded);
+        if relocate
+            || (unmounted.is_none() && parent_reachable && holds_newest_segments(conn, folder))
+        {
             return Ok(()); // moved
         }
-        return Err(CoreError::new(
-            "PROJECT_ORIGINAL_UNREACHABLE",
-            format!(
-                "this server uses project {id} at {}, which cannot be reached, and {} may be an older copy",
-                recorded.display(),
-                here.display()
-            ),
-        )
-        .with_details(json!({
-            "projectId": id,
-            "path": here.to_string_lossy(),
-            "original": recorded.to_string_lossy(),
-            "originalParentReachable": reachable,
-        }))
-        .with_fix("connect the drive or share that holds the original folder and open it there; if the project really moved here, open this folder with relocate (Store OpenOptions::relocate; the fin and RPC option comes with plan Task 15)")
-        .into());
+        return Err(unreachable(
+            id,
+            &recorded,
+            &here,
+            parent_reachable,
+            unmounted.as_ref(),
+        ));
     }
     Err(CoreError::new(
         "PROJECT_COPY",
@@ -265,14 +319,135 @@ pub(crate) fn check(
     .into())
 }
 
-/// Records `project_dir` as the project's folder (after [`check`] passed).
+/// `PROJECT_ORIGINAL_UNREACHABLE`: the original at `recorded` cannot be reached to tell
+/// whether `here` is a copy; `unmounted`: the share or drive it was on is not mounted (#52).
+fn unreachable(
+    id: &str,
+    recorded: &Path,
+    here: &Path,
+    reachable: bool,
+    unmounted: Option<&Mount>,
+) -> StoreError {
+    let relocate = "if the project really moved here, open this folder with relocate (`fin project open --relocate`, `project.open {relocate: true}`)";
+    let (why, fix) = match unmounted {
+        Some(m) => {
+            let what = match m.network {
+                Some(true) => "share",
+                Some(false) => "drive",
+                None => "volume",
+            };
+            let at = m.root.display();
+            (
+                format!("the {what} it is on ({at}) is not mounted"),
+                format!("mount the {what} at {at} and open the original folder there; {relocate}"),
+            )
+        }
+        None => (
+            "it cannot be reached".to_string(),
+            format!(
+                "connect the drive or share that holds the original folder and open it there; {relocate}"
+            ),
+        ),
+    };
+    CoreError::new(
+        "PROJECT_ORIGINAL_UNREACHABLE",
+        format!(
+            "this server uses project {id} at {}, but {why}, and {} may be a copy of it",
+            recorded.display(),
+            here.display()
+        ),
+    )
+    .with_details(json!({
+        "projectId": id,
+        "path": here.to_string_lossy(),
+        "original": recorded.to_string_lossy(),
+        "originalParentReachable": reachable,
+        "originalMount": unmounted.map(|m| m.root.to_string_lossy()),
+        "originalMountNetwork": unmounted.map(|m| m.network),
+    }))
+    .with_fix(fix)
+    .into()
+}
+
+/// Records `project_dir` as the project's folder (after [`check`] passed), with its mount.
 pub(crate) fn record(conn: &Connection, project_dir: &Path) -> Result<(), StoreError> {
-    db::set_meta(conn, KEY, &encode(&canonical(project_dir)))
+    db::set_meta(conn, KEY, &encode(&canonical(project_dir)))?;
+    record_mount(conn, mount_of(project_dir))
+}
+
+fn record_mount(conn: &Connection, mount: Option<Mount>) -> Result<(), StoreError> {
+    match mount {
+        Some(m) => {
+            let v = json!({ "root": encode_value(&m.root), "network": m.network });
+            db::set_meta(conn, MOUNT_KEY, &v.to_string())
+        }
+        // An older mount would judge this folder by another place's (review D4).
+        None => db::delete_meta(conn, MOUNT_KEY),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn meta_db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        c
+    }
+
+    /// Review D4: no mount found clears the recorded one rather than keep another place's.
+    #[test]
+    fn no_mount_clears_the_recorded_one() {
+        let c = meta_db();
+        let m = Mount {
+            root: PathBuf::from("/srv/nas"),
+            network: Some(true),
+        };
+        record_mount(&c, Some(m.clone())).unwrap();
+        assert_eq!(recorded_mount(&c).unwrap(), Some(m));
+        record_mount(&c, None).unwrap();
+        assert_eq!(recorded_mount(&c).unwrap(), None);
+    }
+
+    /// Review D3: a share only when network storage was told positively; unknown is a volume.
+    #[test]
+    fn an_untold_mount_is_called_a_volume() {
+        let words = |network| {
+            let m = Mount {
+                root: PathBuf::from("/srv/nas"),
+                network,
+            };
+            let e = CoreError::from(unreachable(
+                "p",
+                Path::new("/srv/nas/p"),
+                Path::new("/tmp/c"),
+                true,
+                Some(&m),
+            ));
+            (
+                e.message,
+                e.fix.unwrap(),
+                e.details["originalMountNetwork"].clone(),
+            )
+        };
+        let (msg, fix, net) = words(None);
+        assert!(msg.contains("the volume it is on"), "{msg}");
+        assert!(fix.starts_with("mount the volume at /srv/nas"), "{fix}");
+        assert_eq!(net, Value::Null);
+        assert!(words(Some(true)).1.starts_with("mount the share at"));
+        assert!(words(Some(false)).1.starts_with("mount the drive at"));
+        // D2: the parent's reachability is reported as given, not folded into the mount's.
+        let e = CoreError::from(unreachable(
+            "p",
+            Path::new("/a"),
+            Path::new("/b"),
+            true,
+            None,
+        ));
+        assert_eq!(e.details["originalParentReachable"], true);
+    }
 
     #[test]
     fn paths_round_trip() {
@@ -301,4 +476,13 @@ thread_local! {
 #[doc(hidden)]
 pub fn mount_root_for_test(dir: &Path) {
     MOUNT_ROOTS.with(|m| m.borrow_mut().push(canonical(dir)));
+}
+
+/// Test hook: undoes [`mount_root_for_test`] for `dir` on this thread (the share is unmounted;
+/// its mount point stays as a plain folder).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn unmount_for_test(dir: &Path) {
+    let dir = canonical(dir);
+    MOUNT_ROOTS.with(|m| m.borrow_mut().retain(|d| *d != dir));
 }

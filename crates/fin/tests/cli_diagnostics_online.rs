@@ -89,7 +89,11 @@ fn wait(sd: &Path, cwd: &Path, args: &[&str], want: impl Fn(&[Value]) -> bool) -
     loop {
         let found = lines(sd, cwd, args);
         if want(&found) || Instant::now() > end {
-            assert!(want(&found), "timed out: {found:?}");
+            if !want(&found) {
+                // What the journal says of itself (on, off, suspended and why; #297).
+                let (_, status) = raw(sd, cwd, &["diagnostics", "show"], &[]);
+                panic!("timed out: {found:?}; diagnostics show: {status}");
+            }
             return found;
         }
         std::thread::sleep(Duration::from_millis(50));

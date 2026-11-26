@@ -148,7 +148,7 @@ fn golden_asset(path: &str, fp: &str) -> Value {
             "fingerprint": fp, "duration": "600", "video": video(), "audio": audio() })
 }
 
-/// S4 (Task 8.5): the model-8 database migrates to 12 and its schema-8 records replay to the
+/// S4 (Task 8.5): the model-8 database migrates to 13 and its schema-8 records replay to the
 /// golden state, at the head and at the rev before the update.
 #[test]
 fn a_model_8_database_with_asset_updates_migrates_and_replays_to_the_golden() {
@@ -158,7 +158,7 @@ fn a_model_8_database_with_asset_updates_migrates_and_replays_to_the_golden() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 14);
     let (rev, head) = store.snapshot(MAIN).unwrap();
     assert_eq!((rev, head.schema_version), (2, SCHEMA_VERSION));
     let assets = serde_json::to_value(&head.assets).unwrap();

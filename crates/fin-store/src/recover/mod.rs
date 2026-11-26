@@ -104,13 +104,17 @@ struct Listing {
 
 /// Whether group `g` makes a branch: it has records that stand in their place there
 /// ([`Forest::in_place`]).
-fn makes_branch(forest: &Forest, g: &Group) -> bool {
-    g.rows.iter().any(|&i| {
-        forest.rows[i]
-            .record
-            .as_ref()
-            .is_some_and(|r| forest.in_place(r))
-    })
+/// Whether recovering group `g` makes a branch: a record of it goes in place on one, or it is
+/// made by its own first row (a format-4 branch's `branch` record, U2 stage 2: that branch
+/// made again, empty or not).
+pub(super) fn makes_branch(forest: &Forest, g: &Group) -> bool {
+    (g.made_by.is_some() && g.made_by == g.rows.first().copied())
+        || g.rows.iter().any(|&i| {
+            forest.rows[i]
+                .record
+                .as_ref()
+                .is_some_and(|r| forest.in_place(r))
+        })
 }
 
 /// The groups over `conn`, planned, named (unique among the branches and each other, in
@@ -245,19 +249,27 @@ pub(crate) fn taken(conn: &Connection, tx_id: &str, key: &str) -> Result<(), Sto
     .into())
 }
 
-/// The manual procedure for a read-only state recovery does not lift (Decision 29).
-fn manual(reason: Option<ReadOnlyReason>) -> Option<String> {
-    let first = match reason? {
-        ReadOnlyReason::ChainFork => {
-            "CHAIN_FORK: two histories exist under .finisher/segments/<branch>/. Decide which one to keep. Stop Finisher on every machine that has the project open, then move the other history's segment files (the `pending` ones past the fork) out of the project folder, to a place outside it."
-        }
-        ReadOnlyReason::ConflictCopy => {
-            "CONFLICT_COPY: a sync client made a conflict copy of a Finisher file (listed in `foreign`). Move the copy out of .finisher/ to a place outside the project folder."
-        }
+/// The manual procedure for a read-only state recovery does not lift (Decision 29): for the
+/// project's reason, or (U2 stage 2, `crate::scope`) for one branch's subtree, where only that
+/// branch's files move.
+fn manual(reason: Option<ReadOnlyReason>, branch: Option<&str>) -> Option<String> {
+    let first = match (reason?, branch) {
+        (ReadOnlyReason::ChainFork, Some(b)) => format!(
+            "CHAIN_FORK on branch {b}: two histories exist under .finisher/segments/{b}/; {b} and its descendants are read-only, every other branch is writable. Decide which history to keep. Stop Finisher on every machine that has the project open, then move the other history's segment files from .finisher/segments/{b}/ (the `pending` ones past the fork) out of the project folder, to a place outside it."
+        ),
+        (ReadOnlyReason::ChainFork, None) => "CHAIN_FORK: two histories exist under .finisher/segments/<branch>/. Decide which one to keep. Stop Finisher on every machine that has the project open, then move the other history's segment files (the `pending` ones past the fork) out of the project folder, to a place outside it.".to_string(),
+        (ReadOnlyReason::ConflictCopy, Some(b)) => format!(
+            "CONFLICT_COPY on branch {b}: a sync client made a conflict copy of one of {b}'s files (listed in `foreign`); {b} and its descendants are read-only. Move the copy out of .finisher/ to a place outside the project folder."
+        ),
+        (ReadOnlyReason::ConflictCopy, None) => "CONFLICT_COPY: a sync client made a conflict copy of a Finisher file (listed in `foreign`). Move the copy out of .finisher/ to a place outside the project folder.".to_string(),
         _ => return None,
     };
+    let lifted = match branch {
+        Some(b) => format!("branch {b} shows no `readOnly` in `fin project status`"),
+        None => "`fin project status` shows `readOnly: null`".to_string(),
+    };
     Some(format!(
-        "{first} Reopen the project; once `fin project status` shows `readOnly: null`, run `fin project recover --import <that folder> --create all` to bring the moved records back as recovered-* branches."
+        "{first} Reopen the project; once {lifted}, run `fin project recover --import <that folder> --create all` to bring the moved records back as recovered-* branches."
     ))
 }
 
@@ -280,7 +292,7 @@ impl Store {
     }
 
     fn writers(&self) -> Result<Writers, StoreError> {
-        Writers::new(&self.conn, &self.server_id, self.folder.clone())
+        Writers::new(&self.conn, &self.device_hash(), self.folder.clone())
     }
 
     /// Recovers quarantined records (module docs): reads `import_dir` into quarantine,
@@ -299,7 +311,19 @@ impl Store {
     pub fn recover(&mut self, r: RecoverReq) -> Result<RecoverReport, StoreError> {
         // It may move folder files and set records aside: an import read before is stale.
         self.phase.io_gen += 1;
-        let manual = manual(self.read_only());
+        // The project's reason, else a subtree's (`crate::scope`): its root branch.
+        let manual = match self.project_read_only() {
+            Some(r) => manual(Some(r), None),
+            None => {
+                let s = self.import.scopes.values().find(|s| {
+                    self.import
+                        .scopes
+                        .get(&s.scope)
+                        .is_some_and(|r| r.scope == s.scope)
+                });
+                manual(s.map(|s| s.reason), s.map(|s| s.scope.as_str()))
+            }
+        };
         if r.create.is_some() {
             check_key(&r.tx_id)?;
         }
@@ -313,7 +337,11 @@ impl Store {
                 imported = import_dir::run(&txn, &self.project_id, dir)?;
             }
             if let Some(id) = &r.dismiss {
-                let writers = Writers::new(&txn, &self.server_id, self.folder.clone())?;
+                let writers = Writers::new(
+                    &txn,
+                    &crate::devices::device_hash(&self.project_id, &self.server_id),
+                    self.folder.clone(),
+                )?;
                 dismissed = dismiss_group(&txn, &writers, id, self.measurer.clone())?;
             }
             txn.commit()?;

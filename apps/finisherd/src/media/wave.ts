@@ -19,6 +19,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { isMaking, joinedView, systemJobs } from "./join.ts";
 import { PCM_WAIT_MS, type PcmService, endedWithout, errorOf } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER } from "./proxy.ts";
+import { hostOf } from "./table-memory.ts";
 
 /** The stored `WaveResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
 type WaveResultWire = WireKeys<WaveResult, { readonly levels: "levelsTotal" }>;
@@ -50,8 +51,8 @@ export interface WaveAnswer {
 
 export interface WaveServiceDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch">;
-  readonly pcm: Pick<PcmService, "planFeed">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
+  readonly pcm: Pick<PcmService, "planFeed" | "tablesOf">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued" | "promote">;
   readonly cache: () => MediaCache | undefined;
   readonly log?: (message: string) => void;
   /** How long one wait for the `pcm48` job lasts before it is waited for again (default `WAVE_WAIT_MS`). */
@@ -97,11 +98,18 @@ export function makeWaveService(deps: WaveServiceDeps): WaveService {
       return true;
     });
 
-  /** Submits `p` (dedupe: its key); a job that already ended (a poisoned one) fails with its error. */
+  /**
+   * Submits `p` (dedupe: its key); a job that already ended (a poisoned one) fails with its error.
+   * One without a `pcm48` entry decodes the original: its sample counts go with it (#224).
+   */
   const submit = (owner: JobOwner, p: WaveParams, priority?: "normal"): Effect.Effect<JobView, FinError> =>
-    Effect.flatMap(deps.engine.submit(owner, { kind: MEDIA_WAVEFORM, params: p, project: p.projectId!, ...(priority === undefined ? {} : { priority }) }), (job) =>
-      endedWithout(job) ? Effect.fail(errorOf(job)) : Effect.succeed(job),
-    );
+    Effect.flatMap(
+      // Best effort: a count that cannot be read leaves the preflight out, never the waveform.
+      p.pcmKey != null || p.asset == null || p.projectId == null || deps.pcm.tablesOf === undefined
+        ? Effect.succeed(undefined)
+        : deps.pcm.tablesOf(p.projectId, p.branch ?? "main", p.asset).pipe(Effect.orElseSucceed(() => undefined)),
+      (tables) => deps.engine.submit(owner, { kind: MEDIA_WAVEFORM, params: p, project: p.projectId!, ...(priority === undefined ? {} : { priority }), ...hostOf(tables) }),
+    ).pipe(Effect.flatMap((job) => (endedWithout(job) ? Effect.fail(errorOf(job)) : Effect.succeed(job))));
 
   const request = (owner: JobOwner, req: WaveRequest): Effect.Effect<WaveAnswer, FinError> =>
     Effect.gen(function* () {

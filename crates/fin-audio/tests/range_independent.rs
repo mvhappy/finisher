@@ -891,3 +891,51 @@ fn primed_pre_rolls_are_the_warm() {
         );
     }
 }
+
+/// #567 (the effects half of RENDER-9): a keyframed effect number crossing a fractional range
+/// edge mixes exactly the full mix's slice. The plan keeps the full evaluation's own pieces of
+/// each effect number where a range cuts them, as it does for gain and pan, so each piece is
+/// read from its uncut samples. The ranges start where the pre-roll reaches the item's origin
+/// (within 500 ms of it, or before it), so the effects' state is the full mix's.
+#[test]
+fn keyframed_effect_numbers_at_fractional_edges_are_exact() {
+    let kf = |at: &str, value: f64, interp: Value| json!({"id": format!("k{at}"), "at": at, "value": value, "interp": interp});
+    let bez = json!({"type": "bezier", "x1": 0.25, "y1": 0.1, "x2": 0.25, "y2": 1.0});
+    let lin = json!({"type": "linear"});
+    let p = project(
+        track(json!([clip(
+            "c1",
+            "mo",
+            "1",
+            "6",
+            "1",
+            json!({"effects": [eq("fx1")], "keyframes": {
+                "effects.fx1.band3Gain": [kf("0", -12.0, bez), kf("4", 9.0, lin.clone()),
+                    kf("6", -3.0, lin.clone())],
+                "effects.fx1.band3Freq": [kf("0", 200.0, lin.clone()), kf("2", 900.0, lin)]}})
+        )])),
+        None,
+    );
+    let whole = full(&p, "8");
+    let mut bad = Vec::new();
+    for (t, d) in [
+        ("21/20", "1/7"),
+        ("10/7", "4/7"),
+        ("1001/1000", "1001/30000"),
+        ("9601/9600", "1/3"),
+        ("1", "1"),
+        ("1/2", "29/30"),
+        ("3/2", "11/7"),
+        ("1/3", "47/10"),
+    ] {
+        let (e, at) = range_error(&p, &whole, t, d);
+        if e != 0.0 {
+            bad.push(format!("[{t}, +{d}): {e:e} at frame {at}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "ranges off the full mix:\n{}",
+        bad.join("\n")
+    );
+}

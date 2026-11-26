@@ -61,6 +61,16 @@ async function until(what, predicate, ms) {
   }
 }
 
+// The "plugin-code" scenario (scripts/e2e/plugin-code*.mjs) runs code plugins end to end (plan 8B
+// Task 18): both SDK examples and the test probe from a `fin-plugin` registry, installed and
+// enabled by a person, commands committed with `via` by the invoker, `fetch-title` through the
+// egress broker to a loopback origin (its test hooks: finisherd runs `plugin-code-server.mjs`) and
+// `EGRESS_PRIVATE_ADDRESS`, an agent session's reach, authority isolation of memory, temp and
+// pluginData between the person, an agent session and its child, the crash loop, disable,
+// `PLUGINS_UNCONFINED`'s count and the journal's free-text grep.
+// Builds the Rust example plugin.
+export const SCENARIO = { order: 70, builds: [["cargo", ["build", "--release", "-p", "example-rust-tools", "--bin", "rust-tools"]]] };
+
 export async function run() {
   if (!examplesRunHere()) {
     log(`SKIP plugin-code: the example plugins do not list ${PLATFORM}`);

@@ -1,9 +1,7 @@
 //! `LocalFolder`'s own tests (`local.rs`).
 
 use super::*;
-use crate::folder::{
-    FolderKey, Listing, Meta, ReadHow, SegmentStore, What, conformance::conformance,
-};
+use crate::folder::{FolderKey, Listing, Meta, SegmentStore, conformance::conformance};
 
 fn temp_folder() -> (tempfile::TempDir, LocalFolder) {
     let tmp = tempfile::tempdir().unwrap();
@@ -15,6 +13,7 @@ fn temp_folder() -> (tempfile::TempDir, LocalFolder) {
 /// A readable entry.
 #[derive(Debug)]
 struct Row {
+    #[cfg_attr(not(unix), expect(dead_code, reason = "read by the unix link tests"))]
     key: Option<FolderKey>,
     name: String,
     m: Meta,
@@ -59,7 +58,8 @@ fn identity_is_asked_for_and_placeholders_are_listed() {
     f.put_once(&in_dot, b"{}").unwrap();
     for key in [dir.child("kept.fseg").unwrap(), in_dot] {
         let path = f.path(&key);
-        let want = crate::scan::file_identity(&path, &std::fs::symlink_metadata(&path).unwrap());
+        let want =
+            crate::scan::file::file_identity(&path, &std::fs::symlink_metadata(&path).unwrap());
         assert_eq!(f.identity(&key).unwrap(), want, "{key}");
         assert_eq!(want.is_some(), cfg!(any(unix, windows)), "{key}");
     }
@@ -115,6 +115,7 @@ fn refresh_listing_returns_a_probe_it_could_not_remove() {
 #[cfg(unix)]
 mod links {
     use super::*;
+    use crate::folder::{ReadHow, What};
     use std::os::unix::fs::symlink;
 
     /// `segments/main` is a link to a directory outside the project.
@@ -194,6 +195,48 @@ mod links {
         assert!(f.is_dir(&FolderKey::dot()));
         let st = f.stat(&FolderKey::dot()).unwrap().unwrap();
         assert_eq!(st.what, What::Other, "stat does not follow it");
+    }
+
+    /// The epoch floor (`highest_segment_epoch`): `.finisher/segments` as a link reads 0 (the
+    /// store's own I/O refuses it); a link check that fails for another reason (an `lstat`
+    /// refused) refuses the floor, naming the directory (plan Task 7, 7.2).
+    #[test]
+    fn the_floor_reads_a_link_as_0_and_refuses_a_failed_check() {
+        let (tmp, f) = temp_folder();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(outside.join("main")).unwrap();
+        std::fs::write(
+            outside
+                .join("main")
+                .join("00000009-000000000001-000000000001-0123456789ab.fseg"),
+            b"x",
+        )
+        .unwrap();
+        f.make_dir(&FolderKey::dot()).unwrap();
+        let segs = f.path(&FolderKey::segments_root());
+        symlink(&outside, &segs).unwrap();
+        let store: &dyn SegmentStore = &f;
+        assert_eq!(store.highest_segment_epoch().unwrap(), 0);
+        std::fs::remove_file(&segs).unwrap();
+        f.make_dir(&FolderKey::segments_root()).unwrap();
+        crate::reserved::fail_link_checks_for_test(&segs, true);
+        let got = store.highest_segment_epoch();
+        crate::reserved::fail_link_checks_for_test(&segs, false);
+        let lost = got.unwrap_err();
+        assert!(lost.transient);
+        assert!(
+            lost.reason
+                .starts_with("cannot list .finisher/segments in full: ")
+                && lost
+                    .reason
+                    .ends_with("; fix the folder's permissions or mount"),
+            "{}",
+            lost.reason
+        );
+        assert!(
+            !lost.reason.contains(&*tmp.path().to_string_lossy()),
+            "relative only"
+        );
     }
 
     /// An entry whose metadata cannot be read is still listed under its name, with the
@@ -296,4 +339,79 @@ mod links {
         assert_eq!(got[0].name, "bad\u{fffd}.json");
         assert_eq!((got[0].m.what, got[0].m.len), (What::File, 1));
     }
+}
+
+/// #58: which missing project files are retried. On a network share a folder or a parent the
+/// cache hides is; a hidden parent only on a macOS share (its grandparent's listing refreshed);
+/// a local folder, a missing grandparent and a missing parent elsewhere fail at once.
+#[test]
+fn a_hidden_parent_is_retried_only_on_a_macos_share() {
+    let w = Duration::from_secs(12);
+    let zero = (Duration::ZERO, false);
+    assert_eq!(missing_retry(0, StorageKind::Network, true, w), (w, true));
+    assert_eq!(missing_retry(1, StorageKind::Network, false, w), (w, false));
+    assert_eq!(missing_retry(2, StorageKind::Network, true, w), (w, true));
+    assert_eq!(missing_retry(2, StorageKind::Network, false, w), zero);
+    assert_eq!(missing_retry(1, StorageKind::Local, false, w), zero);
+    assert_eq!(missing_retry(2, StorageKind::Local, false, w), zero);
+}
+
+/// #58: on a macOS share (the test hook) a project whose parent another host makes after the
+/// open began opens once the parent shows, and meanwhile a probe was made in the grandparent
+/// (its listing refreshed; probes kept, as `project_file`'s test keeps them for the parent).
+/// A project that never shows still fails `PROJECT_NOT_FOUND` after the window. No real smbfs:
+/// the hook stands in for the share.
+#[test]
+fn a_project_in_a_parent_the_share_hides_opens_when_it_shows() {
+    use crate::project_file::{Genesis, ProjectFile, network_for_test, read_project_file};
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("run");
+    let dir = parent.join("p");
+    network_for_test(Some(Duration::from_secs(10)));
+    crate::scan::keep_refresh_probes_for_test(true);
+    let file = ProjectFile::new(
+        "01jbcdefghjkmnpqrstvwxyz00",
+        Genesis {
+            name: "Demo".into(),
+            rate: fin_core::Rational::from_int(30),
+        },
+        "network".into(),
+    );
+    let creator = std::thread::spawn({
+        let (grand, dir) = (tmp.path().to_path_buf(), dir.clone());
+        move || {
+            std::thread::sleep(Duration::from_millis(400));
+            // Before the parent exists: the read has refreshed the grandparent's listing.
+            let probed = std::fs::read_dir(&grand)
+                .unwrap()
+                .any(|e| crate::names::is_temp(&e.unwrap().file_name().to_string_lossy()));
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::project_file::write(&LocalFolder::new(dir, StorageKind::Local), &file).unwrap();
+            probed
+        }
+    });
+    let t = std::time::Instant::now();
+    assert_eq!(read_project_file(&dir).unwrap().name, "Demo");
+    assert!(t.elapsed() >= Duration::from_millis(350));
+    assert!(creator.join().unwrap(), "a probe in the grandparent");
+    crate::scan::keep_refresh_probes_for_test(false);
+    network_for_test(Some(Duration::from_millis(300)));
+    let t = std::time::Instant::now();
+    match read_project_file(&tmp.path().join("never").join("p")) {
+        Err(crate::StoreError::Core(e)) => assert_eq!(e.code, "PROJECT_NOT_FOUND"),
+        other => panic!("{other:?}"),
+    }
+    assert!(t.elapsed() >= Duration::from_millis(300));
+    network_for_test(None);
+}
+
+/// #58 review: a relative root (`run/p`) is resolved before its parent and grandparent are
+/// taken, so the grandparent refreshed is the working directory, not an empty path.
+#[test]
+fn a_relative_roots_grandparent_is_the_working_directory() {
+    let cwd = std::env::current_dir().unwrap();
+    let (root, parent, grand) = root_and_above(Path::new("run/p"));
+    assert_eq!(root, cwd.join("run/p"));
+    assert_eq!(parent.as_deref(), Some(cwd.join("run").as_path()));
+    assert_eq!(grand.as_deref(), Some(cwd.as_path()));
 }

@@ -1,10 +1,10 @@
 //! Media Foundation encode (plan 6B-1 Task 7, spec §13.2 T5, §13.5): H.264 round trips through
 //! Media Foundation decode (Task 6) at the T5 bar on Microsoft's MFT and the adapter's hardware
-//! MFT; a hardware MFT is never opened for an export, a QA render or a matte and is chosen for a
-//! proxy; GOPs closed and bounded (read back from `stss`, each decoding alone); intra-only on
-//! request; the record known before the first frame; no Media Foundation (an N edition) leaves
-//! no H.264 encoder; a hardware MFT that stalls falls back to Microsoft's. Measurements are
-//! printed (`--nocapture`). A machine without an encoder skips with a notice;
+//! MFT; a hardware MFT is never opened for a matte and is chosen for a proxy (an export's is the
+//! worker's quality gate, #544); GOPs closed and bounded (read back from `stss`, each decoding
+//! alone); intra-only on request; the record known before the first frame; no Media Foundation
+//! (an N edition) leaves no H.264 encoder; a hardware MFT that stalls falls back to Microsoft's.
+//! Measurements are printed (`--nocapture`). A machine without an encoder skips with a notice;
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` makes that a failure.
 
 #![cfg(windows)]
@@ -82,7 +82,8 @@ fn platform() -> ProbeResult {
     mf::platform(None)
 }
 
-/// Which encoder a purpose gets: `Export` only Microsoft's, `Proxy` the hardware MFT first.
+/// Which encoder a purpose's tests exercise: `Proxy` the hardware MFT first, the others
+/// Microsoft's.
 fn backend_for(purpose: EncodePurpose) -> &'static str {
     match purpose {
         EncodePurpose::Proxy => "mf-hw",
@@ -90,10 +91,22 @@ fn backend_for(purpose: EncodePurpose) -> &'static str {
     }
 }
 
+/// The backends a purpose's session opens from: a proxy's the whole platform, the others only
+/// Microsoft's MFT. Since 6E OD4 the registry may give an export the hardware MFT (whether it
+/// may is the worker's quality gate, #544), so these tests open Microsoft's directly and run on
+/// a host whose hardware MFT opens.
+fn backends_for(purpose: EncodePurpose) -> ProbeResult {
+    let p = platform();
+    match purpose {
+        EncodePurpose::Proxy => p,
+        _ => p.keeping_encoders(|e| e.entry().name == "mf-ms"),
+    }
+}
+
 /// An open session for `c`, or `None` (skipped) when this machine lacks the encoder the purpose
 /// should get.
 fn open(c: &EncoderConfig) -> Option<EncoderSession> {
-    let s = match open_encoder(c, &platform()) {
+    let s = match open_encoder(c, &backends_for(c.purpose)) {
         Ok(s) => s,
         Err(e) if e.code == "CODEC_UNAVAILABLE" => {
             skip(&format!("no Media Foundation H.264 encoder here ({e})"));

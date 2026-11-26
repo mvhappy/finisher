@@ -61,6 +61,12 @@ export interface JobEngine {
   readonly pausedAll: boolean;
   /** A queued or paused job fails with `error` now (sp8b Task 5); a started or ended one is left alone. */
   failQueued(id: string, error: FinError): Effect.Effect<JobView, FinError>;
+  /**
+   * A request joined unfinished job `id` (spec 5 §6.2, Gitea #84): a background-QoS job's running
+   * processes are raised to utility and each later run of it starts there; a queued or paused
+   * one takes the joiner's `priority` when higher. Anything else is left alone.
+   */
+  promote(id: string, priority?: Priority): void;
   pause(target: { readonly job: string } | { readonly all: true }): Effect.Effect<void, FinError>;
   resume(target: { readonly job: string } | { readonly all: true }): Effect.Effect<void, FinError>;
   warm(family: string): Effect.Effect<void, FinError>;

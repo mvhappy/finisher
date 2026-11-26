@@ -81,16 +81,19 @@ export interface HookFailure {
    * A plugin handler that did not run because its plugin is enabled but not active: on a
    * blocking event it blocks with this state as its reason (`plugin-closed.ts`), never passes.
    */
-  readonly closed?: "crashLoop" | "revoked" | "unreadable";
+  readonly closed?: "crashLoop" | "revoked" | "unreadable" | "storeMissing";
+  /** The plugin's installed version and whether it comes with the app, for a `storeMissing` block's fix. */
+  readonly closedInstall?: { readonly version: string; readonly bundled: boolean };
 }
 
 /**
  * A hook that did not run: it no longer applies (`changed`: its configuration or a bound file
  * changed), or a plugin handler does not receive this event (`notReceived`: no grant, out of its
- * rights' reach, disabled meanwhile; Task 10).
+ * rights' reach, disabled meanwhile; Task 10), or its project's hooks did not answer in time at
+ * its re-check (`late`, #781: a blocking event is refused).
  */
 export interface HookNotRun {
-  readonly notRun: "changed" | "notReceived";
+  readonly notRun: "changed" | "notReceived" | "late";
   readonly detail: string;
 }
 
@@ -115,8 +118,8 @@ export interface HookProcessDeps {
   readonly hookGrants?: (input: HookInput) => AclGrant[];
   /** A container's SID by name (default: fin-node's; tests). */
   readonly containerSid?: (name: string) => string | null;
-  /** Whether the hook still applies, right before its process starts (false: `HookNotRun`). */
-  readonly recheck?: () => boolean;
+  /** Whether the hook still applies, right before its process starts (false: `HookNotRun {changed}`; `late`: its project's hooks did not answer in time, `HookNotRun {late}`). */
+  readonly recheck?: () => boolean | "late" | Promise<boolean | "late">;
   /** Tests: called after the re-check (`checked`) and after the verified copies (`copied`). */
   readonly onStage?: (stage: "checked" | "copied") => void | Promise<void>;
   /** Told how the process starts, with the profile's warning where it runs unconfined. */
@@ -216,7 +219,9 @@ async function runOnce(h: ResolvedHook, req: HookRequest, deps: HookProcessDeps)
     const base = (deps.toolchainBase ?? sandboxToolchainBase)();
     const found = findProgram(h.program, base, platform);
     if (typeof found !== "string") return found;
-    if (deps.recheck !== undefined && !deps.recheck()) return changed("the hook's configuration changed before it started");
+    const applies = deps.recheck === undefined ? true : await deps.recheck();
+    if (applies === "late") return { notRun: "late", detail: "the project's hooks did not answer in time" };
+    if (!applies) return changed("the hook's configuration changed before it started");
     await deps.onStage?.("checked");
     const several = h.layer === "project" ? undefined : moreThanOneFile(h, deps.serverData);
     if (several !== undefined) return several;

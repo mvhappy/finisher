@@ -12,7 +12,14 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "SERVER_DATA_NOT_LOCAL", Validation),
     Entry::open(F, "IDEM_KEY_REUSED", Validation),
     // A frame the server could not take: not JSON, an unknown RPC, a payload its schema refuses
-    // (5A Decision 13).
+    // (5A Decision 13). `details.reason` names the refusal. A paper edit's (8C Task 19,
+    // `compose::paper_edit`; `fin transcript cut|keep`, Task 20a), each with the linked
+    // `member`: `linkedNoRoom` (another item in a gap a stand-in must close), `linkedEdge` (a
+    // cut within a frame of a member's edge), `linkedSameTrack` (two members on one track),
+    // `linkedKind {kind}` (a member that is not a clip where a stand-in is needed), and
+    // `transitionAtCut` (with `item` and `track`: a removed piece a transition meets); `keep`
+    // naming no words has no reason (`clip`). `analysis.get`: `cursor` past the transcript's
+    // items (`field`, `reason: outOfRange`, `count`).
     Entry::open(F, "INVALID_REQUEST", Validation),
     Entry::open(F, "ALREADY_EXISTS", Validation),
     // The secret store (7A Task 5): no key with that id; a value it will not store (empty,
@@ -62,4 +69,25 @@ pub const CODES: &[Entry] = &[
     // A client and server whose protocol versions do not meet (the handshake, the console).
     // Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "PROTOCOL_MISMATCH", Internal),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "CONTROL_DB_TOO_NEW", Internal),
+    Entry::open(F, "DEFECT", Internal),
+    Entry::open(F, "ERROR_BROKEN_PIPE", Internal),
+    Entry::open(F, "INVALID_ARGS", Internal),
+    Entry::open(F, "JOURNAL_BUSY", Internal),
+    Entry::open(F, "JOURNAL_TIMEOUT", Internal),
+    Entry::open(F, "KEY_FILE_INVALID", Internal),
+    Entry::open(F, "PIPE_BUSY", Internal),
+    Entry::open(F, "PIPE_NOT_FOUND", Internal),
+    Entry::open(F, "PIPE_SQUATTED", Internal),
+    Entry::open(F, "PIPE_UNSUPPORTED", Internal),
+    Entry::open(F, "SECRETS_FILE_STORE", Internal),
+    Entry::open(F, "SECRETS_KEYCHAIN_UNAVAILABLE", Internal),
+    Entry::open(F, "SOCKET_PATH_TOO_LONG", Internal),
+    // Found by the wider scan (#100 review): a private file (a credential, a hook's secret) whose
+    // folder or file is not private (fin-node `private_file`); a named pipe's security
+    // descriptor that does not parse (Windows). `internal`, as raised.
+    Entry::open(F, "PRIVATE_FILE_UNSAFE", Internal),
+    Entry::open(F, "INVALID_SID", Internal),
 ];

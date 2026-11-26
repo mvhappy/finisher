@@ -4,11 +4,12 @@
 // call resolves once the run has ended. A job in its hook phase is past stopping: it ends as
 // its hook decides. Two abandoned processes of different jobs on one `io:` pool mark the pool
 // stuck until one of them exits.
-import type { FinError, JobView } from "@finisher/contracts";
+import type { FinError, JobView, Priority } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { data, type Engine, finished } from "./engine.ts";
 import type { Pools } from "./pools.ts";
 import { isResumable } from "./restart.ts";
+import { LEVEL } from "./schedule.ts";
 import { jobNotFound } from "./access.ts";
 
 export const CANCEL_GRACE_MS = 2000;
@@ -28,6 +29,31 @@ export async function failQueuedJob(e: Engine, id: string, error: FinError): Pro
     await e.end(id, "failed", { error: data(error), pausedFrom: null });
   }
   return e.view(id) ?? row;
+}
+
+/**
+ * Promotion on join (spec 5 §6.2, Gitea #84): an unfinished job that runs at background QoS (its
+ * kind's, not raised to `normal` by an interactive priority) is raised to utility: its running
+ * processes at once, and every later run of it (a queued or paused one's, a retry's, a resume's)
+ * starts there (`Engine.promoted`, read by `startRun`). A queued or paused one also takes the
+ * joiner's `priority` when that is higher, so it is scheduled as the joiner's own job would be.
+ */
+export function promoteJob(e: Engine, id: string, priority?: Priority): void {
+  const row = e.d.store.row(id);
+  if (row === undefined || finished(row) || row.priority === "interactive") return;
+  const kind = e.kinds.kind(row.kind);
+  if (kind?.qos !== "background") return;
+  e.promoted.add(id);
+  if (row.state === "running") e.runs.get(id)?.promote();
+  if ((row.state === "queued" || row.state === "paused") && priority !== undefined && LEVEL[priority] < LEVEL[row.priority]) {
+    const view = e.transition(id, row.state, { priority });
+    e.publish({ type: "state", job: view });
+    if (row.state === "queued" && e.queue.get(id) !== undefined) {
+      e.queue.remove(id);
+      e.enqueue(view, kind);
+      e.pump();
+    }
+  }
 }
 
 /** Cancels a job; resolves with its view once it ended (or with the view of a finished one). */

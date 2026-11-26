@@ -9,9 +9,10 @@ use std::time::Instant;
 use fin_core::CoreError;
 
 use super::{TickOptions, TickReport, poll_every};
-use crate::export::{self, StoreLease};
+use crate::export;
 use crate::import::{ImportPlan, ImportRead, ImportReport};
-use crate::lease::{LeaseFence, LeaseLost};
+use crate::lease::LeaseLost;
+use crate::lease::authority::LeaseFence;
 use crate::{Store, StoreError};
 
 /// Where a phased tick finds the store between its steps ([`Store::tick_phased`]): typically
@@ -45,12 +46,18 @@ pub(crate) struct Phase {
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
     pub(crate) replay_failed: Option<(String, String)>,
+    /// Why the database was not reopened after a swap: every tick fails, saying so
+    /// (`Store::reconnect`, #762).
+    pub(crate) disconnected: Option<String>,
     /// The in-session seed rebuild waits until then (`crate::rebuild::live`; on the lease
     /// clock).
     pub(crate) seed_rebuild_wait: Option<Instant>,
     /// In-session seed rebuilds discarded because the database changed while they built,
     /// since the last swap (status `SEED_DIFFERS` `details.discarded`).
     pub(crate) seed_rebuild_discarded: u32,
+    /// The wait after the in-session seed rebuild's next disk failure (`None`: the first,
+    /// `crate::rebuild::live`'s `WAIT_DISK_FIRST`; #762).
+    pub(crate) seed_rebuild_backoff: Option<std::time::Duration>,
     /// Rows this store's connection changed in committed transactions
     /// (`crate::rebuild::watch_commits`).
     pub(crate) commits: Arc<crate::rebuild::Commits>,
@@ -113,6 +120,9 @@ impl Store {
         let Some(Some(_guard)) = access.with(|s| TickGuard::take(&s.phase.ticking)) else {
             return Ok(None);
         };
+        if let Some(Some(e)) = access.with(|s| s.disconnected_error()) {
+            return Err(e);
+        }
         run(access, now, opts)
     }
 
@@ -293,9 +303,9 @@ impl Store {
     }
 
     /// The lease a poll re-checks: the real one in force while holding (not a test lease).
-    fn recheck_fence(&self) -> Option<LeaseFence> {
-        match &self.export.lease {
-            StoreLease::Lease(l) if !self.ctl.fixed && self.holding() => Some(l.fence()),
+    fn recheck_fence(&self) -> Option<Arc<dyn LeaseFence>> {
+        match self.export.lease.real() {
+            Some(l) if !self.ctl.fixed && self.holding() => Some(l.fence()),
             _ => None,
         }
     }
@@ -303,12 +313,15 @@ impl Store {
     /// Steps 3–4 of a poll, under the lock: the re-check's verdict (`checked`, taken without
     /// it, applied only to the lease it checked), then the retry. Whether an import pass is to
     /// run at once (an acquisition whose block needs no wait).
-    fn lease_steps(&mut self, checked: Option<(LeaseFence, Result<u64, LeaseLost>)>) -> bool {
+    fn lease_steps(
+        &mut self,
+        checked: Option<(Arc<dyn LeaseFence>, Result<u64, LeaseLost>)>,
+    ) -> bool {
         if self.ctl.fixed {
             return false;
         }
         if let Some((fence, r)) = checked
-            && matches!(&self.export.lease, StoreLease::Lease(l) if fence.is(l))
+            && self.export.lease.real().is_some_and(|l| fence.is(l))
         {
             self.recheck_result(r);
         }

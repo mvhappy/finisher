@@ -13,8 +13,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { MEDIA_LISTEN, listenDedupe, mediaListenKind } from "../src/jobs/kinds/media.listen.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { listen } from "../src/media/listen.ts";
+import { listenWire } from "../src/media/wire-names.ts";
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
@@ -165,7 +166,10 @@ describe("the RPC and the job", () => {
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
     const cached = done.result as ListenResult;
     expect(cached.stats).toEqual({ sourcesFromCache: 1, sourcesDecoded: 0 });
-    expect(cached.mix).toEqual(decoded.mix);
+    // the stored result keeps the worker's names; the answer renames them (#771)
+    expect(cached.mix.range).toBeTypeOf("number");
+    expect((listenWire(cached) as { mix: unknown }).mix).toEqual(decoded.mix);
+    expect(decoded.mix).toHaveProperty("loudnessRange");
     // The job pinned the entry it listed (the media wiring's end hook releases it).
     expect(await cache.release(`job:${v.id}`)).toBe(1);
   }, 240_000);

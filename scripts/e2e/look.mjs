@@ -25,6 +25,7 @@ import { realCache, seedFonts } from "./reel-real.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, TIMELINE_SIZE, vfrPts } from "./look-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -76,6 +77,16 @@ function replay(binary, dir) {
 }
 
 const same = (a, b) => readFileSync(a).equals(readFileSync(b));
+
+// The "look" scenario (scripts/e2e/look*.mjs) renders a project of two generated AV1 clips (CFR,
+// and VFR rotated 90°) with `fin look` through the real media worker: plan hashes against
+// `scripts/e2e/look-golden/`, frame ids read back from the PNGs against the nearest-frame rule,
+// every PNG against the CPU reference over a copy of the job directory (tolerance T1, T0 hashes
+// per fixture set), `fin-workers media --replay`, `skipped`, and a worker killed mid-job and
+// retried (`E2E_LOOK_BLESS=1` rewrites the goldens, refused under CI). It needs a GPU adapter
+// (`FIN_GPU=software` on lavapipe) and is skipped without one unless `FIN_REQUIRE_GPU=1`.
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 90, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();
@@ -148,7 +159,7 @@ export async function run() {
     if (!jobDir) throw new Error("could not copy the look's job directory aside in 3 attempts");
     assertEqual(result.stills.length, AT.length, "frames");
     assertEqual(result.stills.map((fr) => [fr.width, fr.height]), AT.map(() => [1080, 1920]), "frame sizes");
-    const pngs = result.stills.map((fr) => fr.file);
+    const pngs = result.stills.map((fr) => fr.path);
 
     step(4, "skipped: the caption, unmeasured without its font (CAPTIONS_UNMEASURED fontMissing)");
     if (result.skipped.length === 0) throw new Error("no layer was skipped: the unmeasured caption should be");
@@ -160,7 +171,7 @@ export async function run() {
 
     step(5, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
     const evalPlan = (at) => f(["eval", "frame", "--at", at]).plan;
-    checkGolden("plans.json", planGolden(evalPlan, AT, result.stills.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans: AT.map(evalPlan) });
+    checkGolden("plans.json", planGolden(evalPlan, AT, result.stills.map((fr) => fr.planDigest)), { dir: GOLDEN_DIR, bless: blessing(), plans: AT.map(evalPlan) });
 
     step(6, "frame ids read from the PNGs equal the nearest-frame rule");
     const cfr = Array.from({ length: 90 }, (_, i) => i);
@@ -188,7 +199,7 @@ export async function run() {
     step(8, "the same directory replayed by fin-workers media --replay writes the same PNGs");
     mkdirSync(join(asideDir, "out"), { recursive: true });
     const replayed = replay(join(ROOT, "packages", "fin-node", WIN ? "fin-workers.exe" : "fin-workers"), asideDir);
-    assertEqual(replayed.frames.map((fr) => fr.plan), result.stills.map((fr) => fr.plan), "replayed plan hashes");
+    assertEqual(replayed.frames.map((fr) => fr.plan), result.stills.map((fr) => fr.planDigest), "replayed plan hashes");
     for (const [i, fr] of replayed.frames.entries()) {
       if (!same(join(asideDir, "out", fr.file), pngs[i])) throw new Error(`the replayed ${fr.file} differs from the server's ${pngs[i]}`);
     }
@@ -249,7 +260,7 @@ async function captionsDrawn(tmp) {
     const look = f(["look", "--size", TIMELINE_SIZE, "--at", DRAWN_AT.join(",")]);
     assertEqual(look.skipped, [], "skipped with the font cached");
     assertEqual(look.stills.map((fr) => [fr.width, fr.height]), DRAWN_AT.map(() => [1080, 1920]), "frame sizes");
-    const pictures = look.stills.map((fr) => readPng(fr.file));
+    const pictures = look.stills.map((fr) => readPng(fr.path));
     for (const [i, pic] of pictures.entries()) {
       const { ink, box } = inkOf(pic);
       log(`caption at ${DRAWN_AT[i]}: ${ink} text pixels in ${JSON.stringify(box)}`);
@@ -297,23 +308,23 @@ async function proxyLook(f, originals, cfr, assets) {
   }
   const look = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
   assertEqual(look.stills.map((fr) => fr.source), AT.map(() => "proxy"), "frames read from the proxies");
-  assertEqual(look.stills.map((fr) => fr.plan), originals.stills.map((fr) => fr.plan), "the same plans");
+  assertEqual(look.stills.map((fr) => fr.planDigest), originals.stills.map((fr) => fr.planDigest), "the same plans");
   const vfr = vfrPts(60);
   const ids = [
     ...[0, 1, 2, 3].map((i) => ({ i, place: placeFlat, scale: 1.125, want: nearestFrame(cfr, [0, 15, 30, 45][i]) })),
     ...VFR_MIDPOINTS.map((tick, k) => ({ i: 5 + k, place: placeRotated, scale: 2, want: nearestFrame(vfr, tick) })),
   ];
   for (const [i, fr] of look.stills.entries()) {
-    if (!fr.file.endsWith("-proxy.png")) throw new Error(`a proxy frame is not named for its source: ${fr.file}`);
-    if (fr.file === originals.stills[i].file) throw new Error("a proxy frame replaced the original's file");
+    if (!fr.path.endsWith("-proxy.png")) throw new Error(`a proxy frame is not named for its source: ${fr.path}`);
+    if (fr.path === originals.stills[i].path) throw new Error("a proxy frame replaced the original's file");
   }
   for (const { i, place, scale, want } of ids) {
-    assertEqual(readFrameId(readPng(look.stills[i].file), place, scale), want, `frame id at ${AT[i]} through the proxy`);
+    assertEqual(readFrameId(readPng(look.stills[i].path), place, scale), want, `frame id at ${AT[i]} through the proxy`);
   }
   // `--originals` still reads the originals, and its files are as they were.
   const again = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]);
   assertEqual(again.stills.map((fr) => fr.source), AT.map(() => "original"), "--originals");
-  assertEqual(again.stills.map((fr) => fr.file), originals.stills.map((fr) => fr.file), "the originals' files");
+  assertEqual(again.stills.map((fr) => fr.path), originals.stills.map((fr) => fr.path), "the originals' files");
 }
 
 /**
@@ -339,12 +350,12 @@ function proxyLookEdits(sd, tmp) {
   f(["clip", "insert", "--track", "t1", "--asset", asset, "--at", "0", "--dur", "5/6"]);
   const made = f(["media", "proxy", asset, "--tier", "1080"]);
   assertEqual([made.tier, made.state], ["1080", "ready"], "the 1080 proxy of the edit-listed clip");
-  const ids = (look) => look.stills.map((fr) => readFrameId(readPng(fr.file), placeFlat, 1.125));
+  const ids = (look) => look.stills.map((fr) => readFrameId(readPng(fr.path), placeFlat, 1.125));
   const original = f(["look", "--size", TIMELINE_SIZE, "--at", EDITS_AT.join(","), "--originals"]);
   assertEqual(ids(original), EDITS_IDS, "the original's frame ids across the cut and the repeat");
   const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", EDITS_AT.join(",")]);
   assertEqual(proxied.stills.map((fr) => fr.source), EDITS_AT.map(() => "proxy"), "frames read from the proxy");
-  assertEqual(proxied.stills.map((fr) => fr.plan), original.stills.map((fr) => fr.plan), "the same plans");
+  assertEqual(proxied.stills.map((fr) => fr.planDigest), original.stills.map((fr) => fr.planDigest), "the same plans");
   assertEqual(ids(proxied), EDITS_IDS, "the proxy's frame ids across the cut and the repeat");
 }
 
@@ -427,13 +438,27 @@ async function killedLook(sd, project, tmp, jobs, root) {
   // Windows keeps the early listing: a second CIM query could outlast the job.
   const workers = WIN && warm.length > 0 ? warm : mediaWorkers(root);
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
-  for (const pid of workers) process.kill(pid, "SIGKILL");
-  log(`killed media worker(s) ${workers.join(", ")}`);
+  // A listed worker may exit before the kill (#382: an idle warm worker, or one the engine
+  // replaced): ESRCH is "already gone". The job's `attempts: 2` in the journal (checked
+  // below) proves its own worker died.
+  const gone = [];
+  const killed = workers.filter((pid) => {
+    try {
+      process.kill(pid, "SIGKILL");
+      return true;
+    } catch (e) {
+      if (e?.code !== "ESRCH") throw e;
+      gone.push(pid);
+      return false;
+    }
+  });
+  if (killed.length === 0) throw new Error(`every listed media worker (${workers.join(", ")}) had exited before the kill`);
+  log(`killed media worker(s) ${killed.join(", ")}${gone.length > 0 ? `; already gone: ${gone.join(", ")}` : ""}`);
   const r = await pending;
   if (r.status !== 0) throw new Error(`the killed look did not succeed (exit ${r.status}): ${r.text} ${r.stderr}`);
   assertEqual(r.json.stills.length, 64, "frames after the retry");
   assertEqual([r.json.stats.deviceReused, r.json.stats.workerJobs], [false, 1], "a fresh worker rendered the retry");
   const files = readdirSync(out).sort();
-  assertEqual(files, r.json.stills.map((fr) => fr.file.split(/[\\/]/).pop()).sort(), "files in the look directory");
+  assertEqual(files, r.json.stills.map((fr) => fr.path.split(/[\\/]/).pop()).sort(), "files in the look directory");
   if (files.some((n) => !/^[A-Za-z0-9_-]+-\d+_\d+-\d+x\d+-[0-9a-f]{8}\.png$/.test(n))) throw new Error(`stray files in the look directory: ${files.join(", ")}`);
 }

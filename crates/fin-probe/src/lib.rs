@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 mod audio;
 mod bounded;
 pub mod create;
+mod export;
 mod fingerprint;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
@@ -26,6 +27,7 @@ mod gate;
 mod image;
 pub mod lottie;
 mod lut;
+mod media;
 mod ogg_opus;
 mod open;
 pub mod place;
@@ -36,10 +38,9 @@ mod text;
 pub mod tree;
 mod wav;
 
-use fin_container::{Demuxer, Limits};
+pub use export::{check_export, export_limit};
 use fin_core::{
-    AssetKind, AudioInfo, CoreError, DisplaySize, FontFile, ImageInfo, LottieInfo, LutInfo,
-    Rational, VideoInfo,
+    AssetKind, AudioInfo, CoreError, FontFile, ImageInfo, LottieInfo, LutInfo, Rational, VideoInfo,
 };
 use fin_media::MediaInfo;
 pub use fingerprint::{
@@ -47,13 +48,18 @@ pub use fingerprint::{
     fp1_reader, fp2_reader,
 };
 pub use gate::{
-    HeldPermit, PERMIT_WAIT, PROBE_PERMITS, container_parses_peak, hold_permit_for_test,
-    set_permit_wait_for_test,
+    HeldPermit, PERMIT_HOLD, PERMIT_WAIT, PROBE_PERMITS, STALLED_PERMITS, container_parses_peak,
+    hold_permit_for_test, set_permit_hold_for_test, set_permit_wait_for_test,
 };
+pub use media::{
+    HeaderProbe, IN_PROCESS_MAX_SAMPLES, WORKER_HEAP_HELD, WORKER_HEAP_PEAK, WORKER_MAX_SAMPLES,
+    header_probe_reader, in_process_limit,
+};
+use media::{handed_off, parse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-pub use table::video_table;
+pub use table::{VIDEO_TABLE_MAX_SAMPLES, video_table};
 
 /// The version of what [`probe_reader`] puts in a [`Probe`] (plan 5D Decision 35). The library
 /// catalog stores it per file; a higher number re-queues only the probe stage, re-probing every
@@ -66,8 +72,10 @@ pub use table::video_table;
 /// as media (6C Task 17). 9 (6C Task 15 follow-ups): an MP4 AAC track's channels are its
 /// AudioSpecificConfig's; with no edit list `iTunSMPB` sets its trim and duration; signalled
 /// HE-AAC (MP4, CAF) reports the decoder's rate and channels; an AAC CAF whose `pakt` does not
-/// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`.
-pub const PROBE_VERSION: u32 = 9;
+/// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`. 10 (#224): a library scan
+/// reads up to the workers' 16 Mi samples a track (was 10 M), and a WebM reads its audio track
+/// before its video.
+pub const PROBE_VERSION: u32 = 10;
 
 /// What the server needs to register an asset: its kind and that kind's fields (the
 /// `asset.add` fields, plan 4C Task 7). Its serde form is what `asset.probe` answers
@@ -322,7 +330,14 @@ pub fn probe_with_svg(
 ) -> Result<Probe, CoreError> {
     let mut file = open(path).map_err(|e| io_error(path, &e))?;
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
-    let probed = probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe?;
+    let probed = probe_reader_keeping(
+        &mut file,
+        FileMeta::of(&meta),
+        path,
+        stage,
+        IN_PROCESS_MAX_SAMPLES,
+    )
+    .probe?;
     hashed(probed, &mut file, path, hash_max)
 }
 
@@ -338,7 +353,14 @@ pub fn probe_svg(
         Some(root) => open::open_beneath(root, path).map_err(|r| r.into_core(path, Some(root)))?,
         None => open::open(path).map_err(|r| r.into_core(path, None))?,
     };
-    let probed = probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe?;
+    let probed = probe_reader_keeping(
+        &mut file,
+        FileMeta::of(&meta),
+        path,
+        stage,
+        IN_PROCESS_MAX_SAMPLES,
+    )
+    .probe?;
     hashed(probed, &mut file, path, hash_max)
 }
 
@@ -366,7 +388,39 @@ pub fn probe_reader<R: Read + Seek + Send + Sync>(
     meta: FileMeta,
     path: &Path,
 ) -> ProbeOutcome {
-    probe_reader_keeping(r, meta, path, None)
+    probe_reader_keeping(r, meta, path, None, IN_PROCESS_MAX_SAMPLES)
+}
+
+/// [`probe_reader`] that expands at most `max_samples` samples a track (a worker's own
+/// limit, [`WORKER_MAX_SAMPLES`]: `media.probe`'s and a library scan's), with no in-process
+/// hand-off: past it the file is a plain `MEDIA_LIMIT`.
+pub fn probe_reader_with_limit<R: Read + Seek + Send + Sync>(
+    r: R,
+    meta: FileMeta,
+    path: &Path,
+    max_samples: u32,
+) -> ProbeOutcome {
+    probe_reader_keeping(r, meta, path, None, max_samples)
+}
+
+/// The `media.probe` worker's probe of an opened `file` ([`WORKER_MAX_SAMPLES`]): its
+/// metadata, fingerprint and probe from that one handle, and with `hash_max` the whole file's
+/// hash when it is at most that many bytes, as [`probe_with_svg`] answers in process.
+pub fn probe_file_in_worker(
+    file: &mut File,
+    path: &Path,
+    hash_max: Option<u64>,
+) -> Result<Probe, CoreError> {
+    let meta = file.metadata().map_err(|e| io_error(path, &e))?;
+    let probed = probe_reader_keeping(
+        &mut *file,
+        FileMeta::of(&meta),
+        path,
+        None,
+        WORKER_MAX_SAMPLES,
+    )
+    .probe?;
+    hashed(probed, file, path, hash_max)
 }
 
 fn probe_reader_keeping<R: Read + Seek + Send + Sync>(
@@ -374,13 +428,17 @@ fn probe_reader_keeping<R: Read + Seek + Send + Sync>(
     meta: FileMeta,
     path: &Path,
     stage: svg::Stage<'_>,
+    max_samples: u32,
 ) -> ProbeOutcome {
     let fp = fingerprint_reader(&mut r, meta);
     // Every parser reads the captured `meta.size` bytes only, as the fingerprint did (#469).
     let parsed = bounded::Bounded::new(&mut r, meta.size)
         .map_err(|e| io_error(path, &e))
-        .and_then(|mut file| probe_kind(&mut file, path, stage));
+        .and_then(|mut file| probe_kind(&mut file, path, stage, max_samples));
     let probe = match (parsed, &fp) {
+        (Err(e), Ok(fp)) if max_samples == IN_PROCESS_MAX_SAMPLES => {
+            Err(handed_off(e, fp, meta.size))
+        }
         (Err(e), _) => Err(e),
         (Ok(_), Err(e)) => Err(io_error(path, e)),
         (Ok(p), Ok(fp)) => Ok(Probe {
@@ -400,6 +458,7 @@ fn probe_kind<R: Read + Seek + Send + Sync>(
     file: &mut bounded::Bounded<'_, R>,
     path: &Path,
     stage: svg::Stage<'_>,
+    max_samples: u32,
 ) -> Result<Probe, CoreError> {
     let size = file.len();
     let mut head = Vec::with_capacity(16);
@@ -410,14 +469,13 @@ fn probe_kind<R: Read + Seek + Send + Sync>(
     match sniff(&head) {
         // fin-container never panics on input (it is fuzzed); a panic is a bug, reported as
         // a corrupt file rather than taking the server down.
-        Sniffed::Media => {
-            catch_unwind(AssertUnwindSafe(|| parse(file, path))).unwrap_or_else(|_| {
+        Sniffed::Media => catch_unwind(AssertUnwindSafe(|| parse(file, path, max_samples)))
+            .unwrap_or_else(|_| {
                 Err(with_path(
                     CoreError::new("MEDIA_CORRUPT", "the container could not be read"),
                     path,
                 ))
-            })
-        }
+            }),
         Sniffed::Image => image::probe(file, path),
         Sniffed::Wav => wav::probe(file, size, path),
         // symphonia's readers are not fuzzed here: a panic is a corrupt file, never the
@@ -480,63 +538,4 @@ pub(crate) fn with_path(mut e: CoreError, path: &Path) -> CoreError {
         e.fix = unsupported(path, "").fix;
     }
     e
-}
-
-/// The model's fields keep their 4C meaning (spec §4.4): `width`/`height` the coded size, the
-/// rate the average (`samples × timescale / track duration`), the audio rate the audio's own
-/// sample rate (sample entry, else the AAC config; never the media timescale). Schema 5 adds
-/// the display geometry (`display`, `rotation`, `pixelAspect`, as `MediaInfo` reads them);
-/// `media` carries the rest and is never stored.
-fn parse<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Probe, CoreError> {
-    // Held until the tables drop at the end of this function (MEDIAIO-2); else `MEDIA_BUSY`.
-    let _permit = gate::permit().map_err(|e| with_path(e, path))?;
-    let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
-        .map_err(|e| with_path(e, path))?;
-    let info = d.info().clone();
-    let video = match (d.video(), &info.video) {
-        (Some(t), Some(v)) => {
-            let total: u64 = (0..t.sample_count())
-                .filter_map(|i| t.sample(i))
-                .map(|s| u64::from(s.duration))
-                .sum();
-            let rate = i64::try_from(t.sample_count() as u64 * u64::from(t.table.timescale()))
-                .ok()
-                .zip(i64::try_from(total).ok())
-                .filter(|(n, d)| *n > 0 && *d > 0)
-                .and_then(|(n, d)| Rational::new(n, d).ok())
-                .ok_or_else(|| unsupported(path, "unknown frame rate"))?;
-            Some(VideoInfo {
-                width: v.coded.width,
-                height: v.coded.height,
-                rate,
-                display: Some(DisplaySize {
-                    width: v.display.width,
-                    height: v.display.height,
-                }),
-                rotation: Some(v.rotation),
-                pixel_aspect: Some(v.pixel_aspect),
-            })
-        }
-        _ => None,
-    };
-    let audio = match (d.audio(), &info.audio) {
-        (Some(_), Some(a)) if a.channels > 0 => Some(AudioInfo {
-            sample_rate: a.sample_rate,
-            channels: a.channels,
-        }),
-        _ => None,
-    };
-    if video.is_none() && audio.is_none() {
-        return Err(unsupported(path, "no video or audio track"));
-    }
-    if !info.duration.is_positive() {
-        return Err(unsupported(path, "invalid movie duration"));
-    }
-    Ok(Probe {
-        duration: Some(info.duration),
-        video,
-        audio,
-        media: Some(info),
-        ..Probe::of(AssetKind::Media)
-    })
 }

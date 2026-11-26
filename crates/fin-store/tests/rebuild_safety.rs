@@ -126,7 +126,9 @@ fn corrupt_rebuild_salvages_exported_records_the_folder_lacks() {
 
 /// Plan 4B Task 11: exported records of a branch whose segments are gone from the folder are
 /// what a manual rebuild refuses to lose, and what a corrupt rebuild salvages as
-/// `MISSING_FROM_FOLDER`; the branch itself comes back from its `branch` record on `main`.
+/// `MISSING_FROM_FOLDER`; the branch itself comes back from its `branch` record. U2 stage 2
+/// re-bless: that record is the branch's own first record, in its own first segment (no
+/// longer on `main`), so the segments after it are the ones lost.
 #[test]
 fn salvage_marks_missing_branch_rows() {
     let e = env();
@@ -166,11 +168,20 @@ fn salvage_marks_missing_branch_rows() {
         e.flush(&mut a);
     }
     let branch_dir = e.dir.join(".finisher").join("segments").join(&id);
-    fs::remove_dir_all(&branch_dir).unwrap();
+    let mut files: Vec<_> = fs::read_dir(&branch_dir)
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    // Segment names sort by seq: keep the first (the `branch` record alone, at seq 2).
+    files.sort();
+    assert_eq!(files.len(), 3, "{files:?}");
+    for f in &files[1..] {
+        fs::remove_file(f).unwrap();
+    }
     let err: CoreError = a.rebuild().unwrap_err().into();
     assert_eq!(err.code, "REBUILD_WOULD_LOSE", "{err:?}");
     assert_eq!(err.details["missing"], 2);
-    assert_eq!(a.head(&id), 3, "nothing changed");
+    assert_eq!(a.head(&id), 4, "nothing changed");
 
     let db = a.db_path().to_path_buf();
     drop(a);
@@ -189,7 +200,11 @@ fn salvage_marks_missing_branch_rows() {
             }
         );
     }
-    assert_eq!(a.head(&id), 1, "the branch is back, at its fork");
+    assert_eq!(
+        a.head(&id),
+        2,
+        "the branch is back, at its own first record"
+    );
     assert_eq!(a.branches(true).unwrap()[1].name, "feature");
     assert!(check(&r.verify, "branch_index").ok, "{:#?}", r.verify);
 }

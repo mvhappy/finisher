@@ -68,7 +68,8 @@
 //
 // `builtinExecutor` is the built-in harness's whole executor as `wiring.ts` runs it: the `fin`
 // tool's waits (`waitingOnApprovals`) around these rules around `builtinTools`. The `fin` tool
-// is not decided here: its commands meet the command rules in the chain.
+// is not decided here: its commands meet the command rules in the chain, whatever paths its argv
+// names (#570). The frames a `fin` result names are decided by the read rules (`frame-rules.ts`).
 import { type Approval, type FinError, portableRootOf, type Session } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { exitCodeOf } from "@finisher/contracts/errors";
@@ -82,7 +83,7 @@ import { denied, interrupted, pause, shape, WAIT_SLICE_MS, waitingOnApprovals } 
 import type { Late } from "../path-identity.ts";
 import { pathFree } from "./path-free.ts";
 import { type BuiltinToolsDeps, builtinTools } from "./tools.ts";
-import { realWorkspace, relativeName } from "./workspace-names.ts";
+import { relativeName } from "./workspace-names.ts";
 import { segments, WORKSPACE_TOOLS } from "./workspace-tools.ts";
 
 const RPC = "provider.request";
@@ -204,15 +205,16 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
 }
 
 /** What was late, in words with no host path (§9.1: a rule's id, never its folder). */
-function lateWhat(late: Late): string {
+export function lateWhat(late: Late): string {
   if (late.what === "ruleFolder") return `the folder of rule ${late.rule ?? "?"} did not resolve in time`;
   if (late.what === "pathWorker") return "Finisher's path checks did not finish in time";
+  if (late.what === "rulesFile") return "the project's rule files could not be read in time";
   return "a path of this call did not resolve in time";
 }
 const lateError = (late: Late, again = false) =>
   finError("CONFLICT", `this call was not run: ${again ? "when it was decided again after its card, " : ""}${lateWhat(late)}`, { reason: "decisionLate", late: late.what, ...(late.rule === undefined ? {} : { rule: late.rule }) });
 const lateFix = (late: Late) =>
-  `Retry this call. While ${lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), Finisher refuses it, even after a person allows it: a person must fix that mount or rule first.`;
+  `Retry this call. While ${late.what === "rulesFile" ? "the project's folder" : lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), Finisher refuses it, even after a person allows it: a person must fix that mount or rule first.`;
 
 /**
  * The call decided again after its card's allow (module docs, "Decided again"): the decision it
@@ -236,16 +238,17 @@ async function decidedAgain(d: WorkspaceRulesDeps, c: ToolCall, first: Explained
 
 /** The card's subject: its name relative to the workspace (`workspace-names.ts`). */
 function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<Explained["layer"]>, input: unknown, platform: NodeJS.Platform) {
-  const named = relativeName(x.command, call.cwd, realWorkspace(call.cwd), platform);
+  // The real workspace as the decision resolved it, never on the event loop (#530 review).
+  const named = relativeName(x.command, call.cwd, x.workspace, platform);
   // A name outside the workspace is the request's own words, never remembered.
   const command = named?.command ?? `tool:${call.tool}(${String((input as { path?: unknown } | null)?.path ?? ".")})`;
   // Its `${workspace}` name (#687 P4), relative to the real workspace only: offers `session` and `project` (`remember-scopes.ts`).
   const portable = named?.workspace === "real" && x.portable !== undefined && portableRootOf(x.portable) === "workspace" ? x.portable : undefined;
   const never = named === undefined || x.remember === false || (!exactlyRememberable(x.command) && portable === undefined);
+  // A decided name no rule can hold is remembered by its portable name alone: marked so `limitOf` refuses `session` as it lists (#763).
+  const only = portable !== undefined && !never && !exactlyRememberable(x.command);
   // Named relative to the workspace: offers `session` alone without that name (`approvals.ts` `scopesOf`, #592).
-  const subject = subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }), ...(portable === undefined ? {} : { portable }) });
-  // A decided name no rule can hold is remembered by its portable name alone (`portableOnly`; `withScopes` keeps the narrower list).
-  return portable !== undefined && !never && !exactlyRememberable(x.command) ? { ...subject, rememberScopes: ["project" as const] } : subject;
+  return subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }), ...(portable === undefined ? {} : { portable }), ...(only ? { portableOnly: true as const } : {}) });
 }
 
 /** A card for the call, waited on: `allow`, or the tool result it ended with. */

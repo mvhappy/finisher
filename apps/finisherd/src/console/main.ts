@@ -16,6 +16,7 @@ import type { CommandContext } from "./commands/context.ts";
 import { devices, revoke } from "./commands/devices.ts";
 import { diagnostics } from "./commands/diagnostics.ts";
 import { env } from "./commands/env.ts";
+import { folder } from "./commands/folder.ts";
 import { library } from "./commands/library.ts";
 import { mcp } from "./commands/mcp.ts";
 import { models } from "./commands/models.ts";
@@ -41,6 +42,7 @@ const COMMANDS: Record<string, (ctx: CommandContext) => Promise<number>> = {
   diagnostics,
   project,
   library,
+  folder,
   agent,
   provider,
   training,
@@ -99,6 +101,8 @@ ahead once you answer y (or, for what cannot be undone, type the name it shows b
   library set <library> [--hydrate on|off] [--bandwidth <MiB/s>|off] [--alias <path>]... [--no-aliases]
               [--accept-volume] [--accept-unmounted <dir>] [--accept-empty-root]
                                            the library settings only a person changes
+  folder map <id> <dir>                    map a linked folder (by the id projects name it with) to a folder
+                                           here, or move it there: its files are read from there
   agent revoke <id>                        end a credential: its connections close now
   mcp setup --out <file> [--label <name>] [--scope <scope>]...
                                            a credential for the MCP adapter

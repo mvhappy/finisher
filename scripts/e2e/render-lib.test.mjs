@@ -15,22 +15,22 @@ const report = (over = {}) => ({
   rate: "30",
   dimensions: { width: 640, height: 360 },
   range: { from: "0", to: "4" },
-  templateRef: { name: "av1-web", version: 1 },
+  templateRef: { name: "av1-web", templateVersion: 1 },
   purpose: "export",
-  video: { codec: "av1", profile: "main", encoder: "svt-av1", class: "software", hw: false, bitrate: 2_000_000 },
+  video: { codec: "av1", codecProfile: "main", encoderName: "svt-av1", class: "software", hw: false, bitrate: 2_000_000 },
   audio: {
     codec: "opus",
-    encoder: "libopus",
-    rate: 48_000,
+    encoderName: "libopus",
+    sampleRate: 48_000,
     channels: 2,
     bitrate: 160_000,
     priming: 312,
-    loudness: { target: { integrated: -14, truePeak: -1 }, before: { integrated: -20.5, range: 0, truePeak: -12, samplePeak: -12 }, after: { integrated: -14, range: 0, truePeak: -5.5, samplePeak: -5.5 }, gainDb: 6.5, limited: false, ceiling: -1 },
+    loudness: { loudnessTarget: { integrated: -14, truePeak: -1 }, measuredBefore: { integrated: -20.5, loudnessRange: 0, truePeak: -12, samplePeak: -12 }, measuredAfter: { integrated: -14, loudnessRange: 0, truePeak: -5.5, samplePeak: -5.5 }, gainDb: 6.5, limited: false, ceiling: -1 },
   },
   avOffsetSamples: 0,
   fellBack: [],
   verify: { frames: 120, samples: 192_000, first: { psnr: 45.2, ssim: 0.991 }, last: { psnr: 44.1, ssim: 0.99 }, loudnessLu: 0.01 },
-  digests: { plan: "11".repeat(32), render: "22".repeat(32), mix: "33".repeat(32) },
+  digests: { planDigest: "11".repeat(32), render: "22".repeat(32), mixDigest: "33".repeat(32) },
   warnings: [{ code: "LOUDNESS_TARGET_UNREACHABLE" }],
   renderVersion: 3,
   audioVersion: 2,
@@ -61,7 +61,7 @@ test("the report comparison: exact fields, and numbers within their tolerance", 
   const far = reportView(report({ bytes: 1_300_000, verify: { frames: 120, samples: 192_000, first: { psnr: 41.0, ssim: 0.991 }, last: { psnr: 44.1, ssim: 0.99 }, loudnessLu: 0.2 } }));
   assert.deepEqual(compareReport(far, golden), ["bytes: got 1300000, expected 1000000 ± 250000", "verify.first.psnr: got 41, expected 45.2 ± 3", "verify.loudnessLu: got 0.2, expected 0.01 ± 0.1"]);
   // Everything else is exact: a frame more, another encoder, another plan digest, a warning.
-  const other = reportView(report({ frames: 121, video: { ...report().video, encoder: "x" }, digests: { plan: "55".repeat(32), render: "", mix: "" }, warnings: [] }));
+  const other = reportView(report({ frames: 121, video: { ...report().video, encoderName: "x" }, digests: { planDigest: "55".repeat(32), render: "", mixDigest: "" }, warnings: [] }));
   assert.deepEqual(compareReport(other, golden), [
     "frames: got 121, expected 120",
     'video.encoder: got "x", expected "svt-av1"',
@@ -88,9 +88,9 @@ test("the goldens: blessing writes them, a later run compares, the mix is per ma
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "plans.json"), "utf8")), report().planSamples);
     assert.equal(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")).mix["linux-x86_64"], "33".repeat(32));
     checkRenderGolden(report({ bytes: 1_100_000 }), "linux-x86_64", { dir, bless: false, note });
-    checkRenderGolden(report({ digests: { plan: "11".repeat(32), render: "", mix: "99".repeat(32) } }), "macos-aarch64", { dir, bless: false, note });
+    checkRenderGolden(report({ digests: { planDigest: "11".repeat(32), render: "", mixDigest: "99".repeat(32) } }), "macos-aarch64", { dir, bless: false, note });
     assert.match(notes.at(-1), /none recorded for macos-aarch64/);
-    assert.throws(() => checkRenderGolden(report({ digests: { plan: "11".repeat(32), render: "", mix: "99".repeat(32) } }), "linux-x86_64", { dir, bless: false, note }), /mixDigest/);
+    assert.throws(() => checkRenderGolden(report({ digests: { planDigest: "11".repeat(32), render: "", mixDigest: "99".repeat(32) } }), "linux-x86_64", { dir, bless: false, note }), /mixDigest/);
     assert.throws(() => checkRenderGolden(report({ planSamples: [] }), "linux-x86_64", { dir, bless: false, note }), /plans\.json/);
     assert.throws(() => checkRenderGolden(report({ frames: 119 }), "linux-x86_64", { dir, bless: false, note }), /frames: got 119/);
     assert.throws(() => checkRenderGolden(report(), "x", { dir: join(dir, "none"), bless: false, note }), /E2E_RENDER_BLESS=1/);

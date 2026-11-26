@@ -135,6 +135,7 @@ fn merge_group_is_one_unit() {
                 merge_id: mid.into(),
                 from: "br1".into(),
                 origin: format!("x-{mid}-{k}"),
+                source_at: None,
             };
             log.append_link("main", &format!("{mid}-{k}"), "alice", link, vec![op]);
         }
@@ -185,6 +186,7 @@ fn merged_away_drops_stack_only_for_merge_into_non_descendant() {
         merge_id: "mc".into(),
         from: "br1".into(),
         origin: "e3".into(),
+        source_at: None,
     };
     copy(&mut log, "br2", "mc-1", into_child);
     let pick = Link::CherryPick {
@@ -201,6 +203,7 @@ fn merged_away_drops_stack_only_for_merge_into_non_descendant() {
         merge_id: "mm".into(),
         from: "br1".into(),
         origin: "e2".into(),
+        source_at: None,
     };
     copy(&mut log, "main", "mm-1", into_main);
     assert_eq!(ids(&log.stacks("br1", "alice").undo), ["e3"]);
@@ -880,10 +883,15 @@ fn an_undo_of_a_sessions_stack_under_a_persons_author() {
     assert_eq!((ids(&s.undo), ids(&s.redo)), (vec!["a1"], vec!["ru"]));
     let owner = log.stacks("main", "fin");
     assert_eq!((ids(&owner.undo), ids(&owner.redo)), (vec!["e1"], vec![]));
-    // The session redoes it under its own author; that record names no stack.
-    let r = log.redo("main", SESSION, "rr").unwrap();
+    // The session cannot redo it (#659); the person redoes it on the session's stack.
+    let err = code(log.redo("main", SESSION, "rr"));
+    assert_eq!(
+        (err.code.as_str(), err.details["reason"].as_str()),
+        ("NOTHING_TO_REDO", Some("foreignUndo"))
+    );
+    let r = log.redo_as("main", &session, "fin", "rr").unwrap();
     assert_eq!(r.record.redoes.as_deref(), Some("ru"));
-    assert_eq!(r.record.intent.stack, None);
+    assert_eq!(r.record.intent.stack.as_deref(), Some(SESSION));
     // A redo by a person on the session's stack names it too.
     log.undo("main", SESSION, "ua").unwrap();
     let r = log.redo_as("main", &session, "device:d1", "rp").unwrap();
@@ -960,4 +968,103 @@ fn a_records_stack_key() {
     let mut r = rec(&log, "ru");
     r.record.intent.stack = Some("device:d1".into());
     assert_eq!(StackRec::of(&r).key, StackKey::Owner);
+}
+
+// A redo of an undo another author wrote (#659, owner 2026-11-25): an undo written onto a
+// stack from outside it (a rollback) is redone only by its writer; a stack's own undo by it or
+// from outside (a later rollback). Persons are one writer, the owner (arch D44).
+
+const PARENT: &str = "agent:editor:parent";
+
+/// The refusal: `NOTHING_TO_REDO` with `reason: foreignUndo`, the undo and its writer named,
+/// and nothing written.
+fn refused(log: &mut MemLog, key: &StackKey, author: &str, undo: &str, by: &str) {
+    let before = log.stacks_of("main", key);
+    let err = code(log.redo_as("main", key, author, "refused"));
+    assert_eq!(
+        (
+            err.code.as_str(),
+            err.details["reason"].as_str(),
+            err.details["undo"].as_str(),
+            err.details["undoAuthor"].as_str(),
+            err.details["author"].as_str(),
+        ),
+        (
+            "NOTHING_TO_REDO",
+            Some("foreignUndo"),
+            Some(undo),
+            Some(by),
+            Some(author)
+        ),
+        "{author} redoing {undo}"
+    );
+    assert_eq!(err.details["stack"], key.to_string());
+    assert_eq!(log.stacks_of("main", key), before);
+}
+
+#[test]
+fn a_persons_rollback_undo_is_redone_only_by_a_person() {
+    let mut log = log();
+    edit(&mut log, "main", "a1", SESSION);
+    let session = StackKey::Own(SESSION.into());
+    log.undo_as("main", &session, "device:d1", "ru").unwrap();
+    // The session's own redo, and another agent's from outside, are refused.
+    refused(&mut log, &session, SESSION, "ru", "device:d1");
+    refused(&mut log, &session, PARENT, "ru", "device:d1");
+    // A person (any device: one stack, one writer) redoes it.
+    let r = log.redo_as("main", &session, "fin", "rr").unwrap();
+    assert_eq!(r.record.redoes.as_deref(), Some("ru"));
+    assert_eq!(ids(&log.stacks("main", SESSION).undo), ["rr"]);
+}
+
+#[test]
+fn a_parents_rollback_undo_is_redone_only_by_the_parent() {
+    let mut log = log();
+    let child = "agent:fixer:child";
+    let key = StackKey::Own(child.into());
+    edit(&mut log, "main", "c1", child);
+    edit(&mut log, "main", "c2", child);
+    log.undo_as("main", &key, PARENT, "pu").unwrap();
+    refused(&mut log, &key, child, "pu", PARENT);
+    refused(&mut log, &key, "fin", "pu", PARENT);
+    // The parent's own stack never holds it: its plain redo has nothing.
+    assert_eq!(code(log.redo("main", PARENT, "px")).code, "NOTHING_TO_REDO");
+    let r = log.redo_as("main", &key, PARENT, "pr").unwrap();
+    assert_eq!(r.record.redoes.as_deref(), Some("pu"));
+    // The child's own undo is redone by the child, or from outside (a rollback's redo).
+    log.undo("main", child, "cu").unwrap();
+    let r = log.redo_as("main", &key, PARENT, "pr2").unwrap();
+    assert_eq!(r.record.redoes.as_deref(), Some("cu"));
+    log.undo("main", child, "cu2").unwrap();
+    assert_eq!(
+        log.redo("main", child, "cr")
+            .unwrap()
+            .record
+            .redoes
+            .as_deref(),
+        Some("cu2")
+    );
+}
+
+#[test]
+fn a_foreign_undo_on_top_hides_the_ones_below() {
+    let mut log = log();
+    edit(&mut log, "main", "a1", SESSION);
+    edit(&mut log, "main", "a2", SESSION);
+    let session = StackKey::Own(SESSION.into());
+    log.undo("main", SESSION, "su").unwrap();
+    log.undo_as("main", &session, "fin", "ru").unwrap();
+    assert_eq!(ids(&log.stacks("main", SESSION).redo), ["su", "ru"]);
+    // Redo takes the top only: the session's own undo below waits for the person's redo.
+    refused(&mut log, &session, SESSION, "ru", "fin");
+    log.redo_as("main", &session, "fin", "rr").unwrap();
+    // Then the session's own undo is on top, and the session redoes it.
+    assert_eq!(
+        log.redo("main", SESSION, "sr")
+            .unwrap()
+            .record
+            .redoes
+            .as_deref(),
+        Some("su")
+    );
 }

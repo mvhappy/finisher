@@ -2,15 +2,14 @@
 //! `image`, `graphic`, `item`, `transition`, `track`, `timeline`, `marker` and `bin`, as their
 //! `plan` functions build them, each the step's part of the shared write answer
 //! ([`crate::commands::edit::out::WriteOutput`]). A value the commit cannot tell is `null`
-//! (`echo.rs`): such fields are nullable. Values of the project model that take unknown keys
-//! (`fin_core`'s `ParamValue`, a slot's value) are `Value`, named in the docs.
+//! (`echo.rs`): such fields are nullable. Values of the project model are `fin_core`'s types; a
+//! `ParamValue` (a set's value, a slot's) is a stored type (#740).
 
 use std::collections::BTreeMap;
 
 use fin_core::{AssetKind, Edge, Rational};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// One structural edit's `resolved` part.
 macro_rules! resolved {
@@ -45,8 +44,7 @@ resolved! {
         pub path: String,
         pub kind: AssetKind,
         #[serde(default)]
-        /// `fin_core`'s `AssetLocation`.
-        pub location: Option<crate::registry_output::Object>,
+        pub location: Option<fin_core::AssetLocation>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -60,8 +58,7 @@ resolved! {
         pub path: String,
         pub kind: AssetKind,
         #[serde(default)]
-        /// `fin_core`'s `AssetLocation`.
-        pub location: Option<crate::registry_output::Object>,
+        pub location: Option<fin_core::AssetLocation>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -169,7 +166,8 @@ resolved! {
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
         #[serde(default)]
-        pub slots: Option<BTreeMap<String, Value>>,
+        #[schemars(extend("x-stored" = true))]
+        pub slots: Option<BTreeMap<String, fin_core::ParamValue>>,
         pub mode: String,
         #[serde(default)]
         pub split: Option<Split>,
@@ -340,7 +338,9 @@ resolved! {
     TrackSet {
         pub track: String,
         pub path: String,
-        pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, schema_with = "crate::registry_output::stored_or_null::<fin_core::ParamValue>")]
+        pub value: Option<fin_core::ParamValue>,
     }
 
     /// `timeline.add`.
@@ -360,7 +360,9 @@ resolved! {
     TimelineSet {
         pub timeline: String,
         pub path: String,
-        pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, schema_with = "crate::registry_output::stored_or_null::<fin_core::ParamValue>")]
+        pub value: Option<fin_core::ParamValue>,
     }
 
     /// `timeline.remove`.
@@ -385,7 +387,9 @@ resolved! {
     MarkerSet {
         pub marker: String,
         pub path: String,
-        pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, schema_with = "crate::registry_output::stored_or_null::<fin_core::ParamValue>")]
+        pub value: Option<fin_core::ParamValue>,
     }
 
     /// `marker.remove`.

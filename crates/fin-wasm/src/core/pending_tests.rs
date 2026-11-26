@@ -233,3 +233,32 @@ fn own_record_checked_against_the_exact_prediction() {
     assert_eq!(rows, [("p2".to_string(), State::Queued)]);
     assert!(q.bindings("p2").is_some(), "p2 is drawn");
 }
+
+/// The `because` of a drop past the answered head p1 (#599) judges the conflict the error's
+/// message names (its first), not a later one of `details.conflicts`; past a refused p1, a
+/// conflict against another author's record is not p1's.
+#[test]
+fn because_judges_the_first_conflict() {
+    use fin_core::rebase::{Conflict, Conflicts};
+
+    use crate::core::pending_resolve::follows_from;
+    let error = |against: &[Option<&str>]| -> CoreError {
+        let all = against.iter().enumerate().map(|(k, t)| {
+            let mut c = Conflict::new("p2", k, "REMOVED", t.map(str::to_string));
+            c.details = (k > 0).then(|| Box::new(json!({"item": "C1"})));
+            c
+        });
+        Conflicts::new(all.collect()).unwrap().into()
+    };
+    let real = [("$c".to_string(), "C1".to_string())].into();
+    let past = |committed: bool, against: &[Option<&str>]| {
+        follows_from(&error(against), "p1", committed.then_some(&real))
+    };
+    assert!(!past(true, &[Some("f1"), Some("p1")]));
+    assert!(!past(true, &[None, None]));
+    assert!(past(true, &[Some("p1"), Some("f1")]));
+    assert!(!past(false, &[Some("f1"), Some("p1")]));
+    assert!(!past(false, &[Some("f1")]));
+    assert!(past(false, &[Some("p1"), Some("f1")]));
+    assert!(past(false, &[None, Some("f1")]));
+}

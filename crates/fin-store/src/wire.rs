@@ -60,6 +60,9 @@ pub enum EngineEvent {
     Lagged { dropped: u64 },
     /// The project file's `collect` flag changed (`default` or `never`).
     Collect { collect: crate::CollectPolicy },
+    /// The subtree read-only state (`CHAIN_FORK`, `CONFLICT_COPY`) of `branches` changed:
+    /// see `branches[].readOnly` in the status.
+    ReadOnlyChanged { branches: Vec<String> },
 }
 
 impl EngineEvent {
@@ -88,6 +91,9 @@ impl EngineEvent {
                 incarnation: incarnation.clone(),
             },
             StoreEvent::Collect(collect) => EngineEvent::Collect { collect: *collect },
+            StoreEvent::ReadOnlyChanged { branches } => EngineEvent::ReadOnlyChanged {
+                branches: branches.clone(),
+            },
         }
     }
 }
@@ -118,7 +124,7 @@ pub struct CommitAnswer {
 /// the server's font summary merged in (`fonts`, and its warnings after the store's; 4C
 /// Decision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type
 /// names the result for the schema.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStatusView {
     #[serde(flatten)]
@@ -133,7 +139,7 @@ pub struct ProjectStatusView {
 }
 
 /// The long call a status was answered during (`status()`'s `busy`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Busy {
     pub operation: String,
@@ -143,7 +149,7 @@ pub struct Busy {
 
 /// A project's font summary (fin-node, 4C Decision 34): the pinned files missing on this
 /// server, being fetched, and whose fetch failed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontsSummary {
     pub missing: Vec<FontMissing>,
@@ -153,7 +159,7 @@ pub struct FontsSummary {
 
 /// A pinned font file not available: `key` (the face key), its `sha256` and why (`offline`,
 /// `notInCatalog`, `notFetched`, `damaged`, `hashMismatch`, or an asset file's problem).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontMissing {
     pub key: String,
@@ -162,7 +168,7 @@ pub struct FontMissing {
 }
 
 /// A pinned font file being fetched (queued: `bytes` 0): `bytes` of `total` so far.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFetching {
     pub key: String,
@@ -172,12 +178,14 @@ pub struct FontFetching {
 }
 
 /// A pinned font file whose fetch failed, retried after `retry_at` (unix ms).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFailed {
     pub key: String,
     pub sha256: String,
     pub reason: String,
+    /// A timestamp (the output conventions, #571): `format: unix-ms`.
+    #[schemars(extend("format" = "unix-ms"))]
     pub retry_at: i64,
 }
 
@@ -268,22 +276,28 @@ pub struct HistoryResult {
 /// `skipConflicting`; they are offered again by the next merge); `excluded`: source records
 /// never offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the
 /// candidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E
-/// Decision 6; omitted when empty); `source_state`: the source branch's state after
+/// Decision 6; omitted when empty); `present`: the source txIds left out as already present
+/// because the target's assets hold the values their `asset.hash` and `asset.update` ops set
+/// (arch D40, #639; omitted when empty); `source_state`: the source branch's state after
 /// the merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a
 /// copy), first seen first (7A Decision 27). A retry of a committed merge answers from the
-/// log: its records and their origins, `skipped`, `excluded` and `not_included` empty,
+/// log: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,
 /// `dry_run` false.
 /// Nothing left to merge is an empty answer, not an error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeReport {
     pub merge_id: String,
+    // Stored records: the output conventions' stored boundary (#740).
+    #[schemars(extend("x-stored" = true))]
     pub committed: Vec<CommittedTx>,
     pub merged: Vec<String>,
     pub skipped: Vec<Conflict>,
     pub excluded: Vec<Conflict>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_included: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub present: Vec<String>,
     pub source_state: BranchState,
     pub dry_run: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

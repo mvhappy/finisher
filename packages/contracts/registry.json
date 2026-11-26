@@ -1901,6 +1901,90 @@
     {
       "argKinds": {},
       "composable": true,
+      "group": "caption",
+      "id": "caption.resync",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "caption.resync",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "caption.setWords"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "caption_resync",
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "transcript",
+      "id": "transcript.show",
+      "identity": [
+        "projectId",
+        "branch"
+      ],
+      "mutates": false,
+      "name": "transcript.show",
+      "rpcs": [],
+      "toolName": "transcript_show",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": true,
+      "group": "transcript",
+      "id": "transcript.cut",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "transcript.cut",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "item.split"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "transcript_cut",
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": true,
+      "group": "transcript",
+      "id": "transcript.keep",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "transcript.keep",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "item.split"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "toolName": "transcript_keep",
+      "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": true,
       "group": "style",
       "id": "style.add",
       "identity": [
@@ -2081,6 +2165,71 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "server",
+      "id": "server.reset-id",
+      "identity": [],
+      "mutates": true,
+      "name": "server.reset-id",
+      "rpcs": [],
+      "toolName": "server_reset-id",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "analysis",
+      "id": "analysis.get",
+      "identity": [
+        "projectId"
+      ],
+      "mutates": false,
+      "name": "analysis.get",
+      "rpcs": [
+        {
+          "method": "analysis.get"
+        }
+      ],
+      "toolName": "analysis_get",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "analysis",
+      "id": "analysis.marks",
+      "identity": [
+        "projectId",
+        "ref"
+      ],
+      "mutates": false,
+      "name": "analysis.marks",
+      "rpcs": [
+        {
+          "method": "analysis.marks"
+        }
+      ],
+      "toolName": "analysis_marks",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "analysis",
+      "id": "analysis.status",
+      "identity": [],
+      "mutates": false,
+      "name": "analysis.status",
+      "rpcs": [
+        {
+          "method": "analysis.status"
+        }
+      ],
+      "toolName": "analysis_status",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "media",
       "id": "media.probe",
       "identity": [
@@ -2096,6 +2245,40 @@
         }
       ],
       "toolName": "media_probe",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "models",
+      "id": "models.ls",
+      "identity": [],
+      "mutates": false,
+      "name": "models.ls",
+      "rpcs": [
+        {
+          "method": "models.list"
+        }
+      ],
+      "toolName": "models_ls",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "models",
+      "id": "models.fetch",
+      "identity": [
+        "models"
+      ],
+      "mutates": true,
+      "name": "models.fetch",
+      "rpcs": [
+        {
+          "method": "models.fetch"
+        }
+      ],
+      "toolName": "models_fetch",
       "write": false
     },
     {

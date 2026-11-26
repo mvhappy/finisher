@@ -13,7 +13,7 @@
 //! Later Batch B tasks add their cases to [`cases`]. A panic aborts on wasm32-wasip1, so the
 //! harness shows its message only with `-- --nocapture` (which CI passes).
 
-// Reads the committed corpus file by path (`scripts/clippy-allow.json`).
+// Reads the committed corpus file by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

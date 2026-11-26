@@ -20,7 +20,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import type { KindRegistry, KindSpec } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PROXY, libraryFileReads, mediaProxyKind, unnameable } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { makeFramesService } from "../src/media/frames.ts";

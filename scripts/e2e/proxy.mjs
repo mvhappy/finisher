@@ -24,6 +24,7 @@ import { nearestFrame, placeFlat, placeRotated, readFrameId, readPng, TIMELINE_S
 import { TASK19, TASK8, h264Guidance, h264Mode, h264Row, httpGet, presentDiagnostics, task19Diagnostics, writeH264Stub } from "./proxy-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -59,6 +60,16 @@ const stageOf = (shown) => (shown?.stages ?? []).find((s) => s.stage === "proxy5
 const stageDone = (s) => s?.state === "done";
 /** The stage passed the file over (`appliesTo` false: nothing here decodes it). */
 const stageSkipped = (s) => s?.state === "skipped" && s.code === "NOT_APPLICABLE";
+
+// The "proxy" scenario (scripts/e2e/proxy*.mjs) makes proxies through the real media worker (6B-1
+// Task 20): a library's `proxy540` stage over generated AV1 clips (CFR, and VFR rotated 90°), the
+// `1080` tier by `fin media proxy`, `fin look` reading the proxies with the frame ids of
+// `--originals`, `fin media thumbs --strip`, `media.url` and an HTTP range request, `fin cache
+// status` and the console's `gc --to 0` around an open and a closed project, and the journal's
+// media entries. H.264: proxied from the OS encoder's clip where the report names one (macOS,
+// Windows), `CODEC_UNAVAILABLE` with `codecPlugin` guidance on Linux. Needs a GPU adapter, as "look".
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 190, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();
@@ -140,7 +151,7 @@ export async function run() {
     const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
     assertEqual(originals.stills.map((fr) => fr.source), AT.map(() => "original"), "--originals reads the originals");
     assertEqual(proxied.stills.map((fr) => fr.source), AT.map(() => "proxy"), "the look reads the proxies");
-    assertEqual(proxied.stills.map((fr) => fr.plan), originals.stills.map((fr) => fr.plan), "the same plans");
+    assertEqual(proxied.stills.map((fr) => fr.planDigest), originals.stills.map((fr) => fr.planDigest), "the same plans");
     const cfr = Array.from({ length: 90 }, (_, i) => i);
     const vfr = vfrPts(60);
     const want = [
@@ -151,7 +162,7 @@ export async function run() {
     ];
     assertEqual(want.map((w) => w.i), AT.map((_, i) => i), "every look time has its frame id checked");
     for (const { i, place, scale, want: id } of want) {
-      const [o, p] = [originals, proxied].map((look) => readFrameId(readPng(look.stills[i].file), place, scale));
+      const [o, p] = [originals, proxied].map((look) => readFrameId(readPng(look.stills[i].path), place, scale));
       assertEqual([o, p], [id, id], `frame id at ${AT[i]} (original, proxy)`);
     }
 

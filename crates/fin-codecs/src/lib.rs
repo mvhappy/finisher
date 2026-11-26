@@ -34,6 +34,7 @@ mod hung;
 #[cfg(windows)]
 pub mod mf;
 pub mod probe;
+mod quality_env;
 mod reader;
 mod registry;
 mod session_decode;
@@ -64,7 +65,9 @@ pub use config::{
     AdapterBinding, DecoderConfig, EXPORT_HANG_FLOOR, EncoderConfig, Gop, RateControl, StreamDesc,
 };
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
+pub use hung::scale::{hang_scale, scaled_hang_deadline, set_hang_scale_source};
 pub use hung::{EncoderSession, FallbackNote, FallbackReason, Fed, HUNG_FRAMES, Output};
+pub use quality_env::quality_env;
 pub use reader::FrameReader;
 pub use registry::{
     DecoderBackend, EncoderBackend, OpenToken, ProbeResult, open_decoder, open_encoder,

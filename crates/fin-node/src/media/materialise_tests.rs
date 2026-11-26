@@ -144,6 +144,8 @@ fn binds_an_original_under_each_root_kind() {
 #[test]
 fn a_refused_original_is_absent_with_its_reason() {
     let (_tmp, base, roots) = tree();
+    #[cfg(not(unix))]
+    let _ = &base;
     let gone = "01jd0000000000000000000003";
     #[cfg(unix)]
     std::os::unix::fs::symlink(

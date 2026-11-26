@@ -1,9 +1,11 @@
 //! Making, renaming, archiving and restoring branches (spec §4.1; plan 4B Decisions 3 and
-//! 11–14), each one record on the parent's log through the one write path
-//! ([`Store::write`]): a `branch` record makes a branch, a `branchSet` record renames,
-//! archives or restores it. Both carry no ops. The index row follows from the record
-//! ([`super::index::absorb`]); a new branch also gets the parent's state at its fork as its
-//! own snapshot there, so its head is the fork seq until its first record.
+//! 11–14), each one record on the branch's own log through the one write path
+//! ([`Store::write`]; U2 stage 2, spec 4 §4.9.2): a `branch` record makes a branch as its
+//! first record (seq `forkSeq + 1`, on `forkHash`), a `branchSet` record renames, archives
+//! or restores it. Both carry no ops. The parent is only read: its head never moves. The
+//! index row follows from the record ([`super::index::absorb`]); a new branch also gets the
+//! parent's state at its fork as its own snapshot there, both staged before the record is
+//! appended so the record lands on the child's head.
 
 use std::collections::BTreeMap;
 
@@ -67,8 +69,8 @@ pub struct BranchSet {
     pub dry_run: bool,
     /// As [`BranchCreate::args_hash`].
     pub args_hash: Option<String>,
-    /// The branch's own head seq the caller planned at (a `branchSet` record goes on the
-    /// parent's log, so it never moves it): another is `CONFLICT {reason: headMoved}`.
+    /// The branch's own head seq the caller planned at (the `branchSet` record then lands
+    /// right above it): another is `CONFLICT {reason: headMoved}`.
     #[serde(default)]
     pub expect_head: Option<u64>,
 }
@@ -77,12 +79,15 @@ impl Store {
     /// Every branch (with `all`, archived ones too): `main` first, then by numeric id.
     pub fn branches(&self, all: bool) -> Result<Vec<BranchView>, StoreError> {
         let ix = index::load(&self.conn)?;
-        Ok(ix
-            .list()
-            .into_iter()
-            .filter(|(_, i)| all || !i.archived)
-            .map(|(display, i)| view(i, display, self.head_of(&i.id)))
-            .collect())
+        let mut out = vec![];
+        for (display, i) in ix.list() {
+            // A foreign archive in effect archives the branch (spec 4 §4.9.4).
+            let i = super::authority::with_archive(&self.conn, i.clone())?;
+            if all || !i.archived {
+                out.push(view(&i, display, self.head_of(&i.id)));
+            }
+        }
+        Ok(out)
     }
 
     /// The id branch reference `r` names (Decision 12): an id, the display name of a
@@ -93,8 +98,8 @@ impl Store {
     }
 
     /// Makes a branch: the next `br<n>`, forking from `from` at `at` (default: its head), by a
-    /// `branch` record appended at the parent's head; returns the branch (head = its fork
-    /// seq) and the record.
+    /// `branch` record that is the new branch's first record; returns the branch (head =
+    /// its fork seq + 1) and the record. The parent's head does not move.
     ///
     /// Errors, in order: `INVALID_OP` (empty txId), `INVALID_NAME`; then as a commit: a
     /// retried txId answers with the branch it made (`IDEM_KEY_REUSED` when that txId holds
@@ -114,8 +119,14 @@ impl Store {
             }
             // Deduped; gone again (an import rewound it since): the create runs again.
             if let Some(existing) = db::find_tx(&self.conn, &r.tx_id)? {
-                // Bound to the parent it forked (the record is on the parent's log).
-                let parent = existing.tx.branch.clone();
+                // Bound to the parent it forked: the record is on the child's own log, so
+                // the parent is the index's (an older folder's record names it by its log).
+                let parent = match existing.link.as_deref() {
+                    Some(Link::Branch {
+                        parent: Some(p), ..
+                    }) => p.clone(),
+                    _ => existing.tx.branch.clone(),
+                };
                 let args = r.args_hash.as_deref();
                 return self.created(same_scope(
                     &self.conn, &r.author, args, &r.from, &parent, existing,
@@ -124,8 +135,8 @@ impl Store {
         }
     }
 
-    /// Renames, archives or restores a branch by a `branchSet` record on its parent's log
-    /// (the parent may be archived). Returns the record.
+    /// Renames, archives or restores a branch by a `branchSet` record on its own log (an
+    /// archived branch takes its own `branchSet`, spec 4 §4.9.2). Returns the record.
     ///
     /// Errors, in order: `INVALID_OP` (empty txId, nothing to set), `INVALID_NAME`; then as a
     /// commit (dedupe, `PROJECT_READ_ONLY`); `BRANCH_NOT_FOUND`; `INVALID_OP` for `main` (it
@@ -155,7 +166,7 @@ impl Store {
                 let existing = same_author(&r.author, existing)?;
                 return match existing.link.as_deref() {
                     Some(Link::BranchSet { branch_id, .. }) => {
-                        // Bound to the branch it set (the record is on its parent's log).
+                        // Bound to the branch it set.
                         let set = branch_id.clone();
                         same_scope(
                             &self.conn,
@@ -291,8 +302,11 @@ pub(crate) fn plan_create_with(
     crate::history_ops::merge_id_taken(txn, &r.tx_id)?;
     // The parent is only read (the fork): not a target of the guard (`crate::guard`).
     let parent = writable(txn, &r.from)?.id;
-    // Its `branch` record goes on the parent's log: a write to the parent, and a fork source
-    // (#578).
+    // The child joins the parent's subtree: read-only with it (`crate::scope`).
+    ctx.refuse_scoped(&parent)?;
+    // Only read (its head never moves, the `branch` record goes on the child's log), but a
+    // fork source: not one resting on a differing seed (#578), nor a partial head, which has
+    // no state to fork from.
     ctx.refuse_catching_up(&parent)?;
     ctx.refuse_partial(&parent)?;
     let head = ctx.head(&parent)?;
@@ -348,24 +362,42 @@ pub(crate) fn plan_create_with(
         );
         return Err(name_taken(&name, &ix, holder, fix));
     }
+    // The fence epoch (0 in a dry run, which keeps nothing): it orders an id collision with
+    // another server's record (Decision 33).
+    let epoch = ctx.epoch.unwrap_or(0);
+    // The child is staged first, its index row and its fork state, so its head (`forkSeq`,
+    // tip `forkHash`) is where its first record goes; the record's fold then replaces the
+    // staged row (`index::absorb`).
+    index::save(
+        txn,
+        &index::staged(
+            &id,
+            &name,
+            &parent,
+            fork_seq,
+            fork_hash.clone(),
+            None,
+            epoch,
+        ),
+    )?;
+    db::insert_snapshot_marked(txn, &id, fork_seq, &fork_state, partial)?;
     let link = Link::Branch {
         branch_id: id.clone(),
         name,
         fork_seq,
         fork_hash,
-        // The fence epoch (0 in a dry run, which keeps nothing): it orders an id collision
-        // with another server's record (Decision 33).
-        epoch: ctx.epoch.unwrap_or(0),
+        epoch,
         recovers,
+        parent: Some(parent),
+        appender: Some(ctx.device.clone()),
     };
-    let mut draft = metadata_draft(ctx, &parent, &r.tx_id, &r.author, link)?;
+    let mut draft = metadata_draft(ctx, &id, &r.tx_id, &r.author, link)?;
     draft.intent.args_hash = r.args_hash.clone();
     let record = ctx.append(draft)?;
-    db::insert_snapshot_marked(txn, &id, fork_seq, &fork_state, partial)?;
     let ix = index::load(txn)?;
     let info = ix.get(&id).ok_or_else(|| index::missing(&id))?;
     Ok(BranchCreated {
-        branch: view(info, ix.display(info), fork_seq),
+        branch: view(info, ix.display(info), record.rev),
         record,
         dry_run: ctx.dry_run,
     })
@@ -375,9 +407,9 @@ fn plan_set(ctx: &mut WriteCtx<'_>, r: &BranchSet) -> Result<CommittedTx, StoreE
     let txn = ctx.txn;
     crate::history_ops::merge_id_taken(txn, &r.tx_id)?;
     let info = index::resolve(txn, &r.branch)?;
-    // The branch it changes, by its id now (the record goes on its parent's log).
+    // The branch it changes, by its id now; the record goes on its own log, archived or not.
     ctx.guarded(&info)?;
-    let Some(parent) = info.parent.clone() else {
+    if info.parent.is_none() {
         return Err(CoreError::new(
             "INVALID_OP",
             format!("branch {} cannot be renamed or archived", info.id),
@@ -385,7 +417,7 @@ fn plan_set(ctx: &mut WriteCtx<'_>, r: &BranchSet) -> Result<CommittedTx, StoreE
         .with_details(json!({ "branch": info.id }))
         .with_fix("make a branch from it instead (fin branch new <name>)")
         .into());
-    };
+    }
     if let Some(expect) = r.expect_head {
         let head = ctx.head(&info.id)?.rev;
         if head != expect {
@@ -430,8 +462,11 @@ fn plan_set(ctx: &mut WriteCtx<'_>, r: &BranchSet) -> Result<CommittedTx, StoreE
         name: r.name.clone(),
         archived: r.archived,
         recovers: None,
+        appender: None,
+        from: None,
+        at: None,
     };
-    let mut draft = metadata_draft(ctx, &parent, &r.tx_id, &r.author, link)?;
+    let mut draft = metadata_draft(ctx, &info.id, &r.tx_id, &r.author, link)?;
     draft.intent.args_hash = r.args_hash.clone();
     ctx.append(draft)
 }

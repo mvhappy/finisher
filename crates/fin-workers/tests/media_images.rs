@@ -2,7 +2,7 @@
 //! `fin-graphics::image` through the manifest's original and the no-follow opener, drawn by the
 //! GPU compositor within T1 of the CPU reference over the same pictures; a missing file is the
 //! layer's `ORIGINALS_MISSING` skip; under Linux Landlock the image file alone is granted.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;
@@ -34,6 +34,11 @@ const IMG: (u32, u32) = (96, 54);
 
 /// A PNG with straight alpha: a colour ramp, transparent on the left, half on the right.
 fn picture_png() -> Vec<u8> {
+    picture_png_with(&Meta::default())
+}
+
+/// [`picture_png`] carrying `meta`'s colour chunks.
+fn picture_png_with(meta: &Meta) -> Vec<u8> {
     let (w, h) = IMG;
     let mut rgba = Vec::new();
     for y in 0..h {
@@ -48,7 +53,7 @@ fn picture_png() -> Vec<u8> {
             rgba.extend([(x * 2 + 40) as u8, (y * 4) as u8, 200, a]);
         }
     }
-    testing::png(w, h, &rgba, &Meta::default())
+    testing::png(w, h, &rgba, meta)
 }
 
 /// The pattern fixture with an image layer over the clip on a second video track (0–2 s), its
@@ -319,6 +324,51 @@ fn look_draws_image_inside_a_nested_group() {
         assert!(compare::passes(&t1), "T1 at {t}: {t1:?}");
         assert_ne!(rgba, fx.fx.reference(t), "the group is drawn at {t}");
     }
+}
+
+/// A PNG's `cICP` is honoured (#128): tagged Display P3 the same pixels draw another frame than
+/// untagged (converted at ingest), with no skip; tagged BT.2020 they are drawn as sRGB, the same
+/// frame as untagged, and the layer reports `COLOUR_PROFILE_UNSUPPORTED {chunk: cICP}` as a part
+/// skip of the drawn layer (`drawn: true`).
+#[test]
+fn a_pngs_cicp_colour_is_honoured_or_reported() {
+    if !gpu_or_skip("a_pngs_cicp_colour_is_honoured_or_reported") {
+        return;
+    }
+    let fx = ImageFixture::new();
+    let frame = |cicp: Option<[u8; 4]>| {
+        let meta = Meta {
+            cicp,
+            ..Meta::default()
+        };
+        std::fs::write(&fx.png, picture_png_with(&meta)).unwrap();
+        let job = fx.fx.job(Some(&fx.manifest()));
+        // A worker of its own: a warm one keeps the decoded picture by fingerprint.
+        let res = look(&mut warm_worker(), &job, &fx, &[r("0")]);
+        let (_, rgba) = read_png(&job.out().join(&res.frames[0].file));
+        (rgba, res.skipped)
+    };
+    let (plain, none) = frame(None);
+    assert!(none.is_empty(), "{none:?}");
+    let (p3, none) = frame(Some([12, 13, 0, 1]));
+    assert!(none.is_empty(), "{none:?}");
+    assert_ne!(p3, plain, "Display P3 is converted, not drawn as sRGB");
+    let (bt2020, skipped) = frame(Some([9, 13, 0, 1]));
+    assert_eq!(bt2020, plain, "drawn as sRGB");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    let s = &skipped[0];
+    assert_eq!(
+        (s.code.as_str(), s.drawn),
+        ("COLOUR_PROFILE_UNSUPPORTED", true)
+    );
+    assert_eq!(
+        (s.item.as_str(), s.kind),
+        (fx.fx.plan(r("0")).layers[1].item.as_str(), ItemKind::Image)
+    );
+    assert_eq!(
+        (&s.details["reason"], &s.details["chunk"]),
+        (&serde_json::json!("primaries"), &serde_json::json!("cICP"))
+    );
 }
 
 /// The image's original gone: the layer's one skip is `ORIGINALS_MISSING {asset, reason}`

@@ -51,14 +51,14 @@ impl Store {
         let Some(why) = self.follow_only() else {
             return false;
         };
-        if matches!(self.export.lease, StoreLease::Lease(_)) {
+        if self.export.lease.real().is_some() {
             // Dropping the lease stops and joins its heartbeat thread.
-            self.export.lease = StoreLease::NotHeld;
+            self.export.lease = StoreLease::default();
             self.phase.io_gen += 1;
             self.ctl.gate = Gate::Open;
             self.ctl.check_error = None;
         }
-        if matches!(self.export.lease, StoreLease::NotHeld) {
+        if self.export.lease.0.is_none() {
             let reason = if why == ReadOnlyReason::OldLayout {
                 WHY_OLD
             } else {

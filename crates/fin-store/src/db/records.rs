@@ -119,6 +119,7 @@ pub(crate) fn link_row(branch: &str, record: &Record) -> Result<Option<LinkRow>,
             merge_id: m,
             from: f,
             origin: o,
+            ..
         } => {
             (merge_id, from, origin) = (Some(m), Some(f), Some(o));
             None
@@ -153,6 +154,16 @@ pub(crate) fn link_row(branch: &str, record: &Record) -> Result<Option<LinkRow>,
         Link::Drop { from: f, .. } => {
             from = Some(f);
             None
+        }
+        // The txIds it marks present are its targets (#639).
+        Link::Present {
+            merge_id: m,
+            from: f,
+            present,
+            ..
+        } => {
+            (merge_id, from) = (Some(m), Some(f));
+            Some(present)
         }
     };
     Ok(Some(LinkRow {

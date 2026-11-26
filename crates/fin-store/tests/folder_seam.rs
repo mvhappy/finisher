@@ -15,6 +15,7 @@ use fin_core::{CoreError, Rational};
 use fin_store::{CollectPolicy, OpenOptions, Store};
 use integration_support::*;
 use seam_support::mem_folder::MemFolder;
+use seam_support::mem_lease::MemLeaseAuthority;
 use seam_support::{Failing, Recording};
 
 /// Every file under `dir`, by its path relative to it (`/`-separated), with its bytes.
@@ -132,10 +133,12 @@ fn writes_reach_the_folder_only_through_the_trait() {
     );
 }
 
-/// Until the lease has its own seam, a folder that is not the directory the store is given
-/// is refused at once (`DB_ERROR`), and nothing is written anywhere.
+/// Without a lease authority of its own (`Backends::authority`), a folder that is not the
+/// directory the store is given is refused at once (`DB_ERROR`), and nothing is written
+/// anywhere: the default authority keeps the lease in that directory. With one, it is served
+/// (`tests/lease_seam.rs`).
 #[test]
-fn a_folder_elsewhere_is_refused_until_the_lease_has_a_seam() {
+fn a_folder_elsewhere_without_an_authority_is_refused() {
     let e = env();
     let elsewhere: PathBuf = e.root.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
@@ -311,8 +314,9 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         .filter(|e| matches!(e, fin_store::scan::Entry::Segment { .. }))
         .count();
     assert_eq!(segs, 3);
-    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`.
-    assert_eq!(count("list"), 5, "{:?}", rec.calls());
+    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`, `devices` (its
+    // conflict copies are listed, spec 4 §4.9.2).
+    assert_eq!(count("list"), 6, "{:?}", rec.calls());
     assert_eq!(count("list_names"), 0);
     assert_eq!(count("stat"), 0);
     assert_eq!(count("read"), 3);
@@ -324,7 +328,7 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         !again.contains(&"read"),
         "a cached scan reads nothing: {again:?}"
     );
-    assert_eq!(again.iter().filter(|m| **m == "list").count(), 5);
+    assert_eq!(again.iter().filter(|m| **m == "list").count(), 6);
 }
 
 /// A second implementation passes the suite `LocalFolder` passes (plan Step 5.6).
@@ -333,26 +337,33 @@ fn mem_folder_passes_the_conformance_suite() {
     fin_store::folder::conformance::conformance(|| Box::new(MemFolder::new(Path::new("mem"))));
 }
 
-/// The folder half of plan Task 8, run before the trait is declared built (Step 5.6): a
-/// creator and a follower share a project whose files are only in memory. The lease is not
-/// behind its own seam yet (Tasks 6–7): it keeps its files on disk at the store's path, which
-/// is all that path ever holds.
+/// Plan Task 8: a project lives only in memory, its files in a `MemFolder` and its lease in a
+/// `MemLeaseAuthority`. A creator and a follower share it; the lease passes from A to B through
+/// the authority (B at a higher epoch, after the ordering rule's wait); B commits and exports;
+/// A, back as a follower, imports B's record. The path the stores were given is never made.
 #[test]
 fn two_stores_share_a_project_through_memory() {
+    use fin_store::ReadOnlyReason;
+    use fin_store::folder::SegmentStore;
     let e = env();
-    // The lease's own directory, which `.finisher` on disk was made for until now.
-    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
-    let mem = Arc::new(MemFolder::with_lease_at(&e.dir));
-    let mut a = create(&e, "a", with_folder(&e, mem.clone())).unwrap();
-    assert!(held_epoch(&a).is_some(), "a holds the lease");
+    let mem = Arc::new(MemFolder::new(&e.dir));
+    let auth = Arc::new(MemLeaseAuthority::new(e.clock.clone()));
+    let opts = || {
+        let mut o = with_folder(&e, mem.clone());
+        o.backends.authority = Some(auth.clone());
+        o
+    };
+    let mut a = create(&e, "a", opts()).unwrap();
+    assert_eq!(held_epoch(&a), Some(1), "a holds the lease");
     for i in 0..2 {
         let id = format!("t{i}");
         commit(&mut a, &id, vec![asset(&format!("/m/{id}.mov"))]);
         assert_eq!(e.flush(&mut a), 1);
     }
     // No database for b: it is rebuilt from the folder in memory, then b follows.
-    let mut b = Store::open_with(&e.data("b"), &e.dir, with_folder(&e, mem.clone())).unwrap();
+    let mut b = Store::open_with(&e.data("b"), &e.dir, opts()).unwrap();
     assert_eq!(held_epoch(&b), None, "b follows");
+    assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
     commit(&mut a, "t2", vec![asset("/m/t2.mov")]);
     assert_eq!(e.flush(&mut a), 1);
@@ -366,7 +377,6 @@ fn two_stores_share_a_project_through_memory() {
     // Status sees a conflict copy of the project file, which exists only in memory.
     let copy =
         fin_store::folder::FolderKey::parse("finisher.project (conflicted copy).json").unwrap();
-    use fin_store::folder::SegmentStore;
     mem.put_once(&copy, b"{}").unwrap();
     e.poll(&mut b);
     let codes: Vec<_> = b.status().warnings.into_iter().map(|w| w.code).collect();
@@ -375,19 +385,79 @@ fn two_stores_share_a_project_through_memory() {
         "{codes:?}"
     );
     mem.remove(&copy).unwrap();
+    // A lets the lease go; B takes it at once, through the authority, above A's epoch.
+    a.close().unwrap();
+    e.poll(&mut b);
+    let epoch = held_epoch(&b).expect("b takes the released lease");
+    assert!(epoch > 1, "{epoch}");
+    assert_eq!(b.read_only(), Some(ReadOnlyReason::CatchingUp));
+    e.advance(10);
+    e.poll(&mut b);
+    assert_eq!(b.read_only(), None);
+    commit(&mut b, "u0", vec![asset("/m/u0.mov")]);
+    assert_eq!(e.flush(&mut b), 1);
+    // A comes back on its own database and follows: it imports B's record.
+    let mut a = Store::open_with(&e.data("a"), &e.dir, opts()).unwrap();
+    assert_eq!(a.read_only(), Some(ReadOnlyReason::LeaseHeld));
+    e.poll(&mut a);
+    assert_eq!(a.head(fin_store::MAIN), b.head(fin_store::MAIN));
+    assert_eq!(
+        a.ops_since(fin_store::MAIN, 0).unwrap(),
+        b.ops_since(fin_store::MAIN, 0).unwrap()
+    );
+    assert!(a.verify().ok, "{:?}", a.verify());
     let files = mem.files();
     assert!(
         files.contains_key("finisher.project.json"),
         "{:?}",
         files.keys()
     );
-    let segs = files
+    let segs: Vec<u64> = files
         .keys()
-        .filter(|k| k.starts_with(".finisher/segments/main/"))
-        .count();
-    assert_eq!(segs, 3, "{:?}", files.keys());
-    let on_disk: Vec<String> = walk(&e.dir).into_keys().collect();
-    assert!(on_disk.iter().all(|k| lease_file(k)), "{on_disk:?}");
+        .filter_map(|k| k.strip_prefix(".finisher/segments/main/"))
+        .map(|n| fin_store::names::SegmentName::parse(n).unwrap().epoch())
+        .collect();
+    assert_eq!(segs.len(), 4, "{:?}", files.keys());
+    assert_eq!(segs.iter().filter(|&&s| s == epoch).count(), 1, "{segs:?}");
+    assert!(!e.dir.exists(), "the project folder's path was never made");
+}
+
+/// A store that goes away without releasing (dropped, as a crash) leaves the in-memory lease
+/// held: a plain takeover is refused (`HELD`), and the follower takes it once the record is
+/// stale on the authority's clock, then writes at the next epoch.
+#[test]
+fn a_dropped_store_leaves_the_memory_lease_to_go_stale() {
+    use fin_store::ReadOnlyReason;
+    let e = env();
+    let mem = Arc::new(MemFolder::new(&e.dir));
+    let auth = Arc::new(MemLeaseAuthority::new(e.clock.clone()));
+    let opts = || {
+        let mut o = with_folder(&e, mem.clone());
+        o.backends.authority = Some(auth.clone());
+        o
+    };
+    let mut a = create(&e, "a", opts()).unwrap();
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    let mut b = Store::open_with(&e.data("b"), &e.dir, opts()).unwrap();
+    drop(a);
+    let refused = CoreError::from(b.takeover(false).unwrap_err());
+    assert_eq!(refused.details["reason"], "HELD", "{refused:?}");
+    e.poll(&mut b);
+    assert_eq!(
+        b.read_only(),
+        Some(ReadOnlyReason::LeaseHeld),
+        "not stale yet"
+    );
+    e.advance(MemLeaseAuthority::STALE_AFTER.as_secs() + 1);
+    e.poll(&mut b);
+    assert_eq!(held_epoch(&b), Some(2), "{:?}", b.lease_state());
+    e.advance(10);
+    e.poll(&mut b);
+    assert_eq!(b.read_only(), None);
+    commit(&mut b, "u0", vec![asset("/m/u0.mov")]);
+    assert_eq!(e.flush(&mut b), 1);
+    assert!(!e.dir.exists(), "the project folder's path was never made");
 }
 
 /// A measurement, run by hand (`--ignored --nocapture`): what `LocalFolder`'s listings cost
@@ -445,4 +515,63 @@ fn measure_listing_costs() {
     for i in 0..n {
         let _ = fs::remove_file(dir.join(format!("f{i:05}.fseg")));
     }
+}
+
+/// The store takes its lease from the authority it was given (`Backends::authority`, plan
+/// Task 6): a double that counts its contenders and hands out a test lease at epoch 7. The
+/// store commits and exports at that epoch, and no lease file appears in the folder.
+#[test]
+fn a_store_takes_its_lease_from_the_authority_it_was_given() {
+    use fin_store::lease::LeaseState;
+    use fin_store::lease::authority::{
+        FixedLease, HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope, Observed,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[derive(Debug, Default)]
+    struct Counting(AtomicUsize);
+    struct HandsOut;
+    impl LeaseContender for HandsOut {
+        fn try_acquire(
+            &mut self,
+            _floor: &mut dyn FnMut() -> Result<u64, fin_store::lease::LeaseLost>,
+        ) -> Result<Box<dyn HeldLease>, LeaseState> {
+            Ok(Box::new(FixedLease::new(7, true)))
+        }
+        fn takeover(
+            &mut self,
+            _confirm: bool,
+            _floor: &mut dyn FnMut() -> Result<u64, fin_store::lease::LeaseLost>,
+        ) -> Result<Box<dyn HeldLease>, CoreError> {
+            Ok(Box::new(FixedLease::new(7, true)))
+        }
+    }
+    impl LeaseAuthority for Counting {
+        fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
+            assert_eq!(*scope, LeaseScope::Project);
+            assert!(!who.server_id.is_empty());
+            self.0.fetch_add(1, SeqCst);
+            Box::new(HandsOut)
+        }
+        fn observe(&self, _scope: &LeaseScope) -> Observed {
+            Observed {
+                record_present: true,
+            }
+        }
+    }
+
+    let e = env();
+    let auth = Arc::new(Counting::default());
+    let mut opts = e.opts();
+    opts.backends.authority = Some(auth.clone());
+    let mut a = create(&e, "a", opts).unwrap();
+    assert_eq!(auth.0.load(SeqCst), 1, "one contender, at create");
+    assert_eq!(held_epoch(&a), Some(7));
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    let segs = segments(&e.dir);
+    assert_eq!(segs.len(), 1);
+    assert_eq!(segs[0].1.epoch(), 7, "written at the authority's epoch");
+    let on_disk: Vec<String> = walk(&e.dir).into_keys().collect();
+    assert!(!on_disk.iter().any(|k| lease_file(k)), "{on_disk:?}");
 }

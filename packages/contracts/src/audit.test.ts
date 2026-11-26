@@ -22,6 +22,17 @@ describe("audit details", () => {
     expect(auditDetailsValid("consent.change", { bytes: 1 })).toBe(false);
   });
 
+  test("media_folder_map_takes_the_folder_id_and_moved_never_its_root (#641)", () => {
+    const folderId = "01jf0000000000000000000007";
+    expect(auditDetailsValid("media.folder.map", { folderId })).toBe(true);
+    expect(auditDetailsValid("media.folder.map", { folderId, moved: true, rpc: "media.folder.map" })).toBe(true);
+    for (const bad of [{ root: "/srv/shoot" }, { rootPath: "/srv/shoot" }, { path: "a.mov" }, { folderId: "shoot" }, { moved: false }, { libraryId: folderId }]) {
+      expect(auditDetailsValid("media.folder.map", bad), JSON.stringify(bad)).toBe(false);
+    }
+    // The fields are the folder kind's own.
+    expect(auditDetailsValid("library.add", { folderId })).toBe(false);
+  });
+
   test("plugin_and_registry_kinds_take_ids_a_version_and_a_risk_only", () => {
     const kinds = AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry."));
     expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "plugin.update", "plugin.remove", "plugin.enable", "plugin.disable", "plugin.revoke", "plugin.grant", "registry.add", "registry.remove", "registry.trust", "registry.forget", "registry.verifyFail"]));
@@ -63,6 +74,12 @@ describe("audit details", () => {
     expect(auditDetailsValid("hook.block", row)).toBe(true);
     expect(auditDetailsValid("hook.block", { ...row, event: "PostCommand", after: true })).toBe(true);
     expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: "managed.unreadable", layer: "managed" })).toBe(true);
+    // A trusted project whose hooks were not read in time (#781); no other suffix.
+    expect(auditDetailsValid("hook.block", { event: "PreCommand", hookId: "project.late", layer: "project", projectId: id })).toBe(true);
+    expect(auditDetailsValid("hook.block", { event: "PreCommand", hookId: "project.slow", layer: "project" })).toBe(false);
+    // A plugin's stand-in (`plugin:<id>/.manifest`, #192), and nothing else with a dot.
+    expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: ".manifest", layer: "plugin", pluginId: "@acme/guard" })).toBe(true);
+    expect(auditDetailsValid("hook.block", { event: "PreMerge", hookId: ".other", layer: "plugin" })).toBe(false);
     expect(auditDetailsValid("hook.block", { event: "JobDone", hookId: "x", layer: "plugin" })).toBe(true);
     // A plugin handler's row names its plugin (7F Task 10); never a version or a free word there.
     expect(auditDetailsValid("hook.block", { event: "PreCommand", hookId: "guard", layer: "plugin", pluginId: "@test/probe", projectId: id })).toBe(true);

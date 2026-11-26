@@ -10,6 +10,9 @@
 //!    could only say "held", and every probe write is an upload.
 //! 2. Read `lease.json` uncached:
 //!    - **missing**, no claims → free;
+//!    - **empty** (a publish without hard links that never moved its record in,
+//!      [`publish`]) → like missing beside claims, aged by the newest of the claims and the
+//!      file itself, also without claims ([`Contender::no_record`]);
 //!    - **missing** beside claims → held (spec §3.5). Its age is the newest claim's mtime in
 //!      server time: an acquirer that crashed between claim and record would otherwise hold
 //!      the folder forever (inferred; see [`Contender`]). When the newest claim is our own
@@ -53,9 +56,10 @@
 //!    record, the same damaged bytes); else delete our claim and back off.
 //! 4. Write ours (epoch, heartbeat 0, stamped with server time). When it was missing: staged
 //!    whole in a temp file, then published without replacing ([`publish`]: a hard link, or
-//!    `MoveFileExW` on Windows, else `create_new`; the file server decides, so a `lease.json`
-//!    hidden by Windows' not-found cache still wins, and where hard links work a crash never
-//!    leaves a partial record). Else in place.
+//!    `MoveFileExW` on Windows, else the name by `create_new` and the record renamed over it;
+//!    the file server decides, so a `lease.json` hidden by Windows' not-found cache still
+//!    wins, and a crash never leaves a partial record). An empty one judged stale: the staged
+//!    record renamed over it. Else in place.
 //!    If the write fails, put back what was there (a record we created is removed), delete
 //!    our claim and back off. A claim name still pending deletion (Windows) is retried
 //!    briefly ([`claim::claim_next`]).
@@ -68,6 +72,7 @@ use std::time::Instant;
 
 use fin_core::CoreError;
 
+mod missing;
 mod own_lost;
 mod publish;
 mod take;
@@ -76,7 +81,7 @@ use super::clock::{ProbeSample, ServerClock};
 use super::record::{self, LeaseRecord, Seen};
 use super::refusal::refused;
 use super::registry::{self, Mine};
-use super::{Lease, LeaseState, Params, ServerLock, claim, server_lock, valid_server_id};
+use super::{Lease, LeaseLost, LeaseState, Params, ServerLock, server_lock, valid_server_id};
 use own_lost::OwnLost;
 
 /// A server that wants the lease of one folder. Keep one across attempts: staleness needs two
@@ -134,12 +139,15 @@ struct Evidence {
 enum Fingerprint {
     Record(LeaseRecord),
     Claims(Vec<u64>),
+    Placeholder(Vec<u64>),
 }
 
 /// What [`Contender::take`] expects to replace.
 #[derive(Debug, Clone)]
 enum Expected {
     Missing,
+    /// An empty `lease.json` ([`Seen::Placeholder`]).
+    Placeholder,
     Record(LeaseRecord),
     Corrupt(Vec<u8>),
 }
@@ -204,26 +212,30 @@ impl Contender {
         self
     }
 
-    /// One attempt: takes a free lease, our own stopped one, or (where
-    /// [`Params::auto_takeover`]) a confirmed-stale one. Otherwise why not: `HeldElsewhere`,
-    /// `Stale` (sync folders: ask the user), or `Lost` when the folder cannot be reached.
-    /// After success, import before writing (module docs of [`super`]).
-    pub fn try_acquire(&mut self) -> Result<Lease, LeaseState> {
+    /// [`Contender::try_acquire`], asking `floor` for the data's highest epoch before a claim.
+    pub(crate) fn try_acquire_with(
+        &mut self,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
+    ) -> Result<Lease, LeaseState> {
         match self
             .observe(true)
             .map_err(|reason| LeaseState::Lost { reason })?
         {
-            Verdict::Free => self.take(Expected::Missing),
+            Verdict::Free => self.take(Expected::Missing, floor),
             Verdict::Leftover(r) => {
                 self.leftover = true;
-                self.take(Expected::Record(r))
+                self.take(Expected::Record(r), floor)
             }
-            Verdict::Released(r) if self.params.auto_takeover => self.take(Expected::Record(r)),
+            Verdict::Released(r) if self.params.auto_takeover => {
+                self.take(Expected::Record(r), floor)
+            }
             Verdict::Released(r) => Err(LeaseState::Stale {
                 holder: released_by(&r),
                 epoch: r.epoch,
             }),
-            Verdict::Stale { expected, .. } if self.params.auto_takeover => self.take(expected),
+            Verdict::Stale { expected, .. } if self.params.auto_takeover => {
+                self.take(expected, floor)
+            }
             Verdict::Stale { holder, epoch, .. } => Err(LeaseState::Stale { holder, epoch }),
             Verdict::Held { .. } if let Some(own) = self.own_lost.take() => Err(LeaseState::Lost {
                 reason: own.reason(&self.params),
@@ -238,16 +250,12 @@ impl Contender {
         }
     }
 
-    /// `fin project takeover [--confirm]`: like [`Contender::try_acquire`], and also
-    /// - with `confirm` on a sync folder: takes the lease whatever its state (the lease is
-    ///   advisory there; the user has said the other machine stopped);
-    /// - with `confirm` anywhere: replaces a damaged `lease.json`.
-    ///
-    /// Otherwise `LEASE_TAKEOVER_REFUSED` with `details.reason`: `CONFIRM_REQUIRED` (sync),
-    /// `HELD` (a live holder), `STALE_UNCONFIRMED` (looks stopped; the confirming probe comes
-    /// ≥ 5 s after the first), `CONTENDED` (another server is acquiring) or `UNAVAILABLE`
-    /// (the folder cannot be reached). After success, import before writing.
-    pub fn takeover(&mut self, confirm: bool) -> Result<Lease, CoreError> {
+    /// [`Contender::takeover`], asking `floor` for the data's highest epoch before a claim.
+    pub(crate) fn takeover_with(
+        &mut self,
+        confirm: bool,
+        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
+    ) -> Result<Lease, CoreError> {
         let auto = self.params.auto_takeover;
         let verdict = self
             .observe(false)
@@ -257,9 +265,9 @@ impl Contender {
         self.own_claim = own.map(|o| o.epoch);
         let own_text = |sync_text: &str| own.map(|o| format!("{}; {sync_text}", o.what()));
         let taken = match verdict {
-            Verdict::Free => self.take(Expected::Missing),
-            Verdict::Leftover(r) => self.take(Expected::Record(r)),
-            Verdict::Released(r) if auto || confirm => self.take(Expected::Record(r)),
+            Verdict::Free => self.take(Expected::Missing, floor),
+            Verdict::Leftover(r) => self.take(Expected::Record(r), floor),
+            Verdict::Released(r) if auto || confirm => self.take(Expected::Record(r), floor),
             Verdict::Released(r) => {
                 return Err(refused(
                     "CONFIRM_REQUIRED",
@@ -267,7 +275,7 @@ impl Contender {
                     Some((&released_by(&r), r.epoch, None)),
                 ));
             }
-            Verdict::Stale { expected, .. } if auto || confirm => self.take(expected),
+            Verdict::Stale { expected, .. } if auto || confirm => self.take(expected, floor),
             Verdict::Stale { holder, epoch, .. } => {
                 return Err(refused(
                     "CONFIRM_REQUIRED",
@@ -284,7 +292,9 @@ impl Contender {
                 expected,
                 why,
             } => match expected {
-                Some(e) if confirm && (!auto || matches!(e, Expected::Corrupt(_))) => self.take(e),
+                Some(e) if confirm && (!auto || matches!(e, Expected::Corrupt(_))) => {
+                    self.take(e, floor)
+                }
                 Some(_) if !auto => {
                     return Err(refused(
                         "CONFIRM_REQUIRED",
@@ -374,30 +384,8 @@ impl Contender {
             }
         };
         match seen {
-            Seen::Missing => {
-                let claims = claim::list(&self.dir)
-                    .map_err(|e| format!("cannot list {}: {e}", self.dir.display()))?;
-                let Some(newest) = claims.last() else {
-                    self.evidence = None;
-                    return Ok(Verdict::Free);
-                };
-                let holder =
-                    claim::owner(&self.dir, newest.epoch).unwrap_or_else(|| "unknown".to_string());
-                let age = server_now.zip(newest.server_ms).map(|(n, m)| n - m);
-                if holder == self.server_id {
-                    self.own_lost = self.own_claim_lost(newest.epoch);
-                }
-                let seen = Fingerprint::Claims(claims.iter().map(|c| c.epoch).collect());
-                Ok(self.judge(
-                    seen,
-                    at,
-                    counts,
-                    age,
-                    holder,
-                    newest.epoch,
-                    Expected::Missing,
-                ))
-            }
+            Seen::Missing => self.no_record(false, at, counts, server_now),
+            Seen::Placeholder => self.no_record(true, at, counts, server_now),
             Seen::Corrupt(bytes) => {
                 self.evidence = None;
                 Ok(unknown(

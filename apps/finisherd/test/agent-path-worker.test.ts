@@ -4,6 +4,8 @@
 // does not answer is a FIFO here: opening it for reading blocks in the kernel until a writer comes
 // (`support/path-worker-fifo.ts`, the real job behind that one blocking step: a request naming a
 // `fifo-*` file). Each timed step prewarms the worker first: a job's deadline counts its load too.
+// The queue's bounds (#576) are timed on one thread (`poolMax: 1`, the `client` default); the pool
+// itself (#530) is tested with its own size.
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +18,7 @@ import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { hostEnv } from "../src/agent/cli-paths.ts";
 import { guardJob, type PathJob } from "../src/agent/path-job.ts";
-import { GUARD_DEADLINE_MS, PathWorker, QUEUE_MS, STUCK_MAX } from "../src/agent/path-worker.ts";
+import { GUARD_DEADLINE_MS, PathWorker, POOL_MAX, QUEUE_MS, STUCK_MAX } from "../src/agent/path-worker.ts";
 import { type ProviderRequest, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 
@@ -74,7 +76,7 @@ function release(f: string): boolean {
 }
 const client = (o: ConstructorParameters<typeof PathWorker>[0] = {}) => {
   // A load is not what these tests time: on a busy host it may take longer than their deadlines.
-  const c = new PathWorker({ entry: FIFO_ENTRY, startMs: 20_000, ...o });
+  const c = new PathWorker({ entry: FIFO_ENTRY, startMs: 20_000, poolMax: 1, ...o });
   clients.push(c);
   return c;
 };
@@ -84,10 +86,18 @@ async function rule(): Promise<CliHomeRule> {
 const read = (r: CliHomeRule, input: Record<string, unknown>): ProviderRequest => ({ tool: "Read", input, cliHome: r, workspace: { real: ws, given: ws } });
 const blocked = (r: CliHomeRule, f: string) => read(r, { file_path: f });
 const ordinary = (r: CliHomeRule) => read(r, { file_path: join(ws, "a.txt") });
+/**
+ * Waits until `ok()` answers true, asserting the answer it saw. Never asks once more: a look may act
+ * (`release` lets a FIFO's reader go, and a second look then finds none waiting, ENXIO).
+ */
 const until = async (ok: () => boolean) => {
   const end = Date.now() + 10_000;
-  while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
-  expect(ok()).toBe(true);
+  let seen = ok();
+  while (!seen && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 10));
+    seen = ok();
+  }
+  expect(seen).toBe(true);
 };
 
 describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
@@ -144,11 +154,32 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     const plan = { ...session, mode: "plan" } as Session;
     expect(await Effect.runPromise(perms.explain(plan, { tool: "Write", input: { file_path: join(ws, "b.txt") }, workspace: { real: ws, given: ws } }))).toMatchObject({ decision: "deny", reason: "mode" });
     expect(Date.now() - t0).toBeLessThan(deadlineMs);
-    // Once one of them exits, requests are answered again.
-    await until(() => release(each[0]!));
-    await until(() => paths.stuck === STUCK_MAX - 1);
+    // Once one of them exits, requests are answered again. (Under load a job can be cut between its
+    // marker and its `open`: that thread exits on its own, so any blocked one is let go.)
+    await until(() => each.some((f) => release(f)));
+    await until(() => paths.stuck < STUCK_MAX);
     expect(await paths.prewarm()).toBe(true);
     expect(await Effect.runPromise(perms.explain(session, ordinary(r)))).toMatchObject({ decision: "allow" });
+  });
+
+  test("a pool: a job stuck on a dead mount holds one thread, the healthy jobs run beside it (#530)", async () => {
+    const r = await rule();
+    // A wide run bound: the order is what is tested, never the time another thread takes to load.
+    const paths = client({ poolMax: POOL_MAX, deadlineMs: 5_000 });
+    const perms = providerPermissions({ rules: source, dirOf: () => undefined, platform: HOST, paths });
+    expect(await paths.prewarm()).toBe(true);
+    const f = fifo();
+    let settled = false;
+    const stuck = Effect.runPromise(perms.explain(session, blocked(r, f))).finally(() => (settled = true));
+    await until(() => existsSync(`${f}.entered`));
+    // Healthy jobs behind it are answered by another thread while it still waits.
+    const healthy = await Promise.all(Array.from({ length: 3 }, () => Effect.runPromise(perms.explain(session, ordinary(r)))));
+    for (const e of healthy) expect(e).toMatchObject({ decision: "allow" });
+    expect(settled).toBe(false);
+    // Let go, the stuck one finishes its own job.
+    await until(() => release(f));
+    expect(await stuck).not.toMatchObject({ rule: "cliHome.unresolvable" });
+    expect(paths.stuck).toBe(0);
   });
 
   test("inventoryWritable names its folder through the worker", async () => {
@@ -554,18 +585,19 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(r.err).toContain("instead of exit code 0");
   }, 30_000);
 
-  test("a process holding a stuck path probe exits by SIGKILL, not a hang", async () => {
+  test("a process holding a stuck rule-folder resolution exits by SIGKILL, not a hang", async () => {
     const f = fifo();
-    // The probe's `realpath` sits in a libuv pool thread's `open` of the FIFO, which Node joins at
-    // exit. Its pending request also keeps the loop alive, so the child exits as finisherd does on a
-    // signal or a failure (`runMain`: `process.exit(code)`); a drained loop never comes (`.work`).
+    // The resolution's `realpath` sits in a libuv pool thread's `open` of the FIFO, which Node joins
+    // at exit. Its pending request also keeps the loop alive, so the child exits as finisherd does on
+    // a signal or a failure (`runMain`: `process.exit(code)`); a drained loop never comes (`.work`).
     const r = await child("probe", [
       `import { writeSync } from "node:fs";`,
       `import { open } from "node:fs/promises";`,
       `import { hostEnv } from ${src("cli-paths.ts")};`,
-      `import { answered } from ${src("path-probe.ts")};`,
+      `import { resolveFolders } from ${src("path-folders.ts")};`,
       `const env = { ...hostEnv(), realpathAsync: async (p) => { await (await open(${JSON.stringify(f)}, "r")).close(); return p; } };`,
-      `writeSync(1, JSON.stringify({ answered: await answered([${JSON.stringify(join(ws, "a.txt"))}], env) }));`,
+      `const dir = ${JSON.stringify(ws)};`,
+      `writeSync(1, JSON.stringify({ answered: (await resolveFolders(new Set([dir]), env)).get(dir) !== undefined }));`,
       `process.exit(3);`,
     ]);
     expect(JSON.parse(r.out)).toEqual({ answered: false });
@@ -624,14 +656,14 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(r.err).not.toContain("SIGKILL");
   }, 30_000);
 
-  test("a graceful exit waits for a healthy running path probe (#615)", async () => {
+  test("a graceful exit waits for a healthy running rule-folder resolution (#615)", async () => {
     const r = await child("quiesce-probe", [
       `import { writeSync } from "node:fs";`,
       `import { quiesce } from ${src("exit-guard.ts")};`,
       `import { hostEnv } from ${src("cli-paths.ts")};`,
-      `import { answered } from ${src("path-probe.ts")};`,
+      `import { resolveFolders } from ${src("path-folders.ts")};`,
       `const env = { ...hostEnv(), realpathAsync: async (p) => { await new Promise((r) => setTimeout(r, 30)); return p; } };`,
-      `void answered([${JSON.stringify(join(ws, "a.txt"))}], env);`,
+      `void resolveFolders(new Set([${JSON.stringify(ws)}]), env);`,
       `writeSync(1, JSON.stringify({ quiet: await quiesce() }));`,
       `process.exit(3);`,
     ]);

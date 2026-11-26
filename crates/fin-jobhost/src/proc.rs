@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use fin_jobs::codec::{self, Line, MAX_LINE};
+use fin_jobs::qos::QosClass;
 use fin_jobs::{HostMsg, JobError, WorkerMsg};
 
 use crate::exit::{ExitReason, MAX_STDERR_LINE, RawExit, Tail};
@@ -48,7 +49,7 @@ impl Gauge {
         self.eof.load(Ordering::Acquire)
     }
 
-    fn set_eof(&self) {
+    pub(crate) fn set_eof(&self) {
         self.eof.store(true, Ordering::Release);
     }
 
@@ -80,13 +81,20 @@ impl Read for Gauged {
 /// What the timers and the kills look at.
 pub(crate) struct ProcState {
     pub hello: bool,
-    /// The job last started on it (`send(start)`).
+    /// The job last started on it (`send(start)`) or attached to it (`send(attach)`).
     pub job: Option<String>,
     pub watch: Option<Watch>,
     pub watch_gen: u64,
+    /// Its QoS class for the hung clock (spec 5 §6.2, Gitea #84): `hung_ms` scales with it.
+    pub qos: QosClass,
+    /// The hung check's chain: a `promote` starts a new one at the shorter limit.
+    pub hung_gen: u64,
     pub last_progress: Instant,
     /// The reason it will be reported with, once the host decided to kill it.
     pub kill: Option<ExitReason>,
+    /// The protocol error its stdout reader saw, its kill posted: the reason should it exit
+    /// before the kill marks one.
+    pub broke: Option<ExitReason>,
     pub exited: bool,
     /// The waiter released its pid (`waitpid`; not a Unix leader): the pid may be reused.
     pub reaped: bool,
@@ -147,8 +155,11 @@ impl Proc {
                 job: None,
                 watch: None,
                 watch_gen: 0,
+                qos: QosClass::Default,
+                hung_gen: 0,
                 last_progress: started,
                 kill: None,
+                broke: None,
                 exited: false,
                 reaped: false,
                 abandoned: false,
@@ -282,9 +293,14 @@ pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, ex
                 }
             }
             Frame::Fail(reason) => {
+                p.state().broke = Some(reason.clone());
                 if let Some(i) = inner.upgrade() {
                     i.kill_for(p.id, reason);
                 }
+                // The pipe stays open until the kill lands, its lines dropped: closed, the
+                // worker's next write would end it on EPIPE before the kill, and its own exit
+                // would hide the protocol error.
+                let _ = io::copy(&mut r, &mut io::sink());
                 break;
             }
         }

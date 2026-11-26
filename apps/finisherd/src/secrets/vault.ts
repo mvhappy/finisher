@@ -14,14 +14,15 @@
 //   keychain that unlocks later never strands secrets in the files; and when the keychain that
 //   holds this environment's secrets does not answer (locked, absent), the server starts
 //   **without** an identity key or a usable secret box (`SECRETS_KEYCHAIN_UNAVAILABLE`), never
-//   reading the missing key as lost. Asking for another store (`FIN_SECRETS`, a key file) moves
-//   to it, and a key not found there is then a rotation.
+//   reading the missing key as lost. Asking for another store (`FIN_SECRETS`, a key file)
+//   switches to it, copying nothing: a key not found there is then a rotation, and a new data
+//   key leaves provider keys sealed before unreadable.
 // - At start a missing key is made, recorded, then stored: a crash in between is read as a lost
 //   key at the next start. A rotation or reset of a live key is staged, committed, promoted
 //   (`ServerSecrets.stageIdentity`, `recoverStaged`).
 // - The PEM goes only to the TLS context (Task 10); it is never logged.
 import { join } from "node:path";
-import { generateIdentityKey, identityKey, type IdentityKey, spkiPin, Vault, type VaultBackend } from "@finisher/fin-node";
+import { generateIdentityKey, identityKey, type IdentityKey, keychainAtStart, keychainWait, spkiPin, Vault, type VaultBackend } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import type { DeviceStore } from "../auth/devices.ts";
 import { ensurePrivateDir } from "../config.ts";
@@ -46,6 +47,8 @@ export interface ServerSecrets {
   readonly box: SecretBox;
   /** `server.status` warnings about where secrets are kept. */
   readonly warnings: () => ReadonlyArray<Record<string, unknown>>;
+  /** Why `identity` is unavailable: the vault's reason for the keychain that holds it ([`keychainMissing`]). */
+  readonly missing?: string;
   /**
    * A change of key or environment is **staged, committed, promoted** (review of Task 5), so a
    * crash leaves the old state or the new one, never a server that refuses to start:
@@ -148,10 +151,7 @@ export function secretsWarnings(backend: VaultBackend): ReadonlyArray<Record<str
         backend.kind === "fileWrapped"
           ? "the server keeps its secrets in encrypted files in its data folder"
           : "the server keeps its secrets in files in its private data folder: that folder's permissions are their only protection",
-      fix:
-        backend.reason === "keychainLocked"
-          ? "Unlock the system keychain and restart the server to keep secrets there."
-          : "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.",
+      fix: fileStoreFix(backend.reason),
     },
   ];
 }
@@ -169,8 +169,13 @@ export function recoverStaged(vault: Vault, recordedSpki: string | undefined): "
   const read = (name: string): Buffer | undefined => {
     try {
       return vault.get(name);
-    } catch {
-      // Sealed for another environment (a reset that never committed), or damaged.
+    } catch (e) {
+      // Only an entry that does not open is unreadable: sealed for another environment (a
+      // reset that never committed), or damaged. Anything else (a keychain that does not
+      // answer, #76: a dialog, waited on at start, a refused one, locked, absent; a file store
+      // that cannot be read) is no unreadable entry: dropping it would lose a committed key.
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code !== "SECRET_CORRUPT" && code !== "SECRETS_KEY_INVALID") throw e;
       unreadable = true;
       return undefined;
     }
@@ -208,10 +213,43 @@ function unavailableBox(reason: string): SecretBox {
       "SECRET_STORE_UNAVAILABLE",
       "the system keychain that holds this server's secrets does not answer",
       { reason },
-      "Unlock the system keychain, then restart the server.",
+      keychainFix(reason),
     );
   };
   return { seal: refuse, open: refuse };
+}
+
+/** What the person does when the keychain holding the secrets does not answer for `reason` (the vault's). */
+export function keychainFix(reason: string | undefined): string {
+  // macOS, past the deadline (#76): most likely a Keychain dialog, which may be the locked
+  // keychain's password prompt (no Always Allow there), or a slow `securityd`.
+  return reason === "keychainPrompt"
+    ? "If a Keychain dialog is showing on this Mac, unlock or answer it; then restart the server."
+    : "Unlock the system keychain, then restart the server.";
+}
+
+/**
+ * The details and fix of `SECRET_STORE_UNAVAILABLE` while the identity key is unavailable
+ * (`ServerSecrets.missing`: the vault's reason, #76), for every path that needs the key.
+ */
+export function identityUnavailable(reason: string | undefined): { details: Record<string, unknown>; fix: string } {
+  return { details: reason === undefined ? {} : { reason }, fix: keychainFix(reason) };
+}
+
+/**
+ * `SECRETS_FILE_STORE`'s fix. The file store chosen at a first start sticks (`meta.secretsBackend`;
+ * `auto` stays on it), so a restart never changes it. `FIN_SECRETS=keychain` moves nothing: it
+ * starts a new, empty store in the keychain, so the identity key is new (a rotation: paired
+ * devices pair again) and so is the data key (`vault-box.ts`), under which provider keys sealed
+ * before no longer open (`SECRET_CORRUPT`: set them again); the old files stay on disk.
+ */
+function fileStoreFix(reason: string | undefined): string {
+  const start =
+    "start the server with FIN_SECRETS=keychain: that starts a new store in the keychain, with a new identity key (paired devices pair again) and stored provider keys to set again; the old files under secrets/ stay on disk.";
+  const stays = "The secrets stay in these files when the server restarts.";
+  if (reason === "keychainLocked") return `${stays} To use the system keychain instead, unlock it and ${start}`;
+  if (reason === "keychainPrompt") return `${stays} To use the system keychain instead, unlock or answer any Keychain dialog showing on this Mac and ${start}`;
+  return "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.";
 }
 
 /** `server.status`'s warning while the keychain recorded as holding the secrets does not answer (`reason`: the vault's). */
@@ -220,7 +258,7 @@ export function keychainWarning(reason: string): Record<string, unknown> {
     code: "SECRETS_KEYCHAIN_UNAVAILABLE",
     details: { reason },
     message: "the system keychain that holds this server's identity and secrets does not answer: paired devices, remote access and stored provider keys are unavailable",
-    fix: "Unlock the system keychain, then restart the server.",
+    fix: keychainFix(reason),
   };
 }
 
@@ -234,7 +272,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
     // The keychain holds this environment's secrets and does not answer: never a rotation.
     const warning = keychainWarning(reason);
     const refuse = (): never => {
-      throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, "Unlock the system keychain, then restart the server.");
+      throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, keychainFix(reason));
     };
     return {
       vault,
@@ -242,6 +280,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
       identity: undefined,
       box: unavailableBox(reason),
       warnings: () => [warning],
+      missing: reason,
       stageIdentity: refuse,
       promoteIdentity: refuse,
       stageEnv: refuse,
@@ -299,4 +338,132 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
     },
   };
   return secrets;
+}
+
+/** How long a start waits on a Keychain dialog (#76) before it gives up as before. */
+export const KEYCHAIN_WAIT_MS = 10 * 60_000;
+/** How often the start says it is still waiting. */
+export const KEYCHAIN_NOTE_MS = 30_000;
+/** One slice of the wait: the start yields to the event loop between slices, so a signal stops it. */
+const KEYCHAIN_SLICE_MS = 250;
+
+/** What a start's wait on the keychain uses (tests inject them). */
+export interface KeychainWaitIo {
+  /** Remembers keychain calls past their deadline while the start runs (fin-node `keychainAtStart`). */
+  readonly remember: (on: boolean) => void;
+  /**
+   * Waits at most `ms` for a keychain call a person may be answering (fin-node `keychainWait`):
+   * `answered`, `waiting`, or `idle` when none waits (nothing to wait for).
+   */
+  readonly wait: (ms: number) => "answered" | "waiting" | "idle";
+  readonly write: (line: string) => void;
+  readonly now: () => number;
+  /** Lets the event loop run (signals, timers) between slices. */
+  readonly yieldNow: () => Promise<void>;
+}
+
+const defaultWaitIo: KeychainWaitIo = {
+  remember: (on) => keychainAtStart(on),
+  wait: (ms) => keychainWait(ms),
+  write: (line) => void process.stderr.write(line),
+  now: () => Date.now(),
+  yieldNow: () => new Promise((resolve) => setImmediate(resolve)),
+};
+
+/** The reason a keychain call at start failed with, when it is `SECRET_STORE_UNAVAILABLE`. */
+function unavailableReason(e: unknown): string | undefined {
+  const err = e as { code?: unknown; details?: { reason?: unknown } } | null;
+  return err?.code === "SECRET_STORE_UNAVAILABLE" && typeof err.details?.reason === "string" ? err.details.reason : undefined;
+}
+
+/**
+ * [`openSecrets`] at a server's start, waiting on a Keychain dialog (#76): a keychain probe or
+ * read past its 2 s deadline on macOS (`keychainPrompt`) is most likely a dialog, which answers
+ * only the request that raised it (an "Always Allow" given after the process exited does not
+ * stick). So instead of exiting, the start prints the hint and keeps waiting on that same call
+ * (fin-node remembers calls during the start, `keychainAtStart`: it keeps the call running, so
+ * no second call, no second dialog), saying so at most every 30 s, then opens again, taking its
+ * answer: allowed, the start continues (the hint again if the next call prompts too); refused,
+ * it fails as any keychain error does. A `keychainPrompt` with no call waiting (a write past its
+ * deadline: writes are never remembered) fails at once as before: writing again could store a
+ * second identity key behind the first. It gives up after [`KEYCHAIN_WAIT_MS`] (10 min) as before
+ * (a session that cannot show a dialog, SSH or a LaunchDaemon, must not hang for good), and
+ * `signal` (SIGINT/SIGTERM interrupting the start) stops the wait at once. Elsewhere a deadline
+ * is `keychainAbsent` and nothing waits.
+ */
+export async function openSecretsAtStart(
+  deps: OpenSecretsDeps,
+  signal?: AbortSignal,
+  io: KeychainWaitIo = defaultWaitIo,
+  open: (deps: OpenSecretsDeps) => ServerSecrets = openSecrets,
+): Promise<ServerSecrets> {
+  io.remember(true);
+  try {
+    return await waitingOpen(deps, signal, io, open);
+  } finally {
+    // An interrupted start stops remembering here, once the loop sees the abort (at most one
+    // 250 ms slice after the signal).
+    io.remember(false);
+  }
+}
+
+async function waitingOpen(
+  deps: OpenSecretsDeps,
+  signal: AbortSignal | undefined,
+  io: KeychainWaitIo,
+  open: (deps: OpenSecretsDeps) => ServerSecrets,
+): Promise<ServerSecrets> {
+  const started = io.now();
+  let hinted = false;
+  let noted = started;
+  for (;;) {
+    // Past the cap, the start ends as it did before the wait: `auto` without its secrets, else
+    // the error.
+    let giveUp: () => ServerSecrets;
+    try {
+      const secrets = open(deps);
+      // `auto` on a keychain that holds the secrets: past the deadline it starts without them.
+      if (secrets.missing !== "keychainPrompt") return secrets;
+      giveUp = () => secrets;
+    } catch (e) {
+      if (unavailableReason(e) !== "keychainPrompt") throw e;
+      giveUp = () => {
+        throw e;
+      };
+    }
+    if (io.now() - started >= KEYCHAIN_WAIT_MS) return giveUp();
+    // Nothing a person could answer (a write past its deadline): fail as before the wait.
+    const first = io.wait(0);
+    if (first === "idle") return giveUp();
+    if (first === "answered") {
+      hinted = false;
+      continue;
+    }
+    if (!hinted) {
+      hinted = true;
+      io.write(
+        'finisherd: SECRET_STORE_UNAVAILABLE: the system keychain cannot be used now {"reason":"keychainPrompt"}\n' +
+          "finisherd: If a Keychain dialog is showing on this Mac, unlock or answer it (an access dialog's Always Allow lets the server in from now on); the server continues once it is answered. Ctrl+C stops it.\n",
+      );
+    }
+    for (;;) {
+      const waited = io.wait(KEYCHAIN_SLICE_MS);
+      if (waited === "idle") return giveUp();
+      if (waited === "answered") {
+        // A call answered: should the next open prompt again, it is another dialog (another
+        // item), so the hint is printed again.
+        hinted = false;
+        break;
+      }
+      await io.yieldNow();
+      if (signal?.aborted) throw signal.reason ?? new Error("interrupted");
+      const now = io.now();
+      if (now - started >= KEYCHAIN_WAIT_MS) break;
+      if (now - noted >= KEYCHAIN_NOTE_MS) {
+        noted = now;
+        io.write(`finisherd: still waiting for the Keychain dialog (${Math.round((now - started) / 1000)} s)…\n`);
+      }
+    }
+    if (signal?.aborted) throw signal.reason ?? new Error("interrupted");
+  }
 }

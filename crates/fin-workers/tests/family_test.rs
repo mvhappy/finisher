@@ -1,6 +1,6 @@
 //! `fin-workers` with the `test` families, driven through the binary by a minimal host over
 //! pipes (5C-1 plan, Task 2).
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -204,7 +204,7 @@ fn run_start(s: Start) -> Proc {
     p
 }
 
-const TEST_KINDS: [&str; 17] = [
+const TEST_KINDS: [&str; 18] = [
     "test.sleep",
     "test.echo",
     "test.progressFlood",
@@ -222,6 +222,7 @@ const TEST_KINDS: [&str; 17] = [
     "test.exitAfterResult",
     "test.helper",
     "test.fail",
+    "test.qos",
 ];
 
 #[test]

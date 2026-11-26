@@ -32,7 +32,7 @@ import type { MediaRequestHandler } from "../media/http.ts";
 import { type ListenerPolicy, loopbackHosts, MAX_UNAUTHENTICATED, normalOrigin, PER_ADDRESS } from "../http/policy.ts";
 import type { Tickets } from "../auth/tickets.ts";
 import type { NonceSource } from "../http/front.ts";
-import type { ServerSecrets } from "../secrets/vault.ts";
+import { identityUnavailable, type ServerSecrets } from "../secrets/vault.ts";
 import { checkTlsFiles } from "./tls-files.ts";
 import { makeTicketedWebSocketServer, makeUpgradeCheck, type UpgradeResult, type WebSocketSlots } from "../upgrade.ts";
 import type { Routes } from "./routes.ts";
@@ -84,7 +84,10 @@ const startFailed = (code: string, message: string, details: Record<string, unkn
 /** The identity's self-signed certificate for the current routes, its pin and end. */
 function selfSigned(secrets: ServerSecrets, routes: Routes, listenHost: string): { key: string; cert: string; spki: string; notAfter: number } {
   const id = secrets.identity;
-  if (id === undefined) throw startFailed("SECRET_STORE_UNAVAILABLE", "the server's identity key is not available now", {}, "Unlock the system keychain, then restart the server.");
+  if (id === undefined) {
+    const { details, fix } = identityUnavailable(secrets.missing);
+    throw startFailed("SECRET_STORE_UNAVAILABLE", "the server's identity key is not available now", details, fix);
+  }
   const sans = [...routes.sans(), ...(listenHost === "0.0.0.0" || listenHost === "::" ? [] : [listenHost])];
   const cert = selfSignedCert(id.pem, sans, CERT_DAYS);
   return { key: id.pem, cert, spki: id.spki, notAfter: new X509Certificate(cert).validToDate.getTime() };

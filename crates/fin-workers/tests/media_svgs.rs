@@ -5,7 +5,7 @@
 //! sanitiser refuses is the layer's skip, never drawn, and so is one with no passing check
 //! (`LAYER_UNAVAILABLE {reason: svgUnchecked}`). `--replay --reference` draws the same job
 //! directory with the CPU reference (6D Task 25).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

@@ -37,11 +37,6 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-holdProbeClock();
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -369,6 +364,29 @@ describe("built-in workspace tools under the path rules", () => {
     expect(await Effect.runPromise(h.permissions.explain(other, { tool: "workspace_read", input: { path: join(proj, "workspace", "OTHER", "f2.txt") } }))).toMatchObject({ decision: "ask", rule: "txt" });
   });
 
+  test("a workspace card whose host path no rule can hold offers project alone, and the server refuses session as it lists: portableOnly, not notExact (#763)", async () => {
+    // iCloud's folder name: a `~` no rule can hold, so only the `${workspace}` name is remembered.
+    proj = join(dir, "com~apple~CloudDocs", "proj");
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const h = await builtinRun(rules, [], [result([["c1", "workspace_read", { path: "f1.txt" }]]), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    expect(card.subject).toMatchObject({ command: "tool:workspace_read(./f1.txt)", workspace: "real", portable: "tool:workspace_read(${workspace}/f1.txt)", rememberScopes: ["project"] });
+    expect(scopesOf(card)).toEqual(["project"]);
+    for (const scope of ["session", "projectLocal"] as const) {
+      const e = await Effect.runPromise(Effect.flip(h.approvals.answer(card.id, "allow", PERSON, scope)));
+      expect(e, scope).toMatchObject({ code: "INVALID_REQUEST", message: `approval ${card.id} names its file by a host path no rule can hold, only by its portable name: it can be remembered for project only, not ${scope}`, details: { field: "remember", reason: "portableOnly", scope } });
+    }
+    expect(store.approval(card.id)!.status).toBe("open");
+    await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "project"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    const file = JSON.parse(readFileSync(join(proj, "finisher.remembered.json"), "utf8")) as { portable: { command: string }[] };
+    expect(file.portable.map((e) => e.command)).toEqual(["tool:workspace_read(${workspace}/f1.txt)"]);
+  });
+
   test("other cards offer their scopes (a host path no project, #672); a card no rule could lift offers none (#592 item 5)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/a.txt" }, rule: "r", layer: "local" as const };
     expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)" }).rememberScopes).toEqual(["session", "projectLocal"]);
@@ -613,9 +631,14 @@ describe("ruledWorkspaceTools waiting on a card", () => {
   });
 
   test("the card is named by the injected platform: a Windows decided name is relative to the workspace on any host (#592)", async () => {
-    const r = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", wait: () => Effect.succeed("allow" as const) });
-    await r.tools.run({ ...CALL, cwd: "C:\\w\\S1" }, new AbortController().signal);
+    // The decision's own resolved workspace (`Explained.workspace`, #530 review): the card never resolves one.
+    const r = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", first: { workspace: "C:\\w\\S1" }, wait: () => Effect.succeed("allow" as const) });
+    await r.tools.run({ ...CALL, cwd: "C:\\w\\given" }, new AbortController().signal);
     expect(r.subjects[0]).toMatchObject({ command: "tool:workspace_read(./f.txt)", workspace: "real" });
+    // Without it (a decision whose workspace did not resolve), only the configured spelling names it.
+    const g = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", wait: () => Effect.succeed("allow" as const) });
+    await g.tools.run({ ...CALL, cwd: "C:\\w\\S1" }, new AbortController().signal);
+    expect(g.subjects[0]).toMatchObject({ command: "tool:workspace_read(./f.txt)", workspace: "given" });
   });
 
   test("an abort during the wait is SESSION_INTERRUPTED: the card is withdrawn and the call never runs", async () => {

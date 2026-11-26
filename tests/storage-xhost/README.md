@@ -34,7 +34,7 @@ into the spec.
   analyses the events.
 - `analyse.mjs` is the analyser, `analyse-history.mjs` its history checks and `analyse-edit4c.mjs`
   its 4C checks. `analyse.test.mjs`, `analyse-history.test.mjs` and `analyse-edit4c.test.mjs` are
-  their self-tests on synthetic rounds: `node --test tests/storage-xhost/`.
+  their self-tests on synthetic rounds: `node --test tests/storage-xhost/*.test.mjs`.
 
 ## Building
 

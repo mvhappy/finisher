@@ -9,13 +9,19 @@ pub use jpeg::{JpegMode, JpegOptions, Sampling, jpeg, jpeg_cmyk, jpeg_with};
 
 use super::icc::D50;
 
-/// Metadata a fixture carries: an ICC profile, raw EXIF (TIFF) data and (PNG only) an `sRGB`
-/// chunk.
+/// Metadata a fixture carries: an ICC profile, raw EXIF (TIFF) data and (PNG only) the `sRGB`,
+/// `cICP`, `gAMA` and `cHRM` chunks.
 #[derive(Debug, Clone, Default)]
 pub struct Meta {
     pub icc: Option<Vec<u8>>,
     pub exif: Option<Vec<u8>>,
     pub srgb: bool,
+    /// `cICP`: primaries, transfer, matrix, full-range flag.
+    pub cicp: Option<[u8; 4]>,
+    /// `gAMA`: the encoding exponent (0.45455 for a 2.2 display).
+    pub gama: Option<f64>,
+    /// `cHRM`: white, red, green and blue CIE xy.
+    pub chrm: Option<[[f64; 2]; 4]>,
 }
 
 /// How [`png_custom`] codes its samples: colour type, bit depth, `PLTE` (RGB triples) and
@@ -56,6 +62,11 @@ pub fn png_custom(
     info.trns = spec.trns.clone().map(Into::into);
     info.icc_profile = meta.icc.clone().map(Into::into);
     info.exif_metadata = meta.exif.clone().map(Into::into);
+    info.source_gamma = meta.gama.map(|g| png::ScaledFloat::new(g as f32));
+    info.source_chromaticities = meta.chrm.map(|[w, r, g, b]| {
+        let f = |p: [f64; 2]| (p[0] as f32, p[1] as f32);
+        png::SourceChromaticities::new(f(w), f(r), f(g), f(b))
+    });
     let mut out = Vec::new();
     let mut e = png::Encoder::with_info(&mut out, info).expect("a PNG header");
     if frames.len() > 1 {
@@ -68,13 +79,23 @@ pub fn png_custom(
     w.finish().expect("a PNG");
     if meta.srgb {
         // `png` writes `sRGB` or `iCCP`, never both: insert the chunk after `IHDR` by hand.
-        let mut chunk = vec![0, 0, 0, 1];
-        chunk.extend(b"sRGB\0");
-        let crc = crc32(&chunk[4..]);
-        chunk.extend(crc.to_be_bytes());
-        out.splice(33..33, chunk);
+        out.splice(33..33, chunk(b"sRGB", &[0]));
+    }
+    if let Some(c) = meta.cicp {
+        // `png` does not write `cICP`: after `IHDR` too.
+        out.splice(33..33, chunk(b"cICP", &c));
     }
     out
+}
+
+/// A PNG chunk: length, type, data and CRC.
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut c = (data.len() as u32).to_be_bytes().to_vec();
+    c.extend(kind);
+    c.extend(data);
+    let crc = crc32(&c[4..]);
+    c.extend(crc.to_be_bytes());
+    c
 }
 
 /// An 8-bit straight-alpha RGBA PNG.

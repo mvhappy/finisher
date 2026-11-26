@@ -9,7 +9,15 @@
 // and retires the workers spawned before it, so the look runs on a pinned worker. Everything
 // else (the plan hashes, the inputs, the render, moving the PNGs) is the kind's
 // (`jobs/kinds/media.look.ts`).
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+//
+// With `agents.frames` withholding frames for the project (#365, `held-frames.ts`), a look naming
+// `out` from an agent is refused `EXPORT_DESTINATION {reason: framesWithheld}` before anything
+// runs: an agent or MCP principal, or a person's principal from an agent session's process
+// (AM-Q6). A person keeps `out`; a look naming none goes to the server-only held folder. An
+// agent's look naming `out` while frames are sent leaves `{agentOut: true}` in its job's host
+// state, so the job refuses the folder too if frames are withheld by the time it moves them. An
+// agent's answer blanks the `file` of every frame in the held folder (`hideHeldFiles`).
+import { actsForAgent, type FinError, type JobOwner, type JobView } from "@finisher/contracts";
 import type { LookParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
@@ -17,7 +25,10 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { beforeGpuJob } from "./caps.ts";
+import { heldOutRefused, hideHeldFiles, type LookHost } from "./held-frames.ts";
+import type { AgentOrigin } from "../connections.ts";
 import { deadlineIn, waitLeft, within } from "./deadline.ts";
+import { lookWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** At most this many times in one look (`LOOK_MAX_TIMES`). */
@@ -39,6 +50,10 @@ export interface LookDeps extends MediaRpcDeps {
   readonly capabilities?: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   /** The deadline's length (tests); default [`LOOK_WAIT_MS`]. */
   readonly waitMs?: number;
+  /** Whether `agents.frames` withholds frames for a project now (#365, `held-frames.ts` `framesHeld`); absent: never. */
+  readonly framesHeld?: (projectId: string) => boolean;
+  /** The held-frames root's spellings (`heldFramesRoots`): an agent's answer names no file below them; absent: none. */
+  readonly heldRoots?: readonly string[];
 }
 
 export interface LookRequest {
@@ -125,15 +140,11 @@ function checkRequest(r: LookRequest): FinError | undefined {
 }
 
 /** A finished job's result, or its error. */
-/** The job's `LookResult` as the answer names it: its drawn `frames` as `stills` (#571). */
-function answerOf(result: unknown): unknown {
-  if (result === null || typeof result !== "object" || !("frames" in result)) return result;
-  const { frames, ...rest } = result as { frames: unknown };
-  return { stills: frames, ...rest };
-}
+/** The job's `LookResult` as the answer names it (`lookWire`: `frames` as `stills`, #571; #771's renames). */
+const answerOf = lookWire;
 
-function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(answerOf(job.result));
+function resultOf(job: JobView, hide: readonly string[]): Effect.Effect<unknown, FinError> {
+  if (job.state === "succeeded") return Effect.succeed(answerOf(hide.length === 0 ? job.result : hideHeldFiles(job.result, hide)));
   const e = job.error;
   return Effect.fail(
     e === undefined
@@ -145,13 +156,19 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
 /**
  * `media.look`. Errors: `PROJECT_NOT_FOUND`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (the timeline),
  * `INVALID_RANGE` (a time outside the timeline, too many times, a side out of range),
- * `INVALID_TIME` (a time that is not a rational), `EXPORT_DESTINATION`, then the job's own
+ * `INVALID_TIME` (a time that is not a rational), `EXPORT_DESTINATION` (`reason:
+ * framesWithheld`: an agent's `out` while frames are withheld, module docs), then the job's own
  * (`CODEC_UNAVAILABLE` is not one: it travels in `skipped`; `GPU_UNAVAILABLE`, `WORKER_*`, …).
+ * `origin`: the agent session's process the request came from whatever its principal, or a peer
+ * that could not be checked (the chain's, AM-Q6); `undefined` for a person's own.
  */
-export function look(deps: LookDeps, owner: JobOwner, req: LookRequest): Effect.Effect<unknown, FinError> {
+export function look(deps: LookDeps, owner: JobOwner, req: LookRequest, origin: () => AgentOrigin | undefined = () => undefined): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
     const bad = checkRequest(req);
     if (bad !== undefined) return yield* Effect.fail(bad);
+    const from = actsForAgent(owner) ? undefined : origin();
+    const agent = actsForAgent(owner) || from !== undefined;
+    if (req.out !== undefined && agent && deps.framesHeld?.(req.projectId) === true) return yield* Effect.fail(heldOutRefused(req.out, from));
     yield* deps.registry.ensure(req.projectId);
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main");
     const snap = yield* deps.registry.snapshot(req.projectId, branch);
@@ -196,12 +213,14 @@ export function look(deps: LookDeps, owner: JobOwner, req: LookRequest): Effect.
     // a failed ask).
     const deadline = deadlineIn(deps.waitMs ?? LOOK_WAIT_MS);
     yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId });
+    // An agent's folder: the job checks the setting again when it moves the frames (module docs).
+    const host: LookHost | undefined = req.out !== undefined && agent ? { agentOut: true } : undefined;
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId, ...(host === undefined ? {} : { host }) });
     // The job by its id, as every answer names a job (#571 item 4): `jobs.get` has its view.
     if (req.wait === false) return { job: job.id };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the look keeps running: ask for its result with its job id") : e)),
     );
-    return yield* resultOf(done as JobView);
+    return yield* resultOf(done as JobView, agent ? (deps.heldRoots ?? []) : []);
   });
 }

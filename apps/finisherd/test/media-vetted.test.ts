@@ -25,6 +25,7 @@ import { addLogRootSource, scrubLogText } from "../src/plugins/host/log.ts";
 import { rootsSignal, serverRootDirs } from "../src/plugins/host/roots.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 
 /** A 1×1 PNG. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
@@ -451,6 +452,30 @@ describe("the vetted-originals record (6E Task 25)", () => {
     const c = await commit(CONSOLE, [add(p)]);
     await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c));
     expect(vetted.get(engine.projectId, c.bindings.$a!)).toMatchObject({ path: file, fingerprint: p.fingerprint });
+  });
+
+  test("replayed_commit_on_a_stalled_volume_drops_the_row_and_vets_the_rest (#218, fail closed)", async () => {
+    const onNas = png(join(work, "nas", "a.png"));
+    const local = png(join(work, "home", "b.png"));
+    const pa = await probeAs(CONSOLE, onNas);
+    const pb = await probeAs(CONSOLE, local);
+    const c = await commit(CONSOLE, [add(pa, "$a"), add(pb, "$b")]);
+    expect(vetted.get(engine.projectId, c.bindings.$a!)).toBeDefined();
+    // The share holding the first file stops answering: its mount is stuck.
+    ORIGINAL_FS.setMounts(() => ["/", join(work, "nas")]);
+    let answer!: () => void;
+    // A call on the share's mount point marks the share.
+    void ORIGINAL_FS.call(join(work, "nas"), () => new Promise<void>((r) => (answer = r)), { deadlineMs: 50 }).catch(() => undefined);
+    try {
+      while (!ORIGINAL_FS.stuck().some((x) => x.mount === join(work, "nas"))) await new Promise((r) => setTimeout(r, 10));
+      // Replayed: the first row cannot be checked against its file now, so it is dropped; the second still is.
+      await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c));
+      expect(vetted.get(engine.projectId, c.bindings.$a!)).toBeUndefined();
+      expect(vetted.get(engine.projectId, c.bindings.$b!)).toMatchObject({ path: local, fingerprint: pb.fingerprint });
+    } finally {
+      answer();
+      ORIGINAL_FS.setMounts(undefined);
+    }
   });
 
   test("not_vetted_without_probe", async () => {

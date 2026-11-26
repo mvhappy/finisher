@@ -61,7 +61,8 @@ pub const SNAPSHOT_EVERY: u64 = 200;
 /// The current schema, created directly for a new project (no migrations). Migrations bring an
 /// older database to the same tables (`tests/migrations.rs` compares the two): the last columns
 /// of `snapshots` are written as migration 0012's `ALTER TABLE` leaves them, and so is its kind index and
-/// trigger (`m0012_schema9::SNAPSHOTS_KIND`).
+/// trigger (`m0012_schema9::SNAPSHOTS_KIND`), and so is migration 0014's present index
+/// (`m0014_present_marks::PRESENT_INDEX`).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ids (kind TEXT PRIMARY KEY, next INTEGER NOT NULL);
@@ -193,6 +194,7 @@ pub(crate) fn init(
     let txn = conn.transaction()?;
     txn.execute_batch(SCHEMA)?;
     txn.execute_batch(crate::migrations::m0012_schema9::SNAPSHOTS_KIND)?;
+    txn.execute_batch(crate::migrations::m0014_present_marks::PRESENT_INDEX)?;
     txn.execute(MAIN_BRANCH_ROW, [])?;
     txn.pragma_update(None, "application_id", APPLICATION_ID)?;
     txn.pragma_update(None, "user_version", DB_VERSION)?;
@@ -210,6 +212,7 @@ pub(crate) fn init(
         ("minReaderVersion", &min_reader),
         ("createdBy", &by),
         ("lastOpenedBy", &by),
+        (crate::branch::authority::READY, "1"),
     ] {
         set_meta(&txn, key, value)?;
     }
@@ -233,6 +236,12 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), 
          ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value != excluded.value",
         params![key, value],
     )?;
+    Ok(())
+}
+
+/// Removes `key` from `meta` (nothing if it is absent).
+pub(crate) fn delete_meta(conn: &Connection, key: &str) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM meta WHERE key = ?1", params![key])?;
     Ok(())
 }
 

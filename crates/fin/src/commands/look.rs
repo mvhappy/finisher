@@ -6,14 +6,15 @@
 //! - Times are typed as anywhere else (`12.4s`, `00:12.4`, `f300` at the timeline's rate, `62/5`)
 //!   and echoed resolved (`times`, canonical rationals). `--timeline` (the global flag) picks
 //!   the timeline (default the first), `--branch` the branch.
-//! - Output: `{kind: "drawn", timeline, times, stills: [{at, file, width, height, plan, source,
-//!   proxyFallbacks?, notices?}], skipped, adapter, stats}` (#571: the `LookResult`'s `frames`
-//!   are `stills`). Layers a frame left out (a caption in 6A, a codec this machine lacks) are in
+//! - Output: `{kind: "drawn", timeline, times, stills: [{at, path, width, height, planDigest,
+//!   source, proxyFallbacks?, notices?}], skipped, adapter, stats}` (#571: the `LookResult`'s
+//!   `frames` are `stills`; #771: a frame's `file` and `plan` are `path` and `planDigest`, the
+//!   adapter's `device` is `deviceId`, the diagnostics' `resolution` is `resolutionClass`). Layers a frame left out (a caption in 6A, a codec this machine lacks) are in
 //!   `skipped`, each with a `code`; that is information, not a failure (exit 0, spec §2.7).
 //!   A time past the timeline's end is `INVALID_RANGE`.
 //! - `--no-wait` answers `{kind: "queued", timeline, times, job}` at once, `job` the job's id;
 //!   the result is the job's: `fin wait <job>` waits for it and `fin job show <job>` reads it
-//!   (its `result` is the `LookResult`, with `frames`).
+//!   (its `result` is the `LookResult` as stored, with `frames`, `file` and `plan`).
 //! - A layer reads its asset's `1080` proxy when the media cache holds one (through the
 //!   original's sample table: the same frame, within the proxy's quality; plan 6B-1 Task 16);
 //!   `--originals` reads originals only. Each frame says which it read: `source` is `proxy` or
@@ -33,7 +34,9 @@
 //!   server's is drawn at the size computed from the first (the RPC is unchanged: it draws the
 //!   size it is sent).
 //! - `--out` is a folder (relative to the current directory); without it the frames go to
-//!   `workspace/shared/look/` of the project. It needs `project.write`.
+//!   `workspace/shared/look/` of the project, or to the server's held-frames folder while the
+//!   owner withholds frames from agents for the project (#365), where an agent may not name one.
+//!   It needs `project.write`.
 
 use clap::Args;
 use fin_core::CoreError;
@@ -54,7 +57,8 @@ pub struct LookArgs {
     /// One or more times, comma-separated (1 to 64).
     #[arg(long, value_name = "t[,t…]", allow_hyphen_values = true)]
     pub at: String,
-    /// The folder for the files (default: workspace/shared/look/ of the project).
+    /// The folder for the files (default: workspace/shared/look/ of the project; while frames are
+    /// withheld from agents, a server-only folder, and an agent may not name one).
     #[arg(long, value_name = "dir")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,

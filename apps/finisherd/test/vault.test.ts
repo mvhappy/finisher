@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPrivateDir, spkiPin, Vault } from "@finisher/fin-node";
+import { checkPrivateDir, generateIdentityKey, keychainAtStart, keychainFakeCallsForTest, keychainFakeForTest, keychainWait, spkiPin, Vault } from "@finisher/fin-node";
 import { ServerStatusSuccess } from "@finisher/contracts";
 import { Effect, Exit, Fiber, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -19,7 +19,11 @@ import { serve, StderrLogger } from "../src/main.ts";
 import { identityBox } from "../src/secrets/box.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { DEK_NAME, vaultBox } from "../src/secrets/vault-box.ts";
-import { effectiveMode, IDENTITY_SPKI_META, keychainMissing, keychainWarning, loadIdentity, openSecrets, openVault, SECRETS_BACKEND_META, secretsWarnings } from "../src/secrets/vault.ts";
+import { Environment, type EnvironmentDeps } from "../src/env/descriptor.ts";
+import {
+  effectiveMode, IDENTITY_SPKI_META, identityUnavailable, KEYCHAIN_WAIT_MS, keychainMissing, keychainWarning, type KeychainWaitIo, loadIdentity,
+  openSecrets, openSecretsAtStart, openVault, type OpenSecretsDeps, SECRETS_BACKEND_META, type ServerSecrets, secretsWarnings, writeIdentitySpki,
+} from "../src/secrets/vault.ts";
 import { connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
 
 const ENV = "01envenvenvenvenvenvenvenv";
@@ -164,6 +168,32 @@ describe("the identity key", () => {
     expect(keychainMissing("keychain", { kind: "file" })).toBeUndefined();
     expect(keychainMissing("keychain", { kind: "keychain" })).toBeUndefined();
     expect(keychainMissing("file", { kind: "file", reason: "keychainAbsent" })).toBeUndefined();
+    // Past the deadline on macOS, most likely a Keychain dialog (#76): a reason of its own, and a
+    // fix that says to unlock or answer it (no Always Allow: the probe's dialog is a password prompt).
+    expect(keychainMissing("keychain", { kind: "file", reason: "keychainPrompt" })).toBe("keychainPrompt");
+    const prompt = "If a Keychain dialog is showing on this Mac, unlock or answer it; then restart the server.";
+    expect(keychainWarning("keychainPrompt")).toMatchObject({ details: { reason: "keychainPrompt" }, fix: prompt });
+    expect(keychainWarning("keychainAbsent")).toMatchObject({ fix: "Unlock the system keychain, then restart the server." });
+    // Every path that needs the missing identity key says the same (#76 review).
+    expect(identityUnavailable("keychainPrompt")).toEqual({ details: { reason: "keychainPrompt" }, fix: prompt });
+    expect(identityUnavailable(undefined)).toEqual({ details: {}, fix: "Unlock the system keychain, then restart the server." });
+    // A file store chosen at a first start sticks: a restart keeps it, and FIN_SECRETS=keychain starts a new store in the keychain.
+    for (const reason of ["keychainLocked", "keychainPrompt"]) {
+      const fix = String(secretsWarnings({ kind: "file", reason: reason as "keychainLocked" })[0]!.fix);
+      expect(fix).toMatch(/^The secrets stay in these files when the server restarts\. .*FIN_SECRETS=keychain: that starts a new store in the keychain, with a new identity key \(paired devices pair again\) and stored provider keys to set again; the old files under secrets\/ stay on disk\.$/);
+      expect(fix).not.toMatch(/\bmoves?\b/);
+      expect(fix).not.toMatch(/Always Allow/);
+    }
+    expect(String(secretsWarnings({ kind: "file", reason: "keychainPrompt" })[0]!.fix)).toMatch(/unlock or answer any Keychain dialog showing on this Mac/);
+    // The environment refuses a rotation with the vault's reason and its fix.
+    const silent = new Environment({ secrets: { identity: undefined, missing: "keychainPrompt" } } as unknown as EnvironmentDeps);
+    let refused: unknown;
+    try {
+      silent.rotateIdentity("owner", { kind: "system", id: "test" });
+    } catch (e) {
+      refused = e;
+    }
+    expect(refused).toMatchObject({ code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainPrompt" }, fix: prompt });
     // The first start records the store.
     const deps = open();
     openSecrets({ ...deps, serverData, env: fileEnv });
@@ -283,3 +313,215 @@ describe("server.status", () => {
   });
 });
 
+
+// #76: at start a keychain call past its deadline (`keychainPrompt`, a Keychain dialog) is waited
+// on, not given up: the hint once, progress at most every 30 s, the same call's answer taken.
+describe("a start waits on a Keychain dialog", () => {
+  const prompt = () => Object.assign(new Error("the system keychain cannot be used now"), { code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainPrompt" }, finNode: true });
+  const denied = () => Object.assign(new Error("the system keychain cannot be used now"), { code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainError" }, finNode: true });
+  const opened = { missing: undefined } as unknown as ServerSecrets;
+  const deps = {} as OpenSecretsDeps;
+  /** A fake clock that moves by each wait slice; `answers` says after how many slices the dialog is answered. */
+  function io(answerAfterMs: number): KeychainWaitIo & { lines: string[]; waits: number; remembering: boolean[] } {
+    let now = 0;
+    const out = {
+      lines: [] as string[],
+      waits: 0,
+      remembering: [] as boolean[],
+      remember: (on: boolean) => void out.remembering.push(on),
+      wait: (ms: number) => {
+        out.waits++;
+        now += ms;
+        return now >= answerAfterMs ? ("answered" as const) : ("waiting" as const);
+      },
+      write: (line: string) => void out.lines.push(line),
+      now: () => now,
+      yieldNow: () => Promise.resolve(),
+    };
+    return out;
+  }
+
+  test("an answer after 5 s continues the start, with one open after it and the hint once", async () => {
+    const w = io(5_000);
+    let opens = 0;
+    const s = await openSecretsAtStart(deps, undefined, w, () => {
+      opens++;
+      if (opens === 1) throw prompt();
+      return opened;
+    });
+    expect(s).toBe(opened);
+    expect(opens).toBe(2);
+    expect(w.lines.length).toBe(1);
+    expect(w.lines[0]).toMatch(/keychainPrompt/);
+    expect(w.lines[0]).toMatch(/the server continues once it is answered/);
+    // fin-node remembers calls only during the start.
+    expect(w.remembering).toEqual([true, false]);
+  });
+
+  test("the hint again when, once a call answered, another one prompts", async () => {
+    // Each prompt is a new call, answered in the first full slice of its wait.
+    let pending = false;
+    const w = { ...io(0), wait: (ms: number) => (pending && ms > 0 ? ((pending = false), "answered" as const) : ("waiting" as const)) };
+    let opens = 0;
+    const s = await openSecretsAtStart(deps, undefined, w, () => {
+      opens++;
+      if (opens > 2) return opened;
+      pending = true;
+      throw prompt();
+    });
+    expect(s).toBe(opened);
+    expect(w.lines.filter((l) => /keychainPrompt/.test(l)).length).toBe(2);
+  });
+
+  test("a prompt with no call waiting (a write past its deadline) fails at once, never writes again", async () => {
+    const w = { ...io(0), wait: (_ms: number) => "idle" as const };
+    let opens = 0;
+    await expect(openSecretsAtStart(deps, undefined, w, () => { opens++; throw prompt(); })).rejects.toMatchObject({ details: { reason: "keychainPrompt" } });
+    expect(opens).toBe(1);
+    expect(w.lines).toEqual([]);
+  });
+
+  test("a refused dialog fails the start with the call's own error", async () => {
+    const w = io(1_000);
+    let opens = 0;
+    await expect(
+      openSecretsAtStart(deps, undefined, w, () => {
+        opens++;
+        throw opens === 1 ? prompt() : denied();
+      }),
+    ).rejects.toMatchObject({ details: { reason: "keychainError" } });
+    expect(opens).toBe(2);
+  });
+
+  test("progress at most every 30 s, and the start gives up after 10 minutes", async () => {
+    const w = io(Number.POSITIVE_INFINITY);
+    await expect(openSecretsAtStart(deps, undefined, w, () => { throw prompt(); })).rejects.toMatchObject({ details: { reason: "keychainPrompt" } });
+    const progress = w.lines.filter((l) => /still waiting for the Keychain dialog/.test(l));
+    expect(progress.length).toBe(Math.floor(KEYCHAIN_WAIT_MS / 30_000) - 1);
+    // `auto` on the keychain holding the secrets: after the cap it starts without them, as before.
+    const missing = { missing: "keychainPrompt" } as unknown as ServerSecrets;
+    expect(await openSecretsAtStart(deps, undefined, io(Number.POSITIVE_INFINITY), () => missing)).toBe(missing);
+  });
+
+  test("a signal while waiting stops the start at once", async () => {
+    const stop = new AbortController();
+    const base = io(Number.POSITIVE_INFINITY);
+    const w = {
+      ...base,
+      wait: (ms: number) => {
+        if (base.waits === 3) stop.abort(new Error("interrupted"));
+        return base.wait(ms);
+      },
+    };
+    let opens = 0;
+    await expect(openSecretsAtStart(deps, stop.signal, w, () => { opens++; throw prompt(); })).rejects.toThrow("interrupted");
+    expect(opens).toBe(1);
+    expect(base.waits).toBeLessThanOrEqual(5);
+  });
+
+  test("other errors and a keychain that answers do not wait", async () => {
+    const w = io(0);
+    await expect(openSecretsAtStart(deps, undefined, w, () => { throw denied(); })).rejects.toMatchObject({ details: { reason: "keychainError" } });
+    expect(await openSecretsAtStart(deps, undefined, w, () => opened)).toBe(opened);
+    expect(w.waits).toBe(0);
+    expect(w.lines).toEqual([]);
+    // Stopped remembering even when the open threw.
+    expect(w.remembering).toEqual([true, false, true, false]);
+  });
+});
+
+// #76 review: the real chain (fin-node's `Vault`, its deadline and the calls it remembers) over
+// the `test-hooks` fake keychain, never the OS one. Past a deadline is `keychainPrompt` only on
+// macOS (elsewhere `keychainAbsent`: nothing waits).
+describe.skipIf(process.platform !== "darwin")("a start waits through fin-node on a fake keychain", () => {
+  afterEach(() => keychainFakeForTest!(undefined));
+
+  const startDeps = () => {
+    const clock = manualClock();
+    store = openControlStore(serverData, { serverId: "sid-1", checkpoint: false, clock: clock.now });
+    const audit = new Audit(store, clock.now);
+    return { serverData, store, audit, devices: new DeviceStore(store, audit, clock.now), env: { FIN_SECRETS: "keychain" } };
+  };
+  const realIo = (lines: string[]): KeychainWaitIo => ({
+    remember: keychainAtStart,
+    wait: keychainWait,
+    write: (l) => void lines.push(l),
+    now: () => Date.now(),
+    yieldNow: () => new Promise((resolve) => setImmediate(resolve)),
+  });
+  const counter = (calls: string[]) => (call: string) => calls.filter((c) => c === call).length;
+  const rotations = () => (store!.db.prepare("SELECT count(*) AS n FROM audit WHERE kind = 'identity.rotate'").get() as { n: number }).n;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  test("recoverStaged and the identity read re-ask the same call: one raw read of each dialog", async () => {
+    const deps = startDeps();
+    // The staged identity's read and the identity's read each show a "dialog" (400 ms, past a 50 ms deadline).
+    keychainFakeForTest!({ slow: ["identity-next", "identity"], delayMs: 400, deadlineMs: 50 });
+    const lines: string[] = [];
+    const secrets = await openSecretsAtStart(deps, undefined, realIo(lines));
+    expect(secrets.backend).toEqual({ kind: "keychain" });
+    expect(secrets.identity?.created).toBe(true);
+    const count = counter(keychainFakeCallsForTest!());
+    const env = deps.store.envId;
+    // Each dialog's read ran once and its re-ask took its answer; the staged read was asked
+    // again after its answer was taken (a new, fast call), never while it waited.
+    expect(count(`get:${env}:identity`)).toBe(1);
+    expect(count(`get:${env}:identity-next`)).toBe(2);
+    expect(count(`set:${env}:identity`)).toBe(1);
+    // Two dialogs, one after the other: the hint for each.
+    expect(lines.filter((l) => /keychainPrompt/.test(l)).length).toBe(2);
+    // After the start nothing is remembered.
+    expect(keychainWait(0)).toBe("idle");
+  });
+
+  test("a staged identity behind a dialog is promoted once answered, never dropped while it waits", async () => {
+    const deps = startDeps();
+    const env = deps.store.envId;
+    const staged = generateIdentityKey();
+    writeIdentitySpki(deps.store, staged.spki);
+    keychainFakeForTest!({ slow: ["identity-next"], seed: { [`${env}:identity-next`]: staged.pem }, delayMs: 400, deadlineMs: 50 });
+    const secrets = await openSecretsAtStart(deps, undefined, realIo([]));
+    expect(secrets.identity?.spki).toBe(staged.spki);
+    const calls = keychainFakeCallsForTest!();
+    const count = counter(calls);
+    expect(count(`get:${env}:identity-next`)).toBe(1);
+    // Dropped only after its answer was taken and promoted.
+    expect(calls.indexOf(`delete:${env}:identity-next`)).toBeGreaterThan(calls.indexOf(`set:${env}:identity`));
+    expect(rotations()).toBe(0);
+  });
+
+  test("a refused dialog on a staged read fails the start and keeps the staged entry", async () => {
+    const deps = startDeps();
+    const env = deps.store.envId;
+    const staged = generateIdentityKey();
+    writeIdentitySpki(deps.store, staged.spki);
+    keychainFakeForTest!({ slow: ["identity-next"], deny: ["identity-next"], seed: { [`${env}:identity-next`]: staged.pem }, delayMs: 400, deadlineMs: 50 });
+    const err = await openSecretsAtStart(deps, undefined, realIo([])).then(
+      () => undefined,
+      (e: unknown) => e as { details?: unknown; fix?: string },
+    );
+    expect(err).toMatchObject({ code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainError" } });
+    expect(err?.fix).toMatch(/denied or cancelled/);
+    const calls = keychainFakeCallsForTest!();
+    expect(calls.filter((c) => c.startsWith("delete:") || c.startsWith("set:"))).toEqual([]);
+    expect(rotations()).toBe(0);
+  });
+
+  test("a write past its deadline fails the start once, and the next start finds the same key", async () => {
+    const deps = startDeps();
+    const env = deps.store.envId;
+    keychainFakeForTest!({ slow: [], slowWrites: ["identity"], delayMs: 300, deadlineMs: 50 });
+    const lines: string[] = [];
+    await expect(openSecretsAtStart(deps, undefined, realIo(lines))).rejects.toMatchObject({ details: { reason: "keychainPrompt" } });
+    expect(lines).toEqual([]);
+    const count = counter(keychainFakeCallsForTest!());
+    expect(count(`set:${env}:identity`)).toBe(1);
+    const recorded = (deps.store.db.prepare("SELECT value FROM meta WHERE key = ?").get(IDENTITY_SPKI_META) as { value: string }).value;
+    // The write lands late; the next start reads that key, the recorded one: no second key.
+    await sleep(500);
+    const secrets = await openSecretsAtStart(deps, undefined, realIo([]));
+    expect(secrets.identity).toMatchObject({ spki: recorded, created: false });
+    expect(counter(keychainFakeCallsForTest!())(`set:${env}:identity`)).toBe(1);
+    expect(rotations()).toBe(0);
+  });
+});

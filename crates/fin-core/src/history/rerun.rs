@@ -10,7 +10,9 @@ use crate::record::{Record, RecordKind};
 /// mostly an inverse (of `caption.setText`, `split`, `merge`), whose times may lie outside the
 /// item after a start trim and which a client's checks would refuse; read as internal, as
 /// before 8C, a copy of an undo still re-runs, and a copy of a client's resync re-runs with the
-/// structural checks.
+/// structural checks. The whole copy runs so, not the `setWords` alone (#728 O2): an undo's
+/// other ops may be client ops in an inverse-only shape (a strict or `alone` `item.trim`, a
+/// slide's sides) or touch a track locked since, which a client's checks would refuse.
 fn inverse_shaped(op: &Op) -> bool {
     op.is_internal() || matches!(op, Op::CaptionSetWords(_))
 }

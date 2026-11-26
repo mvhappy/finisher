@@ -466,7 +466,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Depends on:** Tasks 16, 19, 20 (Task 18's row when E lands).
 
-**Files:** Create `scripts/e2e/{preview.mjs, preview-lib.mjs, preview-lib.test.mjs}`. Modify `scripts/e2e.mjs` (registers it; skipped with a notice when no Chromium is installed unless `FIN_REQUIRE_BROWSER=1`), `.github/workflows/*.yml` (a Linux job installing Playwright's Chromium at the pinned revision; actions pinned to commit SHAs).
+**Files:** Create `scripts/e2e/{preview.mjs, preview-lib.mjs, preview-lib.test.mjs}`. `preview.mjs` declares `export const SCENARIO = {...}` (#230 Task 9: `scripts/e2e.mjs` lists no scenario; the run is skipped with a notice when no Chromium is installed unless `FIN_REQUIRE_BROWSER=1`), `.github/workflows/*.yml` (a Linux job installing Playwright's Chromium at the pinned revision; actions pinned to commit SHAs).
 
 **Failing tests first:** `dist_loads_without_node_modules` (the server serves only `dist/`: the page, the render worker, the raster worker, the worklet and, when Batch E has landed, the Lottie worker load their modules and `.wasm` files by relative URL), `preview_lib_frame_ids_match_look` (`preview-lib.test.mjs`).
 
@@ -484,7 +484,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 
 **Depends on:** Batch G. **Rows:** as Task 24 on D3D12 WebGPU (the RX 9070 XT desktop, and an Intel UHD 620-class iGPU as the D31 minimum); T2's native side built with MSVC; Media Foundation WebCodecs H.264 hardware decode with the default and the open-codecs Electron builds; A/V latency with Windows.Graphics.Capture + WASAPI loopback (arch §27.2's method), the 10 ms clock step interpolation, the −4.8 ms constant re-measured; a hybrid-GPU row (Chromium ignores `powerPreference`: record which GPU it took and under which Windows graphics setting).
 
-### Task 26: Linux real desktop — tier: opus (`pc-worker-ubuntu`, a real X11 and a Wayland session)
+### Task 26: Linux real desktop — tier: opus (a Linux x86_64 desktop host, a real X11 and a Wayland session)
 
 **Depends on:** Batch G. **Rows:** arch §27.11's open item: real vsync, WebGPU on the hardware Vulkan adapter (X11 with the switches of arch §27.2; Wayland with none), VA-API WebCodecs decode of AV1 and H.264, A/V latency with a PipeWire capture (method recorded, numbers informational if the method is not validated against a physical check), the §14 rows on the Intel Gen12 reference machine if available, and the Linux display constant.
 
@@ -501,7 +501,7 @@ MediaSvgVerdictPayload = Struct({ projectId, asset, branch? }); // → { state: 
 | A/V latency on the glass, display constants | macOS (ScreenCaptureKit), Windows (Graphics.Capture + WASAPI loopback) | capture tooling and real panels (arch §27.2) |
 | T2 native side with Apple clang and MSVC | macOS, Windows | thorvg's C++ build per toolchain (6D's `fin-thorvg-sys` rows) |
 | §14 preview budgets on reference and D31-minimum machines | M-series Mac, 8 GB M1, RX-class desktop, UHD 620-class iGPU | hardware |
-| Linux real desktop: vsync, X11 and Wayland, VA-API | `pc-worker-ubuntu` | arch §27.11, spec §23 |
+| Linux real desktop: vsync, X11 and Wayland, VA-API | a Linux x86_64 desktop host | arch §27.11, spec §23 |
 
 ## Dependency and licence checks
 

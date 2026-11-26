@@ -40,6 +40,7 @@ use fin_core::{CoreError, Rational, new_project};
 use serde_json::json;
 
 use crate::folder::{FolderKey, SegmentStore};
+use crate::lease::authority::{LeaseAuthority, LeaseScope};
 use crate::open::OpenOptions;
 use crate::project_file::{self as pf, Genesis, ProjectFile};
 use crate::{Head, MAIN, Store, StoreError, copies, db, db_path, fsio, server_identity};
@@ -75,6 +76,15 @@ thread_local! {
     static CRASH_AFTER_DB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DELAY_START: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };
+    static LEASE_WAIT: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test hook: a create retry on this thread waits at most `d` for the creator's lease
+/// (instead of [`CREATOR_LEASE_WAIT`]).
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn creator_lease_wait_for_test(d: std::time::Duration) {
+    LEASE_WAIT.with(|c| c.set(Some(d)));
 }
 
 /// Test hook: the next create on this thread pauses for `d` after writing its project file,
@@ -204,6 +214,11 @@ impl Store {
             return existing(server_data, project_dir, f, &genesis, idem, opts);
         }
         let made_dir = !f.is_dir(&FolderKey::root());
+        // A fresh folder: made here, or holding neither `.finisher/` nor `assets/` (#363). A
+        // stat that fails reads as present: an unreadable folder is never fresh.
+        let absent = |k: &FolderKey| matches!(f.stat(k), Ok(None));
+        let fresh = absent(&FolderKey::root())
+            || (absent(&FolderKey::dot()) && FolderKey::parse("assets").is_ok_and(|k| absent(&k)));
         f.make_dir(&FolderKey::root())
             .map_err(f.unwritable(&FolderKey::root()))?;
         let identity = server_identity(server_data)?;
@@ -222,7 +237,7 @@ impl Store {
             fs::create_dir_all(&db_dir).map_err(StoreError::io(&db_dir))?;
             db_lock = Some(crate::dblock::shared(&db_dir)?);
             crate::orphans::mark(&db_dir, project_dir).map_err(StoreError::io(&db_dir))?;
-            build(&db_path, &project, project_dir)
+            build(&db_path, &project, project_dir, fresh)
         })();
         if let Err(e) = built {
             drop(db_lock.take());
@@ -279,6 +294,7 @@ fn build(
     db_path: &Path,
     project: &fin_core::Project,
     project_dir: &Path,
+    fresh: bool,
 ) -> Result<(), StoreError> {
     let dir = db_path.parent().unwrap_or(Path::new("."));
     let tmp = dir.join(format!(
@@ -288,6 +304,11 @@ fn build(
     let mut conn = db::connect(&tmp, true)?;
     db::init(&mut conn, project, MAIN)?;
     copies::record(&conn, project_dir)?;
+    // A new project in a fresh folder: no other machine can have written to it yet (#363).
+    // A folder holding `.finisher/` or `assets/` may hold another's writes: no chain.
+    if fresh {
+        crate::file_refs::start_chain(&conn)?;
+    }
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     drop(conn);
     for ext in ["-wal", "-shm"] {
@@ -327,19 +348,21 @@ fn existing(
         .with_fix("use a new key for a different project, or retry with the same name and rate")
         .into());
     }
-    wait_for_creator_lease(project_dir);
+    wait_for_creator_lease(&*opts.authority_for(project_dir, None));
     Store::open_with(server_data, project_dir, opts)
 }
 
-/// Until the folder holds `lease.json` (the creator took its lease), at most
+/// Until the authority has a lease record (the creator took its lease), at most
 /// [`CREATOR_LEASE_WAIT`]. Then the lease is the creator's, or the creator is gone and this
-/// retry may take it.
-fn wait_for_creator_lease(project_dir: &Path) {
-    let lease = project_dir
-        .join(".finisher")
-        .join(crate::lease::record::FILE);
+/// retry may take it. It only observes: polling with a contender could take or disturb the
+/// creator's lease.
+fn wait_for_creator_lease(authority: &dyn LeaseAuthority) {
+    #[cfg(any(test, feature = "test-hooks"))]
+    let wait = LEASE_WAIT.with(|c| c.take()).unwrap_or(CREATOR_LEASE_WAIT);
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let wait = CREATOR_LEASE_WAIT;
     let started = std::time::Instant::now();
-    while !lease.exists() && started.elapsed() < CREATOR_LEASE_WAIT {
+    while !authority.observe(&LeaseScope::Project).record_present && started.elapsed() < wait {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

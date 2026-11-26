@@ -3,7 +3,7 @@
 //! own `preview` cache entry, the side is limited to 960, a layer-only render draws its items
 //! alone on transparent black, and a plan or key the worker does not reach is `PLAN_MISMATCH`.
 //! GPU tests pick the adapter with `FIN_GPU` and skip without one unless `FIN_REQUIRE_GPU=1`.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;
@@ -20,7 +20,9 @@ use fin_media::jobs::{
     LookResult, PlanSample, PreviewFramePlanRequest, PreviewFramesParams, PreviewFramesResult,
     plan_preview_frame,
 };
-use media_support::{Fixture, OUT, gpu_or_skip, plan_hash, r, read_png, worker_env};
+use media_support::{
+    Fixture, OUT, av1_hw_that_fails_to_open, gpu_or_skip, plan_hash, r, read_png, worker_env,
+};
 use support::{Job, Proc, Run, no_calls, spawn_with};
 
 const KIND: &str = "media.previewFrames";
@@ -365,5 +367,34 @@ fn a_cancel_cutting_a_frame_is_the_jobs_error_and_writes_no_entry() {
     assert!(
         !job.out().join(&ps.keys[0]).exists(),
         "no entry for a cut frame"
+    );
+}
+
+/// #133: `media.hw` of a preview is the decoder that opened, not the first candidate's: a
+/// hardware AV1 decoder that fails to open gives way to dav1d (`av1_hw_that_fails_to_open`).
+#[test]
+fn a_previews_hw_is_the_decoder_that_opened() {
+    if !gpu_or_skip("a_previews_hw_is_the_decoder_that_opened") {
+        return;
+    }
+    let (fake, extra) = av1_hw_that_fails_to_open();
+    let mut env = worker_env();
+    env.push(fake);
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    assert!(p.hello().warm);
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let ps = params(&fx, &[r("0")], 640, None);
+    let mut start = job.start(KIND, serde_json::to_value(&ps).unwrap(), GRANTS);
+    start.diagnostics = true;
+    start.job.extra = Some(extra);
+    p.send(&HostMsg::Start(start));
+    let res = result(&p.drive(no_calls));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let media = res.stats.media.expect("a media object with diagnostics on");
+    assert_eq!(
+        (media.codec.as_str(), media.backend.as_str(), media.hw),
+        ("av1", "dav1d", false),
+        "{media:?}"
     );
 }

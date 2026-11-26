@@ -61,7 +61,12 @@ impl Backend for Recording {
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
         Ok(TxLookup::Unknown)
     }
-    fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
+    fn project_call(&self, tag: &str, payload: Value) -> Result<Value, CoreError> {
+        // Asset a1's transcript, one page (8C Task 20a): the paper edits and the import from a
+        // transcript plan against it.
+        if tag == "analysis.get" && (payload["asset"] == "a1" || payload["ref"].is_string()) {
+            return Ok(a1_transcript());
+        }
         Err(CoreError::new("SERVER_UNAVAILABLE", tag))
     }
     fn rebuild(&self) -> Result<(Value, bool), CoreError> {
@@ -208,7 +213,32 @@ fn recording(words: &Path) -> Recording {
 
 /// The examples that cannot plan without a server (the font catalog; a matte asset is
 /// probed by the server only): both paths must still refuse alike.
-const REFUSED_ALIKE: &[&str] = &["fonts.pin", "fonts.repin", "asset.add --matte"];
+/// The snapshot's captions cite no transcript, so `caption.resync` is refused alike too.
+const REFUSED_ALIKE: &[&str] = &[
+    "fonts.pin",
+    "fonts.repin",
+    "asset.add --matte",
+    "caption.resync",
+];
+
+/// One `analysis.get` page holding asset a1's transcript: "one two three" at 1, 2 and 3 s.
+fn a1_transcript() -> Value {
+    let w = |text: &str, s: u64| {
+        json!({ "text": text, "startMs": s, "endMs": s + 400, "conf": 0.9, "timing": "aligned",
+                "filler": false })
+    };
+    json!({
+        "artifact": "ar:transcript:0123456789abcdef", "kind": "transcript", "fingerprint": "a1",
+        "contentBlake3": "h", "bytes": 1, "durationMs": 60_000, "createdAt": 1,
+        "analyzer": "transcribe", "analyzerVersion": "1.0.0", "wordCount": 3, "cursor": 0,
+        "nextCursor": null, "firstWord": 0, "firstSegment": 0, "firstSilence": 0,
+        "transcript": { "language": "en",
+                        "models": { "asr": "a", "aligner": "b", "corrector": "c" },
+                        "words": [w("one", 1000), w("two", 2000), w("three", 3000)],
+                        "segments": [{ "startMs": 1000, "endMs": 3400, "words": [0, 3] }],
+                        "silences": [] },
+    })
+}
 
 /// The idempotency key both paths plan under (so `argsHash` is computed).
 fn keyed(g: Globals) -> Globals {
@@ -445,4 +475,107 @@ fn a_batch_names_an_earlier_lines_preset_copy_by_its_placeholder() {
             assert_eq!(block.style, "$copy1");
         }
     }
+}
+
+/// #670: `style add --from` naming a style an earlier line of the batch added commits that
+/// line's placeholder, never the working id the builder's `MemIds` guessed for it.
+#[test]
+fn a_batch_style_add_from_an_earlier_line_names_its_placeholder() {
+    let backend = Recording::blank();
+    let ops = batch_ops(
+        &backend,
+        &[
+            &["style", "add", "--name", "A"],
+            &["style", "add", "--name", "B", "--from", "$style1"],
+        ],
+    );
+    let adds: Vec<_> = ops
+        .iter()
+        .filter_map(|op| match op {
+            fin_core::Op::StyleAdd(s) => Some((s.id.as_str(), s.from.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        adds,
+        [("$style1", None), ("$style2", Some("$style1"))],
+        "{ops:#?}"
+    );
+}
+
+/// The JSON of every op of `ops` named `name`.
+fn ops_named(ops: &[fin_core::Op], name: &str) -> Vec<Value> {
+    ops.iter()
+        .filter(|op| op.name() == name)
+        .map(|op| serde_json::to_value(op).unwrap())
+        .collect()
+}
+
+/// Review of #670: an op field filled from the working copy (an item's track, its link group,
+/// the default timeline) names an earlier line's entity by that line's placeholder, never by
+/// the working id `MemIds` guessed for it.
+#[test]
+fn a_batch_names_entities_read_from_the_working_copy_by_their_placeholders() {
+    // `item move` with no `--track`: the track the clip is on, which line 1 added.
+    let backend = Recording::blank();
+    let ops = batch_ops(
+        &backend,
+        &[
+            &["track", "add", "--kind", "video"],
+            &[
+                "clip",
+                "insert",
+                "--track",
+                "$track1",
+                "--at",
+                "0",
+                "--asset",
+                "a1",
+                "--dur",
+                "1s",
+                "--no-audio",
+            ],
+            &["item", "move", "$clip2", "--to", "10s"],
+        ],
+    );
+    let track = &ops_named(&ops, "track.add")[0]["id"];
+    assert!(track.as_str().unwrap().starts_with('$'), "{ops:#?}");
+    assert_eq!(ops_named(&ops, "item.move")[0]["track"], *track, "{ops:#?}");
+
+    // `item unlink` of an item: the group line 1 linked it into.
+    let ops = batch_ops(
+        &backend,
+        &[&["item", "link", "img1", "g1"], &["item", "unlink", "img1"]],
+    );
+    let group = &ops_named(&ops, "item.link")[0]["id"];
+    assert!(group.as_str().unwrap().starts_with('$'), "{ops:#?}");
+    assert_eq!(
+        ops_named(&ops, "item.unlink")[0]["group"],
+        *group,
+        "{ops:#?}"
+    );
+
+    // No `--timeline`, and the batch made the project's first timeline: `track add` and
+    // `marker add` name it by its placeholder.
+    let backend = Recording::edited(|p| p.timelines.clear());
+    let ops = batch_ops(
+        &backend,
+        &[
+            &["timeline", "add", "--name", "Main"],
+            &["track", "add", "--kind", "video"],
+            &["marker", "add", "--at", "1s", "--label", "drop"],
+        ],
+    );
+    let timeline = &ops_named(&ops, "timeline.add")[0]["id"];
+    assert!(timeline.as_str().unwrap().starts_with('$'), "{ops:#?}");
+    assert_eq!(
+        ops_named(&ops, "track.add")[0]["timeline"],
+        *timeline,
+        "{ops:#?}"
+    );
+    assert_eq!(
+        ops_named(&ops, "marker.add")[0]["timeline"],
+        *timeline,
+        "{ops:#?}"
+    );
 }

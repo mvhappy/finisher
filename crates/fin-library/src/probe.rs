@@ -1,7 +1,8 @@
 //! Probing one catalogued file (plan 5D Decisions 34, 35 and 20): the file is opened once,
 //! through [`open_for_read`] with its catalogued raw path and `expect`, and `fp2` (arch D40:
 //! size and samples, no mtime) and the shallow probe are both computed from that handle
-//! (`fin_probe::probe_reader`, the fingerprint first), read through the library's
+//! (`fin_probe::probe_reader_with_limit` at the workers' sample limit, `WORKER_MAX_SAMPLES`,
+//! #224: a scan runs in a library worker, never in `finisherd`; the fingerprint first), read through the library's
 //! [`Throttle`]. A file whose probe fails keeps its fingerprint.
 //!
 //! The outcome is what `library.probed` carries to the catalog. Its `state` is a file state
@@ -124,7 +125,8 @@ pub fn probe_file(f: &FileRef<'_>, throttle: &Throttle) -> ProbeOutcome {
             return ProbeOutcome::new(f.file, state, Some(code));
         }
     };
-    let out = fin_probe::probe_reader(throttle.reader(file), meta, f.display);
+    let max = fin_probe::WORKER_MAX_SAMPLES;
+    let out = fin_probe::probe_reader_with_limit(throttle.reader(file), meta, f.display, max);
     let mut o = ProbeOutcome::new(f.file, PRESENT, None);
     o.fingerprint = out.fingerprint;
     match out.probe {

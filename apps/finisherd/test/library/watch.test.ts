@@ -102,7 +102,7 @@ describe("Watches", () => {
   });
 
   test("events_coalesce_after_quiet_and_skip_dot_files", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-watch-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-watch-")));
     temps.push(root);
     for (const d of ["a", "b/c", "b/d", "b/e", "b/f", ".cache/deep"]) mkdirSync(join(root, d), { recursive: true });
     const events: WatchEvent[] = [];
@@ -146,7 +146,7 @@ describe("Watches", () => {
   });
 
   test.runIf(process.platform === "linux")("native_watch_budget_and_failures_degrade", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-watch-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-watch-")));
     temps.push(root);
     mkdirSync(join(root, "lib", "sub"), { recursive: true });
     const events: WatchEvent[] = [];
@@ -178,7 +178,7 @@ describe("Watches", () => {
   });
 
   test("fs_watch_fallback_ignores_dot_paths", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-watch-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-watch-")));
     temps.push(root);
     mkdirSync(join(root, "a"));
     mkdirSync(join(root, ".git"));
@@ -233,7 +233,7 @@ describe("Watches", () => {
     // `ReadDirectoryChangesW` reports a directory whose contents or times changed as a `change`
     // of that directory: on Windows it is rescanned itself, not its parent (#206). A rename of a
     // known directory (it is gone from there) rescans the parent everywhere.
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-watch-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-watch-")));
     temps.push(root);
     for (const d of ["a", "b/c", "settle"]) mkdirSync(join(root, d), { recursive: true });
     const events: WatchEvent[] = [];

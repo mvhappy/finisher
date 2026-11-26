@@ -56,6 +56,13 @@ function refused(r, status, code, what) {
   return r.json.error;
 }
 
+// The "agent" scenario (scripts/e2e/agent*.mjs) runs a built-in agent session against a scripted model
+// server on loopback (the local preset, no key, no network): from the prompt to the merged verdict
+// with the session branch's commits and refusals, the journal's call join and replayable trace
+// deltas, a `finisherd` killed during a tool call and resumed, a budget stop and its approval, and
+// the leak grep (plan 7A Task 13).
+export const SCENARIO = { order: 110 };
+
 export async function run() {
   const saved = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
   for (const k of SWITCHES) delete process.env[k];

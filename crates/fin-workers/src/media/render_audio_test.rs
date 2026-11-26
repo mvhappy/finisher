@@ -3,7 +3,7 @@
 //! progress in both phases, cancel between blocks, a silent track for a silent timeline, the
 //! encoders' priming cut exactly, and originals only (no cache entry; what cannot be read
 //! refuses).
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+// Fixtures are written and opened by path (`clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
 use std::cell::{Cell, RefCell};
@@ -983,7 +983,13 @@ fn priming_exact(t: &FormatTemplate, samples: i64) {
     let sig = noise(0.25);
     let (_j, out) = ok(&p, &t, &mut Synth::of(sig.clone()));
     assert_eq!(out.packets.track.presented, Some(samples as u64));
-    assert!(out.packets.track.priming > 0);
+    // Media Foundation's AAC encoder reports priming 0 by design (6C Task 16); every other
+    // encoder primes.
+    if out.report.encoder == "mediafoundation" {
+        assert_eq!(out.packets.track.priming, 0);
+    } else {
+        assert!(out.packets.track.priming > 0, "{}", out.report.encoder);
+    }
     let decoded = mux_and_decode(&out);
     assert_eq!(decoded.len() as u64, 2 * samples as u64, "length exact");
     let mix = reference(&p, &mut Synth::of(sig), 48_000);
@@ -1002,9 +1008,8 @@ fn opus_export_priming_exact() {
     priming_exact(&t, 50 * 960 + 77);
 }
 
-/// AAC export encoding: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15); Windows'
-/// Media Foundation arrives with 6C Task 16.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// AAC export encoding: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15), Media
+/// Foundation on Windows (#492; priming 0).
 #[test]
 fn aac_export_priming_exact() {
     let t = template("test-av1-aac");

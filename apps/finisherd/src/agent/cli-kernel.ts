@@ -3,10 +3,14 @@
 // path (`kernelPath`, `kernelWalk`, `traversal`, the per-process paths). Split from `cli-paths.ts`
 // to keep it within the file-size limit; fin-node-free.
 import { lstat, realpath } from "node:fs/promises";
-import { lstatSync, opendirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, opendirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { type PlatformPath, posix } from "node:path";
 import type { FileId } from "./cli-inventory.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
+import { darwinMountTable, foldFor, linuxMountTable } from "../mounts.ts";
+
+// The mount table and name folding are shared with the media limiter (`../mounts.ts`, #218).
+export { foldFor, mountPointsOf, setHostMountTable } from "../mounts.ts";
 
 /** The OS the CLI runs on (its spelling and folding rules) and the functions that resolve paths there. */
 export interface PathEnv {
@@ -47,6 +51,12 @@ export interface PathEnv {
    * Windows) or the env models none (a virtual file system).
    */
   readonly mounts?: (() => readonly string[]) | undefined;
+  /**
+   * Runs `f`, a file system call of the caller's own on `p` (an open, a read, a write), as this
+   * env's own calls run: in the path worker traced and avoiding stuck places
+   * (`path-worker-serve.ts`, #530 re-check). Absent: `f` runs as it is.
+   */
+  readonly around?: (<T>(p: string, f: () => T) => T) | undefined;
 }
 
 /** The platform whose path functions resolve against this host's file system. */
@@ -60,23 +70,6 @@ export function hostEnv(platform: NodeJS.Platform = process.platform): PathEnv {
   return e;
 }
 
-/** The mount points of a `/proc/<pid>/mountinfo` text (field 5, octal escapes decoded). */
-export function mountPointsOf(text: string): string[] {
-  const out: string[] = [];
-  for (const line of text.split("\n")) {
-    const at = line.split(" ")[4];
-    if (at !== undefined && at !== "") out.push(at.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8))));
-  }
-  return out;
-}
-
-// darwin's mount table, from fin-node (`cli-home.ts` sets it), so the guard's modules and their
-// tests load without fin-node; unset, a darwin search uses the bounded folder scan.
-let darwinMounts: (() => readonly string[]) | undefined;
-/** Sets where a darwin host reads its mount table (`cli-home.ts`: fin-node's `mountPoints`). */
-export function setHostMountTable(table: (() => readonly string[]) | undefined): void {
-  darwinMounts = table;
-}
 
 function makeHostEnv(platform: NodeJS.Platform): PathEnv {
   return {
@@ -84,12 +77,12 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
     ...(platform === "darwin" && process.platform === "darwin"
       ? {
           get mounts() {
-            return darwinMounts;
+            return darwinMountTable();
           },
         }
       : {}),
     // Linux keeps a mount table a process can read; this host's, read afresh each call.
-    ...(platform === "linux" && process.platform === "linux" ? { mounts: () => mountPointsOf(readFileSync("/proc/self/mountinfo", "utf8")) } : {}),
+    ...(platform === "linux" && process.platform === "linux" ? { mounts: linuxMountTable } : {}),
     platform,
     path: pathOf(hostOf(platform)),
     realpath: (p) => realpathSync.native(p),
@@ -129,21 +122,6 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
   };
 }
 
-/**
- * How `platform` compares names and paths: Windows by case, darwin by case and Unicode form, and
- * on darwin a leading `/System/Volumes/Data` folded away (owner, 2026-11-16; Mac run at f5d0799d):
- * the data volume's firmlinks (`/Users`, `/private`, `/Volumes`, `/opt`, …) name the same folders
- * there, so both sides of every comparison fold alike. Folding only merges spellings.
- */
-export const foldFor = (platform: NodeJS.Platform): ((x: string) => string) =>
-  platform === "darwin"
-    ? (x) => {
-        const f = x.normalize("NFC").toLowerCase();
-        return /^\/system\/volumes\/data(\/|$)/.test(f) ? f.slice("/system/volumes/data".length) || "/" : f;
-      }
-    : platform === "win32"
-      ? (x) => x.toLowerCase()
-      : (x) => x;
 
 /**
  * How the deny and ask path rules compare a rule's pattern with a request's path (`path-rules.ts`

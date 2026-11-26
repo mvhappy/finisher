@@ -5,7 +5,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FinError } from "@finisher/contracts";
+import { auditDetailsValid, FinError } from "@finisher/contracts";
+import type { AuditInput } from "../src/control/audit.ts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -24,7 +25,7 @@ let now = 1_000_000;
 const by = { kind: "local", id: "console" };
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "fin-roots-")));
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-roots-")));
   mkdirSync(join(base, "data"));
   now = 1_000_000;
   store = openControlStore(join(base, "data"), { serverId: "sid", checkpoint: false });
@@ -228,6 +229,34 @@ describe("linked folders (Task 7.3: media.folder.map)", () => {
     // Mints nothing on its own: a probe's pending folder of the same id is kept as mapped.
     folders.register({ id: id.toLowerCase(), root: shoot }, by);
     expect(folders.get(id.toLowerCase())?.root).toBe(moved);
+  });
+
+  test("a_map_or_a_move_is_audited_with_the_folder_id_alone (#641)", async () => {
+    const rows: AuditInput[] = [];
+    let changed = 0;
+    const audited = new LinkedFolders(store.db, () => now, () => void (changed += 1), { append: (r) => void rows.push(r) });
+    const id = "01JF0000000000000000000009";
+    const shoot = join(base, "shoot");
+    const moved = join(base, "moved");
+    mkdirSync(shoot);
+    mkdirSync(moved);
+    await run(audited.map({ id, root: shoot }, by));
+    expect(changed).toBe(1);
+    // The same folder again changes nothing: no row, and the engines are not told the roots changed.
+    await run(audited.map({ id, root: shoot }, by));
+    expect(changed).toBe(1);
+    await run(audited.map({ id, root: moved }, by));
+    expect(changed).toBe(2);
+    // A refusal writes nothing; neither does a probe's registration (no owner's act).
+    await failure(audited.map({ id, root: join(base, "missing") }, by));
+    audited.register({ id: "01jf0000000000000000000010", root: join(base, "away") }, by);
+    const folderId = id.toLowerCase();
+    expect(rows).toEqual([
+      { kind: "media.folder.map", principal: by, outcome: "ok", details: { folderId } },
+      { kind: "media.folder.map", principal: by, outcome: "ok", details: { folderId, moved: true } },
+    ]);
+    for (const r of rows) expect(auditDetailsValid(r.kind, r.details)).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain(base);
   });
 
   test("register_keeps_one_folder_per_directory", () => {

@@ -3,9 +3,13 @@
 //! never renamed over (after a Mac
 //! rename-over, Windows reported the file missing for up to 5 s).
 //!
-//! Layout: compact JSON body, `\n`, the CRC-32C of the body as 8 lowercase hex digits, `\n`,
-//! then ASCII spaces up to 512 bytes. A fixed size means an in-place rewrite always covers the
-//! whole previous record; the CRC catches a torn or partial read.
+//! Layout ([`frame`]): compact JSON body, `\n`, the CRC-32C of the body as 8 lowercase hex
+//! digits, `\n`, then ASCII spaces up to 512 bytes. A fixed size means an in-place rewrite
+//! always covers the whole previous record; the CRC catches a torn or partial read.
+//!
+//! Two versions: v1 ([`LeaseRecord`]) is the project lease's `lease.json`; v4
+//! ([`BranchRecord`], spec 4 §4.9.3) is a branch's `leases/<branch>.json`, same framing. Each
+//! decoder reads only its own version.
 
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -17,8 +21,10 @@ use crate::fsio;
 pub const RECORD_SIZE: usize = 512;
 pub const MAGIC: &str = "finisher-lease";
 pub const VERSION: u32 = 1;
-/// The record's file name in `.finisher/`.
-pub const FILE: &str = "lease.json";
+/// A branch record's version ([`BranchRecord`]).
+pub const BRANCH_VERSION: u32 = 4;
+/// The project record's file name in `.finisher/`.
+pub const FILE: &str = super::names::RECORD;
 
 /// The fields of `lease.json`, serialised in this order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,18 +71,117 @@ impl LeaseRecord {
     }
 }
 
+/// A branch's lease record, v4 (spec 4 §4.9.3 "Layout"): `leases/<branch>.json`, framed as
+/// `lease.json` ([`frame`]), written only on acquire, release and takeover. Liveness is not in
+/// it: it comes from the beat of the server it names ([`super::beat`]).
+///
+/// **Privacy** (§4.9.2): `server_id`, `holder` and `relay_for` are device hashes
+/// ([`super::names::own_id`]); [`decode_branch`] refuses anything else there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchRecord {
+    pub magic: String,
+    pub version: u32,
+    /// The holder's device hash in the project.
+    pub server_id: String,
+    /// The holding process's run, a ULID minted per process: a beat naming another run means
+    /// the process that took this lease is gone.
+    pub run: String,
+    pub epoch: u64,
+    /// Who holds it: the holder's device hash (status adds the name `devices/` claims for it).
+    pub holder: String,
+    /// The holder's server time ([`super::clock::ServerClock::now_server_ms`]) when it wrote
+    /// this record: a missing beat is judged by it, as a claim beside a missing record (§3.5).
+    pub stamp_server_ms: i64,
+    /// Set when the branch's effective appender is not claimed in this folder: the lease is
+    /// held as a relay for that device (§4.9.4). Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_for: Option<String>,
+    /// Written by the holder's clean close or idle release, as the epoch's last write (as
+    /// [`LeaseRecord::released`]). Omitted while held.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
+}
+
+impl BranchRecord {
+    pub fn new(server_id: &str, run: &str, epoch: u64, holder: &str, stamp_server_ms: i64) -> Self {
+        BranchRecord {
+            magic: MAGIC.to_string(),
+            version: BRANCH_VERSION,
+            server_id: server_id.to_string(),
+            run: run.to_string(),
+            epoch,
+            holder: holder.to_string(),
+            stamp_server_ms,
+            relay_for: None,
+            released: false,
+        }
+    }
+}
+
+/// The 512 bytes of `r`. Its ids are device hashes and its run a server-id-shaped ULID, so the
+/// body always fits.
+pub fn encode_branch(r: &BranchRecord) -> [u8; RECORD_SIZE] {
+    use super::names::is_device_hash;
+    debug_assert!(
+        is_device_hash(&r.server_id)
+            && is_device_hash(&r.holder)
+            && r.relay_for.as_deref().is_none_or(is_device_hash),
+        "a v4 record's ids are device hashes"
+    );
+    let body = serde_json::to_vec(r).unwrap_or_default();
+    debug_assert!(body.len() + 10 <= RECORD_SIZE, "{} bytes", body.len());
+    frame_cut(&body)
+}
+
+/// The v4 record in `bytes`, or `None` unless they are exactly one well-formed record of our
+/// magic and version 4 with every field present and its ids device hashes. A v1 record, a
+/// newer version, a beat or a torn read is `None`: the caller treats it as unreadable.
+pub fn decode_branch(bytes: &[u8]) -> Option<BranchRecord> {
+    use super::names::is_device_hash;
+    let r: BranchRecord = serde_json::from_slice(unframe(bytes)?).ok()?;
+    (r.magic == MAGIC
+        && r.version == BRANCH_VERSION
+        && is_device_hash(&r.server_id)
+        && is_device_hash(&r.holder)
+        && r.relay_for.as_deref().is_none_or(is_device_hash)
+        && super::valid_server_id(&r.run))
+    .then_some(r)
+}
+
 /// The 512 bytes of `r`. A holder description too long to fit is cut at a character
 /// boundary (server ids are checked by [`super::valid_server_id`], so the rest always fits).
 pub fn encode(r: &LeaseRecord) -> [u8; RECORD_SIZE] {
     let mut r = r.clone();
-    let body = loop {
+    loop {
         let body = serde_json::to_vec(&r).unwrap_or_default();
-        if body.len() + 10 <= RECORD_SIZE || r.holder.is_empty() {
-            break body;
+        if let Some(out) = frame(&body) {
+            return out;
+        }
+        if r.holder.is_empty() {
+            return frame_cut(&body);
         }
         let keep = r.holder.chars().count().saturating_sub(1);
         r.holder = r.holder.chars().take(keep).collect();
-    };
+    }
+}
+
+/// The record in `bytes`, or `None` unless they are exactly one well-formed record: 512 bytes,
+/// a matching CRC, space padding, our magic and version 1. A newer version is `None` too:
+/// the caller treats it as unreadable (held when acquiring, lost when fencing).
+pub fn decode(bytes: &[u8]) -> Option<LeaseRecord> {
+    let r: LeaseRecord = serde_json::from_slice(unframe(bytes)?).ok()?;
+    (r.magic == MAGIC && r.version == VERSION).then_some(r)
+}
+
+/// `body` framed as §3.5 says, or `None` if it does not fit in [`RECORD_SIZE`].
+pub fn frame(body: &[u8]) -> Option<[u8; RECORD_SIZE]> {
+    (body.len() + 10 <= RECORD_SIZE).then(|| frame_cut(body))
+}
+
+/// [`frame`], cutting a body too long to fit: what is kept is no JSON, so it never decodes
+/// (only a body that does not fit even without its holder gets here).
+pub(crate) fn frame_cut(body: &[u8]) -> [u8; RECORD_SIZE] {
     let mut out = [b' '; RECORD_SIZE];
     let n = body.len().min(RECORD_SIZE - 10);
     out[..n].copy_from_slice(&body[..n]);
@@ -86,10 +191,8 @@ pub fn encode(r: &LeaseRecord) -> [u8; RECORD_SIZE] {
     out
 }
 
-/// The record in `bytes`, or `None` unless they are exactly one well-formed record: 512 bytes,
-/// a matching CRC, space padding, our magic and version 1. A newer version is `None` too:
-/// the caller treats it as unreadable (held when acquiring, lost when fencing).
-pub fn decode(bytes: &[u8]) -> Option<LeaseRecord> {
+/// The body of one framed record (512 bytes, a matching CRC, space padding), if `bytes` are.
+pub(crate) fn unframe(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() != RECORD_SIZE {
         return None;
     }
@@ -99,21 +202,33 @@ pub fn decode(bytes: &[u8]) -> Option<LeaseRecord> {
     if rest.get(8) != Some(&b'\n') || !rest[9..].iter().all(|b| *b == b' ') {
         return None;
     }
-    if !crc
+    let hex = crc
         .iter()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
-        || std::str::from_utf8(crc).ok()? != format!("{:08x}", crc32c::crc32c(body))
-    {
-        return None;
-    }
-    let r: LeaseRecord = serde_json::from_slice(body).ok()?;
-    (r.magic == MAGIC && r.version == VERSION).then_some(r)
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b));
+    (hex && std::str::from_utf8(crc).ok()? == format!("{:08x}", crc32c::crc32c(body)))
+        .then_some(body)
+}
+
+/// Whether `seen` (a record read that does not decode) is provably a write of `tried` over
+/// `prev` landed in part (#55 review): no longer than `tried`, at least as long as `prev`, and
+/// every byte that of `tried` or `prev` at its place. Another server's record differs from
+/// both in its server id, epoch or holder, so it never passes.
+pub(crate) fn provably_ours(seen: &[u8], prev: &[u8], tried: &[u8]) -> bool {
+    seen.len() <= tried.len()
+        && seen.len() >= prev.len()
+        && seen
+            .iter()
+            .enumerate()
+            .all(|(i, b)| *b == tried[i] || prev.get(i) == Some(b))
 }
 
 /// What a read of `lease.json` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Seen {
     Missing,
+    /// Present and empty: the name a publish without hard links created before it moved its
+    /// record in (`acquire::publish`). No record; a crash between the two leaves it.
+    Placeholder,
     /// Present, but not one valid record (bad CRC, torn, newer version): the raw bytes.
     Corrupt(Vec<u8>),
     Valid(LeaseRecord),
@@ -139,6 +254,7 @@ pub(crate) fn read_with(path: &Path, bytes: &dyn Fn() -> io::Result<Vec<u8>>) ->
             return seen;
         }
         match bytes() {
+            Ok(bytes) if bytes.is_empty() => return Ok(Seen::Placeholder),
             Ok(bytes) => {
                 return Ok(match decode(&bytes) {
                     Some(r) => Seen::Valid(r),
@@ -162,7 +278,8 @@ const SETTLE_READS: u32 = 10;
 /// in-place write caught halfway, settles into one valid record.
 const SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// [`read`], re-reading a [`Seen::Corrupt`] up to [`SETTLE_READS`] times. Still corrupt
+/// [`read`], re-reading a [`Seen::Corrupt`] (or an empty read: a holder's record is never
+/// empty, so that read was short) up to [`SETTLE_READS`] times. Still corrupt
 /// after that is returned as such; the holder then cannot tell, and retries (the self-fence
 /// deadline bounds it).
 pub(crate) fn read_settled(path: &Path) -> io::Result<Seen> {
@@ -177,7 +294,7 @@ pub(crate) fn read_settled_with(
     let read = |path: &Path| read_with(path, bytes);
     let mut seen = read(path);
     for _ in 0..SETTLE_READS {
-        if !matches!(seen, Ok(Seen::Corrupt(_))) {
+        if !matches!(seen, Ok(Seen::Corrupt(_) | Seen::Placeholder)) {
             break;
         }
         std::thread::sleep(SETTLE_DELAY);

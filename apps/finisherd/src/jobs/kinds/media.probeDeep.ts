@@ -24,8 +24,10 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_PROBE_DEEP = "media.probeDeep";
 
@@ -81,6 +83,8 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
     maxAttempts: 2,
     files: [{ name: "in/manifest.json", mode: "read" }, ...INPUT_FILES],
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
+    // A demuxer of both tracks, dropped before a frame reader opens for the first frame (`probe_deep.rs`).
+    memoryCheck: memoryCheck("media.probeDeep", { frames: 1 }),
     dedupe: probeDeepDedupe,
     journal: mediaJournal,
     prepare: (ctx) =>
@@ -109,3 +113,10 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
       }),
   };
 }
+
+/** Registers the kind given `projects.onBranch` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
+};

@@ -16,7 +16,6 @@ const ok = (extra = {}) => ({
   "crates/fin-library/Cargo.toml": "[package]\n",
   "crates/fin-library/clippy.toml": CLIPPY,
   "crates/fin-library/src/lib.rs": "pub fn f() {}\n",
-  "scripts/clippy-allow.json": "[]",
   ...extra,
 });
 
@@ -52,27 +51,97 @@ test("unlisted_allow_fails", () => {
 
 test("a listed allow passes, by file and by directory", () => {
   const list = JSON.stringify([
-    { path: "crates/fin-node/src/x.rs", reason: "a reason" },
-    { path: "crates/fin-node/tests", reason: "tests" },
+    { path: "src/x.rs", reason: "a reason" },
+    { path: "tests", reason: "tests" },
   ]);
   const r = gate(
-    fixtureRoot(ok({ "crates/fin-node/src/x.rs": ALLOW, "crates/fin-node/tests/t.rs": `#![allow(unused, clippy::disallowed_methods)]\n`, "scripts/clippy-allow.json": list })),
+    fixtureRoot(ok({ "crates/fin-node/src/x.rs": ALLOW, "crates/fin-node/tests/t.rs": `#![allow(unused, clippy::disallowed_methods)]\n`, "crates/fin-node/clippy-allow.json": list })),
   );
   assert.equal(r.code, 0, r.out);
 });
 
 test("an entry that allows nothing is stale", () => {
-  const list = JSON.stringify([{ path: "crates/fin-node/src/gone.rs", reason: "was needed" }]);
-  const r = gate(fixtureRoot(ok({ "scripts/clippy-allow.json": list })));
+  const list = JSON.stringify([{ path: "src/gone.rs", reason: "was needed" }]);
+  const r = gate(fixtureRoot(ok({ "crates/fin-node/clippy-allow.json": list })));
   assert.equal(r.code, 1);
-  assert.match(r.out, /CLIPPY_ALLOW_STALE: .*gone\.rs/);
+  assert.match(r.out, /CLIPPY_ALLOW_STALE: crates\/fin-node\/clippy-allow\.json lists src\/gone\.rs/);
 });
 
 test("an entry without a reason fails", () => {
-  const list = JSON.stringify([{ path: "crates/fin-node/src/x.rs", reason: " " }]);
-  const r = gate(fixtureRoot(ok({ "crates/fin-node/src/x.rs": ALLOW, "scripts/clippy-allow.json": list })));
+  const list = JSON.stringify([{ path: "src/x.rs", reason: " " }]);
+  const r = gate(fixtureRoot(ok({ "crates/fin-node/src/x.rs": ALLOW, "crates/fin-node/clippy-allow.json": list })));
   assert.equal(r.code, 1);
   assert.match(r.out, /without a path and a reason/);
+});
+
+test("per_crate_lists_are_read", () => {
+  // Each crate's list covers its own files, by paths relative to the crate.
+  const r = gate(
+    fixtureRoot(
+      ok({
+        "crates/fin-node/src/x.rs": ALLOW,
+        "crates/fin-node/clippy-allow.json": JSON.stringify([{ path: "src/x.rs", reason: "node" }]),
+        "crates/fin-codecs/src/y.rs": ALLOW,
+        "crates/fin-codecs/clippy-allow.json": JSON.stringify([{ path: "src", reason: "codecs" }]),
+      }),
+    ),
+  );
+  assert.equal(r.code, 0, r.out);
+  // A crate's list does not cover another crate's file with the same relative path.
+  const other = gate(
+    fixtureRoot(
+      ok({
+        "crates/fin-node/src/x.rs": ALLOW,
+        "crates/fin-workers/src/x.rs": ALLOW,
+        "crates/fin-node/clippy-allow.json": JSON.stringify([{ path: "src/x.rs", reason: "node" }]),
+      }),
+    ),
+  );
+  assert.equal(other.code, 1);
+  assert.match(other.out, /CLIPPY_ALLOW_UNLISTED: crates\/fin-workers\/src\/x\.rs .*list src\/x\.rs in crates\/fin-workers\/clippy-allow\.json/);
+  assert.doesNotMatch(other.out, /fin-node\/src\/x\.rs/);
+});
+
+test("entry_in_the_wrong_crate_is_reported", () => {
+  // A path that leaves its crate, or a repository path, names a file the list cannot cover.
+  for (const path of ["../fin-workers/src/x.rs", "crates/fin-workers/src/x.rs", "/crates/fin-workers/src/x.rs"]) {
+    const list = JSON.stringify([{ path, reason: "elsewhere" }]);
+    const r = gate(fixtureRoot(ok({ "crates/fin-workers/src/x.rs": ALLOW, "crates/fin-node/clippy-allow.json": list })));
+    assert.equal(r.code, 1, path);
+    assert.match(r.out, new RegExp(`CLIPPY_ALLOW_WRONG_CRATE: crates/fin-node/clippy-allow\\.json lists ${path.replace(/[./]/g, "\\$&")}`), r.out);
+    assert.match(r.out, /CLIPPY_ALLOW_UNLISTED: crates\/fin-workers\/src\/x\.rs/);
+  }
+});
+
+test("central_list_is_refused", () => {
+  const r = gate(fixtureRoot(ok({ "scripts/clippy-allow.json": "[]" })));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /CLIPPY_ALLOW_CENTRAL: scripts\/clippy-allow\.json/);
+});
+
+test("a path listed twice is reported", () => {
+  const list = JSON.stringify([
+    { path: "src/x.rs", reason: "one" },
+    { path: "src/x.rs", reason: "two" },
+  ]);
+  const r = gate(fixtureRoot(ok({ "crates/fin-node/src/x.rs": ALLOW, "crates/fin-node/clippy-allow.json": list })));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /CLIPPY_ALLOW_DUPLICATE: crates\/fin-node\/clippy-allow\.json lists src\/x\.rs twice/);
+  assert.doesNotMatch(r.out, /CLIPPY_ALLOW_STALE/);
+});
+
+test("a list anywhere but a crate's root is reported", () => {
+  for (const file of ["clippy-allow.json", "crates/fin-node/src/clippy-allow.json", "apps/finisherd/clippy-allow.json"]) {
+    const r = gate(fixtureRoot(ok({ [file]: "[]" })));
+    assert.equal(r.code, 1, file);
+    assert.match(r.out, new RegExp(`CLIPPY_ALLOW_MISPLACED: ${file.replace(/[./]/g, "\\$&")} is never read`), r.out);
+  }
+});
+
+test("a list that is not an array of entries fails", () => {
+  const r = gate(fixtureRoot(ok({ "crates/fin-node/clippy-allow.json": "{" })));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /CLIPPY_CONFIG: crates\/fin-node\/clippy-allow\.json is not a JSON array/);
 });
 
 test("allows in comments and other lints do not count", () => {

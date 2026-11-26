@@ -19,6 +19,8 @@ export function checkRevs(seen, committed) {
   return undefined;
 }
 
+export const SCENARIO = { order: 10 };
+
 export async function run() {
   const started = Date.now();
 

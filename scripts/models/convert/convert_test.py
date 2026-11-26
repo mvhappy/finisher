@@ -4,7 +4,7 @@ The exports themselves need the upstream weights and are checked by the run's ow
 
     ~/models-cache/venv-8c/bin/python -I scripts/models/convert/convert_test.py
 """
-import email.message, hashlib, importlib.util, io, json, os, shutil, stat, sys, tempfile, unittest, urllib.error
+import email.message, hashlib, importlib.util, io, json, os, shutil, stat, subprocess, sys, tempfile, unittest, urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -258,6 +258,46 @@ class StandIns(unittest.TestCase):
                     sys.modules.pop(n, None)
                 else:
                     sys.modules[n] = m
+
+    def test_nemo_loads_with_the_locked_lightning(self):
+        # NeMo 3.0.0 caps lightning below the locked (overridden) version (#458); it must load
+        # with the stand-ins. A child process keeps NeMo out of this one.
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('c', sys.argv[1]); "
+                "c = importlib.util.module_from_spec(s); s.loader.exec_module(c); "
+                "c.stand_in_excluded_modules(); c.stand_in_for_nemo(); import nemo.collections.asr\n"
+                "from lightning.pytorch.loggers import NeptuneLogger\n"
+                "try:\n    NeptuneLogger()\nexcept RuntimeError:\n    pass\nelse:\n    sys.exit('NeptuneLogger was built')")
+        run = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(HERE, "convert.py")],
+                             capture_output=True, text=True, timeout=900)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+
+
+class OrtTelemetry(unittest.TestCase):
+    """ONNX Runtime's telemetry is off before any import of it (#157): the PyPI builds use 1DS."""
+
+    def test_loading_the_script_turns_it_off_whatever_was_set(self):
+        saved = os.environ.get("ORT_DISABLE_TELEMETRY")
+        os.environ["ORT_DISABLE_TELEMETRY"] = "0"
+        try:
+            spec = importlib.util.spec_from_file_location("convert_again", os.path.join(HERE, "convert.py"))
+            spec.loader.exec_module(importlib.util.module_from_spec(spec))
+            self.assertEqual(os.environ["ORT_DISABLE_TELEMETRY"], "1")
+        finally:
+            if saved is None:
+                os.environ.pop("ORT_DISABLE_TELEMETRY", None)
+            else:
+                os.environ["ORT_DISABLE_TELEMETRY"] = saved
+
+    def test_set_before_any_onnxruntime_import(self):
+        for name in ("convert.py", "convert_records.py"):
+            with open(os.path.join(HERE, name)) as f:
+                lines = f.read().splitlines()
+            imports = [i for i, l in enumerate(lines) if "import onnxruntime" in l or "from onnxruntime" in l]
+            if name == "convert_records.py":
+                self.assertEqual(imports, [], "only convert.py imports onnxruntime")
+                continue
+            switch = lines.index('os.environ["ORT_DISABLE_TELEMETRY"] = "1"')
+            self.assertTrue(imports and switch < min(imports), (switch, imports))
 
 
 if __name__ == "__main__":

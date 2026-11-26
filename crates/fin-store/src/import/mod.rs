@@ -28,13 +28,16 @@
 //!      aside, apply, quarantine;
 //!    - an applied line that lost (`AppliedLineLost`) is first rewound when [`rewind`]'s
 //!      conditions hold, and the branch resolved once more against the rewound DB (at most
-//!      once per branch per pass); a child whose `branch` record was among the lost rows (of
-//!      a rewind or a diverged tail) is rewound whole with it, recursively, and the derived
-//!      tables are recomputed ([`cascade`], plan 4B Decisions 6–7). Whether it may depends
+//!      once per branch per pass); a child whose fork point was among the lost rows (of a
+//!      rewind or a diverged tail) is orphaned, recursively, and the derived tables are
+//!      recomputed ([`orphaned`], U2 stage 2, spec 4 §4.9.2). Whether it may depends
 //!      on the lease files too: their highest epoch is read before `BEGIN` (never under the
 //!      database lock) whenever the folder's segments or our lease changed or the last pass
 //!      left such a fork, and it is part of the skip key.
 //!    - a branch's segments must start at its fork point (`Known::fork`, from the index);
+//!    - a format-4 branch is learnt from its directory's own first segment ([`first`]: its
+//!      `branch` record is its first record; it waits while its parent's chain is short of
+//!      `forkSeq`), staged right before it is resolved;
 //!    - a 4B branch is resolved from the segments that name its `branch` record
 //!      (`branchRecord`); `branch` and `branchSet` records fold into the index as they are
 //!      stored ([`branches`]: an id two servers made goes to the higher epoch, then the lower
@@ -73,10 +76,11 @@
 mod apply;
 mod aside;
 mod branches;
-mod cascade;
 mod ctx;
+mod first;
 mod hydrate;
 mod known;
+mod orphaned;
 mod pass;
 pub(crate) mod quarantine;
 mod read;
@@ -96,7 +100,9 @@ use crate::counters::Counters;
 use crate::scan::Scanner;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError, db, refresh};
+pub(crate) use first::candidates as first_records;
 pub(crate) use known::{fork_point, known_now};
+pub(crate) use orphaned::refusal as orphan_refusal;
 use pass::PassOut;
 pub(crate) use read::{ImportPlan, ImportRead};
 
@@ -142,6 +148,10 @@ pub(crate) struct ImportState {
     /// The `current` set last written to `quarantine`; `None` before the first pass.
     flagged: Option<BTreeSet<String>>,
     read_only: Option<ReadOnlyReason>,
+    /// The branches read-only by their subtree (`crate::scope`), as the last pass found.
+    pub(crate) scopes: crate::scope::Scopes,
+    /// `devices/` as the last pass read it (`crate::branch::authority`).
+    pub(crate) claims: crate::branch::authority::Claims,
     /// The last pass found a file or record that needs a newer Finisher.
     newer: bool,
     /// The last placeholder read: the next pass starts after it (hydration takes turns).
@@ -286,10 +296,12 @@ impl Store {
             fence,
             io_gen,
             folder,
+            claims,
             ..
         } = read;
         // Its cache holds verified write-once files: still valid whatever happened meanwhile.
         self.import.scanner = scanner;
+        self.import.claims = claims;
         self.import.hydrate_from = hydrate_from;
         if io_gen != self.phase.io_gen {
             return Ok(None);
@@ -338,13 +350,15 @@ impl Store {
             heads,
             import,
             server_id,
+            project_id,
             project_dir,
+            folder: store_folder,
             ..
         } = self;
         let heads = heads.get_mut();
         let txn = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = crate::commit::now_ms();
-        let mut ctx = ctx::Ctx::new(&txn, server_id, now, &import.seeds);
+        let mut ctx = ctx::Ctx::new(&txn, (project_id, server_id), now, &import.seeds)?;
         ctx.cancel = import.cancel.as_deref();
         let PassOut {
             cache,
@@ -378,6 +392,7 @@ impl Store {
         if ctx.folded {
             // Inert marks from the log alone, before the leftovers read them.
             crate::derived::remark(&txn)?;
+            crate::branch::authority::refresh(&txn)?;
         }
         let foreign = quarantine::foreign(&mut ctx, project_dir, foreign)?;
         if !import.ids_checked {
@@ -396,13 +411,16 @@ impl Store {
             Counters::raise_to_log(&txn, &projects)?;
         }
         let mut current: BTreeSet<String> = foreign.hashes;
+        let mut pending_segs = BTreeSet::new();
         for (_, v) in cache.values() {
             current.extend(v.quarantined.iter().cloned());
+            pending_segs.extend(v.pending.iter().cloned());
         }
-        // Folder branch directories no known branch took (Decision 8).
-        let (taken, unknown) = aside::leftovers(&mut ctx, &dirs, &current)?;
-        current.extend(taken);
-        report.unknown_branches = unknown;
+        // Folder branch directories no known branch took (Decision 8), orphans among them.
+        let left = aside::leftovers(&mut ctx, &dirs, &current, &pending_segs)?;
+        current.extend(left.taken);
+        report.unknown_branches = left.unknown;
+        let pending_children = left.pending;
         if ctx.changed || import.flagged.as_ref() != Some(&current) {
             quarantine::flag_current(&txn, &current)?;
         }
@@ -429,8 +447,13 @@ impl Store {
         branches.sort();
         let mut waiting = BTreeSet::new();
         let mut pending = BTreeSet::new();
+        // Read-only by subtree (U2 stage 2, `crate::scope`): forks and branch conflict copies.
+        let mut causes: Vec<(String, ReadOnlyReason)> = vec![];
         for b in branches {
             let v = &cache[b].1;
+            if v.fork.is_some() {
+                causes.push((b.clone(), ReadOnlyReason::ChainFork));
+            }
             if report.fork.is_none() {
                 report.fork = v.fork.clone();
             }
@@ -450,6 +473,7 @@ impl Store {
                 .is_some_and(|f| f.reason == crate::chain::ForkReason::AppliedLineLost)
         });
         import.cache = cache;
+        pending.extend(pending_children);
         report.waiting = waiting.into_iter().collect();
         report.pending = pending.into_iter().collect();
         report.foreign = foreign.files;
@@ -461,17 +485,32 @@ impl Store {
                 foreign_genesis,
             ));
         }
-        let conflict_copy = report.foreign.iter().any(|f| {
-            f.conflict_copy.is_some()
-                && !f
-                    .path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(crate::conflict_names::is_probe_copy)
-        });
-        import.read_only = if report.fork.is_some() {
-            Some(ReadOnlyReason::ChainFork)
-        } else if conflict_copy {
+        let mut conflict_copy = false;
+        for f in &report.foreign {
+            let Some(provider) = f.conflict_copy else {
+                continue;
+            };
+            let name = f.path.file_name().and_then(|n| n.to_str());
+            if name.is_some_and(crate::conflict_names::is_probe_copy) {
+                continue;
+            }
+            match crate::scope::copy_scope(store_folder.as_ref(), &f.path, provider) {
+                crate::scope::CopyScope::Branch(b) => {
+                    causes.push((b, ReadOnlyReason::ConflictCopy));
+                }
+                crate::scope::CopyScope::Project => conflict_copy = true,
+                crate::scope::CopyScope::Listed => {}
+            }
+        }
+        let scopes = crate::scope::compute(conn, &causes)?;
+        let changed = crate::scope::changed(&import.scopes, &scopes);
+        if !changed.is_empty() {
+            self.follow
+                .queued
+                .push(crate::StoreEvent::ReadOnlyChanged { branches: changed });
+        }
+        import.scopes = scopes;
+        import.read_only = if conflict_copy {
             Some(ReadOnlyReason::ConflictCopy)
         } else if newer {
             Some(ReadOnlyReason::NewerFormat)

@@ -20,11 +20,6 @@ import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts"
 import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-holdProbeClock();
 
 const WIN = process.platform === "win32";
 /** This host's platform: the guard's path functions and the real file system agree (PC run at 3963230d). */
@@ -658,7 +653,7 @@ describe("the cliHome rule (spec §7.4)", () => {
 
   test("encoded_workspace_as_the_cli_names_it", () => {
     // Verified on 2.1.321 (Task 19 Step 0): every character but `[A-Za-z0-9]` becomes `-`.
-    expect(encodeProjectPath("/home/olhapi/wt-sp7e2/A/project/workspace/01J0")).toBe("-home-olhapi-wt-sp7e2-A-project-workspace-01J0");
+    expect(encodeProjectPath("/home/u/wt-sp7e2/A/project/workspace/01J0")).toBe("-home-u-wt-sp7e2-A-project-workspace-01J0");
     expect(encodeProjectPath("/a.b_c d")).toBe("-a-b-c-d");
   });
 });

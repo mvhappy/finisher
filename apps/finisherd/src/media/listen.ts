@@ -13,6 +13,7 @@ import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, show } from "./look.ts";
+import { listenWire } from "./wire-names.ts";
 
 /** How long `wait` waits for the job (an hour-long timeline decodes in about a minute). */
 export const LISTEN_WAIT_MS = 10 * 60_000;
@@ -31,7 +32,7 @@ const ZERO: Rat = { n: 0n, d: 1n };
 const rangeError = (message: string, details: Record<string, unknown>, fix: string): FinError => finError("INVALID_RANGE", message, details, fix);
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(job.result);
+  if (job.state === "succeeded") return Effect.succeed(listenWire(job.result));
   const e = job.error;
   return Effect.fail(e == null ? finError("JOB_FAILED", `the listen ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
@@ -76,6 +77,7 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
       );
     }
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
+    // Its memory preflight runs after the kind's `prepare`, which knows the pcm48 entries (#224).
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
     // The job by its id (#571 item 4).
     if (req.wait === false) return { job: job.id };

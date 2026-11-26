@@ -63,9 +63,6 @@ use super::render_video::RenderFrames;
 use super::sources::micros_since;
 use super::{Warm, job_error};
 
-/// The kind's name.
-pub const KIND: &str = "media.render";
-
 /// A job's cancel and progress for the audio phases (in samples), and the book its stage
 /// timings go to (diagnostics on).
 struct AudioJob<'c, 'a>(&'c mut JobCtx<'a>, Option<&'c mut RenderBook>);
@@ -402,7 +399,7 @@ fn render(
 
 /// The backends an export may encode with: the worker's GPU opened first (`look::gpu`, so the
 /// job's backends are bound to the compositor's adapter, and on Windows remade on it), then
-/// narrowed by [`render_encode::qualified_only`]. The encoder and every decoder open from what
+/// narrowed by [`render_encode::qualified_only_in`]. The encoder and every decoder open from what
 /// the capability report kept (`extra.avoid`, `warm.backends`), never from the whole machine
 /// (`warm.probe`); OD4 (Task 31): only the hardware encoders the host listed as qualified, with
 /// this worker's check, and none for a `software` template.
@@ -411,14 +408,25 @@ pub(crate) fn export_backends(
     warm: &mut Warm,
 ) -> Result<fin_codecs::ProbeResult, JobError> {
     super::look::gpu(warm)?;
-    render_encode::qualified_only(
-        &warm.backends,
+    export_encoders(p, &warm.backends, &fin_codecs::quality_env).map_err(job_error)
+}
+
+/// `backends` narrowed to what the plan `p` lets an export open ([`export_backends`] once the
+/// GPU is bound), the environment read by `env` (`fin_codecs::quality_env`): unqualified
+/// hardware never (#544).
+pub(crate) fn export_encoders(
+    p: &RenderParams,
+    backends: &fin_codecs::ProbeResult,
+    env: &dyn Fn(Option<fin_codecs::AdapterBinding>) -> Option<String>,
+) -> Result<fin_codecs::ProbeResult, CoreError> {
+    render_encode::qualified_only_in(
+        backends,
         p.template.video.codec,
         &p.qualified,
         p.software.as_deref(),
         p.template.video.encoder == EncoderChoice::Software,
+        env,
     )
-    .map_err(job_error)
 }
 
 /// Step 2: the audio plan checked against the host's.
@@ -471,3 +479,7 @@ fn mix(
     export_audio(&a, &mut sources, dir, &mut AudioJob(ctx, book))
         .map_err(|e| job_error(audio_io(e)))
 }
+
+#[cfg(test)]
+#[path = "render_fail_closed_test.rs"]
+mod fail_closed_test;

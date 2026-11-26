@@ -27,7 +27,7 @@ import type { ControlStore } from "../control/db.ts";
 import { finError } from "../errors.ts";
 import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import type { Routes } from "../net/routes.ts";
-import { type ServerSecrets, writeIdentitySpki } from "../secrets/vault.ts";
+import { identityUnavailable, type ServerSecrets, writeIdentitySpki } from "../secrets/vault.ts";
 
 export const DEFAULT_ENV_NAME = "Finisher";
 export const ENV_NAME_META = "envName";
@@ -71,8 +71,11 @@ export function envMoved(): ReturnType<typeof finError> {
   );
 }
 
-const noIdentity = () =>
-  finError("SECRET_STORE_UNAVAILABLE", "the server's identity key is not available now", {}, "Unlock the system keychain, then restart the server.");
+/** `SECRET_STORE_UNAVAILABLE` while the identity key is unavailable, with the vault's `reason` and its fix (#76). */
+const noIdentity = (reason: string | undefined) => {
+  const { details, fix } = identityUnavailable(reason);
+  return finError("SECRET_STORE_UNAVAILABLE", "the server's identity key is not available now", details, fix);
+};
 
 export class Environment {
   readonly #d: EnvironmentDeps;
@@ -85,7 +88,7 @@ export class Environment {
 
   #identity(): IdentityKey {
     const id = this.#d.secrets.identity;
-    if (id === undefined) throw noIdentity();
+    if (id === undefined) throw noIdentity(this.#d.secrets.missing);
     return id;
   }
 

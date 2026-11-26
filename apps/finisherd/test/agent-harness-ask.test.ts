@@ -13,8 +13,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
-import { manualProbeClock } from "./support/probe-clock.ts";
 import type { Role } from "../src/agent/roles.ts";
 import { remember } from "../src/agent/remember.ts";
 import { scopesOf } from "../src/agent/remember-scopes.ts";
@@ -38,12 +36,7 @@ let roleRules: Rule[];
 let n = 0;
 const dirs = new Map<string, string>();
 
-// The request probes' clock stands still (`useProbeClock`): their 100 ms wait never passes under
-// load, so a card here always names the resolved path (a macOS run under load once saw the
-// fail-closed text card instead, the late probe's established fallback, pinned in agent-path-probe).
-let restoreClock: () => void;
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "harness-ask-"));
   serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -62,7 +55,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -125,6 +117,9 @@ describe("harness.ask (AM-2)", () => {
     const glob: Rule = { id: "xs", effect: "ask", command: "tool:Bash(*x*)", layer: "user", source: "settings.json", createdAt: 0 };
     const rules: RuleSource = { layers: () => ({ rules: [glob], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
     const req = cli("shell", { command: big }, { nativeShell: true });
+    // 250 ms on a quiet machine (`FIN_STRICT_TIMING=1`); beside other load a decision took
+    // 740 ms (#434), so 2.5 s there, which the quadratic path's 10.8 s still fails.
+    const bound = process.env.FIN_STRICT_TIMING === "1" ? 250 : 2500;
     const timed = async (source: RuleSource) => {
       const p = providerPermissions({ rules: source, dirOf: (id) => dirs.get(id) });
       await Effect.runPromise(p.explain(session(), cli("shell", { command: "warm" }, { nativeShell: true })));
@@ -135,11 +130,11 @@ describe("harness.ask (AM-2)", () => {
     // The harness.ask path alone (no rule at all): its exact lookup of the 32 KB name is bounded.
     const alone = await timed({ layers: () => ({ rules: [], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) });
     expect(alone.x).toMatchObject({ ...HARNESS_ASK, command: `tool:shell(${big})` });
-    expect(alone.ms).toBeLessThan(250);
+    expect(alone.ms).toBeLessThan(bound);
     // The rule-glob path: took 10.8 s here (review B-1); exact lookups take milliseconds.
     const globbed = await timed(rules);
     expect(globbed.x).toMatchObject({ decision: "ask", reason: "rule", rule: "xs", layer: "user", command: `tool:Bash(${big})` });
-    expect(globbed.ms).toBeLessThan(250);
+    expect(globbed.ms).toBeLessThan(bound);
   });
 
   test("unrememberable_name_asks_at_once: a name no rule can hold asks, whatever allows exist", async () => {
@@ -151,7 +146,8 @@ describe("harness.ask (AM-2)", () => {
   });
 
   test("cli_request_with_no_rule_asks: a codex request no rule names asks under harness.ask, on its most specific name", async () => {
-    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME });
+    // With the workspace its path job resolved (`Explained.workspace`, #530 review).
+    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME, workspace: realpathSync.native(join(dirs.get("P1")!, "workspace", "S1")) });
     expect(await explain(cli("WebFetch", null))).toMatchObject({ ...HARNESS_ASK, command: "tool:WebFetch" });
     // Every mode, the policy's allow included.
     for (const mode of ["plan", "draft", "auto"] as const) expect(await explain(READ, session({ mode })), mode).toMatchObject(HARNESS_ASK);

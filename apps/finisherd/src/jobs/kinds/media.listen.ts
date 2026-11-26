@@ -1,7 +1,7 @@
 // The `media.listen` kind (6C plan Task 21, Decisions 20 and 21; sub-project 6 spec §8.7): loudness,
 // peaks, clipping and silences of a range of a timeline, per track and for the mix, measured by
 // `fin-workers media`, cold.
-// - Priority `normal`, pool `cpu`, memory `batch`'s `min(4 GiB, 25 %)`. Identity (`dedupe`): the
+// - Priority `normal`, pool `cpu`, memory `batch`'s `min(6 GiB, 25 %)`. Identity (`dedupe`): the
 //   project, branch, rev, timeline and range.
 // - `prepare` makes the job's `in/` and asks the project's engine to write `snapshot.json`,
 //   `manifest.json` and `params.json` there (`Engine.prepareListenJob`: the plan hash of every
@@ -22,8 +22,11 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
+import { listenTables } from "../../media/prepared-tables.ts";
 
 export const MEDIA_LISTEN = "media.listen";
 
@@ -65,6 +68,9 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
     stallS: 600,
     maxAttempts: 2,
     memory: BATCH_MEMORY,
+    // Checked after `prepare`: each decoded source's audio readers, its pools in the whole mix and
+    // in each outer track's pass (`media/prepared-tables.ts`).
+    memoryCheck: memoryCheck("media.listen", { audio: 1 }),
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
@@ -90,8 +96,17 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
         const cache = deps.cache();
         if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachPcm(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         yield* bindInputs(ctx, { projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy, ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }) });
-        return { extra: { planSamples: done.planSamples, rev: done.rev } };
+        // The sources it decodes (not those its pcm48 entries give), for the memory preflight
+        // after `prepare` (#224).
+        const tables = yield* Effect.tryPromise({ try: () => listenTables(inDir, p.timeline, String(p.from), String(p.to)), catch: toFinError });
+        return { extra: { planSamples: done.planSamples, rev: done.rev, ...tables } };
       }),
     onSucceeded: (ctx) => Effect.succeed(ctx.result),
   };
 }
+
+/** Registers the kind given `projects.onBranch` and `proxy` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
+};

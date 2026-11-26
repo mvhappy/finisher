@@ -13,15 +13,29 @@
 //! - a follower importing the folder converges (heads, index, quarantine, undo stacks);
 //! - every store verifies.
 //!
+//! Stage 2 (§4.9.2, §4.9.4): branches are on their own logs, and devices hand branches to each
+//! other with transfers (`branchSet {appender, from, at}`, through the test hook: sub-project
+//! 12 writes them). Checks:
+//! - no `branch` or `branchSet` record on any log but its own branch's;
+//! - each branch's effective appender, as the writer and the follower keep it (`meta`
+//!   `authority:<branch>`, which verify checks against the log), is its creator's device or
+//!   its latest transfer's;
+//! - the follower gets the folder one branch directory at a time, in a generated order (a
+//!   child's before its parent's, too), and still converges.
+//!
 //! The forced tag collision (two devices sharing one server id) is the collision machinery's
-//! case (`branch_collide`); stage 2 adds per-branch logs here, stage 3 concurrent servers.
+//! case (`branch_collide`); stage 3 adds concurrent servers.
 //! 32 cases by default; `PROPTEST_CASES` overrides.
 
 mod integration_support;
 mod props_common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
+use fin_core::Link;
+use fin_core::record::LogPos;
 use fin_store::{MAIN, Store};
 use integration_support as is;
 use props_common::*;
@@ -33,13 +47,87 @@ enum Step {
     Act(Act),
     /// Device `d` takes over the folder.
     Turn(usize),
+    /// The writer hands branch `b` (an index) to device `to`'s hash.
+    Transfer {
+        b: usize,
+        to: usize,
+    },
 }
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         8 => act().prop_map(Step::Act),
         2 => (0usize..4).prop_map(Step::Turn),
+        2 => (1usize..5, 0usize..4).prop_map(|(b, to)| Step::Transfer { b, to }),
     ]
+}
+
+/// `(seq, txHash)` of `branch`'s head.
+fn head_pos(s: &Store, branch: &str) -> LogPos {
+    let c = Connection::open(s.db_path()).unwrap();
+    let (seq, hash): (i64, String) = c
+        .query_row(
+            "SELECT seq, tx_hash FROM txs WHERE branch = ?1 ORDER BY seq DESC LIMIT 1",
+            [branch],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    LogPos {
+        seq: u64::try_from(seq).unwrap(),
+        hash,
+    }
+}
+
+/// Each branch's kept appender (`meta` `authority:<branch>`), where there is one.
+fn appenders(s: &Store) -> BTreeMap<String, String> {
+    let c = Connection::open(s.db_path()).unwrap();
+    let mut st = c
+        .prepare("SELECT key, value FROM meta WHERE key LIKE 'authority:%'")
+        .unwrap();
+    st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter_map(|(k, v)| {
+            let v: serde_json::Value = serde_json::from_str(&v).unwrap();
+            let a = v["appender"].as_str()?.to_string();
+            Some((k["authority:".len()..].to_string(), a))
+        })
+        .collect()
+}
+
+/// A follower's folder `to`, made from `from` one branch directory at a time, in an order drawn
+/// from `seed` (a child's directory may come before its parent's); `poll` runs after each.
+fn arrive(from: &Path, to: &Path, seed: u64, mut poll: impl FnMut()) {
+    fs::create_dir_all(to.join(".finisher/segments")).unwrap();
+    fs::copy(
+        from.join("finisher.project.json"),
+        to.join("finisher.project.json"),
+    )
+    .unwrap();
+    if from.join(".finisher/devices").exists() {
+        is::copy_dir(
+            &from.join(".finisher/devices"),
+            &to.join(".finisher/devices"),
+        );
+    }
+    let mut dirs: Vec<PathBuf> = fs::read_dir(from.join(".finisher/segments"))
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    dirs.sort();
+    // Fisher–Yates with a fixed LCG: the order is the seed's.
+    let mut x = seed | 1;
+    for i in (1..dirs.len()).rev() {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        dirs.swap(i, usize::try_from(x >> 33).unwrap() % (i + 1));
+    }
+    for d in dirs {
+        is::copy_dir(
+            &d,
+            &to.join(".finisher/segments").join(d.file_name().unwrap()),
+        );
+        poll();
+    }
 }
 
 /// Ids of a kind (`a1_7kq3`, `c2`), not placeholders, names or keys.
@@ -97,6 +185,7 @@ proptest! {
     fn props_devices(
         devices in 2usize..5,
         mut steps in prop::collection::vec(step(), 4..16),
+        order in any::<u64>(),
     ) {
         REFUSED.with(|v| v.borrow_mut().clear());
         // Every device makes a branch of its own early on, and the last one merges back.
@@ -104,6 +193,8 @@ proptest! {
             steps.insert(2 * d, Step::Turn(d));
             steps.insert(2 * d + 1, Step::Act(Act::Branch { from: 0, at: 0 }));
         }
+        // Then the first device's branch goes to the second device (both have claimed).
+        steps.insert(2 * devices, Step::Transfer { b: 1, to: 1 });
         steps.push(Step::Act(Act::Merge { from: 1, into: 0, skip: true }));
         let e = is::env();
         let name = |d: usize| format!("d{d}");
@@ -120,14 +211,57 @@ proptest! {
         };
         // txId → the server that wrote it.
         let mut by: BTreeMap<String, String> = BTreeMap::new();
+        // Each device's hash once it has claimed (so it may append here), and each branch's
+        // effective appender as the transfers left it.
+        let mut hashes: BTreeMap<String, String> = BTreeMap::new();
+        let mut owner: BTreeMap<String, String> = BTreeMap::new();
+        let mut transfers = 0;
         let seen = |run: &Script, by: &mut BTreeMap<String, String>, writer: &str| {
             for (tx, ..) in records(&run.s) {
                 by.entry(tx).or_insert_with(|| writer.to_string());
             }
         };
         for st in &steps {
+            if run.s.namespace().is_some() {
+                hashes.insert(writer.clone(), run.s.device_hash_for_test());
+            }
             match st {
-                Step::Act(a) => run.step(a)?,
+                Step::Act(a) => {
+                    let known = run.branches.len();
+                    run.step(a)?;
+                    for b in &run.branches[known..] {
+                        owner.insert(b.clone(), run.s.device_hash_for_test());
+                    }
+                }
+                Step::Transfer { b, to } => {
+                    let branch = run.branch(*b);
+                    let Some(to) = hashes.get(&name(*to % devices)).cloned() else {
+                        continue;
+                    };
+                    let archived = (run.s.branches(true).unwrap().into_iter())
+                        .any(|v| v.id == branch && v.state == fin_core::branch::BranchState::Archived);
+                    let Some(from) = owner.get(&branch).cloned() else {
+                        continue;
+                    };
+                    if branch == MAIN || from == to || archived {
+                        continue;
+                    }
+                    let at = head_pos(&run.s, &branch);
+                    transfers += 1;
+                    let link = Link::BranchSet {
+                        branch_id: branch.clone(),
+                        name: None,
+                        archived: None,
+                        recovers: None,
+                        appender: Some(to.clone()),
+                        from: Some(from),
+                        at: Some(at),
+                    };
+                    run.s
+                        .append_link_for_test(&format!("x{transfers}"), &branch, link)
+                        .unwrap();
+                    owner.insert(branch, to);
+                }
                 Step::Turn(d) => {
                     let next = name(*d % devices);
                     if next == writer {
@@ -226,12 +360,30 @@ proptest! {
             prop_assert!(!quarantine(&s).contains_key(code), "{:?}", quarantine(&s));
         }
         assert_replays(&s)?;
+        assert_own_logs(&s, &e.dir)?;
         let v = s.verify();
         prop_assert!(v.ok, "{v:?}");
+        prop_assert!(transfers > 0, "a transfer was written");
+        let kept = appenders(&s);
+        for (b, a) in &owner {
+            prop_assert_eq!(kept.get(b), Some(a), "the appender of {}", b);
+        }
 
-        // A follower converges.
-        let mut f = e.open("f");
-        e.poll(&mut f);
+        // A follower converges, its folder arriving one branch directory at a time.
+        let staged = e.root.join("staged");
+        let mut f: Option<Store> = None;
+        arrive(&e.dir, &staged, order, || {
+            let f = f.get_or_insert_with(|| e.try_open_at("f", &staged).unwrap());
+            e.poll(f);
+        });
+        let mut f = f.unwrap();
+        for _ in 0..3 {
+            e.advance(10);
+            e.poll(&mut f);
+        }
+        prop_assert!(f.status().waiting.is_empty(), "{:?}", f.status().waiting);
+        assert_own_logs(&f, &staged)?;
+        prop_assert_eq!(appenders(&f), kept);
         prop_assert_eq!(heads(&f), heads(&s));
         prop_assert_eq!(quarantine(&f), quarantine(&s));
         for b in s.branches(true).unwrap() {

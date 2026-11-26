@@ -103,7 +103,7 @@ describe("what is adoptable", () => {
     expect(listedOf("f")?.rootPath).toBeUndefined();
     principal = PERSON;
     const block = adoptionBlock(l.rules, l.rootsHash).text!;
-    expect(block).toContain("1 name a folder or library not mapped here (`media folder map`, `library add --id`)");
+    expect(block).toContain("1 name a folder or library not mapped here (`finisherd folder map <id> <dir>`, or a `library.add` request with that `id`)");
     // Root lines in their own block, each with its root's path here.
     expect(block).toContain(`folder ${F1} (${join(base, "nas")} on this server)`);
     expect(ruleLine(listedOf("l")!)).toContain(`[library ${L1}: not mapped here, applies to nothing]`);

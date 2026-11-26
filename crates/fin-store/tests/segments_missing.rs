@@ -256,3 +256,124 @@ fn a_follower_opened_after_compaction_restores_a_lost_pack() {
         assert_eq!(f.head(MAIN), 5 + tail as u64, "tail {tail}");
     }
 }
+
+/// Every segment of a branch's own log, sorted by name.
+fn branch_files(e: &Env, branch: &str) -> Vec<PathBuf> {
+    let d = e.dir.join(".finisher").join("segments").join(branch);
+    let mut v: Vec<PathBuf> = fs::read_dir(d)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "fseg"))
+        .collect();
+    v.sort();
+    v
+}
+
+/// U2 stage 2 (Batch A review): a 4/4 folder restores a lost segment byte for byte, on `main`
+/// and on a branch's own log (whose first segment holds the `branch` record), each re-written
+/// at format 4.
+#[test]
+fn a_format_4_folder_restores_a_lost_segment_byte_for_byte() {
+    let e = env();
+    let mut a = three_segments(&e);
+    let br = a
+        .create_branch(fin_store::BranchCreate {
+            tx_id: "b0".into(),
+            author: "test".into(),
+            name: Some("feature".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    e.flush(&mut a);
+    for (i, id) in ["b1", "b2"].into_iter().enumerate() {
+        let base = a.head(&br);
+        a.commit(fin_core::Tx {
+            tx_id: id.into(),
+            author: "test".into(),
+            branch: br.clone(),
+            base_rev: base,
+            schema_version: fin_core::SCHEMA_VERSION,
+            args_hash: None,
+            via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
+            ops: vec![asset(&format!("/m/b{i}.mov"))],
+        })
+        .unwrap();
+        e.flush(&mut a);
+    }
+    let on_branch = branch_files(&e, &br);
+    assert_eq!(on_branch.len(), 3, "{on_branch:?}");
+    let mut lost = vec![remove_middle(&e)];
+    for p in [&on_branch[0], &on_branch[1]] {
+        lost.push((p.clone(), fs::read(p).unwrap()));
+        fs::remove_file(p).unwrap();
+    }
+    // The branch's second segment is waited for first; once it is back, its predecessor (the
+    // `branch` record's segment) is, each for the directory-cache window.
+    e.poll(&mut a);
+    for _ in 0..2 {
+        e.advance(10);
+        e.poll(&mut a);
+        e.poll(&mut a);
+    }
+    for (path, bytes) in &lost {
+        assert!(
+            fs::read(path).is_ok_and(|b| b == *bytes),
+            "{} re-written byte for byte",
+            path.display()
+        );
+        let seg = fin_store::segment::decode(bytes).unwrap();
+        assert_eq!(
+            (seg.header.format_version, seg.header.min_reader_version),
+            (4, 4),
+            "{}",
+            path.display()
+        );
+    }
+    assert!(warning(&a, "SEGMENTS_MISSING").is_some());
+}
+
+/// U2 stage 2 (Batch A review): an `OLD_LAYOUT` folder is read-only, so a lost segment is
+/// never re-written there (restore re-encodes at today's format and would write a file the
+/// folder's own build never wrote): the folder stays as it is, and the server only waits.
+#[test]
+fn an_old_layout_folder_never_restores_a_segment() {
+    let e = env();
+    let a = three_segments(&e);
+    let b = e.open("b");
+    assert_eq!(b.head(MAIN), 3);
+    a.close().unwrap();
+    drop(b);
+    edit_project_file(&e.dir, |f| {
+        f.insert("formatVersion".into(), 2.into());
+        f.insert("minReaderVersion".into(), 2.into());
+    });
+    let (path, _) = remove_middle(&e);
+    let listing = |e: &Env| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = fs::read_dir(seg_dir(&e.dir))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        v.sort();
+        v
+    };
+    let before = listing(&e);
+    for server in ["a", "b"] {
+        let mut s = e.open(server);
+        assert_eq!(s.read_only(), Some(ReadOnlyReason::OldLayout));
+        for _ in 0..4 {
+            e.advance(20);
+            e.poll(&mut s);
+        }
+        assert!(!path.exists(), "{server}: never re-written");
+        assert_eq!(listing(&e), before, "{server}: nothing written");
+        assert!(warning(&s, "SEGMENTS_MISSING").is_none_or(|m| !m.contains("re-written")));
+    }
+}

@@ -401,6 +401,7 @@ fn content_fields_name_their_kind() {
         ("agent.toolCall.args".into(), ContentKind::ToolArgs),
         ("agent.toolResult.output".into(), ContentKind::ToolResult),
         ("agent.turn.bodyBlake3".into(), ContentKind::ModelInput),
+        ("agent.turn.images".into(), ContentKind::ModelInput),
         ("agent.turn.messagesDelta".into(), ContentKind::ModelInput),
         ("agent.turn.output".into(), ContentKind::ModelOutput),
         ("agent.turn.system".into(), ContentKind::ModelInput),
@@ -442,6 +443,7 @@ fn blob_ref_only_inside_content() {
     assert_eq!(
         check("agent.turn", 1).blobs_inside,
         [
+            "images[]",
             "messagesDelta.blob",
             "output.blob",
             "system.blob",
@@ -463,13 +465,19 @@ fn blob_refs_follow_content() {
         .into_iter()
         .find(|p| p.kind().name == "agent.turn")
         .unwrap();
+    // #329: the image the model was shown is a blob too.
+    let png = BlobRef {
+        media_type: names::MEDIA_TYPES.get("image/png").unwrap(),
+        ..blob()
+    };
     assert_eq!(
         turn.blobs().cloned().collect::<Vec<_>>(),
-        [blob(), blob(), blob()]
+        [blob(), blob(), blob(), png.clone()]
     );
     let spec = turn.kind();
     let mut v = serde_json::to_value(&turn).unwrap();
-    assert_eq!(blob_refs(spec, &v), [blob(), blob(), blob()]);
+    // The schema walk goes in key order, so `images` comes first.
+    assert_eq!(blob_refs(spec, &v), [png, blob(), blob(), blob()]);
     redact(spec, &mut v, Purposes::DIAGNOSTICS);
     assert!(blob_refs(spec, &v).is_empty());
     assert_eq!(decode_payload(spec, &v).unwrap().blobs().count(), 0);

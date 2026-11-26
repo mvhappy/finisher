@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { rememberAnswer, removeRemembered } from "../src/agent/remember.ts";
@@ -29,7 +28,7 @@ import { NO_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { cardPath } from "./support/card-path.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { flush, manualProbeClock } from "./support/probe-clock.ts";
+import { flush } from "./support/flush.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const W_A = "tool:Read(${workspace}/notes/a.md)";
@@ -43,8 +42,6 @@ let store: AgentStore;
 let ruleStore: RuleStore;
 let n = 0;
 const dirs = new Map<string, string>();
-let restoreClock: () => void;
-
 const session = (id: string, projectId: string) => ({ id, projectId, mode: "draft", role: "editor", harness: "codex" }) as unknown as Session;
 const S1 = session("S1", "P1");
 const S1b = session("S1b", "P1");
@@ -53,7 +50,6 @@ const S9 = session("S9", "P1");
 const sessions = new Map([S1, S1b, S2, S9].map((s) => [s.id, s]));
 
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "portable-ws-"));
   serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -78,7 +74,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -207,7 +202,7 @@ describe("one answer lifts the relative path in every session's own workspace (Q
     await expect(rememberAt(approval)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
     expect(existsSync(remembered())).toBe(false);
   });
-  test("a workspace that no longer resolves at answer time refuses project", async () => {
+  test("a workspace that no longer resolves at answer time refuses project (its file is gone with it)", async () => {
     const { approval } = await card(read(ws("P1", "S1", "notes", "a.md")));
     rmSync(ws("P1", "S1"), { recursive: true, force: true });
     await expect(rememberAt(approval)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
@@ -217,7 +212,7 @@ describe("one answer lifts the relative path in every session's own workspace (Q
     writeRemembered({ version: 1, rules: [], portable: [{ id: "keep", effect: "deny", command: "tool:Read(${workspace}/notes/secret.md)" }] });
     const before = readFileSync(remembered());
     const r = await rememberAt((await card(read(ws("P1", "S1", "notes", "a.md")))).approval);
-    r.undo();
+    await r.undo();
     expect(readFileSync(remembered())).toEqual(before);
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
     const again = await rememberAt((await card(read(ws("P1", "S1", "notes", "a.md")))).approval);
@@ -270,7 +265,8 @@ describe("a remembered ${workspace} deny", () => {
     const env: PathEnv = { ...base, realpathAsync: (p: string) => (asked.push(p), isP1(p) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
     const decision = explain(read(ws("P1", "S1", "notes", "a.md")), S1, env);
     const asksNotes = () => asked.some((p) => p.replace(/\\/g, "/").replace(/\/+$/, "").endsWith("/workspace/S1/notes/secret.md"));
-    for (let i = 0; i < 200 && !asksNotes(); i++) await flush();
+    // (After the project's rule files are read in the path worker, #530: a thread's round trip, not a few turns.)
+    for (let end = Date.now() + 10_000; !asksNotes() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
     expect(asksNotes()).toBe(true);
     expect(asked.some(isP1)).toBe(true);
     release();
@@ -278,7 +274,7 @@ describe("a remembered ${workspace} deny", () => {
     expect(x).toMatchObject(HARNESS_ASK);
     expect(x.late).toBeUndefined();
   });
-  test.runIf(NOT_WIN)("a workspace whose real path holds a `*` is unmapped: the deny matches nothing there", async () => {
+  test.runIf(NOT_WIN)("a workspace whose real path holds a `*` names nothing; its deny holds the family late (#763 O3)", async () => {
     const d = join(dir, "P*5");
     mkdirSync(join(d, "workspace", "S5", "notes"), { recursive: true });
     writeFileSync(join(d, "workspace", "S5", "notes", "secret.md"), "s");
@@ -287,7 +283,8 @@ describe("a remembered ${workspace} deny", () => {
     trust("P5");
     const S5 = session("S5", "P5");
     const x = await explain(read(join(d, "workspace", "S5", "notes", "secret.md")), S5);
-    expect(x).toMatchObject(HARNESS_ASK);
+    expect(x).toMatchObject({ decision: "deny", reason: "rule", rule: "d1" });
+    expect(x.late).toMatchObject({ what: "ruleFolder", rule: "d1" });
     expect(x.portable).toBeUndefined();
   });
   test("a remember of deny at project writes a ${workspace} deny (no record) that applies in another session", async () => {

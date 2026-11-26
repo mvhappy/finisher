@@ -16,7 +16,9 @@
 //   worker's `out/<outName>` to the destination (Decision 16): a destination already holding the
 //   reported file (size and BLAKE3) answers the report at once and removes a leftover output (the
 //   idempotence check); else the file is checked under fin-shm's rules with the cap and demuxed
-//   against the report (`checkExportOutput`: `PLAN_MISMATCH {reason: exportReport}`), the
+//   against the report (`checkExportOutput`: `PLAN_MISMATCH {reason: exportReport}`; a file over
+//   the in-process sample limit is checked by a cold `media.exportCheck` worker within the hook's
+//   bound less the copy's share and some room, `exportCheckBudgetMs`, #778), the
 //   destination recorded for the temporaries sweep (`<server-data>/media/exports.json`), and the
 //   file renamed into place, or copied when `out/` and the destination are on two devices, never
 //   over an existing file unless `overwrite`, landing `0644 & !umask`. A volume with neither a
@@ -36,6 +38,8 @@ import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { explainChecking } from "../../media/encoder-quality.ts";
 import { exportDestination, inside, readExportRecord, recordExport } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
+import { deadlineIn, type Deadline } from "../../media/deadline.ts";
+import { inProcessLimit, type MediaProbeWorker } from "../../media/probe-worker.ts";
 import { BATCH_MEMORY_LARGE, mediaBatchMemory } from "../../media/memory.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
@@ -43,7 +47,10 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal, mediaObject } from "./media.journal.ts";
+import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
+import { memoryCheck, RENDER_FRAMES_OPEN } from "../../media/table-memory.ts";
 
 export const MEDIA_RENDER = "media.render";
 
@@ -58,6 +65,22 @@ export const COMMIT_FLOOR_BYTES_PER_S = 10_000_000;
 
 /** The hook bound before the copy's share (Decision 16). */
 export const COMMIT_BASE_S = 60;
+
+/** What a commit keeps, besides the copy's share, for its steps after the export's check (#778). */
+export const EXPORT_CHECK_ROOM_MS = 15_000;
+
+/**
+ * How long, from the hook's start, a worker's check of an export of `bytes` over the in-process
+ * sample limit may take (#778): the hook's bound (`renderHookTimeoutS`, which scales with the
+ * export's size cap) less the copy's share of these bytes at 10 MB/s and
+ * [`EXPORT_CHECK_ROOM_MS`]; at least the base bound less that room (45 s; the bound counts the size
+ * cap, which `bytes` is at most, unless the 12 h cap cut it). Past it the commit fails
+ * `WAIT_TIMEOUT`; nothing is committed.
+ */
+export function exportCheckBudgetMs(p: RenderParams, bytes: number): number {
+  const left = renderHookTimeoutS(p) * 1000 - Math.ceil(bytes / COMMIT_FLOOR_BYTES_PER_S) * 1000;
+  return Math.max(COMMIT_BASE_S * 1000, left) - EXPORT_CHECK_ROOM_MS;
+}
 
 export interface RenderKindDeps {
   /** `<server-data>`: the jobs root, the font cache, the export record, protected from every destination. */
@@ -77,6 +100,22 @@ export interface RenderKindDeps {
   readonly devOf?: (path: string) => Promise<bigint>;
   /** The OS the commit runs on (`process.platform`; tests take Windows' rules on Linux). */
   readonly platform?: NodeJS.Platform;
+  /** The cold check of an export over the in-process sample limit (#778); absent: the in-process refusal stands. */
+  readonly mediaProbes?: Pick<MediaProbeWorker, "exportCheck">;
+}
+
+/**
+ * `checkExportOutput` of the worker's file at `from`, an export over the in-process sample limit
+ * checked by `probes`' worker within `deadline` (#778).
+ */
+export function checkExport(probes: RenderKindDeps["mediaProbes"], from: string, report: ExportReport, cap: number, deadline: Deadline, projectId?: string): Effect.Effect<void, FinError> {
+  return Effect.tryPromise({ try: () => checkExportOutput(from, report, cap), catch: toFinError }).pipe(
+    Effect.catch((refused) => {
+      const worker = probes?.exportCheck;
+      if (worker === undefined || !inProcessLimit(refused)) return Effect.fail(refused);
+      return worker(from, report, refused, { deadline, ...(projectId === undefined ? {} : { projectId }) });
+    }),
+  );
 }
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.render through fin render");
@@ -201,7 +240,8 @@ const REPLACE_UNSUPPORTED = (file: ExportReport["file"]): FinError =>
 const defaultDevOf = async (path: string): Promise<bigint> => {
   for (let cur = path; ; cur = dirname(cur)) {
     try {
-      return (await stat(cur, { bigint: true })).dev;
+      // The destination is the user's folder (a share, a NAS): under the shared limiter (#218).
+      return (await ORIGINAL_FS.call(cur, () => stat(cur, { bigint: true }))).dev;
     } catch (e) {
       if ((e as { code?: unknown }).code !== "ENOENT" || dirname(cur) === cur) throw e;
     }
@@ -230,6 +270,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     stallS: RENDER_STALL_S,
     maxAttempts: 2,
     memory: renderMemory,
+    // Two phases, the larger counted: each source's audio readers as its submitter counted its
+    // mix's pools; then frame readers of the sources open at once (through the open cache's
+    // frames) and the export it verifies.
+    memoryCheck: memoryCheck("media.render", { frames: 1, audio: 1, framesOpen: RENDER_FRAMES_OPEN, frameBudget: true, phases: true }),
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
@@ -256,13 +300,19 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         // The roots the prepare resolved under, for the materialiser (#327).
         let roots: string | undefined;
         const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; legacy: Readonly<Record<string, string>>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch, r) =>
-          ((roots = r), engine).prepareRenderJob(r, branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
-            fontCache: join(deps.serverData, "fonts"),
-            paramsJson: JSON.stringify(renderWorkerParams(p)),
-            capsJson: caps === undefined ? null : JSON.stringify(caps),
-            // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
-            hardware: ctx.resources?.includes("hwenc") === true,
-          }),
+          // It reads the originals' facts again on the libuv pool: one place under the limiter for originals (#218).
+          ORIGINAL_FS.call(
+            `the render inputs of job ${ctx.job.id}`,
+            () =>
+              ((roots = r), engine).prepareRenderJob(r, branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
+                fontCache: join(deps.serverData, "fonts"),
+                paramsJson: JSON.stringify(renderWorkerParams(p)),
+                capsJson: caps === undefined ? null : JSON.stringify(caps),
+                // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
+                hardware: ctx.resources?.includes("hwenc") === true,
+              }),
+            { kind: "batch", mark: false },
+          ),
         ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
         // The originals and font files, bound (no font cache: an export draws no caption yet). An
         // original not there fails here, never in the worker: the prepare's preflight refuses one
@@ -276,8 +326,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         // ones it took as software by the answer's row (6E Task 31).
         return { extra: { ...extra, ...avoidExtra(caps), qualified: done.qualified ?? [], ...(done.software === undefined ? {} : { software: done.software }) } };
       }),
-    onSucceeded: (ctx) =>
-      Effect.gen(function* () {
+    onSucceeded: (ctx) => {
+      // The worker check's budget (#778) runs from the hook's start.
+      const started = Date.now();
+      return Effect.gen(function* () {
         const p = ctx.job.params;
         const jobDir = jobDirs(root, ctx.job.id).job;
         const report = yield* Effect.try({ try: () => reportOf(ctx.result), catch: toFinError });
@@ -320,7 +372,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         if (confined && p.overwrite && (deps.platform ?? process.platform) === "win32" && (yield* Effect.promise(() => present(dest.path)))) {
           return yield* Effect.fail(REPLACE_UNSUPPORTED(dest.file));
         }
-        yield* Effect.tryPromise({ try: () => checkExportOutput(from, report, extra.sizeCap), catch: (e) => commitError(e, jobDir, dest.file) });
+        const checkBy = deadlineIn(exportCheckBudgetMs(p, report.bytes) - (Date.now() - started));
+        yield* checkExport(deps.mediaProbes, from, report, extra.sizeCap, checkBy, p.projectId).pipe(Effect.mapError((e) => commitError(e, jobDir, dest.file)));
         const prior = (yield* Effect.promise(() => readExportRecord(deps.serverData))).find((e) => e.job === ctx.job.id);
         yield* Effect.tryPromise({
           try: () => recordExport(deps.serverData, { job: ctx.job.id, path: dest.path, host: hostname(), pid: process.pid, ...(prior?.postRender === true ? { postRender: true } : {}) }),
@@ -337,14 +390,16 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));
         yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));
         return answer;
-      }),
+      });
+    },
   };
 }
 
 const present = (path: string): Promise<boolean> =>
-  stat(path).then(
+  ORIGINAL_FS.stat(path).then(
     () => true,
-    () => false,
+    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
+    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
   );
 
 /** Fires `PostRender` unless the job's record says it fired (Decision 19): the flag first, then the hook. */
@@ -366,3 +421,24 @@ async function postRenderOnce(deps: RenderKindDeps, job: Parameters<RenderHooks[
     warnings: report.warnings.map((w) => w.code),
   });
 }
+
+/**
+ * What `register` hands `mediaRenderKind`, or `undefined` without `projects.onBranch` (#230 plan
+ * Task 8). Its return type is inferred, not `RenderKindDeps`: `media-kinds-pin.test.ts` checks
+ * that every `RenderKindDeps` field `MediaKindDeps` also names is forwarded, and pins the values.
+ */
+export function renderKindDeps(deps: MediaKindDeps) {
+  const { onBranch } = deps.projects;
+  if (onBranch === undefined) return undefined;
+  const { renderHooks, exportsSwept } = deps;
+  const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
+  const checking = deps.proxy?.checking === undefined ? {} : { checking: deps.proxy.checking };
+  const render = { ...report, ...checking, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }), ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }) };
+  return { serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } } satisfies RenderKindDeps;
+}
+
+/** Registers the kind given `projects.onBranch` (6E Task 13) (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const k = renderKindDeps(deps);
+  if (k !== undefined) registry.registerKind(mediaRenderKind(k));
+};

@@ -233,7 +233,7 @@
     - `error.panic` and `session.end` are written and flushed synchronously, with a timeout (Decision 18).
 18. **Never blocks.**
     - `record(source, ctx, AnyPayload)` serialises nothing in the caller. It stamps `id`, `ts`, `ctx` and the gate's purposes, adds `approx_bytes()` to an in-flight byte counter, and calls `try_send` on the data channel.
-    - **The data channel is bounded twice:** 8,192 entries (`sync_channel`) and **8 MiB** of `approx_bytes` in flight (an `AtomicUsize`, decremented by the writer). Either limit drops the event and increments a counter. The writer reports drops as `journal.dropped {count, bytes, since}` at its next flush.
+    - **The data channel is bounded twice:** 8,192 entries (`sync_channel`) and **8 MiB** of `approx_bytes` in flight (an `AtomicUsize`, decremented by the writer). Either limit drops the event and increments a counter. The writer reports drops as `journal.dropped {count, bytes, since}` at its next flush. *As built (2026-11-26, #329):* both bounds are `JournalOptions` fields (`channel_bytes`; `pending_blob_bytes`, what the writer holds of blobs no entry has referenced yet, a constant before); the agent-trace store (`JournalOptions::agent_traces`, opened by fin-node `openTraces`) sets both to 32 MiB (`TRACES_IN_FLIGHT_BYTES`), since a built-in loop request shows up to 12 MiB of images, each a blob attached before its turn (sp7 §12.4). The diagnostics journal keeps 8 MiB.
     - **The control channel** (`mpsc::channel`) carries consent changes, project policies, purge, export, flush, stats ticks and synchronous records. It is unbounded but carries only these, a few per minute; the writer drains it before each data batch. Nothing on it is dropped.
     - An I/O error suspends the journal (`status.state = suspended`, with the error code), discards data entries while suspended and retries every 60 s.
     - A panic in the writer thread is caught: the journal suspends and editing is unaffected.
@@ -386,6 +386,8 @@
     - only from `purposes ∋ training` entries.
 
     Nothing in this plan may make that join impossible: `log.commit` carries txIds, links, `baseRev`, the intent and the actor, and `cli.command` carries txIds and the same actor. The e2e checks the join (Task D7).
+
+35. **`consent.changed` across a restart (was #92):** a server that opens under a consent other than `state.json`'s (an env override added or removed) journals no `consent.changed`. Decide with the uploader whether it needs one (the stamps and `rev` already show the change) and add it if so (`fin-journal`'s `consent.rs`, finisherd's `diagnostics.ts`).
 
 ## Owner decisions (2026-11-07)
 
@@ -700,11 +702,11 @@ Decisions 6–14, 20, 29, 31.
     - the uploader (with its trait, batches and cursor over the upload view) and its notice;
     - the local dataset builder, whose examples the uploader ships;
     - agent kinds, `FIN_CALL` in the env allow-list, and large agent content as blobs (7); frame and audio sources (a later sub-project);
-    - UI kinds, the UI's actor on commits, and the consent screens (9);
+    - UI kinds, the UI's actor on commits, and the consent screens (9; arch §21 sub-project 9 row, was #88);
     - review verdicts (10);
     - human-only `export` with content, `purge` (every selector, `--all` included), `project default` and consent changes (7);
     - keeping server data, and so the `ui` token, unreadable to agents (7);
-    - the onboarding consent question and the diagnostics notice (9);
+    - the onboarding consent question and the diagnostics notice (9; arch §21 sub-project 9 row, was #89);
     - GPU facts (6);
     - a legal review before the first upload.
 - [ ] **Step 3: Run** `rtk pnpm e2e`, the gates → PASS. **Commit** `test(e2e): diagnostics journal scenario; docs: privacy and diagnostics as built`.

@@ -62,6 +62,23 @@ impl History {
         self.mem.push(BRANCH, Link::Edit, tx, applied);
     }
 
+    /// `author`'s own copy `ops` (#760): committed as her judged edit, then stored as a merge
+    /// copy of it from another branch (no `seenRev`, `Link::Merge`, flagged in
+    /// `Log::own_copies`, as the store finds its origin). The shadow keeps it as an edit, so
+    /// her undo takes it back as her top unit.
+    pub fn copy(&mut self, author: &str, tx_id: &str, ops: Vec<Op>) {
+        self.commit(author, tx_id, ops);
+        let c = self.log.records.last_mut().unwrap();
+        c.tx.seen_rev = None;
+        c.link = Some(Box::new(Link::Merge {
+            merge_id: tx_id.into(),
+            from: "side".into(),
+            origin: format!("{tx_id}-origin"),
+            source_at: None,
+        }));
+        *self.log.own_copies.last_mut().unwrap() = true;
+    }
+
     /// The undo of `author`'s last own record `tx_id` names, planned and committed: a redo
     /// when that record is an undo, else an undo of her top unit (that record). `Err` with
     /// the planner's `CONFLICT` when it cannot carry the inverses to the head (nothing is

@@ -12,8 +12,9 @@ use std::collections::BTreeMap;
 
 use common::*;
 use fin_core::{
-    CommittedTx, Diff, Edge, Link, MAX_DROP_IDS, MIN_READER, Op, RECORD_FORMAT, Record, RecordKind,
-    SCHEMA_VERSION, encode_record, record_format, resolve_ops, upcast_record, upcast_snapshot,
+    CommittedTx, Diff, Edge, Link, LogPos, MAX_DROP_IDS, MIN_READER, Op, RECORD_FORMAT, Record,
+    RecordKind, SCHEMA_VERSION, check_record_format, encode_record, record_format, resolve_ops,
+    upcast_record, upcast_snapshot,
 };
 use serde_json::{Value, json};
 
@@ -50,13 +51,6 @@ fn sample() -> Record {
         ],
         b,
     )
-}
-
-/// 4B writes format 2; a file holding only edits stays readable by version 1 (the segment
-/// version follows content, `fin_store::segment::version_for`).
-#[test]
-fn format_versions_are_two() {
-    assert_eq!((RECORD_FORMAT, MIN_READER), (2, 2));
 }
 
 #[test]
@@ -205,6 +199,7 @@ fn every_link() -> Vec<Link> {
             merge_id: "m1".into(),
             from: "br1".into(),
             origin: "o1".into(),
+            source_at: None,
         },
         Link::CherryPick {
             origin: "o2".into(),
@@ -232,6 +227,8 @@ fn every_link() -> Vec<Link> {
             fork_hash: Some(H.into()),
             epoch: 1,
             recovers: None,
+            parent: None,
+            appender: None,
         },
         Link::Branch {
             branch_id: "br4".into(),
@@ -240,18 +237,26 @@ fn every_link() -> Vec<Link> {
             fork_hash: None,
             epoch: 1,
             recovers: None,
+            parent: None,
+            appender: None,
         },
         Link::BranchSet {
             branch_id: "br3".into(),
             name: Some("alt2".into()),
             archived: None,
             recovers: None,
+            appender: None,
+            from: None,
+            at: None,
         },
         Link::BranchSet {
             branch_id: "br3".into(),
             name: None,
             archived: Some(true),
             recovers: None,
+            appender: None,
+            from: None,
+            at: None,
         },
         // Recovered stand-ins name the quarantined record they stand for (Decision 27).
         Link::CherryPick {
@@ -271,12 +276,17 @@ fn every_link() -> Vec<Link> {
             fork_hash: None,
             epoch: 3,
             recovers: Some(H.into()),
+            parent: None,
+            appender: None,
         },
         Link::BranchSet {
             branch_id: "br3".into(),
             name: Some("alt3".into()),
             archived: None,
             recovers: Some(H.into()),
+            appender: None,
+            from: None,
+            at: None,
         },
         // Plan 5E Decision 1: drops, undrops or both.
         Link::Drop {
@@ -296,6 +306,62 @@ fn every_link() -> Vec<Link> {
             drops: vec!["o2".into()],
             undrops: vec!["o1".into(), "o3".into()],
             recovers: Some(H.into()),
+        },
+    ]
+    .into_iter()
+    .chain(format_4_links())
+    .collect()
+}
+
+/// A device hash (`device_hash`, 64 lowercase hex).
+const DEV: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// The format-4 shapes (U2 stage 2, spec 4 §4.9.2, §4.9.4): a `branch` record naming its
+/// parent and appender, a merge copy with `sourceAt`, a transfer and a foreign archive.
+fn format_4_links() -> Vec<Link> {
+    vec![
+        Link::Branch {
+            branch_id: "br6".into(),
+            name: "own".into(),
+            fork_seq: 4,
+            fork_hash: Some(H.into()),
+            epoch: 1,
+            recovers: None,
+            parent: Some("main".into()),
+            appender: Some(DEV.into()),
+        },
+        Link::Merge {
+            merge_id: "m2".into(),
+            from: "br1".into(),
+            origin: "o4".into(),
+            source_at: Some(LogPos {
+                seq: 9,
+                hash: H.into(),
+            }),
+        },
+        Link::BranchSet {
+            branch_id: "br6".into(),
+            name: None,
+            archived: None,
+            recovers: None,
+            appender: Some(DEV.into()),
+            from: Some("home".into()),
+            at: Some(LogPos {
+                seq: 5,
+                hash: H.into(),
+            }),
+        },
+        Link::BranchSet {
+            branch_id: "br6".into(),
+            name: None,
+            archived: Some(true),
+            recovers: None,
+            appender: None,
+            from: None,
+            at: Some(LogPos {
+                seq: 5,
+                hash: H.into(),
+            }),
         },
     ]
 }
@@ -345,6 +411,9 @@ fn every_kind_roundtrips_byte_stable() {
             "recovers",
             "drops",
             "undrops",
+            "parent",
+            "appender",
+            "sourceAt",
             "schemaVersion",
         ];
         let positions: Vec<usize> = order
@@ -391,6 +460,7 @@ fn kind_names_are_camel_case() {
         (RecordKind::Branch, "branch", false, false, false),
         (RecordKind::BranchSet, "branchSet", false, false, false),
         (RecordKind::Drop, "drop", false, false, false),
+        (RecordKind::Present, "present", false, false, false),
     ];
     for (kind, name, content, ops, is_4a) in names {
         assert_eq!(serde_json::to_value(kind).unwrap(), json!(name));
@@ -408,7 +478,8 @@ fn kind_names_are_camel_case() {
         serde_json::to_value(Link::Merge {
             merge_id: "m".into(),
             from: "br1".into(),
-            origin: "o".into()
+            origin: "o".into(),
+            source_at: None,
         })
         .unwrap(),
         json!({"kind": "merge", "mergeId": "m", "from": "br1", "origin": "o"})
@@ -641,12 +712,8 @@ fn drop_record_golden() {
         serde_json::to_value(only.link().unwrap()).unwrap(),
         json!({"kind": "drop", "from": "br2", "drops": ["o1"]})
     );
-    assert_eq!(record_format(RecordKind::Drop), (3, 3));
-    for link in every_link() {
-        if link.kind() != RecordKind::Drop {
-            assert_eq!(record_format(link.kind()), (RECORD_FORMAT, MIN_READER));
-        }
-    }
+    // One format (U2 stage 2, decision C): a drop is written at 4 as every kind is.
+    assert_eq!(record_format(RecordKind::Drop), (4, 4));
 }
 
 /// Every other kind encodes exactly as 4B wrote it: the checked-in lines were captured from
@@ -677,7 +744,7 @@ fn other_kinds_byte_identical() {
     let want: Vec<&str> = golden.lines().filter(|l| !l.is_empty()).collect();
     let got: Vec<String> = every_link()
         .iter()
-        .filter(|l| l.kind() != RecordKind::Drop)
+        .filter(|l| l.kind() != RecordKind::Drop && !format_4_links().contains(l))
         .map(|l| String::from_utf8(encode_record(&linked(l))).unwrap())
         .collect();
     assert_eq!(got.len(), want.len());
@@ -952,4 +1019,109 @@ proptest::proptest! {
         proptest::prop_assert_eq!(&read.resolved, &vec![op]);
         proptest::prop_assert_eq!(encode_record(&read), bytes);
     }
+}
+
+/// U2 stage 2, decision C (spec 4 §4.9.2): every record is written at format 4, every kind;
+/// "the version follows the content" is gone for new writes (re-blessed from 2/2 and drop's
+/// 3/3).
+#[test]
+fn one_record_format_for_every_kind() {
+    assert_eq!((RECORD_FORMAT, MIN_READER), (4, 4));
+    for link in every_link() {
+        assert_eq!(record_format(link.kind()), (4, 4), "{link:?}");
+    }
+}
+
+fn link_error(link: Link) -> String {
+    let e = linked(&link).link().unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e}");
+    e.message
+}
+
+fn pos(seq: u64) -> Option<LogPos> {
+    Some(LogPos {
+        seq,
+        hash: H.into(),
+    })
+}
+
+/// The format-4 fields' shape, whatever the file (spec 4 §4.9.2, §4.9.4): `parent` and
+/// `appender` together, an appender is a device hash, a transfer names `from` and `at`, a
+/// `from` is a transfer's, a foreign archive archives.
+#[test]
+fn format_4_fields_keep_their_shape() {
+    let branch = |parent: Option<&str>, appender: Option<&str>| Link::Branch {
+        branch_id: "br6".into(),
+        name: "own".into(),
+        fork_seq: 0,
+        fork_hash: None,
+        epoch: 1,
+        recovers: None,
+        parent: parent.map(Into::into),
+        appender: appender.map(Into::into),
+    };
+    assert!(link_error(branch(Some("main"), None)).contains("appender"));
+    assert!(link_error(branch(None, Some(DEV))).contains("parent"));
+    assert!(link_error(branch(Some("main"), Some("ABC"))).contains("device hash"));
+    assert!(link_error(branch(Some("br6"), Some(DEV))).contains("its own parent"));
+    let set =
+        |archived: Option<bool>, appender: Option<&str>, from: Option<&str>, at| Link::BranchSet {
+            branch_id: "br6".into(),
+            name: None,
+            archived,
+            recovers: None,
+            appender: appender.map(Into::into),
+            from: from.map(Into::into),
+            at,
+        };
+    assert!(link_error(set(None, Some(DEV), None, pos(5))).contains("from"));
+    assert!(link_error(set(None, Some(DEV), Some("home"), None)).contains("at"));
+    assert!(link_error(set(None, None, Some("home"), pos(5))).contains("from"));
+    assert!(link_error(set(None, Some(DEV), Some("elsewhere"), pos(5))).contains("from"));
+    assert!(link_error(set(None, None, None, pos(5))).contains("archive"));
+    assert!(link_error(set(Some(false), None, None, pos(5))).contains("archive"));
+    // A transfer from another device, and one on main from home, are well formed.
+    linked(&set(None, Some(DEV), Some(DEV), pos(5)))
+        .link()
+        .unwrap();
+    linked(&set(None, Some(DEV), Some("home"), pos(5)))
+        .link()
+        .unwrap();
+}
+
+/// A record's bytes against the format of the file that holds it (§4.9.6): a format-4
+/// `branch` needs `parent` and `appender`, a format-4 `merge` needs `sourceAt`; a format-4
+/// field in a file below 4 is damage; older shapes keep decoding at 1-3.
+#[test]
+fn decode_checks_a_record_against_its_files_format() {
+    let bytes = |link: &Link| encode_record(&linked(link));
+    let refused = |b: &[u8], format: u32| {
+        let e = check_record_format(b, format).unwrap_err();
+        assert_eq!(e.code, "INVALID_FORMAT", "{e}");
+        e.message
+    };
+    let new = format_4_links();
+    for link in &new {
+        check_record_format(&bytes(link), 4).unwrap();
+        for old in [2, 3] {
+            assert!(refused(&bytes(link), old).contains("format 4"), "{link:?}");
+        }
+    }
+    for link in every_link().iter().filter(|l| !new.contains(l)) {
+        let b = bytes(link);
+        for old in [2, 3] {
+            check_record_format(&b, old).unwrap();
+        }
+        match link.kind() {
+            RecordKind::Branch => assert!(refused(&b, 4).contains("parent")),
+            RecordKind::Merge => assert!(refused(&b, 4).contains("sourceAt")),
+            _ => check_record_format(&b, 4).unwrap(),
+        }
+    }
+    let edit = encode_record(&sample());
+    check_record_format(&edit, 1).unwrap();
+    assert_eq!(
+        check_record_format(b"not json", 4).unwrap_err().code,
+        "INVALID_FORMAT"
+    );
 }

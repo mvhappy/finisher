@@ -22,7 +22,7 @@
 // - **Denies** follow the mapping now: an id not mapped here matches nothing (listed `unmapped`); a
 //   mapped one is bound to its registered root (`bindPortable`) and expanded at its real path
 //   (`path-rule-folders.ts`), at the registered path when it fails to resolve (an unplugged NAS),
-//   held late when it does not answer in time, unmapped when its real path holds a `*`.
+//   held late when it does not answer in time or when its real path holds a `*` (#770, as #763 O3).
 import { createHash } from "node:crypto";
 import { portableRootIdOf, portableRootOf, type Rule } from "@finisher/contracts";
 import { mayHold } from "../media/roots.ts";

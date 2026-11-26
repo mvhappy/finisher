@@ -10,6 +10,8 @@ description = "The dataset builder's inputs: readers of the diagnostics journal 
 # state. `scripts/check-crate-deps.mjs` holds this crate's dependencies to fin-core alone (no
 # other workspace crate); fin-journal is a dev-dependency, to write the stores its tests read.
 [dependencies]
+# A v2 delta's images (#329) are spliced back as base64.
+base64 = "0.23"
 blake3 = "1"
 fin-core = { path = "../fin-core" }
 serde_json = { version = "1", features = ["raw_value"] }

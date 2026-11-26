@@ -7,6 +7,8 @@
 import type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus } from "@finisher/core-types";
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import * as G from "./generated/schemas.ts";
+import { kept } from "./kept.ts";
 import type { RefreshApplied } from "./plugin-lifecycle.ts";
 
 export type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus } from "@finisher/core-types";
@@ -45,7 +47,40 @@ export const RegistryRefreshPayload = Schema.Struct({ id: Schema.optional(Regist
  * folder's `path` is shown to people only (`console`, `local`): an `agent` or `mcp` principal
  * holding `plugin.read` never learns where a registry lives.
  */
-export const RegistryEntrySchema = Schema.Unknown;
+/**
+ * A registry: fin-registry's `RegistryStatus` (its `path` shown to people only) and what
+ * `control.db` knows of it: who added it and when, and its last refresh.
+ */
+export const RegistryEntrySchema = Schema.Struct({
+  ...G.RegistryStatusSchema.fields,
+  path: Schema.optionalKey(G.RegistryStatusSchema.fields.path),
+  addedBy: Schema.String,
+  addedAt: Schema.Number,
+  lastRefresh: Schema.optionalKey(Schema.Struct({ endedAt: Schema.Number, by: Schema.String, byHuman: Schema.Boolean, ok: Schema.Boolean, code: Schema.optionalKey(Schema.String) })),
+});
+export const RegistryStatusSuccess = kept(RegistryEntrySchema);
+export const RegistryListSuccess = kept(Schema.Struct({ registries: Schema.Array(RegistryEntrySchema), problems: G.RegistryListSchema.fields.problems }));
+/** `registry.refresh`: each registry's refresh, tagged by `kind` (#571 item 31), and what they changed. */
+export const RegistryRefreshSuccess = kept(
+  Schema.Struct({
+    byHuman: Schema.Boolean,
+    results: Schema.Array(
+      Schema.Union([
+        Schema.Struct({ id: Schema.String, kind: Schema.Literal("refreshed"), registryView: RegistryEntrySchema, report: G.RefreshReportSchema }),
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.Literal("failed"),
+          error: Schema.Struct({ code: Schema.String, message: Schema.String, details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)), fix: Schema.optionalKey(Schema.String) }),
+        }),
+      ]),
+    ),
+    applied: Schema.Struct({
+      revocations: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, advisory: Schema.String })),
+      updates: Schema.Array(Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String })),
+    }),
+  }),
+);
+
 export type RegistryEntry = Omit<RegistryStatus, "path"> & {
   readonly path?: string;
   readonly addedBy: string;
@@ -63,14 +98,12 @@ export interface RegistryListResult {
   readonly registries: ReadonlyArray<RegistryEntry>;
   readonly problems: RegistryList["problems"];
 }
-export const RegistryListSuccess = Schema.Unknown;
-export const RegistryStatusSuccess = RegistryEntrySchema;
 
 /** One registry's refresh, tagged by `kind` (#571 item 31): the registry now and what the
  * refresh found, or why it failed. */
 export type RefreshResult =
   | { readonly id: string; readonly kind: "refreshed"; readonly registryView: RegistryEntry; readonly report: RefreshReport }
-  | { readonly id: string; readonly kind: "failed"; readonly error: { readonly code: string; readonly message: string; readonly details: unknown; readonly fix?: string } };
+  | { readonly id: string; readonly kind: "failed"; readonly error: { readonly code: string; readonly message: string; readonly details?: { readonly [k: string]: unknown }; readonly fix?: string } };
 export interface RegistryRefreshResult {
   /** A person asked: only then may anything install from what was found (Task 9b). */
   readonly byHuman: boolean;
@@ -78,7 +111,6 @@ export interface RegistryRefreshResult {
   /** What the refreshes changed in the installed plugins. */
   readonly applied: RefreshApplied;
 }
-export const RegistryRefreshSuccess = Schema.Unknown;
 
 export const PluginSourceSchema = Schema.Literals(["bundled", "registry", "dev"]);
 export const PluginStateSchema = Schema.Literals(["active", "disabled", "revoked", "crashLoop"]);
@@ -120,8 +152,8 @@ export const PluginListSuccess = Schema.Struct({
     }),
   ),
   /**
-   * Installed rows whose package folder is missing from the store (`storeMissing`, disabled at
-   * start), and content packs whose files no longer validate (`contentInvalid`) or whose font
+   * Installed rows whose package folder is missing from the store (`storeMissing`: disabled at
+   * start, except an enabled plugin granted a blocking hook, which stays enabled and fails closed), and content packs whose files no longer validate (`contentInvalid`) or whose font
    * catalogs the server left out (`fontCatalogRejected`: an entry id taken, a file listed
    * twice; `code` says which), so their contributions are not in use.
    */
@@ -137,7 +169,8 @@ export const PluginSearchPayload = Schema.Struct({
   registry: Schema.optional(RegistryIdSchema),
 });
 export type PluginSearchRequest = typeof PluginSearchPayload.Type;
-export const PluginSearchSuccess = Schema.Unknown;
+/** `plugin.search`: the registries' `Listing`s. */
+export const PluginSearchSuccess = kept(Schema.Array(G.ListingSchema));
 export type PluginSearchResult = ReadonlyArray<Listing>;
 
 export const PluginInfoPayload = Schema.Struct({ id: Schema.String });
@@ -147,4 +180,6 @@ export interface PluginInfoResult {
   readonly installed?: InstalledRow;
   readonly registries: ReadonlyArray<PluginInfo>;
 }
-export const PluginInfoSuccess = Schema.Unknown;
+/** `plugin.info`: the installed row, if any, and what each registry lists of it (`PluginInfo`). */
+export const PluginInfoSuccess = kept(Schema.Struct({ id: Schema.String, installed: Schema.optionalKey(InstalledRowSchema), registries: Schema.Array(G.PluginInfoSchema) }));
+

@@ -3,6 +3,18 @@
 //! [`audio`] (AIFF, CAF, FLAC, Ogg, MP3). No media is committed.
 
 pub mod audio;
+mod explicit_tables;
+mod export;
+mod tables;
+mod webm_tables;
+
+pub use explicit_tables::{EXPLICIT_MAX_SAMPLES, write_explicit_tables_mp4};
+pub use export::write_export_mp4;
+pub use tables::{
+    write_fragmented_av_mp4, write_fragmented_mp4, write_pcm_mov, write_sample_table_av_mp4,
+    write_sample_table_mp4,
+};
+pub use webm_tables::write_webm_av;
 
 use std::io::{Cursor, Write};
 use std::path::Path;

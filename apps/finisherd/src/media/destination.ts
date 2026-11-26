@@ -16,7 +16,7 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
@@ -25,6 +25,7 @@ import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/co
 import { testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
+import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { PROJECT_STATE } from "../project-state.ts";
 
 /** Where a look's frames go when the request names no directory (6A Decision 7). */
@@ -63,7 +64,7 @@ const lookRefusal = (dir: string, why: string): FinError =>
 /** `dev:ino` of `path`, following links (a link answers its target's identity), or `undefined` when it does not exist. */
 async function identity(path: string): Promise<string | undefined> {
   try {
-    const st = await stat(path, { bigint: true });
+    const st = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true }));
     return `${st.dev}:${st.ino}`;
   } catch (e) {
     if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
@@ -99,7 +100,7 @@ function ancestors(dir: string): string[] {
  * cannot be resolved: not writable).
  */
 async function guard(projectDir: string, base: string, protect: ReadonlyArray<string>): Promise<{ readonly why: string } | { readonly real: string; readonly root: string }> {
-  const root = await realpath(projectDir);
+  const root = await ORIGINAL_FS.realpath(projectDir);
   const real = await resolveThroughLinks(base);
   for (const name of PROTECTED_DIRS) {
     if (inside(base, join(projectDir, name)) || inside(real, join(root, name))) return { why: `inside ${name}/` };
@@ -138,9 +139,11 @@ export async function lookDestination(projectDir: string, outDir: string | null 
   };
   try {
     await check();
-    await mkdir(base, { recursive: true });
+    await ORIGINAL_FS.call(base, () => mkdir(base, { recursive: true }));
     return await check();
   } catch (e) {
+    // A stalled volume (#218): retryable `MEDIA_BUSY`, naming no host path.
+    if (isBusy(e)) throw forClient(e);
     if (e instanceof FinError) throw e;
     const cause = (e as { code?: unknown }).code;
     throw lookRefusal(base, typeof cause === "string" ? cause : "not writable");
@@ -267,12 +270,14 @@ export async function exportDestination(
     if (!("real" in first)) return first;
     at = first;
     if (opts.create === true) {
-      await mkdir(dir, { recursive: true });
+      await ORIGINAL_FS.call(dir, () => mkdir(dir, { recursive: true }));
       const again = await check();
       if (!("real" in again)) return again;
       at = again;
     }
-  } catch {
+  } catch (e) {
+    // A stalled volume (#218) is no folder that cannot be written: retryable `MEDIA_BUSY`, naming no host path.
+    if (isBusy(e)) throw forClient(e);
     return { path: asked, file: lexical, problem: "notWritable" };
   }
   const path = join(at.real, file);
@@ -280,9 +285,10 @@ export async function exportDestination(
   const found = { path, file: reported(path, at.root), ...(confined === undefined ? {} : { confined }) };
   if (!(await writable(at.real))) return { ...found, problem: "notWritable" };
   try {
-    const st = await lstat(path);
+    const st = await ORIGINAL_FS.lstat(path);
     if (!(st.isFile() && overwrite)) return { ...found, problem: "exists" };
   } catch (e) {
+    if (isBusy(e)) throw forClient(e);
     if (errno(e) !== "ENOENT" && errno(e) !== "ENOTDIR") return { ...found, problem: "notWritable" };
   }
   return found;
@@ -292,11 +298,12 @@ export async function exportDestination(
 async function writable(dir: string): Promise<boolean> {
   for (let cur = dir; ; cur = dirname(cur)) {
     try {
-      const st = await stat(cur);
+      const st = await ORIGINAL_FS.stat(cur);
       if (!st.isDirectory()) return false;
-      await access(cur, constants.W_OK | constants.X_OK);
+      await ORIGINAL_FS.call(cur, () => access(cur, constants.W_OK | constants.X_OK));
       return true;
     } catch (e) {
+      if (isBusy(e)) throw forClient(e);
       if (errno(e) !== "ENOENT" || dirname(cur) === cur) return false;
     }
   }
@@ -452,7 +459,8 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
     const dir = dirname(path);
     let names: string[];
     try {
-      names = await readdir(dir);
+      // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
+      names = await ORIGINAL_FS.call(dir, () => readdir(dir));
     } catch {
       continue;
     }
@@ -460,8 +468,8 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
       if (!temp.test(n)) continue;
       const p = join(dir, n);
       try {
-        if (!(await lstat(p)).isFile()) continue;
-        await unlink(p);
+        if (!(await ORIGINAL_FS.lstat(p)).isFile()) continue;
+        await ORIGINAL_FS.call(p, () => unlink(p));
         removed.push(p);
       } catch {
         // Gone meanwhile, or not ours to remove: left, and listed by Task 23's residual.

@@ -2,7 +2,7 @@
 //! file's structure, `moov` first, the interleave, frame ids after a restart) and
 //! `fin-codecs`' fakes for what a real encoder cannot be made to do (hang, run on a GPU,
 //! reorder, be slow).
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+// Fixtures are written and opened by path (`clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;
@@ -657,6 +657,31 @@ fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
     .unwrap()
 }
 
+/// The environment these tests' worker reads (`qualified_only_in`): the fakes' plans hold on
+/// every OS (on Windows an unbound encoder has none of its own, #392).
+const HERE: &str = "0123456789abcdef";
+
+/// [`qualified_only_in`] under [`HERE`].
+fn qualified_only(
+    caps: &ProbeResult,
+    codec: VideoCodec,
+    qualified: &[QualifiedEncoder],
+    software: Option<&[String]>,
+    software_only: bool,
+) -> Result<ProbeResult, fin_core::CoreError> {
+    let env = |_: Option<fin_codecs::AdapterBinding>| Some(HERE.to_string());
+    qualified_only_in(caps, codec, qualified, software, software_only, &env)
+}
+
+/// [`qualified_only_in`] under this machine's own environment (`fin_codecs::quality_env`).
+fn live_qualified_only(
+    caps: &ProbeResult,
+    qualified: &[QualifiedEncoder],
+) -> Result<ProbeResult, fin_core::CoreError> {
+    let env = fin_codecs::quality_env;
+    qualified_only_in(caps, VideoCodec::H264, qualified, None, false, &env)
+}
+
 /// A qualified hardware encoder's entry, as the host's chooser hands it (6E Task 31).
 fn qualified(backend: &str) -> QualifiedEncoder {
     QualifiedEncoder {
@@ -664,6 +689,8 @@ fn qualified(backend: &str) -> QualifiedEncoder {
         codec: VideoCodec::H264,
         check_version: QUALITY_CHECK_VERSION,
         adapter: None,
+        // The environment the plan was kept under: this worker's (#285).
+        env_id: Some(HERE.into()),
         psnr: 50.4,
         ssim: 0.997,
     }
@@ -707,6 +734,7 @@ fn worker_refuses_unlisted_hardware() {
         assert_eq!(e.code, "PLAN_MISMATCH");
         assert_eq!(e.details["reason"], "encoderQuality");
         assert_eq!(e.details["backend"], "mf-hw");
+        assert_eq!(e.details["stale"], "checkVersion");
         let mut moved = qualified("mf-hw");
         moved.adapter = Some(QualifiedAdapter {
             vendor_id: 0x10de,
@@ -980,7 +1008,8 @@ fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
         .unwrap();
     assert_eq!(e.code, "PLAN_MISMATCH");
     assert_eq!(e.details["reason"], "encoderQuality");
-    // The same adapter's check vouches.
+    assert_eq!(e.details["stale"], "adapter");
+    // The same adapter's check vouches, under that adapter's environment.
     let mut on = qualified("mf-hw");
     on.adapter = Some(QualifiedAdapter {
         vendor_id: 0x10de,
@@ -988,6 +1017,75 @@ fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
     });
     let kept = qualified_only(&caps, VideoCodec::H264, &[on], None, false).unwrap();
     assert_eq!(kept.encoders().len(), 1);
+}
+
+/// #285, #392, #393: the worker holds the plan's `envId` against the environment it reads now
+/// (the encoder adapter's driver build and the OS build): another digest, or none, is a stale
+/// check, the same `PLAN_MISMATCH` as another check version, and no digest reaches the error.
+#[test]
+fn a_plan_of_another_environment_does_not_vouch() {
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![gpu]);
+    let here = HERE.to_string();
+    let other = fin_media::jobs::env_id(Some("32.0.32015.7030"), "another build");
+    assert_ne!(here, other);
+    for env in [Some(other.clone()), None] {
+        let mut q = qualified("mf-hw");
+        q.env_id = env.clone();
+        let e = qualified_only(&caps, VideoCodec::H264, &[q], None, false)
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "PLAN_MISMATCH", "{env:?}");
+        assert_eq!(e.details["reason"], "encoderQuality");
+        assert_eq!(e.details["backend"], "mf-hw");
+        assert_eq!(e.details["stale"], "environment");
+        assert_eq!(
+            e.details["workerCheckVersion"],
+            serde_json::json!(QUALITY_CHECK_VERSION)
+        );
+        assert_eq!(
+            e.fix.as_deref(),
+            Some("run `fin media caps --requalify`, then `fin render` again")
+        );
+        let text = format!("{e:?} {}", e.details);
+        assert!(!text.contains(&here) && !text.contains(&other), "{text}");
+        assert!(!text.contains("envId"), "{text}");
+    }
+    // The check version is named first.
+    let mut old = qualified("mf-hw");
+    old.check_version -= 1;
+    old.env_id = None;
+    let e = qualified_only(&caps, VideoCodec::H264, &[old], None, false)
+        .err()
+        .unwrap();
+    assert_eq!(e.details["stale"], "checkVersion");
+    // This machine's environment: opened.
+    let mut q = qualified("mf-hw");
+    q.env_id = Some(here);
+    let kept = qualified_only(&caps, VideoCodec::H264, &[q], None, false).unwrap();
+    assert_eq!(kept.encoders().len(), 1);
+}
+
+/// The export's own backstop reads the environment live (`fin_codecs::quality_env`): a plan of
+/// this machine's opens, any other is stale. On Windows an encoder bound to no adapter has
+/// none (#392): never vouched for.
+#[test]
+fn the_backstop_reads_this_machines_environment() {
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![gpu]);
+    let live = fin_codecs::quality_env(None);
+    assert_eq!(live.is_none(), cfg!(windows), "{live:?}");
+    let mut q = qualified("mf-hw");
+    q.env_id = live.clone();
+    let got = live_qualified_only(&caps, &[q]);
+    match live {
+        Some(_) => assert_eq!(got.unwrap().encoders().len(), 1),
+        None => assert_eq!(got.err().unwrap().details["stale"], "environment"),
+    }
+    let mut stale = qualified("mf-hw");
+    stale.env_id = Some(HERE.into());
+    let e = live_qualified_only(&caps, &[stale]).err().unwrap();
+    assert_eq!(e.details["stale"], "environment");
 }
 
 /// 6E Batch J review (Windows dual GPU): an export binds the compositor's GPU before it narrows
@@ -1104,15 +1202,28 @@ fn reordered_packet_fails() {
     assert!(!m.path.exists(), "no partial export left in out/");
 }
 
-/// Resident memory in bytes (Linux), else `None`.
-fn rss() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    Some(pages * 4096)
+/// Resident memory and its peak so far, in bytes (Linux), else `None`.
+fn rss() -> Option<(u64, u64)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb = |key: &str| -> Option<u64> {
+        let line = status.lines().find_map(|l| l.strip_prefix(key))?;
+        let kb: u64 = line.trim().trim_end_matches("kB").trim().parse().ok()?;
+        Some(kb << 10)
+    };
+    Some((kb("VmRSS:")?, kb("VmHWM:")?))
 }
 
+/// The export holds back the frames it has not encoded: at most `QUEUE + 2` in flight, and its
+/// memory peak far below the 830 MB of all 600 frames. The peak is the process's own, so the test
+/// measures it in a process where it runs alone: here, other tests' threads would count (#364).
 #[test]
 fn pipeline_memory_bounded() {
+    if rss().is_some() && !crate::test_alone::is_child() {
+        let (_, path) = module_path!().split_once("::").unwrap();
+        let log = crate::test_alone::run(&format!("{path}::pipeline_memory_bounded"));
+        eprintln!("{}", log.lines().find(|l| l.contains("grew")).unwrap_or(""));
+        return;
+    }
     let j = job();
     let size = Size::new(1280, 720);
     let rg = range(20); // 600 frames, 1.4 MB each: 830 MB if nothing held them back
@@ -1135,12 +1246,10 @@ fn pipeline_memory_bounded() {
         "{} frames in flight",
         out.max_in_flight
     );
-    if let (Some(b), Some(a)) = (before, rss()) {
-        assert!(
-            a.saturating_sub(b) < 300 << 20,
-            "RSS grew by {} MB",
-            a.saturating_sub(b) >> 20
-        );
+    if let (Some((b, _)), Some((_, peak))) = (before, rss()) {
+        let grew = peak.saturating_sub(b) >> 20;
+        eprintln!("pipeline_memory_bounded: the peak RSS grew by {grew} MB");
+        assert!(grew < 300, "the peak RSS grew by {grew} MB");
     }
 }
 

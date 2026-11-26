@@ -12,11 +12,18 @@ use serde_json::json;
 
 use super::{FileMeta, fingerprint_matches, fingerprint_reader, io_error, open, with_path};
 
+/// The video samples [`video_table`] reads (10 M, #224): it runs in `finisherd`'s process, under
+/// the parse permits, so it stays below the workers' 16 Mi ([`crate::WORKER_MAX_SAMPLES`]) rather
+/// than hand off; a matte's source past it (46 h at 60 fps) is `MEDIA_LIMIT` at it. No worker
+/// kind builds a table for a matte (its encode never opens the source).
+pub const VIDEO_TABLE_MAX_SAMPLES: u32 = 10_000_000;
+
 /// The fingerprint, whether the file holds the content `expected` names (checked with the
 /// algorithm its tag names: [`fingerprint_matches`], so a `legacy` asset's `fp1` is checked as
 /// `fp1`) and the first video track's table of the file at `path`, all through one handle opened
 /// as [`super::probe`] opens (a regular file, never blocking). A file with no video track is
-/// `NOT_FOUND {kind: videoTrack}`; the container's refusals are the probe's.
+/// `NOT_FOUND {kind: videoTrack}`; the container's refusals are the probe's, at
+/// [`VIDEO_TABLE_MAX_SAMPLES`], the audio track never read.
 pub fn video_table(path: &Path, expected: &str) -> Result<(String, bool, SampleTable), CoreError> {
     let (mut file, meta) = open::open(path).map_err(|r| r.into_core(path, None))?;
     let meta = FileMeta::of(&meta);
@@ -28,11 +35,15 @@ pub fn video_table(path: &Path, expected: &str) -> Result<(String, bool, SampleT
             && fingerprint_matches(expected, &mut file, meta).map_err(|e| io_error(path, &e))?);
     file.seek(io::SeekFrom::Start(0))
         .map_err(|e| io_error(path, &e))?;
-    // One of the process's parse permits until the other tracks' tables are dropped (MEDIAIO-2);
-    // `MEDIA_BUSY` when none frees in time.
+    // One of the process's parse permits until the table is built (MEDIAIO-2); `MEDIA_BUSY` when
+    // none frees in time. Only the video track is read (a matte needs no audio).
     let _permit = super::gate::permit().map_err(|e| with_path(e, path))?;
-    let d = Demuxer::open(io::BufReader::new(file), &Limits::default())
-        .map_err(|e| with_path(e, path))?;
+    let limits = Limits {
+        max_samples: VIDEO_TABLE_MAX_SAMPLES,
+        ..Limits::default()
+    };
+    let d =
+        Demuxer::open_video(io::BufReader::new(file), &limits).map_err(|e| with_path(e, path))?;
     let table = d.video().map(|v| v.table.clone()).ok_or_else(|| {
         CoreError::new("NOT_FOUND", "the file has no video track")
             .with_details(json!({ "kind": "videoTrack" }))

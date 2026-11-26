@@ -531,6 +531,8 @@ Owner answers that bind the deferred work:
 - **OD7:** other-GPU fallback, noted in the report.
 - **OD14:** neither VM reachable today exposes a GPU; options in #18 (pass the Intel iGPU through to the KVM guest, or bare-metal Linux on the Windows PC, whose RX 9070 XT also encodes AV1).
 
+- **Quality `envId` (#285):** the Linux encoder-quality `envId` has no driver part today. A VA-API encoder adds its driver's version to it (`fin-codecs` `quality_env.rs`), so a driver update makes its verdicts stale.
+
 What 6B-2 leaves ready for it: `stateless/` and `StatelessBackend`, `DecoderSession` (one predicate), the trimmed copy, the gates (VA rules idle), libvpx and dav1d as the fallback candidates.
 
 ## Questions for the owner

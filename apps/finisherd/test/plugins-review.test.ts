@@ -308,6 +308,92 @@ describe("L3 and L4: the store and the rows agree", () => {
     await run(s.life.remove("@acme/pack", false));
     expect(s.tables.installedOne("@acme/pack")).toBeUndefined();
   });
+
+  // Owner decision OD2 (2026-11-17): deleting a store folder must not be a way to lift a guard.
+  const GUARD = code("@acme/guard", "1.0.0", [{ perm: "project:read" }, { perm: "hooks:observe", hooks: ["SessionEnd", "PreMerge"] }]);
+  const WATCH = code("@acme/watch", "1.0.0", [{ perm: "project:read" }, { perm: "hooks:observe", hooks: ["SessionEnd", "PostCommand"] }]);
+  const enable = (s: Setup, id: string) => s.tables.setState(id, true, "active", f.now);
+  const storeOf = (id: string) => join(f.serverData, "plugins", "store", ...id.split("/"));
+  /** Plans `id` (at `version`) as the owner and installs it, its third-party code accepted. */
+  const installCode = async (s: Setup, id: string, version?: string) => {
+    const plan = (await run(s.life.plan({ id, ...(version === undefined ? {} : { version }) }, CONSOLE))).plan;
+    return run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
+  };
+
+  test("store_missing_guard_plugin_stays_enabled_and_listed (#192): a plugin granted a blocking event stays enabled; one without is disabled; each is listed and noticed", async () => {
+    const s = await f.setup({ packages: [GUARD, WATCH] });
+    for (const id of ["@acme/guard", "@acme/watch"]) {
+      await installCode(s, id);
+      enable(s, id);
+      rmSync(storeOf(id), { recursive: true });
+    }
+    const notices = await run(s.plugins.reconcileStore());
+    expect(s.plugins.problems()).toEqual([
+      { id: "@acme/guard", version: "1.0.0", reason: "storeMissing" },
+      { id: "@acme/watch", version: "1.0.0", reason: "storeMissing" },
+    ]);
+    // Never silently disabled: its blocking hooks keep failing closed (`plugins/host/hooks.ts`).
+    expect(s.tables.installedOne("@acme/guard")).toMatchObject({ enabled: true, state: "active" });
+    expect(s.tables.installedOne("@acme/watch")).toMatchObject({ enabled: false, state: "disabled" });
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toContain("@acme/guard 1.0.0: plugin files missing: reinstall");
+    expect(notices[0]).toContain("stays enabled");
+    expect(notices[0]).toContain("finisherd plugin install @acme/guard@1.0.0");
+    expect(notices[1]).toContain("@acme/watch 1.0.0: plugin files missing: reinstall");
+    expect(notices[1]).toContain("disabled");
+    // A disabled guard is not kept on: a person's disable stands.
+    s.tables.setState("@acme/guard", false, "disabled", f.now);
+    await run(s.plugins.reconcileStore());
+    expect(s.tables.installedOne("@acme/guard")).toMatchObject({ enabled: false, state: "disabled" });
+  });
+
+  test("reinstall_restores_a_missing_store_folder (#192): the same version installs again, kept enabled, and the problem goes", async () => {
+    const stops: Array<[string, unknown]> = [];
+    const host = { stop: (id: string, o?: unknown) => Effect.sync(() => void stops.push([id, o])), enabled: () => {}, confined: () => false };
+    const s = await f.setup({ packages: [GUARD] }, { host });
+    await installCode(s, "@acme/guard");
+    enable(s, "@acme/guard");
+    // With its folder in place, the same version is installed already.
+    expect(await codeOf(s.life.plan({ id: "@acme/guard", version: "1.0.0" }, CONSOLE))).toBe("PLUGIN_ALREADY_INSTALLED");
+    rmSync(storeOf("@acme/guard"), { recursive: true });
+    await run(s.plugins.reconcileStore());
+    // Without a version named, nothing changes: the fix names the exact one.
+    expect(await codeOf(s.life.plan({ id: "@acme/guard" }, CONSOLE))).toBe("PLUGIN_ALREADY_INSTALLED");
+    await installCode(s, "@acme/guard", "1.0.0");
+    // Processes started from the folder that went are stopped, not drained.
+    expect(stops).toEqual([["@acme/guard", { version: "1.0.0", drain: false }]]);
+    expect(f.storeDirs("@acme/guard")).toHaveLength(1);
+    expect(s.tables.installedOne("@acme/guard")).toMatchObject({ version: "1.0.0", enabled: true, state: "active" });
+    expect(s.tables.grants("@acme/guard")).toHaveLength(2);
+    await run(s.plugins.reconcileStore());
+    expect(s.plugins.problems()).toEqual([]);
+  });
+
+  test("refill_with_other_bytes_is_refused (#192 review): the same version with another tree does not replace the approved package", async () => {
+    const s = await f.setup({ packages: [GUARD] });
+    await installCode(s, "@acme/guard");
+    enable(s, "@acme/guard");
+    rmSync(storeOf("@acme/guard"), { recursive: true });
+    // Another registry under the same id lists 1.0.0 with other bytes (one more permission).
+    await swapRegistry(s, f.registry({ packages: [code("@acme/guard", "1.0.0", [{ perm: "project:read" }, { perm: "hooks:observe", hooks: ["SessionEnd", "PreMerge", "PreCommand"] }])] }));
+    const e = await failure(s.life.plan({ id: "@acme/guard", version: "1.0.0", registry: "team" }, CONSOLE));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLUGIN_ALREADY_INSTALLED", "treeChanged"]);
+    expect(e?.fix).toContain("finisherd plugin remove @acme/guard");
+    // Nothing changed: no folder, the row as it was, no plan left.
+    expect(f.storeDirs("@acme/guard")).toEqual([]);
+    expect(s.tables.installedOne("@acme/guard")).toMatchObject({ version: "1.0.0", enabled: true, state: "active" });
+    expect(f.control.db.prepare("SELECT COUNT(*) AS n FROM plugin_plans").get()).toEqual({ n: 0 });
+  });
+
+  test("corrupt_grant_fails_closed_at_start (#192 review): a grant row that does not parse counts as guarding and does not stop the check", async () => {
+    const s = await f.setup({ packages: [WATCH] });
+    await installCode(s, "@acme/watch");
+    enable(s, "@acme/watch");
+    f.control.db.prepare("UPDATE plugin_grants SET permission = '{not json' WHERE pluginId = ?").run("@acme/watch");
+    rmSync(storeOf("@acme/watch"), { recursive: true });
+    await run(s.plugins.reconcileStore());
+    expect(s.tables.installedOne("@acme/watch")).toMatchObject({ enabled: true, state: "active" });
+  });
 });
 
 describe("L5: audit details", () => {
