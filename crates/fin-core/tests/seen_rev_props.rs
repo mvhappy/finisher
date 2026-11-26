@@ -988,10 +988,9 @@ fn close_seed_504() {
     };
     let gs = [ins(1), ins(0), first, ins(0)];
     let log = mixed(&base4c(&s), &gs, &[false, false, true], &[true]);
-    let n = log.records.len();
-    let (w, b): (usize, usize) = (8816705629966967269, 2076397098141688952);
-    let base = n.saturating_sub(b % 2);
-    let seen = w % (base / 2 + 1);
+    assert_eq!(log.records.len(), 4);
+    // Alice's insert (r2) is hoisted below bob's undo (r1) and redo (r3).
+    let (seen, base) = (1, 4);
     let close = G::Range {
         t: 1,
         k: Some(2),
@@ -1000,5 +999,6 @@ fn close_seed_504() {
         open: false,
     };
     let c = commutes(&log, (seen, base), &[close]).unwrap();
-    assert!(!matches!(c, Case::Refused), "{c:?}");
+    assert!(matches!(c, Case::Checked), "{c:?}");
+    assert!(take_compared().contains(&2), "r2 was not hoisted");
 }

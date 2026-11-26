@@ -35,30 +35,50 @@ pub fn positions(op: &mut Op) -> Vec<(String, &mut Rational)> {
 /// Record `c` with its positions mapped through `ours` (our closes' shifts, in `c`'s frame),
 /// replayed on `p`; and the other members of each linked item it moves that ours' shifts meet:
 /// its place on the target track changed under the mapping, its source track is one ours
-/// shifted (the item itself moved there, so the move's delta differs), or a member is on a
-/// track ours shifted (the move carries it by the named item's delta, which the close below it
-/// does not shift, lane C on #724). Those move by the named item's delta, so one op cannot
-/// carry them as they were (the limit `shifted_linked` names for ours): the sides may differ on
-/// the tracks those members are on, and on nothing else.
-pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec<String>) {
+/// shifted (the item itself moved there, so the move's delta differs), or a member crosses a
+/// shift of ours: in `before` (the state `c` ran on, without ours) the close moves the member's
+/// start and where the named item's delta takes it by different amounts, so the close below
+/// the move does not shift it as it does at the head (lane C on #724). Those move by the named
+/// item's delta, so one op cannot carry them as they were (the limit `shifted_linked` names for
+/// ours): the sides may differ on the tracks those members are on, and on nothing else.
+pub fn mapped(
+    p: &Project,
+    before: &Project,
+    c: &CommittedTx,
+    ours: &[Shift],
+) -> (CommittedTx, Vec<String>) {
     let map = StepMap::from_shifts(ours.to_vec());
     let shifted = |t: &str| ours.iter().any(|s| s.track == t);
+    // How far the close moves `x` on `track`; `None` inside a range it removes.
+    let by = |track: &str, x: Rational| {
+        let q = map.map(track, x, Assoc::After).ok()?;
+        q.pos.checked_sub(x).ok()
+    };
+    let crosses = |id: &str, at: Rational| {
+        let Some((_, item)) = super::item_on(before, id) else {
+            return false;
+        };
+        let delta = at.checked_sub(item.start).unwrap();
+        group_of(before, id).iter().any(|m| {
+            let Some((t, member)) = super::item_on(before, m) else {
+                return false;
+            };
+            let end = member.start.checked_add(delta).unwrap();
+            shifted(&t) && by(&t, member.start) != by(&t, end)
+        })
+    };
     let mut c = c.clone();
     let mut members = Vec::new();
     for op in &mut c.tx.ops {
         let moved = match op {
-            Op::ItemMove(m) => Some(m.item.clone()),
+            Op::ItemMove(m) => Some((m.item.clone(), m.at)),
             _ => None,
         };
         let mut met = moved
-            .as_deref()
-            .and_then(|id| track_of(p, id))
+            .as_ref()
+            .and_then(|(id, _)| track_of(p, id))
             .is_some_and(|t| shifted(&t));
-        met |= moved.as_deref().is_some_and(|id| {
-            group_of(p, id)
-                .iter()
-                .any(|m| track_of(p, m).is_some_and(|t| shifted(&t)))
-        });
+        met |= moved.as_ref().is_some_and(|(id, at)| crosses(id, *at));
         for (track, at) in positions(op) {
             let Ok(m) = map.map(&track, *at, Assoc::After) else {
                 continue;
@@ -66,7 +86,7 @@ pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec
             met |= moved.is_some() && m.pos != *at;
             *at = m.pos;
         }
-        if met && let Some(id) = &moved {
+        if met && let Some((id, _)) = &moved {
             members.extend(group_of(p, id));
         }
     }
@@ -94,7 +114,7 @@ pub fn track_of(p: &Project, id: &str) -> Option<String> {
 }
 
 /// The other members of item `id`'s link group in `p`.
-fn group_of(p: &Project, id: &str) -> Vec<String> {
+pub fn group_of(p: &Project, id: &str) -> Vec<String> {
     let items: Vec<&fin_core::Item> = p
         .timelines
         .iter()
@@ -458,5 +478,38 @@ fn an_item_the_linked_member_carved_moved_on_is_linked_mapped() {
     }
     .into();
     let got = super::commutes_ops(&log, (0, 4), vec![close]).unwrap();
+    assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
+}
+
+/// Close seed 354 of `measure_closes`: c1 (`t1`) linked with c2 (`t2`). Bob ripple-moves c1 to
+/// `t4` past the range ours closes there, [0, 1/30) (c2 follows by the mapped delta: mapped),
+/// then moves c2 to an absolute place on `t2`: c2 starts apart on the two sides, so its delta,
+/// and where c1 on `t4` lands, differ too (`Case::LinkedMapped`).
+#[test]
+fn a_later_move_of_a_mapped_member_is_linked_mapped() {
+    use crate::common::gen4c::{Shape, base4c};
+    use crate::common::moves::move_to;
+    use fin_core::InsertMode::Ripple;
+    let s = Shape {
+        lens: vec![vec![12], vec![12], vec![12, 24, 18]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let p = base4c(&s);
+    let on = |i: &str| super::item_on(&p, i).map(|(t, _)| t);
+    assert_eq!((on("c1"), on("c2")), (Some("t1".into()), Some("t2".into())));
+    let mut log = super::Log::new(p);
+    log.commit("bob", "b1", vec![move_to("c1", "t4", r("19/10"), Ripple)]);
+    log.commit("bob", "b2", vec![move_to("c2", "t2", r("29/15"), Ripple)]);
+    let close: Op = TrackCloseRange {
+        track: "t4".into(),
+        from: r("0"),
+        to: r("1/30"),
+    }
+    .into();
+    let got = super::commutes_ops(&log, (0, 2), vec![close]).unwrap();
     assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
 }

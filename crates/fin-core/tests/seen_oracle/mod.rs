@@ -820,14 +820,27 @@ fn check(
     let mut moved = false;
     // `without` follows his records (a write that closes ranges).
     let mut without_ok = true;
+    // What a record with mapped members changed on their tracks, on either side: the items
+    // the members' overwrites cut (`closes`).
+    let mut carved: Vec<String> = Vec::new();
     for (k, &r) in replayed.iter().enumerate() {
         let as_was = put_back_as_was(log, r);
         let c = &log.records[r];
         let mut rec = std::borrow::Cow::Borrowed(c);
+        // Whether this record's linked move had members mapped (`closes`).
+        let mut fresh = false;
         if exact {
             // A write that closes ranges: his places through our closes' shifts (`closes`).
             if let Some(p) = &left {
-                let (x, members) = closes::mapped(p, c, &ours_shifts);
+                let (x, mut members) = closes::mapped(p, &without, c, &ours_shifts);
+                // A later move of a member already mapped: it starts apart on the two sides,
+                // so its delta, and what its own group moves by, differ too.
+                for (item, _) in closes::moves(c) {
+                    if linked_mapped.contains(&item) {
+                        members.extend(closes::group_of(p, &item));
+                    }
+                }
+                fresh = !members.is_empty();
                 for m in &members {
                     // The tracks the members are on, on either side.
                     for q in [Some(&log.states[r + 1]), Some(p)].into_iter().flatten() {
@@ -837,14 +850,11 @@ fn check(
                 linked_mapped.extend(members);
                 rec = std::borrow::Cow::Owned(x);
             }
-            // An item his record moves off a member's track carries what the member's
-            // overwrite cut there to its new track: the sides may differ there too.
-            if !linked_mapped.is_empty() {
-                for (item, to) in closes::moves(c) {
-                    let from = closes::track_of(&log.states[r], &item);
-                    if from.is_some_and(|t| linked_tracks.contains(&t)) {
-                        linked_tracks.push(to);
-                    }
+            // An item a member's overwrite cut, moved on by his record, carries the cut to
+            // its new track: the sides may differ there too.
+            for (item, to) in closes::moves(c) {
+                if carved.contains(&item) {
+                    linked_tracks.push(to);
                 }
             }
             // His shifts as his record makes them on the state below it without ours: with
@@ -878,6 +888,15 @@ fn check(
             }
         }
         let next = left.as_ref().and_then(|p| replay(p, &rec, &as_was));
+        if fresh {
+            let theirs = c.diff.changes.iter();
+            for ch in theirs.chain(next.iter().flat_map(|a| &a.diff.changes)) {
+                let on = ch.track.as_ref().is_some_and(|t| linked_tracks.contains(t));
+                if on && !linked_mapped.contains(&ch.id) && !carved.contains(&ch.id) {
+                    carved.push(ch.id.clone());
+                }
+            }
+        }
         for ch in next.iter().flat_map(|a| &a.diff.changes) {
             if ch.edge.is_some() && ours_new.contains(&ch.id) && !met.contains(&ch.id) {
                 met.push(ch.id.clone());
