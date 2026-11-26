@@ -23,6 +23,13 @@ impl Handle {
         lock(&self.shared.hooks).during_pass = Some(Box::new(f));
     }
 
+    /// Test hook: the next fence pass a lease's own fence runs (a write's, or the store's
+    /// re-check), never the beat's, runs `f` after its I/O, before it is applied.
+    #[doc(hidden)]
+    pub fn during_next_fence_pass(&self, f: impl FnOnce() + Send + 'static) {
+        lock(&self.shared.hooks).during_fence_pass = Some(Box::new(f));
+    }
+
     /// Test hook: the next pass to mend a lease's torn record runs `f` right before it writes
     /// (after its looks: the record provably ours, no claim above, the lease held).
     #[doc(hidden)]

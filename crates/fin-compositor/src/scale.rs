@@ -3,7 +3,8 @@
 //! exact 2×2 box mip chain down to level `⌊L⌋` with `L = log2(1/s)` for the larger axis scale
 //! `s` (so no axis is ever shrunk below the output by the boxes), then bilinear to the output
 //! size, then NV12 BT.709 limited range ([`crate::nv12`]). The CPU reference is
-//! `reference::scale`; the GPU path (`Compositor::scale_nv12`) agrees with it within T1.
+//! `reference::scale`; the GPU path (`Compositor::scale_nv12`) agrees with it within T1. On a
+//! software adapter an exact halving of 8-bit SDR 4:2:0 is computed on the CPU instead ([`cpu`]).
 
 use fin_media::Size;
 
@@ -25,6 +26,7 @@ pub fn code8(c: f32) -> u8 {
     (c.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
 }
 
+pub mod cpu;
 #[cfg(not(target_os = "wasi"))]
 pub(crate) mod gpu;
 

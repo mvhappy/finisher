@@ -178,6 +178,7 @@ fn cancel_stops_the_encode() {
 struct Src {
     dir: tempfile::TempDir,
     outputs: u32,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Src {
@@ -202,6 +203,10 @@ impl Frames for Src {
     fn output(&mut self) -> Result<File, CoreError> {
         self.outputs += 1;
         fin_shm::create_output(&self.path())
+    }
+
+    fn cancel(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        self.cancel.clone()
     }
 }
 
@@ -246,6 +251,7 @@ fn muxed_beside_the_frames_by_time_also_after_a_restart() {
     let mut src = Src {
         dir: tempfile::tempdir().unwrap(),
         outputs: 0,
+        cancel: None,
     };
     let out = encode_with_audio(&caps, &cfg, &track, 90, &mut src, Some(&audio)).unwrap();
     assert_eq!((out.entry.name, src.outputs), ("mf-ms", 2));
@@ -291,6 +297,70 @@ fn muxed_beside_the_frames_by_time_also_after_a_restart() {
             "packet {k} at {at:.3} s lies after {before:.3} s of video"
         );
     }
+}
+
+/// #113: a cancel while the proxy's encoder is stuck mid-stream, its audio waiting beside it,
+/// ends the encode at once, `JOB_CANCELLED`, well inside the 2 s hang deadline.
+#[test]
+fn a_cancel_ends_a_proxy_with_audio_on_a_stuck_encoder() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let hung = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(5))
+        .arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let caps = ProbeResult::new(
+        Vec::<Arc<dyn DecoderBackend>>::new(),
+        vec![hung as Arc<dyn EncoderBackend>, ms],
+    );
+    let cfg = EncoderConfig {
+        codec: VideoCodec::H264,
+        profile: None,
+        size: Size::new(64, 64),
+        rate: Rational::from_int(1000), // the shortest hang deadline the policy allows (2 s)
+        gop: Gop {
+            key_every_frames: 7,
+            closed: true,
+            intra_only: false,
+            b_frames: false,
+        },
+        rc: RateControl::Crf(30),
+        purpose: EncodePurpose::Proxy,
+        adapter: None,
+        preset: Some(10),
+        threads: 1,
+        colour: ColourTags::BT709,
+    };
+    let track = Track {
+        timescale: 30_000,
+        tick: 1000,
+        colour: ColourTags::BT709,
+        table: None,
+    };
+    let s = scratch();
+    let audio = encoded(3 * 48_000, 2, 48_000, &s);
+    let token = Arc::new(AtomicBool::new(false));
+    let mut src = Src {
+        dir: tempfile::tempdir().unwrap(),
+        outputs: 0,
+        cancel: Some(token.clone()),
+    };
+    let setter = {
+        let token = token.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            token.store(true, Ordering::SeqCst);
+        })
+    };
+    let started = std::time::Instant::now();
+    let e = encode_with_audio(&caps, &cfg, &track, 90, &mut src, Some(&audio)).unwrap_err();
+    let took = started.elapsed();
+    setter.join().unwrap();
+    assert_eq!(e.code, "JOB_CANCELLED", "{e:?}");
+    assert!(
+        took < std::time::Duration::from_millis(1000),
+        "the cancel took {took:?}"
+    );
+    assert_eq!(src.outputs, 1, "no fallback was opened");
 }
 
 /// Review of Task 20 (re-check): the audio pass's progress is due at its start, then at most once

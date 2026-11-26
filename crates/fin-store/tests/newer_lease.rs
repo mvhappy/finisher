@@ -57,8 +57,8 @@ fn refused_takeover(e: CoreError) {
 
 /// A newer project file: the open, many polls past the staleness window (the server's own
 /// stopped lease, which it would re-take at once, and another server's, which it would take
-/// over) and takeovers leave `.finisher/` byte-identical: no claim, no `lease.json` write, no
-/// probe file.
+/// over) and takeovers leave `.finisher/` byte-identical: no claim, no lease record write
+/// (`leases/main.json`), no beat, no probe file.
 #[test]
 fn newer_project_file_never_touches_the_lease() {
     let e = env();
@@ -69,7 +69,7 @@ fn newer_project_file_never_touches_the_lease() {
     bump_schema(&e.dir, SCHEMA_VERSION + 1);
     let before = dot_files(&e.dir);
     assert!(
-        names(&before).iter().any(|n| n == "lease.json"),
+        names(&before).iter().any(|n| n == "leases/main.json"),
         "{:?}",
         names(&before)
     );
@@ -97,6 +97,16 @@ fn newer_project_file_never_touches_the_lease() {
 /// The project file turns newer while this server holds the lease: the next poll lets it go
 /// (no more heartbeats or probes), and once the file is back to our version the server
 /// acquires again, at a fresh epoch.
+/// Waits (real time, up to 5 s) until `table` holds no lease: a lease let go was released by
+/// its step 5 (U2 stage 3 Task 5a: the store's lease is `main`'s branch lease).
+fn emptied(table: &fin_store::lease::scheduler::Handle) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while table.held() > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(table.held(), 0, "the lease let go left its table");
+}
+
 #[test]
 fn project_file_turning_newer_lets_go_of_the_lease() {
     let e = env();
@@ -104,11 +114,14 @@ fn project_file_turning_newer_lets_go_of_the_lease() {
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     e.flush(&mut a);
     let epoch = held_epoch(&a).unwrap();
+    let table = a.lease().expect("holding").scheduler().clone();
     bump_schema(&e.dir, SCHEMA_VERSION + 1);
     e.poll(&mut a);
     assert_eq!(held_epoch(&a), None);
     assert_eq!(a.read_only(), Some(ReadOnlyReason::NewerFormat));
-    // The heartbeat has stopped: nothing under `.finisher/` changes from here on.
+    // Let go: its table writes its release, then stops beating; nothing under `.finisher/`
+    // changes from there on.
+    emptied(&table);
     let let_go = dot_files(&e.dir);
     for _ in 0..4 {
         e.advance(20);
@@ -147,9 +160,11 @@ fn newer_segment_lets_go_of_the_lease() {
         fin_store::names::SegmentName::new(1, 2, 2, fin_store::names::hash12(&hash).unwrap())
             .unwrap();
     fs::write(seg_dir(&e.dir).join(name.to_string()), bytes).unwrap();
+    let table = a.lease().expect("holding").scheduler().clone();
     e.poll(&mut a);
     assert_eq!(held_epoch(&a), None);
     assert_eq!(a.read_only(), Some(ReadOnlyReason::NewerFormat));
+    emptied(&table);
     let let_go = dot_files(&e.dir);
     for _ in 0..4 {
         e.advance(20);
@@ -158,4 +173,38 @@ fn newer_segment_lets_go_of_the_lease() {
     }
     assert!(dot_files(&e.dir) == let_go, "no heartbeat, claim or probe");
     refused_takeover(CoreError::from(a.takeover(true).unwrap_err()));
+}
+
+/// U2 stage 3 (spec §4.9.5): a stage-2 build (project file 3) meets the project file this
+/// build writes as `NEWER_FORMAT`, so it follows the folder and never takes its root
+/// `lease.json` beside a branch lease. Checked on the project file this build writes with a copy
+/// of stage 2's rule (`ProjectFile::is_newer` at its `FORMAT_VERSION` 3: `minReaderVersion > 3`;
+/// format 4 adds no field), and a `NEWER_FORMAT` project is never leased (`newer.rs`, as this
+/// file's other tests show).
+#[test]
+fn a_stage_2_build_meets_project_file_4_as_newer() {
+    const STAGE_2_FORMAT_VERSION: u64 = 3;
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    e.flush(&mut a);
+    drop(a);
+    let bytes = fs::read(e.dir.join("finisher.project.json")).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let min_reader = raw["minReaderVersion"].as_u64().expect("written");
+    assert_eq!(
+        (raw["formatVersion"].as_u64(), min_reader),
+        (Some(4), 4),
+        "{raw}"
+    );
+    assert!(
+        min_reader > STAGE_2_FORMAT_VERSION,
+        "a stage-2 build would open it writable and take the root lease.json"
+    );
+    // The same bytes as this build reads them: current, not newer, not old.
+    let f = fin_store::read_project_file(&e.dir).unwrap();
+    assert!(!f.is_newer() && !f.is_old());
+    let names = names(&dot_files(&e.dir));
+    assert!(names.iter().any(|n| n == "leases/main.json"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "lease.json"), "{names:?}");
 }

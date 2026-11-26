@@ -97,6 +97,7 @@ use serde_json::json;
 
 use crate::chain::{ForkInfo, SegRef};
 use crate::counters::Counters;
+use crate::lease::tops::LeaseTops;
 use crate::scan::Scanner;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError, db, refresh};
@@ -116,7 +117,7 @@ struct Key {
     line: known::Line,
     /// The epoch of the lease this server holds, if it holds one.
     held: Option<u64>,
-    /// The highest epoch in `lease.json` and the claims ([`rewind::lease_top`]).
+    /// The highest epoch the lease files back for the branch ([`LeaseTops::top_for`]).
     lease_top: Option<u64>,
     kind: StorageKind,
     /// Where the branch starts (the graph's start check).
@@ -163,7 +164,8 @@ pub(crate) struct ImportState {
     resolves: u64,
     /// What decided the last lease-file read: the segment hashes and the lease held then.
     lease_seen: Option<(BTreeSet<String>, Option<u64>)>,
-    lease_top: Option<u64>,
+    /// The highest epoch the lease files back, per branch ([`LeaseTops`]).
+    lease_top: LeaseTops,
     /// The last pass left an `AppliedLineLost` fork: read the lease files on every pass.
     forked: bool,
     /// Folder snapshots the next pass may seed from (a rebuild's fresh database only).
@@ -340,10 +342,10 @@ impl Store {
         if held != lease_seen.1 {
             // Lost since the read: the lease files once more (small, rare).
             lease_seen.1 = held;
-            lease_top = rewind::lease_top(&dot);
+            lease_top = LeaseTops::read(&dot);
         }
         let holds = held.is_some();
-        self.import.lease_top = lease_top;
+        self.import.lease_top = lease_top.clone();
         self.import.lease_seen = Some(lease_seen);
         let Store {
             conn,
@@ -377,7 +379,7 @@ impl Store {
             &mut by_branch,
             held,
             holds,
-            lease_top,
+            &lease_top,
             kind,
         )?;
         report.rewound.extend(rewound);

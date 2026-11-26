@@ -31,11 +31,18 @@ fn original(dir: &Path) -> BoundFile {
         })
         .collect();
     std::fs::write(&path, wav(&pcm, 2, 48_000, WavFormat::Pcm16, None)).unwrap();
-    // The facts as the library's native source lists them (what the host's manifest records).
+    bound(&path)
+}
+
+/// The file at `path` bound, with the facts as the library's native source lists them (what
+/// the host's manifest records).
+fn bound(path: &Path) -> BoundFile {
     use fin_library::Source;
-    let src = fin_library::source::NativeSource::new(&dir);
+    let dir = path.parent().unwrap();
+    let name = path.file_name().unwrap().as_encoded_bytes();
+    let src = fin_library::source::NativeSource::new(dir);
     let root = src.open_dir(&fin_library::RawRel::root()).unwrap();
-    let e = src.stat_child(&root, b"long.wav").unwrap().expect("listed");
+    let e = src.stat_child(&root, name).unwrap().expect("listed");
     let expect = fin_library::Expect {
         size: e.size,
         mtime_ns: e.mtime_ns,
@@ -226,4 +233,86 @@ fn non_finite_samples_are_one_note_per_asset() {
         serde_json::to_value(&notes[0]).unwrap(),
         json!({ "code": "nonFinite", "asset": "a1", "samples": 2 })
     );
+}
+
+/// #788: every decoder of an asset, in every pool of every mix, holds the one sample table its
+/// verdict's source parsed. Cuts back through an MP4 original open a decoder each, in each mix.
+#[test]
+fn every_decoder_of_an_asset_shares_its_one_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (path, _) = crate::media::audio_src::tests::opus_mp4_of(tmp.path(), "a.mp4", None, 6.0);
+    let (m, inputs) = manifest(bound(&path), None, None);
+    let mut opener = Opener::new(&m, &inputs, Mode::Listen);
+    // Five 1 s cuts, each from 1 s before the one before it in the source: a cut back each.
+    let mut plan = cuts(5, s(1));
+    for (k, item) in plan.items.iter_mut().enumerate() {
+        item.source_from = s(4 - k as i64);
+    }
+    let st = run_pass(&mut opener, &plan);
+    assert!(st.integrated.is_some(), "the asset played silent");
+    assert!(opener.missing().is_empty(), "{:?}", opener.missing());
+    let one = opener.decoders_opened();
+    assert!(one >= 5, "{one} decoders");
+    // A second mix (a listen's track pass) opens its own pool over the same table.
+    run_pass(&mut opener, &plan);
+    assert_eq!(opener.decoders_opened(), 2 * one);
+    assert_eq!(opener.decoders_sharing("a1"), 2 * one as usize);
+}
+
+/// #788: a mix whose decoders share the asset's table renders exactly what the same mix renders
+/// with a source opened afresh for each item (its own table, the decode before #788).
+#[test]
+fn a_mix_over_the_shared_table_renders_what_fresh_sources_render() {
+    use fin_audio::{Mixer, PcmSource, Stereo};
+    let tmp = tempfile::tempdir().unwrap();
+    let (path, _) = crate::media::audio_src::tests::opus_mp4_of(tmp.path(), "a.mp4", None, 6.0);
+    let (m, inputs) = manifest(bound(&path), None, None);
+    // Cuts back and forward, some inside a block: several decoders, reused and not.
+    let mut plan = cuts(8, Rational::new(7, 10).unwrap());
+    let from = [3, 0, 4, 1, 2, 5, 0, 4];
+    for (item, f) in plan.items.iter_mut().zip(from) {
+        item.source_from = Rational::new(f * 6, 10).unwrap();
+    }
+    let mut opener = Opener::new(&m, &inputs, Mode::Listen);
+    let (renamed, shared) = opener.sources(&plan).unwrap();
+    let fresh: BTreeMap<String, Box<dyn PcmSource>> = shared
+        .keys()
+        .map(|k| {
+            let file = fin_shm::checked_open(&path, u64::MAX).unwrap();
+            let src = crate::media::audio_src::DecodedSource::open(
+                file,
+                fin_media::jobs::PcmRecipe::Pcm48,
+            );
+            (k.clone(), Box::new(src.unwrap()) as Box<dyn PcmSource>)
+        })
+        .collect();
+    let mix = |sources| {
+        let mut mixer = Mixer::new(&renamed, sources).unwrap();
+        let (start, end) = range(&renamed).unwrap();
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        let mut at = start;
+        while at < end {
+            let n = (end - at).min(48_000) as usize;
+            let mut buf = Stereo::default();
+            buf.l.resize(n, 0.0);
+            mixer.render(&mut buf).unwrap();
+            l.extend(buf.l);
+            r.extend(buf.r);
+            at += n as i64;
+        }
+        (l, r)
+    };
+    let a = mix(shared);
+    assert!(
+        opener.decoders_opened() >= 3,
+        "{}",
+        opener.decoders_opened()
+    );
+    assert_eq!(
+        opener.decoders_sharing("a1"),
+        opener.decoders_opened() as usize
+    );
+    let b = mix(fresh);
+    assert!(a.0.iter().any(|v| *v != 0.0), "audio, not silence");
+    assert!(a == b, "the shared mix differs from the fresh one");
 }

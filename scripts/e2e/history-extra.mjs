@@ -77,6 +77,7 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   fa(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", id("a1"), "--dur", "4s"]);
   await exported(sd, a);
   cpSync(a, b, { recursive: true });
+  rmSync(join(b, ".finisher", "leases"), { recursive: true, force: true });
   for (const name of readdirSync(join(b, ".finisher"))) if (name.startsWith("lease.")) rmSync(join(b, ".finisher", name));
   const serverB = await startServer(sdB);
   servers.push(serverB);

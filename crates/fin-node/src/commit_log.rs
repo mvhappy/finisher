@@ -37,10 +37,10 @@ use fin_store::{
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::client_tx::{ClientTx, at_apply};
 use crate::journal::ctx::{
     RawActor, RawCtx, actor_of_meta, ctx_of, guard_of_meta, when_lost_of_meta,
 };
-use crate::tx_input::{ClientTx, at_apply};
 
 /// The most txIds one entry links (an `undo --to` of many units, a large merge).
 pub(crate) const MAX_LINKS: usize = 256;

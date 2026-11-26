@@ -7,9 +7,10 @@
 //! the older Finisher would hold the lease it cannot write under and lock out the machine that
 //! can (it would wait out the staleness, or need a confirmed takeover on a sync folder).
 //!
-//! Letting go drops the [`crate::lease::Lease`]: its heartbeat thread stops and is joined,
-//! and the record is left as it is (dropping releases nothing; others take over once it is
-//! stale, lease module docs). While newer, nothing of the lease touches `.finisher/`: no
+//! Letting go drops the store's lease ([`crate::lease::branch::BranchLease`]): its fence
+//! refuses from then on, and its table releases the record once no fence of it remains, unless
+//! the database holds rows not yet exported (then it is left to go stale; U2 stage 3 Task 5a).
+//! While newer, nothing of the lease touches `.finisher/`: no
 //! claim, no `lease.json` write and no clock probe (`lease.probe-*`), since the probe exists
 //! only to judge staleness for an acquisition, and reading the folder needs none.
 
@@ -67,6 +68,31 @@ impl Store {
             self.ctl.seen = LeaseState::lost(crate::lease::LostKind::Unavailable, reason);
         }
         true
+    }
+
+    /// Why the folder at our path, holding `.finisher/` (checked first), is not ours to lease
+    /// (#401): its project file names another project (ours moved away and another was
+    /// created here), or it has none (a copy under way, whose `.finisher/` came first). A
+    /// create writes its project file before `.finisher/`, so our own folder always has it.
+    /// `retry` (a takeover) reads as an open does, so a file that briefly looks missing on
+    /// network storage (replaced over NFS or SMB) is not taken for none; a poll reads once,
+    /// never stalling its tick, and a refusal there is looked at again by the next poll.
+    /// `None`: ours, or the file cannot be read now.
+    pub(crate) fn not_ours_here(&self, retry: bool) -> Option<String> {
+        let at = self.project_dir.display();
+        let folder = self.folder.as_ref();
+        let read = if retry {
+            crate::project_file::read_in(folder)
+        } else {
+            crate::project_file::read_once_in(folder)
+        };
+        match read {
+            Ok(f) if f.id != self.project_id => Some(format!("{at} holds project {} now", f.id)),
+            Err(e) if e.code() == "PROJECT_NOT_FOUND" => {
+                Some(format!("{at} has .finisher/ but no project file"))
+            }
+            _ => None,
+        }
     }
 
     /// `LEASE_TAKEOVER_REFUSED` (`NEWER_FORMAT` or `OLD_LAYOUT`) for a takeover of a project
