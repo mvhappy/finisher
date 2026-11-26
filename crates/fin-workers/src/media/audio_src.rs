@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use fin_audio::channels::{Canonical, canonical, fold_mono};
 use fin_audio::{PcmSource, Resampler, SourceLayout, Stereo};
-use fin_codecs::audio::{AudioLimits, AudioReader};
+use fin_codecs::audio::{AudioLimits, AudioReader, AudioShare};
 use fin_core::CoreError;
 use fin_media::AudioTrackInfo;
 use fin_media::backend::VendorClass;
@@ -85,7 +85,25 @@ impl DecodedSource {
             max_seconds: MAX_PCM_SECONDS,
             ..AudioLimits::default()
         };
-        let reader = AudioReader::open(file, &limits)?;
+        Self::of(AudioReader::open(file, &limits)?, recipe)
+    }
+
+    /// Another source of the file `share` was made from ([`DecodedSource::share`]), read through
+    /// `file`: an MP4's sample table is the first source's, not parsed and held again (#788).
+    pub fn open_shared(
+        file: File,
+        recipe: PcmRecipe,
+        share: &AudioShare,
+    ) -> Result<DecodedSource, CoreError> {
+        Self::of(share.open(file)?, recipe)
+    }
+
+    /// What another source of this file shares with this one ([`DecodedSource::open_shared`]).
+    pub fn share(&self) -> AudioShare {
+        self.reader.share()
+    }
+
+    fn of(reader: AudioReader, recipe: PcmRecipe) -> Result<DecodedSource, CoreError> {
         let info = reader.info().clone();
         let layout = recipe.layout(info.channels);
         let resamplers = (0..layout.channels())
@@ -407,4 +425,4 @@ impl PcmSource for CachedSource {
 
 #[cfg(test)]
 #[path = "audio_src_tests.rs"]
-mod tests;
+pub(crate) mod tests;

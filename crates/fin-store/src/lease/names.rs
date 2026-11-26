@@ -1,7 +1,8 @@
 //! Every lease file name, in one place (spec §3.5 "Files", §4.9.3 "Layout").
 //!
-//! Project scope (§3.5, today's store until stage 3's switch; afterwards read only for
-//! `OLD_LAYOUT`/`NEWER_FORMAT` folders), in `.finisher/`:
+//! Project scope (§3.5; the store's until U2 stage 3's switch, Task 5a; now read only for
+//! `OLD_LAYOUT`/`NEWER_FORMAT` folders, rewinds and scans of folders without `leases/`), in
+//! `.finisher/`:
 //! - `lease.json` ([`RECORD`]) and `lease.claim-<epoch:08>` ([`project_claim`]).
 //!
 //! Per branch (§4.9.3), in `.finisher/leases/` ([`LEASES_DIR`]):

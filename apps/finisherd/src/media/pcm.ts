@@ -61,6 +61,21 @@ export interface PcmAnswer {
   /** The job making it, `null` when none (a cache hit) or the server's own job does. */
   readonly job: string | null;
   readonly result?: PcmResult;
+  /**
+   * The entry's length in frames and its chunk count, on every ready answer (a cache hit has no
+   * `result`): what a reader of the chunks through `media.url` needs (6F Task 14 review S2).
+   */
+  readonly frames?: number;
+  readonly chunks?: number;
+}
+
+/** `frames` and `chunks` of a `pcm48`/`pcm16m` entry, from its listed chunk files and layout. */
+export function pcmExtent(meta: EntryMeta): { frames: number; chunks: number } | undefined {
+  const params = meta.params as { layout?: unknown } | null;
+  const channels = params?.layout === "mono" ? 1 : params?.layout === "stereo" ? 2 : 0;
+  if (channels === 0 || !meta.files.every((f) => /^chunk-\d{6}\.f32$/.test(f.name))) return undefined;
+  const bytes = meta.files.reduce((sum, f) => sum + f.bytes, 0);
+  return { frames: bytes / (4 * channels), chunks: meta.files.length };
 }
 
 export interface PcmServiceDeps {
@@ -221,7 +236,8 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       const asset = Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined;
       const p = yield* plan(req.projectId, branch, req.asset, asset, recipe);
       const base = { asset: req.asset, recipe, key: p.key };
-      if ((yield* hit(p.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true, job: null };
+      const cached = yield* hit(p.key, req.projectId);
+      if (cached !== undefined) return { ...base, state: "ready", cached: true, job: null, ...pcmExtent(cached) };
       const joined = yield* system.join(p.key, {
         wait: req.wait !== false,
         timeoutMs: PCM_WAIT_MS,
@@ -232,7 +248,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, p.fingerprint);
-        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result, frames: result.frames, chunks: result.chunks }) };
       }
       const job = yield* submit(owner, p, asset, "normal");
       // The first use's job was taken over: its waveform follows the caller's.
@@ -244,7 +260,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const result = resultOf(view, p.fingerprint);
-      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result, frames: result.frames, chunks: result.chunks }) };
     });
 
   const usedHere = (projectId: string, items?: ReadonlyArray<string>, branch = "main"): Promise<void> =>

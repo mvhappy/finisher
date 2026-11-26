@@ -153,8 +153,16 @@ function cleanValue(v: unknown, has: (t: string) => boolean = hasPath): unknown 
   if (Array.isArray(v)) return v.map((x) => cleanValue(x, has)).filter((x) => x !== undefined);
   if (v !== null && typeof v === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    const o = v as Record<string, unknown>;
+    // A nested error keeps its shape (its catalogue row requires `message`): a message that
+    // names a location gets the scrubbed words instead of being dropped.
+    const nested = typeof o["code"] === "string" && typeof o["message"] === "string";
+    for (const [k, x] of Object.entries(o)) {
       if (PATH_KEYS.has(k)) continue;
+      if (nested && k === "message" && has(x as string)) {
+        out[k] = scrubbedMessage(o["code"] as string);
+        continue;
+      }
       const c = cleanValue(x, has);
       if (c !== undefined) out[k] = c;
     }

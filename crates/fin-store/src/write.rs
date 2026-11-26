@@ -384,7 +384,7 @@ fn committed(conn: &Connection, tx_id: &str) -> Result<bool, StoreError> {
 impl Store {
     /// Runs `f` as one write (module docs). A record with txId `first_tx_id` already
     /// committed answers `Ok(None)` before anything else, without running `f`. Real writes:
-    /// the read-only check (`PROJECT_READ_ONLY`), `lease.check_recent`, an IMMEDIATE
+    /// the read-only check (`PROJECT_READ_ONLY`), `lease.fence_write`, an IMMEDIATE
     /// transaction, `f`, `lease.quick_check()` at the same epoch (`PROJECT_READ_ONLY`,
     /// reason `LEASE_LOST`), commit; then the heads `f` moved are cached. `dry_run`: an
     /// IMMEDIATE transaction with no read-only, lease or fence check (`epoch: None`), `f`,
@@ -434,8 +434,9 @@ impl Store {
                 }
                 // The full fence reads the folder (seconds on a slow share), so it runs
                 // before the database write lock is taken; its answer is applied after the
-                // dedupe below.
-                Some(self.export.lease.check_recent(TRUSTS_CHECK))
+                // dedupe below. The fence marks the write in flight on `main`'s activity and
+                // keeps it marked until the commit lands or rolls back (no idle release between).
+                Some(self.export.lease.fence_write(TRUSTS_CHECK))
             } else {
                 None
             }
@@ -459,9 +460,12 @@ impl Store {
         if let Some(tag) = &planned {
             db::set_meta(&txn, crate::counters::NAMESPACE_TAG, tag)?;
         }
-        let epoch = fenced
+        let fence = fenced
             .transpose()
             .map_err(|e| crate::import::lease_lost_error(&self.project_id, &e))?;
+        let epoch = fence
+            .as_ref()
+            .map(crate::lease::activity::WriteFence::epoch);
         let measurer = self.measurer.clone();
         let mut ctx = WriteCtx {
             measurer,
@@ -540,6 +544,8 @@ impl Store {
             f();
         }
         txn.commit()?;
+        self.ctl.note_committed();
+        drop(fence);
         self.heads.get_mut().extend(staged);
         self.write_outcome = Some(WriteOutcome::Written);
         self.seen_through = seen_through;

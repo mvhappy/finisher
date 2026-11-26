@@ -5,7 +5,7 @@
 
 use std::io::{Read, Seek};
 
-use fin_container::{AudioRun, CodecConfig, Demuxer, Limits, TrackRef};
+use fin_container::{AudioRun, CodecConfig, Demuxer, Limits, ParsedFile, TrackRef};
 use fin_core::CoreError;
 use fin_media::AudioTrackInfo;
 use serde_json::json;
@@ -18,6 +18,7 @@ pub(crate) type Opened = (
     Vec<AudioRun>,
     u64,
     u64,
+    ParsedFile,
 );
 
 /// Packets of one track, in decode order.
@@ -47,16 +48,28 @@ impl<R: Read + Seek + Send> Packets for Track<R> {
 }
 
 /// The first audio track of an MP4 file: its packets, its info, its configuration record, its
-/// runs, the frames it presents (its runs and the silence around them) and the PCM samples its
-/// packets hold: the sum of their durations in media ticks, times the sample rate over the media
-/// timescale, rounded down (as `fin-container` converts priming and padding, so the three are in
-/// the same unit).
+/// runs, the frames it presents (its runs and the silence around them), the PCM samples its
+/// packets hold (the sum of their durations in media ticks, times the sample rate over the media
+/// timescale, rounded down, as `fin-container` converts priming and padding, so the three are in
+/// the same unit) and the parsed file, which [`reopen`] reads another handle with.
 pub(crate) fn open<R: Read + Seek + Send + 'static>(
     r: R,
     limits: &Limits,
 ) -> Result<Opened, CoreError> {
     // The audio track alone (#224): a source's video reader holds its video table.
-    let demux = Demuxer::open_audio(r, limits)?;
+    opened(Demuxer::open_audio(r, limits)?)
+}
+
+/// [`open`] of another handle `r` on the file `parsed` was read from (#788): its tables are
+/// shared, not parsed again.
+pub(crate) fn reopen<R: Read + Seek + Send + 'static>(
+    r: R,
+    parsed: &ParsedFile,
+) -> Result<Opened, CoreError> {
+    opened(parsed.demuxer(r))
+}
+
+fn opened<R: Read + Seek + Send + 'static>(demux: Demuxer<R>) -> Result<Opened, CoreError> {
     let (Some(info), Some(track)) = (demux.info().audio.clone(), demux.audio()) else {
         return Err(fin_container::error::invalid(
             "the file has no audio track",
@@ -71,6 +84,7 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
         .min(u64::MAX as u128) as u64;
     let (runs, presented) = (track.runs().to_vec(), track.presented());
     let (track, config) = (track.track, track.config.clone());
+    let parsed = demux.parsed();
     Ok((
         Box::new(Track {
             demux,
@@ -82,5 +96,6 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
         runs,
         presented,
         total,
+        parsed,
     ))
 }

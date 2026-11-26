@@ -9,6 +9,11 @@
 //! reads held until it lands. Every retry here comes [`RETRY_AFTER`] (1 s) after the last: the
 //! lease has no holder left to keep it, so waiting a beat would only keep other servers out
 //! longer. The idle releases are [`super::idle`]'s.
+//!
+//! A lease let go while its activity says the branch has rows not yet exported
+//! ([`LetGo::keep`]) is not released: its entry leaves the table unwritten, so its record goes
+//! stale and the rows stay this server's to export (the restart shortcut re-takes it), as a
+//! store dropped with rows unexported always did (U2 stage 3 Task 5a).
 
 use std::time::Instant;
 
@@ -20,6 +25,11 @@ use super::Shared;
 pub(crate) trait LetGo: Send {
     /// Nothing of the lease remains that could still write (no fence of it).
     fn ready(&self) -> bool;
+    /// The branch still has rows not yet exported: left to go stale, not released (module
+    /// docs).
+    fn keep(&self) -> bool {
+        false
+    }
     /// Writes the release (its looks, the write, the claims again after it); `before_write`
     /// runs right before the write.
     fn release(&self, before_write: &mut dyn FnMut()) -> Released;
@@ -42,10 +52,10 @@ pub(super) struct Pending {
     pub not_before: Instant,
 }
 
-/// Step 5 (module docs): every lease let go whose fences are all gone is released, while the
-/// table is not fenced or stopping; one that cannot be released yet is tried again later.
-pub(super) fn releases(s: &Shared) {
-    let now = s.now();
+/// Step 5 (module docs) as of `now` (the poll's instant): every lease let go whose fences are all
+/// gone is released, while the table is not fenced or stopping; one that cannot be released yet
+/// is tried again later.
+pub(super) fn releases(s: &Shared, now: Instant) {
     let due: Vec<Pending> = {
         let mut st = lock(&s.state);
         let (due, wait) = std::mem::take(&mut st.let_go)
@@ -58,6 +68,11 @@ pub(super) fn releases(s: &Shared) {
         // A fenced table writes nothing; a stopping one leaves the rest to staleness.
         if s.deadline().is_err() || lock(&s.state).stop {
             return;
+        }
+        if p.lease.keep() {
+            lock(&s.state).forget(&p.entry);
+            s.wake.notify_all();
+            continue;
         }
         // No fence of the lease is left; its trust goes anyway, as every release's does.
         s.untrust(&p.entry);

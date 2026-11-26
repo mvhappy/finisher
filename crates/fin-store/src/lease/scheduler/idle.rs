@@ -42,6 +42,11 @@ pub(crate) trait Idle: Send + Sync {
         untrust: &mut dyn FnMut(),
         before_write: &mut dyn FnMut(),
     ) -> Option<Released>;
+
+    /// The table was fenced (its deadline passed, or a twin was found): nothing of it writes the
+    /// lease's record any more, so this process may re-take it at once (`registry`, as a
+    /// project lease whose heartbeat thread ended).
+    fn stopped(&self) {}
 }
 
 /// A held lease's idle window, in its table.
@@ -67,9 +72,9 @@ impl Watch {
     }
 }
 
-/// Step 5's idle releases (module docs), while the table is not fenced or stopping.
-pub(super) fn releases(s: &Shared) {
-    let now = s.now();
+/// Step 5's idle releases (module docs) as of `now` (the poll's instant), while the table is
+/// not fenced or stopping.
+pub(super) fn releases(s: &Shared, now: Instant) {
     let window = s.params.idle_after;
     let due: Vec<(Entry, Arc<dyn Idle>, Sample)> = {
         let mut st = lock(&s.state);

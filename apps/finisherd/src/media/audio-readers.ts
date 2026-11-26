@@ -2,10 +2,13 @@
 // `media.listen`), from the timeline as the snapshot gives it. A mix keeps a pool of decoders per
 // asset (`fin-workers` `mix_sources.rs` `Pool::take`): an item takes, at its first read, an idle
 // decoder whose last read is not past its source time, and opens another when every one is held
-// or past it; each decoder holds the asset's audio table, and the pool keeps them all until the
-// block of the asset's last item ends, when the asset's sources and so its whole pool are
-// dropped. The model counts every asset's pool at once, as if none were dropped before the mix
-// ends (high where one asset's items all end before another's begin).
+// or past it; the pool keeps them all until the block of the asset's last item ends, when the
+// asset's sources and so its whole pool are dropped. Every decoder of an MP4/MOV asset, in every
+// pool of the job, reads one audio table, parsed once (#788: `mix_sources.rs`' verdict share);
+// another container's decoders each parse their own (`table-memory.ts` `SourceTables.shared`),
+// and each decoder has its own state (`AUDIO_DECODER_BYTES`). The model counts
+// every asset's pool at once, as if none were dropped before the mix ends (high where one
+// asset's items all end before another's begin).
 // An item's source is dropped, and its decoder freed, at the end of the block in which the item
 // ends (`fin-audio` `Mixer::render`), and both mixes run in 1 s blocks from the range's start
 // (`render_audio.rs` `block`, `listen.rs` `BLOCK`): so a cut forward to a later source time
