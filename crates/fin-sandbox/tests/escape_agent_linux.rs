@@ -415,9 +415,12 @@ fn claude_md_is_unreadable_for_claude_code_only() {
     );
 }
 
+/// Owner decision 2026-11-26 (#551): Landlock limits TCP `connect` by port alone, whatever the
+/// address, so the agent profile handles no `connect` on Linux: a local MCP server's port is as
+/// reachable as the listener's. `bind` and `listen` stay refused.
 #[test]
-fn agent_tcp_reaches_its_listener_and_never_binds() {
-    let Some(abi) = abi("agent_tcp_reaches_its_listener_and_never_binds") else {
+fn agent_tcp_connects_to_any_port_and_never_binds() {
+    let Some(abi) = abi("agent_tcp_connects_to_any_port_and_never_binds") else {
         return;
     };
     if abi.0 < 4 {
@@ -432,7 +435,9 @@ fn agent_tcp_reaches_its_listener_and_never_binds() {
     let (_l2, other) = listener();
     let req = t.agent(Harness::Codex, Some(FinEndpoint::Tcp { port: fin }));
     allowed(&req, &["connect-tcp", &fin.to_string()]);
-    denied(&req, &["connect-tcp", &other.to_string()]);
+    allowed(&req, &["connect-tcp", &other.to_string()]);
+    // Without a `fin` endpoint too.
+    allowed(&t.agent(Harness::Codex, None), &["connect-tcp", &other.to_string()]);
     denied(&req, &["bind-tcp", "0"]);
     // Decision 6a: `listen` on an unbound socket would bind an ephemeral port without passing
     // Landlock's `bind` check (observed through ABI 8); the seccomp filter refuses `listen`.
