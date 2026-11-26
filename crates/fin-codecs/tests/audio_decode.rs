@@ -351,7 +351,7 @@ fn mp4_audio(config: fin_container::CodecConfig, priming: u32) -> Vec<u8> {
 fn mp4_audio_routes_by_codec() {
     use fin_container::CodecConfig;
     // Opus goes to libopus (Task 13; its round trips are `audio_opus.rs`): these packets are
-    // not Opus, so the decode fails typed. AAC arrives with Tasks 14–16.
+    // not Opus, so the decode fails typed. AAC's routing is `audio_proxy_routing.rs`.
     let dops = vec![0, 2, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0, 0, 0];
     let e = decode(mp4_audio(CodecConfig::Opus { dops }, 312)).unwrap_err();
     assert_eq!(
