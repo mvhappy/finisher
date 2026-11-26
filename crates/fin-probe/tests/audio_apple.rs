@@ -48,8 +48,8 @@ fn apple_he_aac_probes_the_sbr_rate() {
 }
 
 /// The version moved on from 8 (6C Task 17's audio containers): AAC channels and the
-/// `iTunSMPB` trim change the probe's output for the same bytes.
+/// `iTunSMPB` trim change the probe's output for the same bytes (10 since #224's worker limit).
 #[test]
 fn probe_version_bumped_for_apple_files() {
-    assert_eq!(PROBE_VERSION, 8 + 1);
+    assert_eq!(PROBE_VERSION, 8 + 2);
 }

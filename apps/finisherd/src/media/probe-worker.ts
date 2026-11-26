@@ -16,7 +16,7 @@
 //   reach the project see it.
 // The same worker checks a render's export over the in-process limit (#778, `exportCheck`): the
 // commit's `checkExportOutput` refuses it before any table is expanded, and a `media.exportCheck`
-// job (`jobs/kinds/media.exportCheck.ts`) checks it cold at the container's default limit, within
+// job (`jobs/kinds/media.exportCheck.ts`) checks it cold at the worker's 16 Mi limit (#224), within
 // the commit's deadline (`WAIT_TIMEOUT` when it runs out, the job cancelled).
 import { createHash } from "node:crypto";
 import type { FinError, JobOwner, JobView, Probe } from "@finisher/contracts";

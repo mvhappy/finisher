@@ -1,7 +1,9 @@
 //! The analysis seed helper (`support/analysis.rs`, plan 8C Task 17 read half; Gitea #684
 //! decision 9) and the analysis catalogue rows `fin` exits by: a pair written while the server
 //! is stopped is adopted at the next start and `analysis.get` by an asset of its fingerprint
-//! answers it (the way 7G Task 5's `fin` tests seed transcripts).
+//! answers it (the way 7G Task 5's `fin` tests seed transcripts). The seeded artifact serves no
+//! project, so the asset needs evidence it holds the file (Gitea #684): a real file whose
+//! fingerprint its record holds (the live check), or a probe this server ran.
 
 mod support;
 
@@ -145,8 +147,7 @@ fn a_seeded_transcript_answers_analysis_get_after_a_restart() {
     else {
         return;
     };
-    let fingerprint = format!("fp2:{}", "0".repeat(64));
-    let (project, asset) = {
+    let (project, asset, fingerprint) = {
         let mut c = Conn::open(&server);
         let dir = server.root.join("p");
         let project = c.ok(
@@ -156,6 +157,12 @@ fn a_seeded_transcript_answers_analysis_get_after_a_restart() {
             .as_str()
             .unwrap()
             .to_string();
+        // A cross-project hit needs the server's own evidence (Gitea #684, fingerprint trust):
+        // here the live check, so the asset's file is there and its fingerprint is real.
+        let file = dir.join("media").join("a.mov");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"seeded footage").unwrap();
+        let fingerprint = fin_probe::fingerprint(&file).unwrap();
         let snap = c.ok(
             "snapshot.get",
             json!({ "projectId": project, "branch": "main" }),
@@ -178,7 +185,7 @@ fn a_seeded_transcript_answers_analysis_get_after_a_restart() {
         );
         assert_eq!(none["_tag"], "Failure", "{none}");
         assert!(none.to_string().contains("ARTIFACT_NOT_FOUND"), "{none}");
-        (project, asset)
+        (project, asset, fingerprint)
     };
     server.stop();
     let t = hello();

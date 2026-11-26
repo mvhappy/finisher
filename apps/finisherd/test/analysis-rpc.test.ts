@@ -130,6 +130,8 @@ function rpc(analyses: AnalysesService, principals: Record<number, Principal> = 
   const handlers = analysisHandlers({
     analyses,
     assets: (projectId) => Effect.succeed((ASSETS[projectId] ?? {}) as Record<string, { readonly fingerprint?: unknown }>),
+    // Every asset here holds its file (the evidence itself is `analysis-rpc-reach.test.ts`'s).
+    reach: (ask) => Effect.succeed(new Set(ask.assets.map((a) => a.fingerprint))),
     guard: (_tag, self) => self,
   });
   return chainHarness(principals, { projects } as never, () => handlers as unknown as Record<string, unknown>);

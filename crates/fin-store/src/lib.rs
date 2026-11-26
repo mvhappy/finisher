@@ -47,6 +47,8 @@ pub mod orphans;
 mod partial;
 mod patches_at;
 mod paths;
+mod placed_mattes;
+mod present_marks;
 mod project_at;
 pub mod project_file;
 mod rebuild;
@@ -87,6 +89,9 @@ pub use compact::{
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use copies::mount_root_for_test as copies_mount_root_for_test;
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use copies::unmount_for_test as copies_unmount_for_test;
 pub use create::validate_name;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use create::{

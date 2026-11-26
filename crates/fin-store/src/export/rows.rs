@@ -229,9 +229,10 @@ pub(crate) struct ChainNeed {
 }
 
 /// The most the records of `branch` in seqs `(from, through]` need, as far as it is above
-/// `need` (no kind needs more than [`segment::DROP_VERSION`], so it stops there). A `drop` is
-/// found through the `drops` index; the other kinds by one scan of the range that leaves out
-/// `edit` when it cannot raise `need`, stopping at the first that reaches the top.
+/// `need` (no kind needs more than a `present` mark's [`segment::PRESENT_VERSION`], so it
+/// stops there). A `drop` is found through the `drops` index when it needs more than `need`;
+/// the other kinds by one scan of the range that leaves out `edit` when it cannot raise
+/// `need`, stopping at the first that reaches the top.
 fn range_need(
     conn: &Connection,
     branch: &str,
@@ -240,9 +241,10 @@ fn range_need(
     mut need: u32,
 ) -> Result<u32, StoreError> {
     use fin_core::RecordKind;
-    let top = segment::reader_version_of(branch, Some(RecordKind::Drop));
+    let top = segment::reader_version_of(branch, Some(RecordKind::Present));
+    let drop = segment::reader_version_of(branch, Some(RecordKind::Drop));
     let range = (to_i64(from)?, to_i64(through)?);
-    if need < top
+    if need < drop
         && conn
             .query_row(
                 "SELECT 1 FROM drops WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 LIMIT 1",
@@ -252,7 +254,7 @@ fn range_need(
             .optional()?
             .is_some()
     {
-        return Ok(top);
+        need = drop;
     }
     if need >= top {
         return Ok(need);

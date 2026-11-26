@@ -15,19 +15,32 @@
 //! - **Windows:** `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`, which is
 //!   `FileRenameInformation` with `ReplaceIfExists` 0 on SMB, decided by the server.
 //! - **No hard links** (`link` unsupported or refused, e.g. FAT/exFAT, macOS smbfs, some NAS
-//!   shares answering `EACCES`): `create_new`, then writing in place. Exclusive still, but a
-//!   crash mid-write leaves a short record there. Misreading a refusal as "unsupported" only
-//!   costs that crash-safety, never exclusivity: `create_new` fails on an existing name.
+//!   shares answering `EACCES`): the name by `create_new` (exclusive, decided by the file
+//!   server), left empty, then the staged record `rename`d over it, expected to replace our
+//!   own empty file in one step (to be measured in Task 19; #55, folded-in #56). A crash between the two leaves an empty
+//!   `lease.json`, which reads as no record ([`Seen::Placeholder`]): held by the newest claim
+//!   (or its own age) and taken over automatically once stale, like a claim without a record,
+//!   never a short record that only `takeover --confirm` clears. A share that refuses that
+//!   rename gets the record written into the empty file instead, as before (a crash mid-write
+//!   can leave a short record there). Misreading a refusal as "unsupported" never costs
+//!   exclusivity: `create_new` fails on an existing name.
+//!
+//! An empty `lease.json` judged stale is replaced the same way ([`replace_placeholder`]): not
+//! exclusively, as a stale record is overwritten, after the same claim and re-read steps.
 //!
 //! Crash-safe, then: local disks with hard links (ext4, XFS, Btrfs, APFS, HFS+, NTFS), NFS,
-//! Linux cifs to servers with hard links (Windows, Samba), and every Windows client. Only the
-//! fallback: file systems and shares without hard links on Unix. Task 19 (spec §3.13) records
-//! which real mounts take which path.
+//! Linux cifs to servers with hard links (Windows, Samba), every Windows client, and the
+//! fallback wherever the file system's rename over a file is atomic: expected on macOS smbfs
+//! and NAS shares (the server renames), to be measured in Task 19 (spec §3.13 item 19);
+//! FAT/exFAT have no atomic rename, nor anything else to publish with. Task 19 records which
+//! real mounts take which path.
 
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
+#[cfg(doc)]
+use super::super::record::Seen;
 use crate::{fsio, names};
 
 /// Creates `dir/lease.json` (`path`) holding `bytes` (module docs). `AlreadyExists` if another
@@ -35,6 +48,32 @@ use crate::{fsio, names};
 /// failed that did land (a lost reply) is recognised by reading the record back. The temp
 /// file is removed on every path but a crash; [`remove_temps`] sweeps those.
 pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = stage(dir, bytes)?;
+    #[cfg(any(test, feature = "test-hooks"))]
+    if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
+        return Err(io::Error::other(
+            "injected crash before publishing lease.json",
+        ));
+    }
+    let published = match publish(dir, &tmp, path) {
+        Err(e) if e.kind() == ErrorKind::Unsupported => name_then_move(dir, &tmp, path, bytes),
+        other => other,
+    };
+    let _ = std::fs::remove_file(&tmp);
+    published_or_ours(dir, path, bytes, published)
+}
+
+/// Replaces the empty `lease.json` at `path` (judged stale, re-read empty) by `bytes`: staged
+/// whole and renamed over it (module docs).
+pub(super) fn replace_placeholder(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = stage(dir, bytes)?;
+    let moved = move_over(&tmp, path, bytes);
+    let _ = std::fs::remove_file(&tmp);
+    published_or_ours(dir, path, bytes, moved)
+}
+
+/// `bytes` staged whole in a fsynced temp file in `dir`.
+fn stage(dir: &Path, bytes: &[u8]) -> io::Result<std::path::PathBuf> {
     crate::reserved::no_links(dir)?;
     let tmp = dir.join(names::temp_name());
     let staged = OpenOptions::new()
@@ -49,21 +88,16 @@ pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    #[cfg(any(test, feature = "test-hooks"))]
-    if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
-        return Err(io::Error::other(
-            "injected crash before publishing lease.json",
-        ));
-    }
-    let published = publish(dir, &tmp, path);
-    let _ = std::fs::remove_file(&tmp);
-    match published {
+    Ok(tmp)
+}
+
+fn published_or_ours(dir: &Path, path: &Path, bytes: &[u8], r: io::Result<()>) -> io::Result<()> {
+    match r {
         Ok(()) => {
             // Its error is not fatal: the caller reads the record back.
             let _ = fsio::sync_dir(dir);
             Ok(())
         }
-        Err(e) if e.kind() == ErrorKind::Unsupported => create_in_place(path, bytes),
         // The name is decided; whether it is ours, the content tells (our epoch is ours alone).
         Err(_) if fsio::read_uncached_once(path).is_ok_and(|now| now == bytes) => Ok(()),
         Err(e) => Err(e),
@@ -100,16 +134,79 @@ fn publish(dir: &Path, tmp: &Path, path: &Path) -> io::Result<()> {
     }
 }
 
-/// The fallback of [`create_record`]: `create_new`, then the write; the file is removed again
-/// if the write fails. It is ours and was never valid, so nobody holds it.
-fn create_in_place(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let result = file.write_all(bytes).and_then(|()| fsio::sync_file(&file));
-    if result.is_err() {
-        drop(file);
+/// The fallback of [`create_record`] (module docs): the name by `create_new`, left empty,
+/// then the staged `tmp` moved over it. If that fails, the name is removed again while it is
+/// still empty: it is ours and young, so nobody else replaces it meanwhile.
+fn name_then_move(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    drop(OpenOptions::new().write(true).create_new(true).open(path)?);
+    #[cfg(any(test, feature = "test-hooks"))]
+    if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_after_placeholder)) {
+        return Err(io::Error::other("injected crash after naming lease.json"));
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = dir;
+    let moved = move_over(tmp, path, bytes);
+    if moved.is_err() && fsio::read_uncached_once(path).is_ok_and(|now| now.is_empty()) {
         let _ = std::fs::remove_file(path);
     }
+    moved
+}
+
+/// `tmp` renamed over the empty `lease.json` at `path`. A rename reported as failed whose
+/// record is ours on reading back landed; a transient error ([`fsio::is_transient`]) is
+/// retried as reads are. Only a rename the share refuses ([`rename_refused`]) falls back to
+/// writing `bytes` into the empty file (not crash-safe; the file is emptied again if that
+/// write fails, as it was never valid); any other error fails this attempt.
+fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match rename(tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(_) if fsio::read_uncached_once(path).is_ok_and(|now| now == bytes) => {
+                return Ok(());
+            }
+            Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
+                attempt += 1;
+                std::thread::sleep(fsio::RETRY_DELAY);
+            }
+            Err(e) if rename_refused(&e) => break,
+            Err(e) => return Err(e),
+        }
+    }
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    let result = file.write_all(bytes).and_then(|()| fsio::sync_file(&file));
+    if result.is_err() {
+        let _ = file.set_len(0);
+    }
     result
+}
+
+/// Whether a rename error means the file system or share will not rename over a file (as
+/// opposed to a failure of this attempt): unsupported, or refused with `EACCES`/`EPERM`.
+fn rename_refused(e: &io::Error) -> bool {
+    if matches!(
+        e.kind(),
+        ErrorKind::Unsupported | ErrorKind::PermissionDenied
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    return e
+        .raw_os_error()
+        .is_some_and(|c| [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&c));
+    #[cfg(not(unix))]
+    false
+}
+
+/// `std::fs::rename`; a test may make the share refuse it (`refuse_rename_for_test`).
+fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(dir) = path.parent()
+        && super::super::hooks::faults(dir, |f| f.refuse_rename)
+    {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    std::fs::rename(tmp, path)
 }
 
 /// Best effort, once we hold the lease: removes temp files in `dir` left by a
@@ -141,7 +238,7 @@ mod tests {
             if no_links {
                 crate::lease::no_hard_links_for_test(dir);
             }
-            let path = dir.join("lease.json");
+            let path = dir.join(crate::lease::names::RECORD);
             create_record(dir, &path, b"first").unwrap();
             let e = create_record(dir, &path, b"second").unwrap_err();
             assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{no_links}: {e}");

@@ -87,6 +87,72 @@ fn finish_takes_declared_details() {
     );
 }
 
+/// The transcript builders' refusals (plan 8C Task 20a; Gitea #728's catalogue rows): each as
+/// fin-core or `fin` raises it is what its row declares.
+#[test]
+fn transcript_builder_refusals_fit_their_rows() {
+    let art = "ar:transcript:0123456789abcdef";
+    for (exit, code, details) in [
+        // fin-core `caption_resync`: the caption's words no longer stand for its source range.
+        (
+            4,
+            "ARTIFACT_STALE",
+            json!({ "artifact": art, "current": art, "reason": "wordsChanged",
+                                      "item": "cap1", "wordRange": [0, 3], "words": 4 }),
+        ),
+        // `fin caption resync`: the cited transcript is out of the project's reach.
+        (
+            4,
+            "ARTIFACT_STALE",
+            json!({ "artifact": art, "item": "cap1" }),
+        ),
+        // fin-core `caption_resync` without the original transcript.
+        (
+            4,
+            "ARTIFACT_STALE",
+            json!({ "artifact": art, "current": art }),
+        ),
+        // `fin`'s own read: a page out of step, or a transcript failing validation.
+        (
+            4,
+            "ANALYSIS_FAILED",
+            json!({ "stage": "read", "rule": "page", "artifact": art }),
+        ),
+        (
+            4,
+            "ANALYSIS_FAILED",
+            json!({ "stage": "read", "rule": "wordCharacter",
+                                       "at": "/words/3", "artifact": art }),
+        ),
+        // fin-core `paper_edit` (`compose/paper_cut.rs`) on this branch's integration.
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "linkedEdge", "member": "c3" }),
+        ),
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "transitionAtCut", "item": "c3", "track": "t2" }),
+        ),
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "linkedKind", "member": "g1", "kind": "graphic" }),
+        ),
+        // `fin transcript show` with no cached transcript (Gitea #684 decision 2).
+        (
+            3,
+            "ARTIFACT_NOT_FOUND",
+            json!({ "asset": "a1", "kind": "transcript" }),
+        ),
+    ] {
+        let run = finish(&["transcript"], printed(exit, error(code, details)));
+        assert_eq!(fin_errors::class_of(code).exit(), exit, "{code}");
+        assert_eq!(run.json["error"]["code"], code);
+    }
+}
+
 /// The property names at the top of `schema` (resolving a `$ref` into `defs`, and the branches
 /// of a `oneOf`/`anyOf`/`allOf`, as a `reason`-tagged enum exports).
 fn top_keys(schema: &Value, defs: &Value, out: &mut BTreeSet<String>) {

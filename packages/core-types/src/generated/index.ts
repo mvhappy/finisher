@@ -1467,6 +1467,13 @@ export type Link =
       kind: "drop";
       recovers?: string;
       undrops?: string[];
+    }
+  | {
+      from: string;
+      kind: "present";
+      mergeId: string;
+      present: string[];
+      sourceAt?: LogPos;
     };
 /**
  * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
@@ -3064,13 +3071,24 @@ export type ParamType =
 export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
 /**
  * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds
+ * `present` (a merge's mark of what it left out as already present, record format 5).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "RecordKind".
  */
 export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+  | "edit"
+  | "undo"
+  | "redo"
+  | "merge"
+  | "cherryPick"
+  | "revert"
+  | "checkpoint"
+  | "branch"
+  | "branchSet"
+  | "drop"
+  | "present";
 /**
  * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
  * its timeline; a track lists its items and a timeline its tracks by id, in order.
@@ -3152,8 +3170,8 @@ export type ProxyAudioCodec = "opus";
  * What a proxy's key says of the source's audio (6C Task 20 review): none, one this build
  * has no decoder for, or one a decoder of a class decodes. It is read from this build's static
  * tables ([`audio_decoder_for_proxy`] over [`AUDIO_BACKENDS`]), not from what the machine can do
- * at run time. So a **build** whose tables gain a decoder for the codec or container (AAC on
- * macOS and Windows with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
+ * at run time. So a **build** whose tables gain a decoder for the codec or container (as AAC
+ * on macOS and Windows did with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
  * made without it is made again. What does **not** change the key: a decoder the tables list
  * but the machine lacks or refuses at run time (Media Foundation's AAC on Windows N without the
  * Media Feature Pack; a profile such as HE-AAC that the listed decoder refuses), and a corrupt
@@ -3698,6 +3716,7 @@ export interface AgentTurn {
   costBasis: CostBasis;
   costMicros?: number;
   harness: StoredName;
+  images?: BlobRef[];
   inputTokens: number;
   latencyMs: number;
   messagesDelta?: Body;
@@ -6431,8 +6450,10 @@ export interface AudioCodecFact {
   codec: AudioCodec;
 }
 /**
- * One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
- * order; `values` are the params that do not move (enums, bools, text).
+ * One effect of an audio item: `numbers` cover the item's span without gaps, in order:
+ * `[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the
+ * item's whole evaluation (the first may start before that span and the last end after it);
+ * `values` are the params that do not move (enums, bools, text).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioEffectPlan".
@@ -6477,7 +6498,8 @@ export interface ParamSegment {
  * item of a nested timeline lists the nested items it sounds through in `via`, outermost
  * first (its `item` and `track` are its own, on the nested timeline). `effects` are its
  * enabled effects with their numbers as segments over `[from, to)`, or over
- * `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
+ * `[preRoll.from, to)` when the item has a pre-roll, uncut by that span like `gain` and
+ * `pan` (#567).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioItem".

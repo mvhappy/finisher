@@ -91,7 +91,15 @@ pub fn place_content_named(
     name_of: impl FnOnce(&str) -> String,
 ) -> io::Result<Placed> {
     let hash = blake3_file(from)?;
-    let name = name_of(&hash);
+    place_hashed(from, dir, &name_of(&hash), &hash)
+}
+
+/// [`place_content_named`] with the hash of `from` already known (`hash`, from
+/// [`blake3_file`]) and `name` derived from it: a caller that records the name before the
+/// file appears (#363: the mattes this server placed) hashes once. `from` must still hold the
+/// bytes hashed (the caller's own file).
+pub fn place_hashed(from: &Path, dir: &Path, name: &str, hash: &str) -> io::Result<Placed> {
+    let name = name.to_owned();
     if name.is_empty()
         || name.starts_with('.')
         || !name
@@ -110,7 +118,7 @@ pub fn place_content_named(
             created: true,
         });
     }
-    if blake3_file(&to)? != hash {
+    if blake3_file(&to)? != *hash {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             format!("{} holds other bytes than its name says", to.display()),

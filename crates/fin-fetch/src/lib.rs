@@ -7,10 +7,12 @@
 //! - [`Http`]: `ureq` over `rustls` (`ring`, the OS trust store). Fonts use it as 4C built it
 //!   (proxies from the environment, `ureq`'s redirects, lenient retries). With a
 //!   [`ModelPolicy`] (opt-in, models only) it goes direct, follows at most
-//!   [`MAX_REDIRECTS`] `https` hops itself and checks each one's origin, connects only to the
-//!   public unicast addresses its own resolver checked ([`private_reason`]), directly or through
-//!   an HTTPS proxy's `CONNECT` tunnel to that address ([`ProxySettings`]), and fails at once
-//!   on any status but `200`/`206` or a `Content-Range` that is not exactly the rest of the file.
+//!   [`MAX_REDIRECTS`] `https` hops itself and checks each one's origin; directly, it connects
+//!   only to the public unicast addresses its own resolver checked ([`private_reason`]); through
+//!   an HTTPS proxy ([`ProxySettings`]) it asks `CONNECT <host>:<port>` by name after a local
+//!   lookup that refuses any non-public answer (and goes on by name when it gets none); it fails
+//!   at once on any status but `200`/`206` or a `Content-Range` that is not exactly the rest of
+//!   the file.
 //! - [`download_with_retry`]: retries what [`Failure::retry`] allows, waiting the backoff
 //!   between attempts and resuming from `part.json`.
 
@@ -33,7 +35,7 @@ pub use download::{Target, download, download_with_retry, json_path, part_path};
 pub use http::{Body, Http, HttpOptions};
 #[cfg(feature = "test-hooks")]
 pub use policy::TestHooks;
-pub use policy::{MAX_REDIRECTS, ModelPolicy, Origins};
+pub use policy::{LOCAL_LOOKUP, MAX_REDIRECTS, ModelPolicy, Origins};
 pub use proxy::{NoProxy, Proxies, ProxySettings};
 
 /// Why a request or a download failed, and whether another attempt may succeed.
@@ -80,15 +82,16 @@ impl Failure {
             }
             "proxy" => {
                 "Check that this machine reaches the proxy the message names (from HTTPS_PROXY, \
-                 ALL_PROXY or the system proxy settings) and that it allows CONNECT to the model \
-                 download's address the message names, on port 443; or set NO_PROXY for the \
-                 model's host to go direct"
+                 ALL_PROXY or the system proxy settings) and that it allows CONNECT to the model's \
+                 host the message names, on port 443; or set NO_PROXY for the model's host to go \
+                 direct"
             }
             _ => {
                 "Check that this machine reaches the model's host: model downloads go through \
                  HTTPS_PROXY or ALL_PROXY (NO_PROXY bypasses them), else the system proxy \
-                 settings (Windows, macOS; PAC files are not read), else directly. The model's \
-                 host is resolved on this machine even through a proxy"
+                 settings (Windows, macOS; PAC files are not read), else directly. Through a \
+                 proxy the proxy resolves the model's host; when this machine resolves it too, \
+                 every address must be public"
             }
         };
         CoreError::new(

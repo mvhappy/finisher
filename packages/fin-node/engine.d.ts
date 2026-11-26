@@ -178,7 +178,8 @@ export declare class Engine {
   /**
    * Long call (#363): removes the project's `assets/matte-<blake3>.mp4` files at least `minAgeS`
    * seconds old (by the folder's own clock) that no record of the log names, keeping every file
-   * on any doubt; resolves to the `MatteSweepReport` JSON (`media-matte.d.ts`). `minAgeS` below
+   * on any doubt (on storage that is not local, every file this server did not place:
+   * `placeMatte`); resolves to the `MatteSweepReport` JSON (`media-matte.d.ts`). `minAgeS` below
    * 60 (the matte hook's time budget) rejects `INVALID_REQUEST {field: "minAgeS", value, min}`.
    *
    * Precondition: finisherd runs it only under the matte hook's per-project turn. A replayed
@@ -187,6 +188,16 @@ export declare class Engine {
    * removing it between the placement and the hook's commit.
    */
   sweepMattes(minAgeS: number): Promise<string>;
+  /**
+   * The matte hook's placement (#363, owner decision 2026-11-26): moves the host's own finished,
+   * synced file `from` into the project's `assets/` folder `assets` (absolute, on one volume) as
+   * `matte-<BLAKE3 of its bytes>.mp4`, write-once as `placeContentOnce` does, after recording
+   * the digest, durably, in this server's database of the project. On storage that is not local
+   * `sweepMattes` considers only recorded files. Queued behind long calls, off the JS thread.
+   * Resolves `{name, created}` JSON; rejects as `placeContentOnce` does, or with the record's
+   * error, in which case nothing is placed.
+   */
+  placeMatte(from: string, assets: string): Promise<string>;
   /** Long call: rebuilds the database from the folder; resolves to the `RebuildReport` JSON. */
   rebuild(): Promise<string>;
   /**

@@ -1296,6 +1296,7 @@ dependencies = [
 name = "fin-dataset-inputs"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
  "fin-core",
  "fin-journal",
@@ -1815,6 +1816,7 @@ dependencies = [
  "fin-fonts",
  "fin-graphics",
  "fin-media",
+ "fin-probe",
  "fin-store",
  "fin-testfonts",
  "fin-text",

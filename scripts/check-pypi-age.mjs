@@ -12,11 +12,13 @@
 // match: its wheels are not on PyPI, so it is dated by the latest upload of its public release
 // (`2.13.0`), which PyTorch publishes together with it (the CPU index has no upload times), and
 // fails if that release is yanked. Option lines (`-e`, `--find-links`, …) are not checked and are
-// reported. Releases are cached in `target/pypi-age-cache.json` (git-ignored) for at most
+// reported. Releases are cached in `pypi-age-cache.json` under the cache root
+// (scripts/cache-root.mjs, never the checkout) for at most
 // `PYPI_CACHE_TTL_MS` (an entry records `checkedAt`), so a yank after the first run is still seen.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ageCachePath } from "./cache-root.mjs";
 import { loadAllow } from "./dep-age-allow.mjs";
 import { defaultSleep, findViolations, option, readCache, writeCache, DEFAULT_MIN_DAYS } from "./check-crate-age.mjs";
 
@@ -146,7 +148,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     return;
   }
   const locks = PYTHON_LOCKS.map((p) => join(root, p));
-  const cachePath = join(root, "target", "pypi-age-cache.json");
+  const cachePath = ageCachePath("pypi-age-cache.json", { root, env });
   const cache = readCache(cachePath);
   const allow = loadAllow(root, "pypi");
   for (const [key, advisory] of allow) console.error(`pypi-age: ${key} may be younger than ${days} days as a security fix (${advisory})`);

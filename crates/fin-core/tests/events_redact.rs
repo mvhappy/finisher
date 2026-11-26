@@ -80,7 +80,7 @@ fn redact_removes_every_content_path() {
     }
     assert_eq!(
         removed,
-        2 * 11,
+        2 * 12,
         "every sample content field was filled and removed"
     );
 }

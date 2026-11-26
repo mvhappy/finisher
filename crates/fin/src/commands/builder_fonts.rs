@@ -1,6 +1,7 @@
 //! `Builder`'s font planning and echoes (plan 4C Decision 35): which txs are sent to
-//! `fonts.plan`, and where `resolved.fonts` goes in the answer; and the answer of a `fonts
-//! repin` that changes nothing (#712).
+//! `fonts.plan`, and where `resolved.fonts` goes in the answer; the answer of a `fonts
+//! repin` that changes nothing (#712), and of a transcript builder that changes nothing (8C
+//! owner question 8 (a)).
 
 use fin_core::{CoreError, ItemBody, Op};
 use serde_json::{Value, json};
@@ -9,6 +10,26 @@ use super::Builder;
 use crate::commands::Globals;
 
 impl Builder<'_> {
+    /// A transcript builder (`transcript cut|keep`, `caption resync`, `caption import
+    /// --from-transcript`) whose `resolved.outcome` is `noop` (plan 8C owner question 8 (a)):
+    /// `{kind: "noop", rev, resolved}`, `rev` the head as read, nothing committed or planned,
+    /// as [`Builder::unchanged_repin`] answers; a `batch` or `apply` whose every step is one
+    /// answers `{kind: "noop", rev, steps}`. Not when a step failed or a key already committed
+    /// (that commit is the answer), nor when anything planned ops.
+    pub(super) fn noop(&self, resolved: &Value) -> Option<Value> {
+        let failed = self.deferred.is_some() || self.unplanned.is_some();
+        if failed || self.replay.is_some() || !self.ops.is_empty() {
+            return None;
+        }
+        match resolved.as_array() {
+            Some(steps) => (!steps.is_empty()
+                && steps.iter().all(|s| s["resolved"]["outcome"] == "noop"))
+            .then(|| json!({ "kind": "noop", "rev": self.base.rev, "steps": steps })),
+            None => (self.inputs.len() == 1 && resolved["outcome"] == "noop")
+                .then(|| json!({ "kind": "noop", "rev": self.base.rev, "resolved": resolved })),
+        }
+    }
+
     /// `fin fonts repin` to the file the pin already holds (#712): `{kind: "unchanged",
     /// unchanged, rev, resolved}`, `rev` the head as read, and nothing committed (no rev, no
     /// record, nothing under an `--idem-key`), as `asset reprobe` answers `unchanged`. Only
