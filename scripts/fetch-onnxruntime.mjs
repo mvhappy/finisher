@@ -38,7 +38,7 @@ export function hostPlatform(platform = process.platform, arch = process.arch) {
 
 /** The backup registry's base URL (no trailing `/`): `FIN_ORT_BACKUP`, else the generic package
  * registry on `GITEA_INSTANCE_URL` of the owner of the first `remotes` URL on that forge
- * (https, ssh:// or scp-style; a forge under a subpath keeps it). A `FIN_ORT_BACKUP` with
+ * (https, ssh:// or scp-style; a forge under a subpath keeps it, which only https remotes carry). A `FIN_ORT_BACKUP` with
  * credentials or a query is refused, so no secret reaches a URL or a log line; an unusable
  * `GITEA_INSTANCE_URL` gives no backup. */
 export function backupBase(env, remotes) {
@@ -49,6 +49,7 @@ export function backupBase(env, remotes) {
     } catch {
       throw new Error("FIN_ORT_BACKUP is not a URL");
     }
+    if (!/^https?:$/.test(u.protocol)) throw new Error("FIN_ORT_BACKUP must be an http(s) URL");
     if (u.username || u.password || u.search || u.hash) throw new Error("FIN_ORT_BACKUP must carry no credentials, query or fragment (the registry is read anonymously)");
     return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
   }
@@ -62,20 +63,23 @@ export function backupBase(env, remotes) {
   for (const r of remotes) {
     // scp-style `[user@]host:owner/repo` has no `://`; anything else is read as a URL.
     const scp = r.includes("://") ? null : r.match(/^(?:[^/@:]+@)?([^:/]+):(.*)$/);
-    let host, path;
+    // Only an http(s) remote carries the forge's subpath; an ssh one starts at the owner.
+    let host, path, web = false;
     if (scp) [, host, path] = scp;
     else {
       try {
         const u = new URL(r);
         host = u.hostname;
         path = u.pathname;
+        web = /^https?:$/.test(u.protocol);
       } catch {
         continue;
       }
     }
+    const under = web ? prefix : "";
     path = `/${path.replace(/^\/+/, "")}`;
-    if (host.toLowerCase() !== forge.hostname || !path.startsWith(`${prefix}/`)) continue;
-    const owner = path.slice(prefix.length + 1).split("/")[0];
+    if (host.toLowerCase() !== forge.hostname || !path.startsWith(`${under}/`)) continue;
+    const owner = path.slice(under.length + 1).split("/")[0];
     if (owner) return `${forge.origin}${prefix}/api/packages/${owner}/generic`;
   }
   return undefined;

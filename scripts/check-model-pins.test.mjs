@@ -290,6 +290,7 @@ test("the ORT pin names all four platforms, Microsoft's release URLs, and the ex
   assert.match(at(checkOrtPin({ ...ortPin(), backups: null }, CARGO)), /ORT_PIN: backups/);
   assert.match(at(checkOrtPin({ ...ortPin(), backups: ["${FIN_ORT_BACKUP}/${constructor}/${archive}"] }, CARGO)), /ORT_PIN: backups/);
   assert.match(at(checkOrtPin({ ...ortPin(), tag: "v1.30.0" }, CARGO)), /ORT_PIN: tag must be v/);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: ["${FIN_ORT_BACKUP}/${ver-sion}/${archive}"] }, CARGO)), /ORT_PIN: backups/);
 });
 
 function corpora() {

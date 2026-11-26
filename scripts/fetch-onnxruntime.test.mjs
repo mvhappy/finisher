@@ -144,6 +144,9 @@ test("backupBase: FIN_ORT_BACKUP, else the forge's generic registry for the owne
   const sub = { GITEA_INSTANCE_URL: "https://forge.example/gitea/" };
   assert.equal(backupBase(sub, ["https://forge.example/gitea/acme/finisher.git"]), "https://forge.example/gitea/api/packages/acme/generic");
   assert.equal(backupBase(sub, ["https://forge.example/acme/finisher.git"]), undefined, "a remote outside the forge's subpath");
+  assert.equal(backupBase(sub, ["git@forge.example:acme/finisher.git"]), "https://forge.example/gitea/api/packages/acme/generic", "an ssh remote carries no subpath");
+  assert.equal(backupBase(sub, ["ssh://git@forge.example/acme/finisher.git"]), "https://forge.example/gitea/api/packages/acme/generic");
+  assert.throws(() => backupBase({ FIN_ORT_BACKUP: "file:///x" }, []), /http\(s\)/);
   // A base carrying a secret is refused before any URL or message is made from it.
   assert.throws(() => backupBase({ FIN_ORT_BACKUP: "https://u:tok@m.example/x" }, []), /no credentials/);
   assert.throws(() => backupBase({ FIN_ORT_BACKUP: "https://m.example/x?token=t" }, []), /no credentials, query/);
@@ -189,7 +192,7 @@ test("no GitHub archive: the backup serves the same pinned bytes (#791)", async 
     return url.startsWith(BACKUP) ? new Response(good) : new Response("Not Found", { status: 404 });
   };
   const out = join(root, "out");
-  await place(withBackup({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: out, fetchFn, backup: BACKUP });
+  await place(withBackup({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: out, fetchFn, backup: BACKUP, warn: () => {} });
   assert.deepEqual(asked, [entry(good).url, `${BACKUP}/onnxruntime/1.31.0/${dir}.tgz`]);
   assert.deepEqual(readFileSync(join(out, "linux-x64", "libonnxruntime.so.1.31.0")), LIB);
 });
@@ -199,7 +202,7 @@ test("a backup whose bytes differ from the pin is refused like GitHub's; every s
   const root = fixtureRoot({});
   const fetchFn = async (url) => (url.startsWith(BACKUP) ? new Response(Buffer.alloc(good.length, 7)) : new Response("", { status: 404 }));
   const p = withBackup({ "linux-x64": entry(good) });
-  await assert.rejects(place(p, "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn, backup: BACKUP }), (e) => /HTTP 404/.test(e.message) && /SHA-256 mismatch/.test(e.message));
+  await assert.rejects(place(p, "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn, backup: BACKUP, warn: () => {} }), (e) => /HTTP 404/.test(e.message) && /SHA-256 mismatch/.test(e.message));
   assert.equal(existsSync(join(root, "o", "linux-x64")), false);
   assert.equal(existsSync(join(root, "c", `${dir}.tgz`)), false);
   // No base: the error says how to give one.
