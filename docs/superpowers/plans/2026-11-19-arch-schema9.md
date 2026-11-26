@@ -560,6 +560,9 @@ library/layer.ts}`, `packages/eval`, `crates/fin-eval`.
    `contentHash`; its echo stays `{path, kind, duration?}` plus `location`. Offline
    (`--dry-run` without a server) it can root only a file inside the project folder; any other
    file is `UNAVAILABLE` with the fix "start finisherd".
+   *Dropped (owner, 2026-11-26, #641):* `fin` has no offline mode apart from `fin project
+   rebuild`, so `fin asset add` without a server is `SERVER_UNAVAILABLE` for every file
+   (arch §8.5).
 4. **Vetted originals** match a commit by `(location, fingerprint)` against the ledger; the row
    keeps the canonical absolute path (server-local).
 5. **`holdLibraries`** reads the library ids from the locations and no longer matches paths
