@@ -8,6 +8,8 @@ Do not merge before Task 7 (compositors, stacked branch).
 ## Status
 - Built and verified: model, ops, params, footprints, eval, step files, fin mask commands,
   spec notes (6.4), corpus case 25-mask-list (coordinator: option 1).
+- Review fixes in: MASK_CYCLE/MASK_SOURCE_IN_USE catalogued (typed, validation); range
+  references and the look manifest reach hidden matte tracks' items; optional tests added.
 
 ## Next step
 - Task 7 stacks on this branch.
@@ -17,7 +19,9 @@ Do not merge before Task 7 (compositors, stacked branch).
 - none (pre-existing paper-edit failures tracked in #794, not this branch's)
 
 ## Last verification
-- cargo test -p fin-core (eval_corpus, mask tests, props): green.
-- cargo test -p fin with fin-node built: green except #794 (every_composable_command_round_trips,
-  cli_apply_paper x2; paper edit, untouched here). cli_output_schema, cli_seen, rpc_contract green.
-- pnpm gates: all 57 passed.
+- Review fixes (2026-11-26): cargo test -p fin-errors; fin-core --lib, ops_mask_list,
+  mask_list_skew, eval_frame_masks, eval_corpus, eval_range; fin-node media_inputs: green.
+- clippy -p fin-core -p fin-errors --all-targets -D warnings: clean. fin-node's stops on an
+  unused MountFacts import in fin-store tick.rs (integration's, not this branch's).
+- Earlier: cargo test -p fin green except #794 (paper edit, untouched here).
+- node scripts/gates.mjs: all 57 passed.
