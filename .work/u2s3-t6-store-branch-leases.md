@@ -9,11 +9,10 @@ U2 stage 3 Task 6 (plan `docs/superpowers/plans/2026-11-26-u2-stage3-branch-leas
 - New suite `tests/lease_store_branch.rs` (14) green; regression suites moved to on-demand acquisition.
 
 ## Next step
-- Review of Task 6 (coordinator); then Task 7.
+- Fix the Opus review's blockers (review running); clippy + gates; re-merge integration; land.
 
 ## Blockers/questions
-- `tests/fixtures_u2s2.rs` asserts the open takes the released lease: owned by Lane A (Task 13a turns it into `OLD_LAYOUT`).
-- `newer.rs` touched (drop-all line and its lost kind): coordinate with Lane A.
+- `newer.rs` NEWER_FORMAT now uses kind `NotTaken`: tell Lane A at landing.
 
 ## Last verification
-- fin-store (test-hooks): 1437 passed, 1 failed (`fixtures_u2s2`, Lane A). Clippy clean with/without test-hooks; xhost/fin-node/fin check clean; 4 TS suites 95/95.
+- After merging integration (13a, privacy scan): fin-store (test-hooks, --no-fail-fast) 1443 passed, 0 failed.
