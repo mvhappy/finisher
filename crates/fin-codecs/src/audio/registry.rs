@@ -72,7 +72,7 @@ pub(crate) fn symphonia_decodes(codec: AudioCodec) -> Result<(), CoreError> {
 /// symphonia for the codecs its table row lists (from symphonia's own parameters, or for MP3
 /// in MP4 from the track's rate and channels); on Linux, symphonia's AAC-LC decoder from the
 /// AudioSpecificConfig (HE-AAC refused first); on macOS, AudioToolbox for AAC (LC, HE-AAC and
-/// HE-AAC v2); `CODEC_UNAVAILABLE` otherwise (AAC on Windows arrives with Task 16).
+/// HE-AAC v2); on Windows, Media Foundation's AAC decoder; `CODEC_UNAVAILABLE` otherwise.
 pub fn open_audio_decoder(
     info: &AudioTrackInfo,
     config: &AudioConfig,
