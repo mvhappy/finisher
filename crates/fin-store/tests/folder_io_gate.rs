@@ -151,6 +151,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("lease/acquire/take.rs", "restore", "reserved::no_links", 1, Lease),
     ("lease/acquire/take.rs", "take", "fsio::write_in_place", 3, Lease),
     ("lease/acquire/take.rs", "take", "reserved::no_links", 2, Lease),
+    ("lease/authority.rs", "observe", ".exists", 1, Lease),
     ("lease/claim.rs", "create", "OpenOptions::new", 1, Lease),
     ("lease/claim.rs", "create", "fs::remove_file", 1, Lease),
     ("lease/claim.rs", "create", "fsio::sync_file", 1, Lease),

@@ -14,7 +14,7 @@
 //!    store is `LEASE_LOST`); a check that only could not list the folder is reported in
 //!    status and changes nothing;
 //! 4. **lease retry** when not holding (right after a loss too): one
-//!    [`Contender::try_acquire`], always at a fresh epoch (a confirmed-stale holder is taken
+//!    [`Contender::try_acquire`](crate::lease::Contender::try_acquire), always at a fresh epoch (a confirmed-stale holder is taken
 //!    over where `auto_takeover`; a sync folder needs [`Store::takeover`]). After any
 //!    acquisition the ordering rule applies (below), and when it needs no wait an import pass
 //!    runs at once;
@@ -85,13 +85,15 @@
 //! still be on their way; status lists what is arriving (`SYNC_ARRIVING`), and nothing
 //! bounds what has not started arriving.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fin_core::CoreError;
 
 use crate::export::{self, ExportReport, StoreLease};
 use crate::import::ImportReport;
-use crate::lease::{Contender, Lease, LeaseLost, LeaseState, Params, ServerLock, describe_holder};
+use crate::lease::authority::{HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope};
+use crate::lease::{Lease, LeaseLost, LeaseState, Params, describe_holder};
 use crate::status::StoreEvent;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError};
@@ -166,7 +168,7 @@ pub(crate) struct LeaseCtl {
     pub(crate) params: Params,
     holder: String,
     /// Kept between attempts while not holding: staleness needs observations over time.
-    contender: Option<Contender>,
+    contender: Option<Box<dyn LeaseContender>>,
     /// The last attempt's answer while not holding.
     pub(crate) seen: LeaseState,
     pub(crate) gate: Gate,
@@ -175,12 +177,12 @@ pub(crate) struct LeaseCtl {
     last_poll: Option<Instant>,
     /// A test lease is in force: no acquisition, no re-check.
     fixed: bool,
-    /// The server-data lock every acquisition takes (`lease::ServerLock`).
-    pub(crate) server_lock: Option<ServerLock>,
+    /// Where leases come from (`folder::Backends::authority`; the folder's own by default).
+    authority: Arc<dyn LeaseAuthority>,
 }
 
 impl LeaseCtl {
-    pub(crate) fn new(params: Params) -> LeaseCtl {
+    pub(crate) fn new(params: Params, authority: Arc<dyn LeaseAuthority>) -> LeaseCtl {
         LeaseCtl {
             params,
             holder: describe_holder(env!("CARGO_PKG_VERSION")),
@@ -192,7 +194,7 @@ impl LeaseCtl {
             check_error: None,
             last_poll: None,
             fixed: false,
-            server_lock: None,
+            authority,
         }
     }
 
@@ -272,7 +274,7 @@ impl Store {
     }
 
     /// Takes the lease over (`fin project takeover [--confirm]`, spec §3.5): see
-    /// [`Contender::takeover`] for what `confirm` allows and the `LEASE_TAKEOVER_REFUSED`
+    /// [`Contender::takeover`](crate::lease::Contender::takeover) for what `confirm` allows and the `LEASE_TAKEOVER_REFUSED`
     /// reasons. On success an import pass runs before this returns, and the ordering rule
     /// applies as after any acquisition. Holding already: the status, unchanged. A project
     /// that needs a newer Finisher is refused (`NEWER_FORMAT`, `crate::newer`).
@@ -295,7 +297,8 @@ impl Store {
                 .into());
             }
             self.ctl.fixed = false;
-            let lease = self.contender().takeover(confirm)?;
+            let mut floor = self.segment_floor();
+            let lease = self.contender().takeover(confirm, &mut floor)?;
             self.acquired(lease);
             self.import_pass()?;
         }
@@ -357,22 +360,28 @@ impl Store {
         self.export.lease.quick_check().is_ok()
     }
 
-    fn contender(&mut self) -> &mut Contender {
-        let dir = self.project_dir.join(".finisher");
+    fn contender(&mut self) -> &mut dyn LeaseContender {
         let LeaseCtl {
             contender,
-            params,
             holder,
-            server_lock,
+            authority,
             ..
         } = &mut self.ctl;
-        contender.get_or_insert_with(|| {
-            let c = Contender::new(&dir, &self.server_id, holder, params.clone());
-            match server_lock {
-                Some(l) => c.with_server_lock(l.clone()),
-                None => c,
-            }
-        })
+        let who = Holder {
+            server_id: self.server_id.clone(),
+            description: holder.clone(),
+        };
+        contender
+            .get_or_insert_with(|| authority.contender(&LeaseScope::Project, &who))
+            .as_mut()
+    }
+
+    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none or
+    /// unreadable), asked by an acquisition right before its claim: with every lease file gone,
+    /// the segments still carry the epochs used, so a new one never repeats them.
+    fn segment_floor(&self) -> impl FnMut() -> u64 + use<> {
+        let folder = self.folder.clone();
+        move || folder.highest_segment_epoch()
     }
 
     /// One acquisition attempt. Never creates `.finisher/`: a project folder that vanished
@@ -387,7 +396,8 @@ impl Store {
             };
             return false;
         }
-        match self.contender().try_acquire() {
+        let mut floor = self.segment_floor();
+        match self.contender().try_acquire(&mut floor) {
             Ok(lease) => {
                 self.acquired(lease);
                 true
@@ -400,7 +410,7 @@ impl Store {
     }
 
     /// A new lease is in force: block until caught up (module docs).
-    fn acquired(&mut self, lease: Lease) {
+    fn acquired(&mut self, lease: Box<dyn HeldLease>) {
         // A database that cannot say counts as knowing nothing: wait.
         let known = crate::db::max_epoch(&self.conn).unwrap_or(0);
         let previous = lease.previous();
@@ -416,7 +426,7 @@ impl Store {
         self.ctl.contender = None;
         self.ctl.check_error = None;
         self.ctl.seen = lease.state();
-        self.export.lease = StoreLease::Lease(lease);
+        self.export.lease = StoreLease::held(lease);
         self.phase.io_gen += 1;
     }
 
@@ -451,11 +461,11 @@ impl Store {
     /// A lease that is no longer held (lost, self-fenced) is dropped: `LEASE_LOST` until the
     /// next acquisition.
     fn release_lost(&mut self) {
-        if let StoreLease::Lease(lease) = &self.export.lease {
+        if let Some(lease) = self.export.lease.real() {
             self.ctl.seen = lease.state();
             self.ctl.check_error = None;
             self.ctl.gate = Gate::Open;
-            self.export.lease = StoreLease::NotHeld;
+            self.export.lease = StoreLease::default();
             self.phase.io_gen += 1;
         }
     }
@@ -505,15 +515,9 @@ impl Store {
 
     /// The lease state as status reports it.
     pub fn lease_state(&self) -> LeaseState {
-        match &self.export.lease {
-            StoreLease::Lease(l) => l.state(),
-            StoreLease::NotHeld => self.ctl.seen.clone(),
-            #[cfg(any(test, feature = "test-hooks"))]
-            StoreLease::Fixed { epoch, held: true } => LeaseState::Held { epoch: *epoch },
-            #[cfg(any(test, feature = "test-hooks"))]
-            StoreLease::Fixed { held: false, .. } => LeaseState::Lost {
-                reason: "the test lease is lost".to_string(),
-            },
+        match &self.export.lease.0 {
+            Some(l) => l.state(),
+            None => self.ctl.seen.clone(),
         }
     }
 
@@ -522,12 +526,10 @@ impl Store {
         self.export.error.as_ref()
     }
 
-    /// The real lease, while one is in force.
+    /// The local lease ([`crate::lease::authority::FolderLeaseAuthority`]'s), while one is in
+    /// force.
     pub fn lease(&self) -> Option<&Lease> {
-        match &self.export.lease {
-            StoreLease::Lease(l) => Some(l),
-            _ => None,
-        }
+        self.export.lease.0.as_ref()?.as_any().downcast_ref()
     }
 
     /// Test hook: the next export stops at `point` with `TEST_FAULT`, as if the process died
@@ -543,7 +545,9 @@ impl Store {
     #[cfg(any(test, feature = "test-hooks"))]
     #[doc(hidden)]
     pub fn set_test_lease(&mut self, epoch: u64, held: bool) {
-        self.export.lease = StoreLease::Fixed { epoch, held };
+        self.export.lease = StoreLease::held(Box::new(crate::lease::authority::FixedLease::new(
+            epoch, held,
+        )));
         self.phase.io_gen += 1;
         self.ctl.seen = self.lease_state();
         self.ctl.fixed = true;
@@ -557,7 +561,7 @@ impl Store {
     #[doc(hidden)]
     pub fn set_lease_for_test(&mut self, lease: Lease) {
         self.ctl.fixed = false;
-        self.acquired(lease);
+        self.acquired(Box::new(lease));
         self.ctl.gate = Gate::Open;
     }
 
