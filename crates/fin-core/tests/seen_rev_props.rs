@@ -549,6 +549,9 @@ struct Closes {
     refused: usize,
     linked_mapped: usize,
     rippled: usize,
+    /// Passed and excused without the exact check (appended, depends, enabled, reindexed,
+    /// renamed, copied, met): capped like the other runners' ([`EXCUSED_MAX`]).
+    excused: usize,
 }
 
 /// Runs the commutation property over writes that close a range ([`g_place`] histories; ours a
@@ -594,7 +597,14 @@ fn run_closes(runner: &mut TestRunner) -> Result<Closes, String> {
                 Case::Refused => o.refused += 1,
                 Case::LinkedMapped => o.linked_mapped += 1,
                 Case::Rippled => o.rippled += 1,
-                _ => {}
+                Case::Checked | Case::Skipped => {}
+                Case::Appended
+                | Case::Depends
+                | Case::Enabled
+                | Case::Reindexed
+                | Case::Renamed
+                | Case::Copied
+                | Case::Met => o.excused += 1,
             }
             Ok(())
         })
@@ -612,6 +622,7 @@ fn a_passed_close_commutes_with_the_window() {
     assert!(t.checked * 1000 >= cases * CLOSED_CHECKED, "{t:?}");
     assert!(t.linked_mapped * 1000 <= cases * LINKED_MAPPED_MAX, "{t:?}");
     assert!(t.rippled * 1000 <= cases * RIPPLED_MAX + 3000, "{t:?}");
+    assert!(t.excused * 100 <= cases * EXCUSED_MAX, "{t:?}");
 }
 
 /// The most, in ‰ of a run's cases, the oracle may excuse as a linked move of bob's mapped
@@ -859,9 +870,8 @@ fn measure_shares() {
             let n = ms.len().max(2) as f64;
             let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
             let sd = (ms.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
-            let (least, most) = ms
-                .iter()
-                .fold((f64::MAX, 0f64), |(l, m), x| (l.min(*x), m.max(*x)));
+            let least = ms.iter().copied().reduce(f64::min).unwrap_or(0.0);
+            let most = ms.iter().copied().fold(0f64, f64::max);
             eprintln!("  {name}: mean {mean:.1}‰ sd {sd:.1}‰ least {least:.1}‰ most {most:.1}‰");
         }
         let gated = ok
@@ -926,9 +936,16 @@ fn measure_closes() {
     got.sort_by_key(|(seed, _)| *seed);
     let mut failed = 0;
     for (seed, t) in &got {
-        if let Err(e) = t {
-            failed += 1;
-            eprintln!("FAILED closes seed {seed}: {e}");
+        match t {
+            Err(e) => {
+                failed += 1;
+                eprintln!("FAILED closes seed {seed}: {e}");
+            }
+            Ok(t) if t.excused * 100 > cases * EXCUSED_MAX => {
+                failed += 1;
+                eprintln!("FAILED closes seed {seed}: excused over the cap: {t:?}");
+            }
+            Ok(_) => {}
         }
     }
     let ok: Vec<&Closes> = got.iter().filter_map(|(_, t)| t.as_ref().ok()).collect();
@@ -938,11 +955,12 @@ fn measure_closes() {
         got.len()
     );
     type Count = fn(&Closes) -> usize;
-    let counts: [(&str, Count); 4] = [
+    let counts: [(&str, Count); 5] = [
         ("checked", |t| t.checked),
         ("refused", |t| t.refused),
         ("linked mapped", |t| t.linked_mapped),
         ("rippled", |t| t.rippled),
+        ("excused", |t| t.excused),
     ];
     for (name, count) in counts {
         let ms: Vec<f64> = ok
@@ -950,9 +968,8 @@ fn measure_closes() {
             .map(|t| count(t) as f64 * 1000.0 / cases as f64)
             .collect();
         let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
-        let (least, most) = ms
-            .iter()
-            .fold((f64::MAX, 0f64), |(l, m), x| (l.min(*x), m.max(*x)));
+        let least = ms.iter().copied().reduce(f64::min).unwrap_or(0.0);
+        let most = ms.iter().copied().fold(0f64, f64::max);
         eprintln!("  {name}: mean {mean:.1}‰ least {least:.1}‰ most {most:.1}‰");
     }
     assert_eq!(failed, 0, "{failed} runs failed");
@@ -1001,4 +1018,67 @@ fn close_seed_504() {
     let c = commutes(&log, (seen, base), &[close]).unwrap();
     assert!(matches!(c, Case::Checked), "{c:?}");
     assert!(take_compared().contains(&2), "r2 was not hoisted");
+}
+
+/// `measure_closes` seed 52's minimal case (on #789's per-position rule without `Plan::range`).
+/// Bob ripple-appends on `t4` (r0), ripple-removes c4 (u1); alice overwrite-moves c3 to `t2`
+/// (r2); bob restores c4 (r3) and inserts on `t1` (r4). Ours, seen 1, base 5, ripple-moves c3
+/// to `t4` at 2/15, then closes `t4` [16/15, 61/30). The close's `to` and its own shift starts
+/// have no span: followed to the old end past r0's append, they miss c4, which u1 removed
+/// since seen. Refused; it passed, and the oracle found c4 removed below bob's records.
+#[test]
+fn close_seed_52() {
+    let s = Shape {
+        lens: vec![vec![], vec![12, 12], vec![29]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let ins = |t| G::Insert {
+        t,
+        k: None,
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    };
+    let gs = [
+        ins(3),
+        ins(0),
+        G::Move {
+            t: 3,
+            k: 0,
+            to: 1,
+            at: None,
+            off: 0,
+            overwrite: true,
+        },
+        G::Delete {
+            t: 0,
+            k: 0,
+            lift: false,
+        },
+        ins(0),
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false, false, true], &[false, true]);
+    assert_eq!(log.records.len(), 5);
+    let first = G::Move {
+        t: 1,
+        k: 2,
+        to: 3,
+        at: None,
+        off: 1,
+        overwrite: false,
+    };
+    let close = G::Range {
+        t: 3,
+        k: Some(1),
+        off: 28,
+        len: 29,
+        open: false,
+    };
+    let c = commutes(&log, (1, 5), &[first, close]).unwrap();
+    assert!(matches!(c, Case::Refused), "{c:?}");
 }
