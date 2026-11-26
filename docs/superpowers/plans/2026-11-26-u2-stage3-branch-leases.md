@@ -383,14 +383,16 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 **Files:** `project_file/fields.rs` (`FORMAT_VERSION` 3 → 4, `MIN_READER_VERSION` 4), `migrations/m0016_branch_leases.rs` (new), `migrations/mod.rs` (`breaking(15, None, m0016_branch_leases::run)`, `DB_VERSION` 16), `newer.rs` if the gate needs it, `tests/fixtures_u2s2.rs`, `tests/old_layout.rs`, `tests/migrations.rs`, the tests that pin the versions.
 
-- [ ] **Failing tests:**
+- [x] **Failing tests:**
   - new projects write project file 4/4 and create `leases/` lazily (the lease never creates `.finisher/`, §3.5); a folder at 3 opens read-only `OLD_LAYOUT` with reads, verify, `tx.get` and the recovery listing working, and **never writes `leases/` or the root `lease.json`**; a folder above 4 is `NEWER_FORMAT` and never leases (§4.9.5);
   - a stage-2 binary meets project file 4 as `NEWER_FORMAT` and never takes the root `lease.json` (already true: `newer.rs`; one test over the bytes);
   - `m0016` creates `lease_branches(branch TEXT PRIMARY KEY, epoch INTEGER NOT NULL)` (no `run`, no `released`: the folder record is the authority), `DB_VERSION` 16, `MIN_READER_VERSION` 16; a 16 database refuses an older reader `DB_TOO_NEW`;
   - `u2s2` (Task 0) opens `OLD_LAYOUT` with `expected.json` intact; each older fixture keeps its one `OLD_LAYOUT` test unchanged.
-- [ ] **Implement**, then re-bless what the versions change (nothing else). Re-check `home` for a migration above `m0015` first.
+- [x] **Implement**, then re-bless what the versions change (nothing else). Re-check `home` for a migration above `m0015` first.
 - **Mixed builds are unsafe until this task lands** (Task 5a review): project file 3 still lets a stage-2 build open a folder writable, and it takes the root `lease.json` beside a Task 5a holder of `leases/main.json` (neither sees the other's lease), so two servers can write `main` at once. Do not run a stage-2 build beside a 5a-or-later build on one folder until project file 4/4 makes the older build `NEWER_FORMAT`.
-- [ ] **Done:** `cargo test -p fin-store --features test-hooks --test fixtures_u2s2 --test old_layout --test migrations --lib migrations`, `cargo test -p fin --test rpc_contract`, the lease regression set, `cargo check -p fin-store-xhost -p fin-node -p fin --all-targets`, `pnpm gates`.
+- [x] **Done:** `cargo test -p fin-store --features test-hooks --test fixtures_u2s2 --test old_layout --test migrations --lib migrations`, `cargo test -p fin --test rpc_contract`, the lease regression set, `cargo check -p fin-store-xhost -p fin-node -p fin --all-targets`, `pnpm gates`.
+
+**Built notes (Task 13a).** `project_file/fields.rs`: `FORMAT_VERSION`/`MIN_READER_VERSION` 4/4 (the `OLD_LAYOUT` gate, `ProjectFile::is_old`, needed no change: `open.rs` and `create.rs` untouched). `migrations/m0016_branch_leases.rs` (frozen, literal `'16'`): `lease_branches(branch TEXT PRIMARY KEY, epoch INTEGER NOT NULL)`, also created by `db::init` from the same constant; `breaking(15, None, …)`, `DB_VERSION` 16, floor 16; its lib test pins the table's shape and a DB 15 reader's `DB_TOO_NEW`. Tests: `old_layout.rs` (format 4 written, `leases/` by the first lease; formats 1–3 `OLD_LAYOUT` with no `leases/` and no root `lease.json`; a folder at 5 `NEWER_FORMAT`, never leased, nothing written), `newer_lease.rs` (named here: a stage-2 reader's rule over the written bytes, `minReaderVersion` 4 > 3), `fixtures_u2s2.rs` (its test is now the `OLD_LAYOUT` one: `expected.json` intact, a commit refused, the folder byte-identical), `migrations.rs` (`migration_0016_adds_lease_branches`, `db_v16_is_refused_by_a_v15_reader`); re-blessed 15 → 16 in `migrations.rs`, `format_v2.rs`, `format_v3.rs`, `schema8_db.rs`. Nothing reads or raises `lease_branches` yet: the floor is Task 13b's.
 
 ## Task 13b: the floor across restarts (after Tasks 6 and 10)
 
