@@ -12,10 +12,14 @@ finish() refuse a code with no row; a gate fails on a raised code with no row.
   `crates/fin/tests/cli_offline.rs`. Specs updated (arch §19, control-plane §7.8).
 
 ## Next step
-- Run the finisherd tests that send fake codes over the wire under strict mode.
+- Coordinator review, then merge into sp4c-edit-breadth (closes #100; #669 already closed).
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- `cargo test -p fin-errors`: 17 passed.
+- `cargo test -p fin-errors` 17 passed; `-p fin --test catalogue_details --test cli_offline` 20
+  passed; `-p fin --bins output` 32 passed; clippy -D warnings (fin-errors) clean; fmt clean.
+- vitest: strict-errors + 15 files sending fake codes: 268 passed; finisherd tsc clean;
+  check-error-ledger (461 codes), check-generated-types, check-file-size pass.
+- Not run: full finisherd suite and fin integration suites under the new strict refusal.
