@@ -223,6 +223,7 @@ pub fn commit_form(s: &mut Server, form: SendForm) -> Result<CommittedTx, CoreEr
     let opts = CommitOpts {
         expect_rev: None,
         seen_generation,
+        active_only: false,
     };
     s.store.commit_expecting(form.tx, None, &opts).map_err(core)
 }
