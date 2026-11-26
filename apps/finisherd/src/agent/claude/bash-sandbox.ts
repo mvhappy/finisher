@@ -21,8 +21,8 @@
 //   `Bash` unconfined with only a stderr warning, even with `allowUnsandboxedCommands: false`;
 //   checked unsigned with `socat` missing, Gitea #296).
 // - **What the probe learns** (`sandboxStatus`): `claude --settings <file> sandbox status` (a
-//   hidden command of 2.1.322 printing one JSON line: `enabled`, `unavailableReason`;
-//   TODO(7D Task 18): on 2.1.321) says whether the sandbox starts here; a missing command or an
+//   hidden command of 2.1.321 to 2.1.327 printing one JSON line: `enabled`, `unavailableReason`)
+//   says whether the sandbox starts here; a missing command or an
 //   unreadable answer is "unavailable". That is what catches a start error (missing `bwrap` or
 //   `socat`: the Linux VM's 2.1.322 reported "socat not installed").
 // - **`"on"` needs proof, not the setting**: the probe's proof that a sandboxed `Bash` call

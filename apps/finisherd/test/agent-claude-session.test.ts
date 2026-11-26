@@ -1393,8 +1393,8 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
   });
 
-  withFake("bash_sandbox_status_skipped_before_2_1_322 (review S5): no keys, unavailable, the reason named", async () => {
-    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true });
+  withFake("bash_sandbox_status_skipped_before_2_1_321 (review S5): no keys, unavailable, the reason named", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: "2.1.320" });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: "noStatusCommand" })]);

@@ -159,8 +159,8 @@ export interface ProbeFlags {
   readonly framesWithheld?: true;
 }
 
-/** The first version verified to have `sandbox status` (2.1.322, run unsigned on the Linux VM). TODO(7D Task 18): 2.1.321. */
-export const SANDBOX_STATUS_SINCE = "2.1.322";
+/** The first version verified to have `sandbox status` (2.1.321, the same one-line JSON as 2.1.322 to 2.1.327, run unsigned on Linux, #296). */
+export const SANDBOX_STATUS_SINCE = "2.1.321";
 
 const triple = (v: string): number[] => v.split(".").map((p) => Number.parseInt(p, 10));
 /** Whether `version` is at least `SANDBOX_STATUS_SINCE` (numerically, part by part). */
