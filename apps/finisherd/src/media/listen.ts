@@ -77,6 +77,7 @@ export function listen(deps: MediaRpcDeps, owner: JobOwner, req: ListenRequest):
       );
     }
     const params: ListenParams = { projectId: req.projectId, branch, rev: snap.rev, timeline: tl.id, from: range.from, to: range.to, planSamples: [] };
+    // Its memory preflight runs after the kind's `prepare`, which knows the pcm48 entries (#224).
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LISTEN, params, project: req.projectId });
     // The job by its id (#571 item 4).
     if (req.wait === false) return { job: job.id };

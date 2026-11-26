@@ -30,6 +30,7 @@ import type { MediaKindRegister } from "./media.look.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_WAVEFORM = "media.waveform";
 
@@ -77,6 +78,8 @@ export function mediaWaveformKind(deps: WaveKindDeps): KindSpec<WaveParams, unkn
     rememberPoison: true,
     crashRestarts: true,
     memory: BATCH_MEMORY,
+    // An audio reader (`audio_src::DecodedSource`).
+    memoryCheck: memoryCheck("media.waveform", { audio: 1 }),
     files: (p) => [{ name: "in/manifest.json", mode: "read" as const }, ...INPUT_FILES, ...(p.pcmKey == null ? [] : [{ name: "in/pcm.json", mode: "read" as const }]), { name: "out/", mode: "write" as const }],
     prepare: (ctx) =>
       Effect.gen(function* () {

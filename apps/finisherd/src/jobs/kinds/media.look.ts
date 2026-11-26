@@ -50,6 +50,8 @@ import type { RenderHooks } from "../../media/render-hooks.ts";
 import type { ProxyKindDeps } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "../../media/original-fs.ts";
+import { lookTables } from "../../media/prepared-tables.ts";
+import { LOOK_FRAMES_OPEN, memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
@@ -303,6 +305,10 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     ],
     dedupe: lookDedupe,
     journal: mediaJournal,
+    // A frame reader of each source (a proxy's table copied), at most 8 open, through the open
+    // cache's frames. A warm worker may still hold up to 8 sources and their frames from earlier
+    // jobs, so passing is no guarantee; the workers' limits stay the backstop.
+    memoryCheck: memoryCheck(MEDIA_LOOK, { frames: 1, framesOpen: LOOK_FRAMES_OPEN, frameBudget: true }),
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
@@ -349,7 +355,9 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks, listed), catch: toFinError });
         // What the capability report left out, which the worker must not open (6B-1 Task 8
         // review round 2): for originals and proxies alike.
-        return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.proxy?.report()) } };
+        // Its sources' sample counts, for the memory preflight after `prepare` (#224).
+        const tables = yield* Effect.tryPromise({ try: () => lookTables(join(dirs.job, "in")), catch: toFinError });
+        return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.proxy?.report()), ...tables } };
       }),
     // The destination is the host's (`onSucceeded` moves the frames there): never the worker's.
     workerParams: lookWorkerParams,
