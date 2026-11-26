@@ -134,6 +134,7 @@ pub(super) struct Faults {
     pub(super) reads: VecDeque<ReadFault>,
     pub(super) crash_before_publish: bool,
     pub(super) deny_claims: u32,
+    pub(super) claim_lands_failing: bool,
     pub(super) no_links: bool,
     /// The next heartbeat writes that land damaged, and whether each also reports an error.
     pub(super) torn_writes: VecDeque<bool>,
@@ -201,6 +202,13 @@ pub fn no_hard_links_for_test(dir: &Path) {
 #[doc(hidden)]
 pub fn deny_claim_creates_for_test(dir: &Path, n: u32) {
     faults(dir, |f| f.deny_claims = n);
+}
+
+/// Test hook: the next claim created in `dir` lands but reports a transient error (a lost
+/// reply, #57), so the retry finds its own claim there.
+#[doc(hidden)]
+pub fn claim_lands_failing_for_test(dir: &Path) {
+    faults(dir, |f| f.claim_lands_failing = true);
 }
 
 /// The error [`deny_claim_creates_for_test`] injects.

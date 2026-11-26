@@ -112,9 +112,9 @@ impl Contender {
         .unwrap_or(0);
         let claimed = match claim::claim_next(&self.dir, base, &self.server_id) {
             Ok(c) => c,
-            // Someone else claimed it from the same view: back off, creating nothing. (Or an
-            // earlier attempt of ours landed although it reported a transient error: then the
-            // claim names us, and it ages out like any orphan claim.)
+            // Someone else claimed it from the same view: back off, creating nothing. (A claim
+            // of ours that landed while reporting a transient error is adopted by
+            // `claim_next`, #57; one naming us here is from an earlier acquisition.)
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 let who = match claim::owner(&self.dir, base + 1) {
                     Some(id) if id == self.server_id => {

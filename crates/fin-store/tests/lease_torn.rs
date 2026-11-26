@@ -1,5 +1,6 @@
 //! #55: a torn `lease.json` of the holder's own making, and (folded-in #56) the first record
-//! published without hard links, crash-safe (spec §3.5 "Files", "Heartbeat and fencing").
+//! published without hard links, crash-safe (spec §3.5 "Files", "Heartbeat and fencing");
+//! (folded-in #57) our own claim that landed while reporting an error.
 //!
 //! Every test uses a [`FakeClock`], as `tests/lease.rs` does.
 
@@ -11,8 +12,8 @@ use std::time::{Duration, Instant};
 use fin_store::lease::claim::{self, claim_name};
 use fin_store::lease::record::{self, LeaseRecord};
 use fin_store::lease::{
-    Contender, FakeClock, Lease, LeaseState, Params, crash_after_placeholder_for_test,
-    no_hard_links_for_test, tear_record_writes_for_test,
+    Contender, FakeClock, Lease, LeaseState, Params, claim_lands_failing_for_test,
+    crash_after_placeholder_for_test, no_hard_links_for_test, tear_record_writes_for_test,
 };
 use fin_store::storage_kind::StorageKind;
 use tempfile::TempDir;
@@ -249,5 +250,20 @@ fn without_hard_links_the_first_record_is_renamed_over_its_name() {
     assert_eq!(temps(&dir), 0);
     c.advance(s(5));
     eventually("a heartbeat", || a.heartbeats() == 1);
+    assert_eq!(a.check(), Ok(1));
+}
+
+/// A claim whose `create_new` landed but reported a transient error (a lost reply): the retry
+/// finds the name taken by our own server id and keeps it, instead of backing off and leaving
+/// an orphan claim of ours that would hold every acquisition off for 45 s.
+#[test]
+fn our_claim_that_landed_with_an_error_is_kept() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    claim_lands_failing_for_test(&dir);
+    let a = acquire(&dir, A, local(&c));
+    assert_eq!(a.epoch(), 1);
+    assert_eq!(claims(&dir), [1]);
+    assert_eq!(read_record(&dir).unwrap().server_id, A);
     assert_eq!(a.check(), Ok(1));
 }
