@@ -252,14 +252,7 @@ fn mendable(inner: &Inner, io: &super::Io, seen: &std::io::Result<Seen>) -> bool
     let (Some(tried), Ok(Seen::Corrupt(bytes))) = (&io.torn, seen) else {
         return false;
     };
-    let last = record::encode(&io.last);
-    let ours = bytes.len() == tried.len()
-        && last.len() == tried.len()
-        && bytes
-            .iter()
-            .zip(&last)
-            .zip(tried)
-            .all(|((b, l), t)| b == l || b == t);
+    let ours = record::provably_ours(bytes, &record::encode(&io.last), tried);
     ours && claim::list(&inner.dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= inner.epoch))
         && inner
             .acquired

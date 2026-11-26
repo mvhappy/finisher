@@ -1210,10 +1210,14 @@ fn a_torn_read_back_is_rewritten() {
     let (_t, dir) = folder();
     let c = FakeClock::new();
     let mut b = contender(&dir, B, local(&c));
+    // Our write landed in part: a prefix of our record (provably ours, #55 review).
     b.after_write_for_test(|dir| {
-        let mut bytes = fs::read(dir.join("lease.json")).unwrap();
-        bytes[30] ^= 0x01;
-        fin_store::fsio::write_in_place(&dir.join("lease.json"), &bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(dir.join("lease.json"))
+            .unwrap()
+            .set_len(200)
+            .unwrap();
     });
     let l = b.try_acquire().unwrap();
     assert_eq!(l.epoch(), 1);

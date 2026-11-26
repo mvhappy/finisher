@@ -110,6 +110,19 @@ pub fn decode(bytes: &[u8]) -> Option<LeaseRecord> {
     (r.magic == MAGIC && r.version == VERSION).then_some(r)
 }
 
+/// Whether `seen` (a record read that does not decode) is provably a write of `tried` over
+/// `prev` landed in part (#55 review): no longer than `tried`, at least as long as `prev`, and
+/// every byte that of `tried` or `prev` at its place. Another server's record differs from
+/// both in its server id, epoch or holder, so it never passes.
+pub(crate) fn provably_ours(seen: &[u8], prev: &[u8], tried: &[u8]) -> bool {
+    seen.len() <= tried.len()
+        && seen.len() >= prev.len()
+        && seen
+            .iter()
+            .enumerate()
+            .all(|(i, b)| *b == tried[i] || prev.get(i) == Some(b))
+}
+
 /// What a read of `lease.json` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Seen {

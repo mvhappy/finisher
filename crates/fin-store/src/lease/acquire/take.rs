@@ -182,12 +182,18 @@ impl Contender {
             f(&self.dir);
         }
         // 5. Read back. Anything but our record: remove our claim (a young orphan claim
-        // would hold others off for 45 s). A torn read-back, while no claim above ours exists,
-        // is our write landing badly: rewrite it once rather than leave a damaged record,
-        // which would need a confirmed takeover. Another server cannot be writing it then:
-        // it would hold a claim above ours.
+        // would hold others off for 45 s). A torn read-back that is provably our write landed
+        // in part (every byte ours or what was there before: another server's record, its
+        // claim perhaps hidden from our listing, differs from both), while no claim above ours
+        // is visible, is rewritten once rather than left as a damaged record, which would need
+        // a confirmed takeover.
+        let prev: Vec<u8> = match &expected {
+            Expected::Record(r) => record::encode(r).to_vec(),
+            Expected::Corrupt(b) => b.clone(),
+            Expected::Missing | Expected::Placeholder => Vec::new(),
+        };
         let mut seen = record::read(&path);
-        if matches!(seen, Ok(Seen::Corrupt(_)))
+        if matches!(&seen, Ok(Seen::Corrupt(b)) if record::provably_ours(b, &prev, &bytes))
             && crate::reserved::no_links(&self.dir).is_ok()
             && claim::list(&self.dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= epoch))
             && fsio::write_in_place(&path, &bytes).is_ok()

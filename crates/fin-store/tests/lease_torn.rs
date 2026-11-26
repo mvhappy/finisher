@@ -410,3 +410,29 @@ fn a_stalled_acquirer_backs_off_from_a_claim_above_it() {
         assert_eq!(claims(&dir), [2], "{no_links}: ours removed");
     }
 }
+
+/// Review of F1, for an acquisition: a torn read-back that is **not** ours (another server's
+/// record landed in part, its claim hidden from our listing) is never written over; we back off.
+#[test]
+fn a_torn_read_back_not_ours_is_not_rewritten_by_an_acquisition() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    let theirs = {
+        let mut b = record::encode(&LeaseRecord::new(C, 2, 0, "holder c", 0)).to_vec();
+        b[40] ^= 0x01;
+        b
+    };
+    let written = theirs.clone();
+    let mut a = Contender::new(&dir, A, "holder a", local(&c));
+    a.after_write_for_test(move |dir| {
+        claim::hide_young_claims(dir, s(60));
+        fs::write(dir.join(claim_name(2)), C).unwrap();
+        fin_store::fsio::write_in_place(&dir.join("lease.json"), &written).unwrap();
+    });
+    held_elsewhere(a.try_acquire());
+    assert_eq!(
+        fs::read(dir.join("lease.json")).unwrap(),
+        theirs,
+        "never written over"
+    );
+}
