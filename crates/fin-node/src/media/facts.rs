@@ -10,7 +10,8 @@
 //!   `INVALID_RANGE` empty, negative or past the end; `[0, end)` by default), what it reaches
 //!   (`eval::range::references` with the server's measurer, so captions are measured once per
 //!   block and the unmeasured ones listed), and each original's state, fast fingerprint and
-//!   shallow probe ([`original`]).
+//!   codecs from its headers alone (`fin_probe::header_probe_reader`: no sample table is
+//!   expanded, MEDIAIO-2 part 2; [`original`]).
 //!
 //! **Writes nothing:** no job directory, no cache, no store write (`project_at` replays in
 //! memory; diffs a seeded rebuild left pending are not filled here). **A cloud-only placeholder
@@ -148,7 +149,7 @@ fn refused(e: &OpenError) -> OriginalState {
 }
 
 /// The state of asset `id`'s original (`asset`, absent from the project: `missing`), its fast
-/// fingerprint and, for a media original, what its shallow probe says it holds. The original is
+/// fingerprint and, for a media original, the codecs its headers say it holds. The original is
 /// found as the job manifests find it ([`super::roots::find`]), so a render that passes its
 /// facts is granted the file its worker opens: a file reached by resolving links (a `legacy`
 /// absolute path, or a relative one through a linked folder) or below a library or linked
@@ -218,7 +219,8 @@ fn open(found: &Located) -> Result<File, OriginalState> {
     }
 }
 
-/// The fingerprint (and, for media, the shallow probe) of an opened original, from that handle.
+/// The fingerprint (and, for media, the codecs from its headers) of an opened original, from
+/// that handle.
 fn read_original(
     id: &str,
     a: &Asset,
@@ -230,9 +232,11 @@ fn read_original(
         return io();
     };
     let meta = FileMeta::of(&meta);
-    let (fingerprint, probe) = if a.kind == AssetKind::Media {
-        let out = fin_probe::probe_reader(&mut file, meta, path);
-        (out.fingerprint, Some(out.probe))
+    // A media original's codecs come from its headers (MEDIAIO-2 part 2): no sample table is
+    // expanded here, so a file whose tables a probe hands to a worker still has them.
+    let (fingerprint, codecs) = if a.kind == AssetKind::Media {
+        let out = fin_probe::header_probe_reader(&mut file, meta, path);
+        (out.fingerprint, Some(out.codecs))
     } else {
         (fin_probe::fingerprint_reader(&mut file, meta).ok(), None)
     };
@@ -247,15 +251,15 @@ fn read_original(
     let mut f = fact(id, Some(a.kind), OriginalState::Ok);
     f.fingerprint_matches = Some(matches);
     f.fingerprint = Some(fingerprint);
-    let codec = match probe {
-        Some(Ok(p)) => p.media.map(|m| CodecFact {
+    let codec = match codecs {
+        Some(Ok(h)) => h.map(|h| CodecFact {
             asset: id.to_owned(),
-            container: m.container,
-            video: m.video.map(|v| VideoCodecFact {
+            container: h.container,
+            video: h.video.map(|v| VideoCodecFact {
                 codec: v.codec,
                 profile: v.profile,
             }),
-            audio: m.audio.map(|a| AudioCodecFact { codec: a.codec }),
+            audio: h.audio.map(|codec| AudioCodecFact { codec }),
         }),
         Some(Err(e)) => {
             f.probe_error = Some(e.code);

@@ -53,6 +53,7 @@ import {
   withAgent,
 } from "./support/codex-session.ts";
 import { FAKE_CODEX } from "./support/fake-codex.ts";
+import { FRAMES_CLI_NOTE } from "../src/agent/cli/frames.ts";
 import { ok } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
@@ -333,7 +334,7 @@ describe("the instance", () => {
     const asked: string[] = [];
     const port = { request: (r: ServerRequest) => Effect.sync(() => (asked.push(r.method), { error: { code: -32601, message: "stub" } })), respond: () => null, interrupting: async () => {}, closed: () => {} } as unknown as CodexRequestPort;
     const i = CodexInstance.start({ instance: "01I0000000000000000000000C", sink: { offer: (e) => void events.push(e), end: () => {} }, child, rpc, check: () => null, requests: () => port, mode: "manual", tools: { commands: true, patches: true, webSearch: false }, catchUpMs: 50, ref: () => null });
-    expect(i.verify({} as InstanceFacts, "thread-1")).toBeNull();
+    expect(i.verify({} as InstanceFacts, "thread-1", { roots: [], real: new Map() })).toBeNull();
     const request = { method: "item/commandExecution/requestApproval", id: 7, params: {} } as unknown as ServerRequest;
     // Caught up (nothing read before it): served at once, no notice.
     await Effect.runPromise(served!.request(request));
@@ -458,6 +459,21 @@ describe("resume (Decision 4)", () => {
       expect(JSON.stringify(w.events)).toContain("resumed");
     });
   }
+
+  withFake("frames_withheld_per_process (#365): view_image disabled, the note in the developer instructions, the notice", async () => {
+    for (const withheld of [true, false]) {
+      const w = await openWatched({ turns: [{ steps: [{ say: "ok" }] }] }, { deps: { frames: () => (withheld ? { send: false, reason: "invalid" } : { send: true }) } });
+      await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+      await waitFor(w, typed("turnCompleted"));
+      const p = sessions(w.rig.fake.observed).at(-1);
+      const dev = (sent(p, "thread/start")[0]!.params as { developerInstructions: string }).developerInstructions;
+      expect(dev.endsWith(`\n\n${FRAMES_CLI_NOTE}`)).toBe(withheld);
+      expect(w.events.flatMap((e) => (e.type === "notice" && e.name === "framesWithheld" ? [e.details] : []))).toEqual(withheld ? [{ harness: "codex", reason: "invalid" }] : []);
+      // The pin's `view_image` is off for every session (O9), and the instance check read it back off.
+      expect(w.spawns.at(-1)!.argv.join(" ")).toContain("--disable view_image");
+      await w.close();
+    }
+  });
 
   withFake("a resume of a thread the home has no rollout of is a lost transcript", async () => {
     const failed = await openWatched({}, { thread: "01a1d879-9522-7233-8cfb-c561a1b84de0", mayFail: true });

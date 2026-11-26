@@ -1,9 +1,7 @@
 //! `LocalFolder`'s own tests (`local.rs`).
 
 use super::*;
-use crate::folder::{
-    FolderKey, Listing, Meta, ReadHow, SegmentStore, What, conformance::conformance,
-};
+use crate::folder::{FolderKey, Listing, Meta, SegmentStore, conformance::conformance};
 
 fn temp_folder() -> (tempfile::TempDir, LocalFolder) {
     let tmp = tempfile::tempdir().unwrap();
@@ -15,6 +13,7 @@ fn temp_folder() -> (tempfile::TempDir, LocalFolder) {
 /// A readable entry.
 #[derive(Debug)]
 struct Row {
+    #[cfg_attr(not(unix), expect(dead_code, reason = "read by the unix link tests"))]
     key: Option<FolderKey>,
     name: String,
     m: Meta,
@@ -59,7 +58,8 @@ fn identity_is_asked_for_and_placeholders_are_listed() {
     f.put_once(&in_dot, b"{}").unwrap();
     for key in [dir.child("kept.fseg").unwrap(), in_dot] {
         let path = f.path(&key);
-        let want = crate::scan::file_identity(&path, &std::fs::symlink_metadata(&path).unwrap());
+        let want =
+            crate::scan::file::file_identity(&path, &std::fs::symlink_metadata(&path).unwrap());
         assert_eq!(f.identity(&key).unwrap(), want, "{key}");
         assert_eq!(want.is_some(), cfg!(any(unix, windows)), "{key}");
     }
@@ -115,6 +115,7 @@ fn refresh_listing_returns_a_probe_it_could_not_remove() {
 #[cfg(unix)]
 mod links {
     use super::*;
+    use crate::folder::{ReadHow, What};
     use std::os::unix::fs::symlink;
 
     /// `segments/main` is a link to a directory outside the project.

@@ -1,6 +1,12 @@
 // `media.render` (6E plan Task 14; Decisions 9, 17, 19, 21): an export or a QA render of a range
 // of a timeline. Its RPC and rule are `rpc/media.ts`'s.
+import type { CoreError } from "@finisher/core-types";
 import { Schema } from "effect";
+import { CoreErrorSchema } from "./generated/schemas.ts";
+import { kept } from "./kept.ts";
+
+/** A refusal: fin-core's `CoreError`, relayed as sent (`kept`: its keys in the writer's order, any other kept; #740: typing changes no byte). */
+const Refusal = kept(CoreErrorSchema) as unknown as Schema.Codec<CoreError>;
 
 /**
  * - `timeline`: its id (the project's first timeline when absent); `branch`: `main` when absent;
@@ -27,12 +33,7 @@ export const MediaRenderPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
 });
 
-/**
- * `{preflight}` (the generated `PreflightReport`) for a dry run, `{job}` (the job's view) with
- * `wait: false`, else the generated `RenderResult` (`{report}`). Each carries `picked` when no
- * template was named: `{template, wanted, reason: aspect | unsupported, aspect}`.
- */
-export const MediaRenderSuccess = Schema.Unknown;
+export { MediaRenderSuccess } from "./media-results.ts";
 
 /** `media.templates` (Task 15, `fin render --list-templates`): `purpose` as `media.render`'s (`export` when absent). */
 export const MediaTemplatesPayload = Schema.Struct({
@@ -55,7 +56,7 @@ export const MediaTemplatesSuccess = Schema.Struct({
       pack: Schema.optional(Schema.Struct({ id: Schema.String, version: Schema.String })),
       supported: Schema.Boolean,
       note: Schema.optional(Schema.String),
-      unsupported: Schema.optional(Schema.Unknown),
+      unsupported: Schema.optional(Refusal),
     }),
   ),
 });

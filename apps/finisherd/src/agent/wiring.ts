@@ -276,9 +276,11 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
-    // `agents.frames` (#359) covers the built-in loop only until the CLI follow-up.
+    // `agents.frames` (#359, #365): what withholding frames cannot stop in a CLI session (spec §4.4).
     if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
-      log("agents.frames withholds frames from the built-in agent only: Claude Code and Codex sessions still read frames themselves");
+      log(
+        "agents.frames withholds frames for some projects: their Claude Code sessions are denied Read of image files under the project's workspace/, Codex runs without view_image, and both are told why; best effort: the CLI's shell can still print an image file's bytes (base64, cat), an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered",
+      );
     }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);
     let catalogue: Catalogue;
@@ -359,10 +361,11 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // A rule naming `where.costOver` is said at start, and once per load after (#185): it fails closed, never silently.
     rules.sayUnknownWhere();
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
-    const toolRules = (sessionId: string) => {
+    const toolRules = async (sessionId: string) => {
       try {
         const s = core.store.get(sessionId);
-        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s }).rules);
+        // The project's files read off the event loop (#530); late, they count none (advisory only).
+        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s, files: await rules.prefetch({ session: s }) }).rules.filter((r) => r.id !== "project.unreadable"));
       } catch (e) {
         log(`agent rules: the rulesAdvisory count could not be read: ${e instanceof Error ? e.message : String(e)}`);
         return 0;
@@ -458,6 +461,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
         builtin: builtinExecutor({
           finPath,
           projectDirOf: d.registry.dirOf,
+          serverData,
           ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }),
           permissions,
           approvals: () => approvals,

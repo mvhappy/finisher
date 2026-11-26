@@ -23,7 +23,9 @@
 // The declared outputs keep the output conventions (#571; `output-conventions.mjs`: timestamps,
 // warnings, union tags, one type per key, `session`), less the exceptions in
 // scripts/output-conventions-allow.json, which only shrink like the untyped list
-// (OUTPUT_CONVENTION_EXCEPTION_ADDED against the merge base).
+// (OUTPUT_CONVENTION_EXCEPTION_ADDED against the merge base). Open objects, list elements and map
+// values are judged in fin's outputs too (#740), and a stored type's reference (`x-stored`)
+// resolves in the model contract, packages/core-types/schema/fin-core.schema.json.
 //
 // `--write` rewrites the three files instead. `--generator <script.mjs>` runs that script (with
 // `registry`, `outputs` or `flags` as its argument) instead of cargo, and `--no-history` skips the
@@ -40,6 +42,8 @@ import { report, rootArg } from "./walk.mjs";
 const FILES = { registry: "packages/contracts/registry.json", outputs: "packages/contracts/fin-outputs.json", flags: "packages/contracts/fin-flags.json" };
 export const UNTYPED = "crates/fin/tests/data/untyped-outputs.txt";
 export const CONVENTION_EXCEPTIONS = "scripts/output-conventions-allow.json";
+/** The model contract: the stored types' definitions (`STORED_DEFS`, #740). */
+export const MODELS = "packages/core-types/schema/fin-core.schema.json";
 
 const ids = (text) =>
   new Set(
@@ -141,8 +145,9 @@ function kept(root) {
   const file = join(root, FILES.outputs);
   if (!existsSync(file)) return [];
   const exceptions = existsSync(join(root, CONVENTION_EXCEPTIONS)) ? JSON.parse(readFileSync(join(root, CONVENTION_EXCEPTIONS), "utf8")) : [];
-  // fin's `registry_output::Object` values stay outside OUTPUT_OPEN_OBJECT until typed (#740, agent spec §11.2).
-  return conventions(JSON.parse(readFileSync(file, "utf8")).outputs ?? {}, { fin: true, exceptions, openObjects: false });
+  // A stored type's reference resolves in the model contract when the output lacks it (#740).
+  const models = existsSync(join(root, MODELS)) ? (JSON.parse(readFileSync(join(root, MODELS), "utf8")).$defs ?? {}) : {};
+  return conventions(JSON.parse(readFileSync(file, "utf8")).outputs ?? {}, { fin: true, exceptions, models });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

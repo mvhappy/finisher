@@ -12,6 +12,7 @@ use super::{DirInput, Inputs, Place, absent, bind_replay};
 
 impl Inputs {
     /// `names` listed and bound as `--replay` binds them from the job directory `root`.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "its tests are unix-only"))]
     pub(crate) fn replayed(names: &[InputName], root: &Path) -> Inputs {
         use fin_media::jobs::{CacheEntry, InputSource, JobInput};
         let list = JobInputs::new(

@@ -156,6 +156,7 @@ fn push(list: &mut Vec<RawFrame>, f: RawFrame, max: u64) -> Result<(), CoreError
     if list.len() as u64 >= max {
         return Err(limit("maxSamples", list.len() as u64 + 1, max));
     }
+    crate::limits::note_samples(list.len() as u64 + 1);
     list.push(f);
     Ok(())
 }

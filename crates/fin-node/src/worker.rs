@@ -200,7 +200,7 @@ fn run_long<T>(
     };
     // After `Busy` is set: no new automatic backup starts until the store is back.
     if let Some((job, outcome)) = crate::auto::stop_backup(inner) {
-        store.finish_backup(&job, &outcome);
+        crate::auto::report_backup(inner, &mut store, &job, &outcome);
     }
     // A long call cancels the in-session seed rebuild (#578): it is due again afterwards.
     crate::auto::stop_seed_rebuild(inner);

@@ -289,6 +289,33 @@ fn row_without_dir_dropped() {
     assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
+/// `discard` removes an entry now unless a job or a response pins it (a project's pin does not
+/// hold it), so a commit of the same key after it is the new entry, not the old one.
+#[test]
+fn discard_removes_unless_a_job_or_response_holds_it() {
+    let fx = Fx::new();
+    let (mut c, _) = fx.open(None);
+    c.pin_project("p1").unwrap();
+    let (out, key) = fx.job("j1", &input("fp1"), FILES);
+    c.commit(&out, &key, &["p1".to_string()]).unwrap();
+    for holder in ["job:01j", "http:r1"] {
+        assert!(c.pin(&key, holder).unwrap());
+        assert_eq!(c.discard(&key).unwrap(), "held", "{holder}");
+        assert!(c.lookup(&key).unwrap().is_some());
+        assert!(c.unpin(&key, holder).unwrap());
+    }
+    assert_eq!(c.discard(&key).unwrap(), "removed");
+    assert_eq!(c.lookup(&key).unwrap(), None);
+    assert!(!entry_dir(&fx.root(), &key_of(&key)).exists());
+    // Nothing left, or no such key: absent, never taken for removed.
+    assert_eq!(c.discard(&key).unwrap(), "absent");
+    assert_eq!(c.discard("not a key").unwrap(), "absent");
+    let (out, again) = fx.job("j2", &input("fp1"), FILES);
+    assert_eq!(again, key);
+    c.commit(&out, &key, &[]).unwrap();
+    assert!(c.lookup(&key).unwrap().is_some());
+}
+
 /// Three committed entries a, b, c (in that order of use); their keys.
 fn three(fx: &Fx, c: &mut Cache, projects: &[&[&str]; 3]) -> [String; 3] {
     let mut keys: Vec<String> = Vec::new();

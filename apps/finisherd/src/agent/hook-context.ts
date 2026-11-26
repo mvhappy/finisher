@@ -75,6 +75,44 @@ export const hookContextBlock = (items: ReadonlyArray<Pick<HookContextItem, "eve
   return `<hook-context>\n${HOOK_CONTEXT_NOTE}\n${entries.join("\n")}\n</hook-context>`;
 };
 
+const OPEN = "<hook-context>\n";
+const CLOSE = "\n</hook-context>";
+/** One labelled entry as `hookContextBlock` writes it: attributes and text with no angle bracket, look-alike or unseen character. */
+const ENTRY = /<hook source="([^"<>\n]*)" event="([^"<>\n]*)">\n([^<>]*)\n<\/hook>/y;
+const ANGLE = new RegExp(ANGLES.source, "u");
+const UNSEEN_ONE = new RegExp(UNSEEN.source, "u");
+const inert = (t: string): boolean => !ANGLE.test(t) && !UNSEEN_ONE.test(t);
+
+/** Whether `text` is a block as `hookContextBlock` writes it: the host note, then labelled entries whose text cannot close the frame. */
+function wellFormed(text: string): boolean {
+  const head = `${OPEN}${HOOK_CONTEXT_NOTE}\n`;
+  if (!text.startsWith(head) || !text.endsWith(CLOSE) || text.length < head.length + CLOSE.length) return false;
+  const body = text.slice(head.length, text.length - CLOSE.length);
+  for (let at = 0; ; at += 1) {
+    ENTRY.lastIndex = at;
+    const m = ENTRY.exec(body);
+    if (m === null || !inert(m[1]!) || !inert(m[2]!) || !inert(m[3]!)) return false;
+    at = ENTRY.lastIndex;
+    if (at === body.length) return true;
+    if (body[at] !== "\n") return false;
+  }
+}
+
+/**
+ * A stored hook steer's text (`userMessage {trigger: "hook"}`) as it is replayed to a model: as
+ * stored when it is a well-formed labelled block; otherwise (a block written before the escaping
+ * fix of 2026-11-15, whose text was not escaped) its text, without the old frame, as one entry
+ * labelled with the node's hooks and event, escaped like any hook text (#192; first-class
+ * plugins spec §6.3 M1a). So no stored text can close the frame or pass as the person.
+ */
+export function replayedHookSteer(text: string, hookContext: unknown): string {
+  if (wellFormed(text)) return text;
+  const h = hookContext as { event?: unknown; hooks?: unknown } | null | undefined;
+  const hooks = Array.isArray(h?.hooks) ? h.hooks.filter((x): x is string => typeof x === "string") : [];
+  const inner = text.startsWith(OPEN) && text.endsWith(CLOSE) && text.length >= OPEN.length + CLOSE.length ? text.slice(OPEN.length, text.length - CLOSE.length) : text;
+  return hookContextBlock([{ event: (typeof h?.event === "string" ? h.event : "") as HookContextItem["event"], hooks, text: inner }]);
+}
+
 type Held = { readonly notice: Readonly<Record<string, unknown>> } | { readonly context: HookContextItem };
 
 /** The runtime internals the context needs. */

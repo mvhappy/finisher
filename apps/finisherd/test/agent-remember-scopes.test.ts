@@ -3,7 +3,8 @@
 // workspace), a shell text card `session` and `projectLocal`, any other card every scope; an answer
 // or a `remember` at another scope is refused `INVALID_REQUEST {field: remember, reason}` before
 // anything is written. Judged from the card's command, so a card stored before is served the same.
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, RememberScope, Session } from "@finisher/contracts";
@@ -12,7 +13,9 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostPathOf, hostPathRule, hostPathsIn, inSessionWorkspace } from "../src/agent/host-paths.ts";
-import { remember } from "../src/agent/remember.ts";
+import { PathWorker } from "../src/agent/path-worker.ts";
+import { LayeredRules } from "../src/agent/rule-layers.ts";
+import { portableNowOf, remember, rememberNow } from "../src/agent/remember.ts";
 import { limitOf, REMEMBER_SCOPES, withScopes } from "../src/agent/remember-scopes.ts";
 import { exactlyRememberable } from "../src/agent/remembered-file.ts";
 import { rulePath } from "../src/agent/rule-path.ts";
@@ -228,10 +231,86 @@ describe("answers and remember over a real control.db", () => {
     expect(() => remember(deps(), a, "allow", "project", PEOPLE)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "shellCard" }) }));
     expect(remember(deps(), a, "allow", "projectLocal", PEOPLE).rule).toMatchObject({ command: "tool:Bash(ls -la)" });
   });
+  test.skipIf(process.platform === "win32")("a project remember whose remembered file does not answer saves nothing and refuses rememberedLate; the loop keeps turning (#530 re-check)", async () => {
+    const a = await card(() => "tool:Read(a.txt)");
+    // The project folder on a mount that does not answer (`support/path-worker-dead.ts`: any call under it blocks on a FIFO).
+    const nas = mkdtempSync(join(tmpdir(), "remember-nas-"));
+    const at = join(nas, "P");
+    mkdirSync(at);
+    const fifo = join(nas, "mount.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const w = new PathWorker({ entry: new URL("./support/path-worker-dead.ts", import.meta.url), workerData: { dead: [at], fifo }, mounts: () => [at], startMs: 20_000 });
+    let ticks = 0;
+    const tick = setInterval(() => ticks++, 10);
+    try {
+      await expect(rememberNow({ ...deps(), dirOf: () => at, paths: w, fileMs: 400 }, a, "allow", "project", PEOPLE)).rejects.toMatchObject({ code: "INVALID_REQUEST", details: { field: "remember", reason: "rememberedLate" } });
+      expect(ticks).toBeGreaterThan(400 / 10 / 4);
+      // Nothing recorded, nothing written.
+      expect(ruleStore.all()).toEqual([]);
+      expect(existsSync(join(at, "finisher.remembered.json"))).toBe(false);
+    } finally {
+      clearInterval(tick);
+      const end = Date.now() + 10_000;
+      while (w.stuck > 0 && Date.now() < end) {
+        try {
+          closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+        } catch {
+          // No reader waits.
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      w.close();
+      rmSync(nas, { recursive: true, force: true });
+    }
+  });
+
+  test("a remembered file changed between the answer's read and its write is not written over: nothing saved, the record taken back (#530 re-check)", async () => {
+    const a = await card(() => "tool:Read(a.txt)");
+    const looked = await portableNowOf(deps(), a, "project");
+    writeFileSync(join(proj, "finisher.remembered.json"), JSON.stringify({ version: 1, rules: [] }));
+    const r = remember(deps(), a, "allow", "project", PEOPLE, looked);
+    await expect(r.write!()).rejects.toMatchObject({ details: { field: "remember", reason: "changed" } });
+    expect(readFileSync(join(proj, "finisher.remembered.json"), "utf8")).toBe(JSON.stringify({ version: 1, rules: [] }));
+    // The allow's record was stored before the write and is taken back with it.
+    expect(ruleStore.fileOfRecord(store.get(a.sessionId)!.projectId, r.rule.id)).toBeUndefined();
+  });
+
+  test("a record whose write is in flight, or newer than a decision's read, is never pruned by that read (#530 re-check)", async () => {
+    const a = await card(() => "tool:Read(a.txt)");
+    const projectId = store.get(a.sessionId)!.projectId;
+    const layered = new LayeredRules({ serverData: proj, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    ruleStore.trust(projectId, "none", "local:local", clock.now());
+    // A decision's read taken before the remember.
+    const before = await layered.prefetch({ projectIds: [projectId] });
+    const r = remember(deps(), a, "allow", "project", PEOPLE, await portableNowOf(deps(), a, "project"));
+    const pending = r.write!();
+    // A read now, while the write job runs (a decision, `agent.session.get`), keeps the record.
+    layered.project(projectId);
+    await pending;
+    expect(readFileSync(join(proj, "finisher.remembered.json"), "utf8")).toContain(r.rule.id);
+    expect(ruleStore.fileOfRecord(projectId, r.rule.id)).toBe("remembered");
+    // So does the older decision's read whose layers run after the write.
+    layered.project(projectId, before);
+    expect(ruleStore.fileOfRecord(projectId, r.rule.id)).toBe("remembered");
+    // A read after the write judges it, and holds it.
+    layered.project(projectId, await layered.prefetch({ projectIds: [projectId] }));
+    expect(ruleStore.fileOfRecord(projectId, r.rule.id)).toBe("remembered");
+  });
+
+  test("two answers remembering into one file at once: the second never writes over the first's line (#530 re-check)", async () => {
+    const [a, b] = [await card(() => "tool:Read(a.txt)"), await card(() => "tool:Read(b.txt)")];
+    const ra = remember(deps(), a, "allow", "project", PEOPLE, await portableNowOf(deps(), a, "project"));
+    const rb = remember(deps(), b, "allow", "project", PEOPLE, await portableNowOf(deps(), b, "project"));
+    const [wa, wb] = await Promise.allSettled([ra.write!(), rb.write!()]);
+    expect(wa.status).toBe("fulfilled");
+    expect(wb).toMatchObject({ status: "rejected", reason: { details: { reason: "changed" } } });
+    expect(readFileSync(join(proj, "finisher.remembered.json"), "utf8")).toContain(ra.rule.id);
+  });
+
   test("a relative card still offers and writes project", async () => {
     const a = await card(() => "tool:Read(a.txt)");
     expect(a.subject).toMatchObject({ rememberScopes: ALL });
-    expect(remember(deps(), a, "allow", "project", PEOPLE).rule).toMatchObject({ command: "tool:Read(a.txt)", layer: "project" });
+    expect((await rememberNow(deps(), a, "allow", "project", PEOPLE)).rule).toMatchObject({ command: "tool:Read(a.txt)", layer: "project" });
     // In the project's remembered file (#678), never the shared rules file.
     expect(existsSync(join(proj, "finisher.remembered.json"))).toBe(true);
     expect(existsSync(join(proj, "finisher.rules.json"))).toBe(false);

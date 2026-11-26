@@ -55,6 +55,7 @@ mod locate;
 pub mod materialise;
 pub mod matte_job;
 mod matte_stage;
+mod matte_sweep;
 pub mod original_match;
 pub mod pcm;
 pub mod preview;

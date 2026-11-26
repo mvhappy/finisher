@@ -226,7 +226,7 @@ describe("rollback through the runtime and the engine", () => {
     expect(r.branches).toEqual([s.tryId, s.root]);
     expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1.root);
     expect(await snapshot(local, projectId, s.tryId)).toEqual(s.tryAtFork);
-    // One undo record per branch, by the caller on the session's stack: the session's own redo takes it back.
+    // One undo record per branch, by the caller on the session's stack: the session's own redo cannot take it back (#659).
     const after = await heads(local, projectId);
     for (const b of [s.root, s.tryId]) expect(after.get(b), b).toBe(before.get(b)! + 1);
     expect(code(await local.call("history.redo", { projectId, txId: id(), author: "someone", branch: s.root }))).toBe("NOTHING_TO_REDO");
@@ -239,8 +239,9 @@ describe("rollback through the runtime and the engine", () => {
     // A run to roll back to must be before the last, and not one rolled back already.
     expect(code(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 3 }))).toBe("INVALID_REQUEST");
     expect(code(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 9 }))).toBe("INVALID_REQUEST");
-    ok(await s.client.call("history.redo", { projectId, txId: id(), author: "x", branch: s.root }));
-    expect(await snapshot(local, projectId, s.root)).not.toEqual(s.afterRun1.root);
+    const refused = await s.client.call("history.redo", { projectId, txId: id(), author: "x", branch: s.root });
+    expect([code(refused), details(refused)?.reason, details(refused)?.undoAuthor]).toEqual(["NOTHING_TO_REDO", "foreignUndo", "local:local"]);
+    expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1.root);
   });
 
   test("the caller writes the undo records on the session's stack and the session goes on: a later run, then a second rollback to 0", async () => {
@@ -653,9 +654,10 @@ describe("the rollback is recorded as the person acting (arch D44, #309)", () =>
     expect(code(await local.call("history.redo", { projectId, txId: id(), author: "fin", branch: s.root }))).toBe("NOTHING_TO_REDO");
     expect(code(await local.call("history.undo", { projectId, txId: id(), author: "fin", branch: s.root }))).toBe("NOTHING_TO_UNDO");
     expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1);
-    // The session's own redo still takes the rollback's undo back.
-    expect((await hist(s.client, "redo", projectId, s.root)).undone).toHaveLength(1);
-    expect(await snapshot(local, projectId, s.root)).not.toEqual(s.afterRun1);
+    // Nor does the session's own redo: the rollback's undo is the caller's (#659).
+    const refused = await s.client.call("history.redo", { projectId, txId: id(), author: "x", branch: s.root });
+    expect([code(refused), details(refused)?.reason]).toEqual(["NOTHING_TO_REDO", "foreignUndo"]);
+    expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1);
   });
 });
 

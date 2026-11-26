@@ -175,6 +175,18 @@ export declare class Engine {
   takeover(confirm: boolean): Promise<string>;
   /** Long call: resolves to the `VerifyReport` JSON (`{ ok, checks: [{ name, ok, details }] }`). */
   verify(): Promise<string>;
+  /**
+   * Long call (#363): removes the project's `assets/matte-<blake3>.mp4` files at least `minAgeS`
+   * seconds old (by the folder's own clock) that no record of the log names, keeping every file
+   * on any doubt; resolves to the `MatteSweepReport` JSON (`media-matte.d.ts`). `minAgeS` below
+   * 60 (the matte hook's time budget) rejects `INVALID_REQUEST {field: "minAgeS", value, min}`.
+   *
+   * Precondition: finisherd runs it only under the matte hook's per-project turn. A replayed
+   * hook that reuses an existing orphan through `placeContentOnce` leaves the file's times as
+   * they were, so the age rule does not protect that file: only the turn keeps the sweep from
+   * removing it between the placement and the hook's commit.
+   */
+  sweepMattes(minAgeS: number): Promise<string>;
   /** Long call: rebuilds the database from the folder; resolves to the `RebuildReport` JSON. */
   rebuild(): Promise<string>;
   /**
@@ -248,6 +260,14 @@ export declare class Engine {
   pauseAutoSeedRebuildForTest(ms: number): void;
   /** @internal Test builds only: whether an in-session seed rebuild is running. */
   autoSeedRebuildRunningForTest(): boolean;
+  /** @internal Test builds only: the next in-session seed rebuild's reconnect after its swap fails (#762). */
+  failNextSeedRebuildReconnectForTest(): void;
+  /** @internal Test builds only: the next reap of a running automatic backup waits, holding its slot, until a long call has the store and the backup has finished. */
+  holdNextBackupReapForTest(): void;
+  /** @internal Test builds only: the automatic backups started, and the outcomes told to the store. */
+  autoBackupCountsForTest(): [started: number, reported: number];
+  /** @internal Test builds only: where a reap armed by `holdNextBackupReapForTest` is (`inOrder`: a long call took the store while the backup ran, and it finished meanwhile). */
+  backupReapHoldForTest(): "off" | "armed" | "holding" | "inOrder" | "outOfOrder";
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch: string, fromRev: number): void;
   /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */

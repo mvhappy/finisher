@@ -13,7 +13,7 @@ import { Effect, Exit, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, agentAsk, grantPort, idemOf, MAX_WAITS_PER_SESSION, WAIT_POLL_MS } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
-import { remember } from "../src/agent/remember.ts";
+import { rememberNow } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
@@ -206,7 +206,7 @@ describe("grants in the chain", () => {
     expect(await Effect.runPromise(approvals.wait(String(det(third).approval), 1000))).toBe("expired");
   });
 
-  test("idemOf prefers the payload's idemKey (jobs.submit, --idem-key) over txId and FIN_CALL", () => {
+  test("idemOf prefers the payload's idemKey (jobs.submit, --idem-key) over txId and FIN_CALL", async () => {
     const principal = { kind: "agent", id: "S", scopes: [], projects: "*", branches: "*", human: false } as Principal;
     const headers = { "fin-actor-call": "01CALL0000000000000000000C" };
     expect(idemOf({ payload: { idemKey: "k1", txId: "t1" }, principal, headers })).toBe("k1");
@@ -270,11 +270,11 @@ describe("remember into finisher.remembered.json (#678)", () => {
   const rulesFile = () => join(projectDir, "finisher.rules.json");
   const ids = () => (JSON.parse(readFileSync(file(), "utf8")) as { rules: Array<{ id: string }> }).rules.map((r) => r.id);
 
-  test("a project remember appends to the remembered file (version 1) and never touches finisher.rules.json or the trust", () => {
+  test("a project remember appends to the remembered file (version 1) and never touches finisher.rules.json or the trust", async () => {
     const shared = `${JSON.stringify({ rules: [{ id: "base", effect: "deny", command: "render" }] })}\n`;
     writeFileSync(rulesFile(), shared);
     const trust = ruleStore.trust("P1", hashOf(Buffer.from(shared)), "console:owner", 5);
-    const a = remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
+    const a = await rememberNow(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
     expect(a.rule).toMatchObject({ layer: "project", source: "finisher.remembered.json", applies: true });
     expect(a.notice).toBeUndefined();
     expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ version: 1, rules: [{ id: a.rule.id, effect: "deny", command: "checkpoint" }], portable: [] });
@@ -282,63 +282,63 @@ describe("remember into finisher.remembered.json (#678)", () => {
     expect(ruleStore.trustOf("P1")).toEqual(trust);
   });
 
-  test("a failed answer's undo takes out only its own rule: A writes, B writes, A's approve fails, B's rule stays", () => {
+  test("a failed answer's undo takes out only its own rule: A writes, B writes, A's approve fails, B's rule stays", async () => {
     writeFileSync(file(), `${JSON.stringify({ version: 1, rules: [{ id: "base", effect: "deny", command: "render" }] })}\n`);
     ruleStore.trust("P1", NO_FILE, "console:owner", 5);
-    const a = remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
-    const b = remember(deps(), card("B", "export"), "deny", "project", PERSON);
+    const a = await rememberNow(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
+    const b = await rememberNow(deps(), card("B", "export"), "deny", "project", PERSON);
     // Ordered by sha256(id) (#687 Q9), so compared as sets.
     expect(ids().sort()).toEqual(["base", a.rule.id, b.rule.id].sort());
-    a.undo();
+    await a.undo();
     expect(ids().sort()).toEqual(["base", b.rule.id].sort());
     expect(ruleStore.trustOf("P1")).toMatchObject({ rulesHash: NO_FILE, trustedAt: 5 });
     expect(existsSync(rulesFile())).toBe(false);
     expect(readdirSync(projectDir).filter((x) => x.endsWith(".tmp"))).toEqual([]);
   });
 
-  test("an undo with nothing in between restores the file exactly; edited by hand since, the hand edit stays; no file before, none after", () => {
+  test("an undo with nothing in between restores the file exactly; edited by hand since, the hand edit stays; no file before, none after", async () => {
     const original = `${JSON.stringify({ version: 1, rules: [], note: "kept" })}\n`;
     writeFileSync(file(), original);
-    remember(deps(), card("A", "checkpoint"), "allow", "project", PERSON).undo();
+    await (await rememberNow(deps(), card("A", "checkpoint"), "allow", "project", PERSON)).undo();
     expect(readFileSync(file(), "utf8")).toBe(original);
     // The undone allow's record went with it.
-    const c = remember(deps(), card("C", "checkpoint"), "deny", "project", PERSON);
+    const c = await rememberNow(deps(), card("C", "checkpoint"), "deny", "project", PERSON);
     const edited = JSON.parse(readFileSync(file(), "utf8")) as { rules: unknown[] };
     writeFileSync(file(), JSON.stringify({ ...edited, rules: [...edited.rules, { id: "hand", effect: "deny", command: "render" }] }));
-    c.undo();
+    await c.undo();
     expect(ids()).toEqual(["hand"]);
     rmSync(file());
-    const d = remember(deps(), card("D", "checkpoint"), "allow", "project", PERSON);
+    const d = await rememberNow(deps(), card("D", "checkpoint"), "allow", "project", PERSON);
     expect(ruleStore.proves({ ...d.rule, createdAt: 0 }, "P1")).toBe(true);
-    d.undo();
+    await d.undo();
     expect(existsSync(file())).toBe(false);
     expect(ruleStore.proves({ ...d.rule, createdAt: 0 }, "P1")).toBe(false);
   });
 
-  test("a symlink, a folder or a FIFO at the name is refused, untouched; another version or not rules is not touched; a replace keeps the file's mode", () => {
-    const refused = (reason: string) => expect(() => remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason }) }));
+  test("a symlink, a folder or a FIFO at the name is refused, untouched; another version or not rules is not touched; a replace keeps the file's mode", async () => {
+    const refused = (reason: string) => expect(rememberNow(deps(), card("A", "checkpoint"), "deny", "project", PERSON)).rejects.toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason }) }));
     const target = join(dir, "elsewhere.json");
     writeFileSync(target, JSON.stringify({ version: 1, rules: [] }));
     symlinkOrSkip(target, file(), false);
-    refused("notRegular");
+    await refused("notRegular");
     expect(readFileSync(target, "utf8")).toBe(JSON.stringify({ version: 1, rules: [] }));
     rmSync(file());
     mkdirSync(file());
-    refused("notRegular");
+    await refused("notRegular");
     rmSync(file(), { recursive: true });
     if (process.platform !== "win32") {
       execFileSync("mkfifo", [file()]);
-      refused("notRegular");
+      await refused("notRegular");
       rmSync(file());
     }
     for (const [bytes, reason] of [[JSON.stringify({ version: 2, rules: [] }), "unknownVersion"], [JSON.stringify({ rules: [] }), "unknownVersion"], ["not json", "invalidRules"]] as const) {
       writeFileSync(file(), bytes);
-      refused(reason);
+      await refused(reason);
       expect(readFileSync(file(), "utf8")).toBe(bytes);
     }
     writeFileSync(file(), JSON.stringify({ version: 1, rules: [] }));
     chmodSync(file(), 0o600);
-    remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
+    await rememberNow(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
     // Windows has no mode bits to keep (Node reports 0o666 for any writable file).
     if (process.platform !== "win32") expect(statSync(file()).mode & 0o777).toBe(0o600);
   });

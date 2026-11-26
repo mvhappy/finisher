@@ -2,7 +2,9 @@
 // writable area. Kept apart from the refusals and the `agent.providers` line, which build errors,
 // so that the path worker's thread (`path-job.ts`, #288) loads no `effect` or `@finisher/contracts`
 // (#576): only the guard's own modules. fin-node-free.
-import { foldOf, type Inventory } from "./cli-inventory.ts";
+import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
+import { foldOf, type Inventory, inventory } from "./cli-inventory.ts";
+import { oneCheck } from "./cli-kernel.ts";
 import { type PathEnv, within } from "./cli-paths.ts";
 
 /** The project file that marks a Finisher project folder (`fin-sandbox` `PROJECT_STATE`). */
@@ -85,4 +87,65 @@ export function bothSpellings(writable: readonly string[], env: PathEnv): string
     }
   };
   return [...new Set(writable.flatMap((w) => [w, real(w)]))];
+}
+
+/** The first overlap of `rule`'s sources (both scopes) with `writable` and, structurally, any session's workspace. */
+export function ruleOverlap(rule: CliHomeRule, writable: readonly string[], host: PathEnv, structural = true): Overlap | undefined {
+  const env = oneCheck(host);
+  const roots = bothSpellings(writable, env);
+  for (const r of [ruleFor(rule, true), ruleFor(rule, false)]) {
+    const o = overlapOf(inventory(r, env), roots, env, structural);
+    if (o !== undefined) return o;
+  }
+  return undefined;
+}
+
+/** The most entries a project's `workspace/` listing reads when no session metadata is given. */
+export const WORKSPACE_LISTING_BOUND = 10_000;
+
+/** A `workspace/` folder that could not be listed in full, and why (`cli-overlap.ts` `workspaceUnlisted`). */
+export interface Unlisted {
+  readonly folder: string;
+  readonly why: string;
+}
+
+/** `cli-overlap.ts` `workspaceRoots` (its docs), the folder that could not be listed returned, not thrown. */
+export function listWorkspaceRoots(projectDirs: readonly string[], env: PathEnv, sessionRoots?: readonly string[]): { readonly roots: string[] } | { readonly unlisted: Unlisted } {
+  const out: string[] = [];
+  for (const dir of projectDirs) {
+    const ws = env.path.join(dir, "workspace");
+    out.push(ws, env.path.join(ws, "shared"));
+  }
+  if (sessionRoots !== undefined) return { roots: [...out, ...sessionRoots] };
+  for (const dir of projectDirs) {
+    const ws = env.path.join(dir, "workspace");
+    const unlisted = (why: string) => ({ unlisted: { folder: ws, why } });
+    let entries: ReturnType<PathEnv["readdir"]>;
+    try {
+      entries = env.readdir(ws);
+    } catch (e) {
+      return unlisted(`listing it failed: ${String((e as { code?: unknown }).code ?? "error")}`);
+    }
+    if (entries === null) {
+      // Not there (or no folder): no session folder to list. A folder it cannot open is refused.
+      let id;
+      try {
+        id = env.fileId(ws);
+      } catch {
+        return unlisted("it cannot be read");
+      }
+      if (id !== null && !id.isFile) return unlisted("it cannot be opened");
+      continue;
+    }
+    let n = 0;
+    try {
+      for (const e of entries) {
+        if (++n > WORKSPACE_LISTING_BOUND) return unlisted(`more than ${WORKSPACE_LISTING_BOUND} entries`);
+        out.push(env.path.join(ws, e.name));
+      }
+    } catch (e) {
+      return unlisted(`listing it failed: ${String((e as { code?: unknown }).code ?? "error")}`);
+    }
+  }
+  return { roots: out };
 }

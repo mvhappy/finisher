@@ -47,9 +47,13 @@
 //! - `media.svgCheck` v2 (6D Decisions 13 and 29, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.probe` v1 (readiness audit MEDIAIO-2 part 2, cold and single-use): the shallow probe
+//!   of a file whose tables are over `finisherd`'s in-process limit, under an address-space
+//!   limit and the worker's sample limit (`media_probe.rs`).
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
-//!   or a client's commit accepts it (`template_check.rs`).
+//!   or a client's commit accepts it (`template_check.rs`); `media.templateSizeCheck` v1 (#238)
+//!   draws it at a size class a look meets first (`template_check::run_sized`).
 //! - `media.encoderQuality` v1 (6E Task 30, cold): the per-machine quality check of each
 //!   hardware video encoder the probe lists (`encoder_quality.rs`), whose answer `finisherd`
 //!   keeps in its server data for the export's encoder choice.
@@ -89,10 +93,12 @@ mod inputs;
 mod job_sources;
 mod listen;
 mod look;
+mod lottie_sizes;
 mod lotties;
 mod luts;
 mod matte_encode;
 mod mattes;
+mod media_probe;
 mod mix_sources;
 mod mux_audio;
 mod open_cache;
@@ -137,6 +143,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.look", 1),
     KindVersion::new("media.capabilities", 2),
     KindVersion::new("media.probeDeep", 1),
+    KindVersion::new("media.probe", 1),
     KindVersion::new("media.proxy", 1),
     KindVersion::new("media.thumbs", 1),
     KindVersion::new("media.frames", 1),
@@ -146,6 +153,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.shaderCache", 1),
     KindVersion::new("media.svgCheck", 2),
     KindVersion::new("media.templateCheck", 2),
+    KindVersion::new("media.templateSizeCheck", 1),
     KindVersion::new("media.matteEncode", 1),
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
@@ -317,6 +325,7 @@ impl Family for MediaFamily {
             ("media.look", 1) => look::run(job, ctx, &mut self.state),
             ("media.capabilities", 2) => caps::run(job, ctx, &mut self.state),
             ("media.probeDeep", 1) => probe_deep::run(job, ctx, &mut self.state),
+            ("media.probe", 1) => media_probe::run(job, ctx, &self.state, self.warm),
             ("media.proxy", 1) => proxy::run(job, ctx, &mut self.state),
             ("media.thumbs", 1) => thumbs::run(job, ctx, &mut self.state),
             ("media.frames", 1) => frames::run(job, ctx, &mut self.state),
@@ -330,6 +339,7 @@ impl Family for MediaFamily {
             ("media.shaderCache", 1) => shader_cache::run(job),
             ("media.svgCheck", 2) => svg_check::run(job, ctx, self.warm),
             ("media.templateCheck", 2) => template_check::run(job, ctx, self.warm),
+            ("media.templateSizeCheck", 1) => template_check::run_sized(job, ctx, self.warm),
             ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (crate::test_family::matte_producer::KIND, 1) => {

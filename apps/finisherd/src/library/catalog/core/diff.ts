@@ -310,7 +310,8 @@ export function renameCandidate(diff: DiffConn, fileId: Uint8Array | null, dev: 
   return live === undefined ? undefined : { id: live.id, missing: false };
 }
 
-type Full = Record<string, unknown> & { id: number; dirId: number; fp: string | null; fileId: Uint8Array | null };
+/** A row as stored: `fp` in its stored form (`fp-store.ts`), copied as it is. */
+type Full = Record<string, unknown> & { id: number; dirId: number; fp: Uint8Array | string | null; fileId: Uint8Array | null };
 
 /**
  * `target` (a missing row) takes `source`'s path and metadata and keeps its id, first sight,
