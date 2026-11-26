@@ -54,6 +54,7 @@ pub(crate) fn exists(project: &Project, kind: IdKind, id: &str) -> bool {
         IdKind::Transition => tracks(project).any(|t| t.transitions.iter().any(|x| x.id == id)),
         IdKind::Bin => project.bins.contains_key(id),
         IdKind::Effect => items(project).any(|c| c.common.effects.iter().any(|e| e.id == id)),
+        IdKind::Mask => items(project).any(|c| c.common.masks.iter().any(|m| m.id == id)),
         IdKind::Link => items(project).any(|c| c.common.link.as_deref() == Some(id)),
         IdKind::Style => project.styles.contains_key(id),
         IdKind::Keyframe => {

@@ -35,6 +35,20 @@ pub(crate) fn normalize_item(item: &mut Item) -> Result<(), CoreError> {
         fields.push(("mask.feather".into(), &mut m.feather));
         fields.push(("mask.choke".into(), &mut m.choke));
     }
+    for m in &mut c.masks {
+        fields.push((format!("masks.{}.feather", m.id), &mut m.feather));
+        fields.push((format!("masks.{}.choke", m.id), &mut m.choke));
+        if let crate::model::MaskSource::Shape(s) = &mut m.source {
+            let [cx, cy] = &mut s.center;
+            let [w, h] = &mut s.size;
+            fields.push((format!("masks.{}.center[0]", m.id), cx));
+            fields.push((format!("masks.{}.center[1]", m.id), cy));
+            fields.push((format!("masks.{}.size[0]", m.id), w));
+            fields.push((format!("masks.{}.size[1]", m.id), h));
+            fields.push((format!("masks.{}.rotation", m.id), &mut s.rotation));
+            fields.push((format!("masks.{}.radius", m.id), &mut s.radius));
+        }
+    }
     if let Some(a) = &mut c.audio {
         fields.push(("audio.gain".into(), &mut a.gain));
         fields.push(("audio.pan".into(), &mut a.pan));

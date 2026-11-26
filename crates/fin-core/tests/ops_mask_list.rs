@@ -53,8 +53,10 @@ fn move_mask(item: &str, mask: &str, to: u32) -> Op {
 }
 
 fn key(item: &str, path: &str, at: i64, v: Value) -> Op {
-    op(json!({ "op": "keyframe.set", "item": item, "path": path, "at": secs(at),
-               "value": v, "interp": "linear" }))
+    op(
+        json!({ "op": "keyframe.set", "item": item, "path": path, "at": secs(at),
+               "value": v, "interp": { "type": "linear" } }),
+    )
 }
 
 fn set(item: &str, path: &str, v: Value) -> Op {
@@ -195,7 +197,10 @@ fn add_then_drop_restores_keyframes() {
     assert_eq!(keys(&p, "c1"), ["masks.mk1.center", "opacity"]);
     let a = golden_apply(&p, vec![drop_mask("c1", "mk1")]);
     assert_eq!(masks(&a.project, "c1"), json!([]));
-    assert!(json_of(&a.project, "c1").get("masks").is_none(), "omitted when empty");
+    assert!(
+        json_of(&a.project, "c1").get("masks").is_none(),
+        "omitted when empty"
+    );
     assert_eq!(keys(&a.project, "c1"), ["opacity"]);
     assert_eq!(a.inverse.len(), 1);
     assert_eq!(a.inverse[0].name(), "mask.add");
@@ -224,8 +229,14 @@ fn update_keeps_id_and_keyframes() {
     let m = &masks(&a.project, "c1")[0];
     assert_eq!(m["id"], "mk1");
     assert_eq!(m["source"], ellipse);
-    assert_eq!((m["mode"].clone(), m["feather"].clone()), (json!("add"), json!(2.0)));
-    assert_eq!(keys(&a.project, "c1"), ["masks.mk1.feather", "masks.mk1.size"]);
+    assert_eq!(
+        (m["mode"].clone(), m["feather"].clone()),
+        (json!("add"), json!(2.0))
+    );
+    assert_eq!(
+        keys(&a.project, "c1"),
+        ["masks.mk1.feather", "masks.mk1.size"]
+    );
     assert_eq!(a.inverse.len(), 1);
     assert_eq!(a.inverse[0].name(), "mask.update");
 }
@@ -249,7 +260,10 @@ fn move_reorders_and_inverts() {
         code(try_apply(&p, vec![move_mask("c1", "mk3", 3)])),
         "INVALID_RANGE"
     );
-    assert_eq!(code(try_apply(&p, vec![move_mask("c1", "mk9", 0)])), "NOT_FOUND");
+    assert_eq!(
+        code(try_apply(&p, vec![move_mask("c1", "mk9", 0)])),
+        "NOT_FOUND"
+    );
 }
 
 #[test]
@@ -271,7 +285,10 @@ fn legacy_mask_set_is_unchanged() {
     );
     // A list beside it leaves the slot's bytes as they were.
     let b = apply(&a.project, vec![add("c1", "$k", rect())]).project;
-    assert_eq!(json_of(&b, "c1")["mask"], json!({ "matte": "a2", "feather": 3.0 }));
+    assert_eq!(
+        json_of(&b, "c1")["mask"],
+        json!({ "matte": "a2", "feather": 3.0 })
+    );
 }
 
 #[test]
@@ -292,13 +309,18 @@ fn track_mask_on_own_track_is_refused() {
     );
     // Moving the masked item onto its matte track is the same rule on the final graph.
     let m = apply(&p, vec![add("c1", "$k", track_src("t3"))]).project;
-    let mv = op(json!({ "op": "item.move", "item": "c1", "track": "t3", "at": secs(10),
-                         "mode": "overwrite" }));
+    let mv = op(
+        json!({ "op": "item.move", "item": "c1", "track": "t3", "at": secs(10),
+                         "mode": "overwrite" }),
+    );
     assert_eq!(code(try_apply(&m, vec![mv])), "INVALID_OP");
     // So is updating an entry to its own track.
     let other = apply(&p, vec![add("c1", "$k", matte("a2"))]).project;
     let own = json!({ "kind": "track", "track": "t1", "channel": "alpha" });
-    assert_eq!(code(try_apply(&other, vec![update("c1", "mk1", own)])), "INVALID_OP");
+    assert_eq!(
+        code(try_apply(&other, vec![update("c1", "mk1", own)])),
+        "INVALID_OP"
+    );
 }
 
 #[test]
@@ -308,11 +330,15 @@ fn track_mask_cycle_is_refused() {
     let e = try_apply(&p, vec![add("c3", "$k", track_src("t1"))]).unwrap_err();
     assert_eq!(e.code, "MASK_CYCLE");
     let tracks = e.details["tracks"].clone();
+    assert_eq!(e.details["timeline"], "tl1");
     assert_eq!(tracks, json!(["t1", "t3", "t1"]));
     // A disabled entry still counts: the graph is structural.
     let mut off = track_src("t1");
     off["enabled"] = json!(false);
-    assert_eq!(code(try_apply(&p, vec![add("c3", "$k", off)])), "MASK_CYCLE");
+    assert_eq!(
+        code(try_apply(&p, vec![add("c3", "$k", off)])),
+        "MASK_CYCLE"
+    );
 }
 
 #[test]
@@ -322,7 +348,14 @@ fn removing_a_matte_track_in_use_is_refused() {
     let rm = op(json!({ "op": "track.remove", "track": "t3", "withItems": true }));
     let e = try_apply(&p, vec![rm.clone()]).unwrap_err();
     assert_eq!(e.code, "MASK_SOURCE_IN_USE");
-    assert_eq!(e.details, json!({ "item": "c1", "mask": "mk1", "track": "t3" }));
+    assert_eq!(
+        (
+            e.details["item"].clone(),
+            e.details["mask"].clone(),
+            e.details["track"].clone()
+        ),
+        (json!("c1"), json!("mk1"), json!("t3"))
+    );
     // Structural: an internal apply is refused too; after the drop the removal goes.
     assert!(apply_internal(&p, &tx(vec![rm.clone()]), &mut MemIds::after(&p)).is_err());
     let q = apply(&p, vec![drop_mask("c1", "mk1")]).project;
@@ -343,13 +376,20 @@ fn split_copies_masks_and_shifts_their_keyframes() {
     .project;
     let a = golden_apply(
         &p,
-        vec![op(json!({ "op": "item.split", "item": "c1", "offset": secs(2), "id": "$r" }))],
+        vec![op(
+            json!({ "op": "item.split", "item": "c1", "offset": secs(2), "id": "$r" }),
+        )],
     );
     let right = a.project.timelines[0].tracks[0].items[1].id.clone();
     assert_eq!(ids(&a.project, &right), ["mk1"]);
     assert_eq!(masks(&a.project, &right), masks(&a.project, "c1"));
     let k = &json_of(&a.project, &right)["keyframes"]["masks.mk1.radius"];
-    let at: Vec<Value> = k.as_array().unwrap().iter().map(|k| k["at"].clone()).collect();
+    let at: Vec<Value> = k
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["at"].clone())
+        .collect();
     assert!(at.contains(&json!(secs(1))), "{k}");
 }
 
@@ -375,7 +415,11 @@ fn param_set_on_a_mask_path() {
     assert_eq!(m[0]["feather"], json!(7.5));
     assert_eq!(m[0]["source"]["center"], json!([0.4, 0.6]));
     assert_eq!(
-        (m[1]["mode"].clone(), m[1]["enabled"].clone(), m[1]["invert"].clone()),
+        (
+            m[1]["mode"].clone(),
+            m[1]["enabled"].clone(),
+            m[1]["invert"].clone()
+        ),
         (json!("subtract"), json!(false), json!(true))
     );
     let bad = try_apply(&p, vec![set("c1", "masks.mk1.feather", json!(-1.0))]);
@@ -400,9 +444,19 @@ fn update_to_another_kind_drops_shape_keys_and_undo_restores_them() {
         ],
     )
     .project;
-    let a = golden_apply(&p, vec![update("c1", "mk1", json!({ "kind": "matte", "matte": "a2" }))]);
+    let a = golden_apply(
+        &p,
+        vec![update(
+            "c1",
+            "mk1",
+            json!({ "kind": "matte", "matte": "a2" }),
+        )],
+    );
     assert_eq!(keys(&a.project, "c1"), ["masks.mk1.choke"]);
-    assert_eq!(masks(&a.project, "c1")[0]["source"], json!({ "kind": "matte", "matte": "a2" }));
+    assert_eq!(
+        masks(&a.project, "c1")[0]["source"],
+        json!({ "kind": "matte", "matte": "a2" })
+    );
     assert_eq!(masks(&a.project, "c1")[0]["mode"], json!("add"));
 }
 
@@ -415,7 +469,10 @@ fn mask_on_an_audio_item_is_refused() {
     )
     .project;
     let audio = p.timelines[0].tracks[1].items[0].id.clone();
-    assert_eq!(code(try_apply(&p, vec![add(&audio, "$k", rect())])), "INVALID_OP");
+    assert_eq!(
+        code(try_apply(&p, vec![add(&audio, "$k", rect())])),
+        "INVALID_OP"
+    );
 }
 
 #[test]
@@ -424,8 +481,10 @@ fn track_restore_that_closes_a_cycle_is_refused() {
     // Timeline tl2 with video tracks t4, t5, a clip on each, the one on t4 masked by t5.
     let p = apply(
         &p,
-        vec![op(json!({ "op": "timeline.add", "id": "$tl", "name": "Two", "rate": "30",
-                         "resolution": { "width": 1920, "height": 1080 } }))],
+        vec![op(
+            json!({ "op": "timeline.add", "id": "$tl", "name": "Two", "rate": "30",
+                         "resolution": { "width": 1920, "height": 1080 } }),
+        )],
     )
     .project;
     let tl2 = p.timelines[1].id.clone();
@@ -454,12 +513,24 @@ fn track_restore_that_closes_a_cycle_is_refused() {
         p.timelines[1].tracks[1].items[0].id.clone(),
     );
     // A track mask of another timeline's track is refused.
-    assert_eq!(code(try_apply(&p, vec![add(&px, "$k", track_src("t3"))])), "INVALID_OP");
+    assert_eq!(
+        code(try_apply(&p, vec![add(&px, "$k", track_src("t3"))])),
+        "INVALID_OP"
+    );
     let p = apply(&p, vec![add(&px, "$k", track_src(&y))]).project;
     // Remove the timeline, then tamper its restore so the clip on y is masked by x: a cycle.
-    let gone = apply(&p, vec![op(json!({ "op": "timeline.remove", "timeline": tl2 }))]);
+    let gone = apply(
+        &p,
+        vec![op(json!({ "op": "timeline.remove", "timeline": tl2 }))],
+    );
     let mut restore = serde_json::to_value(&gone.inverse[0]).unwrap();
-    let back = |r: &Value| apply_internal(&gone.project, &tx(vec![op(r.clone())]), &mut MemIds::after(&gone.project));
+    let back = |r: &Value| {
+        apply_internal(
+            &gone.project,
+            &tx(vec![op(r.clone())]),
+            &mut MemIds::after(&gone.project),
+        )
+    };
     assert!(back(&restore).is_ok(), "the untampered restore applies");
     let tracks = restore["timeline"]["tracks"].as_array_mut().unwrap();
     let ty = tracks.iter_mut().find(|t| t["id"] == json!(y)).unwrap();
@@ -470,10 +541,19 @@ fn track_restore_that_closes_a_cycle_is_refused() {
     // A track restore whose item masks by the restored track itself is the own-track rule.
     let q = apply(&p, vec![drop_mask(&px, "mk1")]).project;
     let q = apply(&q, vec![add(&qy, "$k", track_src(&x))]).project;
-    let gone = apply(&q, vec![op(json!({ "op": "track.remove", "track": y, "withItems": true }))]);
+    let gone = apply(
+        &q,
+        vec![op(
+            json!({ "op": "track.remove", "track": y, "withItems": true }),
+        )],
+    );
     let mut restore = serde_json::to_value(&gone.inverse[0]).unwrap();
     restore["track"]["items"][0]["masks"][0]["source"]["track"] = json!(y);
-    let r = apply_internal(&gone.project, &tx(vec![op(restore)]), &mut MemIds::after(&gone.project));
+    let r = apply_internal(
+        &gone.project,
+        &tx(vec![op(restore)]),
+        &mut MemIds::after(&gone.project),
+    );
     assert_eq!(code(r), "INVALID_OP");
 }
 
@@ -483,12 +563,26 @@ fn unknown_source_kind_is_kept_verbatim() {
     let later = json!({ "kind": "bezier", "points": [[0, 0], [1, 1]], "closed": true });
     let entry = json!({ "source": later });
     // A client may not add a kind this build does not know ...
-    assert_eq!(code(try_apply(&p, vec![add("c1", "$k", entry.clone())])), "INVALID_OP");
+    assert_eq!(
+        code(try_apply(&p, vec![add("c1", "$k", entry.clone())])),
+        "INVALID_OP"
+    );
     // ... but a record or an undo that carries one applies, and keeps its bytes.
-    let a = apply_internal(&p, &tx(vec![add("c1", "mk1", entry)]), &mut MemIds::after(&p)).unwrap();
-    assert_eq!(masks(&a.project, "c1"), json!([{ "id": "mk1", "source": later }]));
+    let a = apply_internal(
+        &p,
+        &tx(vec![add("c1", "mk1", entry)]),
+        &mut MemIds::after(&p),
+    )
+    .unwrap();
+    assert_eq!(
+        masks(&a.project, "c1"),
+        json!([{ "id": "mk1", "source": later }])
+    );
     let item: Item = serde_json::from_value(json_of(&a.project, "c1")).unwrap();
-    assert_eq!(serde_json::to_value(&item).unwrap()["masks"][0]["source"], later);
+    assert_eq!(
+        serde_json::to_value(&item).unwrap()["masks"][0]["source"],
+        later
+    );
     // Its common params still set; it is dropped like any entry.
     let b = golden_apply(&a.project, vec![set("c1", "masks.mk1.feather", json!(1.0))]);
     golden_apply(&b.project, vec![drop_mask("c1", "mk1")]);

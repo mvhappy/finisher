@@ -49,6 +49,7 @@ fn kind_name(kind: IdKind) -> &'static str {
         IdKind::Style => "style",
         IdKind::Keyframe => "keyframe",
         IdKind::Generator => "generator",
+        IdKind::Mask => "mask",
     }
 }
 

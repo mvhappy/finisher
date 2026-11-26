@@ -217,6 +217,13 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("track.closeRange"),
     // #720: a `tx` result's reader floor (`CommandOut::Tx.minSchemaVersion`).
     TX_FLOOR,
+    // Model schema 12 (arch D47, #314; additive): an item's mask list (`Common.masks`) and its
+    // ops.
+    Feature::Model("mask.add"),
+    Feature::Model("mask.update"),
+    Feature::Model("mask.move"),
+    Feature::Model("mask.drop"),
+    Feature::Model("common.masks"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

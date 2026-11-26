@@ -210,7 +210,8 @@ mod tests {
 
     /// A schema bump decides whether its step is an identity for client txs: the table names
     /// every step from 2 up to 7, 8 → 9 is left out on purpose (a client-op step reads it,
-    /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316) is in; a new step fails
+    /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316), 10 → 11 and 11 → 12
+    /// (additive, #314) are in; a new step fails
     /// here until it is decided. The test-only skew step past the real ones (#317) is decided
     /// by its own tests in [`super::steps`] and [`super::client_ops`].
     #[test]
@@ -221,13 +222,13 @@ mod tests {
             .copied()
             .filter(|&v| v < real)
             .collect();
-        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10]);
-        assert_eq!(real, 11, "decide the step from {}", real - 1);
+        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9, 10, 11]);
+        assert_eq!(real, 12, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        // A tx at 9 or 10 is one at 11; every older schema crosses the non-identity step
+        // A tx at 9, 10 or 11 is one at 12; every older schema crosses the non-identity step
         // from 8.
         #[cfg(not(feature = "test-skew-breaking"))]
-        assert!(client_tx_upgrades(9) && client_tx_upgrades(10));
+        assert!(client_tx_upgrades(9) && client_tx_upgrades(10) && client_tx_upgrades(11));
         assert!((1..9).all(|v| !client_tx_upgrades(v)));
         assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }

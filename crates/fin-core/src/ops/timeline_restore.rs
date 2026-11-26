@@ -74,6 +74,8 @@ pub(crate) fn apply(
         ..src.clone()
     };
     project.timelines.insert(index, timeline);
+    // The track-matte graph after the op (arch D47).
+    crate::ops::util::masks::check_graph(project, [src.id.as_str()])?;
     Ok(vec![
         TimelineRemove {
             timeline: src.id.clone(),

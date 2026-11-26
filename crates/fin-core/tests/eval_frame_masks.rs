@@ -89,9 +89,19 @@ fn masks_resolve_in_list_order_after_the_legacy_mask() {
 
 #[test]
 fn track_matte_is_planned_once_per_instance() {
-    let user1 = with_masks(clip("c1", secs(0), secs(0), secs(5)), json!([track_mask("mk1", "t3")]));
-    let user2 = with_masks(clip("c4", secs(0), secs(0), secs(5)), json!([track_mask("mk2", "t3")]));
-    let mut matte = track("t3", TrackKind::Video, vec![clip("c3", secs(0), secs(7), secs(5))]);
+    let user1 = with_masks(
+        clip("c1", secs(0), secs(0), secs(5)),
+        json!([track_mask("mk1", "t3")]),
+    );
+    let user2 = with_masks(
+        clip("c4", secs(0), secs(0), secs(5)),
+        json!([track_mask("mk2", "t3")]),
+    );
+    let mut matte = track(
+        "t3",
+        TrackKind::Video,
+        vec![clip("c3", secs(0), secs(7), secs(5))],
+    );
     matte.mute = true;
     let p = project_with(vec![timeline(
         "tl1",
@@ -129,24 +139,42 @@ fn track_matte_is_planned_once_per_instance() {
 
 #[test]
 fn nested_timeline_twice_at_two_times_has_two_matte_plans() {
-    let user = with_masks(clip("c8", secs(0), secs(0), secs(20)), json!([track_mask("mk1", "t9")]));
+    let user = with_masks(
+        clip("c8", secs(0), secs(0), secs(20)),
+        json!([track_mask("mk1", "t9")]),
+    );
     let inner = timeline(
         "tl2",
         vec![
             track("t8", TrackKind::Video, vec![user]),
-            track("t9", TrackKind::Video, vec![clip("c9", secs(0), secs(10), secs(20))]),
+            track(
+                "t9",
+                TrackKind::Video,
+                vec![clip("c9", secs(0), secs(10), secs(20))],
+            ),
         ],
     );
     let outer = timeline(
         "tl1",
         vec![
-            track("t1", TrackKind::Video, vec![nested("n1", secs(0), secs(5), "tl2", secs(0))]),
-            track("t2", TrackKind::Video, vec![nested("n2", secs(0), secs(5), "tl2", secs(3))]),
+            track(
+                "t1",
+                TrackKind::Video,
+                vec![nested("n1", secs(0), secs(5), "tl2", secs(0))],
+            ),
+            track(
+                "t2",
+                TrackKind::Video,
+                vec![nested("n2", secs(0), secs(5), "tl2", secs(3))],
+            ),
         ],
     );
     let p = project_with(vec![outer, inner]);
     let v = plan(&p, secs(1));
-    assert!(v.get("mattes").is_none(), "the root timeline has no track matte");
+    assert!(
+        v.get("mattes").is_none(),
+        "the root timeline has no track matte"
+    );
     let times: Vec<Value> = v["layers"]
         .as_array()
         .unwrap()
@@ -195,7 +223,11 @@ fn disabled_mask_is_absent() {
         "tl1",
         vec![
             track("t1", TrackKind::Video, vec![c]),
-            track("t3", TrackKind::Video, vec![clip("c3", secs(0), secs(0), secs(5))]),
+            track(
+                "t3",
+                TrackKind::Video,
+                vec![clip("c3", secs(0), secs(0), secs(5))],
+            ),
         ],
     )]);
     let v = plan(&p, secs(1));
@@ -206,7 +238,10 @@ fn disabled_mask_is_absent() {
         .map(|m| m["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["mk2"]);
-    assert!(v.get("mattes").is_none(), "a disabled track mask plans no matte");
+    assert!(
+        v.get("mattes").is_none(),
+        "a disabled track mask plans no matte"
+    );
     // All disabled: no `masks` key at all, the plan's bytes as without the list.
     let mut q = p.clone();
     let mut bare = p.clone();

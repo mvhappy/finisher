@@ -201,6 +201,11 @@ fn the_host_announces_the_built_rows() {
             "model:track.closeRange",
             // #720: the host reads a `tx` result's `minSchemaVersion`.
             "wire:tx.minSchemaVersion",
+            "model:mask.add",
+            "model:mask.update",
+            "model:mask.move",
+            "model:mask.drop",
+            "model:common.masks",
         ])
     );
 }

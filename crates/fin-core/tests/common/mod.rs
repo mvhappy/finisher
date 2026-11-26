@@ -3,6 +3,7 @@
 
 pub mod gen4c;
 pub mod ids_json;
+pub mod mask_list;
 pub mod memlog;
 pub mod moves;
 pub mod stale;
