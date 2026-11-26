@@ -3977,7 +3977,7 @@
               "type": "string"
             },
             "minSchemaVersion": {
-              "description": "The oldest model schema that reads these ops (#720, owner ruling option 1): the\nfloor the SDKs stamp beside `schema_version` (`fin_core::upgrade::floor_for` of it),\nso a host one step behind the plugin that meets it reads the ops strictly and\ncommits them at its own version. Absent: `schema_version` itself.",
+              "description": "The oldest model schema that reads these ops (#720, owner ruling option 1),\n`fin_core::upgrade::floor_for` of `schema_version`: a host one step behind the plugin\nthat meets it reads the ops strictly and commits them at its own version. The SDKs\nset it only for a host announcing [`crate::features::TX_FLOOR`] (one built before it\nrefuses the key); absent: `schema_version` itself.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"

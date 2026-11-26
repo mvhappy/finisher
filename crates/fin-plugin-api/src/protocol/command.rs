@@ -47,6 +47,7 @@ pub enum CommandOut {
         /// that meets it reads the ops strictly and commits them at its own version. The SDKs
         /// set it only for a host announcing [`crate::features::TX_FLOOR`] (one built before it
         /// refuses the key); absent: `schema_version` itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         min_schema_version: Option<u32>,
     },
     /// Data returned to the caller as is.
