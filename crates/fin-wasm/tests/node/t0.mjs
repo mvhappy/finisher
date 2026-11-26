@@ -58,6 +58,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 
   test("node_session_exports_present", () => {
     assert.equal(typeof wasm.version(), "string");
+    assert.equal(typeof wasm.schemaVersion(), "number", "the model schema the build writes at (#720)");
     assert.equal(typeof wasm.Session, "function", "the main build exports the Session class");
     assert.equal(typeof wasm.Session.fromSnapshot, "function");
     for (const m of ["apply", "frameJson", "frameHash", "audioJson", "audioHash", "stateHash", "free"]) {

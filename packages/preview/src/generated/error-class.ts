@@ -109,6 +109,7 @@ export const ERROR_CLASS = {
   DPOP_NONCE: "denied",
   DUPLICATE_ID: "validation",
   DUPLICATE_PLACEHOLDER: "validation",
+  EDIT_TOO_NEW: "validation",
   EGRESS_DENIED: "denied",
   EGRESS_NOT_HTTPS: "denied",
   EGRESS_PRIVATE_ADDRESS: "denied",

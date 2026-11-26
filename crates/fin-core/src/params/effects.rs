@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::CoreError;
-use crate::params::check::unknown;
+use crate::params::check::{spec_only, unknown};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope, audio_effects};
 
 const VISUAL: &[&str] = &["colorAdjust", "lut", "blur"];
@@ -215,12 +215,12 @@ pub(super) fn find(
         if param == "enabled" {
             return Ok(&PACK_ENABLED);
         }
-        return Err(
+        return Err(spec_only(
             CoreError::new("PARAM_UNKNOWN", format!("no effect kind {kind}"))
                 .with_details(json!({ "reason": "notYet", "path": param, "kind": kind,
                                       "alternatives": KINDS }))
                 .with_fix(format!("use an effect kind: {}", KINDS.join(", "))),
-        );
+        ));
     }
     let name = param
         .strip_prefix(kind)
@@ -230,10 +230,10 @@ pub(super) fn find(
         return Ok(s);
     }
     let candidates: Vec<String> = params_of(kind).map(&show).collect();
-    Err(unknown(
+    Err(spec_only(unknown(
         format!("a {kind} effect has no parameter {name}"),
         &show(name),
         json!({ "kind": kind }),
         &candidates,
-    ))
+    )))
 }
