@@ -414,6 +414,8 @@ pub(crate) fn check(
         class: row.class,
         codec: row.codec,
         adapter: row.adapter,
+        // What the check ran under: the row's, read for this check (`caps::kept_live`, #285).
+        env_id: row.env_id.clone(),
         pass: v.pass,
         worst: v.worst,
         fps: v.fps,
@@ -458,7 +460,13 @@ pub(crate) fn checks(
     params: &EncoderQualityParams,
 ) -> Result<EncoderQualityResult, JobError> {
     super::caps::probe_gpu(warm)?;
-    let report = super::caps::kept(&mut warm.report, || fin_codecs::probe::probe(&warm.probe));
+    // The environment each check runs under is read now, never the kept report's (#285).
+    let report = super::caps::kept_live(
+        &mut warm.report,
+        &warm.probe,
+        || fin_codecs::probe::probe(&warm.probe),
+        fin_codecs::quality_env,
+    );
     let mut checks = Vec::new();
     let cancel = warm.sources.cancel();
     for row in targets(&report.encoders, params) {

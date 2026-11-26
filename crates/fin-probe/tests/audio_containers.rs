@@ -207,10 +207,10 @@ fn probe_truncated_audio_typed() {
 
 /// The version moved on from the integration value this task found (7, MEDIAIO's edit lists):
 /// audio containers changed the probe's output, so every catalogued file is probed again (5D).
-/// 9 since Apple's AAC files (`tests/audio_apple.rs`).
+/// 9 since Apple's AAC files (`tests/audio_apple.rs`), 10 since #224's worker limit.
 #[test]
 fn probe_version_bumped() {
-    assert_eq!(PROBE_VERSION, 7 + 2);
+    assert_eq!(PROBE_VERSION, 7 + 3);
 }
 
 /// MP3 rows from the fixture cache (`FIN_MEDIA_FIXTURES`): every `*.mp3` there probes as media

@@ -11,6 +11,8 @@ export declare const testHooks:
         path: string,
         opts?: { seconds?: number; fps?: number; audio?: boolean; sampleRate?: number },
       ): void;
+      /** Writes an export of `frames` frames as a render worker writes one (AV1 320x180 at 30000/1001 fps, Opus) to the new file `path`; returns the worker's report of it (#778). */
+      writeExportFixture(path: string, frames: number): import("@finisher/core-types").ExportReport;
       /** macOS: the paths process `pid` holds open or mapped (`proc_pidinfo`); throws `IO_ERROR` when they cannot be read, and elsewhere. */
       heldPaths(pid: number): string[];
       /** While `hang` is true the stat of library root `root` blocks, as on a dead hard mount. */
@@ -43,6 +45,8 @@ export declare const testHooks:
       commitFail(errno: number): void;
       /** Every no-replace rename and hard link fails, process-wide, as on a volume with neither (6E Task 13 review). */
       commitNoLinks(on: boolean): void;
+      /** `Engine.sweepMattes`' floor on `minAgeS`, process-wide: `seconds`, or the production floor (60) again when negative (#363). */
+      matteSweepFloor(seconds: number): void;
       buildRegistry(dir: string, keysDir: string, specJson: string): string;
       /** Publishes more packages, yanks and advisories (the same spec) to a built registry. */
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;

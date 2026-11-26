@@ -1,15 +1,14 @@
 //! The settings edits' `resolved` parts and `style ls` (arch D54 outputs, #325 Task 4b):
 //! `param`, `keyframe`, `effect`, `mask`, `caption` and `style`. A caption's or a style's
 //! write carries `fonts`, the pins the server planned for it (plan 4C Decision 35). Values of
-//! the project model that take unknown keys (`fin_core`'s `ParamValue`, `Interp`, `Mask` and
-//! `SafeArea`) are `Value`, named in the docs.
+//! the project model are `fin_core`'s types; a `ParamValue` (untagged by design) is a stored
+//! type, typed by its reference and outside the conventions' member rules (#740).
 
 use std::collections::BTreeMap;
 
 use fin_core::Rational;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::super::item::out::resolved;
 
@@ -19,7 +18,7 @@ resolved! {
     FontsEcho {
         pub planned: Vec<PlannedPin>,
         #[serde(default)]
-        pub notes: Option<Vec<Value>>,
+        pub notes: Option<Vec<fin_core::CoreError>>,
         #[serde(default)]
         pub measured: Option<bool>,
     }
@@ -30,14 +29,16 @@ resolved! {
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
-        pub font_source: crate::registry_output::Object,
+        pub font_source: fin_core::FontSource,
     }
 
     /// `param.set`: `value` is `fin_core`'s `ParamValue` (`null` for `--reset`).
     ParamSet {
         pub item: String,
         pub path: String,
-        pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, schema_with = "crate::registry_output::stored_or_null::<fin_core::ParamValue>")]
+        pub value: Option<fin_core::ParamValue>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub unit: Option<String>,
@@ -54,8 +55,10 @@ resolved! {
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
-        pub value: Value,
-        pub interp: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, schema_with = "crate::registry_output::stored_or_null::<fin_core::ParamValue>")]
+        pub value: Option<fin_core::ParamValue>,
+        pub interp: fin_core::Interp,
     }
 
     /// `keyframe.remove`.
@@ -78,7 +81,8 @@ resolved! {
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub index: Option<u32>,
-        pub params: BTreeMap<String, Value>,
+        #[schemars(extend("x-stored" = true))]
+        pub params: BTreeMap<String, fin_core::ParamValue>,
     }
 
     /// `effect.remove`.
@@ -97,7 +101,7 @@ resolved! {
     /// `mask.set`: `mask` is `fin_core`'s `Mask`.
     MaskSet {
         pub item: String,
-        pub mask: Value,
+        pub mask: fin_core::Mask,
     }
 
     /// `mask.remove`.
@@ -106,7 +110,7 @@ resolved! {
     }
 
     /// `caption.import`: the caption items made (`blocks` of them, overwriting), the words
-    /// read and an SRT's warnings.
+    /// read and an SRT's warnings, or the transcript they came from.
     CaptionImport {
         pub track: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
@@ -119,6 +123,12 @@ resolved! {
         pub blocks: usize,
         #[serde(default)]
         pub warnings: Option<Vec<SrtWarning>>,
+        /// `--from-transcript` (8C Task 20a): the clip and the transcript's words imported.
+        #[serde(default)]
+        pub from_transcript: Option<super::super::transcript::out::FromTranscript>,
+        /// `noop` when the clip shows no word (nothing imported).
+        #[serde(default)]
+        pub outcome: Option<String>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
     }
@@ -172,7 +182,8 @@ resolved! {
         pub style: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
-        pub overrides: Option<BTreeMap<String, Value>>,
+        #[schemars(extend("x-stored" = true))]
+        pub overrides: Option<BTreeMap<String, fin_core::ParamValue>>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
     }
@@ -185,9 +196,10 @@ resolved! {
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub from: Option<String>,
-        pub set: BTreeMap<String, Value>,
+        #[schemars(extend("x-stored" = true))]
+        pub set: BTreeMap<String, fin_core::ParamValue>,
         #[serde(default)]
-        pub safe_area: Option<Value>,
+        pub safe_area: Option<fin_core::SafeArea>,
         #[serde(default)]
         pub origin: Option<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
@@ -211,9 +223,11 @@ resolved! {
     StyleSet {
         pub style: String,
         pub path: String,
-        pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, schema_with = "crate::registry_output::stored_or_null::<fin_core::ParamValue>")]
+        pub value: Option<fin_core::ParamValue>,
         #[serde(default)]
-        pub safe_area: Option<Value>,
+        pub safe_area: Option<fin_core::SafeArea>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub font: Option<String>,
@@ -247,7 +261,7 @@ resolved! {
         pub max_chars: u32,
         pub max_lines: u32,
         #[serde(default)]
-        pub safe_area: Option<Value>,
+        pub safe_area: Option<fin_core::SafeArea>,
         #[serde(default)]
         pub origin: Option<String>,
         #[serde(default)]

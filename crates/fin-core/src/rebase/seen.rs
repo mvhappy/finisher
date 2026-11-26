@@ -1,9 +1,9 @@
 //! The seen-rev judgment (arch D41, #303; sub-project 4 §4.3). A write whose author last read
 //! the branch at `seenRev` is judged over the window `(w, head]`, `w = min(seenRev, baseRev)`,
 //! against the records of other authors there ([`super::Judge`], `seen_judge`). A record of
-//! the write's own author that was judged, or (no copy) that has no compared record below it
-//! in the window, only moves the frame; any other record of hers is compared as another
-//! author's ([`own_frames`], #746).
+//! the write's own author that was judged, or (no copy, or her own copy of a judged edit of
+//! hers) that has no compared record below it in the window, only moves the frame; any other
+//! record of hers is compared as another author's ([`own_frames`], #746, #760).
 //!
 //! The judgment compares states, not diffs: each op's reads (`seen_reads`: the entities it
 //! writes or uses, its positions and list slot) before and after each record
@@ -54,6 +54,9 @@ pub struct Window<'a> {
     pub after: &'a [CommittedTx],
     /// The mode the tx was applied in; `None`: inferred from its ops.
     pub mode: Option<ApplyMode>,
+    /// Per record (`before`, then `after`), whether it is her own copy ([`own_frames`]);
+    /// empty: none is.
+    pub own_copies: &'a [bool],
 }
 
 /// `Conflict.details.since`: the other author's record a seen-rev conflict names, with the
@@ -88,24 +91,41 @@ pub(super) struct Hit {
 }
 
 /// Per record of `records` (the window, in rev order), whether it only moves the frame of
-/// `author`, ours' author, and is never compared (#746): a record of hers that was judged (it
-/// carries `seenRev`: the store judges every write that does, and any planner that re-runs or
-/// rebases a record drops it, `history::copied_intent`), or one with no compared record below
-/// it in the window, which met nothing she had not seen. Never a copy (a merge or a
-/// cherry-pick): it carries another author's change whoever made it. Any other record of hers
-/// (an undo or redo above a compared record, a copy) is compared as another author's would be.
-/// The store's cursor stops below the first compared record (`seenThrough`), so the content
-/// of such a record is never taken as seen.
-pub fn own_frames(author: &str, records: &[&CommittedTx]) -> Vec<bool> {
+/// `author`, ours' author, and is never compared (#746, #760): a record of hers that was judged
+/// (it carries `seenRev`: the store judges every write that does, and any planner that re-runs
+/// or rebases a record drops it, `history::copied_intent`), or one with no compared record
+/// below it in the window, which met nothing she had not seen. A copy (a merge or a
+/// cherry-pick) is one only when it is her own copy (`own_copies[i]`, the store's finding: it
+/// re-ran an `edit` record of hers that carries `seenRev`, `branch::seen_window`), and then
+/// only by the second clause, as her undo: never by the first. Any other record of hers (an
+/// undo, redo or own copy above a compared record, a copy not her own) is compared as another
+/// author's would be. `own_copies` is aligned to `records`; empty: no copy is her own. The
+/// store's cursor stops below the first compared record (`seenThrough`), so the content of
+/// such a record is never taken as seen. A `branch` or `branchSet` record (no ops) is a frame
+/// for every author.
+pub fn own_frames(author: &str, records: &[&CommittedTx], own_copies: &[bool]) -> Vec<bool> {
     let mut compared = false;
     records
         .iter()
-        .map(|c| {
+        .enumerate()
+        .map(|(i, c)| {
             let copy = matches!(
                 c.link.as_deref(),
                 Some(Link::Merge { .. } | Link::CherryPick { .. })
             );
-            let frame = c.tx.author == author && !copy && (c.tx.seen_rev.is_some() || !compared);
+            // A `branch` or `branchSet` record carries no ops: a frame for every author
+            // (spec 4 §4.9.2 "Seen-rev").
+            let meta = matches!(
+                c.link.as_deref(),
+                Some(Link::Branch { .. } | Link::BranchSet { .. })
+            );
+            let frame = meta
+                || (c.tx.author == author
+                    && if copy {
+                        own_copies.get(i).copied().unwrap_or(false) && !compared
+                    } else {
+                        c.tx.seen_rev.is_some() || !compared
+                    });
             compared |= !frame;
             frame
         })
@@ -237,6 +257,7 @@ fn conflict(tx_id: &str, c: &CommittedTx, h: Hit, own: bool) -> Conflict {
 }
 
 /// The fix of a conflict naming a record of the write's own author ([`own_frames`]): her
-/// undo, redo or copy, never judged, ran over changes she had not read.
-const OWN_FIX: &str = "your own undo, redo or copy (details.since) ran over changes you had not \
-    read; read the branch again and decide";
+/// undo, redo or copy, never judged, ran over changes she had not read, or her copy re-ran a
+/// change that was not her own judged edit.
+const OWN_FIX: &str = "your own undo, redo or copy (details.since) ran over or brought changes \
+    you had not read; read the branch again and decide";

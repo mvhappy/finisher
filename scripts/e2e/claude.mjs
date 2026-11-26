@@ -58,6 +58,19 @@ function refused(r, status, code, what) {
   return r.json.error;
 }
 
+// The "claude" scenario (scripts/e2e/claude*.mjs) runs Claude Code sessions from the console with
+// `fake-claude` as the CLI (`agents.claudeCode.path`, laid out as `claude/versions/<v>`): `agent
+// providers` and a `provider signin` that runs nothing, an `ask tool:Bash(curl *)` rule answered by a
+// person, edits through `fin` on the session's branch, a steer held for the next turn, an interrupt,
+// a restart mid-call and a resume that refuses the re-asked call (no repeated commit), an account
+// change that refuses the next start until confirmed, a budget stop whose approval gates the next
+// turn, the credential revoked at the end and the leak grep. On Linux it runs again under the
+// launcher (`FIN_TEST_SANDBOX_READY=agent`, the test-hooks fin-node; `FIN_REQUIRE_LANDLOCK=1` fails
+// instead of skipping where the profile cannot be enforced) (plan 7D Task 16).
+// Builds the fake Claude Code CLI it runs as `agents.claudeCode.path`; it runs twice (direct, then
+// under the launcher), so it has twice the deadline.
+export const SCENARIO = { order: 180, builds: [["cargo", ["build", "--release", "-p", "fin-agent-fakes", "--bin", "fake-claude"]]], deadlineFactor: 2 };
+
 export async function run() {
   if (process.platform === "win32") {
     log("SKIP claude: the fake CLI runs its commands through /bin/sh");

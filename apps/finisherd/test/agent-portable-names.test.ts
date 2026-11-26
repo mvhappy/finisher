@@ -9,15 +9,11 @@ import { join } from "node:path";
 import type { Rule } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { scopesOf, subjectOf } from "../src/agent/approvals.ts";
+import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
 import { cardPortable, expandPortable, isPortable, originOf, portableAt, portableName, portableNameIn, portablePath } from "../src/agent/portable-names.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { PROJECT_STATE } from "../src/project-state.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-holdProbeClock();
 
 const ALL = ["session", "projectLocal", "project"];
 const LOCAL = ["session", "projectLocal"];
@@ -265,9 +261,19 @@ describe("portableAt with the session's workspace (#687 P4)", () => {
     expect(await portableAt(`tool:Read(${join(proj, "docs", "p.md")})`, proj, process.platform, ws)).toBe("tool:Read(${project}/docs/p.md)");
     expect(await portableAt(`tool:Read(${join(proj, "workspace", "S2", "b.md")})`, proj, process.platform, ws)).toBeUndefined();
   });
-  test("a workspace that does not resolve names nothing", async () => {
+  test("a workspace that is gone names with the project root only (#763); one that fails otherwise names nothing", async () => {
     rmSync(ws, { recursive: true, force: true });
-    expect(await portableAt(`tool:Read(${join(proj, "docs", "p.md")})`, proj, process.platform, ws)).toBeUndefined();
+    expect(await portableAt(`tool:Read(${join(proj, "docs", "p.md")})`, proj, process.platform, ws)).toBe("tool:Read(${project}/docs/p.md)");
+    // The sessions folder and the refused `workspace` segment keep other sessions' files, and the gone workspace's, unnamed.
+    expect(await portableAt(`tool:Read(${join(proj, "workspace", "S2", "b.md")})`, proj, process.platform, ws)).toBeUndefined();
+    expect(await portableAt(`tool:Read(${join(ws, "docs", "a.md")})`, proj, process.platform, ws)).toBeUndefined();
+    const base = hostEnv();
+    const refuse = (): never => {
+      throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    };
+    const denied: PathEnv = { ...base, realpath: (p: string) => (p === ws ? refuse() : base.realpath(p)) };
+    mkdirSync(ws);
+    expect(await portableAt(`tool:Read(${join(proj, "docs", "p.md")})`, proj, denied, ws)).toBeUndefined();
   });
   test("a retargeted workspace link: the name follows the real path (moved since, so another name)", async () => {
     const other = join(dir, "elsewhere");

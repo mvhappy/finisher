@@ -61,6 +61,10 @@ export class MediaCache {
     return call(this.#native.pin(key, holder));
   }
 
+  discard(key) {
+    return call(this.#native.discard(key));
+  }
+
   unpin(key, holder) {
     return call(this.#native.unpin(key, holder));
   }

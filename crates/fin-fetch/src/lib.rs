@@ -7,9 +7,12 @@
 //! - [`Http`]: `ureq` over `rustls` (`ring`, the OS trust store). Fonts use it as 4C built it
 //!   (proxies from the environment, `ureq`'s redirects, lenient retries). With a
 //!   [`ModelPolicy`] (opt-in, models only) it goes direct, follows at most
-//!   [`MAX_REDIRECTS`] `https` hops itself and checks each one's origin, connects only to the
-//!   public unicast addresses its own resolver checked ([`private_reason`]), and fails at once
-//!   on any status but `200`/`206` or a `Content-Range` that is not exactly the rest of the file.
+//!   [`MAX_REDIRECTS`] `https` hops itself and checks each one's origin; directly, it connects
+//!   only to the public unicast addresses its own resolver checked ([`private_reason`]); through
+//!   an HTTPS proxy ([`ProxySettings`]) it asks `CONNECT <host>:<port>` by name after a local
+//!   lookup that refuses any non-public answer (and goes on by name when it gets none); it fails
+//!   at once on any status but `200`/`206` or a `Content-Range` that is not exactly the rest of
+//!   the file.
 //! - [`download_with_retry`]: retries what [`Failure::retry`] allows, waiting the backoff
 //!   between attempts and resuming from `part.json`.
 
@@ -17,6 +20,7 @@ mod address;
 mod download;
 mod http;
 mod policy;
+mod proxy;
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -31,12 +35,14 @@ pub use download::{Target, download, download_with_retry, json_path, part_path};
 pub use http::{Body, Http, HttpOptions};
 #[cfg(feature = "test-hooks")]
 pub use policy::TestHooks;
-pub use policy::{MAX_REDIRECTS, ModelPolicy, Origins};
+pub use policy::{LOCAL_LOOKUP, MAX_REDIRECTS, ModelPolicy, Origins};
+pub use proxy::{NoProxy, Proxies, ProxySettings};
 
 /// Why a request or a download failed, and whether another attempt may succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
-    /// A short camelCase reason (`http500`, `network`, `insecureUrl`, `privateAddress`, …).
+    /// A short camelCase reason (`http500`, `network`, `insecureUrl`, `privateAddress`,
+    /// `proxy`, `proxyAuth`, `proxyConfig`, …).
     pub reason: String,
     pub message: String,
     pub retry: bool,
@@ -53,8 +59,8 @@ impl Failure {
 
     /// The model manager's error for this failure (plan 8C Global Constraints):
     /// `MODEL_HASH_MISMATCH {model}` for a body with another digest, else
-    /// `MODEL_DOWNLOAD_FAILED {model, reason}`, whose fix says that model downloads use no
-    /// proxy (the model policy checks the addresses it connects to; [`crate::policy`]).
+    /// `MODEL_DOWNLOAD_FAILED {model, reason}`, whose fix names the proxy settings model
+    /// downloads honour (#17; [`crate::proxy`]) and what to check for the reason.
     pub fn model_error(&self, model: &str) -> CoreError {
         if self.reason == "hashMismatch" {
             return CoreError::new(
@@ -63,16 +69,37 @@ impl Failure {
             )
             .with_details(json!({ "model": model }));
         }
+        let check = match self.reason.as_str() {
+            "proxyConfig" => {
+                "Fix the proxy setting the message names: HTTPS_PROXY or ALL_PROXY must be \
+                 http://[user:password@]host:port (or https://… for TLS to the proxy); SOCKS is \
+                 not supported. Or set it in the system proxy settings"
+            }
+            "proxyAuth" => {
+                "The proxy asks for credentials: put them in HTTPS_PROXY as \
+                 http://user:password@host:port (percent-encoded). Credentials kept by the OS \
+                 are not used"
+            }
+            "proxy" => {
+                "Check that this machine reaches the proxy the message names (from HTTPS_PROXY, \
+                 ALL_PROXY or the system proxy settings) and that it allows CONNECT to the model's \
+                 host the message names, on port 443; or set NO_PROXY for the model's host to go \
+                 direct"
+            }
+            _ => {
+                "Check that this machine reaches the model's host: model downloads go through \
+                 HTTPS_PROXY or ALL_PROXY (NO_PROXY bypasses them), else the system proxy \
+                 settings (Windows, macOS; PAC files are not read), else directly. Through a \
+                 proxy the proxy resolves the model's host; when this machine resolves it too, \
+                 every address must be public"
+            }
+        };
         CoreError::new(
             "MODEL_DOWNLOAD_FAILED",
             format!("model {model}: {}", self.message),
         )
         .with_details(json!({ "model": model, "reason": self.reason }))
-        .with_fix(format!(
-            "model downloads connect directly: proxies are not used (HTTPS_PROXY and the system \
-             proxy are ignored). Check that this machine reaches the model's host, then: \
-             finisherd models fetch {model}"
-        ))
+        .with_fix(format!("{check}, then: finisherd models fetch {model}"))
     }
 }
 

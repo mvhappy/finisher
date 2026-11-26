@@ -303,6 +303,12 @@ impl MemLog {
         for p in plan.planned.clone() {
             self.append(into, p);
         }
+        // As the store writes them (#639): the marks after the copies, numbered on.
+        let marks = Link::present_marks(merge_id, from, plan.marked.clone());
+        for (k, link) in marks.into_iter().enumerate() {
+            let tx_id = format!("{merge_id}-{}", plan.planned.len() + k + 1);
+            self.append_link(into, &tx_id, author, link, vec![]);
+        }
         self.placements = plan.placements.clone();
         Ok(plan)
     }
@@ -546,11 +552,16 @@ impl LogView for MemLog {
                 continue;
             }
             for r in &br.recs {
-                if let Ok(Link::Merge { from, origin, .. }) = r.record.link()
-                    && from == branch
-                    && own.contains(origin.as_str())
-                {
-                    out.insert(origin);
+                match r.record.link() {
+                    Ok(Link::Merge { from, origin, .. })
+                        if from == branch && own.contains(origin.as_str()) =>
+                    {
+                        out.insert(origin);
+                    }
+                    Ok(Link::Present { from, present, .. }) if from == branch => {
+                        out.extend(present.into_iter().filter(|t| own.contains(t.as_str())));
+                    }
+                    _ => {}
                 }
             }
         }

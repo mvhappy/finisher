@@ -46,13 +46,14 @@ impl Writer {
     /// Frames `msg` with the next `seq` and enqueues it. A plugin's `start` is projected first;
     /// one a plugin cannot take (a file outside `in/` and `out/`) is `Encode`, nothing queued.
     /// A plugin process takes plugin protocol 1.0's host messages only (`start`, `cancel`,
-    /// `reply`, `shutdown`): any other (`attach`, a helper's) is `Encode` too.
+    /// `reply`, `shutdown`): any other (`attach`, a helper's; `promote`, a bundled process's) is
+    /// `Encode` too.
     pub fn send(&self, msg: &HostMsg) -> Result<(), SendError> {
         let projected = match msg {
             HostMsg::Start(s) if self.plugin => {
                 Some(PluginStart::project(s).map_err(|e| SendError::Encode(e.to_string()))?)
             }
-            HostMsg::Attach(_) if self.plugin => {
+            HostMsg::Attach(_) | HostMsg::Promote {} if self.plugin => {
                 return Err(SendError::Encode(format!(
                     "a plugin process takes no `{}` (plugin protocol 1.0)",
                     msg.type_name()
@@ -62,6 +63,7 @@ impl Writer {
             | HostMsg::Attach(_)
             | HostMsg::Cancel { .. }
             | HostMsg::Reply { .. }
+            | HostMsg::Promote {}
             | HostMsg::Shutdown {} => None,
         };
         let (lock, cv) = &*self.q;

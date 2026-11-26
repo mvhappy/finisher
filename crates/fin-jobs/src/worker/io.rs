@@ -362,6 +362,12 @@ fn read_loop(input: Box<dyn Read + Send>, shared: &Shared, tx: &Sender<Inbound>)
                 shared.cancel(Some(&job), reason);
                 continue;
             }
+            // On the reader thread: the class is process-wide, and a running job's deadlines
+            // read it at each check (spec 5 §6.2, Gitea #84).
+            HostMsg::Promote {} => {
+                crate::qos::raise_to_utility();
+                continue;
+            }
             HostMsg::Start(start) => {
                 let token = shared.register(&start.job.id);
                 let started = Started {

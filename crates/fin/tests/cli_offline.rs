@@ -113,6 +113,15 @@ impl Env {
         let code = out.status.code().unwrap();
         // Every error document's details are what its catalogue row declares (#323 Task 3), as
         // `support::finish` checks for the other integration tests.
+        // A code with no row at all is refused too (#100, #669).
+        if code != 0
+            && let Some(c) = json["error"]["code"].as_str()
+        {
+            assert!(
+                fin_errors::find(c).is_some(),
+                "{args:?}: error code {c} has no row in the error catalogue: {stdout}"
+            );
+        }
         if let Some(e) = json.get("error")
             && let Some(row) = json["error"]["code"].as_str().and_then(fin_errors::find)
         {
@@ -449,12 +458,14 @@ fn without_a_server_online_commands_are_unavailable() {
     ] {
         assert_error(&env.run(args), 3, "PROJECT_NOT_FOUND");
     }
+    // No offline mode apart from `project rebuild` (#641): a dry run of an add is refused too.
     let offline = Env::offline();
-    assert_error(
-        &offline.run(&["asset", "add", "a.mp4"]),
-        5,
-        "SERVER_UNAVAILABLE",
-    );
+    for args in [
+        &["asset", "add", "a.mp4"][..],
+        &["asset", "add", "a.mp4", "--dry-run"],
+    ] {
+        assert_error(&offline.run(args), 5, "SERVER_UNAVAILABLE");
+    }
 }
 
 /// Branches and history are planned by the server: with the snapshot hook (no server) every

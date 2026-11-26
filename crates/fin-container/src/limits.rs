@@ -22,14 +22,37 @@ pub struct Limits {
     pub max_depth: u8,
 }
 
+/// The default [`Limits::max_samples`] (16 Mi, #224): every worker's that reads a media file's
+/// tables (the cold `media.probe` and `media.exportCheck`, the library scan, every decoder), so
+/// a file one of them reads, the others read too. A process that must stay small (`finisherd`)
+/// passes a lower limit of its own.
+pub const DEFAULT_MAX_SAMPLES: u32 = 1 << 24;
+
 impl Default for Limits {
-    /// 1 M boxes, 10 M samples, 64 MiB, depth 16.
+    /// 1 M boxes, 16 Mi samples, 64 MiB, depth 16.
     fn default() -> Self {
         Limits {
             max_boxes: 1 << 20,
-            max_samples: 10_000_000,
+            max_samples: DEFAULT_MAX_SAMPLES,
             max_box_bytes: 64 << 20,
             max_depth: 16,
         }
     }
+}
+
+/// The most samples any one track's list grew to in this process, each counted after its
+/// `max_samples` check and before the list is extended (MEDIAIO-2 part 2: tests prove a parse
+/// never expands past its limit; [`samples_peak`]).
+static SAMPLES_PEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A track's sample list is about to hold `n` samples.
+pub(crate) fn note_samples(n: u64) {
+    SAMPLES_PEAK.fetch_max(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The most samples one track's list held in this process (MP4 tables and fragments, WebM
+/// blocks). For tests.
+#[doc(hidden)]
+pub fn samples_peak() -> u64 {
+    SAMPLES_PEAK.load(std::sync::atomic::Ordering::Relaxed)
 }

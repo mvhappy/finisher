@@ -19,7 +19,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { MEDIA_SHADER_CACHE, SHADER_CACHE_DIR, ShaderCache, type ShaderCacheOptions } from "../src/media/shader-cache.ts";

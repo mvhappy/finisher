@@ -6,3 +6,6 @@ safetensors
 onnx==1.23.*
 onnxruntime==1.31.*
 numpy
+# Security floor (#458): GHSA-27vj-qcqg-25rc, fixed in 2026.6.0. Reachable once overrides.txt
+# lifts lightning past 2.4.0 (which capped fsspec<2026).
+fsspec>=2026.6.0

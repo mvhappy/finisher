@@ -82,12 +82,20 @@ function project() {
 }
 
 const CTX = { projectId: "P1", sessionId: "S1" };
-const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { timeline: "t1", stills: frames }, stderrTail: "" } });
+/** `fin look`'s answer: each still names its file `path` (#771); the frames here are written with `file`, as a stored look result names it. */
+const asStill = (f: unknown): unknown => {
+  if (f === null || typeof f !== "object" || !("file" in f)) return f;
+  const { file, ...rest } = f as { file: unknown };
+  return { path: file, ...rest };
+};
+const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { timeline: "t1", stills: frames.map(asStill) }, stderrTail: "" } });
 
 describe("which results name frames", () => {
   test("fin look, fin job show and fin wait shapes; nothing else", () => {
     const f = { at: "62/5", file: "/p/workspace/shared/look/a.png", width: 4, height: 2 };
     expect(framesIn(look([f]))).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
+    // a still is read by its `path`; a stored frame's `file` there is no still (#771)
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { stills: [f] }, stderrTail: "" } })).toBeUndefined();
     expect(framesIn({ ok: true, output: { exit: 0, stdout: { id: "j1", result: { frames: [f] } } } })).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
     expect(framesIn({ ok: true, output: { exit: 0, stdout: { jobs: [{ result: { frames: [f] } }, { result: null }] } } })).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
     expect(framesIn({ ok: false, output: look([f]).output })).toBeUndefined();

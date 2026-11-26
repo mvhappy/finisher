@@ -83,6 +83,12 @@ test("escalations_add_the_human_only_scopes", () => {
   expect(requiredScopes("project.open", { dir: "/d", relocate: true }, { attached: true })).toEqual(["project.read", "project.confirm"]);
 });
 
+test("media_previewFrames_needs_jobs_submit_like_look_and_thumbs (#24)", () => {
+  const p = { projectId: "p", at: ["0"] };
+  expect(requiredScopes("media.previewFrames", p)).toEqual(["project.read", "jobs.submit"]);
+  expect(requiredScopes("media.previewFrames", p)).toEqual(requiredScopes("media.thumbs", p));
+});
+
 test("media_look_needs_project_write_only_to_name_a_folder (6A Tasks 11-12 review M1)", () => {
   expect(requiredScopes("media.look", { projectId: "p", at: ["0"] })).toEqual(["project.read", "jobs.submit"]);
   expect(requiredScopes("media.look", { projectId: "p", at: ["0"], out: "/d" })).toEqual(["project.read", "jobs.submit", "project.write"]);
@@ -170,7 +176,10 @@ test("job_rpcs_need_jobs_scopes_by_ownership (5C-2 Decision 5)", () => {
   // Review M2: `{all}` and `jobs.workers` act on every project, and are the only rules that do.
   const all = (Object.keys(RPC_SCOPES) as Array<keyof typeof RPC_SCOPES>).filter((t) => ruleOf(t).allProjects !== undefined).sort();
   // `project.create` without a folder (#318): placed in the server's project folder, no project of the caller's.
-  expect(all).toEqual(["jobs.pause", "jobs.resume", "jobs.workers", "project.create"]);
+  // `analysis.status` without a project (8C Task 17): the whole analysis cache's totals.
+  expect(all).toEqual(["analysis.status", "jobs.pause", "jobs.resume", "jobs.workers", "project.create"]);
+  expect(ruleOf("analysis.status").allProjects?.({} as never)).toBe(true);
+  expect(ruleOf("analysis.status").allProjects?.({ projectId: "p" } as never)).toBe(false);
   expect(ruleOf("project.create").allProjects?.({ name: "n", rate: "30" } as never)).toBe(true);
   expect(ruleOf("project.create").allProjects?.({ dir: "/p", name: "n", rate: "30" } as never)).toBe(false);
   for (const t of ["jobs.pause", "jobs.resume"] as const) {
@@ -358,6 +367,8 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
   expect(declared.sort()).toEqual(optional.sort());
   expect(declared.sort()).toEqual(
     [
+      "analysis.get",
+      "analysis.status",
       "asset.probe",
       "eval.audio",
       "eval.frame",

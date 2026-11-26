@@ -5,7 +5,7 @@
 //! rotation kept out of the pixels, the cache key the worker recomputes (Decision 11), library
 //! files, and the typed refusals. Needs a GPU adapter for the scale pass (`FIN_GPU`; skipped
 //! with a notice without one, failed with `FIN_REQUIRE_GPU=1`).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;
@@ -783,17 +783,17 @@ fn proxy_v2_has_opus_audio() {
         ("opus stereo", AudioCodec::Opus, 2u16, 30_017usize),
         ("opus mono", AudioCodec::Opus, 1, 29_999),
     ];
-    // AAC decodes on Linux only (symphonia; the OS decoders arrive with 6C Tasks 15-16).
-    if cfg!(target_os = "linux") {
-        cases.push(("aac stereo", AudioCodec::Aac, 2, 31_234));
-    }
+    // AAC decodes everywhere: symphonia on Linux, the OS's decoder on macOS and Windows (6C
+    // Tasks 15–16), so its key names that class.
+    cases.push(("aac stereo", AudioCodec::Aac, 2, 31_234));
     for (name, codec, channels, n) in cases {
+        let audio = fin_media::jobs::source_audio(fin_media::ContainerKind::Mp4, Some(codec));
         let c = av_clip(
             &spec(20, Size::new(320, 180)),
             &AudioSpec::new(tone(n, channels), channels, codec),
         );
         let job = job_for("fp", &c.path);
-        let p = params_with("fp", ProxyTier::Scrub, SOFTWARE_AUDIO);
+        let p = params_with("fp", ProxyTier::Scrub, audio);
         let r = outcome(&run(&job, &p), "fp").expect(name);
         let path = entry(&job, &r.key).join(PROXY_FILE);
         // The video is untouched by the audio track: proxy frame i shows original frame i.
@@ -836,9 +836,16 @@ fn proxy_v2_has_opus_audio() {
         let m = meta(&job, &r.key);
         m.check().unwrap();
         assert_eq!(m.recipe_version, PROXY_540.version, "{name}");
+        // Opus decodes in software everywhere; AAC in software on Linux, by the OS elsewhere.
+        let class = if codec == AudioCodec::Aac && !cfg!(target_os = "linux") {
+            "os"
+        } else {
+            "software"
+        };
+        assert_eq!(m.params["audio"], json!({ "decoded": class }), "{name}");
         assert_eq!(
             m.params["audio"],
-            json!({ "decoded": "software" }),
+            serde_json::to_value(audio).unwrap(),
             "{name}"
         );
         // Nothing but the entry is left in `out/` (the packets' scratch file is gone).

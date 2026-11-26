@@ -66,6 +66,30 @@ pub fn device_hash(project_id: &str, server_id: &str) -> String {
     h.finalize().to_hex().to_string()
 }
 
+/// The writer ids that are this server's own in the project (spec 4 §4.9.2 "Privacy"): the
+/// device hash of the current server id and of every id this database has known (`meta`
+/// `serverIds`, so a renewal keeps its earlier segments as its own), and those raw ids too
+/// (older folders' segments carry them). Shared by import, rewind, compaction cleanup.
+pub(crate) fn own_hashes(
+    conn: &Connection,
+    project_id: &str,
+    server_id: &str,
+) -> Result<BTreeSet<String>, crate::StoreError> {
+    let mut ids = crate::history::server_ids(conn)?;
+    ids.push(server_id.to_string());
+    let mut out = BTreeSet::new();
+    for id in ids {
+        out.insert(device_hash(project_id, &id));
+        out.insert(id);
+    }
+    Ok(out)
+}
+
+/// The first 8 hex of a device hash (a writer id), as names and messages show it.
+pub(crate) fn short(writer: &str) -> &str {
+    writer.get(..8).unwrap_or(writer)
+}
+
 /// A device's current namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespace {

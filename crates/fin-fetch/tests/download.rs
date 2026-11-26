@@ -304,7 +304,7 @@ fn refuses_hash_mismatch() {
         ("MODEL_DOWNLOAD_FAILED", &serde_json::json!("http404"))
     );
     let fix = e.fix.as_deref().unwrap_or_default();
-    assert!(fix.contains("proxies are not used"), "{fix}");
+    assert!(fix.contains("HTTPS_PROXY"), "{fix}");
     assert!(fix.contains("finisherd models fetch silero-vad"), "{fix}");
 }
 

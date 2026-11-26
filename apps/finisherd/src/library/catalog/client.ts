@@ -5,7 +5,7 @@
 // `assertCloneable` before posting, so no function crosses a port.
 import { basename, dirname } from "node:path";
 import { Worker } from "node:worker_threads";
-import { FinError } from "@finisher/contracts";
+import { FinError, type LibraryStageRow } from "@finisher/contracts";
 import { Context, Effect, Layer } from "effect";
 import type { FileRow, DirRow, FileLineRow } from "./core/queries.ts";
 import type { SearchPage, SearchRequest } from "./core/snapshot.ts";
@@ -331,7 +331,7 @@ export interface ReaderClient {
   file(
     lib: string,
     ref: { readonly fileId: number } | { readonly relKey: string },
-  ): Effect.Effect<{ matches: Array<FileRow & { rel: { components: string[] }; display: string; dev: string | null }>; stages: unknown[] }, FinError>;
+  ): Effect.Effect<{ matches: Array<FileRow & { rel: { components: string[] }; display: string; dev: string | null }>; stages: LibraryStageRow[] }, FinError>;
   search(lib: string, args: Record<string, unknown>): Effect.Effect<{ hits: Array<FileRow & { score: number }> }, FinError>;
   lookup(lib: string, args: { fingerprints?: string[]; hashes?: string[] }): Effect.Effect<{ matches: Array<{ key: string; display: string; file: FileRow }> }, FinError>;
   /**

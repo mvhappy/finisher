@@ -17,7 +17,8 @@ use crate::exit::{ExitReason, RawExit};
 use crate::framing::Expect;
 use crate::host::{Inner, ms_};
 use crate::os::{self, SpawnCtx};
-use crate::proc::{self, Proc};
+use crate::proc::Proc;
+use crate::spawn_threads;
 use crate::spawner::{self, Program, Role, SpawnRequest};
 use crate::{GroupId, GroupSpec, HostError, HostEvent, KillReason, ProcId};
 
@@ -75,7 +76,13 @@ fn one(inner: &Arc<Inner>, cmd: Cmd) {
             spawn(inner, g, *req, done)
         }
         Cmd::Kill(g, reason, done) => kill(inner, g, reason, done),
-        Cmd::KillFor(p, reason) => kill_for(inner, p, reason),
+        Cmd::KillFor(p, reason) => {
+            #[cfg(feature = "test-hooks")]
+            if let Some(d) = inner.opts.kill_for_delay_for_test {
+                std::thread::sleep(d);
+            }
+            kill_for(inner, p, reason)
+        }
         Cmd::KillWaitOver(g) => kill_wait_over(inner, g),
         Cmd::Close(g) => close(inner, g),
         Cmd::Finalize(g) => finalize(inner, g),
@@ -206,6 +213,7 @@ fn spawn_in(
             plugin,
             inner.sink.clone(),
         ));
+        p.state().qos = req.qos.class();
         t.procs.insert(id, p.clone());
         let g = t
             .groups
@@ -222,15 +230,6 @@ fn spawn_in(
         });
         (p, reap)
     };
-    let w = Arc::downgrade(inner);
-    let drain = ms_(inner.opts.timing.exit_drain_ms);
-    let os::Spawned {
-        stdin,
-        stdout,
-        stderr,
-        os: os_proc,
-        ..
-    } = spawned;
     // The caller learns the id before any event of the process, then `Spawned` leads them.
     if let Some(d) = done.take() {
         let id = p.id;
@@ -240,78 +239,10 @@ fn spawn_in(
         proc: p.id,
         group: gid,
     });
-    // Kept here should the waiter not start (`no_waiter` then needs the process handle).
-    let slot = Arc::new(std::sync::Mutex::new(Some(os_proc)));
-    #[cfg(feature = "test-hooks")]
-    let no_thread = inner.opts.fail_waiter_thread_for_test;
-    #[cfg(not(feature = "test-hooks"))]
-    let no_thread = false;
-    let waiter = !no_thread
-        && thread("jobhost-wait", {
-            let (p, w, slot) = (p.clone(), w.clone(), slot.clone());
-            move || {
-                let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(os) = os {
-                    proc::wait_exit(p, w, os, drain, reap);
-                }
-            }
-        });
-    let started = [
-        thread("jobhost-out", {
-            let (p, w) = (p.clone(), w.clone());
-            move || proc::read_stdout(p, w, stdout, expect)
-        }),
-        thread("jobhost-err", {
-            let p = p.clone();
-            move || proc::read_stderr(p, stderr)
-        }),
-        thread("jobhost-in", {
-            let p = p.clone();
-            move || p.writer.run(stdin)
-        }),
-    ];
-    if !waiter {
-        let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        no_waiter(inner, &p, os);
-    } else if started.iter().any(|ok| !ok) {
-        inner.log(&format!("{}: a thread did not start; killing it", p.id));
-        kill_for(inner, p.id, ExitReason::SpawnFailed("thread".into()));
-    }
+    let drain = ms_(inner.opts.timing.exit_drain_ms);
+    spawn_threads::start(inner, &p, spawned, expect, drain, reap);
     inner.arm_hello(&p);
     Ok(())
-}
-
-/// The waiter did not start: kill the process and do the waiter's work here, so its `Exit`
-/// still goes out. A Unix leader stays a zombie until its group is released.
-fn no_waiter(inner: &Arc<Inner>, p: &Arc<Proc>, os: Option<os::OsProc>) {
-    inner.log(&format!("{}: no waiter thread; killing it", p.id));
-    p.mark_kill(ExitReason::SpawnFailed("thread".into()));
-    let raw = match os {
-        Some(os) => {
-            os::kill_one(&os, p.pid);
-            os::wait(&os, p.pid, !p.leader).unwrap_or_default()
-        }
-        None => RawExit::default(),
-    };
-    p.state().exited = true;
-    p.writer.kill();
-    #[cfg(unix)]
-    if p.leader
-        && let Some(g) = inner.tables().groups.get_mut(&p.group)
-    {
-        g.reap = None;
-        g.orphan_leader = Some(p.pid);
-    }
-    let info = inner.exit_info(p, raw);
-    p.emit_exit(info);
-    inner.exited(p);
-}
-
-fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(f)
-        .is_ok()
 }
 
 /// Kills the group's domain and starts its kill wait: once it passes, a process still alive
@@ -366,7 +297,7 @@ fn kill(inner: &Arc<Inner>, gid: GroupId, reason: KillReason, done: Option<Done>
     kill_domain(inner, gid, handle);
 }
 
-fn kill_for(inner: &Arc<Inner>, pid: ProcId, reason: ExitReason) {
+pub(crate) fn kill_for(inner: &Arc<Inner>, pid: ProcId, reason: ExitReason) {
     let (gid, handle) = {
         let t = inner.tables();
         let Some(p) = t.procs.get(&pid) else { return };

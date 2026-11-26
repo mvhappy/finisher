@@ -46,6 +46,17 @@ const byId = (value, id) => {
   return undefined;
 };
 
+// The "workspace" scenario (scripts/e2e/workspace*.mjs) runs `fake` sessions whose turns run `fin` from
+// the session's workspace (7G Task 15): `fin context` and `fin guide`, a written file placed into
+// `assets/` and a project file linked in place, `fin asset update` and `fin undo`, `fin apply`
+// with `expect.rev` (a second run is `headMoved`), `fin batch`, `fin note`, `fin look` and renders
+// (a 12-minute one asks and a person approves), the drafts bin stream registering the placed
+// logo once merged, and a second session's `fin workspace gc` (a person approves the list; the
+// ended session's drafts go, `assets/` and the linked file stay); D54's registry ids and output
+// schemas. The drawing steps need a GPU adapter (`FIN_GPU`) and are skipped without one unless
+// `FIN_REQUIRE_GPU=1`; the paper edit step is skipped until 8C's `compose::paper_edit` lands.
+export const SCENARIO = { order: 230 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-workspace-");
@@ -202,7 +213,7 @@ export async function run() {
     if (gpu) {
       const shot = ok(look, "fin look");
       // The frame's file is a host path (`\` on Windows, #719).
-      need((shot.stills ?? []).some((f) => String(f.file).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
+      need((shot.stills ?? []).some((f) => String(f.path).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
       ok(short, "the 2-minute render");
       need(readdirSync(join(project, "workspace", "shared", "exports")).some((f) => f.endsWith(".mp4") && f !== "long.mp4"), "the 2-minute render's file is in shared/exports");
     } else {

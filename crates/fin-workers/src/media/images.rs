@@ -12,9 +12,9 @@
 //! imagePixels}`, `MEDIA_CORRUPT`, `UNSUPPORTED_PIXEL_FORMAT`, `UNSUPPORTED_CONTAINER`), cached
 //! like a picture since it depends only on the content.
 //!
-//! A profile drawn as sRGB (`COLOUR_PROFILE_UNSUPPORTED`) is kept with the decoded image
-//! ([`State::warnings`]): the picture provider answers a picture or an issue, so reporting it as
-//! a `drawn: true` part skip needs the look's skip list to ask for it (not wired here).
+//! A profile drawn as sRGB (`COLOUR_PROFILE_UNSUPPORTED`) is kept with the decoded image and
+//! given, once the layer is drawn, as its note ([`notes`], the provider's
+//! [`fin_compositor::PictureProvider::notes`]): a `drawn: true` part skip of the layer (#128).
 
 use std::io::Read;
 
@@ -42,6 +42,8 @@ type Decoded = Result<DecodedImage, LayerIssue>;
 pub(crate) struct State {
     cache: Vec<(String, Decoded)>,
     bytes: usize,
+    /// The warnings of the picture last given, with its layer, until [`notes`] takes them.
+    notes: Option<(String, Vec<LayerIssue>)>,
 }
 
 fn cost(d: &Decoded) -> usize {
@@ -70,19 +72,17 @@ impl State {
         self.cache.push((fingerprint.to_string(), decoded));
         self.cache.len() - 1
     }
+}
 
-    /// The warnings of the cached image `fingerprint` (`COLOUR_PROFILE_UNSUPPORTED`): what a
-    /// look reports as the drawn layer's part skips once its skip list asks for them.
-    #[allow(
-        dead_code,
-        reason = "the look's skip list does not ask the provider for drawn-layer warnings yet"
-    )]
-    pub(crate) fn warnings(&self, fingerprint: &str) -> &[CoreError] {
-        self.cache
-            .iter()
-            .find(|(f, _)| f == fingerprint)
-            .and_then(|(_, d)| d.as_ref().ok())
-            .map_or(&[], |i| &i.warnings)
+/// The part skips of the picture [`picture`] last gave `l` (`COLOUR_PROFILE_UNSUPPORTED`; once:
+/// they are taken).
+pub(super) fn notes(s: &mut State, l: &Layer) -> Vec<LayerIssue> {
+    match s.notes.take() {
+        Some((item, notes)) if item == l.item => notes,
+        other => {
+            s.notes = other;
+            Vec::new()
+        }
     }
 }
 
@@ -138,6 +138,7 @@ fn picture_of<'a>(
     item: &str,
     asset: Option<&str>,
 ) -> Result<Picture<'a>, LayerIssue> {
+    s.notes = None;
     let asset = asset.ok_or_else(|| missing(item, "noSource", None))?;
     let a = ctx
         .manifest
@@ -158,6 +159,12 @@ fn picture_of<'a>(
             s.put(&a.fingerprint, decoded)
         }
     };
+    if let Ok(img) = &s.cache[i].1
+        && !img.warnings.is_empty()
+    {
+        let notes = img.warnings.iter().cloned().map(issue).collect();
+        s.notes = Some((item.to_owned(), notes));
+    }
     let img = s.cache[i].1.as_ref().map_err(Clone::clone)?;
     let size = Size::new(img.width, img.height);
     Ok(Picture::Rgba(RgbaPicture {
@@ -241,6 +248,7 @@ mod tests {
             project: &project,
             svg_checks: &svg_checks,
             template_checks: &template_checks,
+            template_sizes: None,
             reads: LayerReads::Originals,
             out: Size::new(64, 36),
             frame: Resolution {
@@ -289,7 +297,7 @@ mod tests {
             _ => panic!("a raster"),
         });
         assert_eq!(ptr, again, "decoded once");
-        assert!(s.warnings("fp1").is_empty());
+        assert!(s.notes.is_none(), "no note");
         std::fs::remove_file(&path).unwrap();
         let (c, d) = with_ctx(assets, |ctx| code(get(&mut s, ctx, "a1")));
         assert_eq!(
@@ -344,10 +352,11 @@ mod tests {
             };
             assert_eq!(p.colour, RgbaColour::Rec709Encoded);
         });
-        let w = s.warnings("fp4");
-        assert_eq!(w.len(), 1);
+        let w = s.notes.take().expect("the drawn layer's note");
+        assert_eq!(w.0, "i1");
+        assert_eq!(w.1.len(), 1);
         assert_eq!(
-            (w[0].code.as_str(), &w[0].details["reason"]),
+            (w.1[0].code.as_str(), &w.1[0].details["reason"]),
             ("COLOUR_PROFILE_UNSUPPORTED", &json!("primaries"))
         );
     }

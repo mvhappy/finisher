@@ -10,9 +10,11 @@ mod codec_config;
 mod colour;
 mod edit_list;
 mod fragment;
+mod header;
 mod itunes;
 mod matrix;
 mod reader;
+mod samples;
 mod table;
 mod webm;
 
@@ -32,7 +34,9 @@ pub use self::codec_config::sei::{in_band_hdr, sei_hdr};
 use self::colour::ColrInfo;
 pub use self::edit_list::AudioRun;
 use self::edit_list::Edit;
+pub use self::header::{HeaderFacts, HeaderVideo, header_facts};
 use self::reader::{BoxHeader, Reader, decode};
+use self::samples::Samples;
 use self::table::{Boxes, Sample};
 use crate::error::{corrupt, invalid, io, limit, unsupported_container};
 use crate::{CodecConfig, Limits, TrackRef};
@@ -113,7 +117,7 @@ pub struct AudioTrack {
     pub track: TrackRef,
     pub timescale: u32,
     pub config: CodecConfig,
-    samples: Vec<Sample>,
+    samples: Samples,
     runs: Vec<AudioRun>,
     presented: u64,
 }
@@ -137,7 +141,10 @@ impl AudioTrack {
     }
 
     pub fn sample(&self, decode_index: usize) -> Option<SampleInfo> {
-        self.samples.get(decode_index).map(SampleInfo::from)
+        self.samples
+            .get(decode_index)
+            .as_ref()
+            .map(SampleInfo::from)
     }
 }
 
@@ -150,7 +157,7 @@ struct Trak {
     stbl: Option<BoxHeader>,
     boxes: Boxes,
     edits: Vec<Edit>,
-    samples: Vec<Sample>,
+    samples: Samples,
 }
 
 const TOP: [&[u8; 4]; 12] = [
@@ -174,8 +181,27 @@ fn child<'a>(boxes: &'a [BoxHeader], kind: &[u8; 4]) -> Option<&'a BoxHeader> {
 impl<R: Read + Seek> Demuxer<R> {
     /// Parses the container: every malformed input is `MEDIA_CORRUPT`, `MEDIA_LIMIT`,
     /// `UNSUPPORTED_CONTAINER` or `UNSUPPORTED_TRANSFORM`, never a panic.
-    pub fn open(mut r: R, limits: &Limits) -> Result<Self, CoreError> {
-        let (info, video, audio) = parse(&mut r, *limits)?;
+    pub fn open(r: R, limits: &Limits) -> Result<Self, CoreError> {
+        Self::open_tracks(r, limits, Tracks::Both)
+    }
+
+    /// [`Demuxer::open`] of the first video track alone: no audio track is read or expanded
+    /// (it is listed in `MediaInfo.ignored`), for a caller that needs only the video's table (a
+    /// matte's, MEDIAIO-2 part 2).
+    pub fn open_video(r: R, limits: &Limits) -> Result<Self, CoreError> {
+        Self::open_tracks(r, limits, Tracks::Video)
+    }
+
+    /// [`Demuxer::open`] of the first audio track alone: no video track is read or expanded (it
+    /// is listed in `MediaInfo.ignored`), for a caller that decodes the audio only (an audio
+    /// reader: #224, a source's audio and video readers would otherwise hold its video table
+    /// twice).
+    pub fn open_audio(r: R, limits: &Limits) -> Result<Self, CoreError> {
+        Self::open_tracks(r, limits, Tracks::Audio)
+    }
+
+    fn open_tracks(mut r: R, limits: &Limits, tracks: Tracks) -> Result<Self, CoreError> {
+        let (info, video, audio) = parse(&mut r, *limits, tracks)?;
         Ok(Demuxer {
             r,
             limits: *limits,
@@ -211,12 +237,12 @@ impl<R: Read + Seek> Demuxer<R> {
         decode_index: u32,
         buf: &mut Vec<u8>,
     ) -> Result<(), CoreError> {
-        let samples = match (&self.video, &self.audio) {
-            (Some(v), _) if v.track == track => &v.samples,
-            (_, Some(a)) if a.track == track => &a.samples,
+        let sample = match (&self.video, &self.audio) {
+            (Some(v), _) if v.track == track => v.samples.get(decode_index as usize).copied(),
+            (_, Some(a)) if a.track == track => a.samples.get(decode_index as usize),
             _ => return Err(invalid("no such track", json!({ "track": track.0 }))),
         };
-        let s = *samples.get(decode_index as usize).ok_or_else(|| {
+        let s = sample.ok_or_else(|| {
             invalid(
                 "no such sample",
                 json!({ "track": track.0, "decodeIndex": decode_index }),
@@ -256,7 +282,7 @@ fn parse_trak<R: Read + Seek>(rd: &mut Reader<R>, trak: &BoxHeader) -> Result<Tr
         stbl: None,
         boxes: Boxes::default(),
         edits: Vec::new(),
-        samples: Vec::new(),
+        samples: Samples::default(),
     };
     if let Some(edts) = child(&parts, b"edts") {
         let inner = rd.children(edts.body, edts.end, 3)?;
@@ -334,11 +360,21 @@ fn rates(table: &SampleTable) -> (Rational, bool) {
 
 type Parsed = (MediaInfo, Option<VideoTrack>, Option<AudioTrack>);
 
-fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError> {
-    if webm::sniff(r)? {
-        return webm::parse(r, limits);
-    }
-    let mut rd = Reader::new(r, limits)?;
+/// What an MP4/MOV file's `moov` says before any sample table is read: the container, the
+/// movie's boxes and timescale, the fragment defaults and the tracks with their first video
+/// (`vi`) and audio (`ai`) track.
+struct Movie {
+    top: Vec<BoxHeader>,
+    container: ContainerKind,
+    moov_parts: Vec<BoxHeader>,
+    movie_ts: u32,
+    defaults: Vec<fragment::Defaults>,
+    traks: Vec<Trak>,
+    vi: Option<usize>,
+    ai: Option<usize>,
+}
+
+fn movie<R: Read + Seek>(rd: &mut Reader<R>) -> Result<Movie, CoreError> {
     if rd.len < 8 {
         return Err(unsupported_container(
             "unknown",
@@ -381,10 +417,56 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     }
     let mut traks = Vec::new();
     for h in moov_parts.iter().filter(|h| &h.kind == b"trak") {
-        traks.push(parse_trak(&mut rd, h)?);
+        traks.push(parse_trak(rd, h)?);
     }
     let vi = traks.iter().position(|t| &t.handler == b"vide");
     let ai = traks.iter().position(|t| &t.handler == b"soun");
+    Ok(Movie {
+        top,
+        container,
+        moov_parts,
+        movie_ts,
+        defaults,
+        traks,
+        vi,
+        ai,
+    })
+}
+
+/// The tracks an open reads: its first video and first audio track, or one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tracks {
+    Both,
+    Video,
+    Audio,
+}
+
+impl Tracks {
+    fn video(self) -> bool {
+        self != Tracks::Audio
+    }
+
+    fn audio(self) -> bool {
+        self != Tracks::Video
+    }
+}
+
+fn parse<R: Read + Seek>(r: &mut R, limits: Limits, tracks: Tracks) -> Result<Parsed, CoreError> {
+    if webm::sniff(r)? {
+        return webm::parse(r, limits, tracks);
+    }
+    let mut rd = Reader::new(r, limits)?;
+    let Movie {
+        top,
+        container,
+        moov_parts,
+        movie_ts,
+        defaults,
+        mut traks,
+        vi,
+        ai,
+    } = movie(&mut rd)?;
+    let (vi, ai) = (vi.filter(|_| tracks.video()), ai.filter(|_| tracks.audio()));
     let ignored = traks
         .iter()
         .enumerate()
@@ -397,17 +479,29 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     for i in [vi, ai].into_iter().flatten() {
         let t = &mut traks[i];
         if let Some(stbl) = t.stbl {
-            t.samples = table::expand(&mut rd, &t.boxes, &stbl)?;
+            // An audio track's uniform table is kept as runs (MEDIAIO-2 part 2).
+            t.samples = table::expand(&mut rd, &t.boxes, &stbl, Some(i) == ai)?;
         }
     }
     let moofs: Vec<BoxHeader> = top.iter().filter(|h| &h.kind == b"moof").copied().collect();
     let fragmented = !moofs.is_empty() || child(&moov_parts, b"mvex").is_some();
+    let max = limits.max_samples as u64;
+    if !moofs.is_empty() {
+        // Fragments extend a list: a table kept as runs is expanded first, within the limit.
+        for i in [vi, ai].into_iter().flatten() {
+            let s = std::mem::take(&mut traks[i].samples);
+            traks[i].samples = Samples::List(s.into_list(max)?);
+        }
+    }
     for moof in &moofs {
         let mut chosen: Vec<(u32, &mut Vec<Sample>, bool)> = traks
             .iter_mut()
             .enumerate()
             .filter(|(i, _)| Some(*i) == vi || Some(*i) == ai)
-            .map(|(i, t)| (t.id, &mut t.samples, Some(i) == vi))
+            .filter_map(|(i, t)| match &mut t.samples {
+                Samples::List(l) => Some((t.id, l, Some(i) == vi)),
+                Samples::Uniform(_) => None,
+            })
             .collect();
         fragment::append(&mut rd, moof, &defaults, &mut chosen, 1)?;
     }
@@ -416,7 +510,7 @@ fn parse<R: Read + Seek>(r: &mut R, limits: Limits) -> Result<Parsed, CoreError>
     let mut video = None;
     let mut video_info = None;
     if let Some(i) = vi {
-        let samples = std::mem::take(&mut traks[i].samples);
+        let samples = std::mem::take(&mut traks[i].samples).into_list(max)?;
         let t = &traks[i];
         let stsd = t.boxes.stsd.ok_or_else(|| {
             corrupt(

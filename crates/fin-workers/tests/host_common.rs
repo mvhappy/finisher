@@ -3,7 +3,7 @@
 //! assertions say so.
 
 // Tests drive the host and inspect job directories and process state by path; none is a
-// library reader (`scripts/clippy-allow.json`).
+// library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 mod host_support;
 
@@ -147,9 +147,11 @@ fn env_is_the_allow_list() {
     assert_eq!(cwd, std::fs::canonicalize(h.dir.path()).unwrap());
 }
 
+/// Its kill late, as on a loaded host: the worker is still killed for the protocol error, not
+/// left to end on its own write to a pipe the host closed (#267).
 #[test]
 fn protocol_errors_kill_the_process() {
-    let mut h = host();
+    let mut h = host_with(|o| o.kill_for_delay_for_test = Some(Duration::from_millis(300)));
     for (what, want) in [
         ("json", "json"),
         ("seq", "seq"),
@@ -694,12 +696,124 @@ fn an_answer_before_send_returns_is_on_its_job() {
 /// it and still reports its `Exit` (through its handle on Windows, its pid on Unix).
 #[test]
 fn a_missing_waiter_thread_still_reports_the_exit() {
-    let mut h = host_with(|o| o.fail_waiter_thread_for_test = true);
+    exit_without_thread("jobhost-wait");
+}
+
+/// A spawn whose pipe thread does not start (`EAGAIN` on a host short of threads, #267): the
+/// process is killed before that pipe closes (so it never ends on its own first) and its
+/// `Exit` still goes out, the waiter not waiting for ever on a pipe nobody reads.
+#[test]
+fn a_missing_pipe_thread_still_reports_the_exit() {
+    for name in ["jobhost-out", "jobhost-err", "jobhost-in"] {
+        exit_without_thread(name);
+    }
+}
+
+/// A worker whose thread `name` did not start is killed and reports its `Exit`.
+fn exit_without_thread(name: &'static str) {
+    let mut h = host_with(|o| o.fail_thread_for_test = Some(name));
     let g = h.group();
     let p = h.worker(g);
     let exit = h.exit(p);
-    assert_eq!(exit.reason, ExitReason::SpawnFailed("thread".into()));
-    assert!(killed(&exit), "{exit:?}");
+    assert_eq!(
+        exit.reason,
+        ExitReason::SpawnFailed("thread".into()),
+        "{name}"
+    );
+    assert!(killed(&exit), "{name}: {exit:?}");
     h.group_empty(g);
     h.host.close_group(g);
+}
+
+/// A `background` worker (spawned at utility with `FIN_QOS=background` on macOS) in a group.
+fn background_worker(h: &TestHost) -> ProcId {
+    let g = h.group_qos(Qos::Background);
+    let mut req = h.req(&["test"]);
+    req.qos = Qos::Background;
+    h.spawn(g, req).expect("the worker spawns")
+}
+
+/// `hung_ms` scales with the worker's QoS class (spec 5 §6.2, Gitea #84): ×20 at macOS
+/// background QoS, ×1 elsewhere.
+#[test]
+fn hung_limit_scales_with_background_qos() {
+    let mut h = host_with(|o| o.timing.hung_ms = 300);
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.hang", json!({}));
+    let exit = h.exit(p);
+    assert_eq!(exit.reason, ExitReason::Hung);
+    let scale = fin_jobs::qos::QosClass::Background.deadline_scale() as u64;
+    assert!(exit.lifetime_ms >= 300 * scale, "{exit:?}");
+    assert!(exit.lifetime_ms < 300 * scale + 5_000, "{exit:?}");
+}
+
+/// `promote` brings a background worker's hung limit back to the utility one at once. Only
+/// macOS exercises it: on Linux and Windows the background scale is 1, so the limit never
+/// changed and this passes trivially.
+#[test]
+fn promote_restores_the_utility_hung_limit() {
+    let mut h = host_with(|o| o.timing.hung_ms = 300);
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.hang", json!({}));
+    assert!(matches!(h.message(p), WorkerMsg::Progress(_)));
+    let at = std::time::Instant::now();
+    h.host.send(p, &HostMsg::Promote {}).unwrap();
+    let exit = h.exit(p);
+    assert_eq!(exit.reason, ExitReason::Hung);
+    assert!(at.elapsed() < Duration::from_millis(3_000), "{exit:?}");
+}
+
+/// The worker lowers itself after `hello` and a `promote` raises it to utility: its class and
+/// the encoder's hang deadline (2 s at its base) follow.
+#[test]
+fn promote_raises_a_background_worker_to_utility() {
+    let mut h = host();
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.qos", json!({ "waitMs": 20_000 }));
+    let WorkerMsg::Progress(_) = h.message(p) else {
+        panic!("progress first")
+    };
+    h.host.send(p, &HostMsg::Promote {}).unwrap();
+    let r = h.result(p);
+    assert_eq!(
+        r["before"],
+        if cfg!(target_os = "macos") {
+            "background"
+        } else {
+            "default"
+        }
+    );
+    assert_eq!(r["class"], "utility");
+    assert_eq!(r["encoderHangMs"], 2_000);
+}
+
+/// Without a `promote`, a background worker's encoder deadline is the scaled one.
+#[test]
+fn background_worker_encoder_deadline_scales() {
+    let mut h = host();
+    let p = background_worker(&h);
+    h.hello(p);
+    h.start(p, "test.qos", json!({ "waitMs": 0 }));
+    let r = h.result(p);
+    let scale = fin_jobs::qos::QosClass::Background.deadline_scale() as u64;
+    assert_eq!(r["encoderHangMs"], 2_000 * scale);
+}
+
+/// A plugin process takes no `promote` (plugin protocol 1.0): refused before it is queued.
+#[test]
+fn promote_is_refused_for_a_plugin_process() {
+    let h = host();
+    let g = h.group();
+    let mut req = h.req(&["testplugin"]);
+    req.program = Program::Path(BIN.into());
+    req.profile = Profile::Plugin;
+    req.family = fin_jobs::plugin_wire::PLUGIN_FAMILY.into();
+    let p = h.spawn(g, req).expect("spawns");
+    assert!(matches!(
+        h.host.send(p, &HostMsg::Promote {}),
+        Err(SendError::Encode(_))
+    ));
 }

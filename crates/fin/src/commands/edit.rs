@@ -19,6 +19,7 @@ use super::param::{self, ParamCmd};
 use super::style::{self, StyleCmd};
 use super::timeline::{self, TimelineCmd};
 use super::track::{self, TrackCmd};
+use super::transcript::{self, TranscriptCmd};
 use super::transition::{self, TransitionCmd};
 
 #[derive(Debug, Clone)]
@@ -39,6 +40,8 @@ pub enum Edit {
     /// Plan 6D Task 5: an item's mask.
     Mask(MaskCmd),
     Caption(CaptionCmd),
+    /// Plan 8C Task 20a: paper edits.
+    Transcript(TranscriptCmd),
     Style(StyleCmd),
     Font(FontEdit),
 }
@@ -61,6 +64,7 @@ impl Edit {
             Edit::Effect(c) => effect::name(c),
             Edit::Mask(c) => mask::name(c),
             Edit::Caption(c) => caption::name(c),
+            Edit::Transcript(c) => transcript::name(c),
             Edit::Style(c) => style::name(c),
             Edit::Font(c) => fonts::edit_name(c),
         }
@@ -83,6 +87,7 @@ impl Edit {
             Edit::Effect(c) => json!(c),
             Edit::Mask(c) => json!(c),
             Edit::Caption(c) => caption::args(c),
+            Edit::Transcript(c) => json!(c),
             Edit::Style(c) => json!(c),
             Edit::Font(c) => json!(c),
         }
@@ -105,6 +110,7 @@ impl Edit {
             Edit::Effect(c) => effect::plan(b, c, suffix),
             Edit::Mask(c) => mask::plan(b, c),
             Edit::Caption(c) => caption::plan(b, c, suffix),
+            Edit::Transcript(c) => transcript::plan(b, c, suffix),
             Edit::Style(c) => style::plan(b, c, suffix),
             Edit::Font(c) => fonts::plan(b, c),
         }

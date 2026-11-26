@@ -3,6 +3,7 @@
 //! transaction — or, for `--dry-run` and the offline hook, applied locally with `MemIds`.
 
 pub mod agent;
+pub mod analysis;
 pub mod apply;
 pub mod approval;
 pub mod asset;
@@ -45,6 +46,8 @@ pub mod media_probe;
 pub mod media_proxy;
 pub mod media_thumbs;
 pub mod media_wave;
+pub mod media_wire;
+pub mod media_wire_out;
 pub mod note;
 pub mod param;
 pub mod plugin;
@@ -59,15 +62,20 @@ pub mod schema;
 pub mod schema_registry;
 pub mod search;
 pub mod seen_flag;
+pub mod server;
 pub mod style;
 pub mod timeline;
 pub mod track;
+pub mod transcript;
 pub mod transition;
 pub mod try_cmd;
 pub mod view;
 pub mod whoami;
 pub mod workspace;
 
+mod author_once;
+pub(crate) use author_once::stamped_author_once;
+use author_once::whoami_refused;
 pub use builder::Builder;
 use builder::with_detail;
 pub use edit::Edit;
@@ -233,45 +241,6 @@ pub(crate) fn another_authors(
     ))
 }
 
-/// `auth.whoami`'s `author` (#339), asked through `ask` once: a valid answer is kept in `cell`,
-/// an error is not (the next keyed lookup asks again). An answer without the field (an older
-/// server) is `None`; one without a `principal` object, or whose `author` is not a non-empty
-/// string, is refused (fail closed).
-pub(crate) fn stamped_author_once(
-    cell: &std::cell::OnceCell<Option<String>>,
-    ask: impl FnOnce() -> Result<Value, CoreError>,
-) -> Result<Option<String>, CoreError> {
-    if let Some(a) = cell.get() {
-        return Ok(a.clone());
-    }
-    let answer = ask()?;
-    let answered = answer
-        .as_object()
-        .filter(|o| o.get("principal").is_some_and(Value::is_object));
-    let author = match answered.map(|o| o.get("author")) {
-        Some(None) => None,
-        Some(Some(Value::String(a))) if !a.is_empty() => Some(a.clone()),
-        _ => {
-            let why = "no principal, or an author that is not a non-empty string";
-            return Err(crate::error_bounds::undecodable(
-                "auth.whoami",
-                why,
-                &answer,
-            ));
-        }
-    };
-    Ok(cell.get_or_init(|| author).clone())
-}
-
-/// A credential without `server.read` cannot ask its author: its keyed replays fail closed.
-fn whoami_refused(e: CoreError) -> CoreError {
-    if e.code == "SCOPE_DENIED" {
-        e.with_fix("a keyed retry needs the credential's server.read scope (auth.whoami)")
-    } else {
-        e
-    }
-}
-
 /// One write command's input, as typed flags or as a `batch` line.
 #[derive(Debug, Clone)]
 pub enum Write {
@@ -313,6 +282,7 @@ impl Write {
             C::Effect(c) if !matches!(c, effect::EffectCmd::Ls(_)) => Write::Edit(Edit::Effect(c)),
             C::Mask(c) => Write::Edit(Edit::Mask(c)),
             C::Caption(c) => Write::Edit(Edit::Caption(c)),
+            C::Transcript(c) if c.is_edit() => Write::Edit(Edit::Transcript(c)),
             C::Style(c) if !matches!(c, style::StyleCmd::Ls) => Write::Edit(Edit::Style(c)),
             C::Fonts(FontsCmd::Pin(a)) => Write::Edit(Edit::Font(FontEdit::Pin(a))),
             C::Fonts(FontsCmd::Repin(a)) => Write::Edit(Edit::Font(FontEdit::Repin(a))),

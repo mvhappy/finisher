@@ -209,7 +209,7 @@ impl SegmentStore for LocalFolder {
         return Ok(crate::identity::file_identity(&path));
         #[cfg(not(windows))]
         match fs::symlink_metadata(&path) {
-            Ok(meta) => Ok(crate::scan::file_identity(&path, &meta)),
+            Ok(meta) => Ok(crate::scan::file::file_identity(&path, &meta)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
@@ -277,41 +277,79 @@ impl SegmentStore for LocalFolder {
         Ok(())
     }
 
-    /// Judged by the folder, or by its parent when the folder itself is what the cache hides.
-    /// A folder whose parent does not exist either is not retried: a typo higher up in the
-    /// path fails at once.
+    /// Judged by the folder, or by its parent when the folder itself is what the cache hides,
+    /// or by its grandparent when the parent is hidden too ([`missing_retry`]).
     fn missing_file_retry(&self) -> (Duration, bool) {
         let root = &self.root;
         let abs = std::path::absolute(root).unwrap_or_else(|_| root.clone());
-        let Some(existing) = [Some(abs.as_path()), abs.parent()]
-            .into_iter()
-            .flatten()
-            .find(|a| a.is_dir())
+        let Some((up, existing)) = abs
+            .ancestors()
+            .take(3)
+            .enumerate()
+            .find(|(_, a)| a.is_dir())
         else {
             return (Duration::ZERO, false);
         };
         #[cfg(any(test, feature = "test-hooks"))]
         if let Some(w) = crate::project_file::network_hook() {
-            return (w, true);
+            return missing_retry(up, StorageKind::Network, true, w);
         }
-        match storage_kind::detect(existing, None) {
-            k @ StorageKind::Network => (
-                crate::project_file::NETWORK_RETRY,
-                storage_kind::slow_dir_cache(k),
-            ),
-            _ => (Duration::ZERO, false),
-        }
+        let kind = storage_kind::detect(existing, None);
+        let slow = storage_kind::slow_dir_cache(kind);
+        missing_retry(up, kind, slow, crate::project_file::NETWORK_RETRY)
     }
 
     fn refresh_root(&self, left: &mut RootProbes) {
         left.sweep();
-        let root = &self.root;
-        if let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
-            left.0.extend(crate::scan::refresh_listing(parent));
+        let (root, parent, grand) = root_and_above(&self.root);
+        if let Some(parent) = parent {
+            // A parent the cache hides too (#58): its own parent's listing shows it.
+            if !parent.is_dir()
+                && let Some(grand) = grand
+            {
+                left.0.extend(crate::scan::refresh_listing(&grand));
+            }
+            left.0.extend(crate::scan::refresh_listing(&parent));
         }
         if root.is_dir() {
-            left.0.extend(crate::scan::refresh_listing(root));
+            left.0.extend(crate::scan::refresh_listing(&root));
         }
+    }
+}
+
+/// `root` made absolute (against the working directory, as [`SegmentStore::missing_file_retry`]
+/// judges it), with its parent and grandparent: a relative root such as `run/p` still has a
+/// grandparent to refresh (#58 review).
+fn root_and_above(root: &Path) -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
+    let abs = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let up = |p: &Path| {
+        p.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    };
+    let parent = up(&abs);
+    let grand = parent.as_deref().and_then(up);
+    (abs, parent, grand)
+}
+
+/// How long a missing project file is retried, and whether listings are refreshed meanwhile,
+/// when the nearest directory that exists is `up` levels above the folder (0: the folder, 1:
+/// its parent, 2: its grandparent) on storage `kind` (`slow_cache`:
+/// [`storage_kind::slow_dir_cache`]); `window` is the network retry. On network storage a
+/// folder or a parent the client's cache hides is retried (spec 4 §3.4). A hidden parent is
+/// retried only where its grandparent's listing can be refreshed (macOS shares, whose cache
+/// hides a directory another host just made for up to 60 s: spec 4 §4.8 item 4, #58);
+/// anywhere else, and on any local disk, a missing parent is a typo and fails at once.
+pub(crate) fn missing_retry(
+    up: usize,
+    kind: StorageKind,
+    slow_cache: bool,
+    window: Duration,
+) -> (Duration, bool) {
+    match (kind, up) {
+        (StorageKind::Network, 0 | 1) => (window, slow_cache),
+        (StorageKind::Network, 2) if slow_cache => (window, true),
+        _ => (Duration::ZERO, false),
     }
 }
 

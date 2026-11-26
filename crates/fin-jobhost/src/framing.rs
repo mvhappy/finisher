@@ -83,7 +83,7 @@ impl Framing {
         protocol("long")
     }
 
-    /// One line; `job` is the job last started on this process.
+    /// One line; `job` is the job last started on (or attached to) this process.
     pub fn line(&mut self, line: &[u8], job: Option<&str>) -> Frame {
         self.seq += 1;
         if !self.hello && self.expect.plugin {

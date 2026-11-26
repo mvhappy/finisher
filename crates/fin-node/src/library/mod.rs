@@ -121,7 +121,7 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
 
 // The one place a library path is resolved with `std::fs`: a root is a directory the owner
 // names, resolved once at `library.add` (never a file under it). Listed in
-// `scripts/clippy-allow.json` by Task 6.
+// `clippy-allow.json` by Task 6.
 #[allow(clippy::disallowed_methods)]
 fn real_directory(path: &str) -> CoreResult<PathBuf> {
     let p = Path::new(path);

@@ -1,7 +1,7 @@
 //! The `media` family and `media.look` (plan 6A Task 11), driven over the envelope as a host
 //! drives it (`fin-workers media --warm`), and without one (`--replay`). GPU tests pick the
 //! adapter with `FIN_GPU` and skip without one unless `FIN_REQUIRE_GPU=1`.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;
@@ -74,6 +74,8 @@ fn hello_lists_the_media_kinds() {
             "media.look",
             "media.capabilities",
             "media.probeDeep",
+            "media.probe",
+            "media.exportCheck",
             "media.proxy",
             "media.thumbs",
             "media.frames",
@@ -83,6 +85,7 @@ fn hello_lists_the_media_kinds() {
             "media.shaderCache",
             "media.svgCheck",
             "media.templateCheck",
+            "media.templateSizeCheck",
             "media.matteEncode",
             // Test-hooks builds only (these tests' self dev-dependency enables the feature).
             "media.testMatteProducer",

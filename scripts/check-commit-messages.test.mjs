@@ -73,7 +73,7 @@ test("subjects: git's own default merge subjects pass, each form", () => {
   for (const s of [
     "Merge branch 'side'",
     "Merge branch 'sp6d-t18' into sp6d-t19",
-    "Merge branch 'sp6f' of https://git.home.olhapi.com/olhapi/finisher into sp6f",
+    "Merge branch 'sp6f' of https://git.example.com/team/finisher into sp6f",
     "Merge remote-tracking branch 'home/sp4c-edit-breadth' into sp6e-t16",
     "Merge remote-tracking branch 'refs/remotes/home/sp6e-export' into sp6e-contain",
     "Merge remote-tracking branch 'origin/main'",

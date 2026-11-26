@@ -22,6 +22,7 @@ import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { SVG_CHECK_MEMORY } from "./media.svgCheck.ts";
 
@@ -44,10 +45,10 @@ export const TEMPLATE_CHECK_MEMORY: MemoryRule = SVG_CHECK_MEMORY;
 const MAX_BYTES = 256 * 1024 * 1024;
 const INPUT = "in/template.lottie";
 
-/** The time limit a test-hooks build takes from `FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S` (release builds never). */
-export function templateCheckTimeoutS(env: Readonly<Record<string, string | undefined>> = process.env, testBuild = testHooks !== undefined): number {
+/** The time limit (`fallback`, the base check's unless given) a test-hooks build takes from `FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S` (release builds never). */
+export function templateCheckTimeoutS(env: Readonly<Record<string, string | undefined>> = process.env, testBuild = testHooks !== undefined, fallback = TEMPLATE_CHECK_TIMEOUT_S): number {
   const set = Number(env.FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S);
-  return testBuild && Number.isFinite(set) && set > 0 ? set : TEMPLATE_CHECK_TIMEOUT_S;
+  return testBuild && Number.isFinite(set) && set > 0 ? set : fallback;
 }
 
 export interface TemplateCheckKindDeps {
@@ -75,10 +76,16 @@ export function mediaTemplateCheckKind(deps: TemplateCheckKindDeps): KindSpec<Te
     memory: deps.memory ?? TEMPLATE_CHECK_MEMORY,
     dedupe: (p) => JSON.stringify([MEDIA_TEMPLATE_CHECK, p.blake3]),
     journal: mediaJournal,
-    prepare: (ctx) =>
+    prepare: copyStaged(deps.staged),
+  };
+}
+
+/** The `prepare` of a template check (base or sized, #238): the staged bytes of `params.blake3` into `in/template.lottie`. */
+export function copyStaged<P extends { readonly blake3: string }>(staged: (blake3: string) => string | undefined): NonNullable<KindSpec<P, unknown>["prepare"]> {
+  return (ctx) =>
       Effect.tryPromise({
         try: async () => {
-          const from = deps.staged(ctx.job.params.blake3);
+          const from = staged(ctx.job.params.blake3);
           if (from === undefined) {
             throw finError("JOB_INPUT_INVALID", "the template to check is no longer staged", { file: INPUT }, "probe the template again");
           }
@@ -103,6 +110,10 @@ export function mediaTemplateCheckKind(deps: TemplateCheckKindDeps): KindSpec<Te
           }
         },
         catch: toFinError,
-      }),
-  };
+      });
 }
+
+/** Registers the kind given `templateChecks` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
+};

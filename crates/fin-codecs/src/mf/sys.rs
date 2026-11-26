@@ -24,10 +24,12 @@ mod props;
 mod sample;
 mod transform;
 
-pub(crate) use com::{Hr, Mfplat, Missing, hide_media_foundation, startup};
+#[cfg(feature = "testing")]
+pub(crate) use com::hide_media_foundation;
+pub(crate) use com::{Hr, Mfplat, Missing, startup};
 pub(crate) use d3d::{D3d, adapter, adapters, default_luid, dxva, video_device};
 pub(crate) use enumerate::{Found, Side, enumerate};
-pub(crate) use os::ltsc;
+pub(crate) use os::{ltsc, os_build, umd_version};
 pub(crate) use props::CodecApi;
 pub(crate) use sample::{Layout, bytes, clean_point, decode_time, input, planes, time};
 pub(crate) use transform::{Event, MediaType, Mft, Output};

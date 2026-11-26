@@ -1273,6 +1273,11 @@ export type EntityKind =
 export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ApprovalKind".
+ */
+export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArchiveFormat".
  */
 export type ArchiveFormat = "zip";
@@ -1423,6 +1428,7 @@ export type Link =
       kind: "merge";
       mergeId: string;
       origin: string;
+      sourceAt?: LogPos;
     }
   | {
       from: string;
@@ -1441,17 +1447,22 @@ export type Link =
       recovers?: string;
     }
   | {
+      appender?: string;
       branchId: string;
       epoch: number;
       forkHash?: string;
       forkSeq: number;
       kind: "branch";
       name: string;
+      parent?: string;
       recovers?: string;
     }
   | {
+      appender?: string;
       archived?: boolean;
+      at?: LogPos;
       branchId: string;
+      from?: string;
       kind: "branchSet";
       name?: string;
       recovers?: string;
@@ -1462,7 +1473,60 @@ export type Link =
       kind: "drop";
       recovers?: string;
       undrops?: string[];
+    }
+  | {
+      from: string;
+      kind: "present";
+      mergeId: string;
+      present: string[];
+      sourceAt?: LogPos;
     };
+/**
+ * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
+ * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
+ * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
+ * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
+ *
+ * Not in the spec's table (Task 20 adds them):
+ * - `ImportError`: a record on the resolved chain cannot be applied
+ *   ([`ImportReport::error`]). Writing past it would build a line that servers able to
+ *   replay it see as a fork, so commits and export wait until a later pass no longer
+ *   reports it.
+ * - `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet
+ *   resolved every branch with nothing waiting (after waiting out the directory-cache
+ *   window when another server wrote before). Until then a commit or an export could extend
+ *   a line the folder has already moved past (plan Task 11, ordering rule).
+ * - `Disconnected`: the database was not reopened after a rebuild's swap (#762,
+ *   `Store::reconnect`): nothing is read or written until the project is opened again.
+ *
+ * Precedence, highest first: `Disconnected` (there is no database to read the rest from),
+ * `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's
+ * content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
+ * nor `OldLayout` ever takes the lease), then
+ * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
+ *
+ * Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
+ * file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
+ * conflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the
+ * project's. A write's reason is the project's, else its subtree's, else the lease's
+ * (`Store::read_only_for`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReadOnlyReason".
+ */
+export type ReadOnlyReason =
+  | (
+      | "LEASE_HELD"
+      | "LEASE_LOST"
+      | "CHAIN_FORK"
+      | "CONFLICT_COPY"
+      | "NEWER_FORMAT"
+      | "OLD_LAYOUT"
+      | "IMPORT_ERROR"
+      | "CATCHING_UP"
+      | "DISCONNECTED"
+    )
+  | "REMOTE_OWNER";
 /**
  * A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for
  * 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
@@ -1820,6 +1884,10 @@ export type EngineEvent =
   | {
       collect: CollectPolicy;
       type: "collect";
+    }
+  | {
+      branches: string[];
+      type: "readOnlyChanged";
     };
 /**
  * The lease as one server sees it.
@@ -1847,39 +1915,6 @@ export type LeaseState =
       reason: string;
       state: "lost";
     };
-/**
- * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
- * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
- * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
- * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
- *
- * Not in the spec's table (Task 20 adds them):
- * - `ImportError`: a record on the resolved chain cannot be applied
- *   ([`ImportReport::error`]). Writing past it would build a line that servers able to
- *   replay it see as a fork, so commits and export wait until a later pass no longer
- *   reports it.
- * - `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet
- *   resolved every branch with nothing waiting (after waiting out the directory-cache
- *   window when another server wrote before). Until then a commit or an export could extend
- *   a line the folder has already moved past (plan Task 11, ordering rule).
- *
- * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
- * `ImportError` (the folder's content: a person or an update must act, whoever holds the
- * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
- * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ReadOnlyReason".
- */
-export type ReadOnlyReason =
-  | "LEASE_HELD"
-  | "LEASE_LOST"
-  | "CHAIN_FORK"
-  | "CONFLICT_COPY"
-  | "NEWER_FORMAT"
-  | "OLD_LAYOUT"
-  | "IMPORT_ERROR"
-  | "CATCHING_UP";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *
@@ -2395,6 +2430,9 @@ export type HostMsg =
       id: number;
       t: "reply";
       value?: unknown;
+    }
+  | {
+      t: "promote";
     };
 /**
  * How the engine may retry after a worker `error` (Decision 31).
@@ -3039,13 +3077,24 @@ export type ParamType =
 export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
 /**
  * What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
- * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+ * `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds
+ * `present` (a merge's mark of what it left out as already present, record format 5).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "RecordKind".
  */
 export type RecordKind =
-  "edit" | "undo" | "redo" | "merge" | "cherryPick" | "revert" | "checkpoint" | "branch" | "branchSet" | "drop";
+  | "edit"
+  | "undo"
+  | "redo"
+  | "merge"
+  | "cherryPick"
+  | "revert"
+  | "checkpoint"
+  | "branch"
+  | "branchSet"
+  | "drop"
+  | "present";
 /**
  * One entity's whole value after a change, tagged by `kind`. An item names its track, a track
  * its timeline; a track lists its items and a timeline its tracks by id, in order.
@@ -3127,8 +3176,8 @@ export type ProxyAudioCodec = "opus";
  * What a proxy's key says of the source's audio (6C Task 20 review): none, one this build
  * has no decoder for, or one a decoder of a class decodes. It is read from this build's static
  * tables ([`audio_decoder_for_proxy`] over [`AUDIO_BACKENDS`]), not from what the machine can do
- * at run time. So a **build** whose tables gain a decoder for the codec or container (AAC on
- * macOS and Windows with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
+ * at run time. So a **build** whose tables gain a decoder for the codec or container (as AAC
+ * on macOS and Windows did with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
  * made without it is made again. What does **not** change the key: a decoder the tables list
  * but the machine lacks or refuses at run time (Media Foundation's AAC on Windows N without the
  * Media Feature Pack; a profile such as HE-AAC that the listed decoder refuses), and a corrupt
@@ -3358,6 +3407,13 @@ export type WordTiming = "aligned" | "interpolated" | "asr";
  * via the `definition` "WaveFrom".
  */
 export type WaveFrom = "pcm48" | "decode";
+/**
+ * The model's weights class, from the catalogue at the time (§12.7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Weights".
+ */
+export type Weights = "open" | "closed" | "unknown";
 /**
  * What one worker serves.
  *
@@ -6774,6 +6830,19 @@ export interface CommittedTx {
   tx: Tx;
 }
 /**
+ * A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a
+ * `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve
+ * only by arch D39's floors, so a later additive member is read as an unknown key like any
+ * other (counted by the tolerant read, ignored at this version), never refused.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LogPos".
+ */
+export interface LogPos {
+  hash: string;
+  seq: number;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Tx".
  */
@@ -6829,6 +6898,22 @@ export interface Via {
   plugin: string;
 }
 /**
+ * Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BranchReadOnly".
+ */
+export interface BranchReadOnly {
+  /**
+   * `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`).
+   */
+  reason: ReadOnlyReason;
+  /**
+   * The branch whose fork or conflict copy caused it: this one or an ancestor.
+   */
+  scope: string;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchStatus".
  */
@@ -6854,6 +6939,11 @@ export interface BranchStatus {
    * The parent's id (`None` for `main`).
    */
   parent?: string | null;
+  /**
+   * Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),
+   * with the branch that caused it; absent when writable by subtree.
+   */
+  readOnly?: BranchReadOnly;
   /**
    * Bumped whenever an import takes records out of this branch's history (a rewind): the
    * generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
@@ -8016,6 +8106,13 @@ export interface EncoderCaps {
   backend: string;
   class: VendorClass;
   codec: VideoCodec;
+  /**
+   * A hardware encoder's quality environment (#285): the worker's `env_id` digest of its
+   * adapter's full driver version and the OS build, which `finisherd` keys its quality
+   * results by. Absent for software encoders, and when the worker could not read them (the
+   * encoder is then never qualified: exports use software).
+   */
+  envId?: string;
   exportQuality?: ExportQuality;
   /**
    * Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the
@@ -8069,6 +8166,11 @@ export interface EncoderCheck {
    */
   code?: string;
   codec: VideoCodec;
+  /**
+   * The environment the check ran under: the worker's [`env_id`] for the encoder's adapter
+   * (absent when it could not be read). `finisherd` keeps a verdict only when it is the row's.
+   */
+  envId?: string;
   failure?: QualifyFailure;
   /**
    * Frames encoded a second (encode only).
@@ -8207,6 +8309,9 @@ export interface FontsSummary {
 export interface FontFailed {
   key: string;
   reason: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
   retryAt: number;
   sha256: string;
 }
@@ -8533,6 +8638,59 @@ export interface Expect {
   fileId?: string;
   mtimeNs: string;
   size: number;
+}
+/**
+ * `media.exportCheck` v1: check the export bound as [`media_probe_input`] against `expect`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportCheckParams".
+ */
+export interface ExportCheckParams {
+  /**
+   * What the render worker's report says of the export.
+   */
+  expect: ExportExpect;
+  /**
+   * The in-process check's fingerprint of the export (the host checks the binding against
+   * it): the worker's must equal it, else the job fails `FILE_CHANGED`.
+   */
+  fingerprint: string;
+}
+/**
+ * What an export's check holds the file against (`fin_probe::check_export`): the facts of the
+ * render worker's report it reads, and no more (no free text the worker wrote).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExportExpect".
+ */
+export interface ExportExpect {
+  audioCodec: AudioCodec;
+  /**
+   * The file's size.
+   */
+  bytes: number;
+  channels: number;
+  /**
+   * The video's duration, `frames / rate`.
+   */
+  duration: Rational;
+  /**
+   * The video's frames (samples, and frames presented).
+   */
+  frames: number;
+  /**
+   * The audio's sample rate and channels.
+   */
+  rate: number;
+  /**
+   * The audio samples presented after the priming and padding.
+   */
+  samples: number;
+  /**
+   * The encoded frame.
+   */
+  size: Size;
+  videoCodec: VideoCodec;
 }
 /**
  * One page of `diagnostics.export`, oldest first. `next` is an opaque position: pass it as
@@ -11702,16 +11860,84 @@ export interface MediaPcmReply {
   startSample: number;
 }
 /**
+ * `media.probe` v1: probe the file whose in-process fingerprint is `fingerprint`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MediaProbeParams".
+ */
+export interface MediaProbeParams {
+  /**
+   * A catalogued library file; absent, the job's [`media_probe_input`].
+   */
+  file?: ProxyLibraryFile;
+  /**
+   * The in-process probe's fingerprint of the file: the worker's must equal it, else the
+   * job fails `FILE_CHANGED` (the file changed between the two probes).
+   */
+  fingerprint: string;
+  /**
+   * Hash the whole file when it is at most `fin_probe::CONTENT_HASH_MAX_BYTES` (what
+   * `asset.probe` answers as `contentHash`).
+   */
+  hash?: boolean;
+  /**
+   * An opaque digest of which file the job binds (the host's hash of its canonical path, or
+   * of its library and chain), never the path itself: with `fingerprint` the job's identity,
+   * so concurrent probes of one file share a job and two files that only share a fingerprint
+   * do not.
+   */
+  source: string;
+}
+/**
+ * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
+ * library's root by name (`library:<library>`, #327: the binding holds the root here and the
+ * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
+ * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
+ * from its registry and catalogue: host only, the worker reads the binding's and its params
+ * carry none of them (`workerParams`, #327, #654).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProxyLibraryFile".
+ */
+export interface ProxyLibraryFile {
+  /**
+   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
+   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
+   * params leave it out (#654).
+   */
+  expect?: unknown;
+  /**
+   * The library hydrates cloud-only files when read. Host only, as `expect`.
+   */
+  hydrate?: boolean;
+  /**
+   * `library:<library>`.
+   */
+  input: InputName;
+  library: string;
+  /**
+   * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
+   */
+  rel: unknown;
+  /**
+   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
+   * worker's params never carry it (`workerParams`, #327).
+   */
+  root?: string;
+}
+/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
  * `skipConflicting`; they are offered again by the next merge); `excluded`: source records
  * never offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the
  * candidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E
- * Decision 6; omitted when empty); `source_state`: the source branch's state after
+ * Decision 6; omitted when empty); `present`: the source txIds left out as already present
+ * because the target's assets hold the values their `asset.hash` and `asset.update` ops set
+ * (arch D40, #639; omitted when empty); `source_state`: the source branch's state after
  * the merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a
  * copy), first seen first (7A Decision 27). A retry of a committed merge answers from the
- * log: its records and their origins, `skipped`, `excluded` and `not_included` empty,
+ * log: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,
  * `dry_run` false.
  * Nothing left to merge is an empty answer, not an error.
  *
@@ -11732,6 +11958,7 @@ export interface MergeReport {
    * its `skipped` is empty).
    */
   placements?: Placement[];
+  present?: string[];
   skipped: Conflict[];
   sourceState: BranchState;
 }
@@ -12024,43 +12251,6 @@ export interface PcmParams {
    */
   projectId?: string;
   recipe: PcmRecipe;
-}
-/**
- * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
- * library's root by name (`library:<library>`, #327: the binding holds the root here and the
- * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
- * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
- * from its registry and catalogue: host only, the worker reads the binding's and its params
- * carry none of them (`workerParams`, #327, #654).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ProxyLibraryFile".
- */
-export interface ProxyLibraryFile {
-  /**
-   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
-   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
-   * params leave it out (#654).
-   */
-  expect?: unknown;
-  /**
-   * The library hydrates cloud-only files when read. Host only, as `expect`.
-   */
-  hydrate?: boolean;
-  /**
-   * `library:<library>`.
-   */
-  input: InputName;
-  library: string;
-  /**
-   * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
-   */
-  rel: unknown;
-  /**
-   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
-   * worker's params never carry it (`workerParams`, #327).
-   */
-  root?: string;
 }
 /**
  * `in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding
@@ -13190,9 +13380,9 @@ export interface QualifiedAdapter {
 }
 /**
  * A hardware encoder the export chooser took because it passed this machine's check (6E
- * Task 31): what the host planned with, which the worker holds against its own probe before it
- * opens the encoder (the check's version and the adapter; the driver and the OS build stay in
- * the host's data), and the measures the report names.
+ * Task 31): what the host planned with, which the worker holds against its own facts before it
+ * opens the encoder (the check's version, the adapter and the `envId` digest, recomputed live:
+ * a driver or OS update since the check is a mismatch), and the measures the report names.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "QualifiedEncoder".
@@ -13202,6 +13392,10 @@ export interface QualifiedEncoder {
   backend: string;
   checkVersion: number;
   codec: VideoCodec;
+  /**
+   * The row's [`env_id`] the check was kept under (absent from an older plan: never opened).
+   */
+  envId?: string;
   psnr: number;
   ssim: number;
 }
@@ -13577,7 +13771,7 @@ export interface RenderParams {
   /**
    * The hardware video encoders the export chooser took as qualified on this machine (6E
    * Task 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).
-   * The worker opens no other hardware encoder (`render_encode::qualified_only`).
+   * The worker opens no other hardware encoder (`render_encode::qualified_only_in`).
    */
   qualified?: QualifiedEncoder[];
   /**
@@ -14153,7 +14347,7 @@ export interface TemplateCheckResult {
 }
 /**
  * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
- * fingerprint.
+ * fingerprint, and the size classes its bytes' kept verdicts cover (#238).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateChecked".
@@ -14161,12 +14355,34 @@ export interface TemplateCheckResult {
 export interface TemplateChecked {
   blake3: string;
   fingerprint: string;
+  /**
+   * The smallest class with a kept refusal, if any.
+   */
+  refused?: TemplateSizeRefusal;
+  /**
+   * The largest class with a kept pass ([`TEMPLATE_CHECK_SIDE`]: only the base check's; a file
+   * written before #238 lists none other).
+   */
+  side?: number;
+}
+/**
+ * A kept refusal of a sized check: its class and its `TEMPLATE_INVALID` reason.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeRefusal".
+ */
+export interface TemplateSizeRefusal {
+  reason: string;
+  side: number;
 }
 /**
  * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
  * assets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is
  * skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never
- * loaded. A missing file lists nothing.
+ * loaded. A raster above the classes a listed check covers (#238) is drawn once the host's
+ * check of its class passes (asked and waited for within the look's budget); else it is skipped
+ * `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` (retryable), or past a kept refusal
+ * `TEMPLATE_INVALID {reason, side}`. A missing file lists nothing.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateChecks".
@@ -14174,6 +14390,32 @@ export interface TemplateChecked {
 export interface TemplateChecks {
   checks: TemplateChecked[];
   version: number;
+}
+/**
+ * `media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one
+ * of [`TEMPLATE_SIZE_CLASSES`]) at [`template_class_raster`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeCheckParams".
+ */
+export interface TemplateSizeCheckParams {
+  asset?: string;
+  blake3: string;
+  fingerprint: string;
+  side: number;
+}
+/**
+ * What a passing sized check answers ([`TemplateCheckResult`]'s fields and its class).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeCheckResult".
+ */
+export interface TemplateSizeCheckResult {
+  blake3: string;
+  frames: number;
+  millis: number;
+  peakRssBytes?: number;
+  side: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.
@@ -14466,6 +14708,28 @@ export interface TestPluginMinorResult {
 export interface TestProgressFloodParams {
   n: number;
   stderrBytes?: number;
+}
+/**
+ * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
+ * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestQosParams".
+ */
+export interface TestQosParams {
+  waitMs: number;
+}
+/**
+ * `test.qos`: its class at the start and at the end (`default`, `utility`, `background`),
+ * and the encoder-hang deadline a 2 s base gets now (milliseconds).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TestQosResult".
+ */
+export interface TestQosResult {
+  before: string;
+  class: string;
+  encoderHangMs: number;
 }
 /**
  * `test.sleep`: sleeps `ms` (checking cancel), with optional progress.

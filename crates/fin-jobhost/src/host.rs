@@ -162,14 +162,27 @@ impl Host {
     /// Enqueues `msg` (never blocks). A full queue kills the process as hung.
     pub fn send(&self, proc: ProcId, msg: &HostMsg) -> Result<(), SendError> {
         let p = self.inner.proc(proc).ok_or(SendError::Gone)?;
-        // A `start` names the running job before it is queued (the worker may answer before
-        // `send` returns); one that was not queued puts the previous job back.
+        // A `start` (a worker's) or an `attach` (a helper's, Gitea #482) names the running job
+        // before it is queued (the process may answer before `send` returns); one that was not
+        // queued puts the previous job back.
         // Only while it still names this job: whatever named another since is newer.
-        let named = match msg {
-            HostMsg::Start(s) => Some((s.job.id.clone(), p.state().job.replace(s.job.id.clone()))),
+        let job = match msg {
+            HostMsg::Start(s) => Some(&s.job.id),
+            // A helper serves the job of its first attach and ignores a second (fin-jobs
+            // `helper.rs`); the host never attaches twice, so a second attach replacing the
+            // recorded job would be a host bug, and the helper's later messages then fail closed.
+            HostMsg::Attach(a) => Some(&a.job),
             _ => None,
         };
+        let named = job.map(|j| (j.clone(), p.state().job.replace(j.clone())));
         let r = p.writer.send(msg);
+        // `promote`: from now on the utility limit, whatever the worker does with it.
+        if r.is_ok() && matches!(msg, HostMsg::Promote {}) {
+            p.state().qos = fin_jobs::qos::QosClass::Utility;
+            if p.state().hello {
+                self.inner.rearm_hung(&p);
+            }
+        }
         #[cfg(feature = "test-hooks")]
         if r.is_ok()
             && let Some(hook) = &self.inner.opts.after_send_for_test
@@ -326,15 +339,33 @@ impl Inner {
         if let Some(h) = handle {
             self.domain.hello(&h, p.pid);
         }
-        let at = Instant::now() + ms_(self.opts.timing.hung_ms);
-        self.arm(at, p.id, |i, id| i.check_hung(id));
+        self.rearm_hung(p);
     }
 
-    /// Hung: silent for `hung_ms` while its reader waits on the pipe (time spent handing
+    /// Starts a new hung check chain at the process's current limit (`hello`, `promote`).
+    pub fn rearm_hung(self: &Arc<Self>, p: &Proc) {
+        let gen_ = {
+            let mut st = p.state();
+            st.hung_gen += 1;
+            st.hung_gen
+        };
+        self.arm(Instant::now(), p.id, move |i, id| i.check_hung(id, gen_));
+    }
+
+    /// `hung_ms` times the process's QoS scale (spec 5 §6.2, Gitea #84: ×20 at macOS
+    /// background QoS, whose timers run 13–18× long under load).
+    fn hung_limit(&self, p: &Proc) -> Duration {
+        ms_(self.opts.timing.hung_ms).saturating_mul(p.state().qos.deadline_scale())
+    }
+
+    /// Hung: silent for the hung limit while its reader waits on the pipe (time spent handing
     /// events to the sink does not count, Decision 11a).
-    fn check_hung(self: &Arc<Self>, id: ProcId) {
+    fn check_hung(self: &Arc<Self>, id: ProcId, gen_: u64) {
         let Some(p) = self.watched(id) else { return };
-        let hung = ms_(self.opts.timing.hung_ms);
+        if p.state().hung_gen != gen_ {
+            return;
+        }
+        let hung = self.hung_limit(&p);
         let now = Instant::now();
         let next = match p.out.waiting_since() {
             Some(s) if now.saturating_duration_since(s) >= hung => {
@@ -343,7 +374,7 @@ impl Inner {
             Some(s) => s + hung,
             None => now + hung,
         };
-        self.arm(next, id, |i, id| i.check_hung(id));
+        self.arm(next, id, move |i, id| i.check_hung(id, gen_));
     }
 
     fn check_stall(self: &Arc<Self>, id: ProcId, gen_: u64) {

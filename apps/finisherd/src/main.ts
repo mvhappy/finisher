@@ -57,10 +57,12 @@ import { LibrariesTag } from "./library/api.ts";
 import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
+import { AnalysesTag, makeAnalyses } from "./analysis/api.ts";
 import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
+import { framesHeld } from "./media/held-frames.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
 import { rootsSignal, serverRootDirs } from "./plugins/host/roots.ts";
@@ -173,6 +175,8 @@ export const serve = ({
       });
       // The media cache (6B-1 Task 13) before the registry: an open project pins its entries (a failed open is logged, CACHE_IO).
       const mediaCache = yield* makeMediaCache(serverData, { log: (m) => logSink("warning", m) });
+      // The analysis cache (8C Tasks 14 and 17): adopts what a crash or a copy left, then serves `analysis.*`.
+      const analyses = yield* makeAnalyses(serverData, { log: (m) => logSink("warning", m) });
       // Agent and MCP credentials (5A Task 9; before the job engine, whose matte hooks check them, 6D Task 17 B3): proved through the handshake while live;
       // every request re-checks; expired ones are ended by the sweep, revoked ones at once.
       const credentials = new Credentials(Context.get(control, ControlStoreTag), keys.credentialMaster, Context.get(control, AuditTag), credentialOptions?.clock, (key) => writeKeyFile(join(authDir(serverData), KEY_FILES.credentialMaster), key));
@@ -191,10 +195,10 @@ export const serve = ({
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
-      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag)); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -207,7 +211,8 @@ export const serve = ({
       const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs), onChange: pluginRootsChanged.subscribe };
       const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
-      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked };
+      // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
+      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).
@@ -470,6 +475,7 @@ export const serve = ({
           Layer.succeed(LibrariesTag, library),
           Layer.succeed(LibraryServiceTag, library),
           Layer.succeed(MediaCacheTag, mediaCache),
+          Layer.succeed(AnalysesTag, analyses),
           Layer.succeed(MediaProxyTag, mediaProxy),
           Layer.succeed(CapTokensTag, media.capTokens),
           Layer.succeed(KeysTag, keys),

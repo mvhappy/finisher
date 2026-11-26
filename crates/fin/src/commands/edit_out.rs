@@ -13,20 +13,22 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::super::caption::out as s;
 use super::super::item::out as i;
 use super::super::item::out::resolved;
+use super::super::transcript::out as t;
 use crate::registry_output::Deprecated;
 
 /// What a write changed (`fin_core`'s `Diff`): its changes and shifts, op by op (`fin_core`'s
-/// `Change` and `Shift`).
+/// `Change` and `Shift`, stored types: the stored boundary, #740).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Diff {
-    pub changes: Vec<Value>,
-    pub shifts: Vec<Value>,
+    #[schemars(extend("x-stored" = true))]
+    pub changes: Vec<fin_core::Change>,
+    #[schemars(extend("x-stored" = true))]
+    pub shifts: Vec<fin_core::Shift>,
 }
 
 /// One write command's answer: the commit, or with `--dry-run` the plan.
@@ -78,7 +80,19 @@ pub struct Planned<R> {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StepsOutput<L> {
     Committed(CommittedSteps<L>),
+    /// Every step a transcript builder that changes nothing (plan 8C owner question 8 (a)):
+    /// nothing committed, `rev` the head as read.
+    Noop(NoopSteps<L>),
     Planned(PlannedSteps<L>),
+}
+
+/// The steps of a `batch` or `apply` none of which changes anything.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoopSteps<L> {
+    pub rev: u64,
+    /// Each step's part, in order.
+    pub steps: Vec<L>,
 }
 
 /// The steps' commit; `fonts`, the pins planned for their captions and styles.
@@ -229,6 +243,9 @@ steps! {
     CaptionSplit CaptionSplitCmd "caption.split" => s::CaptionSplit,
     CaptionMerge CaptionMergeCmd "caption.merge" => s::CaptionMerge,
     CaptionStyle CaptionStyleCmd "caption.style" => s::CaptionStyle,
+    CaptionResync CaptionResyncCmd "caption.resync" => t::CaptionResync,
+    TranscriptCut TranscriptCutCmd "transcript.cut" => t::PaperEdit,
+    TranscriptKeep TranscriptKeepCmd "transcript.keep" => t::PaperEdit,
     StyleAdd StyleAddCmd "style.add" => s::StyleAdd,
     StyleSet StyleSetCmd "style.set" => s::StyleSet,
     StyleRemove StyleRemoveCmd "style.remove" => s::StyleRemove,
@@ -255,12 +272,16 @@ macro_rules! reprobe {
             $(#[$doc])*
             $name {
                 pub asset: String,
+                /// The model's stored stream info (its `display` keeps its stored name): the
+                /// stored boundary (#740).
                 #[serde(default)]
-                pub video: Option<crate::registry_output::Object>,
+                #[schemars(extend("x-stored" = true))]
+                pub video: Option<fin_core::VideoInfo>,
                 #[serde(default)]
-                pub audio: Option<crate::registry_output::Object>,
+                pub audio: Option<fin_core::AudioInfo>,
+                /// `media.probeDeep`'s answer, as `fin media probe` prints it.
                 #[serde(default)]
-                pub deep: Option<Value>,
+                pub deep: Option<crate::commands::media_caps::out::ProbeOutput>,
                 $($body)*
             }
         )*}
@@ -311,9 +332,8 @@ pub struct RelinkOutput {
     pub relinked: Option<bool>,
     #[serde(default)]
     pub unchanged: Option<bool>,
-    /// `fin_core`'s `AssetLocation`.
     #[serde(default)]
-    pub location: Option<crate::registry_output::Object>,
+    pub location: Option<fin_core::AssetLocation>,
     #[serde(default)]
     pub fingerprint: Option<String>,
     #[serde(default)]

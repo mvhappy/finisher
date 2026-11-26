@@ -1,6 +1,6 @@
 // Submit and wait (spec §6.1, 5C-1 plan Decision 27): a submit is validated (kind, params,
 // the kind's project rules, `maxAttempts`, files, pools and stuck pools), answered from an equal
-// `idemKey` of the same scope (D3: another scope is `IDEM_KEY_REUSED`, a finished job replays) or an active `dedupeKey`, refused past the queue limit or the owner's own limit
+// `idemKey` of the same scope (D3: another scope is `IDEM_KEY_REUSED`, a finished job replays) or an active `dedupeKey` (promoting it, spec 5 §6.2), refused past the queue limit or the owner's own limit
 // (5C-2 review M4), then inserted, indexed and dispatched in its own turn. `wait` resolves once all (or `any`) of the jobs finished, or fails `WAIT_TIMEOUT`.
 import { type FinError, isJobRights, JOB_OWNER_LIMIT, type JobOwner, type JobRights, type JobView, samePrincipal } from "@finisher/contracts";
 import { validateJobParams } from "@finisher/fin-node";
@@ -68,11 +68,16 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
       return e.view(same.id) ?? viewOf(same);
     }
   }
-  const dedupeKey = kind.dedupe?.(params as never);
+  const dedupeKey = kind.dedupe?.(params as never, spec.host);
   if (dedupeKey !== undefined) {
     // The owner's own only (5C-2 Decision 7): another owner's job is one this caller may not see.
     const active = store.activeByDedupe(kind.kind, dedupeKey, owner) ?? (kind.rememberPoison === true ? store.poisonedByDedupe(kind.kind, dedupeKey, owner) : undefined);
-    if (active !== undefined) return e.view(active.id) ?? active;
+    if (active !== undefined) {
+      // A request above `background` joining it promotes a background-QoS job (spec 5 §6.2, #84).
+      const priority = spec.priority ?? kind.defaultPriority;
+      if (priority !== "background") e.promote(active.id, priority);
+      return e.view(active.id) ?? active;
+    }
   }
   if (e.unfinished >= e.d.queueLimit) {
     throw finError("JOB_QUEUE_FULL", "the job queue is full", { limit: e.d.queueLimit }, "wait for jobs to finish, or cancel some");

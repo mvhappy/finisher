@@ -16,12 +16,14 @@
 //   removed once copied. `producer` must be a plain job id (`JOB_PARAMS_INVALID` otherwise), so
 //   the folder read and removed is always below `<server-data>/media/mattes/`. The staging is
 //   also removed when the job ends however it ends (`media/matte-staging.ts`).
-// - `onSucceeded`, one at a time per project (lookup, placement and commit together):
+// - `onSucceeded`, one at a time per project (lookup, placement and commit together, in the
+//   project's matte turn, `media/matte-turn.ts`, which the orphan sweep at open shares):
 //   the record already under `txId` is answered; otherwise `out/matte.mp4` goes into
 //   `assets/matte-<BLAKE3 of its bytes>.mp4` (content-addressed, as the architecture's assets
 //   are: the same bytes are one file and other bytes another name, so nothing is ever replaced)
-//   with fin-store's write-once chain (`placeContentOnce`: SMB, exFAT and sync folders included,
-//   the folder synced), is probed as a matte, and one `asset.add` is committed at the branch
+//   with fin-store's write-once chain (`Engine.placeMatte`, as `placeContentOnce`: SMB, exFAT and
+//   sync folders included, the folder synced; its digest recorded in this server's database of the
+//   project first, the files the orphan sweep may reclaim on sync or network storage, #363), is probed as a matte, and one `asset.add` is committed at the branch
 //   head under `txId` **as the RPC's caller** (`SubmitSpec.host`: its actor and the chain's write
 //   guard, so a protected branch, a branch outside an allow-list or a credential revoked during
 //   the encode is refused inside the write: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`,
@@ -47,20 +49,29 @@ import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
-import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
+import { blake3Hex, probe, probeAsMatte, testHooks } from "@finisher/fin-node";
+import { type MediaProbeWorker, workerBackedProbe } from "../../media/probe-worker.ts";
+import { deadlineIn } from "../../media/deadline.ts";
 import { Effect } from "effect";
 import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
 import { anotherArgs, anotherAuthors, anotherBranch, anotherKind } from "../../media/idem-author.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { asLocation } from "../../media/roots.ts";
+import { matteTurn } from "../../media/matte-turn.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PrepareCtx } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_MATTE_ENCODE = "media.matteEncode";
 export const MEDIA_TEST_MATTE_PRODUCER = "media.testMatteProducer";
+/** The matte hooks' time budget (`hookTimeoutS`); the orphan sweep's least age is twice it (#363). */
+export const MATTE_HOOK_TIMEOUT_S = 60;
+/** What a matte's worker probe leaves of the hook's budget for the commit after it. */
+const MATTE_COMMIT_ROOM_MS = 10_000;
 /** fin-media's chunk layout (`jobs/matte.rs`): the header, the frames a chunk holds at most and its largest file. */
 const HEADER_BYTES = 32;
 const CHUNK_FRAMES = 64;
@@ -169,11 +180,13 @@ export function mediaTestMatteProducerKind(deps: { readonly serverData: string }
 
 export interface MatteKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch">;
+  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch" | "on">;
   /** The durable auth store: a caller's credential must still be live (review B3). */
   readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
   readonly jobsRoot?: string;
+  /** The matte file's probe over the in-process sample limit (MEDIAIO-2 part 2); absent: in process only. */
+  readonly mediaProbes?: MediaProbeWorker;
 }
 
 /** What a matte job answers once committed. */
@@ -196,29 +209,11 @@ function liveCaller(deps: MatteKindDeps, meta: CallMeta): Effect.Effect<void, Fi
   return live ? Effect.void : Effect.fail(finError("CREDENTIAL_REVOKED", "the matte's caller is no longer signed in", { credential: c }, "make the matte again from a live session"));
 }
 
-/** One project's matte commits run one at a time (review B1): a promise chain per project. */
-const turns = new Map<string, Promise<void>>();
-function oneAtATime<A, E>(key: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> {
-  return Effect.suspend(() => {
-    const before = turns.get(key) ?? Promise.resolve();
-    let release = (): void => undefined;
-    const mine = new Promise<void>((r) => (release = r));
-    const tail = before.then(() => mine);
-    turns.set(key, tail);
-    return Effect.promise(() => before).pipe(
-      Effect.andThen(effect),
-      Effect.ensuring(
-        Effect.sync(() => {
-          release();
-          if (turns.get(key) === tail) turns.delete(key);
-        }),
-      ),
-    );
-  });
-}
-
-/** `out/matte.mp4` into `<dir>/assets/` under its content's name: the path and whether this call created the file. */
-async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string, cap: number): Promise<{ path: string; created: boolean }> {
+/**
+ * `out/matte.mp4` into `<dir>/assets/` under its content's name: the path and whether this call created the file. `place`
+ * moves the copy in, recording its digest in this server's database first (`Engine.placeMatte`, #363 2026-11-26).
+ */
+async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string, cap: number, place: (from: string, assets: string) => Promise<{ name: string; created: boolean }>): Promise<{ path: string; created: boolean }> {
   const assets = join(dir, "assets");
   await mkdir(assets, { recursive: true });
   const st = await lstat(assets);
@@ -228,7 +223,7 @@ async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string
   // A copy that fails part-way removes its temp file too (#363).
   try {
     await copyHandle(ctx, "out/matte.mp4", tmp, cap);
-    const placed = await placeContentOnce(tmp, assets, "matte-", ".mp4");
+    const placed = await place(tmp, assets);
     return { path: `assets/${placed.name}`, created: placed.created };
   } finally {
     await unlink(tmp).catch(() => undefined);
@@ -275,6 +270,8 @@ export function matteFromLog(found: unknown, txId: string, author: string | unde
 /** `media.matteEncode` v1. */
 export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeParams, unknown> {
   const root = deps.jobsRoot ?? join(deps.serverData, "jobs");
+  // A matte as long as its source may hold more frames than the in-process probe reads.
+  const probeMatte = deps.mediaProbes === undefined ? (path: string) => probe(path) : workerBackedProbe(deps.mediaProbes);
   return {
     kind: MEDIA_MATTE_ENCODE,
     version: 1,
@@ -287,6 +284,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
     qos: "normal",
     timeoutS: 3600,
     stallS: 300,
+    hookTimeoutS: MATTE_HOOK_TIMEOUT_S,
     maxAttempts: 2,
     memory: { fixedMiB: 2048 },
     // The key's whole scope (D3, #351): only a request of the same branch, author and source shares a
@@ -311,13 +309,18 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const done = yield* deps.projects.onBranch<{ rev: number }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
-          engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")),
+          // It reads the matte's source original on the libuv pool: one place under the limiter for originals (#218).
+          ORIGINAL_FS.call(`the matte inputs of job ${ctx.job.id}`, () => engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")), { kind: "batch", mark: false }),
         );
         yield* Effect.tryPromise({ try: () => rm(staged, { recursive: true, force: true }), catch: toFinError });
         return { extra: { rev: done.rev } };
       }),
-    onSucceeded: (ctx) =>
-      oneAtATime(
+    onSucceeded: (ctx) => {
+      // The hook's budget from its start (the wait for the project's matte turn included), less
+      // room to commit after the matte's probe: a worker probe (a matte over the in-process sample
+      // limit) waits at most this long.
+      const budget = deadlineIn(MATTE_HOOK_TIMEOUT_S * 1000 - MATTE_COMMIT_ROOM_MS);
+      return matteTurn(
         ctx.job.params.projectId,
         Effect.gen(function* () {
           const p = ctx.job.params;
@@ -340,13 +343,15 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           if (meta === undefined) return yield* Effect.fail(noCaller());
           // Before anything is placed: a caller already revoked here leaves no file (#388: a placed one stays).
           yield* liveCaller(deps, meta);
-          const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
+          // Recorded as this server's before it appears: the sweep on sync or network storage reclaims only those (#363).
+          const place = (from: string, assets: string) => Effect.runPromise(deps.projects.on<{ name: string; created: boolean }>(p.projectId, (engine) => engine.placeMatte(from, assets)));
+          const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p), place), catch: toFinError });
           // Whatever fails from here, the file stays (#388): the orphan sweep's (#363).
           const { path } = placed;
           return yield* Effect.gen(function* () {
             yield* liveCaller(deps, meta);
             const final = join(dir, path);
-            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probe(final), final));
+            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probeMatte(final, p.projectId, budget), final));
             const snap = yield* deps.projects.snapshot(p.projectId, branch);
             const schemaVersion = (snap.project as { schemaVersion?: unknown } | null)?.schemaVersion;
             if (typeof schemaVersion !== "number") return yield* Effect.fail(finError("INTERNAL", "the branch head has no schemaVersion", { projectId: p.projectId, branch }));
@@ -365,6 +370,20 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
             return { ...result, asset: answer.asset, path: answer.path, rev: answer.rev, txId } satisfies MatteCommitted;
           });
         }),
-      ),
+      );
+    },
   };
 }
+
+/** Registers `media.matteEncode` given every matte read of `projects` (6D Task 17; #230 plan Task 8). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch, snapshot, commit, txGet, dirOf, branches, ensure, resolveBranch, on } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined && resolveBranch !== undefined && on !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches, resolveBranch, on } }));
+  }
+};
+
+/** Registers the test-hooks matte producer, in test builds only (6D Task 17). */
+export const registerTestMatteProducer: MediaKindRegister = (registry, deps) => {
+  if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
+};

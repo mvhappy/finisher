@@ -1,17 +1,18 @@
-//! Sub-project 4B format (plan Task 3): record kinds in segments whose version follows their
-//! content, per-file-kind reader versions, and DB migration 0002 from a 4A database.
+//! Sub-project 4B format (plan Task 3): record kinds in segments whose version followed their
+//! content (formats 1 and 2, decoded from old folders since U2 stage 2 writes every file 4/4,
+//! `format_v4.rs`), per-file-kind reader versions, and DB migration 0002 from a 4A database.
 
 mod integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fin_core::{Diff, Link, Record, SCHEMA_VERSION, Tx, encode_record, upcast_record};
+use fin_core::{Link, Record, SCHEMA_VERSION, Tx, encode_record, upcast_record};
 use fin_store::segment::{self, SegError};
 use fin_store::snapfile::{self, SnapHeader};
 use fin_store::{DB_VERSION, MAIN, OpenOptions, Store};
 use integration_support::*;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 
 fn fixture_root() -> PathBuf {
@@ -166,45 +167,6 @@ fn linked_record(tx_id: &str, seq: u64, parent: Option<String>, link: Link) -> R
     r
 }
 
-/// Appends a record of kind `link` to `main` of the open store `s`, behind its back: the
-/// store's own write path for 4B kinds comes in a later task. Unexported, at the held epoch.
-fn plant(s: &Store, tx_id: &str, link: Link) -> Vec<u8> {
-    let conn = Connection::open(s.db_path()).unwrap();
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
-    let (seq, tip): (i64, String) = conn
-        .query_row(
-            "SELECT seq, tx_hash FROM txs WHERE branch = 'main' ORDER BY seq DESC LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    let seq = seq as u64 + 1;
-    let record = linked_record(tx_id, seq, Some(tip), link);
-    let bytes = encode_record(&record);
-    let hash = format!("blake3:{}", blake3::hash(&bytes).to_hex());
-    let epoch = held_epoch(s).unwrap();
-    conn.execute(
-        "INSERT INTO txs (seq, branch, tx_id, kind, record_bytes, tx_hash, parent_hash, epoch,
-                          exported, diff, schema_version, author, committed_at)
-         VALUES (?1, 'main', ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, 'test', ?10)",
-        params![
-            seq as i64,
-            tx_id,
-            serde_json::to_value(record.kind).unwrap().as_str().unwrap(),
-            bytes,
-            hash,
-            record.parent_hash,
-            epoch as i64,
-            serde_json::to_string(&Diff::default()).unwrap(),
-            SCHEMA_VERSION,
-            record.committed_at,
-        ],
-    )
-    .unwrap();
-    bytes
-}
-
 fn versions(s: &segment::Segment) -> (u32, u32) {
     (s.header.format_version, s.header.min_reader_version)
 }
@@ -217,6 +179,8 @@ fn branch_link() -> Link {
         fork_hash: None,
         epoch: 1,
         recovers: None,
+        parent: None,
+        appender: None,
     }
 }
 
@@ -261,141 +225,130 @@ fn edit_record_bytes_unchanged_from_4a() {
     assert_eq!(n, expected_4a()["rev"].as_u64().unwrap());
 }
 
-#[test]
-fn edit_only_segment_is_v1() {
-    let e = env();
-    let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    let a1 = tg(&a, "a1");
-    commit(&mut a, "t2", vec![insert(0, &a1)]);
-    assert_eq!(e.flush(&mut a), 1);
-    let all = segments(&e.dir);
-    assert_eq!(all.len(), 1);
-    assert_eq!(versions(&all[0].2), (1, 1));
-    let lines: Vec<&[u8]> = all[0].2.records.iter().map(Vec::as_slice).collect();
-    assert_eq!(segment::version_for(&lines), (1, 1));
-    assert!(
-        String::from_utf8(fs::read(&all[0].0).unwrap())
-            .unwrap()
-            .starts_with(
-                "{\"magic\":\"finisher-segment\",\"formatVersion\":1,\"minReaderVersion\":1,"
-            )
-    );
+/// A segment labelled `version` on `main` holding `records` at seqs `1..`: the bytes an old
+/// folder holds, planted (this code writes every file at 4/4, `format_v4.rs`).
+fn planted(version: (u32, u32), records: &[&[u8]]) -> Vec<u8> {
+    let mut h = header(version);
+    h.last_seq = records.len() as u64;
+    segment::encode(&h, records).0
 }
 
+/// `planted` as a compaction pack.
+fn planted_pack(version: (u32, u32), records: &[&[u8]]) -> Vec<u8> {
+    let mut h = header(version);
+    h.last_seq = records.len() as u64;
+    h.pack = true;
+    h.replaces = vec![segment::Replaced {
+        hash: format!("blake3:{}", "01".repeat(32)),
+        last_tx_hash: format!("blake3:{}", "02".repeat(32)),
+    }];
+    segment::encode(&h, records).0
+}
+
+/// An old folder's edit-only segment (format 1: what 4A wrote, and 4B/4C for edits alone)
+/// still decodes, for a 4A reader too. U2 stage 2 re-bless: files are no longer written at 1
+/// (`format_v4.rs`), so this is decode-only over planted bytes.
 #[test]
-fn segment_with_branch_record_is_v2() {
-    let e = env();
-    let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    let edit = a.ops_since(MAIN, 0).unwrap();
-    assert_eq!(edit.len(), 1);
-    let branch = plant(&a, "b1", branch_link());
-    assert_eq!(e.flush(&mut a), 1);
-    let all = segments(&e.dir);
-    assert_eq!(all.len(), 1);
-    assert_eq!(versions(&all[0].2), (2, 2));
-    assert_eq!(all[0].2.records[1], branch);
+fn edit_only_segment_decodes_at_v1() {
+    let e1 = encode_record(&linked_record("t1", 1, None, Link::Edit));
+    let e2 = encode_record(&linked_record("t2", 2, None, Link::Edit));
+    let bytes = planted((1, 1), &[&e1, &e2]);
+    assert!(String::from_utf8(bytes.clone()).unwrap().starts_with(
+        "{\"magic\":\"finisher-segment\",\"formatVersion\":1,\"minReaderVersion\":1,"
+    ));
+    for reader in [1, segment::READER_VERSION] {
+        let seg = segment::decode_with_reader(&bytes, reader).unwrap();
+        assert_eq!(versions(&seg), (1, 1));
+        assert_eq!(seg.records, [e1.clone(), e2.clone()]);
+    }
+}
+
+/// An old folder's segment holding a 4B kind (a `branch` record of the old shape, no
+/// `parent`/`appender`, on `main` where 4B put it) still decodes at format 2, byte for byte;
+/// a 4A reader meets it as newer. U2 stage 2 re-bless: decode-only over planted bytes (the
+/// written versions and constants are `format_v4.rs`'s).
+#[test]
+fn segment_with_branch_record_decodes_at_v2() {
+    let edit = encode_record(&linked_record("t1", 1, None, Link::Edit));
+    let branch = encode_record(&linked_record("b1", 2, None, branch_link()));
+    let bytes = planted((2, 2), &[&edit, &branch]);
+    let seg = segment::decode(&bytes).unwrap();
+    assert_eq!(versions(&seg), (2, 2));
+    assert_eq!(seg.records[1], branch);
     assert_eq!(
-        (
-            segment::FORMAT_VERSION,
-            segment::MIN_READER_VERSION,
-            segment::READER_VERSION
-        ),
-        (2, 2, 3)
+        segment::decode_with_reader(&bytes, 1),
+        Err(SegError::Newer { min_reader: 2 })
     );
-    assert_eq!(segment::version_for(&[branch.as_slice()]), (2, 2));
-    let first = all[0].2.records[0].as_slice();
-    assert_eq!(segment::version_for(&[first]), (1, 1));
-    assert_eq!(segment::version_for(&[first, branch.as_slice()]), (2, 2));
+    // The old shape under format 4 is damage: a format 4 `branch` record names its parent.
+    let v4 = planted((4, 4), &[&edit, &branch]);
+    assert!(
+        matches!(segment::decode(&v4), Err(SegError::Corrupt(ref w)) if w.contains("parent")),
+        "{:?}",
+        segment::decode(&v4)
+    );
 }
 
+/// Old folders mix formats 1 and 2 file by file (the version followed content): both decode,
+/// and the checkpoint read from the format 2 one carries its link. U2 stage 2 re-bless:
+/// decode-only over planted bytes, since this code writes neither format any more.
 #[test]
 fn reads_v1_and_v2_segments() {
-    let e = env();
-    let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    assert_eq!(e.flush(&mut a), 1);
-    plant(
-        &a,
+    let edit = encode_record(&linked_record("t1", 1, None, Link::Edit));
+    let cut = Link::Checkpoint {
+        name: "cut".into(),
+        recovers: None,
+    };
+    let k1 = encode_record(&linked_record("k1", 2, None, cut.clone()));
+    let v1 = planted((1, 1), &[&edit]);
+    let mut h = header((2, 2));
+    (h.first_seq, h.last_seq) = (2, 2);
+    h.prev_segment_hash = Some(segment::decode(&v1).unwrap().hash);
+    let (v2, _) = segment::encode(&h, &[&k1]);
+    let got: Vec<segment::Segment> = [&v1, &v2]
+        .iter()
+        .map(|b| segment::decode(b).unwrap())
+        .collect();
+    assert_eq!(
+        got.iter().map(versions).collect::<Vec<_>>(),
+        [(1, 1), (2, 2)]
+    );
+    let links: Vec<Link> = got
+        .iter()
+        .flat_map(|s| &s.records)
+        .map(|r| {
+            upcast_record(serde_json::from_slice(r).unwrap())
+                .unwrap()
+                .link()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(links, [Link::Edit, cut]);
+}
+
+/// An old folder's packs were labelled by the highest of their contents: an edit-only pack 1,
+/// one with a 4B kind 2. Both decode; a pack labelled 1 holding a 4B kind is damage, as a
+/// segment is. U2 stage 2 re-bless: packs are now written 4/4 (`format_v4.rs`), so this is
+/// decode-only over planted bytes.
+#[test]
+fn old_packs_decode_at_their_label() {
+    let e1 = encode_record(&linked_record("t0", 1, None, Link::Edit));
+    let e2 = encode_record(&linked_record("t1", 2, None, Link::Edit));
+    let k1 = encode_record(&linked_record(
         "k1",
+        3,
+        None,
         Link::Checkpoint {
             name: "cut".into(),
             recovers: None,
         },
-    );
-    assert_eq!(e.flush(&mut a), 1);
-    let all = segments(&e.dir);
-    let got: Vec<(u32, u32)> = all.iter().map(|s| versions(&s.2)).collect();
-    assert_eq!(got, [(1, 1), (2, 2)]);
-
-    // A follower imports both, learning the checkpoint's link.
-    let b = e.open("b");
-    assert_eq!(b.head(MAIN), 2);
-    // A checkpoint changes nothing.
-    assert_eq!(b.snapshot(MAIN).unwrap().1, a.snapshot(MAIN).unwrap().1);
-    let conn = read_only(b.db_path());
-    assert_eq!(
-        link_rows(&conn),
-        [(
-            "k1".to_string(),
-            "checkpoint".to_string(),
-            None,
-            None,
-            None,
-            None,
-            Some("cut".to_string())
-        )]
-    );
-    let kind: String = conn
-        .query_row("SELECT kind FROM txs WHERE tx_id = 'k1'", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(kind, "checkpoint");
-    // Its committed form carries the link; edits carry none.
-    let txs = b.ops_since(MAIN, 0).unwrap();
-    assert_eq!(txs[0].link, None);
-    assert_eq!(
-        txs[1].link.as_deref(),
-        Some(&Link::Checkpoint {
-            name: "cut".into(),
-            recovers: None
-        })
-    );
-}
-
-#[test]
-fn pack_version_is_highest_of_contents() {
-    let pack_versions = |with_checkpoint: bool| {
-        let e = env();
-        let mut a = e.create("a");
-        for i in 0..2 {
-            commit(
-                &mut a,
-                &format!("t{i}"),
-                vec![asset(&format!("/m/{i}.mov"))],
-            );
-            assert_eq!(e.flush(&mut a), 1);
-        }
-        if with_checkpoint {
-            plant(
-                &a,
-                "k1",
-                Link::Checkpoint {
-                    name: "cut".into(),
-                    recovers: None,
-                },
-            );
-            assert_eq!(e.flush(&mut a), 1);
-        }
-        let r = a.compact(true).unwrap();
-        assert_eq!(r.packs_written, 1, "{r:?}");
-        let all = segments(&e.dir);
-        let (packs, plain): (Vec<_>, Vec<_>) = all.iter().partition(|s| s.2.header.pack);
-        let plain: Vec<(u32, u32)> = plain.iter().map(|s| versions(&s.2)).collect();
-        (versions(&packs[0].2), plain)
-    };
-    assert_eq!(pack_versions(false), ((1, 1), vec![(1, 1), (1, 1)]));
-    assert_eq!(pack_versions(true), ((2, 2), vec![(1, 1), (1, 1), (2, 2)]));
+    ));
+    let decoded = |bytes: Vec<u8>| versions(&segment::decode(&bytes).unwrap());
+    assert_eq!(decoded(planted_pack((1, 1), &[&e1, &e2])), (1, 1));
+    assert_eq!(decoded(planted_pack((2, 2), &[&e1, &e2, &k1])), (2, 2));
+    assert!(matches!(
+        segment::decode(&planted_pack((1, 1), &[&e1, &e2, &k1])),
+        Err(SegError::Corrupt(_))
+    ));
 }
 
 #[test]
@@ -412,13 +365,17 @@ fn v2_segment_is_newer_for_a_v1_reader() {
     let (v1, _) = segment::encode(&header((1, 1)), &[&edit]);
     assert!(segment::decode_with_reader(&v1, 1).is_ok());
     // Above our reader version is newer for us too.
-    let (v4, _) = segment::encode(&header((4, 4)), &[&record]);
-    assert_eq!(segment::decode(&v4), Err(SegError::Newer { min_reader: 4 }));
+    let newer = segment::READER_VERSION + 1;
+    let (bytes, _) = segment::encode(&header((newer, newer)), &[&record]);
+    assert_eq!(
+        segment::decode(&bytes),
+        Err(SegError::Newer { min_reader: newer })
+    );
 }
 
 #[test]
 fn snapshot_reader_version_is_its_own() {
-    assert_eq!(segment::READER_VERSION, 3);
+    assert_eq!(segment::READER_VERSION, 5);
     assert_eq!(
         (
             snapfile::FORMAT_VERSION,
@@ -491,16 +448,16 @@ fn migration_0002_from_4a_fixture() {
         .unwrap();
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump), 0009 (the
-    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (the model-v9
-    // bump) and 0013 (the model-v11 bump) run after 0002.
-    assert_eq!((v, DB_VERSION), (13, 13));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("13"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("13"));
+    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (model v9), 0013 (U2 stage 2's version bump), 0014 (#639's present marks) and 0015 (#724's model-v11 bump) run after
+    // 0002.
+    assert_eq!((v, DB_VERSION), (15, 15));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("15"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("15"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(store.db_path());
     assert!(
-        names.iter().any(|n| n.starts_with("pre-migrate-1-13-")),
+        names.iter().any(|n| n.starts_with("pre-migrate-1-15-")),
         "{names:?}"
     );
     // The records 4A wrote are kept byte for byte.
@@ -537,16 +494,16 @@ fn sp2_fixture_migrates_through_0002() {
         .unwrap();
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump), 0009 (the
-    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (the model-v9
-    // bump) and 0013 (the model-v11 bump) run after 0002.
-    assert_eq!(v, 13);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("13"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("13"));
+    // model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's namespaces), 0012 (model v9), 0013 (U2 stage 2's version bump), 0014 (#639's present marks) and 0015 (#724's model-v11 bump) run after
+    // 0002.
+    assert_eq!(v, 15);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("15"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("15"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(&db);
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-13-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-15-"), "{names:?}");
 }
 
 #[test]
@@ -555,8 +512,8 @@ fn fresh_project_has_main_branch_row() {
     let a = e.create("a");
     let conn = read_only(a.db_path());
     assert_eq!(branch_rows(&conn), main_only());
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("13"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("13"));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("15"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("15"));
 }
 
 #[test]

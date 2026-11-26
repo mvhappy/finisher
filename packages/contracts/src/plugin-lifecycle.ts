@@ -29,7 +29,7 @@ export const PluginPlanPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export type PluginPlanRequest = typeof PluginPlanPayload.Type;
-export const PluginPlanSuccess = Schema.Unknown;
+export { PluginPlanSuccess } from "./rpc-results.ts";
 export type PluginPlanResult = InstallPlan;
 
 /** What a person accepted beyond the permissions: copyleft terms, third-party code (spec §5.3). */

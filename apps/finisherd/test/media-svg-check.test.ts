@@ -21,7 +21,7 @@ import type { ChainProjects } from "../src/chain/resolve.ts";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { FONT_COPY_FLAGS, MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
 import { makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";

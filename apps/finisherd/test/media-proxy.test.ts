@@ -14,7 +14,7 @@ import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { INTRA_MIN_FPS, MEDIA_PROXY, codecGuidance, decodersOf, encodeRefusal, hardwareEncoder, intraOk, mediaProxyKind, proxyCodec, proxyDedupe, proxyResources, withGuidance } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
@@ -513,6 +513,7 @@ describe("first use", () => {
     const proxies = makeProxyService({
       registry: { ensure: () => Effect.void, resolveBranch: (_, b) => Effect.succeed(b), snapshot: () => Effect.succeed(snapshot), dirOf: () => work },
       engine: {
+        promote: () => {},
         submit: (owner, req) => {
           submitted.push({ owner, req: req as never });
           return Effect.succeed({ id: `j${submitted.length}` } as JobView);
@@ -575,6 +576,7 @@ function fakeService(over: { submit?: (n: number) => JobView; capabilities?: Pro
       dirOf: () => work,
     },
     engine: {
+      promote: () => {},
       submit: (owner, req) =>
         Effect.sync(() => {
           submitted.push({ owner, req: req as never });

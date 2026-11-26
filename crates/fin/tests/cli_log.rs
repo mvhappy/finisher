@@ -239,6 +239,91 @@ fn log_record_caps_bindings() {
     assert_eq!(tx["opsTotal"], 25);
 }
 
+/// `(seq, txHash)` of `branch`'s head in `db`.
+fn head_pos(db: &Path, branch: &str) -> fin_core::record::LogPos {
+    let c = rusqlite::Connection::open(db).unwrap();
+    let (seq, hash): (i64, String) = c
+        .query_row(
+            "SELECT seq, tx_hash FROM txs WHERE branch = ?1 ORDER BY seq DESC LIMIT 1",
+            [branch],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    fin_core::record::LogPos {
+        seq: seq as u64,
+        hash,
+    }
+}
+
+/// A transfer's and a foreign archive's link field `at` (`{seq, hash}`) is printed as `atHead`
+/// in both forms of `fin log`: `at` is a string in other fin outputs (one type per key, #571).
+/// No command writes either record yet (stage 2), so the test appends them with the server
+/// stopped, through the store's test hook, then reads them back through a fresh `finisherd`.
+#[test]
+fn log_prints_a_link_at_as_at_head() {
+    let Some((mut s, dir)) = project("log_prints_a_link_at_as_at_head") else {
+        return;
+    };
+    let one = run(&s, &dir, &["try", "one"])["branchInfo"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    s.stop();
+    let (transfer_at, archive_at) = {
+        let mut store = fin_store::Store::open(&s.sd, &dir).unwrap();
+        store.set_test_lease(1_000, true);
+        let me = store.device_hash_for_test();
+        let other = fin_store::devices::device_hash(store.project_id(), "another-server");
+        let at = head_pos(store.db_path(), &one);
+        let transfer = fin_core::Link::BranchSet {
+            branch_id: one.clone(),
+            name: None,
+            archived: None,
+            recovers: None,
+            appender: Some(other),
+            from: Some(me),
+            at: Some(at.clone()),
+        };
+        store.append_link_for_test("xfer", &one, transfer).unwrap();
+        let archive_at = head_pos(store.db_path(), &one);
+        let archive = fin_core::Link::BranchSet {
+            branch_id: one.clone(),
+            name: None,
+            archived: Some(true),
+            recovers: None,
+            appender: None,
+            from: None,
+            at: Some(archive_at.clone()),
+        };
+        store
+            .append_link_for_test("farch", fin_store::MAIN, archive)
+            .unwrap();
+        (at, archive_at)
+    };
+    s.restart();
+    let head = |at: &fin_core::record::LogPos| serde_json::json!({"seq": at.seq, "hash": at.hash});
+    let find = |page: &Value, tx: &str| -> Value {
+        page["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["txId"] == tx)
+            .unwrap_or_else(|| panic!("no {tx} in {page}"))
+            .clone()
+    };
+    for (branch, tx, at) in [
+        (one.as_str(), "xfer", &transfer_at),
+        ("main", "farch", &archive_at),
+    ] {
+        let listed = find(&run(&s, &dir, &["--branch", branch, "log"]), tx);
+        assert_eq!(listed["atHead"], head(at), "{listed}");
+        assert!(listed.get("at").is_none(), "{listed}");
+        let single = run(&s, &dir, &["log", tx]);
+        assert_eq!(single["tx"]["atHead"], head(at), "{single}");
+        assert!(single["tx"].get("at").is_none(), "{single}");
+    }
+}
+
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();

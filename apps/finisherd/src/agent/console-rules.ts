@@ -29,6 +29,7 @@ import { projectArg } from "./console.ts";
 import { projectScopeWritable } from "./adopt.ts";
 import { promptLine } from "./console-prompts.ts";
 import { CONFLICTED_FIX, REMEMBERED_FILE } from "./remembered-file.ts";
+import { COST_OVER_FLAG, unknownWhereEffect } from "./rules-unknown-where.ts";
 import { isRootRule, isWorkspaceRule, rootHostForm, rootNote, rootTrustLine, WORKSPACE_TRUST_LINE, workspaceNote } from "./workspace-wording.ts";
 
 const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => valueOf<A>(await c.call(tag, payload));
@@ -42,8 +43,15 @@ const adoptionNote = (r: ListedRule) =>
   : r.declined === true ? "  [declined on this server]"
   : "";
 
+/**
+ * The `where` conditions the server cannot evaluate yet, and what the rule does without them (#185):
+ * `costOver` said in full; a name this console does not know (a later server's) said generically.
+ */
+const unknownWhereNote = (r: ListedRule) =>
+  r.unknownWhere === undefined || r.unknownWhere.length === 0 ? "" : `  [${r.unknownWhere.map((n) => (n === "costOver" ? `costOver: ${unknownWhereEffect(r.effect)}` : `${safe(n)}: the server cannot evaluate it yet`)).join("; ")}]`;
+
 export function ruleLine(r: ListedRule): string {
-  const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
+  const where = `${r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`}${unknownWhereNote(r)}`;
   const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
   return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${workspaceNote(r.command)}${rootNote(r)}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
 }
@@ -62,7 +70,7 @@ export function adoptionBlock(rules: readonly ListedRule[], rootsHash?: string):
   const unmapped = own.filter((r) => r.rootState === "unmapped" && r.remembered !== true && r.adoptable !== true && r.declined !== true).length;
   const ids = adopting.map((r) => r.id);
   if (adopting.length + declined + foreign + unmapped === 0) return { adopting: 0, ids };
-  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier${unmapped === 0 ? "" : `, ${unmapped} name a folder or library not mapped here (\`media folder map\`, \`library add --id\`)`}.`;
+  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier${unmapped === 0 ? "" : `, ${unmapped} name a folder or library not mapped here (\`finisherd folder map <id> <dir>\`, or a \`library.add\` request with that \`id\`)`}.`;
   if (adopting.length === 0) return { text: `Adopted with this trust: none.\n${not}`, adopting: 0, ids };
   const line = (r: ListedRule) => {
     const { adoptable: _, ...shown } = r;
@@ -122,8 +130,12 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
 /** An entry of `rememberedSkipped` as the server answers it (contracts `AgentRulesListSuccess`). */
 type Skipped = { id?: string; reason: string; effect?: string; command?: string };
 
-/** A refused portable command with its root replaced by `<absolute path to the project>` (the deny hint, #751 review); `${workspace}` by every session's folder there (#687 P4). */
-const hostForm = (command: string): string => rootHostForm(command.replace("${project}", "<absolute path to the project>").replace("${workspace}", "<absolute path to the project>/workspace/*"));
+/**
+ * A refused portable command with its root replaced by `<absolute path to the project>` (the deny
+ * hint, #751 review); `${workspace}` by one session's folder there (#687 P4), exactly: a `*` would
+ * cross `/` in a tool rule and deny more (#763), so the hint says to add it once for each session, and again for each session started later (#763 review).
+ */
+const hostForm = (command: string): string => rootHostForm(command.replace("${project}", "<absolute path to the project>").replace("${workspace}", "<absolute path to the project>/workspace/<session>"));
 
 const REFUSED_WHY = "a path segment holds ':' or is a Windows device name";
 
@@ -138,7 +150,7 @@ export function skippedLines(skipped: readonly Skipped[] | undefined): string[] 
     if (k.reason === "refusedSegment" && k.id !== undefined && k.command !== undefined) {
       const rm = `\`finisherd agent rules rm ${safe(k.id)} --project <p>\``;
       return k.effect === "deny"
-        ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path on each server (\`finisherd agent rules add deny '${safe(hostForm(k.command))}' --project <p>\`).`
+        ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path ${isWorkspaceRule(k.command) ? "in each session's workspace " : ""}on each server (\`finisherd agent rules add deny '${safe(hostForm(k.command))}' --project <p>\`${isWorkspaceRule(k.command) ? ", once for each session, and again for each session started later" : ""}).`
         : `${head} (refusedSegment): allow ${safe(k.command)} lifts nothing: ${REFUSED_WHY}. Remove the line with ${rm}; answer the card again and remember it for ${isWorkspaceRule(k.command) ? "this session (session)" : "this machine (projectLocal)"}.`;
     }
     return `${head} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`;
@@ -152,6 +164,8 @@ const whole = (flag: string, v: string | undefined) => {
 };
 
 async function add(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
+  // `where.costOver` has no per-call cost estimate yet (#185): said by name, not as an unknown flag.
+  if (has(ctx.args, "cost-over")) usage(COST_OVER_FLAG);
   onlyFlags(ctx.args, "agent rules add", ["project", "session", "branch", "mode", "preset", "bytes-over", "minutes-over", "json"]);
   const [effect, command, ...more] = rest;
   if ((effect !== "allow" && effect !== "ask" && effect !== "deny") || command === undefined || more.length > 0) {

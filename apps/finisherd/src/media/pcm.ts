@@ -21,7 +21,8 @@
 //   version moving makes every feed again (their keys move too).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
-import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
+import { type MediaCache, mediaPcmPlan, mediaVersions } from "@finisher/fin-node";
+import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
 import { Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
 import { attempt, finError, finErrorRaw } from "../errors.ts";
@@ -63,10 +64,10 @@ export interface PcmAnswer {
 
 export interface PcmServiceDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued" | "promote">;
   readonly cache: () => MediaCache | undefined;
-  /** fin-node's `probe` (JSON); tests replace it. */
-  readonly probe?: (path: string) => Promise<string>;
+  /** The file's probe (`Probe` JSON) for `projectId`: by default fin-node's in-process probe, a file over its sample limit probed by a `media.probe` job (`media/probe-worker.ts`, MEDIAIO-2 part 2). */
+  readonly probe?: (path: string, projectId?: string) => Promise<string>;
   readonly log?: (message: string) => void;
   /**
    * 6C Task 19: a `pcm48` feed of `p` is in the cache or was just submitted as `job` (first use);
@@ -150,7 +151,7 @@ function codecOf(probeJson: unknown): string | undefined {
 }
 
 export function makePcmService(deps: PcmServiceDeps): PcmService {
-  const probe = deps.probe ?? probeFile;
+  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }));
   const log = deps.log ?? (() => {});
   /** The audio codec of a file, by path and fingerprint (`null`: the probe names none). */
   const codecs = new Map<string, string | null>();
@@ -163,11 +164,11 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
   const assetsOf = (projectId: string, branch: string): Effect.Effect<ProjectJson, FinError> =>
     Effect.map(deps.registry.snapshot(projectId, branch), (snap) => ((snap.project as ProjectJson | null) ?? {}) as ProjectJson);
 
-  const sourceCodec = (path: string, fingerprint: string, asset: string): Effect.Effect<string | undefined, FinError> => {
+  const sourceCodec = (path: string, fingerprint: string, asset: string, projectId: string): Effect.Effect<string | undefined, FinError> => {
     const id = `${path}\0${fingerprint}`;
     const known = codecs.get(id);
     if (known !== undefined) return Effect.succeed(known ?? undefined);
-    return Effect.map(attempt(() => probe(path)).pipe(Effect.mapError((e) => scrubPath(e, path, asset))), (json) => {
+    return Effect.map(attempt(() => probe(path, projectId)).pipe(Effect.mapError((e) => scrubPath(e, path, asset))), (json) => {
       const codec = codecOf(JSON.parse(json));
       codecs.set(id, codec ?? null);
       return codec;
@@ -183,7 +184,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} has no audio`, { asset, kind: a.kind ?? null }, "make PCM feeds of assets with an audio track"));
       }
       const path = yield* assetFile(deps.registry, projectId, asset, a);
-      const codec = yield* sourceCodec(path, a.fingerprint, asset);
+      const codec = yield* sourceCodec(path, a.fingerprint, asset, projectId);
       const fingerprint = a.fingerprint;
       const duration = typeof a.duration === "string" ? a.duration : undefined;
       const p = yield* attempt(async () => mediaPcmPlan({ fingerprint, recipe, sourceCodec: codec, channels, duration }));

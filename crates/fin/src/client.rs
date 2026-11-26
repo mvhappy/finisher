@@ -483,8 +483,8 @@ impl Client {
     }
 
     /// Fire and forget (`cli.command`, `error.panic`): writes the request frame within `budget`
-    /// and never reads its reply. The server enqueues the event before it yields, so closing
-    /// the connection right after loses nothing.
+    /// and never reads its reply. The server runs such a call to its end even once the
+    /// connection is gone (finisherd's `DETACHED_RPCS`), so closing it right after loses nothing.
     pub fn send_only(
         &mut self,
         tag: &str,

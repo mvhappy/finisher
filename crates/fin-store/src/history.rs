@@ -88,7 +88,8 @@ pub(crate) struct RewindInfo {
     pub(crate) generation: u64,
     /// The first rev that no longer holds what it held.
     pub(crate) from_rev: u64,
-    /// `appliedLine` or `divergedTail`.
+    /// `appliedLine`, `divergedTail`, `idCollision` (a voided `branch` record), or `returned`
+    /// (an orphan came back).
     pub(crate) kind: String,
     /// Records taken out (set aside in quarantine).
     pub(crate) count: u32,
@@ -113,6 +114,10 @@ pub(crate) struct RewindInfo {
     /// ([`retire_rewinds`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) retired: bool,
+    /// The branch was orphaned (U2 stage 2, spec 4 §4.9.2): the line it forked from was set
+    /// aside (`kind` names how), and its own records went as `ORPHANED`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) orphaned: bool,
 }
 
 impl RewindInfo {
@@ -123,7 +128,7 @@ impl RewindInfo {
 
     /// Whether status reports it at unix ms `now`.
     pub(crate) fn shown(&self, now: i64) -> bool {
-        self.kind == "appliedLine"
+        matches!(self.kind.as_str(), "appliedLine" | "transferred")
             && !self.acknowledged
             && (self.split_brain() || now.saturating_sub(self.at) < WARN_FOR_MS)
     }
@@ -178,6 +183,24 @@ pub(crate) fn note_segment_writer(conn: &Connection, id: &str) -> Result<(), Sto
         ids.remove(0);
     }
     set_meta(conn, "segmentWriters", &serde_json::to_string(&ids)?)
+}
+
+/// Keeps only `id` in [`server_ids`]: `id` was minted by a copy-class renewal, so every other
+/// id there is from before the copy and its segments are not this device's
+/// (`crate::server_id::copied`, spec 4 §4.9.2 "Privacy"); the record of placed mattes goes
+/// with them. Idempotent.
+pub(crate) fn forget_past_server_ids(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    let ids = server_ids(conn)?;
+    if ids.iter().any(|i| i != id) {
+        let kept: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|i| *i == id)
+            .collect();
+        set_meta(conn, "serverIds", &serde_json::to_string(&kept)?)?;
+    }
+    // The record of placed mattes is a past id's too (#363).
+    crate::placed_mattes::clear(conn)
 }
 
 /// Adds `id` to [`server_ids`].
@@ -278,6 +301,7 @@ impl crate::Store {
             at: 0,
             acknowledged: true,
             retired: false,
+            orphaned: false,
         };
         record(&self.conn, branch, info)
     }
@@ -406,6 +430,7 @@ mod tests {
             at: 0,
             acknowledged: false,
             retired: false,
+            orphaned: false,
         }
     }
 

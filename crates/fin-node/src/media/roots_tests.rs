@@ -115,3 +115,17 @@ fn roots_read_from_the_json_typescript_hands_over() {
     assert_eq!(r.libraries[LIB], PathBuf::from("/l"));
     assert!(r.folders.is_empty());
 }
+
+/// #641: the store's folder is the project's; a library or linked folder stays the request's.
+#[test]
+fn in_store_replaces_the_project_folder_alone() {
+    let base = std::path::Path::new("/srv");
+    let r = roots(base).in_store(&base.join("opened"));
+    assert_eq!(r.project, base.join("opened"));
+    assert_eq!(r.libraries, roots(base).libraries);
+    assert_eq!(r.folders, roots(base).folders);
+    for root in [AssetRoot::Project, AssetRoot::Legacy] {
+        let l = loc(root, "media/a.mov");
+        assert_eq!(resolve(&r, &l).unwrap().dir, base.join("opened"));
+    }
+}

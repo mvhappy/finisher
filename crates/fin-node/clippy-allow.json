@@ -1,0 +1,186 @@
+[
+  {
+    "path": "src/media/export_check.rs",
+    "reason": "Hashes an export's destination (the project's workspace or --out, the host's own folder) for the commit's idempotence check, never a library path."
+  },
+  {
+    "path": "src/fonts/mod.rs",
+    "reason": "Canonicalises the server data directory for its manager key."
+  },
+  {
+    "path": "src/fonts/provider.rs",
+    "reason": "Reads project font assets (files of open projects), never a library path."
+  },
+  {
+    "path": "src/journal/mod.rs",
+    "reason": "Canonicalises the server data directory for its journal key."
+  },
+  {
+    "path": "src/library/mod.rs",
+    "reason": "real_directory resolves a root once at library.add (and the server data directory); never a file under a root."
+  },
+  {
+    "path": "src/test_registry.rs",
+    "reason": "The test-hooks registry checks for its own publisher key file, and test registries keep their publishers' keys in a keys folder outside the registry (test-hooks builds only); never a library path."
+  },
+  {
+    "path": "src/private_dir.rs",
+    "reason": "Inspects the server's private directories."
+  },
+  {
+    "path": "src/server_lock.rs",
+    "reason": "Opens the server lock file in the server data directory."
+  },
+  {
+    "path": "src/registry/mod.rs",
+    "reason": "Reads a plugin source directory's manifest in validateManifest; plugin sources are never library paths."
+  },
+  {
+    "path": "src/svg_stage.rs",
+    "reason": "Writes the SVG or template bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/, tmp/template-check/) and hashes that file (stagedBlake3), never a library path."
+  },
+  {
+    "path": "src/test_hooks.rs",
+    "reason": "Reads a test plugin's manifest to pack it (test-hooks builds only)."
+  },
+  {
+    "path": "build.rs",
+    "reason": "Hashes the repository's own resources/plugins/bundled at build time; never a library path."
+  },
+  {
+    "path": "src/bundled.rs",
+    "reason": "Stats and reads the app's own resources/plugins/bundled folder; never a library path."
+  },
+  {
+    "path": "src/registry/registries.rs",
+    "reason": "Reads the root file the owner named in registry.add; plugin registries are never library paths."
+  },
+  {
+    "path": "src/registry/host.rs",
+    "reason": "Reads an installed plugin's manifest from the plugin store; never a library path."
+  },
+  {
+    "path": "tests/bundled.rs",
+    "reason": "Reads the app's own bundled resources and temporary trees by path; not a library reader."
+  },
+  {
+    "path": "tests/export_check.rs",
+    "reason": "Tests build and inspect temporary files by path; none is a library reader."
+  },
+  {
+    "path": "tests/media_inputs.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/media_inputs_roots.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/media_content_identity.rs",
+    "reason": "Tests write, touch and rewrite temporary files by path to check keys and grants; none is a library reader."
+  },
+  {
+    "path": "tests/media_matte_stage.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/render_prepare.rs",
+    "reason": "Tests build and inspect temporary trees and job input folders by path; prepareRenderJob opens originals only through fin-library's no-follow opener."
+  },
+  {
+    "path": "tests/render_facts.rs",
+    "reason": "Tests build and inspect temporary trees by path; the facts under test open originals only through fin-library's no-follow opener."
+  },
+  {
+    "path": "src/vault/file.rs",
+    "reason": "The vault's file store reads and writes the server data's own secrets/ folder and the key file the owner names; never a library file."
+  },
+  {
+    "path": "tests/vault.rs",
+    "reason": "Tests build and inspect a temporary server data's secrets/ folder by path; none is a library reader."
+  },
+  {
+    "path": "src/acl_broker/mod.rs",
+    "reason": "The ACL broker writes its log under <server-data>/run/ and stats and canonicalises the paths it grants, to refuse protected roots (plan 7C Task 10); it never reads a library file."
+  },
+  {
+    "path": "src/sandbox_acl.rs",
+    "reason": "Canonicalises the server data directory to key the one ACL broker per server (plan 7C Task 10)."
+  },
+  {
+    "path": "src/peer.rs",
+    "reason": "Reads /proc/<pid>/stat for a process's parent and start time (the agent-process check, Task AM-Q6); never a library path."
+  },
+  {
+    "path": "tests/acl_broker.rs",
+    "reason": "Tests build and inspect temporary trees and the broker's log by path; none is a library reader."
+  },
+  {
+    "path": "src/media/cache",
+    "reason": "The media cache lists, moves and removes its own entry directories under server data (cache/media/); never a library path. Entry files are opened through fin-shm's checked open."
+  },
+  {
+    "path": "src/media/matte_sweep_fs.rs",
+    "reason": "Windows branch of the orphan matte sweep (#363): lists and stats the project's own assets/ folder and appends the server's sweep journal, never a library path."
+  },
+  {
+    "path": "tests/media_matte_sweep.rs",
+    "reason": "The orphan matte sweep's leftover-probe test (#363) stats a link and a folder it made in its own temp folder; never a library path."
+  },
+  {
+    "path": "src/media/locate.rs",
+    "reason": "Resolves an absolute media or font original (the user's file wherever it is, host links such as macOS /var included); the file is then opened through fin_library::open_for_read and its fingerprint or SHA-256 checked through that handle. Never a library path."
+  },
+  {
+    "path": "src/media/materialise.rs",
+    "reason": "The local materialiser (#327) stats the media cache's entry directories and the server's font cache, and reads an entry's own meta.json (the host's folders), never a library path; originals and font files go through fin-library's opener."
+  },
+  {
+    "path": "src/media/materialise_tests.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/media_cache.rs",
+    "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
+  },
+  {
+    "path": "src/analysis",
+    "reason": "The analysis cache lists, stages, renames and removes its own files under server data (cache/analysis/); never a library path. Job outputs and its own files are opened through fin-shm's checked open."
+  },
+  {
+    "path": "tests/analysis_cache.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/analysis_cache_durability.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/analysis_cache_io.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/analysis_support/mod.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/media_cache_proxies.rs",
+    "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/media_cache_pcm.rs",
+    "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
+  },
+  {
+    "path": "src/models",
+    "reason": "The model store's own directories under server data (plugins/models/), never a library path."
+  },
+  {
+    "path": "tests/models.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "src/asset_place.rs",
+    "reason": "Sets the read-only bit on, and removes, the server's own staging file under the project's .finisher/tmp/place/ and the placed copy under assets/ (plan 7G Task 10), never a library path."
+  }
+]

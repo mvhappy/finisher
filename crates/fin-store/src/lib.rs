@@ -26,6 +26,7 @@ pub mod devices;
 mod diffs;
 mod drops_index;
 mod export;
+pub mod file_refs;
 pub mod folder;
 pub mod fsio;
 mod guard;
@@ -46,12 +47,15 @@ pub mod orphans;
 mod partial;
 mod patches_at;
 mod paths;
+mod placed_mattes;
+mod present_marks;
 mod project_at;
 pub mod project_file;
 mod rebuild;
 mod recover;
 mod reserved;
 pub mod scan;
+mod scope;
 pub mod segment;
 mod served;
 pub mod server_id;
@@ -88,8 +92,8 @@ pub use copies::mount_root_for_test as copies_mount_root_for_test;
 pub use create::validate_name;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use create::{
-    crash_next_create_after_db_rename_for_test, delay_next_create_start_for_test,
-    fail_next_create_marker_for_test,
+    crash_next_create_after_db_rename_for_test, creator_lease_wait_for_test,
+    delay_next_create_start_for_test, fail_next_create_marker_for_test,
 };
 pub use db::{SNAPSHOT_EVERY, replay_record};
 #[cfg(any(test, feature = "test-hooks"))]
@@ -115,17 +119,18 @@ pub use migrations::{APPLICATION_ID, DB_VERSION};
 pub use open::OpenOptions;
 pub use paths::{PROJECT_FILE, db_path, project_file, server_data_dir};
 pub use project_file::{Genesis, ProjectFile, read_project_file};
-#[cfg(any(test, feature = "test-hooks"))]
-#[doc(hidden)]
-pub use rebuild::fail_next_rebuild_swap_for_test;
 pub use rebuild::{
     Built as SeedRebuildBuilt, RebuildCancel, RebuildReport, SeedRebuild, SeedRebuildOutcome,
     rebuild_project,
 };
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use rebuild::{fail_next_rebuild_reconnect_for_test, fail_next_rebuild_swap_for_test};
 pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use reserved::fail_link_checks_for_test;
+pub use scope::BranchReadOnly;
 pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{
@@ -265,6 +270,8 @@ pub struct Store {
     file_newer: bool,
     /// `finisher.project.json` is in an older layout (`OLD_LAYOUT`, `crate::newer`).
     file_old: bool,
+    /// The project file has no `replicaOf`: this folder is `main`'s home (spec 4 §4.9.4).
+    home: bool,
     /// The detected kind the holder writes into the project file's `storage`: a sync kind the
     /// file does not record yet (`storage_kind::sync_marker`, D1, SYNC-4), or the detected kind
     /// where the file has no `storage`. Never the override.
@@ -365,6 +372,12 @@ impl Store {
     }
 
     /// Who this store is as a device ([`devices`]).
+    /// This server's device hash in the project (`devices::device_hash`): its writer id in
+    /// the folder (spec 4 §4.9.2 "Privacy").
+    pub(crate) fn device_hash(&self) -> String {
+        devices::device_hash(&self.project_id, &self.server_id)
+    }
+
     pub(crate) fn device(&self) -> devices::Device<'_> {
         devices::Device {
             folder: self.folder.as_ref(),

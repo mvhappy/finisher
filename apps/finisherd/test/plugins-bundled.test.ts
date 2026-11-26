@@ -95,6 +95,41 @@ describe("the shipped resources", () => {
   });
 });
 
+// #192 review: a bundled row's missing store folder is put back from the app at start (between the
+// two store checks of `layerPlugins`), with the owner's switch kept; a `plugin install` fix would
+// be refused (`PLUGIN_BUNDLED`), so its notice says to restart.
+describe("a bundled plugin's missing store folder", () => {
+  const store = () => join(f.serverData, "plugins", "store", ...ID.split("/"));
+
+  test("bundled_missing_folder_is_put_back_at_start: the next start places it again and keeps the owner's switch", async () => {
+    const s = f.service();
+    await run(s.plugins.syncBundled());
+    for (const on of [true, false]) {
+      if (!on) s.tables.setState(ID, false, "disabled", f.now);
+      rmSync(store(), { recursive: true });
+      // The start: the first check leaves it to the bundled sync, which puts it back.
+      expect(await run(s.plugins.reconcileStore({ bundled: "defer" }))).toEqual([]);
+      expect(s.plugins.problems()).toEqual([{ id: ID, version: "1.0.0", reason: "storeMissing" }]);
+      expect(s.tables.installedOne(ID)).toMatchObject(on ? { enabled: true, state: "active" } : { enabled: false, state: "disabled" });
+      await run(s.plugins.syncBundled());
+      expect(f.storeDirs(ID).length).toBe(1);
+      expect(await run(s.plugins.reconcileStore({ bundled: "only" }))).toEqual([]);
+      expect(s.plugins.problems()).toEqual([]);
+      expect(s.tables.installedOne(ID)).toMatchObject(on ? { enabled: true, state: "active" } : { enabled: false, state: "disabled" });
+    }
+  });
+
+  test("bundled_missing_folder_not_put_back_says_restart: its notice names a restart, not plugin install", async () => {
+    const s = f.service();
+    await run(s.plugins.syncBundled());
+    rmSync(store(), { recursive: true });
+    const notices = await run(s.plugins.reconcileStore({ bundled: "only" }));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("plugin files missing: restart the server to restore its files from the app");
+    expect(notices[0]).not.toContain("finisherd plugin install");
+  });
+});
+
 describe("updates with the app", () => {
   test("bundled_updates_with_app", async () => {
     const root = copyOfReal();

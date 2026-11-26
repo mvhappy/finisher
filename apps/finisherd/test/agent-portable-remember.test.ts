@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
-import { PROBE_WAIT_MS, useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { portableNowOf, remember, rememberAnswer, removeRemembered } from "../src/agent/remember.ts";
@@ -31,7 +30,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { PROJECT_STATE } from "../src/project-state.ts";
 import { cardPath } from "./support/card-path.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { flush, manualProbeClock } from "./support/probe-clock.ts";
+import { flush } from "./support/flush.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const ALL = ["session", "projectLocal", "project"];
@@ -45,10 +44,7 @@ let store: AgentStore;
 let ruleStore: RuleStore;
 let n = 0;
 const dirs = new Map<string, string>();
-let restoreClock: () => void;
-
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "portable-remember-"));
   serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -69,7 +65,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -242,7 +237,7 @@ describe("a portable remember", () => {
     writeRemembered({ version: 1, rules: [], portable: [{ id: "keep", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }] });
     const before = readFileSync(remembered());
     const r = await rememberAt((await card(read(join(dirs.get("P1")!, "docs", "a.md")))).approval);
-    r.undo();
+    await r.undo();
     expect(readFileSync(remembered())).toEqual(before);
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
   });
@@ -373,7 +368,7 @@ describe("review of d866b2132", () => {
     writeRemembered({ version: 1, rules: [], portable });
     const first = await rememberAt((await card(cli("WebSearch", { query: "q1" }))).approval);
     const second = await rememberAt((await card(cli("WebSearch", { query: "q2" }))).approval);
-    first.undo();
+    await first.undo();
     expect(fileJson()).toEqual({ version: 1, rules: [{ id: second.rule.id, effect: "allow", command: "tool:WebSearch(q2)" }], portable });
   });
 });
@@ -439,13 +434,13 @@ describe("a #678 server's writes keep the portable list (the v1 reader and write
     const r = await rememberAt((await card(cli("WebSearch", { query: "q" }))).approval);
     expect(fileJson()).toMatchObject({ version: 1, portable, future });
     expect((fileJson().rules as Rule[]).map((x) => x.id).sort()).toEqual(["r0", r.rule.id].sort());
-    r.undo();
+    await r.undo();
     expect(fileJson()).toEqual({ version: 1, rules: [relative("r0")], portable, future });
     expect(removeRemembered(deps(), "P1", "r0")).toEqual({ removed: true });
     expect(fileJson()).toEqual({ version: 1, rules: [], portable, future });
   });
 
-  test("localize, relocating a remembered allow into the file, keeps every top-level key", () => {
+  test("localize, relocating a remembered allow into the file, keeps every top-level key", async () => {
     const p1 = dirs.get("P1")!;
     writeRemembered({ version: 1, rules: [], portable, future });
     writeFileSync(join(p1, RULES_FILE), `${JSON.stringify({ rules: [relative("old")] }, null, 2)}\n`);
@@ -460,7 +455,7 @@ describe("a #678 server's writes keep the portable list (the v1 reader and write
     expect(out.rememberedHash).toBe(hashOf(bytes));
   });
 
-  test("a portable entry's id is a conflict for localize, never written twice", () => {
+  test("a portable entry's id is a conflict for localize, never written twice", async () => {
     const p1 = dirs.get("P1")!;
     writeRemembered({ version: 1, rules: [], portable: [{ id: "old", effect: "allow", command: PORTABLE_A }] });
     writeFileSync(join(p1, RULES_FILE), `${JSON.stringify({ rules: [relative("old")] }, null, 2)}\n`);
@@ -493,11 +488,11 @@ describe("one entry per line (#687 Q9)", () => {
     writeRemembered({ version: 1, rules: [relative("r0")] });
     const before = readFileSync(remembered());
     const r = await rememberAt(await search());
-    r.undo();
+    await r.undo();
     expect(readFileSync(remembered())).toEqual(before);
     const r2 = await rememberAt(await search());
     writeRemembered({ ...fileJson(), more: 1 });
-    r2.undo();
+    await r2.undo();
     expect(readFileSync(remembered()).equals(encodeRemembered({ version: 1, rules: [relative("r0")], portable: [], more: 1 }))).toBe(true);
   });
 
@@ -549,7 +544,8 @@ describe("P1 residuals (#717)", () => {
     const env: PathEnv = { ...base, realpathAsync: (p: string) => (asked.push(p), isDir(p, p1) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
     const decision = explain(read(join(p1, "docs", "a.md")), S1, env);
     // The portable deny's folder (under the project folder as given) is asked while the project folder has not answered.
-    for (let i = 0; i < 200 && !asksFor(asked, "docs", "secret.md"); i++) await flush();
+    // (After the project's rule files are read in the path worker, #530: a thread's round trip, not a few turns.)
+    for (let end = Date.now() + 10_000; !asksFor(asked, "docs", "secret.md") && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
     expect(asked.some((p) => isDir(p, p1))).toBe(true);
     expect(asksFor(asked, "docs", "secret.md")).toBe(true);
     expect(asksFor(asked, "outside")).toBe(true);
@@ -608,27 +604,8 @@ describe("P1 residuals (#717)", () => {
     // The same card with a folder that answers is remembered.
     expect((await rememberAt(approval)).rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
   });
-
-  test("a target whose probe does not answer within its wait refuses project too, writing nothing", async () => {
-    trustP1();
-    const probe = manualProbeClock();
-    const restore = useProbeClock(probe.clock);
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    try {
-      const a = join(dirs.get("P1")!, "docs", "a.md");
-      const { approval } = await card(read(a));
-      const base = hostEnv();
-      const env: PathEnv = { ...base, realpathAsync: (p: string) => (p === a ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
-      const refused = expect(rememberAnswer({ ...deps(), platform: env }, approval, "allow", "project", PEOPLE)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
-      await probe.advance(PROBE_WAIT_MS);
-      await refused;
-      expect(existsSync(remembered())).toBe(false);
-    } finally {
-      release();
-      restore();
-    }
-  });
+  // A target that does not answer at answer time is resolved in the path worker since #530: it
+  // names nothing, so `project` is refused (`agent-path-worker-spell.test.ts`).
 });
 
 describe("an interrupted answer (#717 review B1)", () => {
@@ -699,10 +676,10 @@ describe("refused segments and the undone remember's audit (#751)", () => {
       { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/x:y)" },
     ] });
     expect(list().rememberedSkipped).toEqual([
-      refused("colon", "deny", "tool:Read(${project}/docs/a:b.md)"),
-      refused("nul", "allow", "tool:Read(${project}/NUL)"),
-      refused("con", "deny", "tool:Read(${project}/docs/con.txt)"),
-      refused("spaced", "allow", "tool:Read(${project}/docs/NUL .txt)"),
+      await refused("colon", "deny", "tool:Read(${project}/docs/a:b.md)"),
+      await refused("nul", "allow", "tool:Read(${project}/NUL)"),
+      await refused("con", "deny", "tool:Read(${project}/docs/con.txt)"),
+      await refused("spaced", "allow", "tool:Read(${project}/docs/NUL .txt)"),
       { id: "dots", reason: "invalid" },
       { id: "empty", reason: "invalid" },
       { id: "badEffect", reason: "invalid" },
@@ -789,7 +766,7 @@ describe("refused segments and the undone remember's audit (#751)", () => {
 });
 
 describe("agents cannot write the file", () => {
-  test("it is project state the sandbox and the ACL broker protect, and never has a portable name", () => {
+  test("it is project state the sandbox and the ACL broker protect, and never has a portable name", async () => {
     expect(PROJECT_STATE).toContain(REMEMBERED_FILE);
     const root = fileURLToPath(new URL("../../../", import.meta.url));
     expect(readFileSync(join(root, "crates", "fin-sandbox", "src", "profile", "agent.rs"), "utf8")).toContain(`"${REMEMBERED_FILE}"`);

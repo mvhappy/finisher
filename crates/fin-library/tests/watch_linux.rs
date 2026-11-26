@@ -1,7 +1,7 @@
 //! The per-directory inotify watch of a local root (`fin_library::watch`; plan 5D Decision 30,
 //! the Tasks 9–11 review): directories only, dot-directories and other mounts left out, new
 //! directories watched, every failure reported, never a partial watch.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(target_os = "linux")]
 

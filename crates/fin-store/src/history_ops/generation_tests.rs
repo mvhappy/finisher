@@ -5,8 +5,8 @@
 //! the database is another incarnation (`REBUILT`). Nothing is written then; a deduped retry
 //! still answers from the log. The rewinds are faked with `history::record`, as `history.rs`'s
 //! own tests do. That an ancestor rewound below the source's fork bumps the source's generation
-//! is `tests/cascade.rs` `rewind_cascades_to_child` (and
-//! `subscriber_on_cascaded_branch_gets_history_rewound`).
+//! is `tests/orphan.rs` `rewind_orphans_child` (and
+//! `subscriber_on_orphaned_branch_gets_history_rewound`).
 
 use fin_core::{CoreError, Op, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 
@@ -106,6 +106,7 @@ fn rewind(s: &Store, branch: &str, from_rev: u64) {
         at: 0,
         acknowledged: false,
         retired: false,
+        orphaned: false,
     };
     history::record(&s.conn, branch, info).unwrap();
 }

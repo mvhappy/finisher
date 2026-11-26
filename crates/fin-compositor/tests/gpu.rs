@@ -246,32 +246,58 @@ fn the_adapter_choice_is_stable() {
     }
 }
 
-/// Eight opens at once from parallel threads, as twenty parallel looks open their workers'
+/// Set in the processes [`parallel_opens_land_on_one_adapter`] starts: each opens once.
+const OPEN_CHILD: &str = "FIN_TEST_GPU_OPEN_CHILD";
+
+/// Eight opens at once from parallel processes, as twenty parallel looks open their workers'
 /// devices: every one lands on the same (backend, vendor, device) and enumerated the same
 /// adapters. Trivial on one adapter; on the reported Windows PC (an RX 9070 XT and a Radeon
 /// iGPU) it is the check that no open lost the dGPU, with `FIN_REQUIRE_GPU=1` and
 /// `FIN_GPU_ADAPTER` set or unset (`FIN_GPU_ADAPTER` is honoured as a worker honours it).
+/// Processes, not threads: in one process `Gpu` opens one at a time (#287).
 #[test]
 fn parallel_opens_land_on_one_adapter() {
     let request = match GpuRequest::from_env() {
         Ok(r) => r,
         Err(e) => panic!("FIN_GPU / FIN_GPU_ADAPTER: {e}"),
     };
+    if std::env::var_os(OPEN_CHILD).is_some() {
+        let info = Gpu::open(request, false).expect("every parallel open finds its adapter");
+        println!("adapter: {}", serde_json::to_string(&info.info()).unwrap());
+        return;
+    }
     if gpu().is_none() {
         return;
     }
-    let opens: Vec<_> = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..8)
-            .map(|_| s.spawn(move || Gpu::open(request, false).map(|g| g.info())))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("no panic"))
-            .collect()
-    });
-    let infos: Vec<_> = opens
+    let exe = std::env::current_exe().unwrap();
+    let children: Vec<_> = (0..8)
+        .map(|_| {
+            std::process::Command::new(&exe)
+                .args([
+                    "parallel_opens_land_on_one_adapter",
+                    "--exact",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(OPEN_CHILD, "1")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("the open's process starts")
+        })
+        .collect();
+    let infos: Vec<fin_compositor::AdapterSummary> = children
         .into_iter()
-        .map(|r| r.expect("every parallel open finds its adapter"))
+        .map(|c| {
+            let out = c.wait_with_output().unwrap();
+            let log = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && log.contains("1 passed"), "{log}");
+            let line = log
+                .lines()
+                .find_map(|l| l.split_once("adapter: ").map(|(_, j)| j));
+            serde_json::from_str(line.unwrap_or_else(|| panic!("no adapter line: {log}"))).unwrap()
+        })
         .collect();
     for info in &infos {
         eprintln!(

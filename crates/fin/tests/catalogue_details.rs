@@ -61,8 +61,16 @@ fn finish_refuses_an_untyped_code_whose_details_are_not_an_object() {
     finish(&["x"], printed(4, error("CONFLICT", json!([1]))));
 }
 
+/// A code with no catalogue row is refused (#100, #669): every code `fin` prints has a row, so
+/// none falls back to `internal` (exit 6) unseen.
 #[test]
-fn finish_takes_declared_details_and_unknown_codes() {
+#[should_panic(expected = "SOMETHING_NEW")]
+fn finish_refuses_a_code_with_no_row() {
+    finish(&["x"], printed(6, error("SOMETHING_NEW", json!({}))));
+}
+
+#[test]
+fn finish_takes_declared_details() {
     let run = finish(
         &["library", "add"],
         printed(3, error("LIBRARY_ID_TAKEN", json!({ "id": "lib" }))),
@@ -72,13 +80,100 @@ fn finish_takes_declared_details_and_unknown_codes() {
         &["x"],
         printed(4, error("CONFLICT", json!({ "anything": [1] }))),
     );
-    // A code the catalogue does not list is `internal` and not checked here.
-    finish(&["x"], printed(6, error("SOMETHING_NEW", json!(null))));
     // A success document holding an `error` field (a job row) is not an error document.
     finish(
         &["x"],
         printed(0, json!({ "error": { "code": "REV_GAP", "details": {} } })),
     );
+}
+
+/// The transcript builders' refusals (plan 8C Task 20a; Gitea #728's catalogue rows): each as
+/// fin-core or `fin` raises it is what its row declares.
+#[test]
+fn transcript_builder_refusals_fit_their_rows() {
+    let art = "ar:transcript:0123456789abcdef";
+    for (exit, code, details) in [
+        // fin-core `caption_resync`: the caption's words no longer stand for its source range.
+        (
+            4,
+            "ARTIFACT_STALE",
+            json!({ "artifact": art, "current": art, "reason": "wordsChanged",
+                                      "item": "cap1", "wordRange": [0, 3], "words": 4 }),
+        ),
+        // `fin caption resync`: the cited transcript is out of the project's reach.
+        (
+            4,
+            "ARTIFACT_STALE",
+            json!({ "artifact": art, "item": "cap1" }),
+        ),
+        // fin-core `caption_resync` without the original transcript.
+        (
+            4,
+            "ARTIFACT_STALE",
+            json!({ "artifact": art, "current": art }),
+        ),
+        // `fin`'s own read: a page out of step, or a transcript failing validation.
+        (
+            4,
+            "ANALYSIS_FAILED",
+            json!({ "stage": "read", "rule": "page", "artifact": art }),
+        ),
+        (
+            4,
+            "ANALYSIS_FAILED",
+            json!({ "stage": "read", "rule": "wordCharacter",
+                                       "at": "/words/3", "artifact": art }),
+        ),
+        // fin-core `paper_edit` (`compose/paper_cut.rs`, `compose/paper_edit.rs`; #724).
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "linkedEdge", "item": "c3" }),
+        ),
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "transitionAtCut", "transition": "x1",
+                                       "item": ["c2", "c3"], "track": "t2" }),
+        ),
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "linkedKind", "item": "cap1", "kind": "caption" }),
+        ),
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "cutUnderFrame", "words": [3, 4], "timeline": ["1/90", "1/45"] }),
+        ),
+        // The `track.closeRange`s a paper edit sends (#724): a locked followed track, a range
+        // strictly inside an item, an empty or negative range.
+        (
+            3,
+            "TRACK_LOCKED",
+            json!({ "track": "t2", "item": null }),
+        ),
+        (
+            3,
+            "OVERWRITE_SPLITS_ITEM",
+            json!({ "item": "c4", "start": "0", "end": "4", "from": "1", "to": "2" }),
+        ),
+        (
+            3,
+            "INVALID_RANGE",
+            json!({ "from": "2", "to": "1" }),
+        ),
+        // `fin transcript show` with no cached transcript (Gitea #684 decision 2).
+        (
+            3,
+            "ARTIFACT_NOT_FOUND",
+            json!({ "asset": "a1", "kind": "transcript" }),
+        ),
+    ] {
+        let run = finish(&["transcript"], printed(exit, error(code, details)));
+        assert_eq!(fin_errors::class_of(code).exit(), exit, "{code}");
+        assert_eq!(run.json["error"]["code"], code);
+    }
 }
 
 /// The property names at the top of `schema` (resolving a `$ref` into `defs`, and the branches

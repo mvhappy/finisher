@@ -13,7 +13,7 @@ export const PLUGIN_COMMAND_NAME = /^plugin:@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a
 
 /** `plugin.commands` (`plugin.read`): the commands the caller can run and their digest. */
 export const PluginCommandsPayload = Schema.Struct({});
-export const PluginCommandsSuccess = Schema.Unknown;
+export { PluginCommandsSuccess } from "./rpc-results.ts";
 export type PluginCommandsResult = PluginCommandList;
 
 /**
@@ -42,7 +42,7 @@ export const PluginCommandRunPayload = Schema.Struct({
  * generation now, else the head it sees, and no generation.
  */
 export const PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY = "plugin.command.seenGeneration" as const;
-export const PluginCommandRunSuccess = Schema.Unknown;
+export { PluginCommandRunSuccess } from "./rpc-results.ts";
 export type PluginCommandRunReply = PluginCommandRunResult;
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;

@@ -12,7 +12,7 @@ import { type EntryMeta, type WaveParams, type WaveResult, SCHEMA_VERSION } from
 import { Engine, MediaCache, mediaPcmPlan, mediaWavePlan, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_WAVEFORM, mediaWaveformKind, waveDedupe } from "../src/jobs/kinds/media.waveform.ts";
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
@@ -318,6 +318,7 @@ describe("a request while the background waveform is being made", () => {
           return view(`w${submitted.length}`);
         }),
       get: (id: string) => Effect.sync(() => view(id)),
+      promote: () => {},
       failQueued: (id: string) => Effect.sync(() => (failedQueued.push(id), states.get(id) === "queued" && states.set(id, "failed"), view(id))),
       // The job waited for commits its entry and succeeds.
       wait: (ids: string[]) => Effect.sync(() => (states.set(ids[0]!, "succeeded"), held.add(w.key), [view(ids[0]!)])),

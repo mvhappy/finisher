@@ -39,7 +39,7 @@ fn a_warm_head_checks_its_basis_before_replaying() {
         ))
         .unwrap();
     let cold = other.snapshot(&br).unwrap();
-    assert_eq!(cold.0, 3);
+    assert_eq!(cold.0, 4);
     assert_eq!(
         a.snapshot(&br).unwrap(),
         cold,
@@ -216,22 +216,23 @@ fn a_kept_page_end_is_dropped_when_its_basis_changes() {
     let (br, at1, at2) = forked_at_2(&e);
     let m2 = added(&at1, &at2);
     let mut a = e.open("a");
-    a.commit(tx_on(&a, &br, "c3", vec![marker(30)])).unwrap();
-    let parent = tx_hash(a.db_path(), &br, 3);
+    // The branch's own `branch` record is at 3: its first edit at 4.
+    a.commit(tx_on(&a, &br, "c4", vec![marker(40)])).unwrap();
+    let parent = tx_hash(a.db_path(), &br, 4);
     let back = relabel(&m2, &format!("m{}", 2));
-    let set = newer_with(&br, 4, &parent, vec![relabel(&m2, "renamed")], vec![back]);
+    let set = newer_with(&br, 5, &parent, vec![relabel(&m2, "renamed")], vec![back]);
     a.close().unwrap();
     replace_snapshot(&e, &br, 2, &fork_seed(&at1, S + 1));
     let a = e.open("a");
     insert_row(a.db_path(), &br, &set);
-    assert_eq!(a.head(&br), 4);
-    let (_, first) = a.patches_page_at(&br, 2, 1, u64::MAX).unwrap();
+    assert_eq!(a.head(&br), 5);
+    let (_, first) = a.patches_page_at(&br, 3, 1, u64::MAX).unwrap();
     assert_eq!(first.len(), 1);
 
     set_snapshot(a.db_path(), &br, 2, &fork_seed(&at1, S));
-    let (_, continued) = a.patches_page_at(&br, 3, 1, u64::MAX).unwrap();
+    let (_, continued) = a.patches_page_at(&br, 4, 1, u64::MAX).unwrap();
     let fresh = e.open("a");
-    let (_, expected) = fresh.patches_page_at(&br, 3, 1, u64::MAX).unwrap();
+    let (_, expected) = fresh.patches_page_at(&br, 4, 1, u64::MAX).unwrap();
     assert_eq!(
         serde_json::to_value(&continued).unwrap(),
         serde_json::to_value(&expected).unwrap()

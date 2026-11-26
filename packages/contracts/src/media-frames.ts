@@ -24,4 +24,4 @@ export const MediaFramesPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
 });
 /** `{key, state: ready | making, cached?, job?, result?}`: `result` is the generated `FramesResult`; the entry's files (`frames-<k>.bin`, `index.bin`, `feed.json`) are fetched with `media.url`. */
-export const MediaFramesSuccess = Schema.Unknown;
+export { MediaFramesSuccess } from "./media-results.ts";

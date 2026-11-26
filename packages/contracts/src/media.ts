@@ -33,8 +33,10 @@ export const EvalAudioPayload = Schema.Struct({
  * Plan 6A Task 13: frames of a timeline as PNGs, rendered by a `media.look` job on the media
  * worker. `at`: 1 to 64 rational times (`"12"`, `"1001/30000"`, canonical; past the timeline's
  * end is `INVALID_RANGE`). `branch` defaults to `main`, `timeline` to the first. `out`: an
- * absolute folder for the files (`workspace/shared/look/` of the project when absent; never
- * inside `.finisher/`, `assets/` or the server's data, `EXPORT_DESTINATION`); naming it needs
+ * absolute folder for the files (`workspace/shared/look/` of the project when absent, or the
+ * server's held-frames folder while the owner's `agents.frames` withholds frames for the project,
+ * #365; never inside `.finisher/`, `assets/` or the server's data, `EXPORT_DESTINATION`; an
+ * agent's, while frames are withheld, `EXPORT_DESTINATION {reason: framesWithheld}`); naming it needs
  * `project.write` on top of `project.read` and `jobs.submit`; an agent or MCP principal writes
  * only inside its project's folder, a device inside the server's allowed roots (5B Decision 32). `size`: each side 1 to 8192 (the timeline's resolution when
  * absent). `wait` (default true) answers the `LookResult` (frames with their final paths, what
@@ -52,10 +54,8 @@ export const MediaLookPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
   originals: Schema.optional(Schema.Boolean),
 });
-/** The generated `LookResult` (`wait`) with its `frames` as `stills` (#571), or `{job}` (the job's id: `wait: false`, #571 item 4). */
-export const MediaLookSuccess = Schema.Unknown;
-/** The generated `MediaCapabilities` (v2), its `audio` rows as `audioCodecs` (#571): `{codecs, audioCodecs, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
-export const MediaCapabilitiesSuccess = Schema.Unknown;
+export { MediaLookSuccess } from "./media-results.ts";
+export { MediaCapabilitiesSuccess } from "./media-results.ts";
 /**
  * 6B-1 Task 13: the media cache (spec §7.2). `media.cache.status` (`server.read`) answers the
  * generated `CacheStatus` (`{bytes, entriesTotal, capBytes, pinnedTotal, byRecipe}`); `media.cache.gc`
@@ -64,10 +64,10 @@ export const MediaCapabilitiesSuccess = Schema.Unknown;
  * or to `toGiB` when lower, and answers the generated `CacheGcResult` (`{evicted, freedBytes,
  * bytes}`). Pinned entries (a running job's, an open project's) are never evicted.
  */
-export const MediaCacheStatusSuccess = Schema.Unknown;
+export { MediaCacheStatusSuccess } from "./media-results.ts";
 /** `challenge`: the console's confirmation code (the owner's change, as `settings.write`). */
 export const MediaCacheGcPayload = Schema.Struct({ toGiB: Schema.optional(Schema.Number), challenge: ChallengeField });
-export const MediaCacheGcSuccess = Schema.Unknown;
+export { MediaCacheGcSuccess } from "./media-results.ts";
 /**
  * Plan 6B-1 Task 11: the decode-level probe of one `media` asset by a `media.probeDeep` job:
  * the first frame decoded with the decoder this machine picks, and in-band HDR SEI read when
@@ -79,8 +79,7 @@ export const MediaProbeDeepPayload = Schema.Struct({
   asset: Schema.String,
   branch: Schema.optional(Schema.String),
 });
-/** The generated `ProbeDeepResult`: `{asset, fingerprint, codec, decodable, backend?, class?, hw?, hdr?, hdrSource?, firstFrame?, failure?}`. */
-export const MediaProbeDeepSuccess = Schema.Unknown;
+export { MediaProbeDeepSuccess } from "./media-results.ts";
 /**
  * 6B-1 Task 11: `asset.reprobe` probes a `media` asset's file again and commits one
  * `asset.reprobe` op (schema 5) with what it found: `video` (display, rotation and pixel aspect
@@ -104,7 +103,7 @@ export const AssetReprobePayload = Schema.Struct({
  * `VideoInfo` and `AudioInfo`), the `media.probeDeep` answer with `deep`, and the record's `rev`
  * and `txId` (none for a dry run).
  */
-export const AssetReprobeSuccess = Schema.Unknown;
+export { AssetReprobeSuccess } from "./media-results.ts";
 /**
  * Arch D40 (plan arch-schema9 Task 11): `asset.hash` asks the server to hash asset `asset`'s file
  * whole now (a `media.hash` job; its hash is committed as `asset.hash` by the system author).
@@ -165,15 +164,15 @@ export const MediaMatteEncodePayload = Schema.Struct({
   author: Schema.String,
 });
 /** `{asset, path, rev, txId, frames?, width?, height?, codec?, backend?}`. */
-export const MediaMatteEncodeSuccess = Schema.Unknown;
+export { MediaMatteEncodeSuccess } from "./media-results.ts";
 /** fin-core's `FramePlan` / `AudioPlan` (the generated types). */
-export const FramePlanSchema = Schema.Unknown;
-export const AudioPlanSchema = Schema.Unknown;
+export { FramePlanSchema } from "./rpc-results.ts";
+export { AudioPlanSchema } from "./rpc-results.ts";
 export type FramePlanPayload = FramePlan;
 export type AudioPlanPayload = AudioPlan;
 
 /** fin-fonts' `FontCatalog`: the catalog this server fetches from. */
-export const FontCatalogSchema = Schema.Unknown;
+export { FontCatalogSchema } from "./rpc-results.ts";
 export type FontCatalogPayload = FontCatalog;
 /**
  * fin-fonts' `FontsStatus`: every font file's state in this server (`cached | missing |
@@ -181,7 +180,7 @@ export type FontCatalogPayload = FontCatalog;
  * `damaged`. A project's own font summary is in `project.status` (`fonts {missing, fetching,
  * failed}`, warnings `FONT_MISSING`, `FONT_FETCH_FAILED`, `FONTS_DAMAGED`).
  */
-export const FontStatusSchema = Schema.Unknown;
+export { FontStatusSchema } from "./rpc-results.ts";
 export type FontStatusPayload = FontsStatus;
 /**
  * `fonts.fetch`: fetch now and wait (background fetching being off does not stop it).
@@ -207,7 +206,7 @@ export const FontsPlanPayload = Schema.Struct({
   branch: Schema.String,
   ops: Schema.Array(Schema.Unknown),
 });
-export const FontsPlanSchema = Schema.Unknown;
+export { FontsPlanSchema } from "./rpc-results.ts";
 export type FontsPlanResult = FontsPlan;
 /**
  * 6B-1 Task 14: a proxy of a video asset (`tier` `540` by default, `codec` H.264 where a hardware
@@ -223,7 +222,7 @@ export const MediaProxyPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
 });
 /** `{asset, tier, codec, key, state: ready | making, cached?, job?, result?}` (`result` is the generated `ProxyResult`). */
-export const MediaProxySuccess = Schema.Unknown;
+export { MediaProxySuccess } from "./media-results.ts";
 /** 6B-1 Task 14: each tier's proxy of an asset: `ready`, `making` (with its job), `failed` or `none`. */
 export const MediaProxyStatusPayload = Schema.Struct({
   projectId: Schema.String,
@@ -231,7 +230,7 @@ export const MediaProxyStatusPayload = Schema.Struct({
   branch: Schema.optional(Schema.String),
 });
 /** The generated `ProxyStatus`: `{asset, fingerprint, tiers: [{tier, state, key?, codec?, job?, code?}]}`. */
-export const MediaProxyStatusSuccess = Schema.Unknown;
+export { MediaProxyStatusSuccess } from "./media-results.ts";
 
 /**
  * 6B-1 Task 15: thumbnails of a video asset at source times (`at`: rational seconds, at most 64,
@@ -253,7 +252,7 @@ export const MediaThumbsPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
 });
 /** `{asset, mode: thumbs | strip, key, state: ready | making, cached?, job?, files?}`: `files` are the entry's (`media.url` makes a URL of one). */
-export const MediaThumbsSuccess = Schema.Unknown;
+export { MediaThumbsSuccess } from "./media-results.ts";
 
 /**
  * 6B-1 Task 17: `media.url {key, file}` mints a capability URL for one file of a media cache
@@ -306,7 +305,7 @@ export const MediaPreviewFramesPayload = Schema.Struct({
  * `bytes` and its `renderMicros`. A branch that moves twice while frames are drawn is
  * `PLAN_MISMATCH {retryable: true}`: ask again.
  */
-export const MediaPreviewFramesSuccess = Schema.Unknown;
+export { MediaPreviewFramesSuccess } from "./media-results.ts";
 /**
  * 6F Task 5 (Decision 18): `fonts.url {projectId, sha256, branch?}` mints a capability URL (as
  * `media.url`'s, answering `MediaUrlSuccess`) for a font file the project pins on `branch`

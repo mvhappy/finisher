@@ -14,7 +14,7 @@ use fin_core::{CommittedTx, CoreError, Link, Tx};
 use serde_json::json;
 
 use super::{SqlLog, origins};
-use crate::branch::create::{check_key, key_reused};
+use crate::branch::create::{check_key, key_reused, metadata_draft};
 use crate::branch::index;
 use crate::commit::{check_args_hash, same_author, same_scope};
 use crate::db;
@@ -24,8 +24,8 @@ use crate::{Generation, MergeReport, Store, StoreError};
 
 /// [`Store::merge`]'s request.
 ///
-/// - `tx_id`: the idempotency key, the `mergeId`; the records are `<mergeId>-<n>` and the
-///   store dedupes on `<mergeId>-1` (Decision 26);
+/// - `tx_id`: the idempotency key, the `mergeId`; the records are `<mergeId>-<n>` (the copies,
+///   then the `present` marks, #639) and the store dedupes on `<mergeId>-1` (Decision 26);
 /// - `author`: the merging author, the records' author (Decision 20);
 /// - `from`, `into`: branch references (the source may be archived; the target may not);
 /// - `skip_conflicting`: merge what applies and leave the conflicting candidates;
@@ -62,9 +62,10 @@ impl Store {
     /// Merges branch `from` into `into` (spec §4.4): each candidate source record (its records
     /// with edits after the two lineages' common point, `merge` copies from other branches
     /// included, whose origin root the target does not hold yet; Decision 34) re-run in order
-    /// at the target's head, keeping its entity ids, as one `merge` record `<mergeId>-<n>`.
-    /// Nothing to merge writes nothing, so a later request with the same mergeId merges what
-    /// arrived since.
+    /// at the target's head, keeping its entity ids, as one `merge` record `<mergeId>-<n>`;
+    /// then what it left out as already present as `present` marks (#639), numbered on.
+    /// Nothing to merge or mark writes nothing, so a later request with the same mergeId
+    /// merges what arrived since.
     ///
     /// Errors, in order: `INVALID_OP` (empty txId, bad `argsHash`, more than `MAX_INCLUDE`
     /// ids in `include`); a retried mergeId answers
@@ -108,7 +109,11 @@ impl Store {
         // The author first (D3, #305): another principal's record is never described further.
         let existing = same_author(&r.author, existing)?;
         let from = match existing.link.as_deref() {
-            Some(Link::Merge { merge_id, from, .. }) if *merge_id == r.tx_id => from.clone(),
+            Some(Link::Merge { merge_id, from, .. } | Link::Present { merge_id, from, .. })
+                if *merge_id == r.tx_id =>
+            {
+                from.clone()
+            }
             _ => return Err(key_reused(&existing)),
         };
         let into = existing.tx.branch.clone();
@@ -120,7 +125,7 @@ impl Store {
             &into,
             existing,
         )?;
-        let ids = origins::merge_group(&self.conn, &r.tx_id)?;
+        let ids = origins::merge_records(&self.conn, &r.tx_id)?;
         let mut committed = Vec::with_capacity(ids.len());
         for id in ids {
             committed.extend(db::find_tx(&self.conn, &id)?);
@@ -136,6 +141,7 @@ impl Store {
             skipped: Vec::new(),
             excluded: Vec::new(),
             not_included: Vec::new(),
+            present: Vec::new(),
             source_state: state_of(&self.conn, &from)?,
             dry_run: false,
             origins: Vec::new(),
@@ -189,6 +195,24 @@ fn taken(conn: &rusqlite::Connection, tx_id: &str, merge_id: &str) -> Result<(),
     .into())
 }
 
+/// `{seq, hash}` of the head of `from` a merge copies up to: `up_to` when given and below the
+/// head, else the head.
+fn source_at(
+    ctx: &mut WriteCtx<'_>,
+    from: &str,
+    up_to: Option<u64>,
+) -> Result<fin_core::LogPos, StoreError> {
+    let head = ctx.head(from)?.rev;
+    let seq = up_to.map_or(head, |u| u.min(head));
+    let hash = crate::branch::lineage::hash_at(ctx.txn, from, seq)?.ok_or_else(|| {
+        CoreError::new(
+            "DB_ERROR",
+            format!("branch {from} has no record at seq {seq} to merge from"),
+        )
+    })?;
+    Ok(fin_core::LogPos { seq, hash })
+}
+
 fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError> {
     let txn = ctx.txn;
     // The mergeId names the group; it must not also be a record's txId.
@@ -223,9 +247,31 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
         limits,
         None,
     )?;
-    let mut committed = Vec::with_capacity(plan.planned.len());
+    // The source head the copies and marks merge (spec 4 §4.9.2 `sourceAt`): `sourceUpTo`
+    // resolved.
+    let source_at = if plan.planned.is_empty() && plan.marked.is_empty() {
+        None
+    } else {
+        Some(source_at(ctx, &from, r.source_up_to)?)
+    };
+    let copies = plan.planned.len();
+    let mut committed = Vec::with_capacity(copies + 1);
     for (n, p) in plan.planned.into_iter().enumerate() {
         taken(txn, &p.intent.tx_id, &r.tx_id)?;
+        let link = match p.link {
+            Link::Merge {
+                merge_id,
+                from,
+                origin,
+                ..
+            } => Link::Merge {
+                merge_id,
+                from,
+                origin,
+                source_at: source_at.clone(),
+            },
+            other => other,
+        };
         let intent = Tx {
             args_hash: if n == 0 { r.args_hash.clone() } else { None },
             ..p.intent
@@ -233,7 +279,7 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
         committed.push(ctx.append_placed(
             Draft {
                 branch: into.clone(),
-                link: p.link,
+                link,
                 intent,
                 inverse: p.applied.inverse,
                 bindings: p.applied.bindings,
@@ -243,7 +289,34 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
             p.placements,
         )?);
     }
-    // The source's state after the copies (Decision 21).
+    // What it left out as present, marked after the copies, numbered on (#639): written even
+    // when nothing is copied, as it counts as the merge.
+    let marks = Link::present_marks(&r.tx_id, &from, plan.marked);
+    for (k, link) in marks.into_iter().enumerate() {
+        let Link::Present {
+            merge_id,
+            from,
+            present,
+            ..
+        } = link
+        else {
+            unreachable!("present_marks makes present links");
+        };
+        let link = Link::Present {
+            merge_id,
+            from,
+            present,
+            source_at: source_at.clone(),
+        };
+        let tx_id = format!("{}-{}", r.tx_id, copies + k + 1);
+        taken(txn, &tx_id, &r.tx_id)?;
+        let mut draft = metadata_draft(ctx, &into, &tx_id, author, link)?;
+        if copies == 0 && k == 0 {
+            draft.intent.args_hash.clone_from(&r.args_hash);
+        }
+        committed.push(ctx.append(draft)?);
+    }
+    // The source's state after the copies and marks (Decision 21).
     ctx.settle()?;
     Ok(MergeReport {
         merge_id: plan.merge_id,
@@ -252,6 +325,7 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
         skipped: plan.conflicts,
         excluded: plan.excluded,
         not_included: plan.not_included,
+        present: plan.present,
         source_state: state_of(txn, &from)?,
         dry_run: ctx.dry_run,
         origins: Vec::new(),

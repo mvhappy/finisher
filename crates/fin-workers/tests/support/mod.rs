@@ -1,6 +1,6 @@
 //! A minimal host for the `library` family tests: spawns `fin-workers library`, answers
 //! host calls through a closure and records everything the worker sends, in order.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![allow(dead_code)]
 

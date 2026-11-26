@@ -8,7 +8,7 @@ import type { Effect } from "effect";
 import type { JobError as JobErrorMsg } from "@finisher/core-types";
 import type { JobInputMaterialiser, Materialised, MaterialiseRequest } from "./materialiser.ts";
 
-export type PoolName = "cpu" | "gpu" | "hwenc" | "net" | `io:${string}`;
+export type PoolName = "cpu" | "gpu" | "hwenc" | "net" | "probe" | `io:${string}`;
 
 /** A memory limit, resolved at dispatch: `fixedMiB`, else `min(capMiB, ramFraction × RAM)` (Decision 20). */
 export interface MemoryRule {
@@ -80,7 +80,8 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly maxAttempts?: number;
   readonly resumable?: boolean;
   readonly batch?: BatchSpec<P>;
-  readonly dedupe?: (params: P) => string | undefined;
+  /** Equal keys of one owner share an active job; `host` is the submitter's own state (`SubmitSpec.host`), which a kind may key on too. */
+  readonly dedupe?: (params: P, host?: unknown) => string | undefined;
   readonly rememberPoison?: boolean;
   /**
    * A cold batch of one item whose attempt restarts from its first byte (6C `media.pcm`,
@@ -207,6 +208,8 @@ export interface CallCtx {
   readonly rights?: JobRights;
   /** The warm worker's key (`FamilySpec.warmKey`, `<project>/`-prefixed when confined); absent for a cold process. */
   readonly workerKey?: string;
+  /** The job's directory for this attempt (a warm job's visits its worker's: `warm-run.ts`); absent for a helper. */
+  readonly jobDir?: string;
 }
 
 /**
@@ -242,9 +245,10 @@ export interface FamilySpec {
   /**
    * Under a sandbox (plan 7C Decision 19): the roots a warm worker spawned for `job` may read,
    * fixed at its start and shared by every job of its key (one project): canonical, outside
-   * server data. A job whose `reads` fall outside them runs cold.
+   * server data. A job whose `reads` fall outside them runs cold. It may answer later (#218: a
+   * root on a user's volume resolves under the limiter for originals); the worker starts once it has.
    */
-  readonly warmReads?: (job: JobView) => ReadonlyArray<string>;
+  readonly warmReads?: (job: JobView) => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
   /** How the family's jobs get their inputs (#327): the local materialiser, or a cell's. */
   readonly materialiser?: JobInputMaterialiser;
   /** Decision 5a. */
@@ -526,6 +530,8 @@ export function makeKindRegistry(): KindRegistry {
       }
       // `crashRestarts` (6C Task 18) is for a cold batch: its one-item count is checked per job.
       if (k.crashRestarts === true && (k.batch === undefined || k.warm === true)) refuse(`kind ${k.kind}: crashRestarts needs a cold batch kind`);
+      // Promotion (spec 5 §6.2, Gitea #84) reaches cold runs only: a warm worker is spawned for its family, not a job.
+      if (k.warm === true && k.qos === "background") refuse(`kind ${k.kind}: a warm kind cannot run at background QoS`);
       if (k.files !== undefined && typeof k.files !== "function") {
         const errors = validateMappedFiles(k.files);
         if (errors.length > 0) refuse(`kind ${k.kind}: ${errors.join("; ")}`);

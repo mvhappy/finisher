@@ -1,0 +1,389 @@
+//! No raw server id in the folder (U2 stage 2, spec 4 §4.9.2 "Privacy"): segment, snapshot,
+//! pack and manifest writers are the per-project device hash, and so is the `<dev8>` of a
+//! `recovered-*` name. Import's "exported by this server" test compares device hashes, of
+//! every server id this database has known (`meta serverIds`), so a renewal keeps its own.
+
+mod integration_support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use fin_core::{Op, Rational, SCHEMA_VERSION, Tx};
+use fin_store::{BranchCreate, MAIN, RecoverReq, RecoverSel, Store, db_path};
+use integration_support::{asset, insert};
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+struct Env {
+    _tmp: TempDir,
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    Env {
+        dir: root.join("P"),
+        root,
+        _tmp: tmp,
+    }
+}
+
+impl Env {
+    fn data(&self, s: &str) -> PathBuf {
+        self.root.join(format!("server-{s}"))
+    }
+}
+
+fn copy_of(e: &Env, a: &Store, name: &str, epoch: u64) -> Store {
+    let to = db_path(&e.data(name), a.project_id());
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    Connection::open(a.db_path())
+        .unwrap()
+        .execute("VACUUM INTO ?1", [to.to_string_lossy()])
+        .unwrap();
+    let mut s = Store::open(&e.data(name), &e.dir).unwrap();
+    s.set_test_lease(epoch, true);
+    s
+}
+
+fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) {
+    let t = Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: branch.into(),
+        base_rev: s.head(branch),
+        schema_version: SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
+        ops,
+    };
+    s.commit(t).unwrap();
+}
+
+fn a1(s: &Store) -> String {
+    let (_, p) = s.snapshot(MAIN).unwrap();
+    p.assets.keys().next().unwrap().clone()
+}
+
+fn ins(s: &mut Store, id: &str, branch: &str, at: i64) {
+    let a = a1(s);
+    on(s, id, branch, vec![insert(at, &a)]);
+}
+
+fn export(s: &mut Store) -> u32 {
+    let t = Instant::now();
+    s.tick_report(t).unwrap();
+    let r = s.tick_report(t + Duration::from_secs(3)).unwrap().export;
+    assert_eq!(r.error, None);
+    r.segments_written
+}
+
+/// Every file under `dir`, recursively.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The `SegmentStore` files: segments, snapshots, compaction manifests (lease and device
+/// files are stage 3's and §4.9.1's).
+fn store_files(e: &Env) -> Vec<PathBuf> {
+    let dot = e.dir.join(".finisher");
+    ["segments", "snapshots", "compaction"]
+        .iter()
+        .flat_map(|d| files(&dot.join(d)))
+        .collect()
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn no_raw_server_id_in_the_folder() {
+    let e = env();
+    let mut a = Store::create(&e.data("a"), &e.dir, "Demo", Rational::from_int(30), None).unwrap();
+    a.set_test_lease(2, true);
+    on(&mut a, "t0", MAIN, vec![asset("/m/0.mov")]);
+    export(&mut a);
+    let mut c = copy_of(&e, &a, "c", 1);
+    // A: commits, a branch, enough records to compact.
+    let side = a
+        .create_branch(BranchCreate {
+            tx_id: "b1".into(),
+            author: "test".into(),
+            name: Some("side".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    for i in 0..12 {
+        ins(&mut a, &format!("m{i}"), MAIN, 0);
+        export(&mut a);
+    }
+    ins(&mut a, "s1", &side, 0);
+    export(&mut a);
+    // C's late line (epoch 1) is set aside on A; A recovers it.
+    ins(&mut c, "late", MAIN, 1);
+    let (c_id, hc) = (c.server_id().to_string(), c.device_hash_for_test());
+    c.close().unwrap();
+    a.import().unwrap();
+    let rep = a
+        .recover(RecoverReq {
+            tx_id: "rec".into(),
+            author: "rec".into(),
+            create: Some(RecoverSel::All),
+            import_dir: None,
+            dismiss: None,
+            dry_run: false,
+        })
+        .unwrap();
+    export(&mut a);
+    a.compact(true).unwrap();
+    export(&mut a);
+
+    let ids = [a.server_id().to_string(), c_id];
+    let all = store_files(&e);
+    assert!(all.len() > 3, "{all:?}");
+    for f in &all {
+        let bytes = fs::read(f).unwrap();
+        for id in &ids {
+            assert!(
+                !contains(&bytes, id.as_bytes()),
+                "{f:?} holds server id {id}"
+            );
+            let name = f.file_name().unwrap().to_string_lossy().to_lowercase();
+            assert!(!name.contains(&id.to_lowercase()), "{f:?}");
+        }
+    }
+    // Every segment's writer is a device hash.
+    let ha = a.device_hash_for_test();
+    for f in files(&e.dir.join(".finisher/segments")) {
+        let seg = fin_store::segment::decode(&fs::read(&f).unwrap()).unwrap();
+        assert!(
+            [&ha, &hc].contains(&&seg.header.writer_id),
+            "{f:?}: {}",
+            seg.header.writer_id
+        );
+    }
+    // The recovered branch is named after C's device hash.
+    let names: Vec<String> = a
+        .branches(true)
+        .unwrap()
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    for n in &names {
+        for id in &ids {
+            assert!(!n.contains(&id[..8].to_lowercase()), "{n}");
+        }
+    }
+    let rec: Vec<&String> = names
+        .iter()
+        .filter(|n| n.starts_with("recovered-"))
+        .collect();
+    assert_eq!(rec.len(), 1, "{names:?} {rep:?}");
+    assert!(
+        rec[0].starts_with(&format!("recovered-{}-", &hc[..8])),
+        "{}",
+        rec[0]
+    );
+}
+
+/// A server id renewed in place (`fin server reset-id`; `otherInstance` likewise) keeps the
+/// segments it wrote before as its own (`meta serverIds` → their device hashes): after a
+/// rebuild, the segments the old id wrote are `exported`, not `imported`. A copy's renewal
+/// does not ([`a_copy_starts_as_a_new_device`]).
+#[test]
+fn own_segments_survive_a_server_id_renewal() {
+    let e = env();
+    let mut a = Store::create(&e.data("a"), &e.dir, "Demo", Rational::from_int(30), None).unwrap();
+    a.set_test_lease(2, true);
+    on(&mut a, "t0", MAIN, vec![asset("/m/0.mov")]);
+    ins(&mut a, "t1", MAIN, 0);
+    export(&mut a);
+    let old = a.server_id().to_string();
+    a.close().unwrap();
+    // The id is renewed at the next open (reset in place).
+    fin_store::server_id::mark_reset(&e.data("a")).unwrap();
+    let mut a = Store::open(&e.data("a"), &e.dir).unwrap();
+    assert_ne!(a.server_id(), old, "renewed");
+    a.set_test_lease(3, true);
+    a.rebuild().unwrap();
+    let states: Vec<String> = Connection::open(a.db_path())
+        .unwrap()
+        .prepare("SELECT state FROM segments")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(!states.is_empty());
+    assert!(states.iter().all(|s| s == "exported"), "{states:?}");
+}
+
+/// How server data `a`'s id is renewed (spec 4 §4.9.2 "Privacy", as built): `Copy`, the whole
+/// server data copied to `b` and opened there (`otherDirectory`, a copy-class renewal), or
+/// `Reset` in place (`fin server reset-id`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Renewal {
+    Copy,
+    Reset,
+}
+
+/// Renews closed server data `data("a")`'s id `how`; the server data to open next.
+fn renew(data: impl Fn(&str) -> PathBuf, how: Renewal) -> PathBuf {
+    match how {
+        Renewal::Copy => {
+            integration_support::copy_dir(&data("a"), &data("b"));
+            data("b")
+        }
+        Renewal::Reset => {
+            fin_store::server_id::mark_reset(&data("a")).unwrap();
+            data("a")
+        }
+    }
+}
+
+fn meta(s: &Store, key: &str) -> Option<String> {
+    Connection::open(s.db_path())
+        .unwrap()
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .ok()
+}
+
+fn segment_states(s: &Store) -> Vec<String> {
+    Connection::open(s.db_path())
+        .unwrap()
+        .prepare("SELECT state FROM segments")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// Model-owner review of U2 stage 2, change 3 (§4.9.1 option B): a copy-class renewal drops
+/// the past server ids, so the copy starts as a new device. Its `meta serverIds` holds only
+/// the new id, a rebuild takes the segments from before the copy as `imported`, and when the
+/// line its old id exported is set aside, the rewind names the writer `folder`, not `local`.
+/// A reset keeps them (`exported`, `local`) as before.
+#[test]
+fn a_copy_starts_as_a_new_device() {
+    for how in [Renewal::Copy, Renewal::Reset] {
+        let e = env();
+        let mut a =
+            Store::create(&e.data("a"), &e.dir, "Demo", Rational::from_int(30), None).unwrap();
+        a.set_test_lease(2, true);
+        on(&mut a, "t0", MAIN, vec![asset("/m/0.mov")]);
+        export(&mut a);
+        // W, a winner that never sees t1: its seq 2 (epoch 5) beats t1's (epoch 2).
+        let mut w = copy_of(&e, &a, "w", 5);
+        ins(&mut a, "t1", MAIN, 0);
+        export(&mut a);
+        let old = a.server_id().to_string();
+        a.close().unwrap();
+
+        let mut b = Store::open(&renew(|n| e.data(n), how), &e.dir).unwrap();
+        let new = b.server_id().to_string();
+        assert_ne!(new, old, "{how:?}: renewed");
+        let ids: Vec<String> = serde_json::from_str(&meta(&b, "serverIds").unwrap()).unwrap();
+        let want = match how {
+            Renewal::Copy => vec![new.clone()],
+            Renewal::Reset => vec![old.clone(), new.clone()],
+        };
+        assert_eq!(ids, want, "{how:?}");
+        b.set_test_lease(3, true);
+        b.rebuild().unwrap();
+        b.set_test_lease(3, true);
+        let states = segment_states(&b);
+        let mine = match how {
+            Renewal::Copy => "imported",
+            Renewal::Reset => "exported",
+        };
+        assert!(
+            states.len() >= 2 && states.iter().all(|s| s == mine),
+            "{how:?}: t0 and t1 {mine}: {states:?}"
+        );
+
+        // W's line wins (its epoch backed by a claim): t1, which the old id exported, is
+        // rewound (rewind.rs (c)).
+        ins(&mut w, "win", MAIN, 1);
+        export(&mut w);
+        let claim = e.dir.join(".finisher").join("lease.claim-00000005");
+        fs::write(&claim, w.server_id()).unwrap();
+        w.close().unwrap();
+        b.import().unwrap();
+        let (origin, reason): (String, String) = Connection::open(b.db_path())
+            .unwrap()
+            .query_row(
+                "SELECT origin, reason FROM quarantine WHERE current = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(reason, "SUPERSEDED", "{how:?}");
+        let rewinds: serde_json::Value =
+            serde_json::from_str(&meta(&b, "rewinds.main").unwrap()).unwrap();
+        let own = rewinds[0]["own"].as_u64().unwrap();
+        match how {
+            Renewal::Copy => assert_eq!((origin.as_str(), own), ("folder", 0)),
+            Renewal::Reset => assert_eq!((origin.as_str(), own), ("local", 1)),
+        }
+    }
+}
+
+/// Change 3, the ordering wait: with `lease.json` gone, a copy opened on the folder takes
+/// the segments its source wrote as another writer's, so it waits out the directory-cache
+/// window (`CATCHING_UP`) before writing; a reset server data takes them as its own and does
+/// not wait.
+#[test]
+fn a_copy_waits_for_its_sources_files() {
+    use fin_store::ReadOnlyReason;
+    use integration_support::commit;
+    for how in [Renewal::Copy, Renewal::Reset] {
+        let e = integration_support::env();
+        let mut a = e.create("a");
+        commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+        e.flush(&mut a);
+        a.close().unwrap();
+        for f in fs::read_dir(e.dir.join(".finisher")).unwrap() {
+            let p = f.unwrap().path();
+            if p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("lease.")
+            {
+                fs::remove_file(p).unwrap();
+            }
+        }
+        renew(|n| e.data(n), how);
+        let mut b = e.open(if how == Renewal::Copy { "b" } else { "a" });
+        let wait = match how {
+            Renewal::Copy => Some(ReadOnlyReason::CatchingUp),
+            Renewal::Reset => None,
+        };
+        assert_eq!(b.read_only(), wait, "{how:?}");
+        e.advance(10);
+        e.poll(&mut b);
+        assert_eq!(b.read_only(), None, "{how:?}: caught up");
+    }
+}

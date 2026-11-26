@@ -54,10 +54,7 @@ impl Helper for TestHelper {
                 }
             }
             HelperBehaviour::Spawn => {
-                // Also on stderr: a host that does not know the job drops the `error` (#424).
-                let (mid, grandchild) = spawn_grandchild(Detach::None, 600_000)
-                    .inspect_err(|e| eprintln!("test helper: {e}"))
-                    .map_err(io)?;
+                let (mid, grandchild) = spawn_grandchild(Detach::None, 600_000).map_err(io)?;
                 let pids = SpawnPids {
                     worker: std::process::id(),
                     mid,

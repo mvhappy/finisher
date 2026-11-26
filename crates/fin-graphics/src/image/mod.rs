@@ -11,7 +11,9 @@
 //! - **ICC profiles** are classified by their primaries, never interpreted ([`icc`]): sRGB and no
 //!   profile are [`ImageColour::Srgb`], Display P3 is [`ImageColour::DisplayP3`] (converted at
 //!   the compositors' ingest), anything else is sRGB with the warning
-//!   `COLOUR_PROFILE_UNSUPPORTED {reason}`. A PNG `sRGB` chunk is sRGB.
+//!   `COLOUR_PROFILE_UNSUPPORTED {reason}`. A PNG's colour chunks are taken in the PNG
+//!   specification's order, `cICP`, `iCCP`, `sRGB`, `gAMA`/`cHRM`, and classified alike
+//!   ([`png_colour`]; an unsupported one says which `chunk`).
 //! - **Limits** are checked from the header, before any pixel is decoded ([`ImageLimits`]):
 //!   `MEDIA_LIMIT {limit: imagePixels}`. `max_bytes` bounds the decode's working set, not
 //!   only the picture (see [`ImageLimits::max_bytes`]).
@@ -41,6 +43,7 @@ mod decode;
 pub mod exif;
 pub mod icc;
 mod layout;
+mod png_colour;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -59,7 +62,8 @@ pub struct ImageLimits {
     /// - **PNG:** the RGBA8 picture `4P`, filled row by row (interlaced passes put in place),
     ///   and the decoder's inflate and unfiltering buffers: 5× the raw data up to 448 KiB, plus
     ///   8 rows. (Very wide 16-bit images can hold about 3 rows more, bounded by the row size:
-    ///   some 870 KB at 32 768 px.)
+    ///   some 870 KB at 32 768 px.) A PNG whose `cICP` `png` would refuse is decoded from a copy
+    ///   without that chunk: plus the file's size.
     /// - **JPEG:** the RGBA8 picture `4P`; each component's row of blocks and, when subsampled,
     ///   its upsampling rows (about 170 bytes a column at 4:2:0); and, for progressive JPEGs (or
     ///   a first scan without every component), every component's i16 coefficients (`2 × 64`
@@ -121,10 +125,18 @@ pub fn decode(bytes: &[u8], limits: &ImageLimits) -> Result<DecodedImage, CoreEr
     let orientation = raw.orientation;
     let (width, height, rgba) = exif::apply(orientation, raw.width, raw.height, rgba);
     let mut warnings = Vec::new();
-    let colour = match raw.icc.as_deref().map(icc::classify) {
+    let classified = match raw.chunk_colour {
+        Some(c) => Some(c.map_err(|(reason, chunk)| (reason, Some(chunk)))),
+        None => (raw.icc.as_deref()).map(|p| icc::classify(p).map_err(|r| (r, None))),
+    };
+    let colour = match classified {
         None => ImageColour::Srgb,
         Some(Ok(c)) => c,
-        Some(Err(reason)) => {
+        Some(Err((reason, chunk))) => {
+            let mut details = json!({ "reason": reason, "format": raw.format });
+            if let Some(chunk) = chunk {
+                details["chunk"] = json!(chunk);
+            }
             warnings.push(
                 CoreError::new(
                     "COLOUR_PROFILE_UNSUPPORTED",
@@ -132,7 +144,7 @@ pub fn decode(bytes: &[u8], limits: &ImageLimits) -> Result<DecodedImage, CoreEr
                         "the image's colour profile is not sRGB or Display P3 ({reason}); it is drawn as sRGB"
                     ),
                 )
-                .with_details(json!({ "reason": reason, "format": raw.format })),
+                .with_details(details),
             );
             ImageColour::Srgb
         }

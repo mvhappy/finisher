@@ -7,7 +7,7 @@
 // `checking` forever (review S2).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants, copyFileSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, mkdirSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -19,6 +19,7 @@ import { type CheckEngine, type EnsureOutcome, makeSvgChecks } from "../src/medi
 import type { SvgVerdict } from "../src/media/svg-check-verdict.ts";
 import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_OBSERVATIONS_KEPT, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type FileId, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
+import { OriginalFs } from "../src/media/original-fs.ts";
 
 let dir: string;
 beforeAll(() => {
@@ -56,6 +57,8 @@ function fixture(given: Record<string, unknown>, verdicts: Map<string, SvgVerdic
   const ensured: Array<[string, string, string | undefined]> = [];
   const digested: number[] = [];
   const deps: SvgVerdictDeps = {
+    // Its own limiter for originals (#218), every path its own place: a stalled test file is no other test's.
+    originals: new OriginalFs({ budget: 8, mounts: () => [] }),
     registry: {
       ensure: () => Effect.void,
       resolveBranch: (_p, b) => (b === "main" ? Effect.succeed("main") : Effect.fail(finError("BRANCH_NOT_FOUND", `no branch ${b}`, { branch: b }))),
@@ -405,14 +408,17 @@ describe("media.svgVerdict", () => {
 
   test("svg_verdict_stalled_read_frees_the_queue", async () => {
     // A read that never ends (NFS, FUSE, a FIFO swapped in) fails its own request at the read
-    // deadline and holds up no other file's verdict.
-    writeFileSync(join(dir, "stall.svg"), svg("#5a5a5a"));
+    // deadline and holds up no other file's verdict. In a folder of its own: the limiter for
+    // originals (#218) takes a stuck file's folder as stuck (on the root file system), so a sibling
+    // would be refused at once.
+    mkdirSync(join(dir, "stalled"), { recursive: true });
+    writeFileSync(join(dir, "stalled", "stall.svg"), svg("#5a5a5a"));
     writeFileSync(join(dir, "fine.svg"), svg("#f1f1f1"));
     const verdicts = new Map<string, SvgVerdict>([
       [hashOf(svg("#5a5a5a")), pass(hashOf(svg("#5a5a5a")), "fp1:stall")],
       [hashOf(svg("#f1f1f1")), pass(hashOf(svg("#f1f1f1")), "fp1:fine")],
     ]);
-    const { deps } = fixture({ stall: { id: "stall", kind: "svg", path: "stall.svg", fingerprint: "fp1:stall" }, fine: { id: "fine", kind: "svg", path: "fine.svg", fingerprint: "fp1:fine" } }, verdicts);
+    const { deps } = fixture({ stall: { id: "stall", kind: "svg", path: "stalled/stall.svg", fingerprint: "fp1:stall" }, fine: { id: "fine", kind: "svg", path: "fine.svg", fingerprint: "fp1:fine" } }, verdicts);
     const hooked = { ...deps, readDeadlineMs: 200, fs: { read: (path: string, limit: number) => (path.endsWith("stall.svg") ? new Promise<Uint8Array>(() => {}) : readUpToForTest(path, limit)) } } as SvgVerdictDeps;
     const stalled = err(hooked, "stall");
     const started = Date.now();

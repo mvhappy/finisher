@@ -82,23 +82,29 @@ describe("branches", () => {
   test("create, list, resolve, commit on a branch and set", async () => {
     const e = await project();
     const made = await json(e.branchCreate(req({ txId: "b1", name: "feature", from: "main" })));
-    expect(made.branchInfo).toMatchObject({ id: tag.id("br1"), name: "feature", parent: "main", forkSeq: 2, head: 2 });
-    expect(made.record.tx.branch).toBe("main");
+    expect(made.branchInfo).toMatchObject({ id: tag.id("br1"), name: "feature", parent: "main", forkSeq: 2, head: 3 });
+    // The branch record is the first record of the new branch's own log (spec 4 §4.9.2).
+    expect(made.record.tx.branch).toBe(tag.id("br1"));
     expect(made.record.rev).toBe(3);
+    expect(await e.head("main")).toBe(2);
     expect(made.dryRun).toBe(false);
 
     expect((await json<{ id: string }[]>(e.branches(false))).map((b) => b.id)).toEqual(["main", tag.id("br1")]);
     expect(await json(e.resolveBranch("feature"))).toBe(tag.id("br1"));
     expect((await rejection(e.resolveBranch("nope"))).code).toBe("BRANCH_NOT_FOUND");
 
-    await e.commit(tx("t-b1", tag.id("br1"), 2, [insert(10)]));
-    expect(await e.head(tag.id("br1"))).toBe(3);
-    expect(await e.head("main")).toBe(3);
+    await e.commit(tx("t-b1", tag.id("br1"), 3, [insert(10)]));
+    expect(await e.head(tag.id("br1"))).toBe(4);
+    expect(await e.head("main")).toBe(2);
     expect(await clips(e, tag.id("br1"))).toBe(2);
     expect(await clips(e)).toBe(1);
 
     const renamed = await json(e.branchSet(req({ txId: "b2", branch: "feature", name: "polish" })));
     expect(renamed.tx.txId).toBe("b2");
+    // A branchSet is on the branch's own log: it moves that branch's head, not main's.
+    expect(renamed.tx.branch).toBe(tag.id("br1"));
+    expect(await e.head(tag.id("br1"))).toBe(5);
+    expect(await e.head("main")).toBe(2);
     await e.branchSet(req({ txId: "b3", branch: tag.id("br1"), archived: true }));
     expect((await json<unknown[]>(e.branches(false))).length).toBe(1);
     const all = await json<{ id: string; state: string; display: string }[]>(e.branches(true));
@@ -215,12 +221,12 @@ describe("history", () => {
   test("a merge limited by include and sourceUpTo; the review plan (plan 5E Task 3)", async () => {
     const e = await project();
     await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
-    await e.commit(tx("t-b1", tag.id("br1"), 2, [insert(10)]));
-    await e.commit(tx("t-b2", tag.id("br1"), 3, [insert(20)]));
-    await e.commit(tx("t-b3", tag.id("br1"), 4, [insert(30)]));
+    await e.commit(tx("t-b1", tag.id("br1"), 3, [insert(10)]));
+    await e.commit(tx("t-b2", tag.id("br1"), 4, [insert(20)]));
+    await e.commit(tx("t-b3", tag.id("br1"), 5, [insert(30)]));
 
     const plan = await json(e.reviewPlan(JSON.stringify({ from: "feature", into: "main" })));
-    expect(plan.sourceHead).toMatchObject({ branch: tag.id("br1"), seq: 5 });
+    expect(plan.sourceHead).toMatchObject({ branch: tag.id("br1"), seq: 6 });
     expect(typeof plan.sourceHead.hash).toBe("string");
     expect(plan.targetHead.branch).toBe("main");
     expect(plan.entries.map((x: { txId: string; status: string }) => [x.txId, x.status])).toEqual([
@@ -231,7 +237,7 @@ describe("history", () => {
     expect(plan.entries[0]).toMatchObject({ origin: "t-b1", branch: tag.id("br1"), kind: "edit", opsCount: 1 });
     expect(plan).toMatchObject({ conflicts: [], truncated: false });
 
-    const merged = await json(e.merge(req({ txId: "m1", from: "feature", into: "main", include: ["t-b1", "t-b3"], sourceUpTo: 4 })));
+    const merged = await json(e.merge(req({ txId: "m1", from: "feature", into: "main", include: ["t-b1", "t-b3"], sourceUpTo: 5 })));
     expect(merged.merged).toEqual(["t-b1"]);
     expect(merged.notIncluded).toEqual(["t-b2", "t-b3"]);
     const after = await json(e.reviewPlan(JSON.stringify({ from: "feature", into: "main" })));
@@ -245,7 +251,7 @@ describe("history", () => {
   test("merge, undo, redo, revert", async () => {
     const e = await project();
     await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
-    await e.commit(tx("t-b1", tag.id("br1"), 2, [insert(10)]));
+    await e.commit(tx("t-b1", tag.id("br1"), 3, [insert(10)]));
 
     const merged = await json(e.merge(req({ txId: "m1", from: "feature", into: "main" })));
     expect(merged.committed.map((c: { tx: { txId: string } }) => c.tx.txId)).toEqual(["m1-1"]);
@@ -335,8 +341,8 @@ describe("history", () => {
   test("a merge conflict is CONFLICT with details.conflicts; skipConflicting leaves it", async () => {
     const e = await project();
     await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
-    await e.commit(tx("t-b1", tag.id("br1"), 2, [{ op: "clip.delete", clip: tag.id("c1") }]));
-    await e.commit(tx("t-m", "main", 3, [{ op: "clip.delete", clip: tag.id("c1") }]));
+    await e.commit(tx("t-b1", tag.id("br1"), 3, [{ op: "clip.delete", clip: tag.id("c1") }]));
+    await e.commit(tx("t-m", "main", 2, [{ op: "clip.delete", clip: tag.id("c1") }]));
     const err = await rejection(e.merge(req({ txId: "m1", from: tag.id("br1"), into: "main" })));
     expect(err.code).toBe("CONFLICT");
     expect(Array.isArray(err.details.conflicts)).toBe(true);
@@ -360,24 +366,24 @@ describe("history", () => {
   test("a dry run on a follower plans and keeps nothing; a real write is refused", async () => {
     const leader = await project();
     await leader.branchCreate(req({ txId: "b1", name: "feature", from: "main" }));
-    await leader.commit(tx("t-b1", tag.id("br1"), 2, [insert(10)]));
+    await leader.commit(tx("t-b1", tag.id("br1"), 3, [insert(10)]));
     await leader.merge(req({ txId: "m1", from: "feature", into: "main" }));
     const planned = await json(leader.undo(req({ txId: "u-plan", branch: "main", dryRun: true })));
     expect(planned.dryRun).toBe(true);
-    expect(await leader.head("main")).toBe(4);
+    expect(await leader.head("main")).toBe(3);
 
     const follower = keep(await Engine.open(join(tmp, "server-data-2"), projectDir));
     const status = await json(follower.status());
     expect(status.readOnly.reason).toBe("LEASE_HELD");
     const deadline = Date.now() + 30_000;
-    while ((await follower.head("main")) < 4 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
-    expect(await follower.head("main")).toBe(4);
+    while ((await follower.head("main")) < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+    expect(await follower.head("main")).toBe(3);
 
     const dry = await json(follower.undo(req({ txId: "u-plan", branch: "main", dryRun: true })));
     expect(dry.dryRun).toBe(true);
     expect(dry.undone).toEqual(["m1"]);
     expect(dry.committed).toHaveLength(1);
-    expect(await follower.head("main")).toBe(4);
+    expect(await follower.head("main")).toBe(3);
     const dryBranch = await json(follower.branchCreate(req({ txId: "b-dry", name: "later", from: "main", dryRun: true })));
     expect(dryBranch.dryRun).toBe(true);
     expect((await json<unknown[]>(follower.branches(true))).length).toBe(2);
@@ -400,11 +406,11 @@ describe("generations (NODE-6)", () => {
     expect(committed.generations).toEqual({ main: (await json(e.snapshot("main"))).generation });
     // Not asked: the usual answer.
     expect((await json(e.commit(tx("t-g2", "main", 3, [insert(30)])))).rev).toBe(4);
-    // A `BranchCreated`: its record is on the parent.
+    // A `BranchCreated`: its record is the new branch's own first record (U2 stage 2), at 5.
     const made = await json(e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }), G));
     expect(made.result.branchInfo.id).toBe(tag.id("br1"));
-    expect(Object.keys(made.generations)).toEqual(["main"]);
-    await e.commit(tx("t-b1", tag.id("br1"), 4, [insert(40)]));
+    expect(Object.keys(made.generations)).toEqual([tag.id("br1")]);
+    await e.commit(tx("t-b1", tag.id("br1"), 5, [insert(40)]));
     // A `committed` list (a merge's records, on `into`).
     const merged = await json(e.merge(req({ txId: "m1", from: "feature", into: "main" }), G));
     expect(merged.result.merged).toEqual(["t-b1"]);

@@ -361,6 +361,10 @@ impl Cached {
 /// call); on Windows the volume serial number and file id
 /// (`crate::identity::file_identity`; the listing carries no file id, and a creation time
 /// survives NTFS tunnelling and `ReplaceFile`). `None`: unknown, which matches only `None`.
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "used on Windows by tests only")
+)]
 pub(crate) fn file_identity(path: &Path, meta: &fs::Metadata) -> Option<(u64, u128)> {
     #[cfg(unix)]
     {
@@ -405,6 +409,23 @@ pub(super) fn conflicted_dir(
         w.out.truncate(before);
         w.new.retain(|k, _| !k.starts_with(dir_path));
     }
+}
+
+/// The conflict copies in `devices/`, listed only (module docs).
+pub(super) fn device_copies(w: &mut Walk, folder: &dyn SegmentStore) -> io::Result<()> {
+    for it in super::list(folder, &FolderKey::devices())? {
+        let name = it.key.as_ref().and_then(FolderKey::name);
+        if let Some(p) = name.and_then(crate::conflict_names::classify_device_file)
+            && it.meta.what != What::Dir
+        {
+            w.out.push(Entry::Foreign {
+                path: it.path,
+                conflict_copy: Some(p),
+                content: None,
+            });
+        }
+    }
+    Ok(())
 }
 
 impl super::Scanner {

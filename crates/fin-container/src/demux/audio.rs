@@ -15,7 +15,8 @@ use fin_media::{AudioCodec, AudioTrackInfo};
 use super::edit_list::{self, AudioRun};
 use super::itunes::{self, Smpb};
 use super::reader::{BoxHeader, Reader, be_u32};
-use super::table::{Boxes, Sample};
+use super::samples::Samples;
+use super::table::Boxes;
 use super::{AudioTrack, Trak, aac, codec_config};
 use crate::{CodecConfig, TrackRef};
 
@@ -67,7 +68,7 @@ fn trim(s: Smpb, k: u64, total: u64) -> Option<(Vec<AudioRun>, u64, u64, u64)> {
 pub(super) fn track<R: Read + Seek>(
     rd: &mut Reader<R>,
     t: &Trak,
-    samples: Vec<Sample>,
+    samples: Samples,
     movie_ts: u32,
     moov_parts: &[BoxHeader],
 ) -> Result<Option<(AudioTrackInfo, AudioTrack, Rational)>, CoreError> {
@@ -95,7 +96,7 @@ pub(super) fn track<R: Read + Seek>(
     let rate = stated.saturating_mul(k);
     let to_samples =
         |ticks: u64| (ticks as u128 * rate as u128 / t.timescale.max(1) as u128) as u64;
-    let ticks: u64 = samples.iter().map(|s| s.duration as u64).sum();
+    let ticks = samples.ticks();
     let total = to_samples(ticks);
     let aac = matches!(e.config, CodecConfig::Aac { .. });
     let smpb = match t.edits.is_empty() && aac {
@@ -120,7 +121,7 @@ pub(super) fn track<R: Read + Seek>(
         let runs = if total > priming { vec![run] } else { vec![] };
         (runs, priming, 0, total.saturating_sub(priming))
     } else {
-        let tm = edit_list::audio_timing(&samples, &t.edits, t.timescale, movie_ts, rate)?;
+        let tm = edit_list::audio_timing(ticks, &t.edits, t.timescale, movie_ts, rate)?;
         // After the last presented sample (in the media, whatever the runs' order).
         let last = tm.runs.iter().map(|r| r.to).max().unwrap_or(tm.priming);
         let padding = total.saturating_sub(last);

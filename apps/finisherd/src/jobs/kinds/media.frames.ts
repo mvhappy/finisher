@@ -33,6 +33,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
@@ -130,3 +131,9 @@ export function mediaFramesKind(deps: FramesKindDeps): KindSpec<FramesParams, un
       }),
   };
 }
+
+/** Registers the kind given `projects.onBranch` and `proxy` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch } = deps.projects;
+  if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaFramesKind({ ...deps, report: deps.proxy.report, cache: deps.proxy.cache, projects: { onBranch } }));
+};

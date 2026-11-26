@@ -91,7 +91,7 @@ export function cleanupHarnesses(): void {
 }
 
 export async function harness(opts: { counts?: CatalogCounts; deps?: Partial<LibraryServiceDeps> } = {}): Promise<Harness> {
-  const serverData = realpathSync(mkdtempSync(join(tmpdir(), "fin-libsvc-")));
+  const serverData = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-libsvc-")));
   dirs.push(serverData);
   const time = new ManualTime();
   const control = openControlStore(serverData, { serverId: "sid-test", checkpoint: false, clock: () => time.now });

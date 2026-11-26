@@ -8,9 +8,14 @@
 // - `jobs.submit {kind: media.render, params: {from, to}}`: the range in the job's params.
 // A time that is not a rational, or a timeline that cannot be read, is not known: the condition
 // does not hold (the RPC refuses such a call itself, `INVALID_TIME` / `NOT_FOUND`).
+//
+// The head read for a missing `to` is the render's too (#20): the measure returns it
+// (`Measured.read`), the policy passes it on (`HeadRead`, `chain/policy.ts`) and `media.render`
+// renders that snapshot, so a commit between the policy and the render cannot lengthen what was
+// measured.
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
-import type { PolicyInput } from "../chain/policy.ts";
+import type { HeadRead, PolicyInput } from "../chain/policy.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { extent, type Rat, rational, type TimelineJson } from "../media/look.ts";
 
@@ -43,36 +48,47 @@ export function renderOutputMs(range: { readonly from?: unknown; readonly to?: u
 /** What the minutes source reads of the project registry: the branch head's timelines. */
 export interface RenderMinutesDeps {
   resolveBranch(projectId: string, ref: string): Effect.Effect<string, FinError>;
-  snapshot(projectId: string, branch: string): Effect.Effect<{ readonly project: unknown }, FinError>;
+  snapshot(projectId: string, branch: string): Effect.Effect<{ readonly rev: number; readonly project: unknown }, FinError>;
 }
 
-/** The end of the render's timeline at its branch's head; `undefined` when it cannot be read. */
-function timelineEnd(d: RenderMinutesDeps, payload: unknown): Effect.Effect<Rat | undefined> {
+/** A call's output minutes (`undefined`: not known), and the head read they were measured at (none: no read). */
+export interface Measured {
+  readonly minutes?: number | undefined;
+  readonly read?: HeadRead | undefined;
+}
+
+/** The end of the render's timeline at its branch's head, and that read; `undefined` when it cannot be read. */
+function timelineEnd(d: RenderMinutesDeps, payload: unknown): Effect.Effect<{ readonly end?: Rat; readonly read: HeadRead } | undefined> {
   const projectId = field(payload, "projectId");
   if (typeof projectId !== "string") return Effect.succeed(undefined);
   const ref = field(payload, "branch");
   const named = field(payload, "timeline");
   return Effect.gen(function* () {
-    const branch = yield* d.resolveBranch(projectId, typeof ref === "string" ? ref : "main");
-    const snap = yield* d.snapshot(projectId, branch);
-    const timelines = (field(snap.project, "timelines") ?? []) as ReadonlyArray<TimelineJson>;
+    const sent = typeof ref === "string" ? ref : "main";
+    const branch = yield* d.resolveBranch(projectId, sent);
+    const snapshot = yield* d.snapshot(projectId, branch);
+    const timelines = (field(snapshot.project, "timelines") ?? []) as ReadonlyArray<TimelineJson>;
     const tl = typeof named === "string" ? timelines.find((t) => t.id === named) : timelines[0];
-    return tl === undefined ? undefined : extent(tl);
+    const read: HeadRead = { projectId, ref: sent, branch, snapshot };
+    return tl === undefined ? { read } : { end: extent(tl), read };
   }).pipe(Effect.orElseSucceed(() => undefined));
 }
 
 /**
  * `CommandRulesOptions.minutes` (`handlers.ts`): a render's output minutes, from `media.render`'s
- * payload or a `media.render` job's params; none for any other call.
+ * payload or a `media.render` job's params, with the head read a missing `to` was measured at;
+ * none for any other call.
  */
-export function renderMinutes(d: RenderMinutesDeps): (input: PolicyInput) => Effect.Effect<number | undefined> {
+export function renderMinutes(d: RenderMinutesDeps): (input: PolicyInput) => Effect.Effect<Measured> {
   return (input) =>
     Effect.gen(function* () {
       let ms: number | undefined;
+      let read: HeadRead | undefined;
       if (input.tag === "media.render") {
         const p = input.payload;
-        const end = field(p, "to") === undefined ? yield* timelineEnd(d, p) : undefined;
-        ms = renderOutputMs({ from: field(p, "from"), to: field(p, "to") }, end);
+        const head = field(p, "to") === undefined ? yield* timelineEnd(d, p) : undefined;
+        read = head?.read;
+        ms = renderOutputMs({ from: field(p, "from"), to: field(p, "to") }, head?.end);
       } else if (input.tag === "jobs.submit" && field(input.payload, "kind") === MEDIA_RENDER) {
         // Unreachable today: no media kind is `rpc: true`, so `jobs.submit` refuses a `media.render`
         // job (`JOB_KIND_UNKNOWN`) after the policy. Were one made submittable, a job whose range
@@ -81,6 +97,6 @@ export function renderMinutes(d: RenderMinutesDeps): (input: PolicyInput) => Eff
         const params = field(input.payload, "params");
         ms = renderOutputMs({ from: field(params, "from"), to: field(params, "to") });
       }
-      return ms === undefined ? undefined : ms / 60_000;
+      return { ...(ms === undefined ? {} : { minutes: ms / 60_000 }), ...(read === undefined ? {} : { read }) };
     });
 }

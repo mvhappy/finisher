@@ -94,8 +94,9 @@ fn scanned(n: usize) {
     let _ = n;
 }
 
-/// Whether a reader's summary lists a stored record: another author's, or a merge or
-/// cherry-pick copy of the reader's own, whose content another author wrote and which the judge
+/// Whether a reader's summary lists a stored record: another author's (never a `branch` or
+/// `branchSet` record, metadata for every author), or a merge or cherry-pick copy of the
+/// reader's own, whose content another author wrote and which the judge
 /// compares like theirs (#746). `intent.author` and `kind` are read from the bytes alone; a
 /// record whose bytes do not hold them there is decoded in full (and upcast), so an older shape
 /// is read as the store reads it.
@@ -108,6 +109,11 @@ fn listed_for(seq: u64, bytes: &[u8], reader: &str) -> Result<bool, StoreError> 
             (r.intent.author, Some(r.kind))
         }
     };
+    // A `branch` or `branchSet` record is metadata with no ops, a frame for every author
+    // (spec 4 §4.9.2 "Seen-rev"): never a notice, whoever wrote it.
+    if matches!(kind, Some(RecordKind::Branch | RecordKind::BranchSet)) {
+        return Ok(false);
+    }
     Ok(author != reader || matches!(kind, Some(RecordKind::Merge | RecordKind::CherryPick)))
 }
 

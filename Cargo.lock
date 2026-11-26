@@ -1158,6 +1158,7 @@ dependencies = [
  "hmac 0.13.0",
  "interprocess",
  "libc",
+ "rusqlite",
  "schemars",
  "serde",
  "serde_json",
@@ -1342,6 +1343,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1368,6 +1370,7 @@ name = "fin-graphics"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "crc32fast",
  "fin-captions",
  "fin-core",
  "fin-graphics",
@@ -1562,6 +1565,7 @@ dependencies = [
  "fin-plugin-sdk",
  "fin-shm",
  "libc",
+ "proc-macro2",
  "quote",
  "serde",
  "serde_json",
@@ -1811,6 +1815,7 @@ dependencies = [
  "fin-fonts",
  "fin-graphics",
  "fin-media",
+ "fin-probe",
  "fin-store",
  "fin-testfonts",
  "fin-text",

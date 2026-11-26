@@ -286,6 +286,7 @@ describe("inside the write transaction", () => {
     );
     const before = await e.head(release);
     expect(errorOf(await h.call(1, "tx.commit", commitTo("feature", "w1")))).toMatchObject({ code: "BRANCH_PROTECTED", details: { branch: release } });
-    expect(await e.head(release)).toBe(before);
+    // Only the rename moved `release` (its `branchSet` is on its own log); the write did not land.
+    expect(await e.head(release)).toBe(before + 1);
   });
 });

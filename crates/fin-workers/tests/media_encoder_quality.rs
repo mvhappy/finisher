@@ -2,7 +2,7 @@
 //! check opens the capability probe's GPU before it probes (6E Batch J review, Windows dual
 //! GPU), and a machine without a usable GPU still answers, as `media.capabilities` answers
 //! `gpu: null`.
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

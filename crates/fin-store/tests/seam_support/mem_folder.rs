@@ -1,4 +1,4 @@
-//! [`MemFolder`]: a project folder kept in memory (plan Step 5.6, the folder half of Task 8).
+//! [`MemFolder`]: a project folder kept in memory (plan Task 8; its folder half ran as Step 5.6).
 //! A test-only second `SegmentStore`: no links, no placeholders, no identities, nothing
 //! cached, so nothing to refresh.
 
@@ -21,12 +21,11 @@ enum Node {
 }
 
 /// The folder's files in a map; the root is always a directory. `root` names it in messages
-/// and entries; `lease_root` is where the lease (not behind its own seam until plan Tasks
-/// 6–7) keeps its files on disk.
+/// and entries. It is no directory on this machine (`local_root` is `None`), so a store needs
+/// a lease authority beside it (`seam_support::mem_lease`).
 #[derive(Debug)]
 pub struct MemFolder {
     root: PathBuf,
-    lease_root: Option<PathBuf>,
     nodes: Mutex<BTreeMap<FolderKey, Node>>,
 }
 
@@ -35,20 +34,11 @@ fn not_found(key: &FolderKey) -> io::Error {
 }
 
 impl MemFolder {
-    /// A folder named `root` in messages, with no lease directory.
+    /// A folder named `root` in messages.
     pub fn new(root: &Path) -> MemFolder {
         MemFolder {
             root: root.to_path_buf(),
-            lease_root: None,
             nodes: Mutex::new(BTreeMap::new()),
-        }
-    }
-
-    /// A folder whose lease lives on disk at `lease_root` (reported as `local_root`).
-    pub fn with_lease_at(lease_root: &Path) -> MemFolder {
-        MemFolder {
-            lease_root: Some(lease_root.to_path_buf()),
-            ..MemFolder::new(lease_root)
         }
     }
 
@@ -134,7 +124,7 @@ impl SegmentStore for MemFolder {
         StorageKind::Local
     }
     fn local_root(&self) -> Option<&Path> {
-        self.lease_root.as_deref()
+        None
     }
     fn describe(&self, key: &FolderKey) -> PathBuf {
         key.to_path(&self.root)

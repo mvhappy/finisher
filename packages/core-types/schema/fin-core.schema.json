@@ -1400,6 +1400,15 @@
       ],
       "type": "string"
     },
+    "ApprovalKind": {
+      "enum": [
+        "rule",
+        "budget",
+        "provider",
+        "plugin"
+      ],
+      "type": "string"
+    },
     "Arch": {
       "enum": [
         "x86_64",
@@ -2679,6 +2688,29 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "BranchReadOnly": {
+      "additionalProperties": false,
+      "description": "Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).",
+      "properties": {
+        "reason": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ReadOnlyReason"
+            }
+          ],
+          "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`)."
+        },
+        "scope": {
+          "description": "The branch whose fork or conflict copy caused it: this one or an ancestor.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "scope"
+      ],
+      "type": "object"
+    },
     "BranchState": {
       "enum": [
         "active",
@@ -2720,6 +2752,14 @@
             "string",
             "null"
           ]
+        },
+        "readOnly": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BranchReadOnly"
+            }
+          ],
+          "description": "Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),\nwith the branch that caused it; absent when writable by subtree."
         },
         "rewinds": {
           "description": "Bumped whenever an import takes records out of this branch's history (a rewind): the\ngeneration's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a\nclient reads a branch at).",
@@ -5435,6 +5475,10 @@
         "codec": {
           "$ref": "#/$defs/VideoCodec"
         },
+        "envId": {
+          "description": "A hardware encoder's quality environment (#285): the worker's `env_id` digest of its\nadapter's full driver version and the OS build, which `finisherd` keys its quality\nresults by. Absent for software encoders, and when the worker could not read them (the\nencoder is then never qualified: exports use software).",
+          "type": "string"
+        },
         "exportQuality": {
           "$ref": "#/$defs/ExportQuality"
         },
@@ -5492,6 +5536,10 @@
         },
         "codec": {
           "$ref": "#/$defs/VideoCodec"
+        },
+        "envId": {
+          "description": "The environment the check ran under: the worker's [`env_id`] for the encoder's adapter\n(absent when it could not be read). `finisherd` keeps a verdict only when it is the row's.",
+          "type": "string"
         },
         "failure": {
           "$ref": "#/$defs/QualifyFailure"
@@ -5780,6 +5828,27 @@
           "required": [
             "type",
             "collect"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The subtree read-only state (`CHAIN_FORK`, `CONFLICT_COPY`) of `branches` changed:\nsee `branches[].readOnly` in the status.",
+          "properties": {
+            "branches": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "readOnlyChanged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "branches"
           ],
           "type": "object"
         }
@@ -6966,12 +7035,105 @@
       ],
       "type": "object"
     },
+    "ExportCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.exportCheck` v1: check the export bound as [`media_probe_input`] against `expect`.",
+      "properties": {
+        "expect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportExpect"
+            }
+          ],
+          "description": "What the render worker's report says of the export."
+        },
+        "fingerprint": {
+          "description": "The in-process check's fingerprint of the export (the host checks the binding against\nit): the worker's must equal it, else the job fails `FILE_CHANGED`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "expect"
+      ],
+      "type": "object"
+    },
     "ExportConfine": {
       "description": "Where an export may be committed (6E Task 14 review B1): set for an agent's or an MCP\nprincipal's export, whose destination's real folder must lie inside the project's real\nfolder (no library root, no link out), at preflight and again at the commit; absent: a\nperson's, anywhere but the protected folders (Decision 17).",
       "enum": [
         "project"
       ],
       "type": "string"
+    },
+    "ExportExpect": {
+      "additionalProperties": false,
+      "description": "What an export's check holds the file against (`fin_probe::check_export`): the facts of the\nrender worker's report it reads, and no more (no free text the worker wrote).",
+      "properties": {
+        "audioCodec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "bytes": {
+          "description": "The file's size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The video's duration, `frames / rate`."
+        },
+        "frames": {
+          "description": "The video's frames (samples, and frames presented).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "description": "The audio's sample rate and channels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "samples": {
+          "description": "The audio samples presented after the priming and padding.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The encoded frame."
+        },
+        "videoCodec": {
+          "$ref": "#/$defs/VideoCodec"
+        }
+      },
+      "required": [
+        "bytes",
+        "videoCodec",
+        "size",
+        "frames",
+        "duration",
+        "audioCodec",
+        "rate",
+        "channels",
+        "samples"
+      ],
+      "type": "object"
     },
     "ExportFile": {
       "additionalProperties": false,
@@ -7751,7 +7913,8 @@
           "type": "string"
         },
         "retryAt": {
-          "format": "int64",
+          "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+          "format": "unix-ms",
           "type": "integer"
         },
         "sha256": {
@@ -9947,6 +10110,19 @@
           "required": [
             "t",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Raise this process to utility QoS (an interactive request joined its background job;\nspec 5 §6.2): [`crate::qos::raise_to_utility`]. Bundled processes only.",
+          "properties": {
+            "t": {
+              "const": "promote",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t"
           ],
           "type": "object"
         }
@@ -13549,7 +13725,7 @@
           "type": "object"
         },
         {
-          "description": "A copy of `origin` from branch `from`, in merge group `merge_id`.",
+          "description": "A copy of `origin` from branch `from`, in merge group `merge_id`. `source_at` (format\n4, required there): the source head the merge merged (spec 4 §4.9.2).",
           "properties": {
             "from": {
               "type": "string"
@@ -13563,6 +13739,9 @@
             },
             "origin": {
               "type": "string"
+            },
+            "sourceAt": {
+              "$ref": "#/$defs/LogPos"
             }
           },
           "required": [
@@ -13574,7 +13753,7 @@
           "type": "object"
         },
         {
-          "description": "A copy of `origin` (its origin root) from branch `from`; `origin_hash` names the\nexact record when known; `recovers`: the quarantined record a recovered copy stands for\n(plan 4B Decision 27).",
+          "description": "A copy of the record whose origin root is `origin`, from `from` (the root's branch,\nor the picked record's when the log does not hold the root);\n`origin_hash`: the root's txHash, when known (also on a recovered copy), not the\nrecord picked, which may be a copy of the root; `recovers`: the quarantined record a\nrecovered copy stands for (plan 4B Decision 27).",
           "properties": {
             "from": {
               "type": "string"
@@ -13638,8 +13817,11 @@
           "type": "object"
         },
         {
-          "description": "Creates branch `branch_id` forking from this record's branch at `fork_seq` (whose\ntxHash is `fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the\nquarantined `branch` record a recovered branch stands for.",
+          "description": "Creates branch `branch_id` forking from its parent at `fork_seq` (whose txHash is\n`fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the\nquarantined `branch` record a recovered branch stands for.\n\nFormat 4 (U2 stage 2, spec 4 §4.9.2): the record is the first of the new branch's own\nlog and names its `parent` and `appender` (the creating device's hash), both or\nneither. Without them it is an older folder's record, on its parent's log.",
           "properties": {
+            "appender": {
+              "type": "string"
+            },
             "branchId": {
               "type": "string"
             },
@@ -13663,6 +13845,9 @@
             "name": {
               "type": "string"
             },
+            "parent": {
+              "type": "string"
+            },
             "recovers": {
               "type": "string"
             }
@@ -13677,12 +13862,21 @@
           "type": "object"
         },
         {
-          "description": "Renames, archives or restores branch `branch_id`. `recovers`: the quarantined\n`branchSet` record a recovered one stands for.",
+          "description": "Renames, archives or restores branch `branch_id`. `recovers`: the quarantined\n`branchSet` record a recovered one stands for.\n\nSpec 4 §4.9.4 \"Branch authority\": a **transfer** names the new `appender`, the\neffective appender it takes over `from` (`\"home\"` for an untransferred `main`) and\nthe position `at` it is written on; a **foreign archive** is `archived: true` with\n`at` (the archived branch's head) and no `appender`.",
           "properties": {
+            "appender": {
+              "type": "string"
+            },
             "archived": {
               "type": "boolean"
             },
+            "at": {
+              "$ref": "#/$defs/LogPos"
+            },
             "branchId": {
+              "type": "string"
+            },
+            "from": {
               "type": "string"
             },
             "kind": {
@@ -13731,6 +13925,37 @@
           "required": [
             "kind",
             "from"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Merge group `merge_id` of branch `from` left out the source records `present` as\nalready present on this record's branch (its file facts held by the target's own\nrecords), with the undos, redos and reverts it excluded because of them (#639). Counts\nas the merge of `from` here; `source_at`: the source head merged. Sorted, deduplicated,\nnon-empty ([`Link::present_marks`]); record format 5 ([`super::PRESENT_FORMAT`]).",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "present",
+              "type": "string"
+            },
+            "mergeId": {
+              "type": "string"
+            },
+            "present": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sourceAt": {
+              "$ref": "#/$defs/LogPos"
+            }
+          },
+          "required": [
+            "kind",
+            "mergeId",
+            "from",
+            "present"
           ],
           "type": "object"
         }
@@ -14259,6 +14484,24 @@
         "error"
       ],
       "type": "string"
+    },
+    "LogPos": {
+      "description": "A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a\n`merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve\nonly by arch D39's floors, so a later additive member is read as an unknown key like any\nother (counted by the tolerant read, ignored at this version), never refused.",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "type": "object"
     },
     "LookFrame": {
       "description": "One rendered frame of a `media.look`.",
@@ -15492,15 +15735,47 @@
       ],
       "type": "object"
     },
+    "MediaProbeParams": {
+      "additionalProperties": false,
+      "description": "`media.probe` v1: probe the file whose in-process fingerprint is `fingerprint`.",
+      "properties": {
+        "file": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ProxyLibraryFile"
+            }
+          ],
+          "description": "A catalogued library file; absent, the job's [`media_probe_input`]."
+        },
+        "fingerprint": {
+          "description": "The in-process probe's fingerprint of the file: the worker's must equal it, else the\njob fails `FILE_CHANGED` (the file changed between the two probes).",
+          "type": "string"
+        },
+        "hash": {
+          "description": "Hash the whole file when it is at most `fin_probe::CONTENT_HASH_MAX_BYTES` (what\n`asset.probe` answers as `contentHash`).",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "An opaque digest of which file the job binds (the host's hash of its canonical path, or\nof its library and chain), never the path itself: with `fingerprint` the job's identity,\nso concurrent probes of one file share a job and two files that only share a fingerprint\ndo not.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "source"
+      ],
+      "type": "object"
+    },
     "MergeReport": {
       "additionalProperties": false,
-      "description": "The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on\nthe target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds\nthey copy; `skipped`: the candidates that conflict and were left on the source (with\n`skipConflicting`; they are offered again by the next merge); `excluded`: source records\nnever offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the\ncandidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E\nDecision 6; omitted when empty); `source_state`: the source branch's state after\nthe merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a\ncopy), first seen first (7A Decision 27). A retry of a committed merge answers from the\nlog: its records and their origins, `skipped`, `excluded` and `not_included` empty,\n`dry_run` false.\nNothing left to merge is an empty answer, not an error.",
+      "description": "The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on\nthe target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds\nthey copy; `skipped`: the candidates that conflict and were left on the source (with\n`skipConflicting`; they are offered again by the next merge); `excluded`: source records\nnever offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the\ncandidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E\nDecision 6; omitted when empty); `present`: the source txIds left out as already present\nbecause the target's assets hold the values their `asset.hash` and `asset.update` ops set\n(arch D40, #639; omitted when empty); `source_state`: the source branch's state after\nthe merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a\ncopy), first seen first (7A Decision 27). A retry of a committed merge answers from the\nlog: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,\n`dry_run` false.\nNothing left to merge is an empty answer, not an error.",
       "properties": {
         "committed": {
           "items": {
             "$ref": "#/$defs/CommittedTx"
           },
-          "type": "array"
+          "type": "array",
+          "x-stored": true
         },
         "dryRun": {
           "type": "boolean"
@@ -15537,6 +15812,12 @@
           "description": "As [`HistoryResult::placements`], each with its copy's txId, plus the `conflict`\nplacements of skipped candidates (a retry answers with the copies' stored ones only, as\nits `skipped` is empty).",
           "items": {
             "$ref": "#/$defs/Placement"
+          },
+          "type": "array"
+        },
+        "present": {
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },
@@ -21429,7 +21710,7 @@
       "type": "object"
     },
     "ProxySourceAudio": {
-      "description": "What a proxy's key says of the source's audio (6C Task 20 review): none, one this build\nhas no decoder for, or one a decoder of a class decodes. It is read from this build's static\ntables ([`audio_decoder_for_proxy`] over [`AUDIO_BACKENDS`]), not from what the machine can do\nat run time. So a **build** whose tables gain a decoder for the codec or container (AAC on\nmacOS and Windows with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry\nmade without it is made again. What does **not** change the key: a decoder the tables list\nbut the machine lacks or refuses at run time (Media Foundation's AAC on Windows N without the\nMedia Feature Pack; a profile such as HE-AAC that the listed decoder refuses), and a corrupt\ntrack. Those key as decodable, their proxy is video only (`audioSkipped`), and a plugin or\nfeature pack installed later does not refresh it. Keying on the capability report's audio\ndecode rows instead is 6C Task 17's.",
+      "description": "What a proxy's key says of the source's audio (6C Task 20 review): none, one this build\nhas no decoder for, or one a decoder of a class decodes. It is read from this build's static\ntables ([`audio_decoder_for_proxy`] over [`AUDIO_BACKENDS`]), not from what the machine can do\nat run time. So a **build** whose tables gain a decoder for the codec or container (as AAC\non macOS and Windows did with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry\nmade without it is made again. What does **not** change the key: a decoder the tables list\nbut the machine lacks or refuses at run time (Media Foundation's AAC on Windows N without the\nMedia Feature Pack; a profile such as HE-AAC that the listed decoder refuses), and a corrupt\ntrack. Those key as decodable, their proxy is video only (`audioSkipped`), and a plugin or\nfeature pack installed later does not refresh it. Keying on the capability report's audio\ndecode rows instead is 6C Task 17's.",
       "oneOf": [
         {
           "const": "none",
@@ -21644,7 +21925,7 @@
     },
     "QualifiedEncoder": {
       "additionalProperties": false,
-      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own probe before it\nopens the encoder (the check's version and the adapter; the driver and the OS build stay in\nthe host's data), and the measures the report names.",
+      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own facts before it\nopens the encoder (the check's version, the adapter and the `envId` digest, recomputed live:\na driver or OS update since the check is a mismatch), and the measures the report names.",
       "properties": {
         "adapter": {
           "$ref": "#/$defs/QualifiedAdapter"
@@ -21659,6 +21940,10 @@
         },
         "codec": {
           "$ref": "#/$defs/VideoCodec"
+        },
+        "envId": {
+          "description": "The row's [`env_id`] the check was kept under (absent from an older plan: never opened).",
+          "type": "string"
         },
         "psnr": {
           "format": "double",
@@ -22058,18 +22343,28 @@
       "type": "object"
     },
     "ReadOnlyReason": {
-      "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n\nPrecedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,\n`ImportError` (the folder's content: a person or an update must act, whoever holds the\nlease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
-      "enum": [
-        "LEASE_HELD",
-        "LEASE_LOST",
-        "CHAIN_FORK",
-        "CONFLICT_COPY",
-        "NEWER_FORMAT",
-        "OLD_LAYOUT",
-        "IMPORT_ERROR",
-        "CATCHING_UP"
-      ],
-      "type": "string"
+      "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+      "oneOf": [
+        {
+          "enum": [
+            "LEASE_HELD",
+            "LEASE_LOST",
+            "CHAIN_FORK",
+            "CONFLICT_COPY",
+            "NEWER_FORMAT",
+            "OLD_LAYOUT",
+            "IMPORT_ERROR",
+            "CATCHING_UP",
+            "DISCONNECTED"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "REMOTE_OWNER",
+          "description": "The branch's effective appender is not claimed in this folder (U2 stage 2, spec 4\n§4.9.4 \"Branch authority\"): per branch, after the subtree reasons and before the\nlease's.",
+          "type": "string"
+        }
+      ]
     },
     "RebuildReport": {
       "description": "What a rebuild did.",
@@ -22287,7 +22582,7 @@
       "type": "object"
     },
     "RecordKind": {
-      "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+      "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds\n`present` (a merge's mark of what it left out as already present, record format 5).",
       "enum": [
         "edit",
         "undo",
@@ -22298,7 +22593,8 @@
         "checkpoint",
         "branch",
         "branchSet",
-        "drop"
+        "drop",
+        "present"
       ],
       "type": "string"
     },
@@ -22852,7 +23148,7 @@
           "$ref": "#/$defs/RenderPurpose"
         },
         "qualified": {
-          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only`).",
+          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only_in`).",
           "items": {
             "$ref": "#/$defs/QualifiedEncoder"
           },
@@ -25658,13 +25954,28 @@
     },
     "TemplateChecked": {
       "additionalProperties": false,
-      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint.",
+      "description": "One passing template check, as the look needs it: the BLAKE3 a check last passed for the\nfingerprint, and the size classes its bytes' kept verdicts cover (#238).",
       "properties": {
         "blake3": {
           "type": "string"
         },
         "fingerprint": {
           "type": "string"
+        },
+        "refused": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TemplateSizeRefusal"
+            }
+          ],
+          "description": "The smallest class with a kept refusal, if any."
+        },
+        "side": {
+          "default": 256,
+          "description": "The largest class with a kept pass ([`TEMPLATE_CHECK_SIDE`]: only the base check's; a file\nwritten before #238 lists none other).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -25675,7 +25986,7 @@
     },
     "TemplateChecks": {
       "additionalProperties": false,
-      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A missing file lists nothing.",
+      "description": "`in/template-checks.json` of a `media.look`: the passing checks of the manifest's template\nassets. A template asset whose fingerprint is not listed (or whose bytes' BLAKE3 differs) is\nskipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}` (only `noVerdict` retryable), never\nloaded. A raster above the classes a listed check covers (#238) is drawn once the host's\ncheck of its class passes (asked and waited for within the look's budget); else it is skipped\n`TEMPLATE_UNCHECKED {reason: sizeUnchecked, side}` (retryable), or past a kept refusal\n`TEMPLATE_INVALID {reason, side}`. A missing file lists nothing.",
       "properties": {
         "checks": {
           "items": {
@@ -25733,6 +26044,86 @@
       "required": [
         "name",
         "version"
+      ],
+      "type": "object"
+    },
+    "TemplateSizeCheckParams": {
+      "additionalProperties": false,
+      "description": "`media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one\nof [`TEMPLATE_SIZE_CLASSES`]) at [`template_class_raster`].",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "blake3": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "side": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "blake3",
+        "side"
+      ],
+      "type": "object"
+    },
+    "TemplateSizeCheckResult": {
+      "description": "What a passing sized check answers ([`TemplateCheckResult`]'s fields and its class).",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "frames": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "millis": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peakRssBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "side": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blake3",
+        "side",
+        "frames",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "TemplateSizeRefusal": {
+      "additionalProperties": false,
+      "description": "A kept refusal of a sized check: its class and its `TEMPLATE_INVALID` reason.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "side": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "side",
+        "reason"
       ],
       "type": "object"
     },
@@ -26303,6 +26694,43 @@
       },
       "required": [
         "n"
+      ],
+      "type": "object"
+    },
+    "TestQosParams": {
+      "additionalProperties": false,
+      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.",
+      "properties": {
+        "waitMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "waitMs"
+      ],
+      "type": "object"
+    },
+    "TestQosResult": {
+      "description": "`test.qos`: its class at the start and at the end (`default`, `utility`, `background`),\nand the encoder-hang deadline a 2 s base gets now (milliseconds).",
+      "properties": {
+        "before": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "encoderHangMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "before",
+        "class",
+        "encoderHangMs"
       ],
       "type": "object"
     },
@@ -28587,6 +29015,15 @@
         "from"
       ],
       "type": "object"
+    },
+    "Weights": {
+      "description": "The model's weights class, from the catalogue at the time (§12.7).",
+      "enum": [
+        "open",
+        "closed",
+        "unknown"
+      ],
+      "type": "string"
     },
     "Widening": {
       "description": "One permission an update widens: the same `perm`, granting more.",

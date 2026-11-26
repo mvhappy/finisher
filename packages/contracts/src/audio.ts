@@ -16,7 +16,7 @@ export const MediaPcmPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
 });
 /** `{asset, recipe, key, state: ready | making, cached?, job?, result?}` (`result` is the generated `PcmResult`). */
-export const MediaPcmSuccess = Schema.Unknown;
+export { MediaPcmSuccess } from "./media-results.ts";
 
 /**
  * 6C Task 19: an asset's waveform peaks (`peaks.bin`: per channel `(min, max)` pairs at 256, 1,024,
@@ -31,7 +31,7 @@ export const MediaWaveformPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
 });
 /** `{asset, key, levels, state: ready | making, cached?, job?, result?}` (`levels`: samples per peak; `result` is the generated `WaveResult`). */
-export const MediaWaveformSuccess = Schema.Unknown;
+export { MediaWaveformSuccess } from "./media-results.ts";
 
 /**
  * 6C Task 21 (`fin listen`): loudness, true and sample peak, clipping, silences and the loudest
@@ -48,5 +48,4 @@ export const MediaListenPayload = Schema.Struct({
   to: Schema.optional(Schema.String),
   wait: Schema.optional(Schema.Boolean),
 });
-/** The generated `ListenResult`, or `{job}` with `wait: false`. */
-export const MediaListenSuccess = Schema.Unknown;
+export { MediaListenSuccess } from "./media-results.ts";

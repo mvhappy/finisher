@@ -61,10 +61,11 @@ test("core_and_extension_migrations_apply_once_per_catalog", async () => {
       { chain: "core", n: 1 },
       { chain: "core", n: 2 },
       { chain: "core", n: 3 },
+      { chain: "core", n: 4 },
       { chain: "notes", n: 1 },
     ]);
     const meta = peek(path, (db) => Object.fromEntries((db.prepare("SELECT key, value FROM meta").all() as Array<{ key: string; value: string }>).map((r) => [r.key, r.value])));
-    expect(meta).toMatchObject({ libraryId: lib, "formatVersion.core": "3", "minReaderVersion.core": "3", "formatVersion.notes": "1" });
+    expect(meta).toMatchObject({ libraryId: lib, "formatVersion.core": "4", "minReaderVersion.core": "4", "formatVersion.notes": "1" });
     if (process.platform !== "win32") expect(readFileSync(path).length).toBeGreaterThan(0);
   }
 });

@@ -25,10 +25,11 @@
 //   The service remembers `actual` (design 2026-11-20): per report identity, learned from any of its
 //   jobs that ends so (`jobEnded`, from the wiring's `onDone`, whoever waited for it) under the
 //   report identity it was keyed for (the latest end wins); a request keys with it under that report.
-import { stat } from "node:fs/promises";
+import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
-import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
+import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan } from "@finisher/fin-node";
+import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
 import { Effect, Exit } from "effect";
 import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
@@ -70,8 +71,8 @@ export interface FramesServiceDeps {
   /** A fresh capability answer, asked when the cached one has no driver identity. */
   readonly reprobe: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   readonly cache: () => MediaCache | undefined;
-  /** fin-node's `probe` (JSON); tests replace it. */
-  readonly probe?: (path: string) => Promise<string>;
+  /** The file's probe (`Probe` JSON) for `projectId`: by default fin-node's in-process probe, a file over its sample limit probed by a `media.probe` job (`media/probe-worker.ts`, MEDIAIO-2 part 2). */
+  readonly probe?: (path: string, projectId?: string) => Promise<string>;
 }
 
 export interface FramesService {
@@ -151,7 +152,7 @@ export function capabilityReprobe(engine: Pick<JobEngine, "submit" | "wait">, ti
 }
 
 export function makeFramesService(deps: FramesServiceDeps): FramesService {
-  const probe = deps.probe ?? probeFile;
+  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }));
   /** The worker's own GPU identity under each report identity (Decision 17): the latest job end
    * that named it wins, and a report's entry is never touched by a job keyed under another. */
   const learned = new Map<string, FeedGpu>();
@@ -187,9 +188,12 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a video asset`, { asset, kind: a.kind ?? null }, "ask for frame feeds of video assets"));
       }
       const path = yield* assetFile(deps.registry, projectId, asset, a);
-      const present = yield* Effect.promise(() => stat(path).then((s) => s.isFile(), () => false));
+      // Under the shared limiter (#218): a stalled volume answers `MEDIA_BUSY`, not missing.
+      const present = yield* attempt(() => ORIGINAL_FS.stat(path).then((s) => s.isFile(), (e: unknown) => (isBusy(e) ? Promise.reject(e) : false))).pipe(
+        Effect.mapError((e) => scrubPath(e, path, asset)),
+      );
       if (!present) return yield* Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline`, { asset, reason: "missing" }, "reconnect the drive that holds it, or relink the asset"));
-      const json = yield* attempt(() => probe(path)).pipe(Effect.mapError((e) => scrubPath(e, path, asset)));
+      const json = yield* attempt(() => probe(path, projectId)).pipe(Effect.mapError((e) => scrubPath(e, path, asset)));
       const media = (JSON.parse(json) as { media?: MediaInfo }).media;
       const video = media?.video;
       if (media === undefined || video == null) return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", "the asset's file has no video track", { asset, reason: "noVideo" }, "ask for frame feeds of video assets"));

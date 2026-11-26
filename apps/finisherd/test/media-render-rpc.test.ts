@@ -10,11 +10,16 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FinError, type JobView, type Principal, requiredScopes, type Session } from "@finisher/contracts";
-import { type FormatTemplate, type PreflightReport, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
+import { type FinError, type JobView, type Principal, requiredScopes, ruleOf, type Session } from "@finisher/contracts";
+import { type FormatTemplate, type PreflightReport, type RenderParams, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { BUNDLED_ROLES } from "../src/agent/roles.ts";
+import { commandRules } from "../src/agent/command-rules.ts";
+import { renderMinutes } from "../src/agent/render-minutes.ts";
+import type { HeadRead } from "../src/chain/policy.ts";
+import type { ChainProjects } from "../src/chain/resolve.ts";
 import { toFinError } from "../src/errors.ts";
 import { HookConfig } from "../src/hooks/config.ts";
 import { type HookAt, type HookOutcome, makeHookEngine } from "../src/hooks/engine.ts";
@@ -367,6 +372,51 @@ describe("PreRender (Decision 19)", () => {
   });
 });
 
+describe("the long-render rule's head (#20)", () => {
+  test("render_renders_the_measured_rev: a commit between the policy and the render lengthens nothing rendered", async () => {
+    const s = await setup();
+    const projects: ChainProjects = { isOpen: () => true, dirOf: () => s.p.dir, resolveBranch: (_p, ref) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    const policy = commandRules({ layers: () => ({ rules: BUNDLED_ROLES.get("editor")!.rules, projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
+    const req = { projectId: s.p.id, template: "av1-web", wait: false };
+    const decide = () => Effect.runPromise(policy({ tag: "media.render", rule: ruleOf("media.render"), principal: AGENT, payload: req, projects, projectIds: [s.p.id] }));
+    // The policy measures the whole timeline at rev 1 (half a second): no ask, the read carried.
+    const through = await decide();
+    expect(through).toMatchObject({ allow: true, read: { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 1 } } });
+    // Then a commit makes the timeline end past 10 minutes (rev 2).
+    await s.p.engine.commit(tx("t2", 1, [{ op: "clip.insert", id: "$c2", track: "t1", at: "700", asset: s.p.asset, sourceIn: "0", duration: "1/2" }]));
+    // The render of the call let through renders rev 1, what the rule measured.
+    await run(render(s.deps, agent, req, (through as { read: HeadRead }).read));
+    expect(s.submitted[0]!.params).toMatchObject({ branch: "main", rev: 1, from: "0", to: "1/2" });
+    // Reading the head again would have rendered rev 2's 700.5 s, over the limit; measured there, it asks.
+    await run(render(s.deps, agent, req));
+    expect(s.submitted[1]!.params).toMatchObject({ rev: 2, to: "1401/2" });
+    expect(await decide()).toMatchObject({ ask: { rule: "default.render-long-draft" } });
+    // A read of another project, or of another reference than the call sent, is not this call's: the head is read.
+    const pinned = (through as { read: HeadRead }).read;
+    await run(render(s.deps, agent, req, { ...pinned, projectId: "other" }));
+    await run(render(s.deps, agent, req, { ...pinned, ref: "draft" }));
+    expect(s.submitted.slice(2).map((j) => j.params.rev)).toEqual([2, 2]);
+  });
+
+  test("render_ends_where_measured: a rev that names another state since (a rewind's reused rev) renders no unmeasured end", async () => {
+    const s = await setup();
+    const short = JSON.parse(await s.p.engine.snapshot("main")) as { rev: number; project: unknown };
+    await s.p.engine.commit(tx("t2", 1, [{ op: "clip.insert", id: "$c2", track: "t1", at: "700", asset: s.p.asset, sourceIn: "0", duration: "1/2" }]));
+    const long = JSON.parse(await s.p.engine.snapshot("main")) as { rev: number; project: unknown };
+    const req = { projectId: s.p.id, template: "av1-web", wait: false };
+    // Measured at "rev 2" holding the short timeline; rev 2 now holds the long one: the render ends at 1/2.
+    await run(render(s.deps, agent, req, { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 2, project: short.project } }));
+    expect(s.submitted[0]!.params).toMatchObject({ rev: 2, from: "0", to: "1/2" });
+    // Measured long, the rev now short: the measured end is past it, refused rather than rendered shorter or longer.
+    const e = await failure(render(s.deps, agent, req, { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 1, project: long.project } }));
+    expect(e.code).toBe("INVALID_RANGE");
+    expect(s.submitted).toHaveLength(1);
+    // A `to` the call sent is its own, pinned or not.
+    await run(render(s.deps, agent, { ...req, to: "1/3" }, { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 2, project: short.project } }));
+    expect(s.submitted[1]!.params).toMatchObject({ rev: 2, to: "1/3" });
+  });
+});
+
 describe("scopes", () => {
   test("render_rpc_out_needs_project_write, and the row answers what exportScopes does", () => {
     expect(requiredScopes("media.render", { projectId: "p" })).toEqual([...exportScopes(undefined)]);
@@ -444,6 +494,35 @@ describe("confinement (review B1)", () => {
   });
 });
 
+describe("the waited answer without a GPU (#740 recheck B2)", () => {
+  /** A job engine whose `wait` answers a succeeded job holding `result` as the worker stored it. */
+  const finishedEngine = (result: unknown): RenderRpcDeps["engine"] => ({
+    submit: (_owner, spec) => Effect.succeed({ id: "job-1", kind: spec.kind, state: "queued" } as unknown as JobView),
+    wait: () => Effect.succeed([{ id: "job-1", kind: MEDIA_RENDER, state: "succeeded", result }] as unknown as JobView[]),
+  });
+
+  test("render_rpc_wait_answers_the_wire_names: a stored report's old keys leave as templateRef and dimensions", async () => {
+    const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
+    const p = await project(serverData);
+    // As the worker stored it: `template` and `size`, `media.resolution`.
+    const stored = Object.freeze({
+      report: { file: { external: false, name: "export.mp4" }, frames: 15, size: { width: 160, height: 90 }, template: { name: "av1-web", version: 1 }, video: { codec: "av1", profile: "main", encoder: "svt", class: "software", hw: false } },
+      media: { codec: "av1", backend: "svt", hw: false, resolution: "sd", frames: 15, rtFactorMilli: 1, cacheHit: false, copyPath: "copy" },
+    });
+    const s = depsOf(serverData, p, finishedEngine(stored));
+    const out = (await run(render(s.deps, caller, { projectId: p.id, template: "av1-web" }))) as { report: Record<string, any>; media: Record<string, unknown> };
+    expect(out.report.templateRef).toEqual({ name: "av1-web", templateVersion: 1 });
+    expect(out.report.dimensions).toEqual({ width: 160, height: 90 });
+    expect("template" in out.report).toBe(false);
+    expect("size" in out.report).toBe(false);
+    expect(out.report.video).toMatchObject({ codecProfile: "main", encoderName: "svt" });
+    expect(out.media.resolutionClass).toBe("sd");
+    // the stored result itself is untouched
+    expect(Object.keys(stored.report)).toContain("template");
+    expect(s.fired.map((f) => f.event)).toEqual(["PreRender"]);
+  }, 60_000);
+});
+
 describe("a whole render", () => {
   test("render_rpc_waits_and_answers_report", async () => {
     const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
@@ -462,8 +541,10 @@ describe("a whole render", () => {
       if (got.failure.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return void console.warn("media.render: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead");
       throw new Error(`the render failed: ${JSON.stringify(got.failure)}`);
     }
-    const out = got.success as RenderResult;
-    expect(out.report).toMatchObject({ frames: 15, template: { name: "av1-web" }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
+    // The stored report under the answers' names (#740 review B1): `templateRef`, as `fin render --json`.
+    const out = got.success as { report: Record<string, unknown> };
+    expect(out.report).toMatchObject({ frames: 15, templateRef: { name: "av1-web" }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
+    expect("template" in out.report || "size" in out.report).toBe(false);
     expect(s.fired.map((f) => f.event)).toEqual(["PreRender"]);
   }, 300_000);
 });

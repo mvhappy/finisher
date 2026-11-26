@@ -3,6 +3,7 @@
 // are fin-plugin-api's generated `ModelInfo` and `ModelEvent`.
 import type { ModelEvent, ModelInfo } from "@finisher/core-types";
 import { Schema } from "effect";
+import { stored } from "./generated/schemas.ts";
 
 /** At most this many models named in one `models.fetch` or `models.rm`. */
 export const MODELS_MAX = 64;
@@ -10,7 +11,7 @@ export const MODELS_MAX = 64;
 const Models = Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(MODELS_MAX));
 
 /** `models.list {}`: every model an enabled plugin names, with its licence, attribution and state. */
-export const ModelsListSuccess = Schema.Struct({ models: Schema.Array(Schema.Unknown) });
+export const ModelsListSuccess = Schema.Struct({ models: Schema.Array(stored<unknown>("ModelInfo")) });
 export type ModelsList = { readonly models: ReadonlyArray<ModelInfo> };
 
 /**
@@ -20,9 +21,15 @@ export type ModelsList = { readonly models: ReadonlyArray<ModelInfo> };
  */
 export const ModelsFetchPayload = Schema.Struct({ models: Models });
 
-/** `models.watch {}`: every model's state change and progress, as they happen. */
+/**
+ * Open `models.watch` streams one principal may hold at once, a count of their own (not
+ * `jobs.watch`'s); past it `TOO_MANY_WATCHES {limit}` (exit 5: end one, then retry).
+ */
+export const MODEL_WATCHES_MAX = 16;
+
+/** `models.watch {}`: every model's state change and progress, as they happen (`MODEL_WATCHES_MAX` open per principal). */
 export const ModelsWatchPayload = Schema.Struct({});
-export const ModelEventSchema = Schema.Unknown;
+export { ModelEventWire as ModelEventSchema } from "./rpc-results.ts";
 export type ModelWatchEvent = Omit<ModelEvent, "verified">;
 
 /**
