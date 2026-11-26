@@ -4,10 +4,10 @@
 // kept, frames written while withheld stay where they are when the setting flips, and the folder
 // is outside every agent root and read grant. The kind's `onSucceeded` over a fake job directory
 // (no worker), the RPC's refusal before anything runs, and a real session sandbox's roots.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import type { FinError, JobOwner, Rule, Session } from "@finisher/contracts";
+import type { FinError, JobOwner, JobView, Principal, Rule, Session } from "@finisher/contracts";
 import type { LookResult } from "@finisher/core-types";
 import { sandboxAgentDenyRead, sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
@@ -17,7 +17,10 @@ import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { localFrameReader } from "../src/agent/builtin/tool-images.ts";
 import { mediaLookKind } from "../src/jobs/kinds/media.look.ts";
-import { framesHeld, HELD_FRAMES_KEEP_MS, heldFramesDir, heldFramesRoot, sweepHeldFrames } from "../src/media/held-frames.ts";
+import type { AgentOrigin } from "../src/connections.ts";
+import type { JobEngine } from "../src/jobs/api.ts";
+import { jobHandlers } from "../src/jobs/rpc.ts";
+import { framesHeld, HELD_FRAMES_KEEP_MS, heldFramesDir, heldFramesRoot, heldFramesRoots, sweepHeldFrames } from "../src/media/held-frames.ts";
 import { look, type LookDeps } from "../src/media/look.ts";
 
 let work: string;
@@ -48,14 +51,26 @@ function world(projectId = "P1") {
   let held = true;
   let n = 0;
   const k = mediaLookKind({ serverData, jobsRoot, projects: { prepareMediaJob: () => fail(0), dirOf: () => dir }, framesHeld: () => held });
-  /** One look's `onSucceeded`: a fresh job directory holding `out/look-0.png`. */
-  const finish = (owner: JobOwner, outDir?: string): Promise<Exit.Exit<LookResult, FinError>> => {
-    const id = `j${++n}`;
+  /**
+   * One look's `onSucceeded`: a fresh job directory holding `out/look-0.png` (or, `rerun`, the
+   * job `id` again with nothing left in `out/`, as after a crash past the move).
+   */
+  const finish = (owner: JobOwner, outDir?: string, o: { readonly host?: unknown; readonly rerun?: string } = {}): Promise<Exit.Exit<LookResult, FinError>> => {
+    const id = o.rerun ?? `j${++n}`;
     mkdirSync(join(jobsRoot, id, "out"), { recursive: true });
-    writeFileSync(join(jobsRoot, id, "out", "look-0.png"), `png ${id}`);
+    if (o.rerun === undefined) writeFileSync(join(jobsRoot, id, "out", "look-0.png"), `png ${id}`);
     const params = { timeline: "tl1", at: ["0"], outName: "look", projectId, branch: "main", rev: 1, planSamples: [], ...(outDir === undefined ? {} : { outDir }) };
     const frames = [{ at: "0", file: "look-0.png", width: 8, height: 8, plan: h, source: "original" }];
-    const ctx = { job: { id, params, owner }, result: { frames, skipped: [], adapter: {}, stats: {} }, extra: { planSamples: [{ at: "0", blake3: h }], rev: 1 }, items: new Map(), rerun: false, attempt: 1, open: () => fail(0) };
+    const ctx = {
+      job: { id, params, owner },
+      ...(o.host === undefined ? {} : { host: o.host }),
+      result: { frames, skipped: [], adapter: {}, stats: {} },
+      extra: { planSamples: [{ at: "0", blake3: h }], rev: 1 },
+      items: new Map(),
+      rerun: o.rerun !== undefined,
+      attempt: 1,
+      open: () => fail(0),
+    };
     return Effect.runPromiseExit(k.onSucceeded!(ctx as never) as Effect.Effect<LookResult, FinError>);
   };
   return {
@@ -110,6 +125,55 @@ describe("a withheld project's looks (the kind, at write time)", () => {
     // Sent again (frames on), an agent's `--out` writes as before.
     w.setHeld(false);
     expect(value(await w.finish(AGENT, join(w.dir, "agent-out"))).frames[0]!.file).toBe(join(w.dir, "agent-out", NAME));
+  });
+
+  test("an_agents_out_while_frames_are_sent_is_refused_if_they_are_withheld_by_the_move (review S1)", async () => {
+    // The request was a person's principal from an agent's process while frames were sent: it
+    // left `agentOut` in the host state; the owner withholds frames before the frames move.
+    const w = world();
+    const out = join(w.dir, "agent-picked");
+    expect(error(await w.finish(PERSON, out, { host: { agentOut: true } }))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "framesWithheld" } });
+    expect(existsSync(out)).toBe(false);
+    // Still sent at the move: the folder is the agent's to use.
+    w.setHeld(false);
+    expect(value(await w.finish(PERSON, out, { host: { agentOut: true } })).frames[0]!.file).toBe(join(out, NAME));
+    // A person's own look carries no mark: their folder stays theirs when withheld.
+    w.setHeld(true);
+    expect(value(await w.finish(PERSON, join(w.dir, "mine"), { host: { other: 1 } })).frames[0]!.file).toBe(join(w.dir, "mine", NAME));
+  });
+
+  test("a_rerun_after_a_crash_finds_frames_where_the_earlier_run_moved_them (review N5)", async () => {
+    const w = world();
+    // Moved to the held folder, then the server crashed; frames are sent when the job reruns.
+    expect(value(await w.finish(AGENT)).frames[0]!.file).toBe(join(w.heldDir, NAME));
+    w.setHeld(false);
+    expect(value(await w.finish(AGENT, undefined, { rerun: "j1" })).frames[0]!.file).toBe(join(w.heldDir, NAME));
+    expect(existsSync(w.shared)).toBe(true);
+    expect(readdirSync(w.shared)).toEqual([]);
+    // The other way (a world of its own: equal looks share a name): moved to the workspace while
+    // sent, withheld at the rerun: found there, not moved.
+    const v = world();
+    v.setHeld(false);
+    expect(value(await v.finish(AGENT)).frames[0]!.file).toBe(join(v.shared, NAME));
+    v.setHeld(true);
+    expect(value(await v.finish(AGENT, undefined, { rerun: "j1" })).frames[0]!.file).toBe(join(v.shared, NAME));
+    expect(readdirSync(v.heldDir)).toEqual([]);
+    // Nowhere at all: the job fails as before.
+    rmSync(join(v.shared, NAME));
+    expect(Exit.isFailure(await v.finish(AGENT, undefined, { rerun: "j1" }))).toBe(true);
+  });
+
+  test("held_folders_are_made_owner_only_and_a_link_among_them_is_refused (review N2)", async () => {
+    const w = world();
+    value(await w.finish(PERSON));
+    if (process.platform !== "win32") for (const d of [join(w.serverData, "media"), heldFramesRoot(w.serverData), w.heldDir]) expect(statSync(d).mode & 0o777, d).toBe(0o700);
+    // A project folder swapped for a link elsewhere: nothing is written through it.
+    const w2 = world("P2");
+    const elsewhere = mkdtempSync(join(work, "elsewhere-"));
+    mkdirSync(heldFramesRoot(w2.serverData), { recursive: true });
+    symlinkSync(elsewhere, w2.heldDir, process.platform === "win32" ? "junction" : "dir");
+    expect(error(await w2.finish(PERSON))).toMatchObject({ code: "JOB_FAILED", details: { reason: "heldFramesUnsafe" } });
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 
   test("frames_held_before_the_setting_flips_stay_where_they_are", async () => {
@@ -188,30 +252,120 @@ describe("the setting and the folder", () => {
   });
 });
 
-describe("the RPC refuses an agent's --out before anything runs", () => {
+describe("the RPC: an agent's --out and an agent's answers", () => {
+  const SESSION: AgentOrigin = { session: "01S0000000000000000000000A" };
+  const NO_PEER = { unverified: "noPeer" } as AgentOrigin;
   /** Deps whose registry answers a sentinel: a request that gets past the refusal reaches it. */
   const deps = (held: boolean): LookDeps => ({
     framesHeld: () => held,
     engine: { submit: () => fail(0), wait: () => fail(0) },
     registry: { ensure: () => Effect.fail({ code: "PAST_THE_REFUSAL" } as unknown as FinError), resolveBranch: () => fail(0), snapshot: () => fail(0) },
   });
-  const run = (d: LookDeps, owner: JobOwner, out: string | undefined, fromAgent = false) =>
-    Effect.runPromiseExit(look(d, owner, { projectId: "P1", at: ["0"], ...(out === undefined ? {} : { out }) }, () => fromAgent));
+  const run = (d: LookDeps, owner: JobOwner, out: string | undefined, origin?: AgentOrigin, wait?: boolean) =>
+    Effect.runPromiseExit(look(d, owner, { projectId: "P1", at: ["0"], ...(out === undefined ? {} : { out }), ...(wait === undefined ? {} : { wait }) }, () => origin));
 
   test("agent_or_mcp_principal_or_an_agent_process_is_refused_a_person_is_not", async () => {
-    for (const [owner, fromAgent] of [
-      [AGENT, false],
-      [MCP, false],
-      [PERSON, true],
+    for (const [owner, origin] of [
+      [AGENT, undefined],
+      [MCP, undefined],
+      [PERSON, SESSION],
     ] as const) {
-      expect(error(await run(deps(true), owner, "/x/frames", fromAgent))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "framesWithheld", dir: "/x/frames" } });
+      expect(error(await run(deps(true), owner, "/x/frames", origin))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "framesWithheld", dir: "/x/frames" } });
     }
+    expect(error(await run(deps(true), PERSON, "/x/frames", SESSION)).details).toMatchObject({ session: SESSION.session });
+    // A peer that could not be checked is told so (review N4).
+    const unchecked = error(await run(deps(true), PERSON, "/x/frames", NO_PEER));
+    expect(unchecked).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "framesWithheld", cause: "noPeer" } });
+    expect(unchecked.message).toMatch(/could not be told apart from an agent's \(noPeer\)/);
     // A person at the server keeps --out; no --out is never refused; frames sent: as before.
     expect(error(await run(deps(true), PERSON, "/x/frames"))).toMatchObject({ code: "PAST_THE_REFUSAL" });
     expect(error(await run(deps(true), AGENT, undefined))).toMatchObject({ code: "PAST_THE_REFUSAL" });
     expect(error(await run(deps(false), AGENT, "/x/frames"))).toMatchObject({ code: "PAST_THE_REFUSAL" });
     const { framesHeld: _, ...unwired } = deps(true);
     expect(error(await run(unwired, AGENT, "/x/frames"))).toMatchObject({ code: "PAST_THE_REFUSAL" });
+  });
+
+  /** Deps over one timeline whose submit is recorded and whose job ends with `result`. */
+  const submitting = (held: boolean, result: unknown) => {
+    const submitted: unknown[] = [];
+    const d: LookDeps = {
+      framesHeld: () => held,
+      heldRoots: ["/sd/media/held-frames", "/real/sd/media/held-frames"],
+      engine: {
+        submit: (_owner, spec) => (submitted.push(spec), Effect.succeed({ id: "j1" } as JobView)),
+        wait: () => Effect.succeed([{ id: "j1", state: "succeeded", result } as unknown as JobView]),
+      },
+      registry: { ensure: () => Effect.void, resolveBranch: (_p, b) => Effect.succeed(b), snapshot: () => Effect.succeed({ rev: 1, project: { timelines: [{ id: "tl1" }] } } as never) },
+    };
+    return { d, submitted };
+  };
+
+  test("an_agents_out_while_frames_are_sent_marks_its_job (review S1)", async () => {
+    for (const [owner, origin, marked] of [
+      [AGENT, undefined, true],
+      [MCP, undefined, true],
+      [PERSON, SESSION, true],
+      [PERSON, NO_PEER, true],
+      [PERSON, undefined, false],
+    ] as const) {
+      const { d, submitted } = submitting(false, {});
+      value(await run(d, owner, "/x/frames", origin, false));
+      expect(submitted, `${owner.kind} ${JSON.stringify(origin)}`).toEqual([expect.objectContaining(marked ? { host: { agentOut: true } } : {})]);
+      if (!marked) expect(submitted[0]).not.toHaveProperty("host");
+    }
+    // No --out: nothing to mark.
+    const { d, submitted } = submitting(false, {});
+    value(await run(d, AGENT, undefined, undefined, false));
+    expect(submitted[0]).not.toHaveProperty("host");
+  });
+
+  test("an_agents_answer_names_no_held_frame_a_persons_does (review S3)", async () => {
+    const result = { frames: [{ at: "0", file: `/real/sd/media/held-frames/p1/${NAME}`, width: 8, height: 8, plan: h, source: "original" }, { at: "1", file: `/p/workspace/shared/look/${NAME}`, width: 8, height: 8, plan: h, source: "original" }], skipped: [] };
+    // Decided by the path, not by the setting now.
+    for (const held of [true, false]) {
+      const { d } = submitting(held, result);
+      for (const [owner, origin] of [
+        [AGENT, undefined],
+        [PERSON, SESSION],
+      ] as const) {
+        const stills = (value(await run(d, owner, undefined, origin)) as { stills: Array<{ path: string }> }).stills;
+        expect(stills.map((x) => x.path)).toEqual(["", `/p/workspace/shared/look/${NAME}`]);
+      }
+      const mine = (value(await run(d, PERSON, undefined)) as { stills: Array<{ path: string }> }).stills;
+      expect(mine.map((x) => x.path)).toEqual([`/real/sd/media/held-frames/p1/${NAME}`, `/p/workspace/shared/look/${NAME}`]);
+    }
+  });
+
+  test("jobs_views_of_a_look_name_no_held_frame_for_an_agent (review S3)", async () => {
+    const roots = heldFramesRoots(realpathSync(mkdtempSync(join(work, "sd-"))));
+    const file = join(roots[0]!, "p1", NAME);
+    const view = { id: "j1", kind: "media.look", state: "succeeded", owner: { kind: "local", id: "local" }, result: { frames: [{ file, at: "0" }, { file: "/p/x.png", at: "1" }] } } as unknown as JobView;
+    const other = { ...view, id: "j2", kind: "media.thumbs", result: { frames: [{ file }] } } as unknown as JobView;
+    const engine = {
+      get: (id: string) => Effect.succeed(id === "j1" ? view : other),
+      list: () => ({ jobs: [view, other] }),
+      wait: () => Effect.succeed([view]),
+      kinds: { kind: () => undefined },
+    } as unknown as JobEngine;
+    const handlers = jobHandlers({ engine, guard: (_t, e) => e, heldRoots: roots }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<unknown, FinError>>;
+    const person: Principal = { kind: "local", id: "local", scopes: ["jobs.read", "jobs.control", "jobs.submit"], projects: "*", branches: "*", human: false };
+    const agentP: Principal = { ...person, kind: "agent", id: "01S0000000000000000000000A" };
+    const as = (principal: Principal, origin?: AgentOrigin) => ({ client: { id: 1 }, headers: {}, guard: {}, principal, ...(origin === undefined ? {} : { origin: () => origin }) });
+    const files = (v: unknown) => ((v as JobView).result as { frames: Array<{ file: string }> }).frames.map((f) => f.file);
+    for (const [o, hidden] of [
+      [as(agentP), true],
+      [as(person, SESSION), true],
+      [as(person), false],
+    ] as const) {
+      const want = hidden ? ["", "/p/x.png"] : [file, "/p/x.png"];
+      expect(files(await Effect.runPromise(handlers["jobs.get"]!({ job: "j1" }, o)))).toEqual(want);
+      const listed = (await Effect.runPromise(handlers["jobs.list"]!({}, o))) as { jobs: JobView[] };
+      expect(files(listed.jobs[0])).toEqual(want);
+      // Another kind's result is never touched.
+      expect(files(listed.jobs[1])).toEqual([file]);
+      const waited = (await Effect.runPromise(handlers["jobs.wait"]!({ ids: ["j1"] }, o))) as { jobs: JobView[] };
+      expect(files(waited.jobs[0])).toEqual(want);
+    }
   });
 });
 

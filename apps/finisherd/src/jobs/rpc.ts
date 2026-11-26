@@ -4,7 +4,12 @@
 // that the caller sees it (`access.ts`), and answer a job it does not see as an unknown one.
 // Bounds (5C-2 review): `JOB_CALLS_MAX` open `jobs.wait`/`jobs.watch` calls per principal
 // (`TOO_MANY_WATCHES`); a submit's params and `idemKey` sizes; `interactive` priority for people only.
+// An agent caller (an agent or MCP principal, or any principal from an agent session's process)
+// gets each `media.look` view with the frames in the server's held folder unnamed (#365,
+// `media/held-frames.ts` `hideHeldView`): `jobs.get`, `jobs.list`, `jobs.wait`, `jobs.watch`,
+// `jobs.pause`, `jobs.resume` alike.
 import {
+  actsForAgent,
   type FinError,
   IDEM_KEY_MAX,
   JOB_IDS_MAX,
@@ -29,6 +34,7 @@ import { canSee, jobNotFound, listQuery, ownerOf, relationOf } from "./access.ts
 import type { JobEngine } from "./api.ts";
 import { watchJobs } from "./watch.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
+import { heldFramesRoots, hideHeldView } from "../media/held-frames.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -36,6 +42,8 @@ export interface JobRpcDeps {
   readonly engine: JobEngine;
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
   readonly guard: Guard;
+  /** The held-frames root's spellings (`heldFramesRoots`, #365): what an agent caller's views name no file below; absent: none. */
+  readonly heldRoots?: readonly string[];
   /** Open waits and watches per principal (default: `JOB_CALLS_MAX` each). */
   readonly slots?: CallSlots;
 }
@@ -107,7 +115,23 @@ function target(req: { readonly job?: string | undefined; readonly all?: boolean
   return Effect.succeed(all ? ({ all: true } as const) : { job: req.job as string });
 }
 
-export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDeps) {
+/**
+ * The views `options`' caller is answered (module docs): an agent caller's `media.look` views
+ * with no held frame named; asks the caller's origin only for a view that names one.
+ */
+function viewsFor(options: object, roots: readonly string[]): (v: JobView) => JobView {
+  if (roots.length === 0) return (v) => v;
+  let agent: boolean | undefined;
+  const isAgent = () => (agent ??= actsForAgent(principalOf(options)) || chainOf(options)?.origin?.() !== undefined);
+  return (v) => {
+    if (v.kind !== "media.look") return v;
+    const hidden = hideHeldView(v, roots);
+    return hidden !== v && isAgent() ? hidden : v;
+  };
+}
+
+export function jobHandlers({ engine, guard, slots = new CallSlots(), heldRoots = [] }: JobRpcDeps) {
+  const shown = (options: object) => viewsFor(options, heldRoots);
   return {
     "jobs.submit": (
       req: { kind: string; params: unknown; priority?: Priority | undefined; idemKey?: string | undefined; project?: string | undefined },
@@ -136,7 +160,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           });
         }),
       ),
-    "jobs.get": ({ job }: { job: string }, options: object) => guard("jobs.get", visible(engine, principalOf(options), job)),
+    "jobs.get": ({ job }: { job: string }, options: object) => guard("jobs.get", Effect.map(visible(engine, principalOf(options), job), shown(options))),
     "jobs.list": (
       req: {
         state?: ReadonlyArray<JobState> | undefined;
@@ -160,7 +184,8 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
             return Effect.fail(invalid("state", `state lists at most ${JOB_STATES_MAX} states, not ${req.state.length}`, { max: JOB_STATES_MAX }));
           }
           const filter = req.state === undefined ? req : { ...req, state: [...new Set(req.state)] };
-          return Effect.try({ try: () => engine.list(listQuery(principalOf(options), filter)), catch: toFinError });
+          const show = shown(options);
+          return Effect.try({ try: () => engine.list(listQuery(principalOf(options), filter)), catch: toFinError }).pipe(Effect.map((l) => ({ ...l, jobs: l.jobs.map(show) })));
         }),
       ),
     "jobs.wait": (req: { ids: ReadonlyArray<string>; any?: boolean | undefined; timeoutMs?: number | undefined }, options: object) =>
@@ -178,13 +203,17 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           for (const id of req.ids) yield* visible(engine, p, id);
           const wait = Effect.andThen(slots.hold(p), engine.wait(req.ids, { timeoutMs: t, ...(req.any === true ? { any: true } : {}) }));
           const jobs = yield* Effect.scoped(wait);
-          return { jobs: [...jobs] };
+          return { jobs: jobs.map(shown(options)) };
         }),
       ),
     "jobs.watch": (req: { ids?: ReadonlyArray<string> | undefined }, options: object) => {
       const p = principalOf(options);
       // The slot is held for the stream's life and given back when it ends, however it ends.
-      return Stream.unwrap(Effect.as(slots.hold(p), watchJobs(engine, (id) => viewOf(engine, id), p, req))).pipe(Stream.catchDefect((d) => Stream.fail(toFinError(d))));
+      const show = shown(options);
+      return Stream.unwrap(Effect.as(slots.hold(p), watchJobs(engine, (id) => viewOf(engine, id), p, req))).pipe(
+        Stream.map((e) => ({ ...e, job: show(e.job) })),
+        Stream.catchDefect((d) => Stream.fail(toFinError(d))),
+      );
     },
     // A cancelled job's cancel is answered with its view (an earlier cancel included); any other
     // ended state is `JOB_ENDED`: nothing was cancelled (#571 item 23).
@@ -207,7 +236,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           if ("all" in t) return yield* Effect.map(engine.pause(t), () => targetAnswer(engine, []));
           yield* visible(engine, principalOf(options), t.job);
           yield* engine.pause(t);
-          return targetAnswer(engine, [yield* engine.get(t.job)]);
+          return targetAnswer(engine, [shown(options)(yield* engine.get(t.job))]);
         }),
       ),
     "jobs.resume": (req: { job?: string | undefined; all?: boolean | undefined }, options: object) =>
@@ -218,7 +247,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           if ("all" in t) return yield* Effect.map(engine.resume(t), () => targetAnswer(engine, []));
           yield* visible(engine, principalOf(options), t.job);
           yield* engine.resume(t);
-          return targetAnswer(engine, [yield* engine.get(t.job)]);
+          return targetAnswer(engine, [shown(options)(yield* engine.get(t.job))]);
         }),
       ),
     "jobs.workers": () => guard("jobs.workers", Effect.sync(() => engine.workers())),
@@ -226,4 +255,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
 }
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
-export const rpcHandlers = (ctx: HandlerCtx) => jobHandlers({ engine: ctx.jobEngine, guard: ctx.guard });
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const serverData = ctx.admin.control.serverData;
+  return jobHandlers({ engine: ctx.jobEngine, guard: ctx.guard, ...(serverData === undefined ? {} : { heldRoots: heldFramesRoots(serverData) }) });
+};

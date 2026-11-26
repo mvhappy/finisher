@@ -8,7 +8,7 @@ import { listen as mediaListen } from "./listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./render.ts";
 import { templates as mediaTemplates } from "./templates.ts";
 import { look as mediaLook } from "./look.ts";
-import { framesHeld } from "./held-frames.ts";
+import { framesHeld, heldFramesRoots } from "./held-frames.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
 import { mediaProbeWorker } from "./probe-worker.ts";
@@ -25,6 +25,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   // MEDIAIO-2 part 2: a probe over the in-process sample limit is a cold `media.probe` job.
   const mediaProbes = mediaProbeWorker({ engine: () => engine });
   const serverData = admin.control.serverData;
+  // #365: an agent's look answer names no file in the held folder.
+  const heldRoots = serverData === undefined ? [] : heldFramesRoots(serverData);
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
@@ -36,7 +38,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
     // #365: with frames withheld, no `out` from an agent (its principal, or its session's process).
     "media.look": (req, options) =>
-      guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf, ...(serverData === undefined ? {} : { framesHeld: (id: string) => framesHeld(serverData, id) }) }, ownerOf(options), req, () => chainOf(options)?.origin?.() !== undefined)),
+      guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf, ...(serverData === undefined ? {} : { framesHeld: (id: string) => framesHeld(serverData, id), heldRoots }) }, ownerOf(options), req, () => chainOf(options)?.origin?.())),
     // 6E Task 30: `requalify` (`fin media caps --requalify`) checks the hardware encoders' export quality again.
     "media.capabilities": (req, options) =>
       guard("media.capabilities", Effect.map(req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options)), capsAnswer)),
