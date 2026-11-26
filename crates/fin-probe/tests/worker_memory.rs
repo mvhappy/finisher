@@ -1,10 +1,12 @@
 //! #224 (owner's decision of 2026-11-26): the worker's sample limit is 16 Mi samples a track, and
 //! the cold workers that read such a file are sized to it. These measure, with a counting
 //! allocator, what the worst shapes cost at that limit: two tracks of 16 Mi samples each in an
-//! MP4's sample tables, in one fragment of a fragmented MP4, and in a WebM's blocks. A probe
+//! MP4's sample tables, in one fragment of a fragmented MP4, and in a WebM's blocks; and an MP4
+//! whose tables are written out sample by sample, as long as `maxBoxBytes` lets them be. A probe
 //! (`media.probe`) and a demuxer open (every decoder's, `media.exportCheck`'s) peak under
-//! `WORKER_HEAP_PEAK`, from which the workers' memory limits are derived; a demuxer that stays
-//! open holds under `WORKER_HEAP_HELD`. One past the limit is `MEDIA_LIMIT` at it, for each.
+//! `WORKER_HEAP_PEAK`, from which the workers' memory limits were sized; a demuxer that stays
+//! open holds under `WORKER_HEAP_HELD`. One past the limit is `MEDIA_LIMIT` at it, for each (the
+//! explicit tables: `maxBoxBytes`, met first).
 //!
 //! Every test here measures the process's allocations, so they run one at a time (`SERIAL`).
 //! They run in release builds only (`cargo test --release -p fin-probe --test worker_memory`):
@@ -18,7 +20,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fin_container::{Demuxer, Limits};
-use fin_probe::fixtures::{write_fragmented_av_mp4, write_sample_table_av_mp4, write_webm_av};
+use fin_probe::fixtures::{
+    EXPLICIT_MAX_SAMPLES, write_explicit_tables_mp4, write_fragmented_av_mp4,
+    write_sample_table_av_mp4, write_webm_av,
+};
 use fin_probe::{
     FileMeta, WORKER_HEAP_HELD, WORKER_HEAP_PEAK, WORKER_MAX_SAMPLES, probe_reader_with_limit,
 };
@@ -189,4 +194,46 @@ fn one_past_the_worker_limit_is_media_limit_for_every_shape() {
             assert_eq!(e.details["max"], WORKER_MAX_SAMPLES, "{name}: {e:?}");
         }
     }
+}
+
+/// Tables written out sample by sample (a size, a chunk and a sync entry per sample, a `ctts`
+/// entry per two) at the most `maxBoxBytes` allows on both tracks cost what the run-length
+/// shapes cost: the list a track expands to, not the boxes it is read from, sets the peak. One
+/// sample more and `stsz` is refused for its size before any table is expanded.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "16 Mi samples a track: minutes in debug, run with --release"
+)]
+fn explicit_tables_fit_the_workers_memory_and_meet_max_box_bytes_first() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("explicit.mp4");
+    write_explicit_tables_mp4(&path, EXPLICIT_MAX_SAMPLES);
+    let (probed, probe_peak) = peak_of(|| probe_at_limit(&path));
+    let video = probed.unwrap().media.unwrap().video.unwrap();
+    assert_eq!(video.frames, u64::from(EXPLICIT_MAX_SAMPLES));
+    let before = live();
+    let (opened, open_peak) = peak_of(|| open_at_limit(&path));
+    let d = opened.unwrap();
+    assert_eq!(
+        d.audio().unwrap().sample_count(),
+        EXPLICIT_MAX_SAMPLES as usize
+    );
+    let held = live() - before;
+    drop(d);
+    eprintln!(
+        "explicit.mp4: probe peak {} MiB, open peak {} MiB, held {} MiB",
+        probe_peak / MIB,
+        open_peak / MIB,
+        held / MIB
+    );
+    assert!(probe_peak <= WORKER_HEAP_PEAK, "probe {probe_peak}");
+    assert!(open_peak <= WORKER_HEAP_PEAK, "open {open_peak}");
+    assert!(held <= WORKER_HEAP_HELD, "held {held}");
+    write_explicit_tables_mp4(&path, EXPLICIT_MAX_SAMPLES + 1);
+    let (e, peak) = peak_of(|| probe_at_limit(&path).unwrap_err());
+    assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
+    assert_eq!(e.details["limit"], "maxBoxBytes", "{e:?}");
+    assert!(peak < 8 * MIB, "{} MiB", peak / MIB);
 }

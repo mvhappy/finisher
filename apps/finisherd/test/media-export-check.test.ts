@@ -1,8 +1,8 @@
 // `media.exportCheck` (#778): a render's commit checks the worker's export in process at most to
 // the in-process sample limit (1,048,576 a track), so `finisherd` never expands a worker's tables
-// past it; an export over it is checked by a cold `media.exportCheck` worker at the container's
-// default limit (10,000,000), as the host checked every export before; past that too it is
-// refused in process as before, with no job. On a finished render's commit path (#778 review) the
+// past it; an export over it is checked by a cold `media.exportCheck` worker at the workers' limit
+// (16 Mi since #224; 10,000,000 before); past that too it is refused in process as before, with no
+// job. On a finished render's commit path (#778 review) the
 // check takes a `probe` slot only, at `interactive` priority, within the commit hook's bound less
 // the copy's share; a check that outlasts it fails `WAIT_TIMEOUT` and its job is cancelled, as on
 // the hook's interruption; without a worker the in-process refusal stands.

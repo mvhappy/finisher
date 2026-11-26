@@ -26,9 +26,13 @@ pub const WORKER_MAX_SAMPLES: u32 = fin_container::DEFAULT_MAX_SAMPLES;
 
 /// The most a demuxer open of two tracks at [`WORKER_MAX_SAMPLES`] allocates at its peak, a
 /// probe's included (#224; `tests/worker_memory.rs`, a counting allocator, a reallocation
-/// counted as a copy): 3,264 MiB measured in release for the worst shapes (an MP4's tables, one
-/// fragment of a fragmented MP4, a WebM's blocks, each of a video and an audio track), bounded
-/// here with about 10 % over it. The workers' memory limits are derived from it.
+/// counted as a copy): 3,264 MiB measured in release for the worst shapes (an MP4's tables, run
+/// by run or sample by sample, one fragment of a fragmented MP4, a WebM's blocks, each of a video
+/// and an audio track), bounded here with about 10 % over it. The workers' memory limits were
+/// sized from it and from the cold worker's measured peaks; nothing reads it at run time. They
+/// live in `fin-workers` (`media/media_probe.rs` `ADDRESS_SPACE`, Linux `RLIMIT_AS`) and in
+/// `finisherd` (`media/memory.ts`: `MEDIA_PROBE_MEMORY`, the batch rules' caps); the spec's
+/// MEDIAIO-2 note (media engine §6.1) records the numbers.
 pub const WORKER_HEAP_PEAK: u64 = 3584 << 20;
 
 /// What such a demuxer holds once open (a decoder keeps it for its job): 2,304 MiB measured,

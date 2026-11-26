@@ -101,7 +101,7 @@ mod lotties;
 mod luts;
 mod matte_encode;
 mod mattes;
-mod media_probe;
+pub(crate) mod media_probe;
 mod mix_sources;
 mod mux_audio;
 mod open_cache;
@@ -128,7 +128,7 @@ pub mod replay;
 mod scale;
 mod shader_cache;
 mod sources;
-mod svg_check;
+pub(crate) mod svg_check;
 mod svgs;
 mod template_check;
 #[cfg(feature = "test-hooks")]

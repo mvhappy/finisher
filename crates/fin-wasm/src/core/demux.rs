@@ -16,6 +16,17 @@ use serde_json::json;
 
 pub use super::codec::{opus_head, video_codec};
 
+/// The container limits a proxy is read under in the browser: the container's defaults with the
+/// samples a track kept at 10 M, below the workers' 16 Mi (#224). A track at 16 Mi samples peaks
+/// near 3.3 GiB while its tables are built, too close to wasm32's 4 GiB of linear memory, which
+/// traps rather than failing an allocation; past 10 M the proxy is `MEDIA_LIMIT` here.
+pub fn proxy_limits() -> Limits {
+    Limits {
+        max_samples: 10_000_000,
+        ..Limits::default()
+    }
+}
+
 /// The first fetch of a proxy: its `moov` (proxies are written `moov` first).
 pub const FIRST_FETCH: u64 = 256 << 10;
 
@@ -344,7 +355,7 @@ pub struct Chunk {
 pub fn open_proxy(file: &mut SparseFile) -> Result<Step<ProxyIndex>, CoreError> {
     file.take_missing();
     // The index is built from the demuxer's tables alone (no further reads).
-    let opened = Demuxer::open(&mut *file, &Limits::default()).and_then(|d| {
+    let opened = Demuxer::open(&mut *file, &proxy_limits()).and_then(|d| {
         proxy_container(d.info())?;
         index(&d)
     });

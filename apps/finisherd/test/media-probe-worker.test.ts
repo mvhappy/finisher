@@ -68,7 +68,7 @@ describe("the kind", () => {
   test("cold, cpu, one attempt, 60 s, 3.5 GiB resident; its params are fin-media's", () => {
     const k = mediaProbeKind();
     expect(k).toMatchObject({ kind: MEDIA_PROBE, version: 1, family: "media", resources: ["cpu", "probe"], warm: false, timeoutS: 60, maxAttempts: 1, memory: MEDIA_PROBE_MEMORY });
-    // Sized to the 16 Mi-sample cap (#224): two tracks at it peak at 2,701 MiB resident, 3,264 MiB
+    // Sized to the 16 Mi-sample cap (#224): two tracks at it peak at 2,702 MiB resident, 3,264 MiB
     // of heap with reallocations counted as copies.
     expect(MEDIA_PROBE_MEMORY).toEqual({ fixedMiB: 3584, sampledMiB: 5120, commitMiB: 5120 });
     expect(k.files).toEqual([{ name: "in/inputs.json", mode: "read" }, { name: "in/inputs.local.json", mode: "read" }]);

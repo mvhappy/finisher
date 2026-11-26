@@ -6,10 +6,14 @@ mod common;
 
 use std::io::Cursor;
 
-use common::{av1c, cfr, with_audio};
+use common::{av1c, cfr, data, dops, video, with_audio};
+use fin_container::mux::knobs::{FileKnobs, TrackKnobs};
 use fin_container::testing::webm_writer::{Block, Options, Track, opus_head, write};
-use fin_container::{Demuxer, HeaderFacts, HeaderVideo, Limits, header_facts};
-use fin_media::{AudioCodec, ContainerKind, VideoCodec};
+use fin_container::{
+    AudioTrackConfig, CodecConfig, Demuxer, HeaderFacts, HeaderVideo, Limits, Mp4Options,
+    Mp4Writer, header_facts,
+};
+use fin_media::{AudioCodec, ContainerKind, Rotation, VideoCodec};
 
 fn facts(bytes: &[u8], limits: &Limits) -> HeaderFacts {
     header_facts(Cursor::new(bytes.to_vec()), limits).unwrap()
@@ -112,15 +116,68 @@ fn open_video_reads_no_audio() {
     }
 }
 
+/// Video plus Opus audio, as [`with_audio`] with 312 samples of priming (an audio edit list),
+/// written with `file`'s knobs and, on the video, an empty edit before its media.
+fn av(file: FileKnobs, empty_edit: Option<u64>) -> Vec<u8> {
+    let opts = Mp4Options {
+        knobs: file,
+        ..Default::default()
+    };
+    let mut w = Mp4Writer::new(Cursor::new(Vec::new()), opts).unwrap();
+    let v = w.add_video(video(Rotation::R0)).unwrap();
+    w.set_knobs(
+        v,
+        TrackKnobs {
+            empty_edit,
+            ..TrackKnobs::default()
+        },
+    );
+    let a = w
+        .add_audio(AudioTrackConfig {
+            config: CodecConfig::Opus { dops: dops(312) },
+            sample_rate: 48_000,
+            channels: 2,
+            priming: 312,
+            presented: None,
+        })
+        .unwrap();
+    for i in 0..30u32 {
+        let t = i as i64 * 1001;
+        w.write(v, &data(i), t, t, 1001, i % 30 == 0).unwrap();
+        for k in 0..2 {
+            let s = (i * 2 + k) as i64 * 800;
+            w.write(a, &data(5000 + i * 2 + k), s, s, 800, true)
+                .unwrap();
+        }
+    }
+    w.finish().unwrap().into_inner()
+}
+
 /// `open_audio` reads the audio track as `open` does and never the video (an audio reader's,
-/// #224: a source's video reader holds the video table).
+/// #224: a source's video reader holds the video table): an MP4 whose audio has an edit list
+/// (its priming), one whose video starts after an empty edit, a fragmented one, and a WebM.
 #[test]
 fn open_audio_reads_no_video() {
-    for bytes in [with_audio(30, 312), webm()] {
+    let fragmented = FileKnobs {
+        fragment_every: Some(10),
+    };
+    let cases = [
+        (with_audio(30, 312), 60),
+        (av(FileKnobs::default(), Some(3000)), 60),
+        (av(fragmented, None), 60),
+        (webm(), 50),
+    ];
+    for (i, (bytes, samples)) in cases.into_iter().enumerate() {
         let all = Demuxer::open(Cursor::new(bytes.clone()), &Limits::default()).unwrap();
         let audio = Demuxer::open_audio(Cursor::new(bytes), &Limits::default()).unwrap();
-        assert_eq!(audio.audio(), all.audio());
-        assert_eq!(audio.info().audio, all.info().audio);
+        assert!(
+            all.audio().is_some_and(|a| a.sample_count() == samples),
+            "case {i}"
+        );
+        assert_eq!(audio.audio(), all.audio(), "case {i}");
+        assert_eq!(audio.info().audio, all.info().audio, "case {i}");
+        assert_eq!(all.info().fragmented, i == 2, "case {i}");
+        assert_eq!(audio.info().fragmented, all.info().fragmented, "case {i}");
         assert!(audio.video().is_none() && audio.info().video.is_none());
         assert_eq!(audio.info().ignored.len(), all.info().ignored.len() + 1);
     }

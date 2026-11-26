@@ -30,10 +30,12 @@ use super::{Warm, inputs, job_error};
 
 /// The address space the probe may map (Linux `RLIMIT_AS`), checked against the owner's 16 Mi cap
 /// (#224): a cold worker reading the worst shapes at it (two tracks of 16 Mi samples in an MP4's
-/// tables, a fragmented MP4, a WebM) maps at most 2,863 MiB at its peak (`tests/media_probe_cap.rs`,
-/// release; glibc remaps a large reallocation rather than copying it), so 4 GiB leaves over
-/// 1.1 GiB to spare. Past it an allocation fails and the worker aborts, which the host reports as
-/// `MEDIA_LIMIT {reason: memory}`.
+/// tables, a fragmented MP4, a WebM; an MP4's tables written out sample by sample) maps at most
+/// 2,863 MiB at its peak, a cold `library.probe` worker reading them all 2,930 MiB
+/// (`tests/media_probe_cap.rs`, release; glibc remaps a large reallocation rather than copying
+/// it), so 4 GiB leaves over 1.1 GiB to spare. `library.probe` sets it too. Past it an allocation
+/// fails and the worker aborts, which the host reports as `MEDIA_LIMIT {reason: memory}` (a
+/// library probe isolates the file as `POISON_ITEM`).
 pub const ADDRESS_SPACE: u64 = 4 << 30;
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, w: &Warm, warm: bool) -> Result<Value, JobError> {

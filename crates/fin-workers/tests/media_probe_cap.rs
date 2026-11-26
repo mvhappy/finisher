@@ -1,8 +1,10 @@
-//! #224 (owner's decision of 2026-11-26): a cold `media.probe` worker reads the worst shapes at
-//! its 16 Mi-sample limit (two tracks of 16 Mi samples each, in an MP4's tables, in one fragment
-//! of a fragmented MP4, in a WebM's blocks) under its own address-space limit, and stays within
-//! the host's resident rule for the kind (`MEDIA_PROBE_MEMORY` in `finisherd`'s
-//! `jobs/kinds/media.probe.ts`, 3.5 GiB); one sample more is `MEDIA_LIMIT` at the limit.
+//! #224 (owner's decision of 2026-11-26): a cold `media.probe` worker, and a cold `library.probe`
+//! one, reads the worst shapes at the 16 Mi-sample limit (two tracks of 16 Mi samples each, in an
+//! MP4's tables, in one fragment of a fragmented MP4, in a WebM's blocks; and an MP4's tables
+//! written out sample by sample as long as `maxBoxBytes` lets them be) under its own
+//! address-space limit, and stays within the host's resident rule for both kinds
+//! (`MEDIA_PROBE_MEMORY` in `finisherd`'s `media/memory.ts`, 3.5 GiB); one sample more is
+//! `MEDIA_LIMIT` at the limit.
 //! Release builds only (`cargo test --release -p fin-workers --test media_probe_cap`): a debug
 //! worker takes minutes over these tables.
 // Tests build fixtures by path (`clippy-allow.json`).
@@ -13,10 +15,18 @@ mod support;
 use std::path::Path;
 
 use fin_jobs::HostMsg;
+use fin_library::params::{FileLine, LibraryProbeParams, ProbedCall};
 use fin_media::jobs::{MediaProbeParams, media_probe_input};
-use fin_probe::fixtures::{write_fragmented_av_mp4, write_sample_table_av_mp4, write_webm_av};
+use fin_probe::fixtures::{
+    EXPLICIT_MAX_SAMPLES, write_explicit_tables_mp4, write_fragmented_av_mp4,
+    write_sample_table_av_mp4, write_webm_av,
+};
 use fin_probe::{Probe, WORKER_MAX_SAMPLES};
-use support::{Job, Run, binding, bound_file, no_calls, spawn_with, write_inputs};
+use serde_json::json;
+use support::{
+    Job, Run, binding, bound_file, expect_of, identity_of, no_calls, rel, spawn, spawn_with,
+    write_inputs,
+};
 
 type Writer = fn(&Path, u32);
 
@@ -26,8 +36,37 @@ const SHAPES: [(&str, Writer); 3] = [
     ("blocks.webm", write_webm_av),
 ];
 
-/// The host's resident rule for `media.probe` (`MEDIA_PROBE_MEMORY.fixedMiB`).
+/// [`SHAPES`] at the limit, and the explicit tables at their own most, with the frames each has.
+fn at_the_cap(dir: &Path) -> Vec<(&'static str, std::path::PathBuf, u32)> {
+    let mut out = Vec::new();
+    for (name, write) in SHAPES {
+        let path = dir.join(name);
+        write(&path, WORKER_MAX_SAMPLES);
+        out.push((name, path, WORKER_MAX_SAMPLES));
+    }
+    let path = dir.join("explicit.mp4");
+    write_explicit_tables_mp4(&path, EXPLICIT_MAX_SAMPLES);
+    out.push(("explicit.mp4", path, EXPLICIT_MAX_SAMPLES));
+    out
+}
+
+/// The host's resident rule for `media.probe` and `library.probe`
+/// (`MEDIA_PROBE_MEMORY.fixedMiB`).
 const RESIDENT_RULE: u64 = 3584 << 20;
+
+/// Prints `peaks` and holds the resident one to [`RESIDENT_RULE`]. The address space is the
+/// worker's own limit (`media_probe.rs` `ADDRESS_SPACE`): an allocation past it would have
+/// failed the probe.
+fn within_the_rule(name: &str, peaks: Option<(u64, u64)>) {
+    if let Some((resident, mapped)) = peaks {
+        eprintln!(
+            "{name}: resident peak {} MiB, address space peak {} MiB",
+            resident >> 20,
+            mapped >> 20
+        );
+        assert!(resident <= RESIDENT_RULE, "{name}: {} MiB", resident >> 20);
+    }
+}
 
 /// What the worker answered for `path`, and its resident and address-space peaks (Linux).
 fn probe_in_worker(path: &Path) -> (Run, Option<(u64, u64)>) {
@@ -90,30 +129,80 @@ fn watch(_pid: u32) -> std::thread::JoinHandle<Option<(u64, u64)>> {
 )]
 fn two_tracks_at_the_worker_limit_probe_within_the_workers_memory() {
     let dir = tempfile::tempdir().unwrap();
-    for (name, write) in SHAPES {
-        let path = dir.path().join(name);
-        write(&path, WORKER_MAX_SAMPLES);
+    for (name, path, frames) in at_the_cap(dir.path()) {
         let (run, peaks) = probe_in_worker(&path);
         let probed: Probe = serde_json::from_value(run.result().clone()).unwrap();
         let media = probed.media.unwrap();
-        assert_eq!(
-            media.video.unwrap().frames,
-            u64::from(WORKER_MAX_SAMPLES),
-            "{name}"
-        );
+        assert_eq!(media.video.unwrap().frames, u64::from(frames), "{name}");
         assert!(media.audio.is_some(), "{name}");
-        if let Some((resident, mapped)) = peaks {
-            eprintln!(
-                "{name}: resident peak {} MiB, address space peak {} MiB",
-                resident >> 20,
-                mapped >> 20
-            );
-            // The address space is the worker's own limit (`media_probe.rs` `ADDRESS_SPACE`): an
-            // allocation past it would have failed the probe.
-            assert!(resident <= RESIDENT_RULE, "{name}: {} MiB", resident >> 20);
-        }
+        within_the_rule(name, peaks);
         std::fs::remove_file(&path).unwrap();
     }
+}
+
+/// A library scan's probe reads the same files in one cold job, under the same limits.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "16 Mi samples a track: minutes in debug, run with --release"
+)]
+fn a_library_probe_reads_them_within_the_same_limits() {
+    let root = tempfile::tempdir().unwrap();
+    let files = at_the_cap(root.path());
+    let lines: Vec<serde_json::Value> = files
+        .iter()
+        .enumerate()
+        .map(|(i, (name, path, _))| {
+            let line = FileLine {
+                id: i as i64 + 1,
+                rel: rel(&[name]),
+                expect: expect_of(path),
+            };
+            serde_json::to_value(line).unwrap()
+        })
+        .collect();
+    let job = Job::new();
+    job.write_in("in/files.ndjson", &lines);
+    let p = LibraryProbeParams {
+        library: "lib1".into(),
+        root: root.path().to_str().unwrap().into(),
+        hydrate: false,
+        read_bps: None,
+        volume: identity_of(root.path()),
+        extensions: None,
+        files: "in/files.ndjson".into(),
+        items: (1..=files.len()).map(|i| i.to_string()).collect(),
+    };
+    let mut w = spawn("library");
+    let peaks = watch(w.pid());
+    w.hello();
+    w.send(&HostMsg::Start(job.start(
+        "library.probe",
+        serde_json::to_value(&p).unwrap(),
+        &["in/files.ndjson"],
+    )));
+    let run = w.drive(|_, _| Ok(json!({})));
+    drop(w);
+    let results: Vec<_> = run
+        .calls("library.probed")
+        .into_iter()
+        .flat_map(|c| {
+            serde_json::from_value::<ProbedCall>(c.clone())
+                .unwrap()
+                .results
+        })
+        .collect();
+    assert_eq!(results.len(), files.len());
+    for (r, (name, _, frames)) in results.iter().zip(&files) {
+        assert_eq!(r.state, "present", "{name}: {r:?}");
+        let media = r.probe.as_ref().unwrap().media.as_ref().unwrap();
+        assert_eq!(
+            media.video.as_ref().unwrap().frames,
+            u64::from(*frames),
+            "{name}"
+        );
+    }
+    within_the_rule("library.probe", peaks.join().unwrap());
 }
 
 #[test]

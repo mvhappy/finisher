@@ -6,20 +6,20 @@
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+pub(super) fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
     b.extend_from_slice(kind);
     b.extend_from_slice(body);
     b
 }
 
-fn full(kind: &[u8; 4], flags: u32, body: &[u8]) -> Vec<u8> {
+pub(super) fn full(kind: &[u8; 4], flags: u32, body: &[u8]) -> Vec<u8> {
     let mut b = flags.to_be_bytes().to_vec(); // version 0
     b.extend_from_slice(body);
     bx(kind, &b)
 }
 
-fn be(parts: &[u32]) -> Vec<u8> {
+pub(super) fn be(parts: &[u32]) -> Vec<u8> {
     parts.iter().flat_map(|p| p.to_be_bytes()).collect()
 }
 
@@ -30,6 +30,39 @@ const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_000
 /// one-entry `ctts` (every offset 0), so the container expands an audio track's as it does an
 /// AAC track's rather than keeping a uniform table as runs (#224: the worst a table can cost).
 fn trak(id: u32, video: bool, n: u32, mdat: u32, ctts: bool) -> Vec<u8> {
+    let (tkhd, media, stsd) = heads(id, video);
+    let stbl = if n == 0 {
+        [
+            stsd,
+            full(b"stts", 0, &be(&[0])),
+            full(b"stsc", 0, &be(&[0])),
+            full(b"stsz", 0, &be(&[0, 0])),
+            full(b"stco", 0, &be(&[0])),
+        ]
+        .concat()
+    } else {
+        let ctts = match ctts {
+            true => full(b"ctts", 0, &be(&[1, n, 0])),
+            false => Vec::new(),
+        };
+        [
+            stsd,
+            full(b"stts", 0, &be(&[1, n, 1])),
+            ctts,
+            full(b"stsc", 0, &be(&[1, 1, n, 1])),
+            full(b"stsz", 0, &be(&[1, n])),
+            full(b"stco", 0, &be(&[1, mdat])),
+        ]
+        .concat()
+    };
+    let minf = bx(b"minf", &bx(b"stbl", &stbl));
+    let mdia = bx(b"mdia", &[media, minf].concat());
+    bx(b"trak", &[tkhd, mdia].concat())
+}
+
+/// A track's `tkhd`, its `mdhd` and `hdlr`, and its `stsd` (an `mp4v` or `mp4a` entry), as
+/// boxes.
+pub(super) fn heads(id: u32, video: bool) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     // creation, modification, track id, reserved, duration, reserved ×2 (version 0)
     let mut tkhd = be(&[0, 0, id, 0, 0, 0, 0]);
     tkhd.extend_from_slice(&[0; 8]); // layer, group, volume, reserved
@@ -52,39 +85,14 @@ fn trak(id: u32, video: bool, n: u32, mdat: u32, ctts: bool) -> Vec<u8> {
         e[24..28].copy_from_slice(&(48_000u32 << 16).to_be_bytes());
         bx(b"mp4a", &e)
     };
-    let stbl = if n == 0 {
-        [
-            full(b"stsd", 0, &[be(&[1]), entry].concat()),
-            full(b"stts", 0, &be(&[0])),
-            full(b"stsc", 0, &be(&[0])),
-            full(b"stsz", 0, &be(&[0, 0])),
-            full(b"stco", 0, &be(&[0])),
-        ]
-        .concat()
-    } else {
-        let ctts = match ctts {
-            true => full(b"ctts", 0, &be(&[1, n, 0])),
-            false => Vec::new(),
-        };
-        [
-            full(b"stsd", 0, &[be(&[1]), entry].concat()),
-            full(b"stts", 0, &be(&[1, n, 1])),
-            ctts,
-            full(b"stsc", 0, &be(&[1, 1, n, 1])),
-            full(b"stsz", 0, &be(&[1, n])),
-            full(b"stco", 0, &be(&[1, mdat])),
-        ]
-        .concat()
-    };
-    let minf = bx(b"minf", &bx(b"stbl", &stbl));
-    let mdia = bx(
-        b"mdia",
-        &[full(b"mdhd", 0, &mdhd), full(b"hdlr", 0, &hdlr), minf].concat(),
-    );
-    bx(b"trak", &[full(b"tkhd", 3, &tkhd), mdia].concat())
+    (
+        full(b"tkhd", 3, &tkhd),
+        [full(b"mdhd", 0, &mdhd), full(b"hdlr", 0, &hdlr)].concat(),
+        full(b"stsd", 0, &[be(&[1]), entry].concat()),
+    )
 }
 
-fn mvhd() -> Vec<u8> {
+pub(super) fn mvhd() -> Vec<u8> {
     let mut mvhd = be(&[0, 0, 1000, 0, 0x0001_0000]);
     mvhd.extend_from_slice(&[1, 0]);
     mvhd.extend_from_slice(&[0; 10]);
