@@ -503,8 +503,8 @@ describe("storage", () => {
     const events = listen(engine);
     const first = await until(() => events.find((e) => e.type === "status"), 3_000, "the first status event");
     const epoch = (first.status as { lease: { epoch: number } }).lease.epoch;
-    // Losing lease.json fences this server; the next poll re-acquires at a new epoch.
-    rmSync(join(projectDir, ".finisher", "lease.json"));
+    // Losing `main`'s lease record fences this server (lost; re-acquired at a new epoch once its own claim is stale).
+    rmSync(join(projectDir, ".finisher", "leases", "main.json"));
     const changed = await until(
       () =>
         events.find((e) => {

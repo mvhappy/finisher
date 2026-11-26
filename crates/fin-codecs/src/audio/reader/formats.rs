@@ -26,7 +26,7 @@ use super::super::sniff::Kind;
 use super::super::symphonia::{SymphoniaDecoder, codec_of, error, fourcc, guarded};
 use super::super::traits::{AudioConfig, SymphoniaParams};
 use super::super::trim::Trim;
-use super::{AudioLimits, AudioReader, Packets, check_bounds};
+use super::{AudioLimits, AudioReader, AudioShare, Packets, check_bounds};
 
 /// A `Read + Seek` source as symphonia's `MediaSource`.
 pub(super) struct Source<R> {
@@ -164,6 +164,10 @@ impl AudioReader {
             trim,
             out: 0,
             ended: false,
+            share: AudioShare {
+                limits: *limits,
+                mp4: None,
+            },
         })
     }
 }

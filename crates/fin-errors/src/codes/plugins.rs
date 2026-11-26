@@ -1,5 +1,12 @@
 //! The plugins feature's error codes (#323): seeded from the old exit tables, with the comments
-//! they stood under there; details `Open` until typed (errors plan Task 4).
+//! they stood under there; details typed in Task 4d (`plugins/manifest.rs`, `plugins/lifecycle.rs`).
+//!
+//! Still `Open`, by design for now: the codes a plugin may answer with (`plugin-errors.ts`
+//! `PLUGIN_ANSWER_CODES`: the SDKs' contract and the egress broker's refusals), whose details are
+//! the plugin's own (`PluginError(code, message, details)`), relayed with `source: plugin`;
+//! `PLUGIN_CRASHED` and `PLUGIN_TIMEOUT`, which carry the jobs feature's `WORKER_CRASHED`,
+//! `WORKER_HUNG` and `JOB_TIMEOUT` details as given (`plugins/host/family.ts` `mapPluginError`);
+//! `PLAN_MISMATCH`, whose media raise sites give `expected` and `layout` different types.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -7,16 +14,24 @@ use serde::{Deserialize, Serialize};
 use crate::Class::*;
 use crate::{Details, Entry};
 
+#[path = "plugins/lifecycle.rs"]
+mod lifecycle;
+#[path = "plugins/manifest.rs"]
+mod manifest;
+
+pub use lifecycle::*;
+pub use manifest::*;
+
 const F: &str = "plugins";
 
 pub const CODES: &[Entry] = &[
     // Plugins (8A Tasks 9b, 10, 12c): a version a signed advisory revoked; a bundled plugin
     // whose files are not what the app was built with; a plan approved without accepting its
     // copyleft terms or its third-party code.
-    Entry::open(F, "PLUGIN_REVOKED", Denied),
-    Entry::open(F, "PLUGIN_BUNDLED_MISMATCH", Denied),
-    Entry::open(F, "COPYLEFT_NOT_ACCEPTED", Denied),
-    Entry::open(F, "THIRD_PARTY_CODE_NOT_ACCEPTED", Denied),
+    Entry::typed::<PluginRevoked>(F, Denied),
+    Entry::typed::<PluginBundledMismatch>(F, Denied),
+    Entry::typed::<CopyleftNotAccepted>(F, Denied),
+    Entry::typed::<ThirdPartyCodeNotAccepted>(F, Denied),
     // A plugin call or commit whose permission the job's rights (invoker ∩ grants) lack
     // (8B Task 6; `details.perm`).
     Entry::open(F, "PLUGIN_PERMISSION_DENIED", Denied),
@@ -31,33 +46,33 @@ pub const CODES: &[Entry] = &[
     // A plugin's request body over 768,000 bytes, a response over 64 MiB, or a job holding too
     // many bodies (8B Task 8; `details.what`, `limit`).
     Entry::open(F, "EGRESS_TOO_LARGE", Validation),
-    Entry::open(F, "PLUGIN_NOT_FOUND", Validation),
+    Entry::typed::<PluginNotFound>(F, Validation),
     // Plugin commands (sp8b Task 9): arguments outside the command's schema; a transaction the
     // plugin returned that fin-core refuses (or from a command that does not write).
     Entry::open(F, "PLUGIN_COMMAND_ARGS", Validation),
-    Entry::open(F, "PLUGIN_TX_INVALID", Validation),
+    Entry::typed::<PluginTxInvalid>(F, Validation),
     // Packages and manifests (8A Tasks 2–3): a manifest or package that breaks the rules
     // (`details.path`, `details.reason`), a contribution this host does not consume, an unsafe
     // or oversized package, a host API, platform or Node version it does not fit.
-    Entry::open(F, "PLUGIN_MANIFEST_INVALID", Validation),
-    Entry::open(F, "PLUGIN_CONTRIBUTION_UNSUPPORTED", Validation),
-    Entry::open(F, "PACKAGE_UNSAFE", Validation),
-    Entry::open(F, "PACKAGE_TOO_LARGE", Validation),
-    Entry::open(F, "PLUGIN_HOST_API", Validation),
-    Entry::open(F, "PLUGIN_PLATFORM", Validation),
-    Entry::open(F, "PLUGIN_NODE_VERSION", Validation),
+    Entry::typed::<PluginManifestInvalid>(F, Validation),
+    Entry::typed::<PluginContributionUnsupported>(F, Validation),
+    Entry::typed::<PackageUnsafe>(F, Validation),
+    Entry::typed::<PackageTooLarge>(F, Validation),
+    Entry::typed::<PluginHostApi>(F, Validation),
+    Entry::typed::<PluginPlatform>(F, Validation),
+    Entry::typed::<PluginNodeVersion>(F, Validation),
     Entry::typed::<PluginHostTooOld>(F, Validation),
     Entry::typed::<PluginCommandRepointed>(F, Validation),
     Entry::typed::<PluginCommandRenamed>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).
-    Entry::open(F, "PLAN_EXPIRED", Validation),
+    Entry::typed::<PlanExpired>(F, Validation),
     Entry::open(F, "PLAN_MISMATCH", Validation),
-    Entry::open(F, "PLUGIN_NOT_INSTALLED", Validation),
-    Entry::open(F, "PLUGIN_ALREADY_INSTALLED", Validation),
-    Entry::open(F, "PLUGIN_DOWNGRADE_REFUSED", Validation),
-    Entry::open(F, "PLUGIN_BUNDLED", Validation),
+    Entry::typed::<PluginNotInstalled>(F, Validation),
+    Entry::typed::<PluginAlreadyInstalled>(F, Validation),
+    Entry::typed::<PluginDowngradeRefused>(F, Validation),
+    Entry::typed::<PluginBundled>(F, Validation),
     // A plugin job's process crashed, hung or broke the envelope (sp8 §13; sp8b Task 4).
     Entry::open(F, "PLUGIN_CRASHED", Conflict),
     Entry::open(F, "PLUGIN_TIMEOUT", Conflict),
@@ -69,24 +84,24 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PLUGIN_COMMAND_FAILED", Conflict),
     // Plugins (8A): a manifest over 256 KiB; several registries list the plugin (or its
     // registry's root changed, `details.reason: rootChanged`): name one with `--registry`.
-    Entry::open(F, "MANIFEST_TOO_LARGE", Usage),
-    Entry::open(F, "PLUGIN_DISABLED", Unavailable),
-    Entry::open(F, "PLUGIN_RUNTIME_UNAVAILABLE", Unavailable),
+    Entry::typed::<ManifestTooLarge>(F, Usage),
+    Entry::typed::<PluginDisabled>(F, Unavailable),
+    Entry::typed::<PluginRuntimeUnavailable>(F, Unavailable),
     // A code plugin stopped after three crashes in ten minutes (sp8b Tasks 4, 5).
-    Entry::open(F, "PLUGIN_CRASH_LOOP", Unavailable),
+    Entry::typed::<PluginCrashLoop>(F, Unavailable),
     // A plugin call from a process whose authority key was retired by a policy generation
     // change (sp8b Task 7, spec §3.3): run the command again, it starts under the new key.
-    Entry::open(F, "PLUGIN_AUTHORITY_RETIRED", Unavailable),
+    Entry::typed::<PluginAuthorityRetired>(F, Unavailable),
     // Plugin egress (8B Task 8): the 120 s cap, the plugin's 10 requests a second
     // (`details.retryAfterMs`), a name that does not resolve or an origin that does not answer.
     Entry::open(F, "EGRESS_TIMEOUT", Unavailable),
     Entry::open(F, "EGRESS_RATE_LIMITED", Unavailable),
     Entry::open(F, "EGRESS_UNREACHABLE", Unavailable),
-    Entry::open(F, "TOO_MANY_PLANS", Unavailable),
-    Entry::open(F, "TOO_MANY_SUGGESTIONS", Unavailable),
+    Entry::typed::<TooManyPlans>(F, Unavailable),
+    Entry::typed::<TooManySuggestions>(F, Unavailable),
     // Found by the wider scan (#100 review): a plugin's model licensed outside the model licence
     // list (fin-plugin-api `validate`, relayed by the manifest check). `internal`, as raised.
-    Entry::open(F, "MODEL_LICENCE_REFUSED", Internal),
+    Entry::typed::<ModelLicenceRefused>(F, Internal),
 ];
 
 /// `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host

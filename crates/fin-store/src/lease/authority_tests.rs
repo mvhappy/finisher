@@ -5,15 +5,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::{
     FixedLease, FolderLeaseAuthority, HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope,
 };
 use crate::export::StoreLease;
-use crate::lease::{
-    FakeClock, HangPoint, Lease, LeaseLost, LeaseState, LostKind, Params, ServerLock,
-};
+use crate::lease::branch::BranchLease;
+use crate::lease::{FakeClock, LeaseLost, LeaseState, LostKind, Params, names};
 use crate::storage_kind::StorageKind;
 
 const A: &str = "servera";
@@ -43,14 +42,15 @@ fn params(clock: &Arc<FakeClock>) -> Params {
 }
 
 fn authority(dot: &std::path::Path, clock: &Arc<FakeClock>) -> Arc<dyn LeaseAuthority> {
-    Arc::new(FolderLeaseAuthority::new(dot, params(clock), None))
+    Arc::new(FolderLeaseAuthority::new(dot, params(clock)).for_project("p"))
+}
+
+fn main() -> LeaseScope {
+    LeaseScope::Branch("main".into())
 }
 
 fn contender(auth: &Arc<dyn LeaseAuthority>, id: &str) -> Box<dyn LeaseContender> {
-    auth.contender(
-        &LeaseScope::Project,
-        &Holder::new(id, format!("holder {id}")),
-    )
+    auth.contender(&main(), &Holder::new(id))
 }
 
 fn acquire(c: &mut dyn LeaseContender) -> Result<Box<dyn HeldLease>, LeaseState> {
@@ -62,31 +62,6 @@ fn held_elsewhere(r: Result<Box<dyn HeldLease>, LeaseState>) -> Option<i64> {
         Err(LeaseState::HeldElsewhere { age_server_ms, .. }) => age_server_ms,
         other => panic!("expected HeldElsewhere, got {other:?}"),
     }
-}
-
-fn read_record(dot: &std::path::Path) -> crate::lease::record::LeaseRecord {
-    let bytes = std::fs::read(dot.join(crate::lease::record::FILE)).unwrap();
-    crate::lease::record::decode(&bytes).expect("a valid record")
-}
-
-fn heartbeat_in_record(dot: &std::path::Path) -> u64 {
-    read_record(dot).heartbeat
-}
-
-/// Polls `f` in real time for up to 3 s.
-fn eventually(what: &str, mut f: impl FnMut() -> bool) {
-    let until = Instant::now() + s(3);
-    while Instant::now() < until {
-        if f() {
-            return;
-        }
-        std::thread::sleep(ms(2));
-    }
-    panic!("timed out waiting for {what}");
-}
-
-fn let_go() -> LeaseLost {
-    LeaseLost::lost(LostKind::LetGo, "this server let the lease go")
 }
 
 #[test]
@@ -102,13 +77,14 @@ fn the_folder_authority_acquires_checks_and_releases() {
     assert_eq!(held.check_recent(s(1)), Ok(1));
     assert_eq!(held.state(), LeaseState::Held { epoch: 1 });
     assert_eq!(held.previous().record, None);
-    assert!(held.as_any().is::<Lease>(), "the local lease");
-    assert!(auth.observe(&LeaseScope::Project).record_present);
+    assert!(held.as_any().is::<BranchLease>(), "the local lease");
+    assert!(auth.observe(&main()).record_present);
+    assert!(!auth.observe(&LeaseScope::Project).record_present);
     assert!(held.release());
     let mut b = contender(&auth, B);
     let next = acquire(b.as_mut()).unwrap();
     assert_eq!(next.epoch(), 2, "taken at once, at a fresh epoch");
-    assert_eq!(next.previous().record.as_deref(), Some(A));
+    assert_eq!(next.previous().record, Some(names::own_id("p", A)));
 }
 
 #[test]
@@ -117,31 +93,34 @@ fn observing_writes_nothing() {
     let c = FakeClock::new();
     let auth = authority(&dot, &c);
     assert!(!auth.observe(&LeaseScope::Project).record_present);
+    assert!(!auth.observe(&main()).record_present);
     assert_eq!(std::fs::read_dir(&dot).unwrap().count(), 0);
 }
 
 #[test]
-fn a_second_contender_sees_held_then_stale() {
+fn a_second_contender_sees_held_until_the_holder_releases() {
     let (_t, dot) = folder();
     let c = FakeClock::new();
     let auth = authority(&dot, &c);
-    drop(acquire(contender(&auth, A).as_mut()).unwrap());
+    let a = acquire(contender(&auth, A).as_mut()).unwrap();
     let mut b = contender(&auth, B);
-    held_elsewhere(acquire(b.as_mut())); // B starts watching
-    c.advance(s(44));
-    let age = held_elsewhere(acquire(b.as_mut()));
-    assert!(
-        age.is_some_and(|a| (43_000..45_000).contains(&a)),
-        "{age:?}"
-    );
-    c.advance(s(2));
-    held_elsewhere(acquire(b.as_mut())); // the first stale probe
-    c.advance(ms(4_900));
-    held_elsewhere(acquire(b.as_mut())); // 4.9 s later: not yet
-    c.advance(ms(100));
-    let l = acquire(b.as_mut()).unwrap();
-    assert_eq!(l.epoch(), 2);
-    assert_eq!(read_record(&dot).server_id, B);
+    held_elsewhere(acquire(b.as_mut()));
+    assert!(a.release());
+    assert_eq!(acquire(b.as_mut()).unwrap().epoch(), 2);
+}
+
+/// The project scope (`lease.json`) is only observed now: a contender for it refuses, writing
+/// nothing.
+#[test]
+fn a_project_contender_refuses() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let auth = authority(&dot, &c);
+    let mut p = auth.contender(&LeaseScope::Project, &Holder::new(A));
+    assert!(matches!(acquire(p.as_mut()), Err(LeaseState::Lost { .. })));
+    let refused = p.takeover(true, &mut || Ok(0)).unwrap_err();
+    assert_eq!(refused.details["reason"], "UNAVAILABLE", "{refused:?}");
+    assert_eq!(std::fs::read_dir(&dot).unwrap().count(), 0);
 }
 
 #[test]
@@ -195,10 +174,11 @@ fn a_floor_that_fails_refuses_the_claim_and_the_next_attempt_claims() {
         Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("segments"), "{reason}"),
         other => panic!("{other:?}"),
     }
-    let claims: Vec<_> = std::fs::read_dir(&dot)
-        .unwrap()
+    let claims: Vec<_> = std::fs::read_dir(dot.join(names::LEASES_DIR))
+        .into_iter()
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("lease.claim-"))
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("main.claim-"))
         .collect();
     assert!(claims.is_empty(), "{claims:?}");
     let refused = a.takeover(true, &mut cut).unwrap_err();
@@ -214,7 +194,7 @@ fn none_is_not_held_with_todays_reason() {
     for r in [
         none.check(),
         none.quick_check(),
-        none.check_recent(s(1)),
+        none.fence_write(s(1)).map(|f| f.epoch()),
         fence.check(),
         fence.quick_check(),
     ] {
@@ -236,7 +216,7 @@ fn the_fixed_lease_checks_as_before() {
     for r in [
         held.check(),
         held.quick_check(),
-        held.check_recent(s(1)),
+        held.fence_write(s(1)).map(|f| f.epoch()),
         held.fence().check(),
         held.fence().quick_check(),
     ] {
@@ -246,7 +226,7 @@ fn the_fixed_lease_checks_as_before() {
     for r in [
         lost.check(),
         lost.quick_check(),
-        lost.check_recent(s(1)),
+        lost.fence_write(s(1)).map(|f| f.epoch()),
         lost.fence().check(),
         lost.fence().quick_check(),
     ] {
@@ -268,82 +248,6 @@ fn the_fixed_lease_checks_as_before() {
     assert!(!fence.is_current(&StoreLease::default()));
 }
 
-#[test]
-fn dropping_the_owner_stops_the_beat_while_a_fence_is_out() {
-    let (_t, dot) = folder();
-    let c = FakeClock::new();
-    let auth = authority(&dot, &c);
-    let held = acquire(contender(&auth, A).as_mut()).unwrap();
-    let local = held.as_any().downcast_ref::<Lease>().unwrap();
-    let hooks = local.hooks();
-    c.advance(s(5));
-    eventually("a heartbeat", || heartbeat_in_record(&dot) >= 1);
-    let fence = held.fence();
-    assert_eq!(fence.check(), Ok(1));
-    assert!(fence.is(held.as_ref()));
-    drop(held);
-    hooks.wait_exited();
-    let beats = heartbeat_in_record(&dot);
-    for _ in 0..4 {
-        c.advance(s(5));
-        std::thread::sleep(ms(20));
-    }
-    assert_eq!(
-        heartbeat_in_record(&dot),
-        beats,
-        "no beat after the owner dropped"
-    );
-    assert_eq!(fence.check(), Err(let_go()));
-    assert_eq!(fence.quick_check(), Err(let_go()));
-
-    // A check already running when the owner drops is refused when it returns.
-    let (_t, dot) = folder();
-    let auth = authority(&dot, &c);
-    let held = acquire(contender(&auth, A).as_mut()).unwrap();
-    let hooks = held.as_any().downcast_ref::<Lease>().unwrap().hooks();
-    let fence = held.fence();
-    hooks.hang(HangPoint::CheckAfterVerify);
-    let running = std::thread::spawn(move || fence.check());
-    hooks.wait_hung();
-    drop(held);
-    hooks.release();
-    assert_eq!(running.join().unwrap(), Err(let_go()));
-}
-
-/// The server-data lock lives in the lease's shared state, which a fence shares (it is held
-/// "as long as anything of this lease lives", `lease::server_lock`). A contender of this
-/// process re-takes our own record at once all the same (the lock is busy only because of a
-/// lease this process let go), so a fence left out never keeps the store from its lease; the
-/// old fence refuses.
-#[test]
-fn a_local_contender_waiting_on_the_server_lock_proceeds_when_the_owner_drops_with_a_fence_out() {
-    let (t, dot) = folder();
-    let c = FakeClock::new();
-    let lock = ServerLock {
-        path: t.path().join("lease.lock"),
-        shortcut: true,
-    };
-    let locked = |c: &Arc<FakeClock>| -> Arc<dyn LeaseAuthority> {
-        Arc::new(FolderLeaseAuthority::new(
-            &dot,
-            params(c),
-            Some(lock.clone()),
-        ))
-    };
-    let held = acquire(contender(&locked(&c), A).as_mut()).unwrap();
-    let fence = held.fence();
-    drop(held);
-    let mut again = contender(&locked(&c), A);
-    let l = acquire(again.as_mut()).unwrap();
-    assert_eq!(
-        l.epoch(),
-        2,
-        "our own record re-taken at once, at a fresh epoch"
-    );
-    assert_eq!(fence.check(), Err(let_go()));
-    assert!(!fence.is(l.as_ref()));
-}
-
 /// `LeaseScope::Branch` through the traits (U2 stage 3 Task 2): the folder authority, given
 /// the project id, hands out a branch contender whose held lease fences, gives a fence for
 /// its own lease only, and releases; a branch's lease never answers for another's.
@@ -352,8 +256,8 @@ fn a_branch_scope_goes_through_the_traits() {
     let (_t, dot) = folder();
     let c = FakeClock::new();
     let auth: Arc<dyn LeaseAuthority> =
-        Arc::new(FolderLeaseAuthority::new(&dot, params(&c), None).for_project("p"));
-    let who = Holder::new(A, "holder a");
+        Arc::new(FolderLeaseAuthority::new(&dot, params(&c)).for_project("p"));
+    let who = Holder::new(A);
     let main = LeaseScope::Branch("main".into());
     let mut k = auth.contender(&main, &who);
     let held = acquire(k.as_mut()).unwrap();
@@ -373,7 +277,7 @@ fn a_branch_scope_goes_through_the_traits() {
     assert!(held.release());
     assert!(fence.check().is_err(), "a released lease's fence refuses");
     let other = auth
-        .contender(&main, &Holder::new(B, "holder b"))
+        .contender(&main, &Holder::new(B))
         .try_acquire(&mut || Ok(0))
         .unwrap();
     assert_eq!(other.epoch(), 2);

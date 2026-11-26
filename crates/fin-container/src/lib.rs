@@ -12,8 +12,8 @@ pub mod mux;
 pub mod testing;
 
 pub use demux::{
-    AudioRun, AudioTrack, CodecParams, Demuxer, HeaderFacts, HeaderVideo, SampleInfo, VideoTrack,
-    header_facts,
+    AudioRun, AudioTrack, CodecParams, Demuxer, HeaderFacts, HeaderVideo, ParsedFile, SampleInfo,
+    VideoTrack, header_facts,
 };
 pub use limits::{DEFAULT_MAX_SAMPLES, Limits, samples_peak};
 pub use mux::{

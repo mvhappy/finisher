@@ -109,6 +109,7 @@ import { byName, credentialComponent } from "./cli-secrets.ts";
 import { overlapOf } from "./cli-overlap-core.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
+import type { ScanDir } from "./cli-home-rule.ts";
 import { workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
@@ -353,25 +354,26 @@ function verdictOf(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, inpu
   const listed = [...rule.credentialDirs, ...(rule.protected?.dirs ?? [])];
   const f = foldOf(env.platform);
   // What the inventory walks (`cli-inventory.ts`): a whole folder; a top-level one's entries; and,
-  // where its home classifies subfolders, every subfolder but the path-only ones.
-  const growsListed = (v: string) =>
-    listed.some((d) => {
-      if (!within(v, d.dir, env)) return false;
-      if (d.top !== true) return true;
-      const rel = env.path.relative(d.dir, v);
-      if (rel === "") return true;
-      const first = rel.split(/[\\/]/)[0]!;
-      if (first === rel) return true;
-      let id: FileId | null;
-      try {
-        id = env.fileId(env.path.join(d.dir, first));
-      } catch {
-        return true;
-      }
-      // A new top-level entry, or under a file: what the listing would count.
-      if (id === null || id.isFile) return true;
-      return d.pathOnly !== undefined && !d.pathOnly.map(f).includes(f(first));
-    });
+  // where its home classifies subfolders, every subfolder but the path-only ones (a nested entry's
+  // subfolder judged as a top-level listing of its own, #793).
+  const growsTop = (d: Pick<ScanDir, "dir" | "pathOnly" | "nested">, v: string): boolean => {
+    const rel = env.path.relative(d.dir, v);
+    if (rel === "") return true;
+    const first = rel.split(/[\\/]/)[0]!;
+    if (first === rel) return true;
+    let id: FileId | null;
+    try {
+      id = env.fileId(env.path.join(d.dir, first));
+    } catch {
+      return true;
+    }
+    // A new top-level entry, or under a file: what the listing would count.
+    if (id === null || id.isFile) return true;
+    if (d.pathOnly === undefined || d.pathOnly.map(f).includes(f(first))) return false;
+    const n = Object.entries(d.nested ?? {}).find(([k]) => f(k) === f(first))?.[1];
+    return n === undefined || growsTop({ dir: env.path.join(d.dir, first), ...n }, v);
+  };
+  const growsListed = (v: string) => listed.some((d) => within(v, d.dir, env) && (d.top !== true || growsTop(d, v)));
   /** `v` lies in a guarded root and some component under it is a `.git` or a credential file name. */
   const namedSecret = (v: string) =>
     rule.roots.some((r) => {

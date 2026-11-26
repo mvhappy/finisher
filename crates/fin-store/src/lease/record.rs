@@ -42,8 +42,8 @@ pub struct LeaseRecord {
     /// this record. Observers judge staleness against their own server time, never their
     /// wall clock.
     pub probe_server_ms: i64,
-    /// Written once by the holder's clean close ([`super::Lease::release`]), as its last
-    /// write: the lease is free, and anyone may take it at once (at a fresh epoch through a
+    /// Written once by the holder's clean close, as its last write (by builds before U2 stage
+    /// 3; this build only reads `lease.json`): the lease is free, and anyone may take it at once (at a fresh epoch through a
     /// claim, like a missing record). Only the holder writes it, after the same fence as a
     /// heartbeat. Omitted while held, so a held record reads as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -227,7 +227,7 @@ pub(crate) fn provably_ours(seen: &[u8], prev: &[u8], tried: &[u8]) -> bool {
 pub(crate) enum Seen<R = LeaseRecord> {
     Missing,
     /// Present and empty: the name a publish without hard links created before it moved its
-    /// record in (`acquire::publish`). No record; a crash between the two leaves it.
+    /// record in (`super::publish`). No record; a crash between the two leaves it.
     Placeholder,
     /// Present, but not one valid record (bad CRC, torn, newer version): the raw bytes.
     Corrupt(Vec<u8>),
@@ -299,29 +299,27 @@ const SETTLE_READS: u32 = 10;
 /// in-place write caught halfway, settles into one valid record.
 const SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// [`read`], re-reading a [`Seen::Corrupt`] (or an empty read: a holder's record is never
-/// empty, so that read was short) up to [`SETTLE_READS`] times. Still corrupt
-/// after that is returned as such; the holder then cannot tell, and retries (the self-fence
-/// deadline bounds it).
-pub(crate) fn read_settled(path: &Path) -> io::Result<Seen> {
-    read_settled_with(path, &|| fsio::read_uncached_once(path))
+/// A branch's record at `path`, uncached, re-reading a [`Seen::Corrupt`] (or an empty read: a
+/// holder's record is never empty, so that read was short) up to [`SETTLE_READS`] times. Still
+/// corrupt after that is returned as such; the holder then cannot tell, and retries (the
+/// self-fence deadline bounds it).
+pub(crate) fn read_branch_settled(path: &Path) -> io::Result<Seen<BranchRecord>> {
+    read_branch_settled_with(path, &|| fsio::read_uncached_once(path))
 }
 
-/// [`read_settled`] through [`read_with`].
-pub(crate) fn read_settled_with(
+/// [`read_branch_settled`], the bytes read by `bytes` (a release reads through the folder's
+/// handle, `super::folder`). `path` names the record, for test faults.
+pub(crate) fn read_branch_settled_with(
     path: &Path,
     bytes: &dyn Fn() -> io::Result<Vec<u8>>,
-) -> io::Result<Seen> {
-    settled(&|| read_with(path, bytes))
-}
-
-/// A branch's record at `path`, uncached, re-read as [`read_settled`] does.
-pub(crate) fn read_branch_settled(path: &Path) -> io::Result<Seen<BranchRecord>> {
+) -> io::Result<Seen<BranchRecord>> {
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = path;
     #[cfg(any(test, feature = "test-hooks"))]
     let faults = || injected_branch(path);
     #[cfg(not(any(test, feature = "test-hooks")))]
     let faults = || None;
-    settled(&|| read_faulted(&|| fsio::read_uncached_once(path), decode_branch, &faults))
+    settled(&|| read_faulted(bytes, decode_branch, &faults))
 }
 
 fn settled<R>(read: &dyn Fn() -> io::Result<Seen<R>>) -> io::Result<Seen<R>> {
