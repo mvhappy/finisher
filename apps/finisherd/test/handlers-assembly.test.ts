@@ -23,7 +23,7 @@ function standIn(): never {
   }) as never;
 }
 const models = modelRpcs({ serverData: undefined, db: undefined, guard: (_tag, self) => self });
-const analysis = analysisHandlers({ analyses: standIn(), assets: standIn(), guard: (_tag, self) => self });
+const analysis = analysisHandlers({ analyses: standIn(), assets: standIn(), reach: standIn(), guard: (_tag, self) => self });
 const tables: Record<string | symbol, unknown> = { models, analysis };
 const ctx: HandlerCtx = new Proxy(standIn() as object, { get: (target, key) => (Object.hasOwn(tables, key) ? tables[key] : Reflect.get(target, key)) }) as never;
 
