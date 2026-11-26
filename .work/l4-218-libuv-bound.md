@@ -13,11 +13,13 @@ original path in finisherd; fin-probe's permit lets go of a holder stalled past 
   originalMatches, render facts); handle reads after open (only the open is bounded).
 
 ## Next step
-Run affected vitest files after the fin-node build; fix fallout; clippy fin-probe.
+Coordinator: review; decide whether the open callers above land here or in a later branch.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
 - cargo test -p fin-probe (probe_stalled, probe_busy, probe_memory): pass.
-- tsc finisherd: clean. media-original-fs.test.ts: 6 pass. Callers test: pending build.
+- cargo clippy -p fin-probe --all-targets -D warnings: clean.
+- tsc finisherd: clean. vitest, 24 affected files (limiter, callers, svg/template checks,
+  materialiser, proxy, thumbs, probes, hash-fill, relink, frames, pcm): 442 pass.
