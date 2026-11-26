@@ -4,6 +4,7 @@
 mod integration_support;
 
 use std::fs;
+use std::time::{Duration, Instant};
 
 use fin_store::lease::LeaseState;
 use fin_store::{MAIN, ReadOnlyReason};
@@ -609,4 +610,118 @@ fn a_store_whose_folder_moved_away_exports_nothing_into_another_project_at_its_p
     assert_eq!(moved.read_only(), None);
     assert_eq!(e.flush(&mut moved), 1);
     assert_eq!(segments(&away).len(), 1);
+}
+
+/// A project folder renamed away from `e.dir` while `a` holds it, and another project of the
+/// same server created at the path: at our epoch (1), so its `lease.json` names us (#401).
+fn newcomer_at_the_old_path(e: &Env) -> fin_store::Store {
+    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &e.dir,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    assert_eq!(held_epoch(&b), Some(1));
+    b
+}
+
+#[test]
+fn a_moved_stores_heartbeat_never_writes_another_projects_record_at_its_path() {
+    let e = env();
+    let a = e.create("a");
+    let b = newcomer_at_the_old_path(&e);
+    // The newcomer's own beats write nothing, so only `a` could change its record.
+    b.lease().unwrap().fail_heartbeats(u32::MAX);
+    let record = e.dir.join(".finisher").join("lease.json");
+    let before = fs::read(&record).unwrap();
+    let l = a.lease().unwrap();
+    let seen = l.heartbeats();
+    e.advance(6);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while l.heartbeats() == seen
+        && matches!(l.state(), LeaseState::Held { .. })
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        matches!(l.state(), LeaseState::Lost { .. }),
+        "{:?}",
+        l.state()
+    );
+    assert_eq!(
+        fs::read(&record).unwrap(),
+        before,
+        "the newcomer's record untouched"
+    );
+}
+
+#[test]
+fn a_moved_store_never_rewrites_another_projects_project_file_at_its_path() {
+    let e = env();
+    let mut a = e.create("a");
+    let _b = newcomer_at_the_old_path(&e);
+    let file = e.dir.join("finisher.project.json");
+    let before = fs::read(&file).unwrap();
+    assert!(a.set_collect(fin_store::CollectPolicy::Never).is_err());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+/// The lease files in `dir`'s `.finisher/`.
+fn lease_files(dir: &std::path::Path) -> Vec<String> {
+    fs::read_dir(dir.join(".finisher"))
+        .unwrap()
+        .map(|d| d.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("lease.json") || n.starts_with("lease.claim"))
+        .collect()
+}
+
+#[test]
+fn a_moved_store_takes_no_lease_in_a_folder_at_its_path_with_no_project_file() {
+    // #401: a copy of another project being made at the path (a file manager makes
+    // `.finisher/` before `finisher.project.json`). Our own folder always has its file.
+    let e = env();
+    let mut a = e.create("a");
+    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    for _ in 0..3 {
+        e.advance(2);
+        e.poll(&mut a);
+    }
+    assert_eq!(held_epoch(&a), None);
+    assert_eq!(lease_files(&e.dir), Vec::<String>::new());
+}
+
+#[test]
+fn a_moved_store_takes_no_lease_over_in_another_project_at_its_path() {
+    let e = env();
+    let mut a = e.create("a");
+    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    let other = e.root.join("other");
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &other,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    b.close().unwrap();
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    fs::copy(
+        other.join("finisher.project.json"),
+        e.dir.join("finisher.project.json"),
+    )
+    .unwrap();
+    e.advance(2);
+    e.poll(&mut a);
+    let err = fin_core::CoreError::from(a.takeover(true).unwrap_err());
+    assert_eq!(err.code, "LEASE_TAKEOVER_REFUSED", "{err:?}");
+    assert_eq!(held_epoch(&a), None);
+    assert_eq!(lease_files(&e.dir), Vec::<String>::new());
 }

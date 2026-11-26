@@ -39,8 +39,6 @@ pub(super) struct StepIo {
 pub(super) enum Outcome {
     /// The lease does not allow writing; `keep` is retried next time.
     Stopped { keep: Option<Attempt> },
-    /// The folder at the path holds project `id`, not ours: the lease is let go (#401).
-    Elsewhere { keep: Option<Attempt>, id: String },
     /// A folder failure; `keep` is retried next time with the same bytes.
     Failed {
         error: CoreError,
@@ -73,23 +71,9 @@ impl StepIo {
         if self.twin.marked() {
             return (Outcome::Stopped { keep: self.retry }, false);
         }
-        // Still our folder (#401): another project this server created where ours was moved
-        // from starts at our epoch, so its `lease.json` passes the fence. It wrote its project
-        // file before that record, so this read after the fence sees it.
-        let folder = self.folder.as_ref();
-        if let Ok(f) = crate::project_file::read_once_in(folder)
-            && f.id != self.prep.project_id
-        {
-            return (
-                Outcome::Elsewhere {
-                    keep: self.retry,
-                    id: f.id,
-                },
-                false,
-            );
-        }
         // Never through a link (`crate::reserved`): checked before `create_dir_all`, which
         // would follow one, and after it.
+        let folder = self.folder.as_ref();
         let dirs = std::slice::from_ref(&self.dir);
         let made = folder
             .validate(dirs)

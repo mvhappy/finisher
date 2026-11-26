@@ -86,8 +86,24 @@ impl Inner {
     ///
     /// Missing, or valid and naming anyone else → [`Fence::Lost`]. Unreadable, or not one
     /// valid record after re-reading → [`Fence::Unsure`] (module docs).
+    ///
+    /// Then, where the folder acquired has an identity, the path must still reach it (#401):
+    /// another project this server created at the path after ours moved away starts at our
+    /// epoch, so its record names us. Looked at after the read, so a record read there is
+    /// never taken for ours; a look that cannot tell is [`Fence::Unsure`].
     pub(super) fn verify(&self, io: &mut Io) -> Result<(), Fence> {
-        self.verify_at(io, &self.path())
+        self.verify_at(io, &self.path())?;
+        match self.acquired.as_ref().map(|a| a.reaches(&self.dir)) {
+            None | Some(Some(true)) => Ok(()),
+            Some(Some(false)) => Err(Fence::Lost(format!(
+                "{} is no longer the folder this lease was acquired in",
+                self.dir.display()
+            ))),
+            Some(None) => Err(Fence::Unsure(format!(
+                "cannot tell whether {} is still the folder this lease was acquired in",
+                self.dir.display()
+            ))),
+        }
     }
 
     /// [`Inner::verify`] of the record at `path`.

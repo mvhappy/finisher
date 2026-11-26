@@ -71,6 +71,22 @@ impl Store {
         true
     }
 
+    /// Why the folder at our path, holding `.finisher/` (checked first), is not ours to lease
+    /// (#401): its project file names another project (ours moved away and another was
+    /// created here), or it has none (a copy under way, whose `.finisher/` came first). A
+    /// create writes its project file before `.finisher/`, so our own folder always has it.
+    /// `None`: ours, or the file cannot be read now.
+    pub(crate) fn not_ours_here(&self) -> Option<String> {
+        let at = self.project_dir.display();
+        match crate::project_file::read_once_in(self.folder.as_ref()) {
+            Ok(f) if f.id != self.project_id => Some(format!("{at} holds project {} now", f.id)),
+            Err(e) if e.code() == "PROJECT_NOT_FOUND" => {
+                Some(format!("{at} has .finisher/ but no project file"))
+            }
+            _ => None,
+        }
+    }
+
     /// `LEASE_TAKEOVER_REFUSED` (`NEWER_FORMAT` or `OLD_LAYOUT`) for a takeover of a project
     /// this server only follows.
     pub(crate) fn newer_takeover_refused(&self) -> StoreError {

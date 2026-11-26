@@ -453,11 +453,6 @@ fn apply_step(
             store.export.attempt = keep;
             Ok(Step::Stopped)
         }
-        Outcome::Elsewhere { keep, id } => {
-            store.export.attempt = keep;
-            store.lose_to_another_project(&id);
-            Ok(Step::Stopped)
-        }
         Outcome::Failed { error, keep } => {
             store.export.attempt = keep;
             Ok(Step::Failed(error))
@@ -488,18 +483,6 @@ fn apply_step(
             store.export.policy.wrote(now);
             Ok(Step::Wrote(n))
         }
-    }
-}
-
-impl Store {
-    /// The folder at our path holds project `id` (#401: ours moved away, another created
-    /// there): any lease dropped, `LEASE_LOST`.
-    pub(crate) fn lose_to_another_project(&mut self, id: &str) {
-        self.release_lost();
-        let at = self.project_dir.display();
-        self.ctl.seen = crate::lease::LeaseState::Lost {
-            reason: format!("{at} holds project {id} now"),
-        };
     }
 }
 

@@ -296,6 +296,11 @@ impl Store {
                 .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
                 .into());
             }
+            if let Some(why) = self.not_ours_here() {
+                return Err(CoreError::new("LEASE_TAKEOVER_REFUSED", why)
+                    .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
+                    .into());
+            }
             self.ctl.fixed = false;
             let mut floor = self.segment_floor();
             let lease = self.contender().takeover(confirm, &mut floor)?;
@@ -393,13 +398,9 @@ impl Store {
             };
             return false;
         }
-        // Read after `.finisher/` (a create writes its project file first): a folder at our path
-        // holding another project (ours moved away, another created here, #401) is not ours to
-        // lease; taking it left the newcomer's create read-only. An unreadable file: no change.
-        if let Ok(f) = crate::project_file::read_once_in(self.folder.as_ref())
-            && f.id != self.project_id
-        {
-            self.lose_to_another_project(&f.id);
+        if let Some(why) = self.not_ours_here() {
+            self.release_lost();
+            self.ctl.seen = LeaseState::Lost { reason: why };
             return false;
         }
         let mut floor = self.segment_floor();
@@ -466,7 +467,7 @@ impl Store {
 
     /// A lease that is no longer held (lost, self-fenced) is dropped: `LEASE_LOST` until the
     /// next acquisition.
-    pub(crate) fn release_lost(&mut self) {
+    fn release_lost(&mut self) {
         if let Some(lease) = self.export.lease.real() {
             self.ctl.seen = lease.state();
             self.ctl.check_error = None;
