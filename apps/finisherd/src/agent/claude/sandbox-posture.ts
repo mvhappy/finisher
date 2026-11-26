@@ -108,10 +108,32 @@ function at(settings: unknown, path: string): unknown {
   return v;
 }
 
-/** A domain that names this machine (a loopback address, `localhost`, any host, an unspecified one): a connection, not a website. */
+/** An IPv4 literal in any spelling `inet_aton` takes (`127.1`, `2130706433`, `0x7f000001`, `0177.0.0.1`), as a number. */
+function ipv4(host: string): number | undefined {
+  const parts = host.split(".");
+  if (parts.length > 4) return undefined;
+  const nums = parts.map((p) => (/^0x[0-9a-f]+$/.test(p) ? Number.parseInt(p.slice(2), 16) : /^0[0-7]*$/.test(p) ? Number.parseInt(p, 8) : /^[1-9]\d*$/.test(p) ? Number(p) : Number.NaN));
+  if (nums.some((n) => !Number.isFinite(n))) return undefined;
+  const last = nums.at(-1)!;
+  const head = nums.slice(0, -1);
+  if (head.some((n) => n > 255) || last >= 2 ** (8 * (5 - nums.length))) return undefined;
+  return head.reduce((acc, n, i) => acc + n * 2 ** (24 - 8 * i), 0) + last;
+}
+
+/**
+ * A domain that names this machine: loopback in any spelling (IPv4 short, decimal, hex or octal
+ * forms, IPv4-mapped IPv6), the unspecified addresses, `localhost` (with a trailing dot too) and
+ * its subdomains, or any host (`*`): a connection, not a website. A name that resolves here, or
+ * the machine's LAN address, is not caught (spec, a residual).
+ */
 export function localHost(domain: string): boolean {
-  const host = (domain.startsWith("[") ? domain.slice(1, domain.indexOf("]")) : domain.replace(/:\d+$/, "")).toLowerCase();
-  return host === "*" || host === "localhost" || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host) || host === "::1" || host === "0.0.0.0" || host === "::";
+  let host = (domain.startsWith("[") ? domain.slice(1, domain.indexOf("]")) : domain.replace(/:\d+$/, "")).toLowerCase();
+  if (host.endsWith(".") && host !== ".") host = host.slice(0, -1);
+  if (host === "*" || host === "localhost" || host.endsWith(".localhost")) return true;
+  const mapped = /^::ffff:(.+)$/.exec(host)?.[1];
+  if (host === "::1" || host === "::" || /^0*:(0*:)*0*1?$/.test(host)) return true;
+  const v4 = ipv4(mapped ?? host);
+  return v4 !== undefined && (v4 === 0 || Math.floor(v4 / 2 ** 24) === 127);
 }
 
 /**

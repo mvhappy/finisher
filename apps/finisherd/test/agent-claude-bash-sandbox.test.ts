@@ -170,12 +170,14 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
     expect(classifyPosture(dialog({ top: { excluded_commands: ["git"], policy_origins: ["file"] } }), KEYS, []).loosened).toEqual([{ setting: "sandbox.excludedCommands", values: ["git"], from: [YOURS] }]);
   });
 
-  test("local_hosts_are_connections_websites_are_sites", () => {
-    const extra = ["127.0.0.2:80", "localhost", "[::1]:9", "*", "*.localhost", "0.0.0.0:1", "api.example.com", "*.github.com"];
-    const p = classifyPosture(dialog({ r: { network_allowed_domains: [...extra, "127.0.0.1:4100"] } }), KEYS, []);
-    expect(p.loosened).toEqual([{ setting: "sandbox.network.allowedDomains", values: extra.slice(0, 6), from: [YOURS] }]);
-    expect(p.sites).toEqual(["api.example.com", "*.github.com"]);
+  test("local_hosts_are_connections_websites_are_sites (review O7: every spelling of this machine)", () => {
+    const local = ["127.0.0.2:80", "localhost", "localhost.", "LOCALHOST.:8080", "[::1]:9", "*", "*.localhost", "0.0.0.0:1", "0.0.0.0", "[::ffff:127.0.0.1]:80", "[::]", "127.1", "2130706433", "0x7f000001:80", "0177.0.0.1", "017700000001", "*.localhost."];
+    const sites = ["api.example.com", "*.github.com", "127.example.com", "10.0.0.1"];
+    const p = classifyPosture(dialog({ r: { network_allowed_domains: [...local, ...sites, "127.0.0.1:4100"] } }), KEYS, []);
+    expect(p.loosened).toEqual([{ setting: "sandbox.network.allowedDomains", values: local, from: [YOURS] }]);
+    expect(p.sites).toEqual(sites);
   });
+
   test("macos_finisher_socket_is_not_extra", () => {
     const keys = sandboxKeys("darwin", "/run/fin.sock")!;
     expect(classifyPosture(dialog({ r: { unix_sockets: ["/run/fin.sock"], network_allowed_domains: [] } }), keys, []).loosened).toEqual([]);
