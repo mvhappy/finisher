@@ -155,6 +155,7 @@ struct State {
 struct Hooks {
     before_read_back: Option<Box<dyn FnOnce() + Send>>,
     during_pass: Option<Box<dyn FnOnce() + Send>>,
+    before_mend_write: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl State {

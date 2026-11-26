@@ -8,7 +8,10 @@
 //! and only that (§3.5's exception for our own torn record, #55), is mended by writing it
 //! released, when no claim above our epoch exists (of any age) and the path still reaches the
 //! folder ([`Ours::mend_released`]). A held lease's own record torn so is written back held, by
-//! its table's fence pass ([`Ours::mend_held`]).
+//! its table's fence pass ([`Ours::mend_held`]). Either mend looks for claims again after its
+//! write, as the landed repairs do (§3.5 step 5): an acquirer that claimed above us and wrote
+//! its record between our look and our write lost that record to ours, and the branch is not
+//! ours to trust.
 
 use std::path::PathBuf;
 
@@ -88,26 +91,34 @@ impl Ours {
     }
 
     /// Writes the release over `seen` (the record read, not decoding) when that is provably our
-    /// own release, or its put-back, landed in part (module docs): whether it reads back so.
+    /// own release, or its put-back, landed in part (module docs): whether it reads back so,
+    /// with still no claim above our epoch.
     pub fn mend_released(&self, seen: &[u8]) -> bool {
         let mine = record::encode_branch(&self.mine);
         let released = record::encode_branch(&self.released());
         record::provably_ours(seen, &mine, &released)
             && self.no_claim_above()
             && self.write_record(&self.released(), false)
+            && self.no_claim_above()
     }
 
     /// Writes our record back over `seen` (the record read, not decoding) when every byte of it
     /// is that of our record or of it released (a write of ours landed in part, either way),
     /// no claim above our epoch exists (of any age) and the path still reaches the folder: the
     /// lease is held, so it is its held record that goes back (module docs). Whether it reads
-    /// back so.
-    pub fn mend_held(&self, seen: &[u8]) -> bool {
+    /// back so with still no claim above our epoch, of any age (the pass's verdict on the
+    /// branch). `before_write` runs right before the write (a test hook's point).
+    pub fn mend_held(&self, seen: &[u8], before_write: &mut dyn FnMut()) -> bool {
         let mine = record::encode_branch(&self.mine);
         let released = record::encode_branch(&self.released());
         let ours = record::provably_ours(seen, &mine, &released)
             || record::provably_ours(seen, &released, &mine);
-        ours && self.no_claim_above() && self.write_record(&self.mine, false)
+        ours && self.no_claim_above()
+            && {
+                before_write();
+                self.write_record(&self.mine, false)
+            }
+            && self.no_claim_above()
     }
 
     /// No claim of the branch above our epoch, of any age (every acquirer claims above every

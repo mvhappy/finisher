@@ -852,3 +852,78 @@ fn a_branch_lost_unread_is_released_once_its_record_reads_ours_again() {
     assert!(t.lost().is_none());
     assert_eq!(held[0].check().unwrap(), held[0].epoch());
 }
+
+// --- a mend racing another server's takeover, step 5, or its own lease's check ---------------
+
+/// Another server's confirmed takeover (a claim above our epoch, then its record) landing
+/// between a mend's claim check and its write: the mend writes over that record, so the pass
+/// must not trust the branch. It re-checks the claims after its write (§3.5 step 5).
+#[test]
+fn a_takeover_during_our_mend_is_not_trusted() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let e = held[1].epoch();
+    overwrite(&f, "br1", &torn_ours(&f, "br1"));
+    let leases = f.leases();
+    t.before_next_mend_write(move || {
+        let other = names::own_id(PROJECT, OTHER);
+        let claim = names::Claims::Branch("br1").name(e + 1);
+        fs::write(leases.join(claim), other.as_bytes()).unwrap();
+        let r = BranchRecord::new(&other, RUN_B, e + 1, &other, 0);
+        let path = leases.join(names::branch_record("br1"));
+        fin_store::fsio::write_in_place(&path, &record::encode_branch(&r)).unwrap();
+    });
+    beat_after(&f.c, &t, s(5));
+    assert_eq!(f.record("br1").epoch, e, "our mend wrote over the takeover");
+    assert!(
+        held[1].check_recent(WINDOW).is_err(),
+        "trusted a branch another server claimed above us while we mended it"
+    );
+}
+
+/// A pass mending a lease's record (it saw the lease held) while the lease is dropped and
+/// step 5 comes to release it: the release waits for the mend (the lease's `io`), so the
+/// record ends released, never written back held with no entry left to release it.
+#[test]
+fn a_release_waits_for_a_mend_of_its_lease() {
+    let f = folder();
+    let mut held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    overwrite(&f, "br1", &torn_ours(&f, "br1"));
+    // Past the beat's pass's window: main's check_recent runs a pass over the table.
+    f.c.advance(s(2));
+    let br1 = held.pop().unwrap();
+    let t2 = t.clone();
+    t.before_next_mend_write(move || {
+        drop(br1);
+        // Step 5 (the beat thread, every poll) releases br1 unless it waits for this mend.
+        let until = std::time::Instant::now() + ms(300);
+        while t2.released() == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(ms(2));
+        }
+    });
+    assert_eq!(held[0].check_recent(WINDOW).unwrap(), held[0].epoch());
+    eventually("step 5 releases br1", || t.released() == 1);
+    assert!(
+        f.record("br1").released,
+        "written back held after its release"
+    );
+    assert_eq!(t.held(), 1);
+}
+
+/// A lease's own check holds its `io` through its pass, which still mends the lease's own torn
+/// record (a busy lease is left to a later pass only when the business is someone else's).
+#[test]
+fn a_lease_s_own_check_mends_its_torn_record() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let mine = f.record("br1");
+    overwrite(&f, "br1", &torn_ours(&f, "br1"));
+    assert_eq!(held[1].check().unwrap(), held[1].epoch());
+    assert_eq!(f.record("br1"), mine, "a fresh check wrote it back held");
+    overwrite(&f, "br1", &torn_ours(&f, "br1"));
+    f.c.advance(s(2));
+    assert_eq!(held[1].check_recent(WINDOW).unwrap(), held[1].epoch());
+    assert_eq!(f.record("br1"), mine, "check_recent wrote it back held");
+}

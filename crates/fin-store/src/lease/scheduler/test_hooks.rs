@@ -23,6 +23,13 @@ impl Handle {
         lock(&self.shared.hooks).during_pass = Some(Box::new(f));
     }
 
+    /// Test hook: the next pass to mend a lease's torn record runs `f` right before it writes
+    /// (after its looks: the record provably ours, no claim above, the lease held).
+    #[doc(hidden)]
+    pub fn before_next_mend_write(&self, f: impl FnOnce() + Send + 'static) {
+        lock(&self.shared.hooks).before_mend_write = Some(Box::new(f));
+    }
+
     /// Test hook: waits (real time, up to 5 s) until beats passed plus beats failed reach
     /// `n`, or the table is fenced; the number reached.
     #[doc(hidden)]

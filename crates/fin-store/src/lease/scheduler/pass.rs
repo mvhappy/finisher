@@ -13,7 +13,8 @@
 //!   its fences refuse (`transient`) until a pass reads it held again. Our own torn record
 //!   (every byte that of the lease's record or of it released, no claim above its epoch of any
 //!   age, the path still reaching the folder: §3.5's #55 exception) is written back held by the
-//!   lease ([`Mend`]). A branch no pass has read held for 2×TTL (from its last such pass, or
+//!   lease ([`Mend`]), and held only if the claims, listed again after that write, still show
+//!   none above its epoch (an acquirer's record written meanwhile lost to ours). A branch no pass has read held for 2×TTL (from its last such pass, or
 //!   its acquisition) is lost alone (`LEASE_LOST`): nothing is written over its record, and its
 //!   entry stays in the table, owed a release, which step 5 writes once no fence of the lease
 //!   remains and the record reads as ours again;
@@ -47,8 +48,11 @@ pub(crate) type Entry = (String, u64);
 pub(crate) trait Mend: Send + Sync {
     /// Writes the lease's record back over `seen` (a read that does not decode) if that is
     /// provably our own record torn, the lease is still held and nothing of it is busy looking
-    /// or writing: whether the record now reads back as the lease's.
-    fn mend(&self, seen: &[u8]) -> bool;
+    /// or writing (`own_io`: the pass's caller is the lease's own check, holding its I/O):
+    /// whether the record now reads back as the lease's with no claim above its epoch, of any
+    /// age, listed after the write. `before_write` runs right before the write (a test hook's
+    /// point).
+    fn mend(&self, seen: &[u8], own_io: bool, before_write: &mut dyn FnMut()) -> bool;
 }
 
 impl Handle {
@@ -59,12 +63,13 @@ impl Handle {
             Some(h) => h.to_vec(),
             None => entries(&self.shared),
         };
-        run(&self.shared, &held)
+        run(&self.shared, &held, None)
     }
 
     /// The fence of `(branch, epoch)`: the verdict of a pass that covered it up to `max_age`
     /// old, else of one pass run now over the whole table (`None`: never trusted, and one pass
-    /// run now over this lease alone).
+    /// run now over this lease alone). The caller is the lease's check, holding the lease's I/O
+    /// (so the pass mends its record itself, [`Mend`]).
     pub(crate) fn fence(
         &self,
         branch: &str,
@@ -92,7 +97,7 @@ impl Handle {
         if !held.contains(&entry) {
             held.push(entry.clone());
         }
-        let pass = run(&self.shared, &held);
+        let pass = run(&self.shared, &held, Some(&entry));
         // Lost by the bound in this very pass (its verdict there is only `Unsure`).
         if let Some(why) = lock(&self.shared.state).evicted.get(&entry) {
             return FenceVerdict::Lost(why.clone());
@@ -123,7 +128,7 @@ fn entries(s: &Shared) -> Vec<Entry> {
 pub(super) fn step(s: &Shared) -> Result<(), ()> {
     let _one = lock(&s.passing);
     let held = entries(s);
-    let pass = run(s, &held);
+    let pass = run(s, &held, None);
     if pass.check_error.is_some() {
         Err(())
     } else {
@@ -131,8 +136,9 @@ pub(super) fn step(s: &Shared) -> Result<(), ()> {
     }
 }
 
-/// One pass (module docs) over `held`, applied to the table. The caller holds `passing`.
-fn run(s: &Shared, held: &[Entry]) -> FencePass {
+/// One pass (module docs) over `held`, applied to the table. The caller holds `passing`, and
+/// `own`'s I/O if any (its lease's check).
+fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
     let started = s.now();
     // A beat failing from here on fails this pass too (`apply`).
     let (failed_beats, menders) = {
@@ -162,13 +168,14 @@ fn run(s: &Shared, held: &[Entry]) -> FencePass {
             let verdicts = held
                 .iter()
                 .zip(&menders)
-                .map(|((b, e), mend)| {
+                .map(|(entry @ (b, e), mend)| {
                     let found = claims.get(b).map_or(&[][..], Vec::as_slice);
                     let look = Look {
                         claims: found,
                         server_now: server_ms,
                         stale_ms,
                         mend: mend.as_deref(),
+                        own_io: own == Some(entry),
                     };
                     (scope(b), *e, judge(s, b, *e, &look))
                 })
@@ -193,12 +200,14 @@ fn scope(b: &str) -> super::super::authority::LeaseScope {
 }
 
 /// What [`judge`] needs beside the record: the branch's claims (from the listing), the
-/// listing's server time, stale-after and the lease's repair of its own torn record.
+/// listing's server time, stale-after and the lease's repair of its own torn record (and
+/// whether the pass's caller holds that lease's I/O).
 struct Look<'a> {
     claims: &'a [ClaimFile],
     server_now: Option<i64>,
     stale_ms: i64,
     mend: Option<&'a dyn Mend>,
+    own_io: bool,
 }
 
 /// One held `(b, e)`'s verdict: its record (read now) and its claims (from the listing).
@@ -209,7 +218,15 @@ fn judge(s: &Shared, b: &str, e: u64, look: &Look<'_>) -> FenceVerdict {
         Err(err) => return FenceVerdict::Unsure(format!("{what} is unreadable: {err}")),
         Ok(Seen::Missing) => return FenceVerdict::Lost(format!("{what} is missing")),
         Ok(Seen::Placeholder) => return FenceVerdict::Unsure(format!("{what} reads empty")),
-        Ok(Seen::Corrupt(seen)) if look.mend.is_some_and(|m| m.mend(&seen)) => {}
+        // Mended: its own listing after the write found no claim above, of any age, so the
+        // listing from before the write (`look.claims`) says nothing more.
+        Ok(Seen::Corrupt(seen))
+            if look
+                .mend
+                .is_some_and(|m| m.mend(&seen, look.own_io, &mut || hook(s))) =>
+        {
+            return FenceVerdict::Held;
+        }
         Ok(Seen::Corrupt(_)) => {
             return FenceVerdict::Unsure(format!(
                 "{what} fails its checksum (damaged, torn, or being rewritten by another server)"
@@ -237,6 +254,16 @@ fn judge(s: &Shared, b: &str, e: u64, look: &Look<'_>) -> FenceVerdict {
         )),
         None => FenceVerdict::Held,
     }
+}
+
+/// The test hook run right before a mend's write ([`Mend::mend`]).
+fn hook(s: &Shared) {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(f) = lock(&s.hooks).before_mend_write.take() {
+        f();
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = s;
 }
 
 /// Stores `pass` (begun at `started`, after `failed_beats` failed beats) in the table: for the

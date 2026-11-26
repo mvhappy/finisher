@@ -13,7 +13,8 @@
 //! `max_age` (§3.5's 1 s), else runs one over the whole table, and [`BranchLease::quick_check`]
 //! stays in memory (the deadline, and evidence a pass found). A pass that cannot read its record
 //! held refuses the write only ([`LeaseLost::transient`]); one finding our own record torn has
-//! the lease write it back ([`Mender`]). A lease no pass read held for 2×TTL is lost alone, and
+//! the lease write it back ([`Mender`]: in the lease's own check's pass too, which holds its
+//! `io`; the release step 5 writes waits for a mend under way). A lease no pass read held for 2×TTL is lost alone, and
 //! when dropped is let go like a held one, so its release is still written (`scheduler::pass`).
 //! The release's looks ([`Ours`]) stay the lease's own.
 
@@ -168,6 +169,7 @@ impl Drop for BranchLease {
         if held || inner.sched.owes(branch, epoch) {
             let dropped = Dropped {
                 ours: inner.ours.clone(),
+                io: inner.io.clone(),
                 lease: Arc::downgrade(inner),
             };
             inner.sched.let_go(branch, epoch, Box::new(dropped));
@@ -180,6 +182,9 @@ impl Drop for BranchLease {
 /// A lease dropped while held, waiting in its table for its release (module docs).
 struct Dropped {
     ours: Arc<Ours>,
+    /// The lease's `io`: a pass's [`Mender`] may outlive the lease, mid-write, so the release
+    /// waits for it (else the mend's held record lands over the release, with no entry left).
+    io: Arc<Mutex<()>>,
     /// Gone once neither the lease nor any fence of it remains.
     lease: Weak<Inner>,
 }
@@ -192,10 +197,16 @@ impl LetGo for Dropped {
     /// The release, after the same looks as [`BranchLease::release`]: done once marked (or
     /// found released), or once the record is not ours any more; our own release torn is
     /// mended (#55, [`Ours::mend_released`]); tried again when a look cannot tell or the write
-    /// fails.
+    /// fails. A young claim above ours found right after the release's write: the branch is
+    /// another server's (its record, written meanwhile, lost to our release), so not counted
+    /// released.
     fn release(&self) -> Released {
+        let _io = lock(&self.io);
         match self.ours.verify().and_then(|()| self.ours.no_newer_claim()) {
-            Ok(()) if self.ours.mark_released() => Released::Written,
+            Ok(()) if self.ours.mark_released() => match self.ours.no_newer_claim() {
+                Err(Look::Lost) => Released::NotOurs,
+                Ok(()) | Err(_) => Released::Written,
+            },
             Err(Look::Released) => Released::Written,
             Err(Look::Torn(seen)) if self.ours.mend_released(&seen) => Released::Written,
             Err(Look::Lost) => Released::NotOurs,
@@ -217,15 +228,21 @@ struct Mender {
 impl Mend for Mender {
     /// Only while the lease is held (not let go, not lost) and nothing of it looks at or writes
     /// the record: a check or the release holding `io` may be waiting for this very pass, so a
-    /// busy lease is left to a later pass.
-    fn mend(&self, seen: &[u8]) -> bool {
-        let Ok(_io) = self.io.try_lock() else {
-            return false;
+    /// lease busy elsewhere is left to a later pass. `own_io`: the pass's caller is the lease's
+    /// own check, which holds `io` and waits for this pass, so the mend is its own.
+    fn mend(&self, seen: &[u8], own_io: bool, before_write: &mut dyn FnMut()) -> bool {
+        let _io = if own_io {
+            None
+        } else {
+            match self.io.try_lock() {
+                Ok(g) => Some(g),
+                Err(_) => return false,
+            }
         };
         if self.let_go.load(Ordering::SeqCst) || lock(&self.status).lost.is_some() {
             return false;
         }
-        self.ours.mend_held(seen)
+        self.ours.mend_held(seen, before_write)
     }
 }
 
