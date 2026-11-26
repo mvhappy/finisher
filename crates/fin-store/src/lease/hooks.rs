@@ -139,6 +139,7 @@ pub(super) struct Faults {
     /// The next heartbeat writes that land damaged, and whether each also reports an error.
     pub(super) torn_writes: VecDeque<bool>,
     pub(super) crash_after_placeholder: bool,
+    pub(super) refuse_rename: bool,
 }
 
 pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
@@ -166,9 +167,9 @@ pub fn crash_before_publishing_record_for_test(dir: &Path) {
     faults(dir, |f| f.crash_before_publish = true);
 }
 
-/// Test hook: the next `n` heartbeat writes of `dir/lease.json` land damaged (one byte off:
-/// a write torn on the share); with `fails` each also reports an error, else it reports
-/// success and only the read-back can tell.
+/// Test hook: the next `n` heartbeat writes of `dir/lease.json` land torn (a prefix of the new
+/// bytes, up to the first that differs, over the old: a write cut short on the share); with
+/// `fails` each also reports an error, else it reports success and only the read-back can tell.
 #[doc(hidden)]
 pub fn tear_record_writes_for_test(dir: &Path, n: usize, fails: bool) {
     faults(dir, |f| {
@@ -187,6 +188,13 @@ pub(super) fn torn_write(dir: &Path) -> Option<bool> {
 #[doc(hidden)]
 pub fn crash_after_placeholder_for_test(dir: &Path) {
     faults(dir, |f| f.crash_after_placeholder = true);
+}
+
+/// Test hook: renaming a staged record over an empty `lease.json` in `dir` is refused
+/// (`EACCES`, a share that will not rename over a file), so it is written in place.
+#[doc(hidden)]
+pub fn refuse_rename_for_test(dir: &Path) {
+    faults(dir, |f| f.refuse_rename = true);
 }
 
 /// Test hook: publishing a new `lease.json` in `dir` finds no hard links (FAT, macOS smbfs),

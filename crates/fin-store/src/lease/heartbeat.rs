@@ -12,11 +12,15 @@
 //!    after this passed, so a deleted `lease.json` is never recreated (`write_in_place` never
 //!    creates either), and nothing is written over a record we could not read, with one
 //!    exception: **our own torn record** (#55). After a write of ours failed or did not read
-//!    back as one valid record, a record that still does not decode is most likely that write
-//!    landing in part, and while no claim above our epoch exists (of any age) nobody else can
-//!    be writing it: every acquirer claims above every epoch first. Then the beat writes our
-//!    record over it, as an acquisition does after its own torn write; without that the
-//!    holder would fence itself and the folder would need `takeover --confirm`;
+//!    back as one valid record, the beat writes our record over one that still does not decode
+//!    only when it provably is that write landed in part: every byte equals either the record
+//!    we last had or the one we tried to write (another server's record differs from both in
+//!    its server id, epoch or holder), no claim above our epoch exists (of any age: every
+//!    acquirer claims above every epoch first), and the path still reaches the folder we
+//!    acquired (`folder`, as the release checks). A claim hidden from a Windows lister for
+//!    up to 9.9 s cannot make us overwrite a newer holder: its record is not ours byte by
+//!    byte. Without the rewrite the holder would fence itself and the folder would need
+//!    `takeover --confirm`;
 //! 4. right before writing, in memory: the lease was not dropped, not lost, and the
 //!    self-fence deadline has not passed. Steps 1–3 can stall for any time (a hung share, a
 //!    machine asleep), and a stalled beat must not write as holder after it should have
@@ -140,12 +144,9 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     let fenced = |f| fence_failed(inner, f);
     let path = inner.path();
     match inner.verify(&mut io) {
-        Ok(()) => io.torn = false,
-        // Our own write may have torn it (module docs, step 3): written over below.
-        Err(Fence::Unsure(_))
-            if io.torn
-                && matches!(record::read(&path), Ok(Seen::Corrupt(_)))
-                && no_claim_above(inner) => {}
+        Ok(()) => io.torn = None,
+        // Our own write tore it (module docs, step 3): written over below.
+        Err(Fence::Unsure(_)) if mendable(inner, &io, &record::read(&path)) => {}
         Err(f) => return Err(fenced(f)),
     }
     inner.no_newer_claim(Some(stamp)).map_err(fenced)?;
@@ -181,7 +182,7 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
         // in part, leaving a torn record (the next beat writes over it, step 3): the next
         // commit must not trust the last check.
         Err(_) => {
-            io.torn = true;
+            io.torn = Some(bytes.to_vec());
             inner.doubt();
             return Err(Failed::Retry);
         }
@@ -192,11 +193,11 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     // epoch).
     // A torn read-back is our write landing badly: rewritten once while no claim above ours
     // exists and the deadline holds, as an acquisition does.
+    io.torn = Some(bytes.to_vec());
     let mut seen = record::read_settled(&path);
-    if matches!(seen, Ok(Seen::Corrupt(_)))
+    if mendable(inner, &io, &seen)
         && inner.deadline().is_ok()
         && crate::reserved::no_links(path.parent().unwrap_or(&path)).is_ok()
-        && no_claim_above(inner)
         && write(inner, &path, &bytes).is_ok()
     {
         seen = record::read_settled(&path);
@@ -222,7 +223,6 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
             ));
         }
         Ok(record::Seen::Corrupt(_) | record::Seen::Placeholder) | Err(_) => {
-            io.torn = true;
             inner.doubt();
             return Err(Failed::Retry);
         }
@@ -234,7 +234,7 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     inner.deadline().map_err(|l| Failed::Lost(l.reason))?;
     registry::wrote(&inner.key, &next);
     io.last = next;
-    io.torn = false;
+    io.torn = None;
     drop(io);
     let mut s = lock(&inner.status);
     if now > s.last_ok {
@@ -244,19 +244,41 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     Ok(now)
 }
 
-/// No claim above our epoch, of any age: nobody but us can be writing `lease.json` (every
-/// acquirer claims above every epoch before it writes). A listing that fails says no.
-fn no_claim_above(inner: &Inner) -> bool {
-    claim::list(&inner.dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= inner.epoch))
+/// Whether `seen` is provably our own write torn, to be written over (module docs, step 3):
+/// we tried a write ([`Io::torn`](super::Io)), every byte of the record read equals that
+/// write's or the record we last had, no claim above our epoch exists (of any age; a listing
+/// that fails says no), and the path still reaches the folder acquired.
+fn mendable(inner: &Inner, io: &super::Io, seen: &std::io::Result<Seen>) -> bool {
+    let (Some(tried), Ok(Seen::Corrupt(bytes))) = (&io.torn, seen) else {
+        return false;
+    };
+    let last = record::encode(&io.last);
+    let ours = bytes.len() == tried.len()
+        && last.len() == tried.len()
+        && bytes
+            .iter()
+            .zip(&last)
+            .zip(tried)
+            .all(|((b, l), t)| b == l || b == t);
+    ours && claim::list(&inner.dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= inner.epoch))
+        && inner
+            .acquired
+            .as_ref()
+            .is_none_or(|a| a.locate(&inner.dir).is_ok_and(|d| d == inner.dir))
 }
 
 /// Our record written in place ([`fsio::write_in_place`]); a test may make it land damaged.
 fn write(inner: &Inner, path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(fails) = super::hooks::torn_write(&inner.dir) {
-        let mut torn = bytes.to_vec();
-        torn[30] ^= 0x01;
-        fsio::write_in_place(path, &torn)?;
+        // A prefix of the new bytes over the old: up to and including the first that differs.
+        let old = fsio::read_uncached_once(path).unwrap_or_default();
+        let cut = bytes
+            .iter()
+            .zip(&old)
+            .position(|(n, o)| n != o)
+            .map_or(bytes.len(), |i| i + 1);
+        fsio::write_in_place(path, &bytes[..cut])?;
         return if fails {
             Err(io::Error::other("injected torn write"))
         } else {

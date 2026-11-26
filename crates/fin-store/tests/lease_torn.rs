@@ -13,7 +13,8 @@ use fin_store::lease::claim::{self, claim_name};
 use fin_store::lease::record::{self, LeaseRecord};
 use fin_store::lease::{
     Contender, FakeClock, Lease, LeaseState, Params, claim_lands_failing_for_test,
-    crash_after_placeholder_for_test, no_hard_links_for_test, tear_record_writes_for_test,
+    crash_after_placeholder_for_test, deny_claim_creates_for_test, no_hard_links_for_test,
+    refuse_rename_for_test, tear_record_writes_for_test,
 };
 use fin_store::storage_kind::StorageKind;
 use tempfile::TempDir;
@@ -266,4 +267,146 @@ fn our_claim_that_landed_with_an_error_is_kept() {
     assert_eq!(claims(&dir), [1]);
     assert_eq!(read_record(&dir).unwrap().server_id, A);
     assert_eq!(a.check(), Ok(1));
+}
+
+fn held_elsewhere(r: Result<Lease, LeaseState>) -> (String, u64) {
+    match r {
+        Err(LeaseState::HeldElsewhere { holder, epoch, .. }) => (holder, epoch),
+        Err(other) => panic!("expected HeldElsewhere, got {other:?}"),
+        Ok(l) => panic!("expected HeldElsewhere, acquired epoch {}", l.epoch()),
+    }
+}
+
+/// Review F1: after a write of ours failed, a torn record that is **not** ours (another
+/// server's record cut short, its claim hidden from our listing as Windows hides a new one for
+/// up to 9.9 s) is never written over, though no claim above ours is visible.
+#[test]
+fn a_torn_record_not_ours_is_not_rewritten() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    let a = acquire(&dir, A, local(&c));
+    tear_record_writes_for_test(&dir, 1, true);
+    c.advance(s(5));
+    eventually("the torn beat", || a.failed_heartbeats() == 1);
+    // B's record at epoch 2 lands torn over ours; its claim is not visible.
+    let mut theirs = record::encode(&LeaseRecord::new(B, 2, 0, "holder b", 0)).to_vec();
+    theirs[40] ^= 0x01;
+    fin_store::fsio::write_in_place(&dir.join("lease.json"), &theirs).unwrap();
+    for _ in 0..3 {
+        c.advance(s(1));
+        let failed = a.failed_heartbeats();
+        eventually("a failed beat", || a.failed_heartbeats() > failed);
+    }
+    assert_eq!(
+        fs::read(dir.join("lease.json")).unwrap(),
+        theirs,
+        "never written over"
+    );
+    assert_eq!(a.heartbeats(), 0);
+    c.advance(s(15));
+    assert!(matches!(a.state(), LeaseState::Lost { .. }));
+    assert_eq!(fs::read(dir.join("lease.json")).unwrap(), theirs);
+}
+
+/// An empty `lease.json` read by a beat (a short read, or a file emptied under us) is never
+/// written over, even after a write of ours failed.
+#[test]
+fn an_empty_record_is_not_rewritten_by_a_beat() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    let a = acquire(&dir, A, local(&c));
+    tear_record_writes_for_test(&dir, 1, true);
+    c.advance(s(5));
+    eventually("the torn beat", || a.failed_heartbeats() == 1);
+    fs::File::options()
+        .write(true)
+        .open(dir.join("lease.json"))
+        .unwrap()
+        .set_len(0)
+        .unwrap();
+    for _ in 0..3 {
+        c.advance(s(1));
+        let failed = a.failed_heartbeats();
+        eventually("a failed beat", || a.failed_heartbeats() > failed);
+    }
+    assert_eq!(fs::read(dir.join("lease.json")).unwrap(), b"");
+    assert_eq!(a.heartbeats(), 0);
+}
+
+/// Review F3: a claim name found taken on the **first** attempt is never adopted, even when
+/// it names us (an earlier acquisition's, hidden from the listing as Windows hides a new one).
+#[test]
+fn a_taken_claim_on_the_first_attempt_is_backed_off_from() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    claim::hide_young_claims(&dir, s(60));
+    fs::write(dir.join(claim_name(1)), A).unwrap();
+    let (holder, epoch) = held_elsewhere(Lease::acquire(&dir, A, "holder a", local(&c)));
+    assert_eq!(epoch, 1);
+    assert!(holder.contains("earlier acquisition"), "{holder}");
+    assert!(!dir.join("lease.json").exists());
+}
+
+/// Review F3: after a transient error, a claim found taken by **another** server is backed
+/// off from (only our own id is the earlier attempt's landed create).
+#[test]
+fn a_taken_claim_of_another_server_after_a_transient_error_is_backed_off_from() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    claim::hide_young_claims(&dir, s(60));
+    deny_claim_creates_for_test(&dir, 1);
+    fs::write(dir.join(claim_name(1)), B).unwrap();
+    let (holder, epoch) = held_elsewhere(Lease::acquire(&dir, A, "holder a", local(&c)));
+    assert_eq!(epoch, 1);
+    assert!(holder.contains("another server"), "{holder}");
+    assert!(!dir.join("lease.json").exists());
+}
+
+/// Review F4: a share that refuses the rename over the empty name gets the record written into
+/// it, both when the first record is published and when an empty one is taken over.
+#[test]
+fn a_refused_rename_falls_back_to_writing_in_place() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    no_hard_links_for_test(&dir);
+    refuse_rename_for_test(&dir);
+    let a = acquire(&dir, A, local(&c));
+    assert_eq!(read_record(&dir).unwrap().server_id, A);
+    assert_eq!(temps(&dir), 0);
+    assert_eq!(a.check(), Ok(1));
+
+    let (_t2, dir) = folder();
+    let c = FakeClock::new();
+    refuse_rename_for_test(&dir);
+    fs::write(dir.join("lease.json"), b"").unwrap();
+    let mut b = Contender::new(&dir, B, "holder b", local(&c));
+    held_elsewhere(b.try_acquire());
+    c.advance(s(46));
+    held_elsewhere(b.try_acquire());
+    c.advance(s(5));
+    let l = b.try_acquire().unwrap();
+    assert_eq!(read_record(&dir).unwrap().server_id, B);
+    assert_eq!(temps(&dir), 0);
+    assert_eq!(l.check(), Ok(l.epoch()));
+}
+
+/// Review F6: an acquirer that stalls between its checks and its write (here: a later
+/// acquirer claims above it meanwhile) backs off after its read-back without trusting its
+/// record, whichever way the record was written.
+#[test]
+fn a_stalled_acquirer_backs_off_from_a_claim_above_it() {
+    for no_links in [false, true] {
+        let (_t, dir) = folder();
+        let c = FakeClock::new();
+        if no_links {
+            no_hard_links_for_test(&dir);
+        }
+        let mut a = Contender::new(&dir, A, "holder a", local(&c));
+        a.after_write_for_test(|dir| {
+            fs::write(dir.join(claim_name(2)), C).unwrap();
+        });
+        let (holder, epoch) = held_elsewhere(a.try_acquire());
+        assert_eq!((holder.as_str(), epoch), (C, 2), "{no_links}");
+        assert_eq!(claims(&dir), [2], "{no_links}: ours removed");
+    }
 }

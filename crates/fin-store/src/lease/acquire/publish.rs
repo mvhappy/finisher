@@ -16,8 +16,8 @@
 //!   `FileRenameInformation` with `ReplaceIfExists` 0 on SMB, decided by the server.
 //! - **No hard links** (`link` unsupported or refused, e.g. FAT/exFAT, macOS smbfs, some NAS
 //!   shares answering `EACCES`): the name by `create_new` (exclusive, decided by the file
-//!   server), left empty, then the staged record `rename`d over it, which replaces our own
-//!   empty file in one step (#55, folded-in #56). A crash between the two leaves an empty
+//!   server), left empty, then the staged record `rename`d over it, expected to replace our
+//!   own empty file in one step (to be measured in Task 19; #55, folded-in #56). A crash between the two leaves an empty
 //!   `lease.json`, which reads as no record ([`Seen::Placeholder`]): held by the newest claim
 //!   (or its own age) and taken over automatically once stale, like a claim without a record,
 //!   never a short record that only `takeover --confirm` clears. A share that refuses that
@@ -30,9 +30,10 @@
 //!
 //! Crash-safe, then: local disks with hard links (ext4, XFS, Btrfs, APFS, HFS+, NTFS), NFS,
 //! Linux cifs to servers with hard links (Windows, Samba), every Windows client, and the
-//! fallback wherever the file system's rename is atomic (macOS smbfs and NAS shares: the
-//! server renames; FAT/exFAT have no atomic rename, nor anything else to publish with). Task
-//! 19 (spec §3.13) records which real mounts take which path.
+//! fallback wherever the file system's rename over a file is atomic: expected on macOS smbfs
+//! and NAS shares (the server renames), to be measured in Task 19 (spec §3.13 item 19);
+//! FAT/exFAT have no atomic rename, nor anything else to publish with. Task 19 records which
+//! real mounts take which path.
 
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
@@ -152,22 +153,60 @@ fn name_then_move(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> io::Resu
 }
 
 /// `tmp` renamed over the empty `lease.json` at `path`. A rename reported as failed whose
-/// record is ours on reading back landed. One the share refuses: `bytes` written into the
-/// empty file instead (not crash-safe; the file is emptied again if that write fails, as it
-/// was never valid).
+/// record is ours on reading back landed; a transient error ([`fsio::is_transient`]) is
+/// retried as reads are. Only a rename the share refuses ([`rename_refused`]) falls back to
+/// writing `bytes` into the empty file (not crash-safe; the file is emptied again if that
+/// write fails, as it was never valid); any other error fails this attempt.
 fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    match std::fs::rename(tmp, path) {
-        Ok(()) => Ok(()),
-        Err(_) if fsio::read_uncached_once(path).is_ok_and(|now| now == bytes) => Ok(()),
-        Err(_) => {
-            let mut file = OpenOptions::new().write(true).open(path)?;
-            let result = file.write_all(bytes).and_then(|()| fsio::sync_file(&file));
-            if result.is_err() {
-                let _ = file.set_len(0);
+    let mut attempt = 0;
+    loop {
+        match rename(tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(_) if fsio::read_uncached_once(path).is_ok_and(|now| now == bytes) => {
+                return Ok(());
             }
-            result
+            Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
+                attempt += 1;
+                std::thread::sleep(fsio::RETRY_DELAY);
+            }
+            Err(e) if rename_refused(&e) => break,
+            Err(e) => return Err(e),
         }
     }
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    let result = file.write_all(bytes).and_then(|()| fsio::sync_file(&file));
+    if result.is_err() {
+        let _ = file.set_len(0);
+    }
+    result
+}
+
+/// Whether a rename error means the file system or share will not rename over a file (as
+/// opposed to a failure of this attempt): unsupported, or refused with `EACCES`/`EPERM`.
+fn rename_refused(e: &io::Error) -> bool {
+    if matches!(
+        e.kind(),
+        ErrorKind::Unsupported | ErrorKind::PermissionDenied
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    return e
+        .raw_os_error()
+        .is_some_and(|c| [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&c));
+    #[cfg(not(unix))]
+    false
+}
+
+/// `std::fs::rename`; a test may make the share refuse it (`refuse_rename_for_test`).
+fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(dir) = path.parent()
+        && super::super::hooks::faults(dir, |f| f.refuse_rename)
+    {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    std::fs::rename(tmp, path)
 }
 
 /// Best effort, once we hold the lease: removes temp files in `dir` left by a

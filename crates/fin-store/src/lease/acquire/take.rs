@@ -121,7 +121,7 @@ impl Contender {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 let who = match claim::owner(&self.dir, base + 1) {
                     Some(id) if id == self.server_id => {
-                        "this server (a claim left by its own retried attempt)".to_string()
+                        "this server (a claim left by an earlier acquisition)".to_string()
                     }
                     _ => "another server (acquiring)".to_string(),
                 };
@@ -198,6 +198,21 @@ impl Contender {
             Ok(Seen::Valid(r)) if r == mine => {}
             Ok(seen) => return back_off(changed(seen)),
             Err(e) => return back_off(lost(format!("lease.json is unreadable: {e}"))),
+        }
+        // A claim above ours, of any age, means a later acquirer won while we stalled between
+        // our checks and our write (a create that took longer than staleness, an in-place
+        // takeover held up): our record may lie over its record, so it is not trusted, and we
+        // back off. That holder then loses at its next fence, and the next acquirer claims
+        // above both (#55 review F6).
+        match claim::list(&self.dir) {
+            Ok(c) => {
+                if let Some(above) = c.iter().rev().find(|c| c.epoch > epoch) {
+                    let who = claim::owner(&self.dir, above.epoch)
+                        .unwrap_or_else(|| "another server (acquiring)".to_string());
+                    return back_off(busy(who, above.epoch));
+                }
+            }
+            Err(e) => return back_off(lost(format!("cannot list {}: {e}", self.dir.display()))),
         }
         // 6. What this acquisition replaced, for the owner's ordering rule (module docs of
         // [`super`]), before the claims below ours are gone.
