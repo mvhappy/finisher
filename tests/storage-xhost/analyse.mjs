@@ -110,13 +110,17 @@ export function analyseRound(procs, { tolMs = 1000 } = {}) {
   }
   const folderRec = new Map(); // txHash -> {epochs, writers}
   const segs = vFolder?.scan?.segments ?? [];
+  // Segments and claims name a writer by its device hash (spec 4 §4.9.2 "Privacy"); each node
+  // reports its own when it opens the project, so the folder evidence maps back to server ids.
+  const serverOf = new Map(procs.flatMap((p) => p.events.filter((e) => e.deviceHash && e.server).map((e) => [e.deviceHash, e.server])));
+  const owner = (w) => serverOf.get(w) ?? w;
   const epochWriters = new Map();
   for (const s of segs) {
-    (epochWriters.get(s.epoch) ?? epochWriters.set(s.epoch, new Set()).get(s.epoch)).add(s.writer);
+    (epochWriters.get(s.epoch) ?? epochWriters.set(s.epoch, new Set()).get(s.epoch)).add(owner(s.writer));
     for (const [, , h] of s.records) {
       const f = folderRec.get(h) ?? { epochs: new Set(), writers: new Set() };
       f.epochs.add(s.epoch);
-      f.writers.add(s.writer);
+      f.writers.add(owner(s.writer));
       folderRec.set(h, f);
     }
   }
@@ -145,7 +149,7 @@ export function analyseRound(procs, { tolMs = 1000 } = {}) {
     }
   }
   for (const [ep, ws] of epochWriters) for (const w of ws) addEpoch(ep, w, "segment");
-  for (const c of vFolder?.lease?.claims ?? []) addEpoch(c.epoch, c.owner, "claim");
+  for (const c of vFolder?.lease?.claims ?? []) addEpoch(c.epoch, owner(c.owner), "claim");
   const epochReuse = [...epochServers].filter(([, m]) => m.size > 1).map(([ep, m]) => ({ epoch: ep, servers: Object.fromEntries([...m].map(([s, w]) => [s, [...w]])) }));
 
   // Double holders: hold windows of different servers that overlap.
