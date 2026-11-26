@@ -10,6 +10,10 @@ ONNX Runtime against PyTorch and the run fails above the limits. --store install
 """
 import argparse, gc, importlib.machinery, json, os, resource, shutil, subprocess, sys, time, types
 import urllib.error, urllib.request
+# ONNX Runtime's telemetry off (#157): the PyPI builds this script loads send 1DS events to
+# Microsoft and keep a device id unless ORT_DISABLE_TELEMETRY=1 is set before ORT initialises
+# (Privacy.md in the onnxruntime wheel). Assigned, not defaulted, before any import of it.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 OPSET = 17  # fixed for every graph
 EXTERNAL_DATA_ABOVE = 2 * 1024**3  # protobuf's 2 GiB limit: larger weights go to <graph>.data

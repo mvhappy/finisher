@@ -260,5 +260,33 @@ class StandIns(unittest.TestCase):
                     sys.modules[n] = m
 
 
+class OrtTelemetry(unittest.TestCase):
+    """ONNX Runtime's telemetry is off before any import of it (#157): the PyPI builds use 1DS."""
+
+    def test_loading_the_script_turns_it_off_whatever_was_set(self):
+        saved = os.environ.get("ORT_DISABLE_TELEMETRY")
+        os.environ["ORT_DISABLE_TELEMETRY"] = "0"
+        try:
+            spec = importlib.util.spec_from_file_location("convert_again", os.path.join(HERE, "convert.py"))
+            spec.loader.exec_module(importlib.util.module_from_spec(spec))
+            self.assertEqual(os.environ["ORT_DISABLE_TELEMETRY"], "1")
+        finally:
+            if saved is None:
+                os.environ.pop("ORT_DISABLE_TELEMETRY", None)
+            else:
+                os.environ["ORT_DISABLE_TELEMETRY"] = saved
+
+    def test_set_before_any_onnxruntime_import(self):
+        for name in ("convert.py", "convert_records.py"):
+            with open(os.path.join(HERE, name)) as f:
+                lines = f.read().splitlines()
+            imports = [i for i, l in enumerate(lines) if "import onnxruntime" in l or "from onnxruntime" in l]
+            if name == "convert_records.py":
+                self.assertEqual(imports, [], "only convert.py imports onnxruntime")
+                continue
+            switch = lines.index('os.environ["ORT_DISABLE_TELEMETRY"] = "1"')
+            self.assertTrue(imports and switch < min(imports), (switch, imports))
+
+
 if __name__ == "__main__":
     unittest.main()

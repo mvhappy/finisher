@@ -1,10 +1,11 @@
 //! A plugin process started as the real host starts it (sp8b Task 4's family): the runtime's
 //! program with a trailing `--warm` for a warm process, the environment allow-list plus
-//! `FIN_PLUGIN_PROTOCOL=1.0`, `ORT_DISABLE_TELEMETRY=1` (#157), the roots of its handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch
-//! D46, as `family.ts` sets them) and the private temp as `TMPDIR`/`TEMP`/`TMP` and working
-//! directory, and stdio only. Its stdout is decoded strictly as the envelope's worker side (a
-//! plugin whose `hello` names a newer plugin protocol minor gets unknown types dropped,
-//! Decision 21); its stderr is kept. Its `start` is the plugin-facing [`PluginStart`].
+//! `FIN_PLUGIN_PROTOCOL=1.0`, `ORT_DISABLE_TELEMETRY=1` (#157), the roots of its handles
+//! (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch D46, as `family.ts` sets them) and the private temp as
+//! `TMPDIR`/`TEMP`/`TMP` and working directory, and stdio only. Its stdout is decoded strictly as
+//! the envelope's worker side (a plugin whose `hello` names a newer plugin protocol minor gets
+//! unknown types dropped, Decision 21); its stderr is kept. Its `start` is the plugin-facing
+//! [`PluginStart`].
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
@@ -19,7 +20,6 @@ use fin_jobs::plugin_wire::{self, PLUGIN_PROTOCOL_MINOR, PluginStart};
 use fin_jobs::{HostMsg, WorkerMsg};
 use fin_plugin_api::protocol::Handle;
 use fin_plugin_api::protocol::handles::root_env_name;
-use fin_plugin_sdk::onnx_telemetry;
 
 use crate::HarnessError;
 use crate::plugin::{Plugin, Program};
@@ -28,6 +28,9 @@ use crate::plugin::{Plugin, Program};
 pub const WARM_ARG: &str = "--warm";
 /// The plugin protocol the process speaks (`FIN_PLUGIN_PROTOCOL`, informational).
 pub const PLUGIN_PROTOCOL: &str = plugin_wire::PLUGIN_PROTOCOL;
+/// ONNX Runtime's telemetry switch (#157): `fin_plugin_sdk::onnx_telemetry`'s `DISABLE_ENV` and
+/// `DISABLE_VALUE`, mirrored so the harness does not link the SDK (held equal by a test).
+pub const ORT_TELEMETRY_ENV: (&str, &str) = ("ORT_DISABLE_TELEMETRY", "1");
 /// Lines of stderr kept per process.
 const STDERR_LINES: usize = 1000;
 
@@ -81,10 +84,7 @@ pub fn child_env(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(OsString, OsString)>
     env.push(("FIN_PLUGIN_PROTOCOL".into(), PLUGIN_PROTOCOL.into()));
     // ONNX Runtime's telemetry off, as `family.ts` sets it (#157): the SDK checks it before it
     // loads ORT, so an analyzer runs under this harness as under the host.
-    env.push((
-        onnx_telemetry::DISABLE_ENV.into(),
-        onnx_telemetry::DISABLE_VALUE.into(),
-    ));
+    env.push((ORT_TELEMETRY_ENV.0.into(), ORT_TELEMETRY_ENV.1.into()));
     for (h, root) in roots(plugin_dir, dirs) {
         env.push((root_env_name(&h).into(), root.into()));
     }
@@ -385,6 +385,13 @@ mod tests {
         assert_eq!(get("FIN_PLUGIN_ROOT_DATA"), Some("/run/data"));
         // ONNX Runtime's telemetry switch, as the host sets it (#157).
         assert_eq!(get("ORT_DISABLE_TELEMETRY"), Some("1"));
+        let sdk = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fin-plugin-sdk/src/onnx_telemetry.rs"),
+        )
+        .unwrap();
+        let (name, value) = ORT_TELEMETRY_ENV;
+        assert!(sdk.contains(&format!("pub const DISABLE_ENV: &str = \"{name}\";")));
+        assert!(sdk.contains(&format!("pub const DISABLE_VALUE: &str = \"{value}\";")));
         let roots: Vec<_> = env
             .iter()
             .filter(|(k, _)| k.starts_with("FIN_PLUGIN_ROOT_"))
