@@ -85,11 +85,18 @@ pub(crate) fn parse_ops(
     }
     let ahead = fin_core::upgrade::accept_ahead(&mut input).map_err(reject)?;
     let Some(client) = ahead else {
-        return Ok((serde_json::from_value(input["ops"].take()).map_err(lenient)?, None));
+        return Ok((
+            serde_json::from_value(input["ops"].take()).map_err(lenient)?,
+            None,
+        ));
     };
     let too_new = |e: CoreError| fin_core::upgrade::edit_too_new(&input, client, &e);
-    let ops: Vec<Op> = serde_json::from_value(input["ops"].clone())
-        .map_err(|e| reject(too_new(CoreError::new("INVALID_OP", format!("ops do not decode: {e}")))))?;
+    let ops: Vec<Op> = serde_json::from_value(input["ops"].clone()).map_err(|e| {
+        reject(too_new(CoreError::new(
+            "INVALID_OP",
+            format!("ops do not decode: {e}"),
+        )))
+    })?;
     fin_core::check_ops_fields(&input["ops"], &ops)
         .map_err(too_new)
         .map_err(reject)?;
