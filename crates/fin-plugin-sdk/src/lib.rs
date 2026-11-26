@@ -55,6 +55,7 @@ pub mod hook;
 pub mod host;
 mod macros;
 pub mod model;
+pub mod onnx_telemetry;
 mod open_at;
 pub mod prelude;
 pub mod roots;
