@@ -367,7 +367,10 @@ fn a_turns_images_fit_in_flight_in_the_trace_store_only() {
     // before the turn that references them. The trace store holds 32 MiB in flight and
     // pending; the diagnostics journal keeps plan D's 8 MiB (Decision 18).
     let o = JournalOptions::agent_traces();
-    assert_eq!((o.channel_bytes, o.pending_blob_bytes), (32 << 20, 32 << 20));
+    assert_eq!(
+        (o.channel_bytes, o.pending_blob_bytes),
+        (32 << 20, 32 << 20)
+    );
     let d = JournalOptions::default();
     assert_eq!((d.channel_bytes, d.pending_blob_bytes), (8 << 20, 8 << 20));
     let dir = tempfile::tempdir().unwrap();

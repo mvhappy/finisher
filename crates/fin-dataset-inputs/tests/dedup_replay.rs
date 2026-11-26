@@ -2,13 +2,13 @@
 //! results and repeated session phases read once; deltas rebuild the exact bodies, checked
 //! against `bodyBlake3`, chained only through the turn replayed just before.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use fin_core::events::names::{AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES};
 use fin_core::events::payloads::*;
 use fin_core::events::{AnyPayload, Basis, Code, Content, IdRef, Purposes, Source};
 use fin_dataset_inputs::{Disk, ReplayTurn, Store, dedup, entries, hash_of, replay};
 use fin_journal::{Consent, Journal, JournalOptions};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 const SESSION: &str = "01JS0000000000000000000001";
@@ -257,10 +257,7 @@ fn replay_splices_image_blobs_back_byte_for_byte() {
     let b2 = body(&[M1, &img, &img, M2]);
     let mut d2 = delta(3, Some("T1"), &[M2]);
     d2["v"] = json!(1);
-    let out = replay(&[
-        with(&png),
-        turn("T2", &d2, Some(&hash_of(&b2))),
-    ]);
+    let out = replay(&[with(&png), turn("T2", &d2, Some(&hash_of(&b2)))]);
     assert_eq!(out, [Some(b1.clone()), Some(b2)]);
     // The raw form: the body itself in chunks.
     let raw = json!({ "v": 2, "raw": chunks(&b1, &b64), "images": [0, 0] });
@@ -332,7 +329,10 @@ fn replay_matches_finisherds_image_deltas() {
     assert!(turns.iter().any(|t| t["delta"]["v"] == 1));
     assert_eq!(input(&images), want);
     // The second turn's image blob is gone: it is dropped, and the third, based on it.
-    let i = turns.iter().position(|t| t["delta"]["v"] == 2 && t["delta"]["from"] != 0).unwrap();
+    let i = turns
+        .iter()
+        .position(|t| t["delta"]["v"] == 2 && t["delta"]["from"] != 0)
+        .unwrap();
     let mut missing = images.clone();
     missing[i] = vec![None; missing[i].len()];
     let out = input(&missing);
