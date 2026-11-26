@@ -17,6 +17,7 @@ fn a_recovered_copy_carries_no_seen_rev() {
         let base = a.head(MAIN);
         let opts = CommitOpts {
             expect_rev: None,
+            active_only: false,
             seen_generation: Some(a.generation_token(MAIN)),
         };
         let t = Tx {

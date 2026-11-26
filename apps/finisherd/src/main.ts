@@ -29,7 +29,7 @@ import { AuditTag, layerAudit } from "./control/audit.ts";
 import { makeTickets, TicketsTag } from "./auth/tickets.ts";
 import { ControlStoreTag, layerControlStore } from "./control/db.ts";
 import { DeviceStore } from "./auth/devices.ts";
-import { openSecrets } from "./secrets/vault.ts";
+import { openSecretsAtStart } from "./secrets/vault.ts";
 import { checkMoved } from "./env/moved.ts";
 import { CAPABILITIES } from "./handlers.ts";
 // Registers the `agent` control chain before the store opens (7A-2 Task 3b; 6b wires the runtime).
@@ -62,6 +62,7 @@ import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
+import { framesHeld } from "./media/held-frames.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
 import { rootsSignal, serverRootDirs } from "./plugins/host/roots.ts";
@@ -145,8 +146,9 @@ export const serve = ({
       // store, before any listener. A lost identity key revokes every device (a rotation).
       const devices = new DeviceStore(Context.get(control, ControlStoreTag), Context.get(control, AuditTag), credentialOptions?.clock);
       yield* Effect.addFinalizer(() => Effect.sync(() => devices.dispose()));
-      const secrets = yield* Effect.try({
-        try: () => openSecrets({ serverData, store: Context.get(control, ControlStoreTag), audit: Context.get(control, AuditTag), devices }),
+      // A Keychain dialog at start is waited on, not given up after 2 s (#76); a signal stops the wait.
+      const secrets = yield* Effect.tryPromise({
+        try: (signal) => openSecretsAtStart({ serverData, store: Context.get(control, ControlStoreTag), audit: Context.get(control, AuditTag), devices }, signal),
         catch: startFailure,
       });
       // New `local.key` and `console.key` (5A Task 2) before the socket is claimed: a key read
@@ -210,7 +212,8 @@ export const serve = ({
       const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs), onChange: pluginRootsChanged.subscribe };
       const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
-      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked };
+      // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
+      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).

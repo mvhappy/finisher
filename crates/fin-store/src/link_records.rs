@@ -143,6 +143,7 @@ fn record(conn: &Connection, c: Cols) -> Result<LinkRec, StoreError> {
         RecordKind::Undo => r.undoes = Some(targets),
         RecordKind::Redo => r.redoes = first,
         RecordKind::Revert => r.reverts = first,
+        RecordKind::Present => (r.merge_id, r.from, r.present) = (merge_id, from, Some(targets)),
         _ => {}
     }
     Ok(LinkRec(LogRec {

@@ -93,6 +93,7 @@ fn seen_generation_of_meta() {
         opts,
         CommitOpts {
             expect_rev: Some(3),
+            active_only: false,
             seen_generation: Some(fin_store::Generation {
                 incarnation: "inc1".into(),
                 n: 2,
@@ -108,5 +109,31 @@ fn seen_generation_of_meta() {
         let e = commit_opts_of_meta(Some(meta)).expect_err(meta);
         assert_eq!(e.code, "INVALID_OP", "{meta}");
         assert_eq!(e.details["field"], "seenGeneration", "{meta}");
+    }
+}
+
+/// #639: the server's own file facts ask for an active branch with `activeOnly` (a boolean,
+/// refused on a merged branch inside the write); anything else is `INVALID_OP`.
+#[test]
+fn active_only_of_meta() {
+    let opts = commit_opts_of_meta(Some(r#"{"expectRev":3,"activeOnly":true}"#)).unwrap();
+    assert_eq!(
+        opts,
+        CommitOpts {
+            expect_rev: Some(3),
+            active_only: true,
+            ..CommitOpts::default()
+        }
+    );
+    let off = commit_opts_of_meta(Some(r#"{"activeOnly":false}"#)).unwrap();
+    assert!(!off.active_only);
+    for meta in [
+        r#"{"activeOnly":"yes"}"#,
+        r#"{"activeOnly":null}"#,
+        r#"{"activeOnly":1}"#,
+    ] {
+        let e = commit_opts_of_meta(Some(meta)).expect_err(meta);
+        assert_eq!(e.code, "INVALID_OP", "{meta}");
+        assert_eq!(e.details["field"], "activeOnly", "{meta}");
     }
 }

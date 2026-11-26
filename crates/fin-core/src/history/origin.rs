@@ -85,7 +85,11 @@ pub(super) fn holds(l: &Lineage, branch: &str, seq: u64) -> bool {
 /// - `on_target[j]`: the target's lineage holds source record `j`'s root (it originates on
 ///   the target);
 /// - `present[j]`: the target already holds `j`'s edit: its root is on the target's lineage,
-///   or a target-path record has the same root (a merge or pick of the same root there);
+///   or a target-path record has the same root (a merge or pick of the same root there), or
+///   a `present` mark on the target's lineage names `j` or a record of its root (#639);
+/// - `marked[j]`: `j` is present by such a mark alone: the target holds an equal edit of its
+///   own, not `j`'s, so an undo, redo or revert tied to `j` would undo the target's own
+///   ([`super::present`]);
 /// - `undoes_target[j]`: `j` (or the record it copies) is an `undo`, `redo` or `revert`
 ///   whose units include a record that originates on the target, directly or through
 ///   another such record (an undo of a redo of an undo of a merge from the target):
@@ -100,6 +104,7 @@ pub struct Roots {
     pub target: Vec<String>,
     pub on_target: Vec<bool>,
     pub present: Vec<bool>,
+    pub marked: Vec<bool>,
     pub undoes_target: Vec<bool>,
     pub root_kind: Vec<Option<RecordKind>>,
     pub root_schema8: Vec<bool>,
@@ -113,6 +118,7 @@ impl Roots {
         source: &[LogRec],
         target: &[LogRec],
     ) -> Result<Roots, CoreError> {
+        let marked = log.present_on(target_l)?;
         let known = Known::new(log, [source, target]);
         let log: &dyn LogView = &known;
         let target_roots: Vec<String> = target
@@ -120,6 +126,7 @@ impl Roots {
             .map(|t| root_of(log, t))
             .collect::<Result<_, _>>()?;
         let copied: HashSet<&str> = target_roots.iter().map(String::as_str).collect();
+
         let mut ties = Ties {
             log,
             target_l,
@@ -134,7 +141,10 @@ impl Roots {
             let on = held
                 .as_ref()
                 .is_some_and(|r| holds(target_l, &r.branch, r.seq));
-            out.present.push(on || copied.contains(id.as_str()));
+            let has = on || copied.contains(id.as_str());
+            let by_mark = !has && marked.contains(&id);
+            out.present.push(has || by_mark);
+            out.marked.push(by_mark);
             out.on_target.push(on);
             out.undoes_target
                 .push(ties.inverts_target(held.as_ref().unwrap_or(rec))?);
@@ -329,6 +339,17 @@ impl LogView for Known<'_> {
 
     fn merged_away(&self, branch: &str) -> Result<HashSet<String>, CoreError> {
         self.log.merged_away(branch)
+    }
+
+    fn drops_on(&self, lineage: &Lineage) -> Result<Vec<super::DropMark>, CoreError> {
+        self.log.drops_on(lineage)
+    }
+
+    fn present_on(
+        &self,
+        lineage: &Lineage,
+    ) -> Result<std::collections::BTreeSet<String>, CoreError> {
+        self.log.present_on(lineage)
     }
 
     fn partial(&self, rec: &LogRec) -> Result<bool, CoreError> {

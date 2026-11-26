@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkPythonLock, fetchRelease, main, parseRequirementsLock, publicVersion, PYPI_CACHE_TTL_MS, skippedLockLines } from "./check-pypi-age.mjs";
@@ -205,14 +205,16 @@ test("main checks the conversion lock, caches dates and fails on a young package
     console.log = (l) => lines.push(l);
     console.error = () => {};
     process.exitCode = 0;
-    await main(["--root", root, "--delay-ms", "0"], {});
+    const env = { CARGO_TARGET_DIR: `${root}-target` };
+    await main(["--root", root, "--delay-ms", "0"], env);
     assert.equal(process.exitCode, 1);
     assert.equal(lines.filter((l) => l.startsWith("young-pkg 0.1.0: published")).length, 1);
-    const cache = JSON.parse(readFileSync(join(root, "target", "pypi-age-cache.json"), "utf8"));
+    const cache = JSON.parse(readFileSync(join(env.CARGO_TARGET_DIR, "pypi-age-cache.json"), "utf8"));
+    assert.equal(existsSync(join(root, "target")), false);
     assert.equal(cache["young-pkg@0.1.0"].files[0].uploaded, recent);
     globalThis.fetch = async () => assert.fail("cache miss");
     lines.length = 0;
-    await main(["--root", root, "--days", "1"], {});
+    await main(["--root", root, "--days", "1"], env);
     assert.equal(process.exitCode, 0);
   } finally {
     globalThis.fetch = realFetch;
@@ -220,6 +222,7 @@ test("main checks the conversion lock, caches dates and fails on a young package
     console.error = realErr;
     process.exitCode = 0;
     rmSync(root, { recursive: true, force: true });
+    rmSync(`${root}-target`, { recursive: true, force: true });
   }
 });
 

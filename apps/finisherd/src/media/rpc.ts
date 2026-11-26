@@ -8,6 +8,7 @@ import { listen as mediaListen } from "./listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./render.ts";
 import { templates as mediaTemplates } from "./templates.ts";
 import { look as mediaLook } from "./look.ts";
+import { framesHeld, heldFramesRoots } from "./held-frames.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
 import { mediaProbeWorker } from "./probe-worker.ts";
@@ -23,6 +24,9 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime } = ctx;
   // MEDIAIO-2 part 2: a probe over the in-process sample limit is a cold `media.probe` job.
   const mediaProbes = mediaProbeWorker({ engine: () => engine });
+  const serverData = admin.control.serverData;
+  // #365: an agent's look answer names no file in the held folder.
+  const heldRoots = serverData === undefined ? [] : heldFramesRoots(serverData);
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
@@ -32,7 +36,9 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
     "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
       guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
-    "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
+    // #365: with frames withheld, no `out` from an agent (its principal, or its session's process).
+    "media.look": (req, options) =>
+      guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf, ...(serverData === undefined ? {} : { framesHeld: (id: string) => framesHeld(serverData, id), heldRoots }) }, ownerOf(options), req, () => chainOf(options)?.origin?.())),
     // 6E Task 30: `requalify` (`fin media caps --requalify`) checks the hardware encoders' export quality again.
     "media.capabilities": (req, options) =>
       guard("media.capabilities", Effect.map(req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options)), capsAnswer)),
@@ -53,9 +59,10 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       guard("media.waveform", mediaProxy?.wave === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "waveforms are not served here", { feature: "mediaWaveform" })) : mediaProxy.wave.request(ownerOf(options), req)),
     // 6C Task 21: `fin listen`'s measurements of a range.
     "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
-    // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record.
+    // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record;
+    // at the head the policy measured its minutes at, if it did (#20).
     "media.render": (req, options) =>
-      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
+      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req, chainOf(options)?.read)),
     // 6E Task 15: `fin render --list-templates`.
     "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
     // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).

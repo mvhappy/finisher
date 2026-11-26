@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::class::{Blake3Hex, Code, Content, Hashed, IdRef, Name, RawId, ScrubCtx};
+use super::class::{Blake3Hex, BlobRef, Code, Content, Hashed, IdRef, Name, RawId, ScrubCtx};
 use super::names::{self, AGENT_MODELS};
 use super::payloads::Body;
 use super::payloads::agent::{
@@ -182,6 +182,8 @@ pub struct AgentTurnIn {
     pub system: Option<Content<Body>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Content<Body>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Content<Vec<BlobRef>>>,
 }
 
 impl WireForm for AgentTurnIn {
@@ -222,6 +224,7 @@ impl WireForm for AgentTurnIn {
             output: self.output,
             system: self.system,
             tools: self.tools,
+            images: self.images,
         }
     }
 }

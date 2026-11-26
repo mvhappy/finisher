@@ -63,6 +63,13 @@ export function blobFiles(serverData: string, sub: "events" | "agent-traces"): s
   return existsSync(d) ? readdirSync(d).sort() : [];
 }
 
+/** A blob's bytes as the trace store holds them (an image of a turn's `images`, #329), or undefined when it is gone. */
+export function blobBytes(serverData: string, ref: { hash: string }): Uint8Array | undefined {
+  const name = ref.hash.includes(":") ? ref.hash.slice(ref.hash.indexOf(":") + 1) : ref.hash;
+  const file = join(serverData, "agent-traces", "blobs", name);
+  return existsSync(file) ? new Uint8Array(readFileSync(file)) : undefined;
+}
+
 /** A content field's value: inline, or its blob read back from the trace store. */
 export function content(serverData: string, body: { inline?: unknown; blob?: { hash: string } }): unknown {
   if ("inline" in body) return body.inline;
@@ -71,7 +78,7 @@ export function content(serverData: string, body: { inline?: unknown; blob?: { h
   return JSON.parse(readFileSync(join(serverData, "agent-traces", "blobs", name), "utf8"));
 }
 
-export const CONTENT_FIELDS = ["messagesDelta", "output", "system", "tools", "bodyBlake3", "args", "subject"];
+export const CONTENT_FIELDS = ["messagesDelta", "output", "system", "tools", "bodyBlake3", "images", "args", "subject"];
 
 /** A session as the store holds one (only the fields the journal reads matter). */
 export function session(over: Partial<Session> = {}): Session {

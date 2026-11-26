@@ -10,6 +10,9 @@
 //!    could only say "held", and every probe write is an upload.
 //! 2. Read `lease.json` uncached:
 //!    - **missing**, no claims → free;
+//!    - **empty** (a publish without hard links that never moved its record in,
+//!      [`publish`]) → like missing beside claims, aged by the newest of the claims and the
+//!      file itself, also without claims ([`Contender::no_record`]);
 //!    - **missing** beside claims → held (spec §3.5). Its age is the newest claim's mtime in
 //!      server time: an acquirer that crashed between claim and record would otherwise hold
 //!      the folder forever (inferred; see [`Contender`]). When the newest claim is our own
@@ -53,9 +56,10 @@
 //!    record, the same damaged bytes); else delete our claim and back off.
 //! 4. Write ours (epoch, heartbeat 0, stamped with server time). When it was missing: staged
 //!    whole in a temp file, then published without replacing ([`publish`]: a hard link, or
-//!    `MoveFileExW` on Windows, else `create_new`; the file server decides, so a `lease.json`
-//!    hidden by Windows' not-found cache still wins, and where hard links work a crash never
-//!    leaves a partial record). Else in place.
+//!    `MoveFileExW` on Windows, else the name by `create_new` and the record renamed over it;
+//!    the file server decides, so a `lease.json` hidden by Windows' not-found cache still
+//!    wins, and a crash never leaves a partial record). An empty one judged stale: the staged
+//!    record renamed over it. Else in place.
 //!    If the write fails, put back what was there (a record we created is removed), delete
 //!    our claim and back off. A claim name still pending deletion (Windows) is retried
 //!    briefly ([`claim::claim_next`]).
@@ -68,17 +72,18 @@ use std::time::Instant;
 
 use fin_core::CoreError;
 
+pub(super) mod evidence;
+mod missing;
 mod own_lost;
-mod publish;
+pub(super) mod publish;
 mod take;
 
 use super::clock::{ProbeSample, ServerClock};
 use super::record::{self, LeaseRecord, Seen};
 use super::refusal::refused;
 use super::registry::{self, Mine};
-use super::{
-    Lease, LeaseLost, LeaseState, Params, ServerLock, claim, server_lock, valid_server_id,
-};
+use super::{Lease, LeaseLost, LeaseState, Params, ServerLock, server_lock, valid_server_id};
+use evidence::{Evidence, Fingerprint, Judged};
 use own_lost::OwnLost;
 
 /// A server that wants the lease of one folder. Keep one across attempts: staleness needs two
@@ -122,26 +127,12 @@ pub struct Contender {
 #[cfg(any(test, feature = "test-hooks"))]
 type AfterWrite = Box<dyn FnOnce(&Path) + Send + Sync>;
 
-/// What is now in the folder, since when (monotonic) it has been seen unchanged, and since
-/// when it has been seen stale.
-#[derive(Debug)]
-struct Evidence {
-    seen: Fingerprint,
-    first_seen: Instant,
-    stale_since: Option<Instant>,
-    last_at: Instant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Fingerprint {
-    Record(LeaseRecord),
-    Claims(Vec<u64>),
-}
-
 /// What [`Contender::take`] expects to replace.
 #[derive(Debug, Clone)]
 enum Expected {
     Missing,
+    /// An empty `lease.json` ([`Seen::Placeholder`]).
+    Placeholder,
     Record(LeaseRecord),
     Corrupt(Vec<u8>),
 }
@@ -378,30 +369,8 @@ impl Contender {
             }
         };
         match seen {
-            Seen::Missing => {
-                let claims = claim::list(&self.dir)
-                    .map_err(|e| format!("cannot list {}: {e}", self.dir.display()))?;
-                let Some(newest) = claims.last() else {
-                    self.evidence = None;
-                    return Ok(Verdict::Free);
-                };
-                let holder =
-                    claim::owner(&self.dir, newest.epoch).unwrap_or_else(|| "unknown".to_string());
-                let age = server_now.zip(newest.server_ms).map(|(n, m)| n - m);
-                if holder == self.server_id {
-                    self.own_lost = self.own_claim_lost(newest.epoch);
-                }
-                let seen = Fingerprint::Claims(claims.iter().map(|c| c.epoch).collect());
-                Ok(self.judge(
-                    seen,
-                    at,
-                    counts,
-                    age,
-                    holder,
-                    newest.epoch,
-                    Expected::Missing,
-                ))
-            }
+            Seen::Missing => self.no_record(false, at, counts, server_now),
+            Seen::Placeholder => self.no_record(true, at, counts, server_now),
             Seen::Corrupt(bytes) => {
                 self.evidence = None;
                 Ok(unknown(
@@ -411,7 +380,11 @@ impl Contender {
             }
             Seen::Valid(r) => {
                 if r.server_id == self.server_id {
-                    match registry::lookup(&registry::key(&self.dir, &self.server_id), &r) {
+                    match registry::lookup(
+                        &registry::key(&self.dir, &self.server_id),
+                        &r.server_id,
+                        r.epoch,
+                    ) {
                         Mine::Live => {
                             self.evidence = None;
                             return Ok(Verdict::Held {
@@ -527,7 +500,7 @@ impl Contender {
         }
     }
 
-    /// Step 3 of an observation.
+    /// Step 3 of an observation ([`evidence::judge`]).
     #[allow(clippy::too_many_arguments)]
     fn judge(
         &mut self,
@@ -539,55 +512,19 @@ impl Contender {
         epoch: u64,
         expected: Expected,
     ) -> Verdict {
-        let p = &self.params;
-        // Evidence is about what is in the folder now and recent: a change, or a gap of more
-        // than 2 × stale-after since the last look, starts it over.
-        let ev = match self.evidence.take() {
-            Some(e)
-                if e.seen == seen
-                    && at.saturating_duration_since(e.last_at) <= p.stale_after * 2 =>
-            {
-                Evidence { last_at: at, ..e }
-            }
-            _ => Evidence {
-                seen,
-                first_seen: at,
-                stale_since: None,
-                last_at: at,
-            },
-        };
-        let ev = self.evidence.insert(ev);
-        let held = |why| Verdict::Held {
-            holder: holder.clone(),
-            epoch,
-            age,
-            expected: Some(expected.clone()),
-            why,
-        };
-        if !counts {
-            // Undecided this round: keep what was seen before.
-            return held(if ev.stale_since.is_some() {
-                "STALE_UNCONFIRMED"
-            } else {
-                "HELD"
-            });
-        }
-        let stale_ms = i64::try_from(p.stale_after.as_millis()).unwrap_or(i64::MAX);
-        if !age.is_some_and(|a| a > stale_ms) {
-            ev.stale_since = None;
-            return held("HELD");
-        }
-        let since = *ev.stale_since.get_or_insert(at);
-        if at.saturating_duration_since(since) >= p.confirm_gap
-            && at.saturating_duration_since(ev.first_seen) >= p.min_unchanged
-        {
-            Verdict::Stale {
+        match evidence::judge(&mut self.evidence, &self.params, seen, at, counts, age) {
+            Judged::Stale => Verdict::Stale {
                 holder,
                 epoch,
                 expected,
-            }
-        } else {
-            held("STALE_UNCONFIRMED")
+            },
+            Judged::Held(why) => Verdict::Held {
+                holder,
+                epoch,
+                age,
+                expected: Some(expected),
+                why,
+            },
         }
     }
 }

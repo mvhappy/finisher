@@ -81,7 +81,7 @@ pub(crate) fn forget_gone(conn: &Connection) -> Result<(), StoreError> {
 
 /// `(branch, after, through)` of each lineage segment in lineage order (the furthest
 /// ancestor first), `through` as an `i64` bound.
-fn bounds(lineage: &Lineage) -> Result<Vec<(&str, i64, i64)>, StoreError> {
+pub(crate) fn bounds(lineage: &Lineage) -> Result<Vec<(&str, i64, i64)>, StoreError> {
     lineage
         .segs
         .iter()

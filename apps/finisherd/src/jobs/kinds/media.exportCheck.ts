@@ -5,7 +5,7 @@
 // in-process limit of a render worker's export: `checkExportOutput` refuses a file over it with
 // `MEDIA_LIMIT {inProcessLimit: true, fingerprint}` before its tables are expanded, and the
 // render's commit hands it here (`media/probe-worker.ts` `exportCheck`). The worker checks it at
-// the container's default limit (10,000,000 samples a track, what the host read before #778):
+// its sample limit (16 Mi a track, `fin_probe::WORKER_MAX_SAMPLES`, every decoder's too, #224):
 // its answer is `null`, or the check's `PLAN_MISMATCH {reason: exportReport}`.
 // - **The export is granted alone**: bound as the input `asset:probe` to the canonical path of
 //   the render job's `out/<outName>` (`host.path`, never in the params), whose content the

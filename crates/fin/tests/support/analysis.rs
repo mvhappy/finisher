@@ -5,6 +5,10 @@
 //! ref, the size and BLAKE3 match the file) and indexes it, serving no project; `analysis.get` by
 //! an asset of that fingerprint then finds it. The adoption does not validate the content: the
 //! read does (`ANALYSIS_FAILED {stage: read}`), so a seed may also be a bad transcript.
+//!
+//! A seeded artifact serves no project, so `analysis.get` by asset reaches it only on the
+//! server's evidence that the project holds the file (Gitea #684, fingerprint trust): give the
+//! asset a real file and its real fingerprint (`fin_probe::fingerprint`), or probe it first.
 
 use std::path::Path;
 

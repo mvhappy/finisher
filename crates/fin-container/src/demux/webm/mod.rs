@@ -100,13 +100,13 @@ pub(super) fn header_facts<R: Read + Seek>(
 pub(super) fn parse<R: Read + Seek>(
     r: &mut R,
     limits: Limits,
-    video_only: bool,
+    tracks: super::Tracks,
 ) -> Result<Parsed, CoreError> {
     let mut eb = Ebml::new(r, limits)?;
     let l = segment::layout(&mut eb)?;
     let format = segment::format_of(l.container);
-    let vt = l.tracks.iter().find(|t| t.kind == 1);
-    let at = l.tracks.iter().find(|t| t.kind == 2 && !video_only);
+    let vt = l.tracks.iter().find(|t| t.kind == 1 && tracks.video());
+    let at = l.tracks.iter().find(|t| t.kind == 2 && tracks.audio());
     for t in [vt, at].into_iter().flatten() {
         if t.encoded {
             return Err(content_encoding(format));
@@ -147,9 +147,59 @@ pub(super) fn parse<R: Read + Seek>(
     let g = gcd(l.scale, NS);
     let (timescale, mul) = ((NS / g) as u32, l.scale / g);
     let mut duration = Rational::zero();
+    let (mut audio, mut audio_info) = (None, None);
+    // Each track's blocks are dropped once its samples are made, the audio's first: two lists of
+    // blocks held through the video's presentation pass cost 1.4 GiB more at the workers' 16 Mi
+    // samples a track (#224).
+    let raw = std::mem::take(&mut scanned.audio);
+    if let (Some(t), Some(track)) = (at, aref) {
+        let e = codec_private::audio(t);
+        let (channels, rate) = e.audio.unwrap_or((0, 0));
+        let ats = if rate > 0 { rate } else { timescale };
+        let samples = audio_samples(&raw, t, l.scale, ats)?;
+        let to = |ns: u64| (ns as u128 * ats as u128 / NS as u128).min(u32::MAX as u128) as u64;
+        let priming = match e.pre_skip {
+            Some(p) => p as u64 * ats as u64 / 48_000,
+            None => to(t.codec_delay),
+        };
+        let padding = raw
+            .last()
+            .and_then(|f| f.padding)
+            .map_or(0, |p| to(p.max(0) as u64));
+        let total: u64 = samples.iter().map(|s| s.duration as u64).sum();
+        let shown = total.saturating_sub(priming).saturating_sub(padding);
+        duration = duration.max(Rational::new(
+            shown.min(i64::MAX as u64) as i64,
+            ats as i64,
+        )?);
+        audio_info = Some(AudioTrackInfo {
+            codec: AudioCodec::from_fourcc(&e.fourcc),
+            fourcc: String::from_utf8_lossy(&e.fourcc).into_owned(),
+            sample_rate: rate,
+            channels,
+            priming: priming.min(u32::MAX as u64) as u32,
+            padding: padding.min(u32::MAX as u64) as u32,
+            start: 0,
+        });
+        // The track's ticks are samples (`ats` is the rate when the track states one).
+        let runs = (shown > 0).then_some(AudioRun {
+            at: 0,
+            from: priming,
+            to: priming + shown,
+        });
+        audio = Some(AudioTrack {
+            track,
+            timescale: ats,
+            config: e.config,
+            samples: super::samples::Samples::List(samples),
+            runs: runs.into_iter().collect(),
+            presented: shown,
+        });
+    }
+    drop(raw);
     let (mut video, mut video_info) = (None, None);
     if let (Some(t), Some(e), Some(track)) = (vt, ventry, vref) {
-        let samples = video_samples(&scanned.video, t, timescale, mul)?;
+        let samples = video_samples(&std::mem::take(&mut scanned.video), t, timescale, mul)?;
         let (frames, sync) = edit_list::present(
             &samples,
             &[],
@@ -200,52 +250,6 @@ pub(super) fn parse<R: Read + Seek>(
             colour: tags,
             hdr: (!e.hdr.is_empty()).then_some(e.hdr),
             samples,
-        });
-    }
-    let (mut audio, mut audio_info) = (None, None);
-    if let (Some(t), Some(track)) = (at, aref) {
-        let e = codec_private::audio(t);
-        let (channels, rate) = e.audio.unwrap_or((0, 0));
-        let ats = if rate > 0 { rate } else { timescale };
-        let samples = audio_samples(&scanned.audio, t, l.scale, ats)?;
-        let to = |ns: u64| (ns as u128 * ats as u128 / NS as u128).min(u32::MAX as u128) as u64;
-        let priming = match e.pre_skip {
-            Some(p) => p as u64 * ats as u64 / 48_000,
-            None => to(t.codec_delay),
-        };
-        let padding = scanned
-            .audio
-            .last()
-            .and_then(|f| f.padding)
-            .map_or(0, |p| to(p.max(0) as u64));
-        let total: u64 = samples.iter().map(|s| s.duration as u64).sum();
-        let shown = total.saturating_sub(priming).saturating_sub(padding);
-        duration = duration.max(Rational::new(
-            shown.min(i64::MAX as u64) as i64,
-            ats as i64,
-        )?);
-        audio_info = Some(AudioTrackInfo {
-            codec: AudioCodec::from_fourcc(&e.fourcc),
-            fourcc: String::from_utf8_lossy(&e.fourcc).into_owned(),
-            sample_rate: rate,
-            channels,
-            priming: priming.min(u32::MAX as u64) as u32,
-            padding: padding.min(u32::MAX as u64) as u32,
-            start: 0,
-        });
-        // The track's ticks are samples (`ats` is the rate when the track states one).
-        let runs = (shown > 0).then_some(AudioRun {
-            at: 0,
-            from: priming,
-            to: priming + shown,
-        });
-        audio = Some(AudioTrack {
-            track,
-            timescale: ats,
-            config: e.config,
-            samples: super::samples::Samples::List(samples),
-            runs: runs.into_iter().collect(),
-            presented: shown,
         });
     }
     let info = MediaInfo {

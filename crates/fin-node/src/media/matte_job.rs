@@ -259,23 +259,7 @@ impl Task for PlaceTask {
             || {
                 let placed =
                     fin_store::fsio::place_content_once(from, dir, &self.prefix, &self.ext)
-                        .map_err(|e| {
-                            let at = json!({ "path": dir.to_string_lossy() });
-                            reject(match e.kind() {
-                        std::io::ErrorKind::InvalidData => CoreError::new(
-                            "CONFLICT",
-                            e.to_string(),
-                        )
-                        .with_details(
-                            json!({ "path": dir.to_string_lossy(), "reason": "contentMismatch" }),
-                        ),
-                        std::io::ErrorKind::InvalidInput => {
-                            CoreError::new("INVALID_REQUEST", e.to_string()).with_details(at)
-                        }
-                        _ => CoreError::new("IO_ERROR", format!("{}: {e}", dir.display()))
-                            .with_details(at),
-                    })
-                        })?;
+                        .map_err(|e| reject(super::matte_sweep::sweep::place_error(dir)(e)))?;
                 encode(&json!({ "name": placed.name, "created": placed.created }))
             },
             || {},

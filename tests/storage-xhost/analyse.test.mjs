@@ -1,5 +1,5 @@
 // Self-test of the analyser on synthetic rounds: every detector must fire on a planted
-// fault and stay quiet on a clean round. Run: node --test tests/storage-xhost/
+// fault and stay quiet on a clean round. Run: node --test tests/storage-xhost/*.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analyseRound } from "./analyse.mjs";
@@ -68,6 +68,19 @@ test("overlapping hold windows on one host are a double holder", () => {
   const r = analyseRound([a, b, f, v]);
   assert.equal(r.counts.doubleHolders, 1);
   assert.equal(r.critical, true);
+});
+
+test("a segment named by its writer's device hash is that server's", () => {
+  const [a, b, f] = clean();
+  a.events.splice(1, 0, at(0.5, { ev: "opened", server: "A", deviceHash: "dev-A" }));
+  b.events.splice(1, 0, at(0.5, { ev: "opened", server: "B", deviceHash: "dev-B" }));
+  const v = verify([[1, "a1", "h-a1", 1], [2, "b1", "h-b1", 2]], [seg(1, "dev-A", [[1, "a1", "h-a1"]]), seg(2, "dev-B", [[2, "b1", "h-b1"]])]);
+  const r = analyseRound([a, b, f, v]);
+  assert.deepEqual(r.detail.epochReuse, []);
+  assert.equal(r.counts.doubleHolders, 0);
+  // A hash no node reported is still another writer.
+  const w = analyseRound([a, b, f, verify([[1, "a1", "h-a1", 1]], [seg(1, "dev-A", [[1, "a1", "h-a1"]]), seg(1, "dev-X", [[2, "x1", "h-x1"]])])]);
+  assert.ok(w.detail.epochReuse.some((x) => x.epoch === 1));
 });
 
 test("two servers at one epoch are a double holder from folder evidence alone", () => {

@@ -1,20 +1,30 @@
 // The Electron open-codecs ffmpeg of the harness (6F Decision 29, Task 20): downloads the
 // `ffmpeg-v<version>-<platform>-<arch>.zip` asset named in third_party/preview-tools.json from the
 // Electron release, checks the archive's SHA-256 and the extracted library's SHA-256 against the
-// records, and leaves the library in `<target>/electron-ffmpeg/` (never in the repository).
+// records, and leaves the library in `<target>/electron-ffmpeg/<release>/` (never in the repository).
 // `swappedElectron` then copies the installed Electron into `<target>/electron-open-codecs/` and
 // puts that library in place of the shipped one, so the harness can run Electron twice (default
 // build, open-codecs build) without touching `node_modules`.
 //
-// `<target>` is `FIN_PREVIEW_TARGET`, else `<repo>/target` (git-ignored). Test tooling only.
+// `<target>` is `FIN_PREVIEW_TARGET`, else `preview/` under the cache root of
+// scripts/cache-root.mjs (never inside the checkout). The library, verified by its SHA-256, is
+// shared there; the Electron copy (and Playwright's results, playwright.config.ts) go under
+// [`checkoutTarget`], which adds the checkout's id when the cache root is shared between
+// checkouts, so one checkout's rebuild never deletes the copy another's Electron runs from.
+// Test tooling only.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { cacheRoot, checkoutPart } from "./cache-root.mjs";
 
 export const repoRoot = () => resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const targetRoot = (root = repoRoot(), env = process.env) => resolve(env.FIN_PREVIEW_TARGET ?? join(root, "target"));
+export const targetRoot = (root = repoRoot(), env = process.env) => resolve(env.FIN_PREVIEW_TARGET ?? join(cacheRoot({ root, env }), "preview"));
+/** This checkout's own part of the target: `FIN_PREVIEW_TARGET`, else `preview/` under the
+ * cache root, with the checkout's id when that root is shared. */
+export const checkoutTarget = (root = repoRoot(), env = process.env) =>
+  resolve(env.FIN_PREVIEW_TARGET ?? checkoutPart("preview", { root, env }));
 export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function readRecords(root = repoRoot()) {
@@ -58,7 +68,9 @@ async function unzipLibrary(zipPath, libraryName, outDir, root) {
 /** Downloads (once), verifies and extracts the library; returns its path. */
 export async function fetchElectronFfmpeg({ root = repoRoot(), env = process.env, platform = process.platform, arch = process.arch, fetchImpl = fetch } = {}) {
   const asset = assetFor({ records: readRecords(root), platform, arch });
-  const dir = join(targetRoot(root, env), "electron-ffmpeg");
+  // Per release (the library name is the same in every release), so checkouts on different
+  // releases sharing the user cache never undo each other's download.
+  const dir = join(targetRoot(root, env), "electron-ffmpeg", asset.release);
   const lib = join(dir, asset.library);
   if (existsSync(lib)) {
     // A cached library is trusted only while it still equals the record.
@@ -109,7 +121,7 @@ export async function swappedElectron({ exe, root = repoRoot(), env = process.en
   const asset = assetFor({ records: readRecords(root), platform, arch });
   const lib = await fetchElectronFfmpeg({ root, env, platform, arch });
   const dist = distOf(exe, platform);
-  const copy = join(targetRoot(root, env), "electron-open-codecs");
+  const copy = join(checkoutTarget(root, env), "electron-open-codecs");
   const target = libraryPath(copy, platform, asset.library);
   const copied = join(copy, relative(dist, exe));
   if (!existsSync(copied) || !existsSync(target) || sha256Of(readFileSync(target)) !== asset.librarySha256) {

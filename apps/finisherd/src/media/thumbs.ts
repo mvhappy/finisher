@@ -25,6 +25,7 @@ import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
 import { beforeGpuJob, type CapabilitiesCache } from "./caps.ts";
 import { PROXY_WAIT_MS, type ProxyService } from "./proxy.ts";
+import { hostOf } from "./table-memory.ts";
 
 /** The most thumbnails one request asks for (fin-media's `MAX_THUMBS`). */
 export const MAX_THUMBS = 64;
@@ -141,7 +142,7 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
       };
       // Drawn on the pinned adapter (6D review S1), even when a proxy spared the report above.
       yield* beforeGpuJob(deps.capabilities, owner);
-      const job = yield* deps.engine.submit(owner, { kind: MEDIA_THUMBS, params, project: req.projectId, priority: "normal" });
+      const job = yield* deps.engine.submit(owner, { kind: MEDIA_THUMBS, params, project: req.projectId, priority: "normal", ...hostOf(src.tables) });
       if (!MAKING.has(job.state) && job.state !== "succeeded") return yield* Effect.fail(errorOf(job));
       if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROXY_WAIT_MS }).pipe(

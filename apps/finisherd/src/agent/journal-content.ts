@@ -18,6 +18,19 @@
 // whose base is not the turn it replayed just before, or whose rebuilt body's BLAKE3 is not the
 // turn's `bodyBlake3` (the unkeyed hash stored beside the content); `fin-dataset-inputs`'
 // `replay` is its Rust twin.
+//
+// Version 2 (#329; spec §12.4): images given to the model are blobs. `turnContent` finds each
+// `data:image/(png|webp);base64,<b64>` URL in the delta's text (`messages`, or `raw`), keeps
+// the base64 out as a blob of its decoded bytes (`image/png`, `image/webp`; the store keys it
+// by its keyed BLAKE3, so an image is stored once) and stores the text around it as chunks:
+//   {v: 2, from, baseTurnId?, messages: string[], images: number[], keys, rest}, or
+//   {v: 2, raw: string[], images: number[]}:
+// n images, n + 1 chunks; `images[i]` is the index, in the turn's `images` field (its blob
+// refs, each image once), of the image between chunk i and i + 1. Chunk + base64(blob) + chunk
+// is the v1 text byte for byte, so `bodyBlake3` still checks. Only canonical base64 (it
+// re-encodes to itself) of at most `BLOB_MAX` bytes with the media type's signature is taken;
+// anything else stays inline, as in v1. A turn with no image taken stays v1, byte for byte. A
+// reader drops any other version (the Rust reader of v1 drops v2: fail closed).
 import type { BlobRef, Body, StopReason } from "@finisher/core-types";
 import { blake3Hex } from "@finisher/fin-node";
 
@@ -81,6 +94,14 @@ export type MessagesDelta =
   | { readonly v: 1; readonly from: number; readonly baseTurnId?: string; readonly messages: string; readonly keys: string[]; readonly rest: string }
   | { readonly v: 1; readonly raw: string };
 
+/** A delta with its images cut out (`v: 2`, #329): text chunks around each image's base64. */
+export type ImageDelta =
+  | { readonly v: 2; readonly from: number; readonly baseTurnId?: string; readonly messages: string[]; readonly images: number[]; readonly keys: string[]; readonly rest: string }
+  | { readonly v: 2; readonly raw: string[]; readonly images: number[] };
+
+/** A turn's `messagesDelta` as the trace store holds it. */
+export type StoredDelta = MessagesDelta | ImageDelta;
+
 /** One exact request split for the trace store. */
 export interface SplitRequest {
   readonly delta: MessagesDelta;
@@ -126,21 +147,40 @@ export function splitRequest(request: string, previous: readonly unknown[], base
   return { delta: rebuilt?.body === request ? delta : { v: 1, raw: request }, system, tools, messages };
 }
 
-function rebuild(d: MessagesDelta, previous: readonly unknown[], system: string, tools: string): { body: string; messages: unknown[] } | undefined {
+/** A delta field's text: v1's as stored; v2's chunks with each image's base64 between them. */
+function textOf(d: StoredDelta, text: unknown, images: ReadonlyArray<Uint8Array | undefined>): string | undefined {
+  if (d.v === 1) return typeof text === "string" ? text : undefined;
+  if (d.v !== 2 || !Array.isArray(text) || !Array.isArray(d.images) || text.length !== d.images.length + 1) return undefined;
+  if (typeof text[0] !== "string") return undefined;
+  let out = text[0];
+  for (let i = 0; i < d.images.length; i++) {
+    const image = images[d.images[i]!];
+    if (image === undefined || typeof text[i + 1] !== "string") return undefined;
+    out += Buffer.from(image.buffer, image.byteOffset, image.byteLength).toString("base64") + (text[i + 1] as string);
+  }
+  return out;
+}
+
+function rebuild(d: StoredDelta, previous: readonly unknown[], system: string, tools: string, images: ReadonlyArray<Uint8Array | undefined> = []): { body: string; messages: unknown[] } | undefined {
+  if (d.v !== 1 && d.v !== 2) return undefined;
   if ("raw" in d) {
+    const raw = textOf(d, d.raw, images);
+    if (raw === undefined) return undefined;
     let body: unknown;
     try {
-      body = JSON.parse(d.raw);
+      body = JSON.parse(raw);
     } catch {
-      return { body: d.raw, messages: [] };
+      return { body: raw, messages: [] };
     }
     const all = isObject(body) && Array.isArray(body.messages) ? (body.messages as unknown[]) : [];
     const first = all[0];
-    return { body: d.raw, messages: isObject(first) && first.role === "system" ? all.slice(1) : all };
+    return { body: raw, messages: isObject(first) && first.role === "system" ? all.slice(1) : all };
   }
   if (d.from > previous.length) return undefined;
+  const text = textOf(d, d.messages, images);
+  if (text === undefined) return undefined;
   try {
-    const messages = [...previous.slice(0, d.from), ...(JSON.parse(d.messages) as unknown[])];
+    const messages = [...previous.slice(0, d.from), ...(JSON.parse(text) as unknown[])];
     const rest = JSON.parse(d.rest) as Json;
     const sys = JSON.parse(system) as unknown;
     const out: Json = {};
@@ -158,10 +198,12 @@ function rebuild(d: MessagesDelta, previous: readonly unknown[], system: string,
 /** One turn of the trace store as the replay reads it: its id, delta, blobs' text and `bodyBlake3`. */
 export interface ReplayTurn {
   readonly turnId: string;
-  readonly delta: MessagesDelta;
+  readonly delta: StoredDelta;
   readonly system: string;
   readonly tools: string;
   readonly bodyBlake3: string | undefined;
+  /** The bytes of the turn's `images` blobs, in its order (undefined: the blob is gone); a v2 delta reads them. */
+  readonly images?: ReadonlyArray<Uint8Array | undefined>;
 }
 
 /**
@@ -177,7 +219,7 @@ export function replayBodies(turns: ReadonlyArray<ReplayTurn>): Array<string | u
   return turns.map((t) => {
     const d = t.delta;
     const based = "raw" in d || d.from === 0 || (d.baseTurnId !== undefined && d.baseTurnId === previousTurnId);
-    const r = based ? rebuild(d, previous, t.system, t.tools) : undefined;
+    const r = based ? rebuild(d, previous, t.system, t.tools, t.images) : undefined;
     if (r === undefined || t.bodyBlake3 === undefined || hashOf(r.body) !== t.bodyBlake3) {
       previous = [];
       previousTurnId = undefined;
@@ -187,6 +229,92 @@ export function replayBodies(turns: ReadonlyArray<ReplayTurn>): Array<string | u
     previousTurnId = t.turnId;
     return r.body;
   });
+}
+
+// A turn's content -----------------------------------------------------------------------------
+
+/**
+ * What a `v: 2` delta cuts out: `data:image/<png|webp>;base64,<b64>` that is an image part's
+ * whole `url` string (`request.ts`), never a data URL in text or with escapes in it.
+ */
+const IMAGE_URL = /(?<="url":\s*")data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})(?=")/g;
+/** The base64 length of `BLOB_MAX` bytes: anything longer is too large, and is not decoded. */
+const B64_MAX = Math.ceil(BLOB_MAX / 3) * 4;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Whether `b` starts as a file of `kind` does (the PNG signature; `RIFF` … `WEBP`). */
+function signed(kind: string, b: Buffer): boolean {
+  if (kind === "png") return b.length > PNG_SIGNATURE.length && b.subarray(0, 8).equals(PNG_SIGNATURE);
+  return b.length > 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP";
+}
+
+/**
+ * `text` with its images taken out as blobs: the chunks around each, each one's index in
+ * `images` (an image the turn shows twice is attached once), and the blobs. Undefined when the
+ * store refused a blob (the turn goes without content).
+ */
+function extractImages(sink: BlobSink, text: string): { chunks: string[]; at: number[]; images: BlobRef[] } | undefined {
+  const chunks: string[] = [];
+  const at: number[] = [];
+  const images: BlobRef[] = [];
+  /** base64 → its index in `images`, or -1: it stays inline. */
+  const seen = new Map<string, number>();
+  let last = 0;
+  for (const m of text.matchAll(IMAGE_URL)) {
+    const b64 = m[2]!;
+    let i = seen.get(b64);
+    if (i === undefined) {
+      const bytes = b64.length > B64_MAX ? undefined : Buffer.from(b64, "base64");
+      i = -1;
+      if (bytes !== undefined && bytes.length <= BLOB_MAX && signed(m[1]!, bytes) && bytes.toString("base64") === b64) {
+        const r = sink.attachBlob(bytes, `image/${m[1]}`);
+        if (r === undefined) return undefined;
+        i = images.push(r.blob) - 1;
+      }
+      seen.set(b64, i);
+    }
+    if (i < 0) continue;
+    const start = m.index + m[0].length - b64.length;
+    chunks.push(text.slice(last, start));
+    at.push(i);
+    last = start + b64.length;
+  }
+  chunks.push(text.slice(last));
+  return { chunks, at, images };
+}
+
+/** An `agent.turn`'s content in the trace store (`journal.ts`). */
+export interface TurnContent {
+  readonly bodyBlake3: string;
+  readonly messagesDelta: Body;
+  readonly output: Body;
+  readonly system: Body;
+  readonly tools: Body;
+  /** The images the delta names (v2), each once; absent when it names none. */
+  readonly images?: BlobRef[];
+}
+
+/**
+ * The content of a turn whose `request` (the body as sent) was split as `split`: its images
+ * as blobs (v2 delta) or none (v1, unchanged), the delta and `response` inline or as blobs,
+ * the system message and tool definitions always blobs. Undefined when the store refused a
+ * blob (training went off meanwhile): the turn is recorded without content.
+ */
+export function turnContent(sink: BlobSink, request: string, response: unknown, split: SplitRequest): TurnContent | undefined {
+  const d = split.delta;
+  const x = extractImages(sink, "raw" in d ? d.raw : d.messages);
+  if (x === undefined) return undefined;
+  let delta: StoredDelta = d;
+  if (x.at.length > 0) {
+    delta =
+      "raw" in d
+        ? { v: 2, raw: x.chunks, images: x.at }
+        : { v: 2, from: d.from, ...(d.baseTurnId === undefined ? {} : { baseTurnId: d.baseTurnId }), messages: x.chunks, images: x.at, keys: d.keys, rest: d.rest };
+  }
+  const parts = [bodyOf(sink, delta), bodyOf(sink, response), blobOf(sink, split.system), blobOf(sink, split.tools)];
+  if (parts.some((p) => p === undefined)) return undefined;
+  const [messagesDelta, output, system, tools] = parts.map((p) => p!.body) as [Body, Body, Body, Body];
+  return { bodyBlake3: hashOf(request), messagesDelta, output, system, tools, ...(x.images.length === 0 ? {} : { images: x.images }) };
 }
 
 // The capture event ---------------------------------------------------------------------------
