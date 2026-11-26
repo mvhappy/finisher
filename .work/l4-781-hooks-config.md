@@ -8,10 +8,13 @@
 - New tests: test/hooks-dead-mount.test.ts; hooks-engine cost test adjusted (trusted dispatch is async).
 
 ## Next step
-- Run hooks-* and plugins-hooks tests; push; report to the L4 coordinator.
+- L4 coordinator review, then merge into sp4c-edit-breadth (closes #781).
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- tsc -p apps/finisherd: clean.
+- tsc -p apps/finisherd clean; gates file-size, module-escapes, strip-types, cloud-imports pass.
+- vitest: hooks-dead-mount, hooks-engine, hooks-config 64/64; hooks-review/context/session/chain/process/credential/jobs, plugins-hooks, plugin-hook-kind, media-render-hooks 185 passed, 4 skipped.
+- New tests fail on the old src (3/3), pass on the new.
+- Not run: Windows, macOS (dead-mount tests are POSIX-only: mkfifo).
