@@ -327,6 +327,8 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
     r = new Float32Array(QUANTUM);
     pair = new Float32Array(2 * QUANTUM);
     played = 0;
+    /** A failing mixer is reported once, not every quantum, until a plan or seek replaces it. */
+    failed = false;
 
     constructor(options: { processorOptions?: { status?: SharedArrayBuffer; capture?: SharedArrayBuffer; module?: WebAssembly.Module | ArrayBuffer; plan?: Record<string, unknown> } }) {
       super(options);
@@ -355,6 +357,7 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
             return;
           }
           case "plan": {
+            this.failed = false;
             const sources = (m.sources as { asset: string; channels: number; spans: SharedArrayBuffer[] }[]).map((s) => ({ asset: s.asset, channels: s.channels, spans: s.spans.map((b) => new PcmSpan(b)) }));
             this.sources = sources;
             this.core?.load(m.json as string, sources);
@@ -370,6 +373,7 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
             return;
           }
           case "seek":
+            this.failed = false;
             this.core?.seek(m.sample as number);
             if (this.play !== undefined) this.play.at = m.sample as number;
             return;
@@ -406,7 +410,10 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
       try {
         st = core.quantum(this.l, this.r, n);
       } catch (e) {
-        this.port.postMessage({ type: "error", error: e });
+        this.l.fill(0);
+        this.r.fill(0);
+        if (!this.failed) this.port.postMessage({ type: "error", error: e });
+        this.failed = true;
       }
       if (t !== undefined && this.status !== undefined && this.costs !== undefined) {
         const k = Atomics.add(this.status, COST_COUNT, 1);

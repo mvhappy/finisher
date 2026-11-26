@@ -9,3 +9,7 @@ export * from "./session/snapshot.ts";
 export * from "./session/cap-urls.ts";
 export * from "./rpc/wire.ts";
 export * from "./rpc/ws-client.ts";
+export * from "./audio/pcm-ring.ts";
+export * from "./audio/feeder.ts";
+export * from "./audio/worklet.ts";
+export * from "./audio/mix-ahead.ts";
