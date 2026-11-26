@@ -110,7 +110,7 @@ resolved! {
     }
 
     /// `caption.import`: the caption items made (`blocks` of them, overwriting), the words
-    /// read and an SRT's warnings.
+    /// read and an SRT's warnings, or the transcript they came from.
     CaptionImport {
         pub track: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
@@ -123,6 +123,12 @@ resolved! {
         pub blocks: usize,
         #[serde(default)]
         pub warnings: Option<Vec<SrtWarning>>,
+        /// `--from-transcript` (8C Task 20a): the clip and the transcript's words imported.
+        #[serde(default)]
+        pub from_transcript: Option<super::super::transcript::out::FromTranscript>,
+        /// `noop` when the clip shows no word (nothing imported).
+        #[serde(default)]
+        pub outcome: Option<String>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
     }
