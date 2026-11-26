@@ -92,7 +92,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PLUGINS_UNCONFINED", Unavailable),
     // Windows: the no-network firewall filter is not installed (#441): a warning too.
     Entry::typed::<SandboxNetworkUnfiltered>(F, Unavailable),
-    // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
+    // Retired (plan 7C Task 4): the launcher could not hide Unix sockets on this host. The
+    // seccomp filter now refuses them wherever the profile is enforced, so nothing sends it;
+    // kept so a reply from an older server still names a known code.
     Entry::open(F, "SANDBOX_SOCKETS_EXPOSED", Unavailable),
     Entry::open(F, "TOOL_TIMEOUT", Unavailable),
     Entry::open(F, "HOOK_TIMEOUT", Unavailable),

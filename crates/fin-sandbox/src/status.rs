@@ -79,7 +79,7 @@ pub enum NetworkFilter {
 #[schemars(rename = "SandboxNamespaces")]
 pub enum Namespaces {
     Available,
-    /// Today's behaviour (Landlock alone), with `SANDBOX_SOCKETS_EXPOSED`.
+    /// No namespace: the seccomp filter alone refuses Unix sockets (plan 7C Task 4); no warning.
     Unavailable {
         reason: String,
     },
