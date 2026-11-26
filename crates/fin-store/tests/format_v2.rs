@@ -366,37 +366,50 @@ fn reads_v1_and_v2_segments() {
 
 #[test]
 fn pack_version_is_highest_of_contents() {
-    // One segment per step: `e` an edit (format 1), `k` a checkpoint (format 2).
+    // One segment per step: `e` an edit (format 1), `k` a checkpoint (format 2); `|` compacts.
+    // Every pack's versions, by first seq.
     let pack_versions = |steps: &str| {
         let e = env();
         let mut a = e.create("a");
-        for (i, step) in steps.chars().enumerate() {
-            if step == 'k' {
-                a.checkpoint(CheckpointReq {
-                    tx_id: format!("k{i}"),
-                    author: "test".into(),
-                    branch: MAIN.into(),
-                    name: format!("cut{i}"),
-                    dry_run: false,
-                    args_hash: None,
-                })
-                .unwrap();
-            } else {
-                commit(
-                    &mut a,
-                    &format!("t{i}"),
-                    vec![asset(&format!("/m/{i}.mov"))],
-                );
+        a.set_compaction_grace_for_test(std::time::Duration::ZERO);
+        let mut written = 0;
+        for (i, step) in format!("{steps}|").chars().enumerate() {
+            match step {
+                '|' => {
+                    // Phase 1, then (no grace) phase 2, which a next phase 1 waits for.
+                    for _ in 0..2 {
+                        written += a.compact(true).unwrap().packs_written as usize;
+                    }
+                }
+                'k' => {
+                    a.checkpoint(CheckpointReq {
+                        tx_id: format!("k{i}"),
+                        author: "test".into(),
+                        branch: MAIN.into(),
+                        name: format!("cut{i}"),
+                        dry_run: false,
+                        args_hash: None,
+                    })
+                    .unwrap();
+                }
+                _ => {
+                    commit(
+                        &mut a,
+                        &format!("t{i}"),
+                        vec![asset(&format!("/m/{i}.mov"))],
+                    );
+                }
             }
-            assert_eq!(e.flush(&mut a), 1);
+            if step != '|' {
+                assert_eq!(e.flush(&mut a), 1);
+            }
         }
-        let r = a.compact(true).unwrap();
         let packs: Vec<(u32, u32)> = segments(&e.dir)
             .iter()
             .filter(|s| s.2.header.pack)
             .map(|s| versions(&s.2))
             .collect();
-        assert_eq!(r.packs_written as usize, packs.len(), "{r:?}");
+        assert_eq!(written, packs.len());
         packs
     };
     assert_eq!(pack_versions("ee"), [(1, 1)]);
@@ -404,6 +417,10 @@ fn pack_version_is_highest_of_contents() {
     assert_eq!(pack_versions("eek"), [(1, 1)]);
     // From a raise on, a pack is the highest of its contents.
     assert_eq!(pack_versions("ekee"), [(2, 2)]);
+    // A checkpoint once the chain is at format 2 raises nothing: the run goes on.
+    assert_eq!(pack_versions("ekeek"), [(2, 2)]);
+    // After a pack, a run starts from the chain's version, so nothing after it is stranded.
+    assert_eq!(pack_versions("ekee|ek"), [(2, 2), (2, 2)]);
 }
 
 #[test]

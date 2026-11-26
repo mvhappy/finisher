@@ -16,6 +16,8 @@ pub(super) struct Prep {
     branch_record: Option<String>,
     pub(super) project_id: String,
     server_id: String,
+    /// What the branch's records before this segment need ([`Prep::after`]).
+    chain_need: u32,
 }
 
 impl Prep {
@@ -47,7 +49,15 @@ impl Prep {
             branch_record,
             project_id: store.project_id.clone(),
             server_id: store.server_id.clone(),
+            chain_need: 0,
         })
+    }
+
+    /// The same, after a chain whose records need `minReaderVersion` `need`
+    /// (`rows::chain_need`): [`Prep::encode`] cuts only where a record needs more.
+    pub(super) fn after(mut self, need: u32) -> Prep {
+        self.chain_need = need;
+        self
     }
 
     /// The same, encoding as `writer` with no collision salt: how a lost segment is
@@ -100,9 +110,11 @@ impl Prep {
     }
 
     /// Encodes the next segment from `rows`: as many as fit the caps, at least one, and none
-    /// from the first that raises the segment's `minReaderVersion` on (#59): the records before
-    /// it go out as their own lower-version segment, which an older follower can still read.
-    /// A record after a raise that needs no more stays (that reader stops at the raise anyway).
+    /// from the first that raises the chain's `minReaderVersion` on (#59): one that needs more
+    /// than the chain's records so far ([`Prep::after`]) and the segment's before it. The
+    /// records before it go out as their own lower-version segment, which an older follower
+    /// can still read. Once the chain needs a version, nothing is cut for it again, and a
+    /// record after a raise that needs no more stays (an older reader stops at the raise).
     pub(super) fn encode(
         &self,
         branch: &str,
@@ -111,7 +123,7 @@ impl Prep {
         prev: Option<String>,
     ) -> Result<Attempt, StoreError> {
         let n = if segment::cuts_at_raise() {
-            first_raise(branch, &rows[..rows.len().min(segment::max_records())])
+            first_raise(branch, self.chain_need, &rows[..fit(rows)])
         } else {
             rows.len()
         };
@@ -135,21 +147,10 @@ impl Prep {
             branch_record,
             project_id,
             server_id,
+            chain_need: _,
         } = self;
         let salt = *salt;
-        let mut n = 0;
-        let mut body = 0;
-        for row in rows {
-            let line = row.bytes.len() + 1;
-            if n > 0
-                && (n == segment::max_records()
-                    || body + line + segment::FRAME_RESERVE > segment::MAX_BYTES)
-            {
-                break;
-            }
-            n += 1;
-            body += line;
-        }
+        let mut n = fit(rows);
         loop {
             let chunk = &rows[..n];
             let first = chunk[0].seq;
@@ -225,19 +226,34 @@ impl Prep {
     }
 }
 
-/// The index of the first row of `rows` whose `minReaderVersion` alone is above the first
-/// row's (`rows.len()` when none is); never 0, so a segment holds at least one record. The
-/// first row's is the most of those before the raise, so it is the segment's version.
-fn first_raise(branch: &str, rows: &[Row]) -> usize {
-    let need = |r: &Row| segment::version_for_branch(branch, &[r.bytes.as_slice()]).1;
-    let most = rows.first().map_or(0, need);
-    for (i, row) in rows.iter().enumerate().skip(1) {
-        let v = need(row);
-        if v > most {
-            return i;
+/// How many of `rows` fit one segment's caps (records and bytes, frame included): at least one.
+fn fit(rows: &[Row]) -> usize {
+    let (mut n, mut body) = (0, 0);
+    for row in rows {
+        let line = row.bytes.len() + 1;
+        if n > 0
+            && (n == segment::max_records()
+                || body + line + segment::FRAME_RESERVE > segment::MAX_BYTES)
+        {
+            break;
         }
+        n += 1;
+        body += line;
     }
-    rows.len()
+    n
+}
+
+/// The index of the first row of `rows` (after the first) whose `minReaderVersion` alone is
+/// above both `chain` (what the records before `rows` need) and the first row's: the first
+/// that raises the chain's version (`rows.len()` when none does). Never 0, so a segment holds
+/// at least one record; a raise at the first row is already a segment boundary.
+fn first_raise(branch: &str, chain: u32, rows: &[Row]) -> usize {
+    let need = |r: &Row| segment::version_for_branch(branch, &[r.bytes.as_slice()]).1;
+    let most = rows.first().map_or(0, need).max(chain);
+    rows.iter()
+        .skip(1)
+        .position(|r| need(r) > most)
+        .map_or(rows.len(), |i| i + 1)
 }
 
 /// A segment already in `dir` that holds exactly our next records from the same predecessor:

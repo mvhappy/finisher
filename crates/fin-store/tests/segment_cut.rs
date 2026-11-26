@@ -1,7 +1,8 @@
-//! Export cuts a segment before the first record that raises `minReaderVersion` (#59; sub-project
-//! 4 spec §4.8 item 3): the records before it go out as their own lower-version segment, so an
-//! older follower reads them and stops at the first file it cannot read. Records after a raise
-//! that need no more stay in its segment; an older reader stops there anyway.
+//! Export cuts a segment before a record that raises the chain's `minReaderVersion` (#59;
+//! sub-project 4 spec §4.8 item 3): the records before it go out as their own lower-version
+//! segment, so an older follower reads them and stops at the first file it cannot read. Each
+//! version is cut for once: records after a raise that need no more stay in its segment, and a
+//! chain already at a version is not cut for it again (no older reader gets that far).
 
 mod integration_support;
 
@@ -117,7 +118,9 @@ fn every_raise_in_a_batch_is_cut() {
     let e = env();
     let mut a = e.create("a");
     edits(&mut a, "n", 2);
-    // Exported on its own, so `main`'s next batch starts edit-only.
+    e.flush(&mut a);
+    // One batch on `main`: edits, a `branch` record (format 2), an edit, a `drop` (format 3).
+    edits(&mut a, "p", 2);
     let br = a
         .create_branch(BranchCreate {
             tx_id: "b".into(),
@@ -147,10 +150,6 @@ fn every_raise_in_a_batch_is_cut() {
         ops: vec![insert(0, &a1)],
     })
     .unwrap();
-    e.flush(&mut a);
-    let before = shape(&e.dir).len();
-    edits(&mut a, "p", 2);
-    checkpoint(&mut a, "k");
     edits(&mut a, "q", 1);
     a.drop(DropReq {
         tx_id: "d".into(),
@@ -166,10 +165,46 @@ fn every_raise_in_a_batch_is_cut() {
     .unwrap();
     edits(&mut a, "r", 2);
     e.flush(&mut a);
-    let got = shape(&e.dir).split_off(before);
-    let mut v2 = vec!["k".to_string()];
+    let got = shape(&e.dir).split_off(1);
+    let mut v2 = vec!["b".to_string()];
     v2.extend(ids("q", 1));
     let mut v3 = vec!["d".to_string()];
     v3.extend(ids("r", 2));
     assert_eq!(got, [((1, 1), ids("p", 2)), ((2, 2), v2), ((3, 3), v3)]);
+}
+
+#[test]
+fn no_cut_once_the_chain_needs_that_version() {
+    let e = env();
+    let mut a = e.create("a");
+    edits(&mut a, "n", 2);
+    checkpoint(&mut a, "k1");
+    e.flush(&mut a);
+    assert_eq!(
+        shape(&e.dir),
+        [((1, 1), ids("n", 2)), ((2, 2), vec!["k1".to_string()])]
+    );
+    // An edit-only batch is format 1 again (its version follows its content)…
+    edits(&mut a, "p", 1);
+    assert_eq!(e.flush(&mut a), 1);
+    assert_eq!(shape(&e.dir)[2], ((1, 1), ids("p", 1)));
+    // …but a later checkpoint raises nothing: the chain already needs format 2, so an older
+    // reader stopped at `k1`, and the batch is one segment.
+    edits(&mut a, "q", 2);
+    checkpoint(&mut a, "k2");
+    edits(&mut a, "r", 1);
+    assert_eq!(e.flush(&mut a), 1);
+    let mut one = ids("q", 2);
+    one.push("k2".into());
+    one.extend(ids("r", 1));
+    assert_eq!(shape(&e.dir)[3], ((2, 2), one));
+    // Reopened (a cold cache), it cuts the same way.
+    a.close().unwrap();
+    let mut b = e.open("a");
+    edits(&mut b, "s", 1);
+    checkpoint(&mut b, "k3");
+    e.flush(&mut b);
+    let mut two = ids("s", 1);
+    two.push("k3".into());
+    assert_eq!(shape(&e.dir)[4], ((2, 2), two));
 }

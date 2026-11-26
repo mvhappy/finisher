@@ -1,5 +1,7 @@
 //! The `txs` and `segments` rows export reads and writes.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
@@ -215,4 +217,70 @@ pub(super) fn still_pending(
     }
     // A broken chain is reported by the next pass's plan; here it only means "changed".
     Ok(prev_segment(conn, branch, a.first_seq).ok().as_ref() == Some(&a.prev))
+}
+
+/// The highest `minReaderVersion` a branch's records through seq `through` need, cached
+/// against the `txHash` there (which commits to every record before it).
+#[derive(Debug, Clone)]
+pub(crate) struct ChainNeed {
+    through: u64,
+    tx_hash: String,
+    need: u32,
+}
+
+/// The highest `minReaderVersion` the records of `branch` before seq `first` need (at least
+/// [`segment::floor_for_branch`]): what the chain's files so far need, from the stored records
+/// alone, so every host computes the same (#59). Read once per branch and then only past the
+/// cached point, while the record there is unchanged.
+pub(super) fn chain_need(
+    conn: &Connection,
+    cache: &mut HashMap<String, ChainNeed>,
+    branch: &str,
+    first: u64,
+) -> Result<u32, StoreError> {
+    let through = first.saturating_sub(1);
+    let hash_at = |seq: u64| -> Result<Option<String>, StoreError> {
+        Ok(conn
+            .query_row(
+                "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = ?2",
+                params![branch, to_i64(seq)?],
+                |r| r.get(0),
+            )
+            .optional()?)
+    };
+    let (mut from, mut need) = (0, segment::floor_for_branch(branch));
+    if let Some(c) = cache.get(branch)
+        && c.through <= through
+        && hash_at(c.through)?.as_deref() == Some(c.tx_hash.as_str())
+    {
+        (from, need) = (c.through, c.need);
+    }
+    if through > from {
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT kind FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3",
+        )?;
+        let kinds = stmt.query_map(params![branch, to_i64(from)?, to_i64(through)?], |r| {
+            r.get::<_, String>(0)
+        })?;
+        for kind in kinds {
+            let kind = serde_json::from_value(json!(kind?)).ok();
+            need = need.max(segment::reader_version_of(branch, kind));
+        }
+    }
+    match hash_at(through)? {
+        Some(tx_hash) => {
+            cache.insert(
+                branch.to_string(),
+                ChainNeed {
+                    through,
+                    tx_hash,
+                    need,
+                },
+            );
+        }
+        None => {
+            cache.remove(branch);
+        }
+    }
+    Ok(need)
 }

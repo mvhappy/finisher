@@ -14,8 +14,8 @@
 //! format 3 (`minReaderVersion` 3). So a re-export is byte-identical, a 4A follower keeps
 //! following until a 4B kind is used, and a 4C one until a `drop` is (it then opens the
 //! project read-only, `NEWER_FORMAT`). Readers accept all three. Export cuts a segment before
-//! the first record that raises its version (#59), so the records before it reach that older
-//! follower, and compaction never packs across such a cut.
+//! the record that raises the chain's version (#59, once per version), so the records before
+//! it reach that older follower, and compaction never packs across such a cut.
 //!
 //! Decoding tells a file that has not fully arrived ([`SegError::Incomplete`]: retried on the
 //! next poll) from a damaged one ([`SegError::Corrupt`]). A truncated file is always
@@ -200,6 +200,25 @@ pub fn version_for_branch(branch: &str, records: &[&[u8]]) -> (u32, u32) {
         (DROP_VERSION, DROP_VERSION)
     } else {
         (FORMAT_VERSION, MIN_READER_VERSION)
+    }
+}
+
+/// The `minReaderVersion` a single record of `kind` (`None`: unreadable) needs on `branch`, as
+/// [`version_for_branch`] counts it: 3 for a `drop`, 1 for an `edit` on `main`, else 2.
+pub(crate) fn reader_version_of(branch: &str, kind: Option<fin_core::RecordKind>) -> u32 {
+    match kind {
+        Some(fin_core::RecordKind::Drop) => DROP_VERSION,
+        Some(k) if branch == crate::MAIN && k.is_4a() => EDIT_ONLY_VERSION,
+        _ => MIN_READER_VERSION,
+    }
+}
+
+/// The least any segment of `branch` is: 1 on `main`, 2 on a 4B branch.
+pub(crate) fn floor_for_branch(branch: &str) -> u32 {
+    if branch == crate::MAIN {
+        EDIT_ONLY_VERSION
+    } else {
+        MIN_READER_VERSION
     }
 }
 
