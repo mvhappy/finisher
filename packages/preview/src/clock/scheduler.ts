@@ -8,10 +8,11 @@
  * const s = new Scheduler({ fps, audio, display, displayIntervalMs });
  * //   fps: the timeline's Rational rate; audio: anything with getOutputTimestamp() (an AudioContext);
  * //   display: displayConstantsFor(detectDisplayPlatform(navigator)); displayIntervalMs: the
- * //   nominal refresh interval (used until rAF cadence is measured, and for scan-out).
- * s.play(startContextTime) // the audio side starts the current position() at this context time
- * s.pause()                // holds the shown frame; position() becomes its exact time
- * s.seek(t)                // exact Rational position; while playing, waits for the next play()
+ * //   display refresh interval (the nearest-frame window and scan-out; rAF cadence is measured
+ * //   separately, for pacing and late frames).
+ * s.play(startContextTime, now) // the audio side starts the current position() at this context time
+ * s.pause(now)             // holds the frame heard now; position() becomes its exact time
+ * s.seek(t, now)           // exact Rational position; while playing, waits for the next play()
  * s.setAudioStalled(b, now)// the audio side's underrun signal (Decision 14): video holds
  * const k = s.tick(rafTs)  // per rAF → { frame, time, seconds, state, probe, … }
  * if (k.probe !== null) probeHost.insert(k.probe); // its entry → s.presented(id, presentationTime)
@@ -21,6 +22,12 @@
  * `tick` returns the frame to draw this rAF: `time` is the Rational the player evaluates
  * (`Session.frame(timeline, time)`); `state` is `paused`, `waiting` (playing, audio not started),
  * `playing` or `stalled`.
+ *
+ * It runs on the **main thread**: `AudioContext.getOutputTimestamp()` and Element Timing exist
+ * only there. The probe measures the DOM paint path (a text element painted by the document's
+ * compositor frame), not the render worker's `OffscreenCanvas` path; relating the two (the canvas
+ * is committed in the same compositor frame or not) is the player's concern (Task 16), which
+ * passes the worker the `Tick` it computed here.
  */
 import type { Rational } from "@finisher/core-types";
 import { displayNotice, type DisplayConstant, type DisplayUnmeasuredNotice } from "./display-constants.ts";
@@ -198,7 +205,7 @@ export interface Tick {
   displayAtMs: number;
   /** The measured rAF cadence (or the injected interval until measured), ms. */
   cadenceMs: number;
-  /** The nearest-frame window: half the cadence, ms. */
+  /** The nearest-frame window: half the display refresh interval, ms. */
   windowMs: number;
   /** A probe id to insert with this frame, or null. */
   probe: number | null;
@@ -209,6 +216,8 @@ export interface SchedulerReport {
   /** rAF → glass: probe median − platform offset + scan-out + panel response, ms. */
   displayDelayMs: number;
   probes: number;
+  /** Probe entries with no `presentationTime` (an older Chromium): ignored, never `renderTime`. */
+  probesWithoutPresentationTime: number;
   cadenceMs: number;
   lateFrames: number;
   stalls: number;
@@ -243,26 +252,30 @@ export class Scheduler {
   }
 
   /** The audio side will play `position()` from context time `startContextTime` (s). */
-  play(startContextTime: number): void {
-    if (this.#playing && this.#startCtx !== undefined) this.#freeze();
+  play(startContextTime: number, nowMs: number): void {
+    this.#freeze(nowMs);
     this.#playing = true;
     this.#startCtx = startContextTime;
     this.#audio.reset();
+    this.#probe.restart(); // re-measure the pipeline depth on the first rAF of the new run
   }
 
-  pause(): void {
-    if (this.#playing && this.#startCtx !== undefined) this.#freeze();
+  /** Holds the frame of the audio heard at `nowMs` (not the last tick's, which may be stale). */
+  pause(nowMs: number): void {
+    this.#freeze(nowMs);
+    this.#endStall(nowMs);
     this.#playing = false;
     this.#startCtx = undefined;
     this.#audio.reset();
   }
 
   /** An exact position. While playing, the scheduler waits for the audio side's next `play`. */
-  seek(t: Rational): void {
+  seek(t: Rational, nowMs: number): void {
     parseQ(t);
     this.#pos = t;
     this.#startCtx = undefined;
     this.#last = undefined;
+    this.#endStall(nowMs);
     this.#audio.reset();
   }
 
@@ -275,10 +288,16 @@ export class Scheduler {
     if (stalled && this.#stalledSince === undefined) {
       this.#stalledSince = atMs;
       this.#stalls += 1;
-    } else if (!stalled && this.#stalledSince !== undefined) {
-      this.#stalledMs += Math.max(0, atMs - this.#stalledSince);
-      this.#stalledSince = undefined;
+    } else if (!stalled) {
+      this.#endStall(atMs);
     }
+  }
+
+  /** A seek or pause ends a stall too: the audio side restarts from a new position. */
+  #endStall(atMs: number): void {
+    if (this.#stalledSince === undefined) return;
+    this.#stalledMs += Math.max(0, atMs - this.#stalledSince);
+    this.#stalledSince = undefined;
   }
 
   /** A probe's Element Timing `presentationTime` (from `attachElementTimingProbe`). */
@@ -286,12 +305,17 @@ export class Scheduler {
     this.#probe.presented(id, presentationTime);
   }
 
+  /** A probe entry without `presentationTime` (ignored: the offsets are against it); counted. */
+  probeUnusable(id: number): void {
+    this.#probe.unusable(id);
+  }
+
   /** A new nominal display interval (the window moved to another screen). */
   setDisplayInterval(ms: number): void {
     this.#nominalMs = ms;
   }
 
-  /** The exact position: the seek target, or the last shown frame's time once paused. */
+  /** The exact position: the seek target, or the frame heard at the pause. */
   position(): Rational {
     return this.#pos;
   }
@@ -302,7 +326,8 @@ export class Scheduler {
     this.#cadence.push(rafTs, running && this.#stalledSince === undefined);
     const probe = this.#probe.onRaf(rafTs);
     const cadenceMs = this.#cadence.median() ?? this.#nominalMs;
-    const base = { displayAtMs: rafTs + this.#delayMs(), cadenceMs, windowMs: cadenceMs / 2, probe };
+    // §27.2: the window is half the **display** refresh interval; cadence paces and counts late frames.
+    const base = { displayAtMs: rafTs + this.#delayMs(), cadenceMs, windowMs: this.#nominalMs / 2, probe };
 
     let tick: Tick;
     if (!running) {
@@ -317,7 +342,7 @@ export class Scheduler {
       } else {
         const p = parseQ(this.#pos);
         const seconds = Number(p.n) / Number(p.d) + (ctx - this.#startCtx!);
-        const frame = Math.max(nearestFrame(seconds, this.#fpsText, cadenceMs), frameOf(p, this.#fps));
+        const frame = Math.max(nearestFrame(seconds, this.#fpsText, this.#nominalMs), frameOf(p, this.#fps));
         tick = { frame, time: frameTime(frame, this.#fps), seconds, state: "playing", ...base };
       }
     }
@@ -331,6 +356,7 @@ export class Scheduler {
       display: this.#display,
       displayDelayMs: this.#delayMs(),
       probes: this.#probe.count,
+      probesWithoutPresentationTime: this.#probe.unusableCount,
       cadenceMs: this.#cadence.median() ?? this.#nominalMs,
       lateFrames: this.#cadence.late,
       stalls: this.#stalls,
@@ -354,8 +380,17 @@ export class Scheduler {
     return { frame: frameOf(p, this.#fps), time: this.#pos, seconds: Number(p.n) / Number(p.d) };
   }
 
-  /** Playing → held: the last shown frame's exact time becomes the position. */
-  #freeze(): void {
-    if (this.#last !== undefined) this.#pos = this.#last.time;
+  /**
+   * Playing → held: the frame of the audio heard at `nowMs` becomes the position. Read from the
+   * audio clock, not the last tick, which is stale after a long rAF gap (a hidden tab).
+   */
+  #freeze(nowMs: number): void {
+    if (!this.#playing || this.#startCtx === undefined) return;
+    const ctx = this.#audio.at(nowMs);
+    if (ctx === undefined || ctx < this.#startCtx) return;
+    const p = parseQ(this.#pos);
+    const seconds = Number(p.n) / Number(p.d) + (ctx - this.#startCtx);
+    const frame = Math.max(nearestFrame(seconds, this.#fpsText, this.#nominalMs), frameOf(p, this.#fps));
+    this.#pos = frameTime(frame, this.#fps);
   }
 }

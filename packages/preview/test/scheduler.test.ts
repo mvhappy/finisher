@@ -11,8 +11,12 @@ import { AudioClock, Scheduler, nearestFrame, type AudioClockSource } from "../s
 /** A display constant with no correction and no panel term, so a test sees only the rule it checks. */
 const BARE: DisplayConstant = { os: "linux", browser: "chromium", offsetMs: 0, measured: true, scanOutFraction: 0, panelResponseMs: 0, panelVerified: true };
 
-/** A fake audio context: audio plays from context time `startCtx` at perf time `startMs`, rate 1. */
-function fakeAudio(opts: { startMs: number; startCtx?: number; stepMs?: number; outputLatency?: number; echoQueryTime?: boolean }) {
+/**
+ * A fake audio context: context time `startCtx` is rendered at perf time `startMs`, rate 1, and is
+ * heard `latencyMs` later; `getOutputTimestamp` reports what is heard (it includes the latency, as
+ * CoreAudio and WASAPI do, arch §27.2), while `outputLatency` is a separate field.
+ */
+function fakeAudio(opts: { startMs: number; startCtx?: number; stepMs?: number; latencyMs?: number; outputLatency?: number; echoQueryTime?: boolean }) {
   const clock = { now: opts.startMs };
   const startCtx = opts.startCtx ?? 0;
   const truth = (ms: number) => startCtx + (ms - opts.startMs) / 1000;
@@ -23,7 +27,7 @@ function fakeAudio(opts: { startMs: number; startCtx?: number; stepMs?: number; 
       const step = opts.stepMs ?? 0;
       const at = step > 0 ? opts.startMs + Math.floor((clock.now - opts.startMs) / step) * step : clock.now;
       // A stepped clock either reports the step's own time (consistent pair) or, worse, the query time.
-      return { contextTime: truth(at), performanceTime: opts.echoQueryTime ? clock.now : at };
+      return { contextTime: truth(at - (opts.latencyMs ?? 0)), performanceTime: opts.echoQueryTime ? clock.now : at };
     },
   };
   return { clock, truth, src };
@@ -111,14 +115,34 @@ describe("PresentationProbe", () => {
       disconnect() {}
     }
     const got: [number, number][] = [];
-    const host = attachElementTimingProbe({ document: doc as never, PerformanceObserver: FakeObserver as never, onPresented: (id, t) => got.push([id, t]) });
+    const unusable: number[] = [];
+    const host = attachElementTimingProbe({
+      document: doc as never,
+      PerformanceObserver: FakeObserver as never,
+      onPresented: (id, t) => got.push([id, t]),
+      onUnusable: (id) => unusable.push(id),
+    });
     host.insert(7);
-    expect(appended).toHaveLength(1);
+    host.insert(8);
+    expect(appended).toHaveLength(2);
     expect(appended[0]!.attrs.elementtiming).toBe("fin-probe-7");
     cb!({ getEntries: () => [{ identifier: "fin-probe-7", presentationTime: 123.5, renderTime: 120 }, { identifier: "other", renderTime: 1 }] });
     expect(got).toEqual([[7, 123.5]]);
     expect(appended[0]!.removed).toBe(true);
+    // No presentationTime: ignored (never renderTime, which the offsets were not measured against).
+    cb!({ getEntries: () => [{ identifier: "fin-probe-8", renderTime: 140 }] });
+    expect(got).toEqual([[7, 123.5]]);
+    expect(unusable).toEqual([8]);
+    expect(appended[1]!.removed).toBe(true);
     host.close();
+
+    // The scheduler counts such probes in its report and keeps them out of the median.
+    const { src } = fakeAudio({ startMs: 0 });
+    const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 10 });
+    const id = s.tick(0).probe!;
+    s.probeUnusable(id);
+    s.presented(id, 50);
+    expect(s.report()).toMatchObject({ probes: 0, probesWithoutPresentationTime: 1 });
   });
 });
 
@@ -150,27 +174,35 @@ describe("display constants", () => {
 
 describe("Scheduler", () => {
   it("never_adds_output_latency", () => {
-    const targets = [0, 0.25].map((outputLatency) => {
-      const { clock, src } = fakeAudio({ startMs: 1000, outputLatency });
-      const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
-      s.play(0);
-      const out: number[] = [];
-      for (let t = 1000; t < 1500; t += 1000 / 60) {
+    // 250 ms of output latency: context time 0 is rendered at perf 1000 and heard at 1250, and
+    // getOutputTimestamp already says so. outputLatency reports the same 250 ms (or nothing).
+    const run = (outputLatency: number) => {
+      const { clock, src } = fakeAudio({ startMs: 1000, latencyMs: 250, outputLatency });
+      const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 10 });
+      s.play(0, 1000);
+      const out = new Map<number, { seconds: number; state: string }>();
+      for (let t = 1000; t <= 1600; t += 10) {
         clock.now = t;
-        out.push(s.tick(t).seconds);
+        out.set(t, s.tick(t));
       }
       return out;
-    });
-    expect(targets[1]).toEqual(targets[0]);
-    // And the target is the audio heard at display time (here: the rAF itself), not that minus a latency.
-    expect(targets[0]![12]).toBeCloseTo((12 * 1000) / 60 / 1000, 9);
+    };
+    const withField = run(0.25);
+    const without = run(0);
+    expect([...withField.values()]).toEqual([...without.values()]);
+    // Before 1250 nothing is heard yet; after, the target is what is heard at display time (the rAF
+    // here): at 1500 that is 0.25 s. Subtracting outputLatency again would give 0 s.
+    expect(withField.get(1200)!.state).toBe("waiting");
+    expect(withField.get(1500)).toMatchObject({ state: "playing" });
+    expect(withField.get(1500)!.seconds).toBeCloseTo(0.25, 9);
+    expect(withField.get(1600)!.seconds).toBeCloseTo(0.35, 9);
   });
 
   it("display time adds the probe median, the platform correction, scan-out and panel response", () => {
     const { clock, src } = fakeAudio({ startMs: 1000 });
     const display: DisplayConstant = { ...BARE, offsetMs: 1.75, scanOutFraction: 0.5, panelResponseMs: 5 };
     const s = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: 10 });
-    s.play(0);
+    s.play(0, 1000);
     clock.now = 1000;
     const first = s.tick(1000);
     expect(first.probe).toBe(0);
@@ -199,22 +231,22 @@ describe("Scheduler", () => {
     // The scheduler uses the display interval, and its tick names the frame's exact time.
     const { clock, src } = fakeAudio({ startMs: 1000 });
     const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: hz144 });
-    s.play(0);
+    s.play(0, 1000);
     clock.now = 1029.9;
     const a = s.tick(1029.9);
     expect(a.windowMs).toBeCloseTo(hz144 / 2, 9);
     expect(a.frame).toBe(1);
     expect(a.time).toBe("1/30");
     clock.now = 1029.8;
-    s.seek("0");
-    s.play(0);
+    s.seek("0", 1029.8);
+    s.play(0, 1029.8);
     expect(s.tick(1029.8).frame).toBe(0);
   });
 
   it("cadence_follows_measured_raf", () => {
     const { clock, src } = fakeAudio({ startMs: 0 });
     const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
-    s.play(0);
+    s.play(0, 0);
     expect(s.tick(0).cadenceMs).toBeCloseTo(1000 / 60, 9); // nothing measured yet: the injected interval
     const interval = 1000 / 53; // the compositor fell to 53 Hz under contention
     let last = s.tick(0);
@@ -222,12 +254,25 @@ describe("Scheduler", () => {
       clock.now = i * interval;
       last = s.tick(i * interval);
     }
+    // Pacing follows the measured 53 Hz; the nearest-frame window stays half the 60 Hz *display*
+    // interval (8.33 ms, §27.2), not half the cadence (9.43 ms).
     expect(last.cadenceMs).toBeCloseTo(interval, 6);
-    expect(last.windowMs).toBeCloseTo(interval / 2, 6);
     expect(s.report().cadenceMs).toBeCloseTo(interval, 6);
-    // A frame 3.47 ms before its start is not shown early at 53 Hz… but within 9.43 ms it is.
-    expect(nearestFrame(0.0333 - 0.009, "30", last.cadenceMs)).toBe(1);
-    expect(nearestFrame(0.0333 - 0.010, "30", last.cadenceMs)).toBe(0);
+    expect(last.windowMs).toBeCloseTo(1000 / 120, 6);
+    expect(last.frame).toBe(nearestFrame(last.seconds, "30", 1000 / 60));
+    // A target 9 ms before frame 1 is inside half the cadence but outside half the display interval.
+    const a2 = fakeAudio({ startMs: 1000 }); // audio starts after the cadence is measured
+    const s2 = new Scheduler({ fps: "30", audio: a2.src, display: BARE, displayIntervalMs: 1000 / 60 });
+    s2.play(0, 0);
+    for (let i = 0; i < 20; i++) {
+      a2.clock.now = i * interval;
+      s2.tick(i * interval);
+    }
+    expect(s2.report().cadenceMs).toBeCloseTo(interval, 6);
+    a2.clock.now = 1000 + 1000 / 30 - 9;
+    expect(s2.tick(a2.clock.now).frame).toBe(0);
+    a2.clock.now = 1000 + 1000 / 30 - 8;
+    expect(s2.tick(a2.clock.now).frame).toBe(1);
     // A missed rAF (two intervals) counts as late and does not move the median.
     clock.now += 2 * interval;
     const late = s.tick(clock.now);
@@ -242,26 +287,26 @@ describe("Scheduler", () => {
     const { clock, src } = fakeAudio({ startMs: 1000, startCtx: 2 });
     const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
     expect(s.tick(1000)).toMatchObject({ state: "paused", frame: 0, time: "0" });
-    s.play(2); // position 0 is heard at context time 2, i.e. perf 1000
+    s.play(2, 1000); // position 0 is heard at context time 2, i.e. perf 1000
     for (let t = 1000; t <= 1500; t += 1000 / 60) {
       clock.now = t;
       const k = s.tick(t);
       expect(k.state).toBe("playing");
       expect(k.seconds).toBeCloseTo((t - 1000) / 1000, 9);
     }
-    // Pause: the shown frame stays and becomes the exact position.
+    // Pause: the frame heard now (the one shown) becomes the exact position.
     clock.now = 1510;
     const shown = s.tick(1510);
-    s.pause();
+    s.pause(1510);
     expect(s.position()).toBe(shown.time);
     clock.now = 1800; // the audio context keeps running while paused
     expect(s.tick(1800)).toMatchObject({ state: "paused", frame: shown.frame, time: shown.time });
     // Seek while paused: exact, on the frame grid of the seek time.
-    s.seek("101/10"); // 10.1 s → frame 303
+    s.seek("101/10", 1805); // 10.1 s → frame 303
     expect(s.position()).toBe("101/10");
     expect(s.tick(1810)).toMatchObject({ state: "paused", frame: 303, time: "101/10" });
     // Resume: the audio side starts position 10.1 s at context time 3 (perf 2000); before that, video waits.
-    s.play(3);
+    s.play(3, 1805);
     clock.now = 1990;
     expect(s.tick(1990)).toMatchObject({ state: "waiting", frame: 303 });
     for (let t = 2000; t <= 2500; t += 1000 / 60) {
@@ -272,17 +317,71 @@ describe("Scheduler", () => {
       expect(k.frame).toBe(nearestFrame(k.seconds, "30", k.windowMs * 2));
     }
     // A seek while playing waits for the audio side's new start; the stale audio anchor is not reused.
-    s.seek("20");
+    s.seek("20", 2505);
     expect(s.tick(2510)).toMatchObject({ state: "waiting", frame: 600, time: "20" });
-    s.play(3.6); // perf 2600
+    s.play(3.6, 2510); // perf 2600
     clock.now = 2700;
     expect(s.tick(2700).seconds).toBeCloseTo(20.1, 9);
+  });
+
+  it("pause then resume with no seek keeps sync", () => {
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
+    s.play(0, 1000);
+    for (let t = 1000; t <= 1400; t += 1000 / 60) {
+      clock.now = t;
+      s.tick(t);
+    }
+    clock.now = 1405;
+    s.pause(1405); // heard: 0.405 s → frame 12 (12/30 = 0.4 s)
+    expect(s.position()).toBe("2/5");
+    clock.now = 3000;
+    expect(s.tick(3000)).toMatchObject({ state: "paused", frame: 12, time: "2/5" });
+    // The audio side resumes position 0.4 s at context time 2.5 (perf 3500).
+    s.play(2.5, 3000);
+    for (let t = 3500; t <= 3800; t += 1000 / 60) {
+      clock.now = t;
+      const k = s.tick(t);
+      expect(k.state).toBe("playing");
+      expect(k.seconds).toBeCloseTo(0.4 + (t - 3500) / 1000, 9);
+    }
+  });
+
+  it("pause after a stale tick takes the audio position", () => {
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 1000 / 60 });
+    s.play(0, 1000);
+    clock.now = 1100;
+    expect(s.tick(1100).frame).toBe(3);
+    // A hidden tab: no rAF for 5 s while audio plays on; the user pauses before the next rAF.
+    clock.now = 6100;
+    s.pause(6100);
+    expect(s.position()).toBe("51/10"); // 5.1 s heard, frame 153 — not 0.1 s, the stale tick
+    expect(s.tick(6110)).toMatchObject({ state: "paused", frame: 153 });
+  });
+
+  it("seek and pause end a stall", () => {
+    const { clock, src } = fakeAudio({ startMs: 0 });
+    const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 10 });
+    s.play(0, 0);
+    clock.now = 100;
+    s.tick(100);
+    s.setAudioStalled(true, 100);
+    s.seek("5", 300);
+    expect(s.report()).toMatchObject({ stalls: 1, stalledMs: 200 });
+    s.play(1, 300);
+    clock.now = 1100;
+    expect(s.tick(1100)).toMatchObject({ state: "playing", frame: 153 }); // 5 s + 0.1 s heard
+    s.setAudioStalled(true, 1100);
+    s.pause(1150);
+    expect(s.report()).toMatchObject({ stalls: 2, stalledMs: 250 });
+    expect(s.tick(1200).state).toBe("paused");
   });
 
   it("an audio stall holds video and is counted", () => {
     const { clock, src } = fakeAudio({ startMs: 0 });
     const s = new Scheduler({ fps: "30", audio: src, display: BARE, displayIntervalMs: 10 });
-    s.play(0);
+    s.play(0, 0);
     clock.now = 100;
     const before = s.tick(100);
     s.setAudioStalled(true, 150);

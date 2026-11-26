@@ -19,6 +19,7 @@ export class PresentationProbe {
   #nextId = 0;
   readonly #pending = new Map<number, number>(); // id → the rAF timestamp it was inserted at
   readonly #samples: number[] = [];
+  #unusable = 0;
 
   /**
    * Called once per rAF with its timestamp. Returns a probe id to insert with this frame (the
@@ -51,6 +52,19 @@ export class PresentationProbe {
     return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
   }
 
+  /**
+   * A probe whose entry has no `presentationTime`: dropped and counted, never replaced by
+   * `renderTime`, because §27.2's per-platform offsets were measured against `presentationTime`.
+   */
+  unusable(id: number): void {
+    if (this.#pending.delete(id)) this.#unusable += 1;
+  }
+
+  /** Probes dropped for want of `presentationTime`. */
+  get unusableCount(): number {
+    return this.#unusable;
+  }
+
   /** The number of samples in the window. */
   get count(): number {
     return this.#samples.length;
@@ -62,11 +76,10 @@ export class PresentationProbe {
   }
 }
 
-/** The `PerformanceElementTiming` fields read here (`presentationTime` is newer than `renderTime`). */
+/** The `PerformanceElementTiming` fields read here; only `presentationTime` counts (§27.2). */
 interface ElementTimingEntry {
   identifier?: string;
   presentationTime?: number;
-  renderTime?: number;
 }
 
 interface ProbeDocument {
@@ -89,12 +102,14 @@ const PREFIX = "fin-probe-";
 /**
  * The DOM half: `insert(id)` adds a 1-px text element with `elementtiming="fin-probe-<id>"` (Element
  * Timing reports text and images only, and only a first paint, so each probe is a new element);
- * its entry calls `onPresented(id, presentationTime)` and removes the element.
+ * its entry calls `onPresented(id, presentationTime)` (or `onUnusable(id)` when the entry has no
+ * `presentationTime`) and removes the element.
  */
 export function attachElementTimingProbe(o: {
   document: ProbeDocument;
   PerformanceObserver: ObserverCtor;
   onPresented: (id: number, presentationTime: number) => void;
+  onUnusable?: (id: number) => void;
 }): { insert(id: number): void; close(): void } {
   const live = new Map<number, ReturnType<ProbeDocument["createElement"]>>();
   const observer = new o.PerformanceObserver((list) => {
@@ -102,12 +117,13 @@ export function attachElementTimingProbe(o: {
       const e = raw as ElementTimingEntry;
       if (!e.identifier?.startsWith(PREFIX)) continue;
       const id = Number(e.identifier.slice(PREFIX.length));
-      const t = e.presentationTime ?? e.renderTime;
+      const t = e.presentationTime;
       const el = live.get(id);
-      if (el === undefined || t === undefined || !(t > 0)) continue;
+      if (el === undefined) continue;
       live.delete(id);
       el.remove();
-      o.onPresented(id, t);
+      if (t !== undefined && t > 0) o.onPresented(id, t);
+      else o.onUnusable?.(id);
     }
   });
   observer.observe({ type: "element", buffered: false });
