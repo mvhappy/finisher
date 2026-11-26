@@ -1,0 +1,13 @@
+# The user's own toolchain roots under the home on Linux, relative to it (owner answer O11,
+# 2026-11-18, spec 7 §8.6.5): the tool shims and installs of mise, nvm, rustup and `~/.local/bin`,
+# and the npm and XDG caches, read-only. Each is granted only where it exists, and never when it
+# is or holds a denied path (`~/.cargo` holds `~/.cargo/credentials`: only its `bin` is listed).
+# The login PATH adds its own entries (`profile::user_toolchains`).
+.local/bin
+.local/share/mise
+.config/mise
+.nvm
+.rustup
+.cargo/bin
+.npm
+.cache

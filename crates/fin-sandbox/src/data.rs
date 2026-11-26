@@ -10,6 +10,7 @@ const TOOLCHAIN_WINDOWS: &str = include_str!("../data/windows/toolchain-base.txt
 const PLUGIN_SYSTEM_LINUX: &str = include_str!("../data/linux/plugin-system.txt");
 const PLUGIN_SYSTEM_MACOS: &str = include_str!("../data/macos/plugin-system.txt");
 const PLUGIN_SYSTEM_WINDOWS: &str = include_str!("../data/windows/plugin-system.txt");
+const HOME_LINUX: &str = include_str!("../data/linux/toolchain-home.txt");
 const CLAUDE_LINUX: &str = include_str!("../data/linux/toolchain-claudeCode.txt");
 const CLAUDE_MACOS: &str = include_str!("../data/macos/toolchain-claudeCode.txt");
 const CLAUDE_WINDOWS: &str = include_str!("../data/windows/toolchain-claudeCode.txt");
@@ -59,6 +60,16 @@ pub fn toolchain_base(os: Os) -> Vec<&'static str> {
         Os::Windows => TOOLCHAIN_WINDOWS,
     };
     entries(text).collect()
+}
+
+/// The user's own toolchain roots under the home on `os`, relative to it, `/`-separated
+/// (`data/linux/toolchain-home.txt`; owner answer O11, spec 7 §8.6.5). Only Linux has one: the
+/// `agent` row waits for it there; macOS and Windows get theirs with their rows.
+pub fn toolchain_home(os: Os) -> Vec<&'static str> {
+    match os {
+        Os::Linux => entries(HOME_LINUX).collect(),
+        Os::Macos | Os::Windows => Vec::new(),
+    }
 }
 
 /// The read list of `harness`'s own CLI on `os`, on top of [`toolchain_base`] (plan 7D Decision 6

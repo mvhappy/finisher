@@ -68,6 +68,22 @@ pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>>
         .collect())
 }
 
+/// The read roots the user's own toolchains add to the session input `input` (`AgentInput`
+/// JSON) on this OS, from the login `PATH` entries `path` and the home list (owner answer O11,
+/// `fin_sandbox::profile::user_toolchains`): links resolved, missing ones dropped, never the
+/// home, the project or a denied path. Empty off Linux. An input that does not parse is refused.
+#[napi]
+pub fn sandbox_user_toolchains(input: String, path: Vec<String>) -> Result<Vec<String>> {
+    let input: fin_sandbox::AgentInput = serde_json::from_str(&input)
+        .map_err(|e| Error::new(Status::InvalidArg, format!("not an agent input: {e}")))?;
+    Ok(
+        fin_sandbox::profile::user_toolchains(fin_sandbox::Os::current(), &input, &path)
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+    )
+}
+
 /// Checks an `agent` profile input (`AgentInput` JSON) the way the launcher will: `null` when
 /// `fin_sandbox::profile::agent` builds a policy from it, else the reason it does not. So a
 /// session whose input is wrong fails when its sandbox opens, not at each process it starts.
