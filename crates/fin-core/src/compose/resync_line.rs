@@ -67,7 +67,10 @@ pub(super) fn foreign(cited: &[TWord], block: &[Word], frame: Rational) -> Resul
 /// and the last word's end, which the import or a resync may have held inward (never outward);
 /// and at least three edges lie on it exactly (two for one word), so a retimed inner edge
 /// cannot pass for a steeper line with held outer edges. Tried through each pair of the four
-/// outer word edges with distinct source times; `None` when none fits.
+/// outer word edges with distinct source times; `None` when none fits. A two-word caption held
+/// at both outer edges keeps only its inner edges exact, so the line found (if any) runs
+/// through a held edge, off by at most the held amounts: nothing in the caption tells it from
+/// one retimed inside (#728, plan 8C Task 19).
 pub(super) fn exact_line(
     from: &Transcript,
     old: WordRange,

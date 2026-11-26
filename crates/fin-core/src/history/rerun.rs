@@ -12,7 +12,12 @@ use crate::record::{Record, RecordKind};
 /// before 8C, a copy of an undo still re-runs, and a copy of a client's resync re-runs with the
 /// structural checks. The whole copy runs so, not the `setWords` alone (#728 O2): an undo's
 /// other ops may be client ops in an inverse-only shape (a strict or `alone` `item.trim`, a
-/// slide's sides) or touch a track locked since, which a client's checks would refuse.
+/// slide's sides) or touch a track locked since, which a client's checks would refuse. No
+/// narrower rule is correct (#728, judge 2026-11-26): a record does not say whether its
+/// `setWords` was a client's or an inverse's (an inverse carries `source` too; an undo of
+/// `caption.setText` is a lone `setWords`), and the checks that would tell (times inside the
+/// item, a lock) read the head, not the record. The copy was accepted under its own mode where
+/// it was written; the cost, a later lock not honoured, is limited to unknown-root copies.
 fn inverse_shaped(op: &Op) -> bool {
     op.is_internal() || matches!(op, Op::CaptionSetWords(_))
 }

@@ -237,20 +237,27 @@ fn remap_refused(reason: &str, old: WordRange, span: Span, current: &ArtifactRef
     .with_fix("re-create the captions with fin caption import --from-transcript")
 }
 
-/// Whether `edge` (ms) lies inside the middle half of `w`: at least a quarter of the word on
-/// each side, so neither side owns it.
+/// The least a span edge must lie inside a word on each side to cut it, in source ms (#728,
+/// judge 2026-11-26): one frame at 25 fps, inside ASR word-edge jitter (20 to 60 ms), so an
+/// overlap below it is noise. Source time, as the caption does not know its clip's speed.
+const CUT_FLOOR_MS: u64 = 40;
+
+/// Whether `edge` (ms) cuts `w`: it lies inside the word's middle half (at least a quarter of
+/// the word on each side, so neither side owns it) and at least [`CUT_FLOOR_MS`] from each of
+/// its edges. A word under twice the floor is never cut; it goes by its midpoint.
 fn cuts(w: &TWord, edge: u64) -> bool {
     let (s, e, x) = (
         u128::from(w.start_ms),
         u128::from(w.end_ms),
         u128::from(edge),
     );
-    4 * x > 3 * s + e && 4 * x < s + 3 * e
+    let floor = u128::from(CUT_FLOOR_MS);
+    4 * x > 3 * s + e && 4 * x < s + 3 * e && x >= s + floor && x + floor <= e
 }
 
 /// The words of `current` an old source span holds: those whose midpoint lies in it
-/// ([`words_within`]). No word is `remapEmpty`; a word the span's edge cuts in its middle half
-/// ([`cuts`]) is `remapAmbiguous`.
+/// ([`words_within`]). No word is `remapEmpty`; a word the span's edge cuts ([`cuts`]: in its
+/// middle half and past a floor) is `remapAmbiguous`.
 fn remap(
     current: &Transcript,
     current_ref: &ArtifactRef,

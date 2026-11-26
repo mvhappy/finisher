@@ -557,6 +557,68 @@ fn resync_remap_empty_or_ambiguous_refused() {
     assert!(caption_resync(&p, "cap1", &near, &art('b'), Some((&art('a'), &orig))).is_ok());
 }
 
+/// `remapAmbiguous` has a floor of 40 ms (#728, judge 2026-11-26): an edge less than 40 ms
+/// inside a word on either side does not cut it, however short the word; the word goes by its
+/// midpoint. Long words keep the quarter rule.
+#[test]
+fn resync_remap_ambiguous_has_a_floor_in_ms() {
+    let p = with_captions(); // span 100..900 ms of hello()
+    let orig = hello();
+    let resync = |last: fin_core::analysis::TWord| {
+        let t = transcript(vec![word("Hello", 100, 500), last]);
+        caption_resync(&p, "cap1", &t, &art('b'), Some((&art('a'), &orig)))
+    };
+    let ambiguous = |r: Result<fin_core::compose::Composed, fin_core::CoreError>| {
+        matches!(r, Err(e) if e.code == "WORD_RANGE_INVALID"
+            && e.details["reason"] == json!("remapAmbiguous"))
+    };
+    // A 40 ms word the end grazes 25 ms in: inside its middle half, under the floor.
+    let r = resync(word("world", 875, 915));
+    assert!(!ambiguous(r.clone()), "{r:?}");
+    assert_eq!(
+        ops_json(&r.unwrap().ops)[0]["source"]["wordRange"],
+        json!([0, 2])
+    );
+    // A 100 ms word: 30 ms in is under the floor, 45 ms in (55 ms from its end) cuts it.
+    assert!(!ambiguous(resync(word("world", 870, 970))));
+    assert!(ambiguous(resync(word("world", 855, 955))));
+    // 70 ms in but 30 ms from its end: under the floor on the end's side.
+    assert!(!ambiguous(resync(word("world", 830, 930))));
+    // Exactly the floor on either side cuts.
+    assert!(ambiguous(resync(word("world", 860, 960))));
+    assert!(ambiguous(resync(word("world", 840, 940))));
+    // A 400 ms word 150 ms in still cuts it.
+    assert!(ambiguous(resync(word("world", 750, 1150))));
+}
+
+/// The resync blind spot (#728, judge 2026-11-26), kept: a two-word caption whose outer edges a
+/// trim held inward keeps only its inner edges exact, which (touching words) are one point, so
+/// no line through untouched words is certain. A line through the inner point and a held edge
+/// that holds the other edge inward fits, and the words are timed on it: a resync of the same
+/// artifact is a noop, a remap retimes them by that line, not the import's (slope 1), off by
+/// at most the held amounts. Telling
+/// them apart needs the caption's clip or line, which its source does not hold.
+#[test]
+fn resync_two_word_caption_held_at_both_edges_is_timed_by_a_held_edge() {
+    let p = one_clip();
+    let orig = transcript(vec![word("one", 100, 500), word("two", 500, 900)]);
+    let c = captions_from_transcript(&p, "c1", &orig, &art('a'), None, "t3", "st1").unwrap();
+    let p = apply(&p, c.ops).project;
+    let src = block(&p, "cap1").source.clone();
+    // As the import would hold words a trim cut into: "one" from 1/10, "two" to 3/4.
+    let held = vec![w("one", "1/10", "2/5"), w("two", "2/5", "3/4")];
+    let p = apply(&p, vec![set_words("cap1", held, src)]).project;
+    let same = caption_resync(&p, "cap1", &orig, &art('a'), None).unwrap();
+    assert_eq!(same.echo["outcome"], json!("noop"));
+    // The line through (500 ms, 2/5) and (900 ms, 3/4) puts "one" at 1/20, not the import's 0.
+    let moved = caption_resync(&p, "cap1", &orig, &art('b'), Some((&art('a'), &orig))).unwrap();
+    assert_eq!(
+        ops_json(&moved.ops)[0]["words"],
+        json!([{"text": "one", "start": "1/20", "end": "2/5"},
+               {"text": "two", "start": "2/5", "end": "3/4"}])
+    );
+}
+
 #[test]
 fn resync_without_original_is_artifact_stale() {
     let p = with_captions();
