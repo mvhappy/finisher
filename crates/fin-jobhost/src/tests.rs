@@ -275,3 +275,136 @@ fn request_open_files_limit_is_the_childs_rlimit() {
     };
     assert_eq!(info.code, Some(9), "no limit asked: the host's own");
 }
+
+/// A `/bin/sh` helper speaking `lines`, one `printf` each, with `read` (wait for the host's
+/// next message) wherever a line is `None`; it then waits on stdin until it is killed.
+#[cfg(unix)]
+fn sh_helper(lines: &[Option<fin_jobs::WorkerMsg>]) -> SpawnRequest {
+    let mut seq = 0;
+    let mut script = String::new();
+    for l in lines {
+        match l {
+            Some(m) => {
+                seq += 1;
+                let json = fin_jobs::codec::encode(seq, m).unwrap();
+                let json = std::str::from_utf8(&json).unwrap().trim_end();
+                assert!(!json.contains('\''), "{json}");
+                script += &format!("printf '%s\\n' '{json}'; ");
+            }
+            None => script += "read -r line; ",
+        }
+    }
+    script += "read -r line; sleep 30";
+    SpawnRequest {
+        role: Role::Helper {
+            kind: fin_jobs::HelperKind::Codec,
+            id: "h1".into(),
+        },
+        ..sh(&script)
+    }
+}
+
+#[cfg(unix)]
+fn helper_hello() -> fin_jobs::WorkerMsg {
+    fin_jobs::WorkerMsg::Hello(Hello {
+        v: fin_jobs::PROTOCOL,
+        minor: 0,
+        role: fin_jobs::Role::Helper,
+        family: "sh".into(),
+        kinds: Vec::new(),
+        warm: false,
+        envelope: None,
+        self_sandbox: None,
+        pid: 1,
+        kind: Some(fin_jobs::HelperKind::Codec),
+        id: Some("h1".into()),
+        plugin: None,
+    })
+}
+
+#[cfg(unix)]
+fn attach(job: &str) -> fin_jobs::HostMsg {
+    let tmp = std::env::temp_dir();
+    fin_jobs::HostMsg::Attach(fin_jobs::Attach {
+        job: job.into(),
+        files: Vec::new(),
+        dirs: fin_jobs::Dirs {
+            job: tmp.clone(),
+            tmp,
+        },
+    })
+}
+
+#[cfg(unix)]
+fn result(job: &str) -> fin_jobs::WorkerMsg {
+    fin_jobs::WorkerMsg::Result {
+        job: job.into(),
+        value: serde_json::json!(1),
+    }
+}
+
+/// The messages `proc` sends until its exit, and the exit's reason.
+#[cfg(unix)]
+fn messages_until_exit(
+    rx: &mpsc::Receiver<HostEvent>,
+    proc: ProcId,
+) -> (Vec<fin_jobs::WorkerMsg>, ExitReason) {
+    let mut msgs = Vec::new();
+    loop {
+        match wait_for(
+            rx,
+            |e| matches!(e, HostEvent::Message { proc: p, .. } | HostEvent::Exit { proc: p, .. } if *p == proc),
+        ) {
+            HostEvent::Message { msg, .. } => msgs.push(msg),
+            HostEvent::Exit { info, .. } => return (msgs, info.reason),
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// An `attach` names the helper's job as a `start` names a worker's (Gitea #482): its
+/// progress, error and result about that job reach the caller; one about another job is
+/// still a protocol error, and a later `attach` of another job replaces the first.
+#[cfg(unix)]
+#[test]
+fn attach_names_the_helpers_job() {
+    use fin_jobs::WorkerMsg;
+    use fin_jobs::msg_worker::{Progress, ProgressUnit};
+    let (host, rx) = test_host(recording(&Arc::new(Mutex::new(Vec::new()))));
+    let g = group(&host);
+    let mut progress = Progress::new(1.0, ProgressUnit::Frames);
+    progress.job = "j1".into();
+    let error = WorkerMsg::Error {
+        job: "j1".into(),
+        error: fin_jobs::JobError::new("TEST_FAIL", "the helper failed"),
+        item_errors: None,
+    };
+    let about_j1 = [WorkerMsg::Progress(progress), error, result("j1")];
+    let mut lines = vec![Some(helper_hello()), None];
+    lines.extend(about_j1.iter().cloned().map(Some));
+    lines.extend([None, Some(result("j1"))]);
+    let p = spawn(&host, g, sh_helper(&lines)).expect("spawned");
+    host.send(p, &attach("j1")).unwrap();
+    for want in &about_j1 {
+        let e = wait_for(
+            &rx,
+            |e| matches!(e, HostEvent::Message { proc, .. } | HostEvent::Exit { proc, .. } if *proc == p),
+        );
+        assert!(
+            matches!(&e, HostEvent::Message { msg, .. } if msg == want),
+            "{e:?}"
+        );
+    }
+    // Once it was sent the second `attach` names the job: `j1` is no longer this helper's.
+    host.send(p, &attach("j2")).unwrap();
+    let (msgs, reason) = messages_until_exit(&rx, p);
+    assert_eq!(msgs, []);
+    assert_eq!(reason, ExitReason::ProtocolError("otherJob".into()));
+    // Attached to `j1`, a message about `j2` is refused.
+    let lines = [Some(helper_hello()), None, Some(result("j2"))];
+    let p = spawn(&host, g, sh_helper(&lines)).expect("spawned");
+    host.send(p, &attach("j1")).unwrap();
+    let (msgs, reason) = messages_until_exit(&rx, p);
+    assert_eq!(msgs, []);
+    assert_eq!(reason, ExitReason::ProtocolError("otherJob".into()));
+}
