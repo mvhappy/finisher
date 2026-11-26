@@ -12,12 +12,20 @@ description = "The Rust SDK for Finisher code plugins: the fin-jobs envelope's p
 # Readers and declared-size writers for cold kinds' `in/` and `out/` (8C onward); command-only
 # plugins leave it off and do not link `fin-shm`.
 files = ["dep:fin-shm"]
+# ONNX Runtime sessions over the host-provided library (8C Task 11; spec §3.2): `ort` with
+# `load-dynamic` only, never a feature that downloads binaries (check-crate-deps).
+onnx = ["dep:ort", "dep:libloading"]
 
 [dependencies]
 fin-core = { path = "../fin-core" }
 fin-jobs = { path = "../fin-jobs" }
 fin-plugin-api = { path = "../fin-plugin-api" }
 fin-shm = { path = "../fin-shm", optional = true }
+ort = { workspace = true, optional = true }
+# Maps the ONNX Runtime library by absolute path before `ort` does, for `LOAD_WITH_ALTERED_SEARCH_PATH`
+# on Windows and the exact reported version (8C Decision 12; `src/onnx/library.rs`). Already locked
+# through `ort`.
+libloading = { version = "0.9", optional = true }
 # `net.read` pages and snapshot pages are base64 in the reply (Decision 11).
 base64 = "0.23"
 serde = "1"
