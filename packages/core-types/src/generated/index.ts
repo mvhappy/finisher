@@ -3716,6 +3716,7 @@ export interface AgentTurn {
   costBasis: CostBasis;
   costMicros?: number;
   harness: StoredName;
+  images?: BlobRef[];
   inputTokens: number;
   latencyMs: number;
   messagesDelta?: Body;
