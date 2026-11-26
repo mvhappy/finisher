@@ -39,7 +39,8 @@
 //! - Storage: on anything but local storage (in use and detected, no override warning) the
 //!   sweep has a doubt of its own (`storageNotLocal`), whatever the chain says: a chain started
 //!   at create, or while the folder was local, could extend while another machine's claim and
-//!   segment lag behind its matte.
+//!   segment lag behind its matte. The sweep lifts it only for the files this server placed
+//!   (`placed_mattes.rs`, owner decision 2026-11-26).
 
 use std::collections::{BTreeSet, HashSet};
 

@@ -294,6 +294,8 @@ fn plan(
         _ => None,
     };
     let author = tx.author.clone();
+    // A matte this server placed is referenced from here on (#363): its record entry goes.
+    crate::placed_mattes::forget_named(txn, &tx)?;
     let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,

@@ -114,6 +114,10 @@ export class Engine {
     return call(this.#native.sweepMattes(minAgeS));
   }
 
+  placeMatte(from, assets) {
+    return call(this.#native.placeMatte(from, assets));
+  }
+
   rebuild() {
     return call(this.#native.rebuild());
   }

@@ -5,9 +5,9 @@
 // hook's per-project turn and under the commit lock, so it never races either; a failure is
 // logged and never fails the open that started it. Calls right after the open wait for the
 // sweep: none fails with ENGINE_BUSY because of it.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { FinError } from "@finisher/contracts";
 import type { BranchCreated } from "@finisher/core-types";
@@ -135,6 +135,70 @@ describe("the orphan matte sweep at project open (#363)", () => {
     expect(report?.outcome).toBe("kept");
     expect(report?.doubts).toContain("otherWriter");
     for (const f of orphans) expect(existsSync(f)).toBe(true);
+  });
+
+  describe("on sync storage, only the mattes this server placed (owner decision 2026-11-26)", () => {
+    /** `bytes` placed as the matte hook places them: recorded in this server's database first. */
+    const placeOwn = async (r: ProjectRegistryShape, projectId: string, dir: string, bytes: string): Promise<string> => {
+      mkdirSync(join(dir, "assets"), { recursive: true });
+      const tmp = join(dir, "assets", ".job.tmp");
+      writeFileSync(tmp, bytes);
+      const { name } = await run(r.on<{ name: string }>(projectId, (e) => e.placeMatte(tmp, join(dir, "assets"))));
+      rmSync(tmp, { force: true });
+      return join(dir, "assets", name);
+    };
+    /** Reopens the project as storage the store takes for a sync folder. */
+    const onSync = async (r: ProjectRegistryShape, projectId: string, dir: string): Promise<void> => {
+      await run(r.close(projectId));
+      const file = join(dir, "finisher.project.json");
+      writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as object), storageOverride: "sync:dropbox" }));
+      await run(r.open(dir));
+    };
+
+    test("an own-placed orphan old enough is removed; another machine's matte is kept", async () => {
+      const r = await registry();
+      const { projectId, dir } = await project(r);
+      await onSync(r, projectId, dir);
+      const own = await placeOwn(r, projectId, dir, "own matte");
+      const theirs = place(dir, matteName("b"));
+      await aged();
+      const report = await sweeper(r).atOpen(projectId);
+      expect(report).toMatchObject({ outcome: "swept", doubts: [], unrecorded: 1, removed: [{ name: basename(own) }] });
+      expect(existsSync(own)).toBe(false);
+      expect(existsSync(theirs)).toBe(true);
+      // Only another machine's: kept, and the report says why.
+      expect(await sweeper(r).atOpen(projectId)).toMatchObject({ outcome: "kept", doubts: ["storageNotLocal"], unrecorded: 1 });
+      expect(existsSync(theirs)).toBe(true);
+    });
+
+    test("an own-placed matte a committed asset.add names is kept", async () => {
+      const r = await registry();
+      const { projectId, dir } = await project(r);
+      await onSync(r, projectId, dir);
+      const own = await placeOwn(r, projectId, dir, "own matte");
+      await run(r.commit(projectId, tx("m1", (await run(r.snapshot(projectId, "main"))).rev, [addMatte(basename(own))])));
+      await aged();
+      const report = await sweeper(r).atOpen(projectId);
+      expect(report?.removed).toEqual([]);
+      expect(existsSync(own)).toBe(true);
+    });
+
+    test("any other doubt still keeps an own-placed file: a broken sole-writer chain", async () => {
+      const r = await registry();
+      const { projectId, dir } = await project(r);
+      await onSync(r, projectId, dir);
+      const own = await placeOwn(r, projectId, dir, "own matte");
+      await run(r.close(projectId));
+      const db = new DatabaseSync(join(tmp, "sd", "projects", projectId, "project.fdb"));
+      db.prepare("UPDATE meta SET value = 'broken' WHERE key = 'soleWriterEpoch'").run();
+      db.close();
+      await run(r.open(dir));
+      await aged();
+      const report = await sweeper(r).atOpen(projectId);
+      expect(report?.outcome).toBe("kept");
+      expect(report?.doubts).toEqual(expect.arrayContaining(["otherWriter", "storageNotLocal"]));
+      expect(existsSync(own)).toBe(true);
+    });
   });
 
   test("the sweep waits for a matte hook's turn of the project", async () => {

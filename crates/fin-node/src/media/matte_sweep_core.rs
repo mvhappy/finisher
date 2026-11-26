@@ -15,9 +15,13 @@
 //!    probe, an unreadable time or a negative age keeps the file (`young`). Nothing old
 //!    enough: `none`. A probe a crash left behind (a regular, unlinked-elsewhere file named
 //!    exactly like one, as old as the minimum age) is removed here too, unreported.
-//! 4. [`Store::sweep_doubts`]: any code keeps everything (`kept`).
-//! 5. [`Store::log_mentions`] over the old candidates' digests: a record that does not parse is
-//!    a doubt (`unparsedRecord`); a mentioned digest is `referenced`.
+//! 4. [`Store::sweep_doubts`]: any code keeps everything (`kept`), but `storageNotLocal` alone
+//!    (owner decision 2026-11-26): on storage that is not local only the old candidates in this
+//!    server's record of placed mattes ([`Store::placed_mattes`], written by
+//!    [`place_own_matte`] before the file appears) go on; the others are counted
+//!    (`unrecorded`), and with none recorded the sweep is `kept` with that code.
+//! 5. [`Store::log_mentions`] over the old candidates' digests and the record's: a record that
+//!    does not parse is a doubt (`unparsedRecord`); a mentioned digest is `referenced`.
 //! 6. Per unmentioned file, in name order: a full lease check (failure: `fence`, and the sweep
 //!    stops), a first re-stat (another file, size, mtime, ctime or a link: `changed`), an
 //!    intent line appended and fsynced to `<db folder>/matte-sweep.jsonl` (failure: `io`, and
@@ -25,12 +29,15 @@
 //!    intent line stands, its outcome line says `kept`), then the unlink (failure: `io`).
 //! 7. The folder is fsynced and one outcome line per file with an intent line appended:
 //!    `removed`, `kept` or `error`.
+//! 8. The record's entries with nothing more to tell go: a file removed, a file not listed in
+//!    step 2, a digest some record names (best effort).
 //!
 //! The sweep runs as one long engine call: maintenance ticks skip meanwhile.
 
 #[path = "matte_sweep_fs.rs"]
 mod fs;
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,6 +48,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use fs::{Dir, Stat, Unlinked, same};
+
+/// The sweep doubt of storage that is not local, which only the files this server placed
+/// get past (owner decision 2026-11-26).
+const NOT_LOCAL: &str = "storageNotLocal";
 
 /// The journal's file name, beside the project's database.
 pub const JOURNAL: &str = "matte-sweep.jsonl";
@@ -101,6 +112,9 @@ pub struct SweepReport {
     pub young: u64,
     /// Old candidates some record names.
     pub referenced: u64,
+    /// Old candidates on storage that is not local that this server did not place (not in its
+    /// record): never considered there.
+    pub unrecorded: u64,
     pub removed: Vec<Removed>,
     pub kept: Vec<Kept>,
     /// Rows of `txs` read.
@@ -154,17 +168,38 @@ pub fn sweep_with(
     let Some(dir) = Dir::open(&assets).map_err(io_error(&assets))? else {
         return Ok(report);
     };
-    let old = old_candidates(&dir, &assets, min_age_s, &mut report)?;
+    let (old, listed) = old_candidates(&dir, &assets, min_age_s, &mut report)?;
     if old.is_empty() {
         return Ok(report);
     }
-    let doubts = store.sweep_doubts()?;
+    let mut doubts = store.sweep_doubts()?;
+    // Storage that is not local: only the files this server placed are considered (step 4).
+    let own_only = doubts.contains(&NOT_LOCAL);
+    doubts.retain(|d| *d != NOT_LOCAL);
     if !doubts.is_empty() {
+        if own_only {
+            doubts.push(NOT_LOCAL);
+        }
         report.outcome = Outcome::Kept;
         report.doubts = doubts.into_iter().map(str::to_owned).collect();
         return Ok(report);
     }
-    let digests: Vec<String> = old.iter().map(|(n, _)| digest(n).to_owned()).collect();
+    let own = store.placed_mattes()?;
+    let old: Vec<(String, Stat)> = if own_only {
+        let (mine, theirs): (Vec<_>, Vec<_>) =
+            old.into_iter().partition(|(n, _)| own.contains(digest(n)));
+        report.unrecorded = theirs.len() as u64;
+        if mine.is_empty() {
+            report.outcome = Outcome::Kept;
+            report.doubts = vec![NOT_LOCAL.into()];
+            return Ok(report);
+        }
+        mine
+    } else {
+        old
+    };
+    let mut digests: Vec<String> = old.iter().map(|(n, _)| digest(n).to_owned()).collect();
+    digests.extend(own.iter().cloned());
     let mentions = store.log_mentions(&digests)?;
     report.records = mentions.records;
     report.quarantined = mentions.quarantined;
@@ -231,17 +266,70 @@ pub fn sweep_with(
             let _ = append(&journal, line);
         }
     }
+    // Step 8: the record's entries with nothing more to tell (best effort: an entry kept is
+    // only an entry).
+    let done: BTreeSet<String> = own
+        .into_iter()
+        .filter(|d| {
+            mentions.mentioned.contains(d)
+                || !listed.contains(d)
+                || report.removed.iter().any(|r| digest(&r.name) == d)
+        })
+        .collect();
+    if !done.is_empty() {
+        let _ = store.forget_placed_mattes(&done);
+    }
     Ok(report)
 }
 
+/// The matte hook's placement (#363, owner decision 2026-11-26): the host's own finished,
+/// synced file `from` into `assets` as `matte-<blake3>.mp4` (fin-store's write-once chain),
+/// its digest given to `record` first, so no file appears under a name `record` did not take
+/// (the record this server's sweep on storage that is not local trusts). A failed record
+/// places nothing; a crash after it leaves only an entry (the next sweep that reads the log
+/// drops it).
+pub fn place_own_matte(
+    from: &Path,
+    assets: &Path,
+    record: impl FnOnce(&str) -> Result<(), CoreError>,
+) -> Result<fin_store::fsio::Placed, CoreError> {
+    let hash = fin_store::fsio::blake3_file(from).map_err(place_error(assets))?;
+    record(&hash)?;
+    fin_store::fsio::place_hashed(from, assets, &format!("matte-{hash}.mp4"), &hash)
+        .map_err(place_error(assets))
+}
+
+/// A placement's I/O error as `placeContentOnce` answers it: `CONFLICT {reason:
+/// contentMismatch}`, `INVALID_REQUEST`, `IO_ERROR {path}`.
+pub fn place_error(dir: &Path) -> impl FnOnce(std::io::Error) -> CoreError + '_ {
+    move |e| {
+        let at = json!({ "path": dir.to_string_lossy() });
+        match e.kind() {
+            std::io::ErrorKind::InvalidData => CoreError::new("CONFLICT", e.to_string())
+                .with_details(
+                    json!({ "path": dir.to_string_lossy(), "reason": "contentMismatch" }),
+                ),
+            std::io::ErrorKind::InvalidInput => {
+                CoreError::new("INVALID_REQUEST", e.to_string()).with_details(at)
+            }
+            _ => CoreError::new("IO_ERROR", format!("{}: {e}", dir.display())).with_details(at),
+        }
+    }
+}
+
+/// The old candidates (with their stat at listing time) and the digests of every matte name
+/// listed (any file type).
+type Listing = (Vec<(String, Stat)>, BTreeSet<String>);
+
 /// Steps 2 and 3 (module docs): the candidates old enough, in name order, with their stat at
-/// listing time; counts `candidates` and `young`, keeps linked ones.
+/// listing time, and every matte name's digest listed; counts `candidates` and `young`, keeps
+/// linked ones.
 fn old_candidates(
     dir: &Dir,
     assets: &Path,
     min_age_s: u64,
     report: &mut SweepReport,
-) -> Result<Vec<(String, Stat)>, CoreError> {
+) -> Result<Listing, CoreError> {
     let (mut names, probes): (Vec<String>, Vec<String>) = dir
         .names()
         .map_err(io_error(assets))?
@@ -249,6 +337,7 @@ fn old_candidates(
         .filter(|n| is_matte(n) || is_probe(n))
         .partition(|n| is_matte(n));
     names.sort();
+    let digests = names.iter().map(|n| digest(n).to_owned()).collect();
     // Leftover probes: regular files with one link only, like a candidate.
     let leftovers: Vec<(String, Stat)> = probes
         .into_iter()
@@ -270,7 +359,7 @@ fn old_candidates(
         }
     }
     if listed.is_empty() && leftovers.is_empty() {
-        return Ok(listed);
+        return Ok((listed, digests));
     }
     let now = dir.probe(&probe_name()).ok();
     let min_ns = i128::from(min_age_s) * 1_000_000_000;
@@ -294,7 +383,7 @@ fn old_candidates(
             report.young += 1;
         }
     }
-    Ok(old)
+    Ok((old, digests))
 }
 
 /// `matte-<64 lower-case hex>.mp4`, exactly.
