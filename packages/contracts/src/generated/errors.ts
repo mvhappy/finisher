@@ -850,6 +850,7 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   PREVIEW_STALLED: PreviewStalled;
+  PREVIEW_UNSUPPORTED: PreviewUnsupported;
   PRICING_UNKNOWN: {
     [k: string]: unknown;
   };
@@ -2166,6 +2167,21 @@ export interface PreviewStalled {
   what: string;
 }
 /**
+ * `PREVIEW_UNSUPPORTED` (6F Global Constraints, Decision 23): the browser preview engine refuses
+ * to mount on a page without every API it needs; the fix names the fallback player
+ * (server-rendered scrub frames and the `540` proxy in a `<video>` element).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PreviewUnsupported".
+ */
+export interface PreviewUnsupported {
+  /**
+   * What is missing, in this order: `webgpu`, `webcodecs`, `crossOriginIsolated`,
+   * `audioWorklet`, `offscreenCanvas`.
+   */
+  missing: string[];
+}
+/**
  * `REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was
  * installed from has another root now (`reason: rootChanged`).
  *
@@ -2841,6 +2857,10 @@ export const PreviewStalledSchema = Schema.Struct({
   what: Schema.String,
 });
 export const previewStalledMatches: Same<typeof PreviewStalledSchema.Type, PreviewStalled> = true;
+export const PreviewUnsupportedSchema = Schema.Struct({
+  missing: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const previewUnsupportedMatches: Same<typeof PreviewUnsupportedSchema.Type, PreviewUnsupported> = true;
 export const RegistryAmbiguousSchema = Schema.Struct({
   id: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -3015,6 +3035,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PLUGIN_RUNTIME_UNAVAILABLE: PluginRuntimeUnavailableSchema,
   PLUGIN_TX_INVALID: PluginTxInvalidSchema,
   PREVIEW_STALLED: PreviewStalledSchema,
+  PREVIEW_UNSUPPORTED: PreviewUnsupportedSchema,
   REGISTRY_AMBIGUOUS: RegistryAmbiguousSchema,
   REGISTRY_EXISTS: RegistryExistsSchema,
   REGISTRY_INVALID: RegistryInvalidSchema,

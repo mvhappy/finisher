@@ -1604,6 +1604,23 @@
       ],
       "type": "object"
     },
+    "PreviewUnsupported": {
+      "additionalProperties": false,
+      "description": "`PREVIEW_UNSUPPORTED` (6F Global Constraints, Decision 23): the browser preview engine refuses\nto mount on a page without every API it needs; the fix names the fallback player\n(server-rendered scrub frames and the `540` proxy in a `<video>` element).",
+      "properties": {
+        "missing": {
+          "description": "What is missing, in this order: `webgpu`, `webcodecs`, `crossOriginIsolated`,\n`audioWorklet`, `offscreenCanvas`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "missing"
+      ],
+      "type": "object"
+    },
     "RegistryAmbiguous": {
       "additionalProperties": false,
       "description": "`REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was\ninstalled from has another root now (`reason: rootChanged`).",
@@ -4879,6 +4896,14 @@
       "code": "PREVIEW_STALLED",
       "details": {
         "$ref": "#/$defs/PreviewStalled"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "PREVIEW_UNSUPPORTED",
+      "details": {
+        "$ref": "#/$defs/PreviewUnsupported"
       },
       "feature": "media"
     },
