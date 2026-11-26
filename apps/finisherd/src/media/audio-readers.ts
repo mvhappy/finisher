@@ -1,8 +1,11 @@
 // The audio readers a mix opens of each asset (#224's memory preflight of `media.render` and
 // `media.listen`), from the timeline as the snapshot gives it. A mix keeps a pool of decoders per
 // asset (`fin-workers` `mix_sources.rs` `Pool::take`): an item takes, at its first read, an idle
-// decoder whose last read is not past its source time, opens another when every one is held or
-// past it, and none is dropped before the mix ends; each decoder holds the asset's audio table.
+// decoder whose last read is not past its source time, and opens another when every one is held
+// or past it; each decoder holds the asset's audio table, and the pool keeps them all until the
+// block of the asset's last item ends, when the asset's sources and so its whole pool are
+// dropped. The model counts every asset's pool at once, as if none were dropped before the mix
+// ends (high where one asset's items all end before another's begin).
 // An item's source is dropped, and its decoder freed, at the end of the block in which the item
 // ends (`fin-audio` `Mixer::render`), and both mixes run in 1 s blocks from the range's start
 // (`render_audio.rs` `block`, `listen.rs` `BLOCK`): so a cut forward to a later source time
@@ -21,8 +24,8 @@
 // bounds; and it can be high where a decoder's last read is taken as its item's last source time.
 import { type Rat, rational } from "./look.ts";
 
-/** How deep nested timelines are followed (a cycle ends there too). */
-const NEST_DEPTH = 8;
+/** How deep nested timelines are followed, as `eval_audio` does (`fin-core` `MAX_NESTING`); a cycle ends there too. */
+const NEST_DEPTH = 16;
 
 /** The mixes' block, in seconds. */
 const BLOCK_S = 1;
