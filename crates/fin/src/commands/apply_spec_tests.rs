@@ -132,10 +132,10 @@ fn a_bad_envelope_names_its_index() {
         (json!({ "args": {} }), json!("cmd")),
         (json!({ "cmd": "clip.trim", "args": [] }), json!("args")),
         (json!({ "cmd": "clip.trim", "arg": {} }), json!("arg")),
-        // Task 5's kind, not read yet: its fields are unknown to a line.
+        // A paper edit's envelope (Task 5): its own fields, checked here too.
         (
-            json!({ "cmd": "paper", "clip": "c1", "quotes": ["x"], "mode": "cut" }),
-            json!("clip"),
+            json!({ "cmd": "paper", "clip": "c1", "quotes": ["x"], "mode": "trim" }),
+            json!("mode"),
         ),
         (json!("clip.trim"), Value::Null),
     ] {
@@ -160,8 +160,10 @@ fn paper_edit(edit: Value) -> Result<Edit, CoreError> {
 /// Task 5: a paper edit's envelope, `{cmd: "paper", clip, quotes | words, mode, noFillers?}`.
 #[test]
 fn reads_a_paper_edit() {
-    let e = paper_edit(json!({ "cmd": "paper", "clip": "c3", "quotes": ["we never shipped it"],
-                               "mode": "cut" }))
+    let e = paper_edit(
+        json!({ "cmd": "paper", "clip": "c3", "quotes": ["we never shipped it"],
+                               "mode": "cut" }),
+    )
     .unwrap();
     assert_eq!(
         e,
@@ -172,8 +174,10 @@ fn reads_a_paper_edit() {
             no_fillers: false,
         })
     );
-    let e = paper_edit(json!({ "cmd": "paper", "clip": "$clip0", "words": ["w:4..w:9", "w:12"],
-                               "mode": "keep", "noFillers": true }))
+    let e = paper_edit(
+        json!({ "cmd": "paper", "clip": "$clip0", "words": ["w:4..w:9", "w:12"],
+                               "mode": "keep", "noFillers": true }),
+    )
     .unwrap();
     assert_eq!(
         e,
@@ -181,7 +185,10 @@ fn reads_a_paper_edit() {
             clip: "$clip0".into(),
             by: PaperBy::Words(vec![
                 WordRange { first: 4, last: 9 },
-                WordRange { first: 12, last: 12 }
+                WordRange {
+                    first: 12,
+                    last: 12
+                }
             ]),
             mode: PaperMode::Keep,
             no_fillers: true,
@@ -216,14 +223,23 @@ fn a_bad_paper_envelope_is_refused_with_its_field() {
         (with("words", json!(["w:1"])), "USAGE", "words"),
     ] {
         let e = paper_edit(edit.clone()).unwrap_err();
-        assert_eq!((e.code.as_str(), &e.details["field"]), (code, &json!(field)), "{edit}: {e:?}");
+        assert_eq!(
+            (e.code.as_str(), &e.details["field"]),
+            (code, &json!(field)),
+            "{edit}: {e:?}"
+        );
     }
     // A word range is parsed with the spec: 8C's code and reason.
-    let e = paper_edit(with("words", json!(["w:9..w:4"])).as_object().map(|m| {
-        let mut m = m.clone();
-        m.remove("quotes");
-        Value::Object(m)
-    }).unwrap())
+    let e = paper_edit(
+        with("words", json!(["w:9..w:4"]))
+            .as_object()
+            .map(|m| {
+                let mut m = m.clone();
+                m.remove("quotes");
+                Value::Object(m)
+            })
+            .unwrap(),
+    )
     .unwrap_err();
     assert_eq!(e.code, "WORD_RANGE_INVALID");
     assert_eq!(e.details["reason"], "reversed");

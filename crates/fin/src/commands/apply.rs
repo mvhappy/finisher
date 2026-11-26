@@ -15,7 +15,7 @@
 //! `IDEM_KEY_REUSED`; a keyed retry of a commit that landed answers that commit.
 //! `fin apply` and `fin batch` share the planner: they differ in input, `expect` and paper
 //! edits (Task 5, `apply_paper.rs`: `{cmd: "paper", clip, quotes | words, mode, noFillers?}`,
-//! resolved against the clip's transcript and planned into the same transaction).
+//! `fin transcript cut|keep` by another spelling, planned into the same transaction).
 
 use clap::Args;
 use fin_core::CoreError;
@@ -35,7 +35,7 @@ use apply_spec::{Edit, Paper};
 
 /// An edit parsed for planning: a line, or a paper edit (its envelope already checked).
 enum Parsed<'s> {
-    Line(lines::Line),
+    Line(Box<lines::Line>),
     Paper(&'s Paper),
 }
 
@@ -61,9 +61,9 @@ fn planned(backend: &dyn Backend, globals: &Globals, text: &str) -> Result<Value
     let mut parsed = Vec::with_capacity(spec.edits.len());
     for (index, edit) in spec.edits.iter().enumerate() {
         let p = match edit {
-            Edit::Line { cmd, args } => Parsed::Line(
+            Edit::Line { cmd, args } => Parsed::Line(Box::new(
                 lines::parse(index, cmd, args, project).map_err(|e| at_edit(index, e))?,
-            ),
+            )),
             Edit::Paper(p) => Parsed::Paper(p),
         };
         parsed.push((index, p));
@@ -91,14 +91,13 @@ fn planned(backend: &dyn Backend, globals: &Globals, text: &str) -> Result<Value
     // answered as the dry run answers, `headMoved` (#477); the builder maps a held failure.
     b.refuse_behind(globals, spec.expect_rev);
     let mut resolved = Vec::with_capacity(parsed.len());
-    let mut read = apply_paper::Read::new();
     for (index, p) in &parsed {
         // An edit's failure names its edit (`line`); one without (the key's verdict) is not
         // an edit's.
         let r = match p {
             Parsed::Line(line) => lines::plan(&mut b, line, Some(*index))
                 .map(|r| lines::result("index", *index, line, r)),
-            Parsed::Paper(paper) => apply_paper::plan(&mut b, paper, *index, &mut read)
+            Parsed::Paper(paper) => apply_paper::plan(&mut b, paper, *index)
                 .map(|r| json!({ "index": index, "cmd": "paper", "resolved": r })),
         };
         resolved.push(r.map_err(|e| by_edit(b.moved_or(globals, e)))?);
@@ -194,10 +193,11 @@ pub fn spec_schema() -> Value {
 
 /// A paper edit's schema (Decision 8): one of `quotes` and `words`.
 fn paper_schema() -> Value {
-    let strings = json!({ "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } });
+    let strings =
+        json!({ "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } });
     json!({
         "title": "paper",
-        "description": "words of one clip cut or kept by its transcript (fin transcript makes it)",
+        "description": "words of one clip cut or kept by its transcript, as fin transcript cut|keep",
         "type": "object",
         "additionalProperties": false,
         "required": ["cmd", "clip", "mode"],

@@ -266,7 +266,12 @@ fn paper(map: &Map<String, Value>) -> Result<Edit, CoreError> {
     let mode = match map.get("mode").and_then(Value::as_str) {
         Some("cut") => PaperMode::Cut,
         Some("keep") => PaperMode::Keep,
-        _ => return Err(bad("mode", "the paper edit's \"mode\" is not \"cut\" or \"keep\"".into())),
+        _ => {
+            return Err(bad(
+                "mode",
+                "the paper edit's \"mode\" is not \"cut\" or \"keep\"".into(),
+            ));
+        }
     };
     let no_fillers = match map.get("noFillers") {
         None => false,
@@ -280,22 +285,32 @@ fn paper(map: &Map<String, Value>) -> Result<Edit, CoreError> {
         };
         let list: Option<Vec<String>> = v.as_array().and_then(|a| {
             a.iter()
-                .map(|s| s.as_str().filter(|s| !s.trim().is_empty()).map(String::from))
+                .map(|s| {
+                    s.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(String::from)
+                })
                 .collect()
         });
         match list {
             Some(l) if !l.is_empty() => Ok(Some(l)),
-            _ => Err(bad(field, format!("\"{field}\" is not a list of non-empty strings"))),
+            _ => Err(bad(
+                field,
+                format!("\"{field}\" is not a list of non-empty strings"),
+            )),
         }
     };
     let by = match (strings("quotes")?, strings("words")?) {
         (Some(q), None) => PaperBy::Quotes(q),
-        (None, Some(w)) => PaperBy::Words(
-            w.iter().map(|s| parse_words(s)).collect::<Result<_, _>>()?,
-        ),
+        (None, Some(w)) => {
+            PaperBy::Words(w.iter().map(|s| parse_words(s)).collect::<Result<_, _>>()?)
+        }
         (q, _) => {
             let field = if q.is_some() { "words" } else { "quotes" };
-            return Err(bad(field, "a paper edit names its words by one of \"quotes\" and \"words\"".into()));
+            return Err(bad(
+                field,
+                "a paper edit names its words by one of \"quotes\" and \"words\"".into(),
+            ));
         }
     };
     Ok(Edit::Paper(Paper {

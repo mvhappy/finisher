@@ -1,33 +1,26 @@
 //! Paper edits in `fin apply` (plan 7G Task 5, Decision 8): `{cmd: "paper", clip, quotes |
-//! words, mode, noFillers?}` cuts (or keeps) words of one clip by **that clip's** transcript.
+//! words, mode, noFillers?}` is another spelling of `fin transcript cut|keep <clip>` (8C Task
+//! 20a), planned by [`transcript::plan`](crate::commands::transcript::plan) into the spec's one
+//! transaction: `quotes` are its `--quote`s, `words` its ranges. The clip's own transcript is
+//! read (`transcripts::fetch`, every page, validated); a quote is matched in the words the clip
+//! shows; `compose::paper_edit` plans the splits and ripple deletes, whose `$cut<k>` gain the
+//! edit's index (`$cut2_0`). `resolved` is `transcript.cut`'s part (`{clip, mode, ranges:
+//! [{fromWord, toWord, text, sourceMs, span?}], cuts: [{fromWord, toWord, span}], artifact,
+//! outcome?}`); an edit that removes nothing is `outcome: noop`, and an apply whose every edit is
+//! one answers `{kind: noop}`.
 //!
-//! The transcript is read, never made: [`crate::analysis_read::transcript`] reads the clip's
-//! asset's transcript on the builder's branch, every page, and checks it with 8C's rules (shared
-//! with `fin transcript`, 8C Task 20a). No transcript is the server's `ARTIFACT_NOT_FOUND` with a
-//! fix naming `fin transcript <clip>`: `apply` never starts an analysis or waits for one (D4). A
-//! transcript is read once per asset per run.
-//!
-//! Quotes resolve with 8C's `find_quote` within the words the clip shows, word ranges were
-//! parsed with the spec (`parse_words`); `compose::paper_edit` checks the ranges against the
-//! clip and plans the splits and ripple deletes, pushed like any composed step (its `$cut<k>`
-//! gain the edit's index: `$cut2_0`). `resolved` is `{clip, mode, noFillers?, ranges: [{words:
-//! "w:a..w:b", quote, sourceMs, timeline}], removed: [{words, timeline}], outcome?}`, `quote`
-//! being the matched words' display text.
-
-use std::collections::BTreeMap;
+//! The transcript is read, never made (D4): with none cached the edit fails with the server's
+//! `ARTIFACT_NOT_FOUND {asset, kind}`, plus the clip, and a fix naming `fin transcript`.
 
 use fin_core::CoreError;
-use fin_core::analysis::{Transcript, WordRange, clip_span, find_quote};
-use fin_core::compose::{PaperMode, paper_edit};
+use fin_core::compose::PaperMode;
 use serde_json::{Value, json};
 
 use super::apply_spec::{Paper, PaperBy};
-use crate::analysis_read;
 use crate::commands::Builder;
-use crate::commands::builder::{rename_json, with_detail};
-
-/// The transcripts read in this run, by asset id.
-pub type Read = BTreeMap<String, Transcript>;
+use crate::commands::builder::with_detail;
+use crate::commands::transcript::{self, PaperArgs, TranscriptCmd};
+use crate::transcripts::NO_ANALYZER_FIX;
 
 /// A paper edit's `argsHash` input: `{cmd: "paper", args}`, with `--branch` when given.
 pub fn hashed(p: &Paper, branch: Option<&str>) -> Value {
@@ -38,14 +31,33 @@ pub fn hashed(p: &Paper, branch: Option<&str>) -> Value {
     h
 }
 
+/// The `fin transcript cut|keep` the edit spells.
+fn as_transcript(p: &Paper) -> TranscriptCmd {
+    let (ranges, quote) = match &p.by {
+        PaperBy::Words(w) => (w.iter().map(ToString::to_string).collect(), Vec::new()),
+        PaperBy::Quotes(q) => (Vec::new(), q.clone()),
+    };
+    let a = PaperArgs {
+        clip: p.clip.clone(),
+        ranges,
+        quote,
+        no_fillers: p.no_fillers,
+    };
+    match p.mode {
+        PaperMode::Cut => TranscriptCmd::Cut(a),
+        PaperMode::Keep => TranscriptCmd::Keep(a),
+    }
+}
+
 /// Plans paper edit `index` into `b`, as `commands::plan` plans a line: its input is recorded,
 /// a failure names the edit (`line`) and a lenient build holds it.
-pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize, read: &mut Read) -> Result<Value, CoreError> {
+pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize) -> Result<Value, CoreError> {
     let input = hashed(p, b.explicit_branch.as_deref());
     crate::diag::note_input(&input);
     b.inputs.push(input);
     let held = b.holds_error();
-    let resolved = match planned(b, p, index, read) {
+    let planned = transcript::plan(b, &as_transcript(p), &index.to_string());
+    let resolved = match planned.map_err(|e| missing(e, &p.clip)) {
         Ok(r) => r,
         Err(e) => {
             b.defer_step(with_detail(e, "line", json!(index)))?;
@@ -60,78 +72,8 @@ pub fn plan(b: &mut Builder<'_>, p: &Paper, index: usize, read: &mut Read) -> Re
     Ok(resolved)
 }
 
-fn planned(b: &mut Builder<'_>, p: &Paper, index: usize, read: &mut Read) -> Result<Value, CoreError> {
-    let clip = b.id(&p.clip);
-    let (_, _, item) = crate::addr::item(&b.work, &clip)?;
-    // Only a clip has a source window (else `INVALID_OP`), checked before anything is read.
-    let window = clip_span(item)?;
-    let fin_core::ItemBody::Clip { asset, .. } = &item.body else {
-        unreachable!("clip_span accepts only a clip");
-    };
-    let asset = asset.clone();
-    if !read.contains_key(&asset) {
-        let t = analysis_read::transcript(b.backend, b.branch(), &asset)
-            .map_err(|e| missing(e, &p.clip))?;
-        read.insert(asset.clone(), t.transcript);
-    }
-    let t = &read[&asset];
-    let ranges: Vec<WordRange> = match &p.by {
-        PaperBy::Words(w) => w.clone(),
-        PaperBy::Quotes(q) => q
-            .iter()
-            .map(|q| find_quote(t, Some(window), q))
-            .collect::<Result<_, _>>()?,
-    };
-    let composed = paper_edit(&b.work, &clip, t, &ranges, p.mode, p.no_fillers)?;
-    let names = b.push_composed(composed.ops, &index.to_string())?;
-    let mut echo = composed.echo;
-    rename_json(&mut echo, &names);
-    Ok(resolved(p, &echo))
-}
-
-/// `w:a..w:b` of an echo's `[a, b]`.
-fn words(v: &Value) -> Value {
-    let at = |i: usize| v[i].as_u64().and_then(|n| u32::try_from(n).ok());
-    match (at(0), at(1)) {
-        (Some(first), Some(last)) => json!(WordRange { first, last }.to_string()),
-        _ => v.clone(),
-    }
-}
-
-/// The edit's `resolved` from `paper_edit`'s echo (module docs).
-fn resolved(p: &Paper, echo: &Value) -> Value {
-    let list = |key: &str| -> Vec<Value> { echo[key].as_array().cloned().unwrap_or_default() };
-    let ranges: Vec<Value> = list("ranges")
-        .iter()
-        .map(|r| {
-            let mut out = json!({ "words": words(&r["words"]), "quote": r["text"],
-                                  "sourceMs": r["sourceMs"] });
-            if let Some(tl) = r.get("timeline") {
-                out["timeline"] = tl.clone();
-            }
-            out
-        })
-        .collect();
-    let removed: Vec<Value> = list("removed")
-        .iter()
-        .map(|r| json!({ "words": words(&r["words"]), "timeline": r["timeline"] }))
-        .collect();
-    let mode = match p.mode {
-        PaperMode::Cut => "cut",
-        PaperMode::Keep => "keep",
-    };
-    let mut out = json!({ "clip": p.clip, "mode": mode, "ranges": ranges, "removed": removed });
-    if p.no_fillers {
-        out["noFillers"] = json!(true);
-    }
-    if let Some(o) = echo.get("outcome") {
-        out["outcome"] = o.clone();
-    }
-    out
-}
-
 /// No transcript of the clip's asset: the server's `ARTIFACT_NOT_FOUND`, with the clip and a
-/// fix naming `fin transcript` (8C Task 20a).
+/// fix naming `fin transcript`; any other failure as it came.
 fn missing(mut e: CoreError, clip: &str) -> CoreError {
     if e.code != "ARTIFACT_NOT_FOUND" {
         return e;
@@ -141,7 +83,8 @@ fn missing(mut e: CoreError, clip: &str) -> CoreError {
     }
     e.message = format!("clip {clip} has no transcript: {}", e.message);
     e.with_fix(format!(
-        "run fin transcript {clip} to make the clip's transcript, then fin apply again"
+        "{NO_ANALYZER_FIX}; once the asset has a transcript, fin transcript show {clip} prints \
+         its words and fin apply can cut them"
     ))
 }
 

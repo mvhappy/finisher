@@ -1,9 +1,10 @@
 //! Paper edits in `fin apply` against a real `finisherd` (plan 7G Task 5, Decision 8): `{cmd:
-//! "paper", clip, quotes | words, mode, noFillers?}` resolves against the clip's own transcript
-//! (read with `analysis.get` by its asset, every page) through 8C's `find_quote`/`parse_words`
-//! and plans through `compose::paper_edit`, in the spec's one transaction. A clip with no
+//! "paper", clip, quotes | words, mode, noFillers?}` is `fin transcript cut|keep` (8C Task 20a)
+//! by another spelling, in the spec's one transaction: it resolves against the clip's own
+//! transcript and its `resolved` is `transcript.cut`'s part (`ranges`, `cuts`). A clip with no
 //! transcript is `ARTIFACT_NOT_FOUND` inside `APPLY_INVALID`, with a fix naming `fin transcript`;
-//! `apply` never starts an analysis. Transcripts are seeded in the project's own server cache
+//! `apply` never starts an analysis. `cli_transcript.rs` covers the edit itself (fillers, keep,
+//! refusals); these cover what `apply` adds. Transcripts are seeded in the project's own server cache
 //! (`support::analysis`), keyed by the fingerprint of the file the server probed. The tests print
 //! `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing, unless
 //! `FIN_REQUIRE_SERVER=1`.
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 use fin_core::analysis::{Segment, TWord, Transcript, TranscriptModels, WordTiming};
 use serde_json::{Value, json};
 use support::analysis::seed_transcript;
+use support::scripted::Reply;
 use support::{Run, Server, assert_error, fin, media, ok};
 use tagged::Tag;
 
@@ -145,8 +147,7 @@ fn try_quote(sd: &Path, dir: &Path, clip: &str, quote: &str) -> Result<Value, Va
 
 /// The edit's error code when `quote` is not one `clip` shows.
 fn not_shown(sd: &Path, dir: &Path, clip: &str, quote: &str) -> bool {
-    try_quote(sd, dir, clip, quote)
-        .is_err_and(|e| e["details"]["reason"] == "quoteNotFound")
+    try_quote(sd, dir, clip, quote).is_err_and(|e| e["details"]["reason"] == "quoteNotFound")
 }
 
 #[test]
@@ -172,11 +173,25 @@ fn paper_quote_cut_echoes_words() {
     let resolved = &step["resolved"];
     assert_eq!(resolved["clip"], c1, "{r}");
     assert_eq!(resolved["mode"], "cut", "{r}");
-    assert_eq!(resolved["ranges"][0]["words"], "w:40..w:52", "{r}");
-    assert_eq!(resolved["ranges"][0]["quote"], q, "{r}");
-    let removed = resolved["removed"].as_array().unwrap();
-    assert_eq!(removed.len(), 1, "{r}");
-    assert_eq!(removed[0]["words"], "w:40..w:52", "{r}");
+    assert!(
+        resolved["artifact"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("ar:transcript:"))
+    );
+    let range = &resolved["ranges"][0];
+    assert_eq!(
+        (&range["fromWord"], &range["toWord"]),
+        (&json!(40), &json!(52)),
+        "{r}"
+    );
+    assert_eq!(range["text"], q, "{r}");
+    let cuts = resolved["cuts"].as_array().unwrap();
+    assert_eq!(cuts.len(), 1, "{r}");
+    assert_eq!(
+        (&cuts[0]["fromWord"], &cuts[0]["toWord"]),
+        (&json!(40), &json!(52)),
+        "{r}"
+    );
     // The words are gone from the timeline: c1 ends before them, the right piece after.
     let right = r["bindings"]["$cut2_0"].as_str().unwrap().to_string();
     assert!(not_shown(sd, &dir, &c1, &quote(45, 46)));
@@ -201,15 +216,20 @@ fn paper_words_keep() {
     ));
     let resolved = &r["steps"][0]["resolved"];
     assert_eq!(resolved["mode"], "keep", "{r}");
-    assert_eq!(resolved["ranges"][0]["words"], "w:0..w:9", "{r}");
+    let range = &resolved["ranges"][0];
     assert_eq!(
-        resolved["ranges"][0]["quote"],
-        quote(0, 9),
-        "the matched text: {r}"
+        (&range["fromWord"], &range["toWord"]),
+        (&json!(0), &json!(9)),
+        "{r}"
     );
-    let removed = resolved["removed"].as_array().unwrap();
-    assert_eq!(removed.len(), 1, "{r}");
-    assert_eq!(removed[0]["words"], "w:10..w:59", "{r}");
+    assert_eq!(range["text"], quote(0, 9), "the matched text: {r}");
+    let cuts = resolved["cuts"].as_array().unwrap();
+    assert_eq!(cuts.len(), 1, "{r}");
+    assert_eq!(
+        (&cuts[0]["fromWord"], &cuts[0]["toWord"]),
+        (&json!(10), &json!(59)),
+        "{r}"
+    );
     // Keep removes to the clip's end: c1 shows only the kept words.
     assert!(not_shown(sd, &dir, &c1, "word10"));
     assert!(try_quote(sd, &dir, &c1, "word9").is_ok());
@@ -264,7 +284,11 @@ fn paper_quote_not_found_is_apply_invalid() {
     let d = &run.json["error"]["details"];
     assert_eq!(d["index"], 1, "{}", run.stdout);
     assert_eq!(d["error"]["code"], "WORD_RANGE_INVALID", "{}", run.stdout);
-    assert_eq!(d["error"]["details"]["reason"], "quoteNotFound", "{}", run.stdout);
+    assert_eq!(
+        d["error"]["details"]["reason"], "quoteNotFound",
+        "{}",
+        run.stdout
+    );
     assert_eq!(rev(sd, &dir), head, "nothing committed");
     // The same quote on c2 resolves there.
     let r = ok(apply(
@@ -273,7 +297,12 @@ fn paper_quote_not_found_is_apply_invalid() {
         &[],
         vec![json!({ "cmd": "paper", "clip": t.id("c2"), "quotes": ["in bee"], "mode": "cut" })],
     ));
-    assert_eq!(r["steps"][0]["resolved"]["ranges"][0]["words"], "w:1..w:2", "{r}");
+    let range = &r["steps"][0]["resolved"]["ranges"][0];
+    assert_eq!(
+        (&range["fromWord"], &range["toWord"]),
+        (&json!(1), &json!(2)),
+        "{r}"
+    );
 }
 
 #[test]
@@ -295,8 +324,17 @@ fn paper_without_transcript_fix_names_fin_transcript() {
     assert_error(&run, 3, "APPLY_INVALID");
     let e = &run.json["error"];
     assert_eq!(e["details"]["index"], 0, "{}", run.stdout);
-    assert_eq!(e["details"]["error"]["code"], "ARTIFACT_NOT_FOUND", "{}", run.stdout);
-    let want = format!("fin transcript {c3}");
+    assert_eq!(
+        e["details"]["error"]["code"], "ARTIFACT_NOT_FOUND",
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        e["details"]["error"]["details"]["clip"], c3,
+        "{}",
+        run.stdout
+    );
+    let want = format!("fin transcript show {c3}");
     for fix in [&e["fix"], &e["details"]["error"]["fix"]] {
         assert!(
             fix.as_str().is_some_and(|f| f.contains(&want)),
@@ -305,8 +343,56 @@ fn paper_without_transcript_fix_names_fin_transcript() {
         );
     }
     assert_eq!(rev(sd, &dir), head, "nothing committed");
-    // No analysis was started for it: no job was submitted.
-    assert_eq!(ok(fin(sd, &dir, &["job", "ls"]))["jobs"], json!([]));
+    // No analysis was started for it: the only jobs are the server's own media probes
+    // (owner `system:media`), which it starts at its own pace after a restart.
+    let jobs = ok(fin(sd, &dir, &["job", "ls"]));
+    let started = jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|j| j["owner"] == json!({ "kind": "system", "id": "media" }));
+    assert!(started, "{jobs}");
+}
+
+/// Against a scripted server with no transcript, a paper edit sends reads only: no analysis
+/// or other job is asked for (D4), whatever the host can decode.
+#[test]
+fn paper_without_transcript_sends_reads_only() {
+    let mut snap = support::scripted::empty_snapshot();
+    snap["project"]["assets"]["a1"] = json!({
+        "id": "a1", "kind": "media", "location": { "root": { "kind": "project" }, "path": "a.mp4" },
+        "duration": "10", "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": "fp1",
+    });
+    snap["project"]["timelines"][0]["tracks"][0]["items"] = json!([
+        { "id": "c1", "kind": "clip", "asset": "a1", "start": "0", "sourceIn": "0", "duration": "5" },
+    ]);
+    let fake = support::scripted::Scripted::start(move |tag, _| match tag {
+        "snapshot.get" => Reply::Ok(snap.clone()),
+        "analysis.get" => Reply::fail(
+            "ARTIFACT_NOT_FOUND",
+            json!({ "asset": "a1", "kind": "transcript" }),
+        ),
+        t => support::scripted::basics(t).unwrap_or_else(|| Reply::fail("INTERNAL", json!({}))),
+    });
+    let edit = json!({ "cmd": "paper", "clip": "c1", "quotes": ["hello"], "mode": "cut" });
+    let spec = json!({ "version": 1, "edits": [edit] });
+    std::fs::write(fake.project.join("spec.json"), spec.to_string()).unwrap();
+    let run = fake.run(&["apply", "spec.json"]);
+    assert_error(&run, 3, "APPLY_INVALID");
+    assert_eq!(
+        run.json["error"]["details"]["error"]["code"],
+        "ARTIFACT_NOT_FOUND"
+    );
+    let reads = [
+        "project.open",
+        "snapshot.get",
+        "tx.get",
+        "branch.list",
+        "analysis.get",
+    ];
+    let tags = fake.tags();
+    assert!(tags.iter().all(|t| reads.contains(&t.as_str())), "{tags:?}");
+    assert!(tags.iter().any(|t| t == "analysis.get"), "{tags:?}");
 }
 
 #[test]
@@ -322,15 +408,39 @@ fn paper_no_fillers() {
                 "noFillers": no_fillers })
     };
     let plain = ok(apply(sd, &dir, &["--dry-run"], vec![edit(false)]));
-    let removed = plain["steps"][0]["resolved"]["removed"].as_array().unwrap();
-    assert_eq!(removed.len(), 1, "{plain}");
+    let cuts = plain["steps"][0]["resolved"]["cuts"].as_array().unwrap();
+    assert_eq!(cuts.len(), 1, "{plain}");
     let r = ok(apply(sd, &dir, &[], vec![edit(true)]));
-    let resolved = &r["steps"][0]["resolved"];
-    assert_eq!(resolved["noFillers"], true, "{r}");
-    let removed = resolved["removed"].as_array().unwrap();
-    assert_eq!(removed.len(), 2, "{r}");
-    assert_eq!(removed[0]["words"], "w:20..w:21", "the fillers: {r}");
-    assert_eq!(removed[1]["words"], "w:40..w:42", "{r}");
+    let cuts = r["steps"][0]["resolved"]["cuts"].as_array().unwrap();
+    assert_eq!(cuts.len(), 2, "{r}");
+    let words = |c: &Value| (c["fromWord"].clone(), c["toWord"].clone());
+    assert_eq!(words(&cuts[0]), (json!(20), json!(21)), "the fillers: {r}");
+    assert_eq!(words(&cuts[1]), (json!(40), json!(42)), "{r}");
+}
+
+#[test]
+fn paper_that_removes_nothing_is_noop() {
+    let Some(mut server) = Server::start("paper_that_removes_nothing_is_noop") else {
+        return;
+    };
+    let (dir, t) = project(&mut server);
+    let sd = &server.sd;
+    let head = rev(sd, &dir);
+    // Keeping every word c1 shows removes nothing: no commit, `kind: noop`.
+    let all = json!({ "cmd": "paper", "clip": t.id("c1"), "words": ["w:0..w:59"], "mode": "keep" });
+    let r = ok(apply(sd, &dir, &[], vec![all.clone()]));
+    assert_eq!(
+        (r["kind"].as_str(), r["rev"].as_u64()),
+        (Some("noop"), Some(head)),
+        "{r}"
+    );
+    assert_eq!(r["steps"][0]["cmd"], "paper", "{r}");
+    assert_eq!(r["steps"][0]["resolved"]["outcome"], "noop", "{r}");
+    assert_eq!(rev(sd, &dir), head, "nothing committed");
+    // With an edit that changes something, the apply commits as one.
+    let marker = json!({ "cmd": "marker.add", "args": { "at": "1s", "label": "m" } });
+    let r = ok(apply(sd, &dir, &[], vec![all, marker]));
+    assert_eq!(r["rev"], head + 1, "{r}");
 }
 
 #[test]

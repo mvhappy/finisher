@@ -2,7 +2,6 @@
 //! codes, no prompts, pagers or colour.
 
 mod addr;
-mod analysis_read;
 mod agent_env;
 mod agent_paths;
 mod agent_session;
