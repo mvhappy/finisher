@@ -19,6 +19,9 @@
 // handler) and why (`failureBlockedError`), with what lifts it: fixing or disabling the hook, or
 // `onTimeout: allow` for an advisory one, except a plugin handler on `PreMerge` or `PreRender`,
 // which `allow` never loosens (`PLUGIN_ALWAYS_CLOSED`).
+//
+// A **trusted project whose hooks did not answer in time** (#781, a mount that stops answering):
+// its `blockingBefore` events block (`lateBlockedError`) until its folder answers again.
 import type { FinError, HookEvent } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { HookFailureKind } from "./process.ts";
@@ -103,6 +106,16 @@ const WITHOUT: Partial<Record<HookEvent, string>> = { PreRender: "export", PreMe
 
 /** The events on which a plugin handler fails closed whatever its `onTimeout` (first-class spec §14 item 16). */
 export const PLUGIN_ALWAYS_CLOSED: ReadonlySet<HookEvent> = new Set<HookEvent>(["PreMerge", "PreRender"]);
+
+/** `HOOK_BLOCKED {reason: late}`: a trusted project's hooks (its hooks file, or a file it names) were not read in time (#781). */
+export function lateBlockedError(event: HookEvent, b: { readonly hook: string; readonly layer: string }): FinError {
+  return finError(
+    "HOOK_BLOCKED",
+    `the ${event} hook ${b.hook} blocked this: the project's finisher.hooks.json or a file it names did not answer in time, and the project's blocking hooks fail closed`,
+    { hook: b.hook, reason: "late", event, layer: b.layer },
+    "the project's folder did not answer (a network share or a mount that stopped responding?): make it reachable again, then retry",
+  );
+}
 
 /** `HOOK_BLOCKED` for a hook whose failure blocked: the hook, why, and what lifts it. */
 export function failureBlockedError(event: HookEvent, b: { readonly hook: string; readonly reason: string; readonly layer: string }, f: HookBlockFailure): FinError {
