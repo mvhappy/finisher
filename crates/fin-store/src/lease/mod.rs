@@ -94,9 +94,10 @@ pub use clock::{MonoClock, ServerClock, SystemClock};
 use fence::Fence;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use hooks::{
-    HangPoint, LeaseHooks, ReadFault, busy_renames_for_test, claim_lands_failing_for_test,
-    crash_after_placeholder_for_test, crash_before_publishing_record_for_test,
-    deny_claim_creates_for_test, fault_record_reads_for_test, no_hard_links_for_test,
+    HangPoint, LeaseHooks, ReadFault, branch_record_reads_for_test, busy_renames_for_test,
+    claim_lands_failing_for_test, crash_after_placeholder_for_test,
+    crash_before_publishing_record_for_test, deny_claim_creates_for_test,
+    fault_branch_record_reads_for_test, fault_record_reads_for_test, no_hard_links_for_test,
     refuse_rename_for_test, renames_for_test, tear_record_writes_for_test,
 };
 pub use params::Params;

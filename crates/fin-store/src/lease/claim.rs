@@ -12,11 +12,13 @@
 //! Claim files are a secondary signal: a new one can stay invisible to Windows `stat`/readdir
 //! for up to 9.9 s. The record's epoch is authoritative.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
 use super::clock::unix_ms;
+use super::names;
 use crate::fsio;
 use crate::names::MAX_EPOCH;
 
@@ -53,9 +55,31 @@ pub fn list(dir: &Path) -> io::Result<Vec<ClaimFile>> {
 
 /// [`list`] of `claims` in `dir` (`leases/` for a branch's: only that branch's claims).
 pub fn list_in(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
+    let found = retried(|| list_once(dir, &|n| claims.parse(n).map(|e| ((), e))))?;
+    Ok(found.into_iter().map(|((), c)| c).collect())
+}
+
+/// Every branch's claims in `leases/` `dir`, by branch, from one listing (the shared fence
+/// pass, spec 4 §4.9.3 step 2), each branch's by epoch.
+pub fn list_branches(dir: &Path) -> io::Result<BTreeMap<String, Vec<ClaimFile>>> {
+    let found = retried(|| {
+        list_once(dir, &|n| match names::parse_leases_entry(n) {
+            Some(names::LeaseFile::Claim(b, e)) => Some((b, e)),
+            _ => None,
+        })
+    })?;
+    let mut out: BTreeMap<String, Vec<ClaimFile>> = BTreeMap::new();
+    for (b, c) in found {
+        out.entry(b).or_default().push(c);
+    }
+    Ok(out)
+}
+
+/// `list` retrying transient errors ([`list`]'s docs).
+fn retried<T>(list: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let mut attempt = 0;
     loop {
-        match list_once(dir, claims) {
+        match list() {
             Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
                 attempt += 1;
                 std::thread::sleep(fsio::RETRY_DELAY);
@@ -65,15 +89,23 @@ pub fn list_in(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
     }
 }
 
-fn list_once(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
+/// One listing of `dir`: the claims `parse` names (a key and the epoch), sorted by key and
+/// epoch.
+fn list_once<K: Ord>(
+    dir: &Path,
+    parse: &dyn Fn(&str) -> Option<(K, u64)>,
+) -> io::Result<Vec<(K, ClaimFile)>> {
     #[cfg(any(test, feature = "test-hooks"))]
-    if let Some(kind) = hook(dir, |h| h.fail_list.take()) {
+    if let Some(kind) = hook(dir, |h| {
+        h.listings += 1;
+        h.fail_list.take()
+    }) {
         return Err(io::Error::new(kind, "injected listing failure"));
     }
     let mut out = vec![];
     for e in fs::read_dir(dir)? {
         let e = e?;
-        let Some(epoch) = e.file_name().to_str().and_then(|n| claims.parse(n)) else {
+        let Some((key, epoch)) = e.file_name().to_str().and_then(parse) else {
             continue;
         };
         #[cfg(target_os = "linux")]
@@ -86,12 +118,13 @@ fn list_once(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
         if hidden(dir, mtime) {
             continue;
         }
-        out.push(ClaimFile {
+        let claim = ClaimFile {
             epoch,
             server_ms: mtime.map(unix_ms),
-        });
+        };
+        out.push((key, claim));
     }
-    out.sort_by_key(|c| c.epoch);
+    out.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.epoch.cmp(&y.epoch)));
     Ok(out)
 }
 
@@ -102,6 +135,8 @@ struct Hooks {
     lag: Option<std::time::Duration>,
     fail_list: Option<io::ErrorKind>,
     keep_backed_off: bool,
+    /// Listings attempted ([`listings_for_test`]).
+    listings: u64,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -126,6 +161,13 @@ pub fn hide_young_claims(dir: &Path, lag: std::time::Duration) {
 #[doc(hidden)]
 pub fn fail_next_list_for_test(dir: &Path, kind: io::ErrorKind) {
     hook(dir, |h| h.fail_list = Some(kind));
+}
+
+/// Test hook: the listings of `dir` attempted so far (by anyone in this process).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn listings_for_test(dir: &Path) -> u64 {
+    hook(dir, |h| h.listings)
 }
 
 /// Test hook: an acquisition that backs off in `dir` never gets to remove its claim (it
