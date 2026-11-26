@@ -196,6 +196,10 @@ impl<'a> Judge<'a> {
         let swept = sweeps(window.base, tx, mode, &plans)?;
         for (k, (plan, swept)) in plans.iter_mut().zip(swept).enumerate() {
             for (item, t, from, to) in swept {
+                // On a track our own transaction made: nobody else's record is on it.
+                if super::seen_reads::track(window.base, &t).is_none() {
+                    continue;
+                }
                 let at = mapping.map_edge(n - k, &t, from, Assoc::Before)?;
                 let end = mapping.map_edge(n - k, &t, to, Assoc::After)?;
                 plan.sweep.resize(plan.positions.len(), None);
