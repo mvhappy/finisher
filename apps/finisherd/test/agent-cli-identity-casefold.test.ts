@@ -4,8 +4,8 @@
 // identity layer (`cli-identity.ts` `rebase`) meets the protected folder by its `dev`+`ino` and
 // judges the request at the folder's own path: refused, except where that path is a read exception.
 // `casefoldDir` stands in for the folder (`realpath` keeps the spelling as written, as glibc does).
-// Linux and darwin emulate Linux's rules over this host's POSIX file system; Windows has no Linux
-// emulation here and folds case itself.
+// Linux only: macOS and Windows fold case themselves (their own tests), and a darwin host's APFS is
+// itself case-insensitive, so `realpath` there reports the stored case, not the spelling as written.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,7 +18,7 @@ import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts
 import { unconfinedGuard } from "../src/agent/cli-unconfined.ts";
 import { casefoldDir } from "./support/casefold-dir.ts";
 
-const POSIX = process.platform !== "win32";
+const POSIX = process.platform === "linux";
 let root: string, home: string, cfg: string, ws: string, data: string, rule: CliHomeRule, env: PathEnv;
 const put = (p: string) => (mkdirSync(dirname(p), { recursive: true }), writeFileSync(p, "DUMMY-R5"), p);
 
@@ -53,7 +53,7 @@ const read = (r: CliHomeRule, file_path: string) => cliHomeVerdict(r, ws, "Read"
 const BY_RULE = ["home", "protected", "aliased"];
 
 test("the casefold stand-in gives a case variant the stored entry's identity", (ctx) => {
-  if (!POSIX) return ctx.skip("Linux emulation needs a POSIX host file system");
+  if (!POSIX) return ctx.skip("the Linux casefold emulation runs on Linux only");
   const a = env.lstat(join(home, ".CLAUDE", "Projects")), b = env.lstat(join(cfg, "projects"));
   expect([a.dev, a.ino]).toEqual([b.dev, b.ino]);
   expect(env.realpath(join(home, ".CLAUDE"))).toBe(join(home, ".CLAUDE"));
@@ -61,7 +61,7 @@ test("the casefold stand-in gives a case variant the stored entry's identity", (
 
 for (const mode of [false, true]) {
   test(`a case variant of a CLI home and of its top-level folders is refused by identity (unconfined=${mode})`, (ctx) => {
-    if (!POSIX) return ctx.skip("Linux emulation needs a POSIX host file system");
+    if (!POSIX) return ctx.skip("the Linux casefold emulation runs on Linux only");
     const r = ruleFor(rule, mode);
     // Each spelling is outside every root by its path (Linux folds no case), so only identity refuses it.
     for (const p of [
@@ -81,7 +81,7 @@ for (const mode of [false, true]) {
 }
 
 test("a case variant of a deny-read root is refused by identity while unconfined", (ctx) => {
-  if (!POSIX) return ctx.skip("Linux emulation needs a POSIX host file system");
+  if (!POSIX) return ctx.skip("the Linux casefold emulation runs on Linux only");
   const r = ruleFor(rule, true);
   for (const p of [join(home, ".SSH", "id_ed25519"), join(home, ".Ssh", "id_ed25519")]) expect(BY_RULE, p).toContain(read(r, p));
   expect(BY_RULE).toContain(cliHomeVerdict(r, ws, "Grep", { pattern: "x", path: join(home, ".SSH") }, env));
