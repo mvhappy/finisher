@@ -13,7 +13,7 @@ use fin_core::events::payloads::AdapterPinSource;
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::jobs::{LookResult, MediaCapabilities};
-use media_support::{Fixture, av1_decoder, gpu_or_skip, host_env, r};
+use media_support::{Fixture, av1_decoder, av1_hw_that_fails_to_open, gpu_or_skip, host_env, r};
 use serde_json::json;
 use support::{Job, Proc, Run, no_calls, spawn_with};
 
@@ -176,27 +176,16 @@ fn a_look_that_decodes_nothing_says_none() {
     );
 }
 
-/// #133: the look's `media.hw` is the decoder that opened, not the first candidate's. A fake
-/// hardware AV1 decoder whose `open` fails goes first (test-hooks), under a name this platform
-/// has no real decoder of; the job avoids the OS's own AV1 decoders (VideoToolbox on Apple M3
-/// and later, Media Foundation's on Windows), so dav1d opens next and the look says so.
+/// #133: the look's `media.hw` is the decoder that opened, not the first candidate's: a
+/// hardware AV1 decoder that fails to open gives way to dav1d (`av1_hw_that_fails_to_open`).
 #[test]
 fn a_looks_hw_is_the_decoder_that_opened() {
     if !gpu_or_skip("a_looks_hw_is_the_decoder_that_opened") {
         return;
     }
-    let fake = if cfg!(target_os = "macos") {
-        "mf-ms"
-    } else {
-        "videotoolbox"
-    };
-    let avoid: Vec<_> = ["videotoolbox", "mf-ms", "d3d11va"]
-        .into_iter()
-        .filter(|b| *b != fake)
-        .map(|b| json!({ "backend": b, "codec": "av1" }))
-        .collect();
+    let (fake, extra) = av1_hw_that_fails_to_open();
     let mut env = host_env();
-    env.push(("FIN_TEST_FAKE_DECODER", format!("{fake}:av1:failOpen")));
+    env.push(fake);
     let mut p = spawn_with(&["media", "--warm"], &env);
     p.hello();
     let fx = Fixture::new();
@@ -207,7 +196,7 @@ fn a_looks_hw_is_the_decoder_that_opened() {
         &["in/snapshot.json", "in/manifest.json", "out/"],
     );
     start.diagnostics = true;
-    start.job.extra = Some(json!({ "avoid": { "decoders": avoid } }));
+    start.job.extra = Some(extra);
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
     let res = result(&run);
