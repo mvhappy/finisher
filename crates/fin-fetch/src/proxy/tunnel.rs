@@ -1,11 +1,16 @@
 //! The `CONNECT` tunnel, first in the model client's connector chain (`ureq` knows no proxy).
 //!
-//! `ureq` resolves the target through the model policy's resolver before any connector runs,
-//! so `details.addrs` are the checked, pinned addresses. For a target the bypass list does not
-//! name, this connector resolves the proxy with the system resolver (unchecked: a proxy may
-//! well be private), connects to it (TLS for an `https` proxy), asks `CONNECT <address>:<port>`
-//! for the first checked address (the next one when the proxy answers 502, 503 or 504), and
-//! hands the tunnel on; `ureq`'s TLS connector then runs TLS to the target's name inside it.
+//! For a target the bypass list names, it steps aside: the model policy's resolver has resolved,
+//! checked and pinned the target's addresses, and the next connectors connect to them directly.
+//! For any other target the resolver hands over no address (owner decision 2026-11-26,
+//! option C), and this connector, within the connection's connect budget:
+//! 1. runs the policy's local veto ([`crate::ModelPolicy::veto`], at most
+//!    [`crate::LOCAL_LOOKUP`]): a refused address ends the fetch (`privateAddress`)
+//!    before the proxy is contacted; an answer that is all public, or none, goes on;
+//! 2. resolves the proxy with the system resolver (unchecked: a proxy may well be private),
+//!    connects to it (TLS for an `https` proxy) and asks `CONNECT <host>:<port>` by the
+//!    target's name, so the proxy resolves it;
+//! 3. hands the tunnel on; `ureq`'s TLS connector then runs TLS to the target's name inside it.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -19,6 +24,7 @@ use ureq::unversioned::transport::{
 };
 
 use super::ProxySettings;
+use crate::policy::{ModelPolicy, target_of};
 
 /// The longest proxy answer head read.
 const MAX_HEAD: usize = 16 * 1024;
@@ -50,6 +56,7 @@ fn failed(reason: &'static str, retry: bool, message: String) -> ureq::Error {
 #[derive(Debug)]
 pub(crate) struct TunnelConnector {
     pub proxy: ProxySettings,
+    pub policy: ModelPolicy,
     pub user_agent: String,
 }
 
@@ -87,53 +94,42 @@ impl Connector<()> for TunnelConnector {
         details: &ConnectionDetails,
         _chained: Option<()>,
     ) -> Result<Option<Tunnel>, ureq::Error> {
-        let host = details.uri.host().unwrap_or("");
-        let port = details.uri.port_u16().unwrap_or(443);
-        if self.proxy.bypasses(host, port) {
+        let (host, port) = target_of(details.uri)?;
+        if self.proxy.bypasses(&host, port) {
             return Ok(None);
         }
-        let mut last = None;
-        for addr in details.addrs.iter() {
-            match self.tunnel(details, &addr.to_string()) {
-                Ok(t) => return Ok(Some(t)),
-                Err(Next(e)) => last = Some(e),
-                Err(Stop(e)) => return Err(e),
-            }
-        }
-        Err(last.unwrap_or(ureq::Error::HostNotFound))
+        let target = if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        };
+        self.tunnel(details, &target).map(Some)
     }
 }
 
-/// Whether another target address is worth a tunnel.
-enum Attempt {
-    Next(ureq::Error),
-    Stop(ureq::Error),
-}
-use Attempt::{Next, Stop};
-
 impl TunnelConnector {
-    fn tunnel(&self, details: &ConnectionDetails, target: &str) -> Result<Tunnel, Attempt> {
+    fn tunnel(&self, details: &ConnectionDetails, target: &str) -> Result<Tunnel, ureq::Error> {
         let url = &self.proxy.url;
         let shown = self.proxy.describe();
         let unreachable = |e: &dyn fmt::Display| {
-            Stop(failed(
+            failed(
                 "proxy",
                 true,
                 format!("could not reach the proxy {shown} to ask for {target}: {e}"),
-            ))
+            )
         };
-        // One deadline for the whole proxy leg (lookup, connect, TLS, CONNECT and its answer):
-        // the connection's budget, measured from its start, so a slow or dripping proxy cannot
-        // hold the fetch past it.
+        // One deadline for the whole proxy leg (the target's local lookup, the proxy's lookup,
+        // connect, TLS, CONNECT and its answer): the connection's budget, measured from its
+        // start, so a slow resolver or a slow or dripping proxy cannot hold the fetch past it.
         let timed_out = || {
-            Stop(failed(
+            failed(
                 "proxy",
                 true,
                 format!(
                     "the proxy {shown} did not complete CONNECT to {target} within the connect \
                      timeout"
                 ),
-            ))
+            )
         };
         let left = || time_left(details).ok_or_else(timed_out);
         let fail = |e: ureq::Error| match e {
@@ -141,6 +137,8 @@ impl TunnelConnector {
             ureq::Error::Io(io) if matches!(io.kind(), io::ErrorKind::TimedOut) => timed_out(),
             e => unreachable(&e),
         };
+        // The veto first: a refused target never reaches the proxy.
+        self.policy.veto(details.uri, details.config, left()?)?;
         let uri: Uri = url.to_string().parse().map_err(|e| unreachable(&e))?;
         let addrs = DefaultResolver::default()
             .resolve(&uri, details.config, left()?)
@@ -166,11 +164,11 @@ impl TunnelConnector {
                 .connect(&at, Some(tcp))
                 .map_err(|e| match e {
                     ureq::Error::Timeout(_) => timed_out(),
-                    e => Stop(failed(
+                    e => failed(
                         "proxy",
                         false,
                         format!("TLS to the proxy {shown} failed, asking for {target}: {e}"),
-                    )),
+                    ),
                 })?
                 .ok_or_else(|| unreachable(&"no TLS connection"))?;
             tls.boxed()
@@ -206,40 +204,40 @@ impl TunnelConnector {
             match transport.await_input(left()?) {
                 Ok(true) => {}
                 Ok(false) => {
-                    return Err(Stop(failed(
+                    return Err(failed(
                         "proxy",
                         true,
                         format!(
                             "the proxy {shown} closed the connection before answering CONNECT \
                              to {target}"
                         ),
-                    )));
+                    ));
                 }
                 Err(e) => return Err(fail(e)),
             }
         };
         match status {
             Some(200..=299) => Ok(Tunnel(transport)),
-            Some(407) => Err(Stop(failed(
+            Some(407) => Err(failed(
                 "proxyAuth",
                 false,
                 format!("the proxy {shown} asks for credentials to CONNECT to {target} (407)"),
-            ))),
-            Some(s @ (502..=504)) => Err(Next(failed(
+            )),
+            Some(s @ (502..=504)) => Err(failed(
                 "proxy",
                 true,
                 format!("the proxy {shown} could not reach {target} ({s})"),
-            ))),
-            Some(s) => Err(Stop(failed(
+            )),
+            Some(s) => Err(failed(
                 "proxy",
                 s >= 500,
                 format!("the proxy {shown} refused CONNECT to {target} ({s})"),
-            ))),
-            None => Err(Stop(failed(
+            )),
+            None => Err(failed(
                 "proxy",
                 false,
                 format!("the proxy {shown} did not answer CONNECT to {target} with HTTP"),
-            ))),
+            )),
         }
     }
 }

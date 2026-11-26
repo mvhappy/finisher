@@ -4,7 +4,7 @@
 //! when asked (fonts only).
 //!
 //! **Proxies** for fonts are `ureq::Proxy::try_from_env`'s (a [`ModelPolicy`] has its own,
-//! [`crate::proxy`]: a `CONNECT` tunnel to the checked address):
+//! [`crate::proxy`]: a `CONNECT` tunnel by the target's name, with a local address veto):
 //! - the first of `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` (and their lowercase forms) that
 //!   parses is used for every request, so `ALL_PROXY` wins over `HTTPS_PROXY`; `NO_PROXY`
 //!   (exact hosts, `*.x`, `.x`, `*`) bypasses it. An HTTP proxy is used with `CONNECT`;
@@ -115,17 +115,24 @@ impl Http {
             (Some(p), Some(proxy)) => ureq::Agent::with_parts(
                 config,
                 TunnelConnector {
-                    proxy,
+                    proxy: proxy.clone(),
+                    policy: p.clone(),
                     user_agent: opts.user_agent.clone(),
                 }
                 .chain(TcpConnector::default())
                 .chain(RustlsConnector::default()),
-                PolicyResolver { policy: p.clone() },
+                PolicyResolver {
+                    policy: p.clone(),
+                    proxy: Some(proxy),
+                },
             ),
             (Some(p), None) => ureq::Agent::with_parts(
                 config,
                 DefaultConnector::default(),
-                PolicyResolver { policy: p.clone() },
+                PolicyResolver {
+                    policy: p.clone(),
+                    proxy: None,
+                },
             ),
             (None, _) => ureq::Agent::with_parts(
                 config,

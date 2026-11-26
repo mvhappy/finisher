@@ -9,10 +9,14 @@
 //!   address (a second, rebound answer is never asked for). A literal address is checked as is.
 //! - **Redirects**: at most [`MAX_REDIRECTS`], each `https`, each origin and address checked
 //!   ([`crate::Http::get`]).
-//! - **Proxies** ([`Proxies`], #17): through an HTTPS proxy a hop's host is still resolved and
-//!   checked here, and the tunnel is asked for exactly the checked address (`CONNECT
-//!   <address>:<port>`), so the checks bind the target, not the proxy (which may be private);
-//!   TLS to the target's name runs end to end inside it ([`crate::proxy`]).
+//! - **Proxies** ([`Proxies`], #17; owner decision 2026-11-26, option C): a hop that goes
+//!   through an HTTPS proxy is not resolved by this resolver (it hands `ureq` no address); the
+//!   tunnel asks the proxy for `CONNECT <host>:<port>` by name, so the proxy resolves it. The
+//!   local lookup stays as a veto ([`ModelPolicy::veto`]): bounded to [`LOCAL_LOOKUP`] inside
+//!   the connection's connect budget, it refuses the host as above when it answers any address
+//!   that is not public unicast, and when it fails (no such name, no resolver, timeout) the
+//!   fetch goes on by name and the proxy decides. A literal address is checked as is. TLS to the
+//!   target's name runs end to end inside the tunnel ([`crate::proxy`]).
 //!
 //! In `test-hooks` builds only, [`TestHooks`] replace the system resolver, let named
 //! `(host, address)` pairs through the address check (the tests' loopback HTTPS server is
@@ -24,18 +28,24 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 #[cfg(feature = "test-hooks")]
 use std::sync::Arc;
+use std::time::Duration;
 
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::NextTimeout;
+use ureq::unversioned::transport::time::Duration as Budget;
 
 use crate::Failure;
 use crate::address::private_reason;
-use crate::proxy::Proxies;
+use crate::proxy::{Proxies, ProxySettings};
 
 /// Redirect hops a model fetch follows.
 pub const MAX_REDIRECTS: usize = 5;
+
+/// The longest the local lookup of a proxied hop's host may take: the veto's share of the
+/// connection's connect budget (10 s), so at least 7 s are left for the proxy itself.
+pub const LOCAL_LOOKUP: Duration = Duration::from_secs(3);
 
 /// Which hosts a model fetch may reach.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,7 +173,17 @@ impl ModelPolicy {
     ) -> Result<Vec<SocketAddr>, ureq::Error> {
         #[cfg(feature = "test-hooks")]
         if let Some(resolve) = &self.hooks.resolve {
-            let ips = resolve(host).map_err(ureq::Error::Io)?;
+            let ips = match timeout.after {
+                Budget::Exact(d) => {
+                    let (resolve, host) = (resolve.clone(), host.to_string());
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || tx.send(resolve(&host)));
+                    rx.recv_timeout(d)
+                        .map_err(|_| ureq::Error::Timeout(ureq::Timeout::Resolve))?
+                }
+                _ => resolve(host),
+            }
+            .map_err(ureq::Error::Io)?;
             return Ok(ips
                 .into_iter()
                 .map(|ip| SocketAddr::new(ip, port))
@@ -172,6 +192,54 @@ impl ModelPolicy {
         let found = DefaultResolver::default().resolve(uri, config, timeout)?;
         Ok(found.iter().copied().collect())
     }
+
+    /// The local check of a hop that goes through a proxy (see the module documentation):
+    /// `Err` (an [`AddressRefused`], read as `privateAddress`) when the host is a refused
+    /// literal or local DNS answers any refused address within `timeout` capped at
+    /// [`LOCAL_LOOKUP`]. `Ok` when every answer is public, or when there is none in time (no
+    /// such name, no resolver, a timeout): the proxy then resolves the name and is the only
+    /// check of the address it reaches.
+    pub(crate) fn veto(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<(), ureq::Error> {
+        let (host, port) = target_of(uri)?;
+        let addrs = match host.parse::<IpAddr>() {
+            Ok(ip) => vec![SocketAddr::new(ip, port)],
+            Err(_) => {
+                let mut bounded = timeout;
+                bounded.after = match timeout.after {
+                    Budget::Exact(d) => Budget::Exact(d.min(LOCAL_LOOKUP)),
+                    _ => Budget::Exact(LOCAL_LOOKUP),
+                };
+                match self.lookup(uri, &host, port, config, bounded) {
+                    Ok(addrs) => addrs,
+                    Err(_) => return Ok(()),
+                }
+            }
+        };
+        for a in &addrs {
+            self.admits(&host, a.ip()).map_err(refused)?;
+        }
+        Ok(())
+    }
+}
+
+/// A request's host (lowercase, no brackets) and port.
+pub(crate) fn target_of(uri: &Uri) -> Result<(String, u16), ureq::Error> {
+    let host = uri
+        .host()
+        .ok_or(ureq::Error::HostNotFound)?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    Ok((host, uri.port_u16().unwrap_or(443)))
+}
+
+fn refused(e: AddressRefused) -> ureq::Error {
+    ureq::Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, e))
 }
 
 /// A URL's host, lowercase, without brackets or port (`ureq`'s own reading of it).
@@ -209,6 +277,9 @@ impl std::error::Error for AddressRefused {}
 #[derive(Debug)]
 pub(crate) struct PolicyResolver {
     pub policy: ModelPolicy,
+    /// The proxy the tunnel connector uses: a host it does not bypass gets no address here
+    /// (the connector checks it with [`ModelPolicy::veto`] and asks the proxy by name).
+    pub proxy: Option<ProxySettings>,
 }
 
 impl Resolver for PolicyResolver {
@@ -218,21 +289,22 @@ impl Resolver for PolicyResolver {
         config: &Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let host = uri
-            .host()
-            .ok_or(ureq::Error::HostNotFound)?
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_ascii_lowercase();
-        let port = uri.port_u16().unwrap_or(443);
+        let (host, port) = target_of(uri)?;
+        if self
+            .proxy
+            .as_ref()
+            .is_some_and(|p| !p.bypasses(&host, port))
+        {
+            // No address: should the connector not tunnel, the direct connect has nothing to
+            // reach and fails.
+            return Ok(self.empty());
+        }
         let addrs = match host.parse::<IpAddr>() {
             Ok(ip) => vec![SocketAddr::new(ip, port)],
             Err(_) => self.policy.lookup(uri, &host, port, config, timeout)?,
         };
         for a in &addrs {
-            self.policy
-                .admits(&host, a.ip())
-                .map_err(|e| ureq::Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, e)))?;
+            self.policy.admits(&host, a.ip()).map_err(refused)?;
         }
         let mut out = self.empty();
         for a in addrs.into_iter().take(16) {

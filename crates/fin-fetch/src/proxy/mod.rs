@@ -1,5 +1,6 @@
-//! The proxy a model fetch goes through (#17): an HTTP(S) `CONNECT` tunnel to the address the
-//! model policy checked, with TLS to the model's host end to end inside it.
+//! The proxy a model fetch goes through (#17): an HTTP(S) `CONNECT` tunnel to the model's host
+//! by name, after the model policy's local address veto ([`crate::ModelPolicy`]), with TLS to
+//! the model's host end to end inside it ([`tunnel`]).
 //!
 //! **Which proxy** ([`ProxySettings::from_system`]), for an `https` target (every model hop):
 //! 1. the environment: the first non-empty of `https_proxy`, `HTTPS_PROXY`, `all_proxy`,
