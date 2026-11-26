@@ -1,6 +1,6 @@
 /** A scripted `PreviewRpc` and a fake wasm `Session`, for the session and capability tests. */
 import type { CommittedTx } from "@finisher/core-types";
-import type { FinErrorLike, MediaUrlParams, MediaUrlResult, OpsSubscribeParams, PreviewRpc, SnapshotGetParams, SnapshotGetResult } from "../../src/session/rpc.ts";
+import type { FinErrorLike, JobWatchEvent, MediaProxyResult, MediaUrlParams, MediaUrlResult, OpsSubscribeParams, PreviewRpc, SnapshotGetParams, SnapshotGetResult } from "../../src/session/rpc.ts";
 
 /** One live `ops.subscribe` call: push items, end it or fail it from the test. */
 export class FakeStream {
@@ -81,6 +81,12 @@ export class FakeRpc implements PreviewRpc {
   async mediaUrl(p: MediaUrlParams): Promise<MediaUrlResult> {
     this.urlCalls.push(p);
     return this.mintUrl(p, this.urlCalls.length);
+  }
+  async mediaProxy(): Promise<MediaProxyResult> {
+    throw new Error("no media.proxy here (the decoder pool's tests have their own fake)");
+  }
+  jobsWatch(): AsyncIterable<JobWatchEvent> {
+    throw new Error("no jobs.watch here (the decoder pool's tests have their own fake)");
   }
 }
 
