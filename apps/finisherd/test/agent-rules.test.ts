@@ -281,7 +281,7 @@ describe("the policy", () => {
     expect(await outcome([rule("user", "deny", "rpc:snapshot.get", { branch: "main" })], "snapshot.get", { projectId: "01P", branch: "main" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
     // minutesOver on the resolved minutes.
     const long = [rule("role", "ask", "render", { minutesOver: 10, mode: "draft" })];
-    const minutes = (m: number) => ({ minutes: () => Effect.succeed(m) });
+    const minutes = (m: number) => ({ minutes: () => Effect.succeed({ minutes: m }) });
     expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" }, minutes(11))).toMatchObject({ ask: {} });
     expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" }, minutes(9))).toBeUndefined();
     expect(await outcome(long, "jobs.submit", { kind: "media.render", project: "01P" })).toBeUndefined();
