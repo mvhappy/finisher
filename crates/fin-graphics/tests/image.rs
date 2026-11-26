@@ -1264,6 +1264,35 @@ fn png_cicp_classified() {
     warns([1, 13, 0, 0], "range");
 }
 
+/// A `cICP` that `png` 0.18 refuses outright (matrix coefficients other than 0, a range flag
+/// above 1: an `IoError`, where it skips other malformed ancillary chunks) is dropped and the
+/// image drawn as sRGB with the warning, the pixels the same as without it (#128 review).
+#[test]
+fn png_cicp_the_decoder_refuses_is_dropped_with_a_warning() {
+    let px = [10u8, 20, 30, 255, 200, 100, 50, 128];
+    let plain = ok(&testing::png(2, 1, &px, &Meta::default()));
+    for (c, reason) in [([1, 13, 1, 1], "matrix"), ([1, 13, 0, 2], "range")] {
+        let meta = Meta {
+            cicp: Some(c),
+            // Ignored: a cICP chunk was there, whatever it said.
+            gama: Some(1.0),
+            ..Meta::default()
+        };
+        let img = ok(&testing::png(2, 1, &px, &meta));
+        assert_eq!(img.rgba8_premultiplied, plain.rgba8_premultiplied, "{c:?}");
+        assert_eq!(img.colour, ImageColour::Srgb);
+        assert_eq!(img.warnings.len(), 1, "{:?}", img.warnings);
+        assert_eq!(img.warnings[0].code, "COLOUR_PROFILE_UNSUPPORTED");
+        assert_eq!(
+            (
+                &img.warnings[0].details["reason"],
+                &img.warnings[0].details["chunk"]
+            ),
+            (&serde_json::json!(reason), &serde_json::json!("cICP"))
+        );
+    }
+}
+
 /// `gAMA` and `cHRM` (#128), with no `cICP`, `iCCP` or `sRGB`: a display gamma and sRGB's or
 /// P3's primaries with a D65 white are drawn as such; a linear gamma, another white or other
 /// primaries are drawn as sRGB with the warning naming the chunk.

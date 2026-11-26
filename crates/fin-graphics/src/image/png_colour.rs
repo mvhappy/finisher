@@ -10,7 +10,9 @@
 //!   display transfer, 13 (sRGB) or BT.709's curve (1, 6, 14, 15), which the compositors' working
 //!   encoding draws as it draws an sRGB image (as an ICC display curve of gamma 1.5 to 3 is);
 //!   full range. Other primaries are `primaries`, PQ, HLG, linear and the rest `trc`, narrow
-//!   range `range`. (`png` refuses matrix coefficients other than 0, RGB, as the spec does.)
+//!   range `range`. Matrix coefficients other than 0 (RGB) are `matrix`, and a range flag above
+//!   1 `range`: `png` 0.18 refuses the whole file for either ([`refused_cicp`]), so the decode
+//!   leaves that chunk out.
 //! - **`iCCP`**: the profile, classified as before.
 //! - **`sRGB`**: sRGB.
 //! - **`gAMA` and `cHRM`**, either or both: `gAMA` must be a display curve (a decoding
@@ -100,4 +102,31 @@ fn gama_chrm(
     } else {
         Err(("primaries", "cHRM"))
     }
+}
+
+/// A `cICP` chunk `png` 0.18 refuses as a whole-file error: matrix coefficients other than 0 or
+/// a range flag above 1 make its `parse_cicp` answer `IoError(InvalidData)`, which, unlike the
+/// format errors it skips in other ancillary chunks, fails the decode. Its byte range (the whole
+/// chunk) and why (`matrix`, `range`), found before `PLTE` and `IDAT` (where a `cICP` must be;
+/// one after them `png` skips as a format error). The caller decodes without the chunk and
+/// draws the image as sRGB with the warning (#128 review).
+pub(super) fn refused_cicp(bytes: &[u8]) -> Option<(std::ops::Range<usize>, &'static str)> {
+    let mut at = 8;
+    while let Some(head) = bytes.get(at..at + 8) {
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let end = at.checked_add(12)?.checked_add(len)?;
+        match &head[4..8] {
+            b"PLTE" | b"IDAT" => return None,
+            b"cICP" if len == 4 => {
+                let data = bytes.get(at + 8..at + 12)?;
+                return match (data[2], data[3]) {
+                    (0, 0 | 1) => None,
+                    (0, _) => Some((at..end, "range")),
+                    _ => Some((at..end, "matrix")),
+                };
+            }
+            _ => at = end,
+        }
+    }
+    None
 }

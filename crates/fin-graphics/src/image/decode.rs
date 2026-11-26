@@ -69,6 +69,17 @@ fn png_error(e: png::DecodingError) -> CoreError {
 }
 
 fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
+    // A `cICP` `png` would refuse the whole file for is left out of a copy (one file's size more
+    // held while decoding), and the image drawn as sRGB with the warning.
+    let refused = super::png_colour::refused_cicp(bytes);
+    let without: Vec<u8>;
+    let bytes = match &refused {
+        Some((r, _)) => {
+            without = [&bytes[..r.start], &bytes[r.end..]].concat();
+            &without[..]
+        }
+        None => bytes,
+    };
     let budget = usize::try_from(limits.max_bytes).unwrap_or(usize::MAX);
     let mut d = png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: budget });
     d.set_transformations(png::Transformations::EXPAND);
@@ -78,10 +89,12 @@ fn png(bytes: &[u8], limits: &ImageLimits) -> Result<Raw, CoreError> {
     let info = reader.info();
     let (width, height) = (info.width, info.height);
     // `cICP`, then `iCCP`, then `sRGB`, then `gAMA`/`cHRM` (#128).
-    let (icc, chunk_colour) = match super::png_colour::choose(info) {
-        super::png_colour::Chosen::None => (None, None),
-        super::png_colour::Chosen::Icc(p) => (Some(p), None),
-        super::png_colour::Chosen::Chunk(c) => (None, Some(c)),
+    let (icc, chunk_colour) = match (&refused, super::png_colour::choose(info)) {
+        // A `cICP` was there: it decides, and what it said is not drawn.
+        (Some((_, why)), _) => (None, Some(Err((*why, "cICP")))),
+        (None, super::png_colour::Chosen::None) => (None, None),
+        (None, super::png_colour::Chosen::Icc(p)) => (Some(p), None),
+        (None, super::png_colour::Chosen::Chunk(c)) => (None, Some(c)),
     };
     let orientation = orientation(info.exif_metadata.as_deref());
     let (color, depth) = reader.output_color_type();
