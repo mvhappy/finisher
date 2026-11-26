@@ -19655,6 +19655,14 @@
             "harness": {
               "$ref": "#/$defs/StoredName"
             },
+            "images": {
+              "items": {
+                "$ref": "#/$defs/BlobRef"
+              },
+              "type": "array",
+              "x-fin-class": "content",
+              "x-fin-content": "modelInput"
+            },
             "inputTokens": {
               "format": "uint64",
               "minimum": 0,
