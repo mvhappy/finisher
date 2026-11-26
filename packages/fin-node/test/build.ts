@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 // Where an interrupted `napi build` leaves its filesystem-transaction files (#420).
 const LEFTOVER_DIRS = [join(here, "..", ".."), join(here, ".."), here, join(here, "native")];
-const LEFTOVER = /^\.napi-rs-filesystem-|\.prepared\.tmp$/;
+const LEFTOVER = /^\.napi-rs-filesystem-|^\..*\.prepared\.tmp$/;
 // Older than any build in progress: a concurrent run in this checkout keeps its own.
 const STALE_MS = 60 * 60 * 1000;
 

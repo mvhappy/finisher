@@ -26,7 +26,7 @@ __pycache__/
 # napi-rs's filesystem-transaction leftovers when a `napi build` is interrupted (#420); the test
 # build's global setup removes stale ones (packages/fin-node/test/build.ts).
 /packages/**/.napi-rs-filesystem-*
-/packages/**/*.prepared.tmp
+/packages/**/.*.prepared.tmp
 
 # The pinned Codex binary and its schema (7E Task 2): fetched into .cache/codex by `pnpm codex:pin`.
 /.cache/codex/
