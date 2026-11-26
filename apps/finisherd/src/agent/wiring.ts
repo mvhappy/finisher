@@ -279,7 +279,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // `agents.frames` (#359, #365): what withholding frames cannot stop in a CLI session (spec §4.4).
     if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
       log(
-        "agents.frames withholds frames for some projects: their Claude Code sessions are denied Read of image files under the project's workspace/, Codex runs without view_image, and both are told why; best effort: the CLI's shell can still print an image file's bytes (base64, cat), an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered",
+        "agents.frames withholds frames for some projects: enforced for the built-in agent; best effort for Claude Code and Codex until agent sessions are sandboxed. Their looks are kept in server data, outside the project, an agent's fin look --out is refused, Claude Code is denied Read of image files under the project's workspace/ and the held frames, Codex runs without view_image, and both are told why; not covered: the CLI's shell can still read and print a file it can reach (base64, cat), in auto mode a call the CLI approves itself never reaches Finisher, an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered. Only the built-in agent guarantees it",
       );
     }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);

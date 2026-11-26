@@ -12,9 +12,13 @@
 //   (review B1). The name of every destination is built from the host's own params and plan
 //   samples (`p.at[i]`, `extra.planSamples[i]`), never from what the worker's answer says
 //   (review B2).
+// - With `agents.frames` withholding frames for the project when the frames are moved (#365,
+//   `media/held-frames.ts`): a look naming no folder goes to the server-only held folder, never
+//   `workspace/shared/look/`, and an agent's or MCP principal's look naming one fails
+//   `EXPORT_DESTINATION {reason: framesWithheld}` before anything is moved.
 import { realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import { actsForAgent, type FinError, type JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
 import { commitJobOutput } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -25,6 +29,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import { type KindRegistry, type KindSpec, type MemoryRule, projectOfJob } from "../kinds.ts";
 import { inside, lookDestination } from "../../media/destination.ts";
+import { heldLookDestination, heldOutRefused, sweepHeldFrames } from "../../media/held-frames.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import type { ShaderCache } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
@@ -98,6 +103,11 @@ export interface MediaKindDeps {
   readonly renderHooks?: RenderHooks;
   /** The start-up sweep of export commit temporaries, which every export commit waits for. */
   readonly exportsSwept?: Promise<unknown> | undefined;
+  /**
+   * Whether `agents.frames` withholds frames for a project now (#365, `media/held-frames.ts`),
+   * asked when a look's frames are moved; absent: never (the server wires `framesHeld`).
+   */
+  readonly framesHeld?: (projectId: string) => boolean;
 }
 
 /** A media kind's own registration, holding its condition (#230 plan Task 8; ordered by `media.register.ts`). */
@@ -331,7 +341,10 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           const p = ctx.job.params;
           const dir = p.projectId == null ? undefined : deps.projects.dirOf(p.projectId);
           if (dir === undefined) throw finError("PROJECT_NOT_FOUND", `project ${p.projectId ?? ""} is not open`, { projectId: p.projectId ?? null }, "open the project and look again");
-          const dest = await lookDestination(dir, p.outDir, [deps.serverData]);
+          // `agents.frames` as it is now (#365): withheld, the server-only folder, and no folder an agent names.
+          const held = deps.framesHeld?.(p.projectId!) === true;
+          if (held && p.outDir != null && actsForAgent(ctx.job.owner)) throw heldOutRefused(p.outDir);
+          const dest = held && p.outDir == null ? await heldLookDestination(deps.serverData, p.projectId!) : await lookDestination(dir, p.outDir, [deps.serverData]);
           const jobDir = jobDirs(root, ctx.job.id).job;
           // #238: a template skipped for its size class has that class checked, unwaited.
           await noteTemplateSizeSkips(join(jobDir, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined);
@@ -365,6 +378,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
             }
             frames.push({ ...f, at, file: to });
           }
+          if (held && p.outDir == null) await sweepHeldFrames(deps.serverData, { projectId: p.projectId! });
           return { ...ctx.result, frames };
         },
         catch: toFinError,

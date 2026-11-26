@@ -39,6 +39,7 @@ import { aliveProcesses, type CliBaseline, forgetProcess, lastBaseline, lastEnd,
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
 import type { FramesPolicy } from "../builtin/tool-images.ts";
 import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings, framesPolicy } from "../settings.ts";
+import { heldFramesRoot } from "../../media/held-frames.ts";
 import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, sessionUuid, writeLaunchFiles } from "./launch.ts";
 import { instanceSandbox, probeServer, sandboxKeys, underFinisherProfile } from "./bash-sandbox.ts";
@@ -240,7 +241,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "the session's shared folder is not known, so its frames cannot be withheld", { harness: "claudeCode", reason: "framesRuleUnwritable" }, "start the session again"));
         }
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }) } }) }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }), held: [heldFramesRoot(deps.sandbox.serverData)] } }) }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,

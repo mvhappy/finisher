@@ -61,6 +61,7 @@ import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
+import { framesHeld } from "./media/held-frames.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
 import { rootsSignal, serverRootDirs } from "./plugins/host/roots.ts";
@@ -207,7 +208,8 @@ export const serve = ({
       const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs), onChange: pluginRootsChanged.subscribe };
       const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
-      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked };
+      // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
+      const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).

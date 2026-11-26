@@ -8,6 +8,7 @@ import { listen as mediaListen } from "./listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./render.ts";
 import { templates as mediaTemplates } from "./templates.ts";
 import { look as mediaLook } from "./look.ts";
+import { framesHeld } from "./held-frames.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
 import { mediaProbeWorker } from "./probe-worker.ts";
@@ -23,6 +24,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime } = ctx;
   // MEDIAIO-2 part 2: a probe over the in-process sample limit is a cold `media.probe` job.
   const mediaProbes = mediaProbeWorker({ engine: () => engine });
+  const serverData = admin.control.serverData;
   return handlersOf({
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
@@ -32,7 +34,9 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
     "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
       guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
-    "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
+    // #365: with frames withheld, no `out` from an agent (its principal, or its session's process).
+    "media.look": (req, options) =>
+      guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf, ...(serverData === undefined ? {} : { framesHeld: (id: string) => framesHeld(serverData, id) }) }, ownerOf(options), req, () => chainOf(options)?.origin?.() !== undefined)),
     // 6E Task 30: `requalify` (`fin media caps --requalify`) checks the hardware encoders' export quality again.
     "media.capabilities": (req, options) =>
       guard("media.capabilities", Effect.map(req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options)), capsAnswer)),

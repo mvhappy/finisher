@@ -9,7 +9,12 @@
 // and retires the workers spawned before it, so the look runs on a pinned worker. Everything
 // else (the plan hashes, the inputs, the render, moving the PNGs) is the kind's
 // (`jobs/kinds/media.look.ts`).
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+//
+// With `agents.frames` withholding frames for the project (#365, `held-frames.ts`), a look naming
+// `out` from an agent is refused `EXPORT_DESTINATION {reason: framesWithheld}` before anything
+// runs: an agent or MCP principal, or a person's principal from an agent session's process
+// (AM-Q6). A person keeps `out`; a look naming none goes to the server-only held folder.
+import { actsForAgent, type FinError, type JobOwner, type JobView } from "@finisher/contracts";
 import type { LookParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, finErrorRaw } from "../errors.ts";
@@ -17,6 +22,7 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { beforeGpuJob } from "./caps.ts";
+import { heldOutRefused } from "./held-frames.ts";
 import { deadlineIn, waitLeft, within } from "./deadline.ts";
 import { lookWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
@@ -40,6 +46,8 @@ export interface LookDeps extends MediaRpcDeps {
   readonly capabilities?: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   /** The deadline's length (tests); default [`LOOK_WAIT_MS`]. */
   readonly waitMs?: number;
+  /** Whether `agents.frames` withholds frames for a project now (#365, `held-frames.ts` `framesHeld`); absent: never. */
+  readonly framesHeld?: (projectId: string) => boolean;
 }
 
 export interface LookRequest {
@@ -142,13 +150,16 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
 /**
  * `media.look`. Errors: `PROJECT_NOT_FOUND`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (the timeline),
  * `INVALID_RANGE` (a time outside the timeline, too many times, a side out of range),
- * `INVALID_TIME` (a time that is not a rational), `EXPORT_DESTINATION`, then the job's own
+ * `INVALID_TIME` (a time that is not a rational), `EXPORT_DESTINATION` (`reason:
+ * framesWithheld`: an agent's `out` while frames are withheld, module docs), then the job's own
  * (`CODEC_UNAVAILABLE` is not one: it travels in `skipped`; `GPU_UNAVAILABLE`, `WORKER_*`, …).
+ * `fromAgent`: the caller is an agent session's process whatever its principal (the chain's origin).
  */
-export function look(deps: LookDeps, owner: JobOwner, req: LookRequest): Effect.Effect<unknown, FinError> {
+export function look(deps: LookDeps, owner: JobOwner, req: LookRequest, fromAgent: () => boolean = () => false): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
     const bad = checkRequest(req);
     if (bad !== undefined) return yield* Effect.fail(bad);
+    if (req.out !== undefined && deps.framesHeld?.(req.projectId) === true && (actsForAgent(owner) || fromAgent())) return yield* Effect.fail(heldOutRefused(req.out));
     yield* deps.registry.ensure(req.projectId);
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main");
     const snap = yield* deps.registry.snapshot(req.projectId, branch);
