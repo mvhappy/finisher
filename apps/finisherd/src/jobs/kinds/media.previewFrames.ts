@@ -30,7 +30,7 @@ import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
-import type { MediaKindRegister } from "./media.look.ts";
+import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES, rootsJsonOf } from "../materialiser.ts";
 
@@ -152,9 +152,15 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
   };
 }
 
+/** What `register` hands `mediaPreviewFramesKind`, or `undefined` without `proxy` (#230 plan Task 8; pinned by `media-kinds-pin.test.ts`). */
+export function previewFramesKindDeps(deps: MediaKindDeps): PreviewFramesKindDeps | undefined {
+  if (deps.proxy === undefined) return undefined;
+  const retry = deps.proxy.previewRetry === undefined ? {} : { previewRetry: deps.proxy.previewRetry };
+  return { ...deps, report: deps.proxy.report, ...retry, cache: deps.proxy.cache };
+}
+
 /** Registers the kind given `proxy` (6F Task 19) (#230 plan Task 8; the order is `media.register.ts`'s). */
 export const register: MediaKindRegister = (registry, deps) => {
-  if (deps.proxy === undefined) return;
-  const retry = deps.proxy.previewRetry === undefined ? {} : { previewRetry: deps.proxy.previewRetry };
-  registry.registerKind(mediaPreviewFramesKind({ ...deps, report: deps.proxy.report, ...retry, cache: deps.proxy.cache }));
+  const k = previewFramesKindDeps(deps);
+  if (k !== undefined) registry.registerKind(mediaPreviewFramesKind(k));
 };

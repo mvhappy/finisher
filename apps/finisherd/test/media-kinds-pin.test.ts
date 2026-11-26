@@ -1,12 +1,15 @@
 // Which media kinds `registerMediaKinds` registers under which dependencies, in order (#230 plan
 // Task 8): each kind's condition lives in its own module, and this pin is the only test of them
-// all together. The `media` family is recorded with the optional hooks it was given.
+// all together. The `media` family is recorded with the optional hooks it was given, and what
+// `media.render` and `media.previewFrames` are handed is pinned field by field.
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import type { FamilySpec, KindRegistry, KindSpec } from "../src/jobs/kinds.ts";
 import type { MediaKindDeps } from "../src/jobs/kinds/media.look.ts";
+import { previewFramesKindDeps } from "../src/jobs/kinds/media.previewFrames.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
+import { type RenderKindDeps, renderKindDeps } from "../src/jobs/kinds/media.render.ts";
 
 type Entry = string | { readonly family: string; readonly hooks: ReadonlyArray<string> };
 
@@ -50,6 +53,8 @@ describe("media kinds", () => {
   test("registered_media_kinds_pin", () => {
     expect(registered({})).toEqual([family(), ...base, ...producer]);
     expect(registered({ proxy })).toEqual([family(), ...base, "media.previewFrames@1", ...producer]);
+    expect(registered({ shaderCache: {} as never })).toEqual([family("spawnExtras"), ...base, "media.shaderCache@1", ...producer]);
+    expect(registered({ svgChecks: {} as never })).toEqual([family(), ...base, "media.svgCheck@2", ...producer]);
     expect(registered({ proxy, ...checks })).toEqual([
       family("spawnExtras"),
       ...base,
@@ -81,5 +86,49 @@ describe("media kinds", () => {
     expect(registered({ projects: { onBranch: unused, ...matteReads } })).toEqual([family(), ...base, "media.probeDeep@1", "media.render@1", "media.matteEncode@1", ...producer]);
     const { resolveBranch: _, ...short } = matteReads;
     expect(registered({ projects: { onBranch: unused, ...short } })).toEqual([family(), ...base, "media.probeDeep@1", "media.render@1", ...producer]);
+  });
+
+  // A forwarded dependency dropped from a `register` would still register the kind: these pin what
+  // the kind is handed (the values `registerMediaKinds` passed before Task 8).
+  const dirOf = () => undefined;
+  const onBranch = unused as never;
+  const fullProxy = { cache: () => undefined, report: () => undefined, checking: () => [], previewRetry: {} as never };
+  const every = {
+    serverData: "/sd",
+    jobsRoot: "/jobs",
+    proxy: fullProxy,
+    templateJobs: {} as never,
+    ...checks,
+    renderHooks: {} as never,
+    exportsSwept: Promise.resolve(),
+    mediaProbes: {} as never,
+    projects: { prepareMediaJob: unused, dirOf, onBranch, rootsOf: () => undefined, ...matteReads },
+  } as unknown as MediaKindDeps;
+
+  test("render_kind_deps_pin", () => {
+    // Every `RenderKindDeps` field that `MediaKindDeps` also names is forwarded; a field added to
+    // both (#778's `mediaProbes`) and not to `renderKindDeps` fails to compile here.
+    type Unforwarded = Exclude<Extract<keyof RenderKindDeps, keyof MediaKindDeps>, keyof NonNullable<ReturnType<typeof renderKindDeps>>>;
+    expectTypeOf<Unforwarded>().toEqualTypeOf<never>();
+    // Exactly these fields: one added to `renderKindDeps` gets its line here.
+    expect(renderKindDeps(every)).toStrictEqual({
+      serverData: "/sd",
+      jobsRoot: "/jobs",
+      report: fullProxy.report,
+      checking: fullProxy.checking,
+      hooks: every.renderHooks,
+      swept: every.exportsSwept,
+      projects: { onBranch, dirOf },
+    });
+    expect(renderKindDeps({ serverData: "/sd", projects: { prepareMediaJob: unused, dirOf, onBranch } })).toStrictEqual({ serverData: "/sd", projects: { onBranch, dirOf } });
+    expect(renderKindDeps({ ...every, projects: { prepareMediaJob: unused, dirOf } })).toBeUndefined();
+  });
+
+  test("preview_frames_kind_deps_pin", () => {
+    expect(previewFramesKindDeps(every)).toStrictEqual({ ...every, report: fullProxy.report, previewRetry: fullProxy.previewRetry, cache: fullProxy.cache });
+    const noRetry = { ...every, proxy: { cache: () => undefined, report: () => undefined } };
+    expect(previewFramesKindDeps(noRetry)).toStrictEqual({ ...noRetry, report: noRetry.proxy.report, cache: noRetry.proxy.cache });
+    const { proxy: _, ...noProxy } = every;
+    expect(previewFramesKindDeps(noProxy)).toBeUndefined();
   });
 });
