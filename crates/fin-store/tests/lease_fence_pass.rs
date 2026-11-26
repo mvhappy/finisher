@@ -976,3 +976,25 @@ fn an_empty_held_record_is_not_mended() {
     assert_eq!(fs::read(path).unwrap(), b"");
     assert!(held[1].check_recent(WINDOW).is_err());
 }
+
+/// `Handle::during_next_fence_pass` (xhost's `check` stall: a write in flight) waits for a pass
+/// a lease's own fence runs: the beat's pass leaves it armed.
+#[test]
+fn a_fence_pass_hook_lands_on_a_fence_s_pass_not_the_beat_s() {
+    let f = folder();
+    let held = take_n(&f, 1);
+    let t = table(&*held[0]);
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ran.clone();
+    t.during_next_fence_pass(move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+    beat_after(&f.c, &t, s(5));
+    assert!(
+        !ran.load(std::sync::atomic::Ordering::SeqCst),
+        "not the beat's pass"
+    );
+    assert_eq!(held[0].check(), Ok(held[0].epoch()));
+    assert!(
+        ran.load(std::sync::atomic::Ordering::SeqCst),
+        "the fence's own pass"
+    );
+}

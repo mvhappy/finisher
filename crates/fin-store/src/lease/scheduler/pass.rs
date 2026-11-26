@@ -165,7 +165,11 @@ fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
         ((st.failed, st.distrusts), menders)
     };
     #[cfg(any(test, feature = "test-hooks"))]
-    let hook = lock(&s.hooks).during_pass.take();
+    let hook = {
+        let mut h = lock(&s.hooks);
+        let fence = own.and_then(|_| h.during_fence_pass.take());
+        h.during_pass.take().or(fence)
+    };
     // `leases/` gone (the project folder moved away or deleted under us): no claims, and each
     // held record then reads missing, which is evidence (as the project lease's own check found
     // its record missing), not a listing error.

@@ -41,8 +41,9 @@
 //!   (a hung share or lost network, the process alive);
 //! - `ticks`: no ticks or commits; the beat goes on (a stuck main thread);
 //! - `beats`: every beat fails; ticks and commits go on;
-//! - `check`: every beat fails and the next fence pass stops after its reads of `leases/`
-//!   (`Handle::during_next_pass`) until U has passed: a write in flight.
+//! - `check`: every beat fails and the next pass a fence of the lease runs (a write's, never
+//!   the beat's) stops after its reads of `leases/` (`Handle::during_next_fence_pass`) until U
+//!   has passed: a write in flight.
 //!
 //! The store holds `main`'s branch lease (U2 stage 3 Task 5a): its beat (`leases/<hash>.beat`)
 //! keeps it alive, and the beat counters are its table's.
