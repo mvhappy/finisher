@@ -510,3 +510,34 @@ test("nothing_shipped_depends_on_fin_eval: no member links the dev crate, direct
   ]);
   assert.deepEqual(check(graph(members, { ...base, "fin-node": [["fin-eval", "dev"]] })), []);
 });
+
+test("sdk_onnx_counts_only_where_enabled: a plugin on the SDK reaches ort through it only when it turns `onnx` on (8C Task 11)", () => {
+  const members = [...MEMBERS, "fin-core", "fin-plugin-sdk", "fin-analyze", "example-rust-tools"];
+  const ortDecl = { optional: true, uses_default_features: false, features: ["load-dynamic"] };
+  const base = {
+    "fin-plugin-sdk": [["fin-core"], ["ort", null, ortDecl]],
+    "fin-analyze": [["fin-plugin-sdk", null, { features: ["onnx"] }]],
+    ort: [["ort-sys"]],
+  };
+  const sdk = { "fin-plugin-sdk": { onnx: ["dep:ort"] } };
+  // As `--all-features` resolves it: the SDK's node has `onnx` on.
+  const g = (deps, features) => {
+    const doc = graph(members, deps, [], features);
+    for (const n of doc.resolve.nodes) if (n.id.includes("#fin-plugin-sdk@")) n.features = ["onnx"];
+    return doc;
+  };
+  // `cargo metadata --all-features` leaves the SDK -> ort edge on for every dependent.
+  assert.deepEqual(check(g({ ...base, "example-rust-tools": [["fin-plugin-sdk"]] }, sdk)), []);
+  for (const decl of [{ features: ["onnx"] }]) {
+    const out = check(g({ ...base, "example-rust-tools": [["fin-plugin-sdk", null, decl]] }, sdk));
+    assert.deepEqual(out, [
+      "CRATE_DEPENDENCY: example-rust-tools reaches ort (only fin-analyze and fin-plugin-sdk may link it)",
+      "CRATE_DEPENDENCY: example-rust-tools reaches ort-sys (only fin-analyze and fin-plugin-sdk may link it)",
+    ]);
+  }
+  // Through a feature of its own, or by taking ort directly, it breaches too.
+  const own = { ...sdk, "example-rust-tools": { ml: ["fin-plugin-sdk/onnx"] } };
+  assert.equal(check(g({ ...base, "example-rust-tools": [["fin-plugin-sdk"]] }, own)).length, 2);
+  const direct = check(g({ ...base, "example-rust-tools": [["fin-plugin-sdk"], ["ort", null, { uses_default_features: false, features: ["load-dynamic"] }]] }, sdk));
+  assert.ok(direct.includes("CRATE_DEPENDENCY: example-rust-tools reaches ort (only fin-analyze and fin-plugin-sdk may link it)"), direct.join("\n"));
+});

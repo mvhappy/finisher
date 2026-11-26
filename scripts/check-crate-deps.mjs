@@ -157,6 +157,40 @@ const BANNED = [
 
 const LOTTIE_OWN = "CRATE_DEPENDENCY: fin-wasm enables fin-graphics' lottie feature";
 
+/** What the SDK's `onnx` feature links (8C Task 11). `cargo metadata --all-features` turns the
+ * feature on for every dependent of `fin-plugin-sdk`, so a member reaches these through the SDK
+ * only when it enables `onnx` itself (a plugin built on the SDK without it links no ONNX
+ * Runtime binding); a member that takes them any other way still breaches. */
+export const SDK_ONNX = ["ort", "ort-sys"];
+
+/** Whether package `p` turns `fin-plugin-sdk`'s `onnx` feature on: its declaration's features,
+ * or a feature of its own naming `fin-plugin-sdk/onnx`. */
+export function enablesSdkOnnx(p) {
+  const decls = (p?.dependencies ?? []).filter((d) => d.name === "fin-plugin-sdk" && d.kind !== "dev");
+  if (decls.some((d) => (d.features ?? []).includes("onnx"))) return true;
+  const names = decls.map((d) => d.rename ?? d.name);
+  return Object.values(p?.features ?? {}).flat().some((v) => names.some((n) => v === `${n}/onnx` || v === `${n}?/onnx`));
+}
+
+/** The packages `id` reaches (itself left out) when the SDK's edges to [`SDK_ONNX`] are not followed. */
+function reachPastSdk(g, id) {
+  const seen = new Set();
+  const stack = [id];
+  while (stack.length) {
+    const at = stack.pop();
+    if (seen.has(at)) continue;
+    seen.add(at);
+    const sdk = g.name(at) === "fin-plugin-sdk";
+    for (const e of g.edges.get(at) ?? []) {
+      if (!e.kinds.some((k) => k === null || k === "build")) continue;
+      if (sdk && SDK_ONNX.includes(g.name(e.pkg))) continue;
+      stack.push(e.pkg);
+    }
+  }
+  seen.delete(id);
+  return new Set([...seen].map((x) => g.name(x)));
+}
+
 export function check(doc) {
   const g = new Graph(doc);
   const out = [];
@@ -178,7 +212,8 @@ export function check(doc) {
     for (const id of g.members) {
       const name = g.name(id);
       if (name === o.crate || o.by.includes(name)) continue;
-      if (reach(name).has(o.crate)) breach(name, o.crate, o.why ?? `only ${o.by.join(" and ")} may link it`);
+      const got = SDK_ONNX.includes(o.crate) && !enablesSdkOnnx(g.packages.get(id)) ? reachPastSdk(g, id) : reach(name);
+      if (got.has(o.crate)) breach(name, o.crate, o.why ?? `only ${o.by.join(" and ")} may link it`);
     }
   }
   for (const c of CONFINED) {
