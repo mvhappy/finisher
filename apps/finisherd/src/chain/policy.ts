@@ -26,7 +26,19 @@ export interface Ask {
  * one-time grant consumed for it, sub-project 7B Decision 10): run when a later rule denies
  * or asks, and by the chain when the handler fails with a typed error that committed nothing.
  */
-export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readonly undo?: Effect.Effect<void> } | { readonly deny: FinError } | { readonly ask: Ask };
+export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readonly undo?: Effect.Effect<void>; readonly read?: HeadRead } | { readonly deny: FinError } | { readonly ask: Ask };
+
+/**
+ * A branch head a rule read to decide (#20): the handler acts on this read, never on the head
+ * read again, so what the rule measured is what the call does (`media.render`'s minutes,
+ * `agent/render-minutes.ts`). The chain hands it to the handler (`ChainOptions.read`).
+ */
+export interface HeadRead {
+  readonly projectId: string;
+  /** The branch id read. */
+  readonly branch: string;
+  readonly snapshot: { readonly rev: number; readonly project: unknown };
+}
 
 export interface PolicyInput {
   readonly tag: FinRpcTag;
@@ -138,7 +150,8 @@ export const DEFAULT_POLICIES: ReadonlyArray<PolicyRule> = [agentBranchLimits, p
 
 /**
  * Runs `rules` in order: the first `deny` or `ask` wins (giving back what earlier allows took,
- * their `undo`s); the allows' guards are combined, and so are their `undo`s.
+ * their `undo`s); the allows' guards are combined, and so are their `undo`s; the first allow's
+ * head `read` is the call's.
  */
 export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput): Effect.Effect<Outcome, FinError> {
   const undos: Effect.Effect<void>[] = [];
@@ -146,6 +159,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
   const run = Effect.gen(function* () {
     const deny = new Set<string>();
     let allow: Set<string> | undefined;
+    let read: HeadRead | undefined;
     for (const r of rules) {
       const o = yield* r(input);
       if (o === undefined) continue;
@@ -154,6 +168,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
         return o;
       }
       if (o.undo !== undefined) undos.push(o.undo);
+      read ??= o.read;
       for (const b of o.guard.denyBranches ?? []) deny.add(b);
       const only = o.guard.allowBranches;
       if (only !== undefined) allow = allow === undefined ? new Set(only) : new Set([...allow].filter((b) => only.includes(b)));
@@ -161,7 +176,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
     const guard: WriteGuard = { denyBranches: [...deny], ...(allow === undefined ? {} : { allowBranches: [...allow] }) };
     const given = undos.splice(0);
     const undo = given.length === 0 ? {} : { undo: Effect.forEach(given, (u) => u, { discard: true }) };
-    return { allow: true, guard, ...undo } satisfies Outcome;
+    return { allow: true, guard, ...undo, ...(read === undefined ? {} : { read }) } satisfies Outcome;
   });
   // A rule that fails gives back what the rules before it took.
   return Effect.tapError(run, () => undoAll);

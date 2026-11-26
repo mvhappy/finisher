@@ -10,11 +10,16 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FinError, type JobView, type Principal, requiredScopes, type Session } from "@finisher/contracts";
+import { type FinError, type JobView, type Principal, requiredScopes, ruleOf, type Session } from "@finisher/contracts";
 import { type FormatTemplate, type PreflightReport, type RenderParams, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { BUNDLED_ROLES } from "../src/agent/roles.ts";
+import { commandRules } from "../src/agent/command-rules.ts";
+import { renderMinutes } from "../src/agent/render-minutes.ts";
+import type { HeadRead } from "../src/chain/policy.ts";
+import type { ChainProjects } from "../src/chain/resolve.ts";
 import { toFinError } from "../src/errors.ts";
 import { HookConfig } from "../src/hooks/config.ts";
 import { type HookAt, type HookOutcome, makeHookEngine } from "../src/hooks/engine.ts";
@@ -364,6 +369,31 @@ describe("PreRender (Decision 19)", () => {
     } finally {
       await hooks.close();
     }
+  });
+});
+
+describe("the long-render rule's head (#20)", () => {
+  test("render_renders_the_measured_rev: a commit between the policy and the render lengthens nothing rendered", async () => {
+    const s = await setup();
+    const projects: ChainProjects = { isOpen: () => true, dirOf: () => s.p.dir, resolveBranch: (_p, ref) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    const policy = commandRules({ layers: () => ({ rules: BUNDLED_ROLES.get("editor")!.rules, projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
+    const req = { projectId: s.p.id, template: "av1-web", wait: false };
+    const decide = () => Effect.runPromise(policy({ tag: "media.render", rule: ruleOf("media.render"), principal: AGENT, payload: req, projects, projectIds: [s.p.id] }));
+    // The policy measures the whole timeline at rev 1 (half a second): no ask, the read carried.
+    const through = await decide();
+    expect(through).toMatchObject({ allow: true, read: { projectId: s.p.id, branch: "main", snapshot: { rev: 1 } } });
+    // Then a commit makes the timeline end past 10 minutes (rev 2).
+    await s.p.engine.commit(tx("t2", 1, [{ op: "clip.insert", id: "$c2", track: "t1", at: "700", asset: s.p.asset, sourceIn: "0", duration: "1/2" }]));
+    // The render of the call let through renders rev 1, what the rule measured.
+    await run(render(s.deps, agent, req, (through as { read: HeadRead }).read));
+    expect(s.submitted[0]!.params).toMatchObject({ branch: "main", rev: 1, from: "0", to: "1/2" });
+    // Reading the head again would have rendered rev 2's 700.5 s, over the limit; measured there, it asks.
+    await run(render(s.deps, agent, req));
+    expect(s.submitted[1]!.params).toMatchObject({ rev: 2, to: "1401/2" });
+    expect(await decide()).toMatchObject({ ask: { rule: "default.render-long-draft" } });
+    // A read of another project is not this call's: the head is read.
+    await run(render(s.deps, agent, req, { projectId: "other", branch: "main", snapshot: { rev: 1, project: null } }));
+    expect(s.submitted[2]!.params).toMatchObject({ rev: 2 });
   });
 });
 

@@ -1,5 +1,8 @@
 // `media.render` (6E plan Task 14; Decisions 9, 17, 19, 21; owner answers 6 (b), 10, 12): the RPC
-// behind `fin render`. It reads the branch head once (the rev and the timelines), resolves
+// behind `fin render`. It reads the branch head once (the rev and the timelines), or takes the
+// head the chain's policy read to measure the render's minutes (`ChainOptions.read`, #20: an
+// agent's `where.minutesOver`, `agent/render-minutes.ts`), so a commit since cannot lengthen what
+// the rule measured: that snapshot is the one rendered. It resolves
 // - the timeline: the named one, else the project's first (its main timeline, as looks and
 //   listens take it); a time that is not a rational is `INVALID_TIME`;
 // - the template: a first-party name, or a content pack's `@pub/pack:name` (`content.templateByRef`,
@@ -23,6 +26,7 @@ import { actsForAgent, type FinError, isAgentSession, type JobOwner, type JobVie
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
 import { renderFactsDigest, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
+import type { HeadRead } from "../chain/policy.ts";
 import { finError, finErrorRaw } from "../errors.ts";
 import { type HookAt, type HookEngine, hookBlockedError, type SessionNotices } from "../hooks/engine.ts";
 import type { JobEngine } from "../jobs/api.ts";
@@ -144,13 +148,16 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
 /**
  * `media.render`. Errors: `PROJECT_NOT_FOUND`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (the timeline, the
  * template), 8A's pack codes, `INVALID_TIME`, `INVALID_RANGE`, `REV_UNAVAILABLE`, any refusal of
- * the preflight (with `details.refusals`), `HOOK_BLOCKED`, then the job's own.
+ * the preflight (with `details.refusals`), `HOOK_BLOCKED`, then the job's own. `read`: the head
+ * the chain's policy read for this call (#20), rendered instead of the head read again.
  */
-export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderRequest): Effect.Effect<unknown, FinError> {
+export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderRequest, read?: HeadRead): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
     yield* deps.registry.ensure(req.projectId);
-    const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main");
-    const snap = yield* deps.registry.snapshot(req.projectId, branch);
+    // The policy resolved this payload's branch and read its head: that read is the render's.
+    const pinned = read?.projectId === req.projectId ? read : undefined;
+    const branch = pinned?.branch ?? (yield* deps.registry.resolveBranch(req.projectId, req.branch ?? "main"));
+    const snap = pinned?.snapshot ?? (yield* deps.registry.snapshot(req.projectId, branch));
     const timelines = ((snap.project as { timelines?: ReadonlyArray<TimelineJson> } | null)?.timelines ?? []) as ReadonlyArray<TimelineJson>;
     const tl = req.timeline === undefined ? timelines[0] : timelines.find((t) => t.id === req.timeline);
     if (tl === undefined) {
