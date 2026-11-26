@@ -4,14 +4,15 @@
 Gitea #20: the render renders the branch head the long-render policy measured (`where.minutesOver`), never the head read again.
 
 ## Status
-- Design: `renderMinutes` returns `{minutes, read}`; command rules return `allow {read}` for a call let through; `runPolicies` keeps it; the chain passes `ChainOptions.read`; `media.render` renders that snapshot.
-- Specs amended (arch item 26, sub-project 7 §7.2). Tests added in agent-rules-args and media-render-rpc.
+- Implemented, tested, specs amended; ready for review and merge into sp4c-edit-breadth (not merged here; #20 stays open until merged).
 
 ## Next step
-- Run the touched vitest files and tsc; fix failures; push.
+- Review; merge into sp4c-edit-breadth; close #20 citing the merge commit.
 
 ## Blockers/questions
 - none
 
 ## Last verification
 - `pnpm typecheck` (apps/finisherd): clean.
+- vitest (fin-node addon built): agent-rules-args, agent-rules, media-render-rpc, chain, chain-seen, policy-gate, hooks-chain: all pass.
+- gates: check-file-size, check-commit-messages, check-strip-types, check-module-escapes, check-error-ledger, check-principal-kind: ok.
