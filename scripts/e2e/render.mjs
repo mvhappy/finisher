@@ -32,6 +32,7 @@ import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, check
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
 import { digest, planGolden } from "./reel-lib.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const HOOK = join(ROOT, "scripts", "e2e", "fixtures", "hooks", "hook.mjs");
 /** The CFR clip's flash frames: timeline frames too (it starts the timeline from its frame 0), clear of the dissolve. */
@@ -192,6 +193,16 @@ const timed = async (n, text, work) => {
   log(`step ${n}: ${((Date.now() - t) / 1000).toFixed(1)}s`);
   return value;
 };
+
+// The "render" scenario (scripts/e2e/render*.mjs) exports a project of generated AV1 clips (flash
+// frames, a VFR clip tagged 90°), a beep WAV, a dissolve, a multiply overlay and a blended retimed
+// clip with `fin render` through the real media worker (6E Task 18): the report against
+// `render-golden/` (`E2E_RENDER_BLESS=1` rewrites it, refused under CI), T5, frame ids and the A/V
+// offset by `reference_render --export`, the H.264 template on this OS, `--out` into `.finisher/`,
+// a blocking `PreRender` hook, a cancelled long render, `ORIGINALS_MISSING` while `fin look` draws
+// from the proxy, `ASSET_CHANGED`, and the journal's `job.done` and leak grep. Needs a GPU adapter.
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 200, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();
@@ -493,7 +504,7 @@ async function journal(sd, tmp, project, report, h264) {
   assertEqual([ok.codec, ok.frames, ok.cacheHit], ["av1", FRAMES, false], "job.done.media");
   if (h264) {
     const v = succeeded("h264");
-    assertEqual(v?.encoder, { codec: "h264", backend: h264.video.encoder, hw: h264.video.hw }, "the H.264 job.done.media.encoder");
+    assertEqual(v?.encoder, { codec: "h264", backend: h264.video.encoderName, hw: h264.video.hw }, "the H.264 job.done.media.encoder");
   }
   const name = report.file.path.split("/").pop();
   const secrets = [tmp, project, "a.mp4", "b.mp4", "c.mp4", "beeps.wav", "b-away", "long-", "look-online", "look-offline", name, report.file.path, H264_OUT];

@@ -409,7 +409,9 @@ fn copies_of_no_judged_edit_of_hers_are_compared() {
 /// a clip on her branch `x` and trims `c3`'s end there; bob trims `c3`'s end on main, moving
 /// the end her append lands at; she merges `x` with `--skip-conflicting` (her trim skipped,
 /// her append copied). Her copy lies above bob's record, so it is compared: her opacity of
-/// the clip it brought, judged from before bob's trim, is refused naming the copy.
+/// the clip it brought, judged from before bob's trim, is refused naming the copy. Bob's trim
+/// is unjudged: the helper's one cursor stands for hers, so his write must not move it (U2
+/// stage 2 writes `x`'s `branch` record to its own log, no longer between them on main).
 #[test]
 fn her_own_copy_above_another_authors_record_is_compared() {
     let mut f = Fin::new();
@@ -417,7 +419,7 @@ fn her_own_copy_above_another_authors_record_is_compared() {
     let x = f.branch("x", MAIN);
     let appended = f.insert_end(&x, 2).unwrap().bindings["$clip"].clone();
     f.trim_end(&x, &c3, -1);
-    f.write("bob", MAIN, vec![trim(&c3, -2)]).unwrap();
+    f.plain("bob", MAIN, vec![trim(&c3, -2)]);
     let report = f.merged(&x, MAIN, true);
     assert_eq!(report.skipped.len(), 1, "{report:?}");
     let copy = report.committed[0].tx.tx_id.clone();

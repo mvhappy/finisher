@@ -21,7 +21,7 @@
 //   version moving makes every feed again (their keys move too).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
-import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
+import { type MediaCache, mediaPcmPlan, mediaVersions } from "@finisher/fin-node";
 import { mediaProbeWorker, workerBackedProbe } from "./probe-worker.ts";
 import { Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
@@ -151,7 +151,7 @@ function codecOf(probeJson: unknown): string | undefined {
 }
 
 export function makePcmService(deps: PcmServiceDeps): PcmService {
-  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }), probeFile);
+  const probe = deps.probe ?? workerBackedProbe(mediaProbeWorker({ engine: () => deps.engine }));
   const log = deps.log ?? (() => {});
   /** The audio codec of a file, by path and fingerprint (`null`: the probe names none). */
   const codecs = new Map<string, string | null>();

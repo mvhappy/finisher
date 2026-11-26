@@ -1267,6 +1267,11 @@ export type EntityKind =
 export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ApprovalKind".
+ */
+export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArchiveFormat".
  */
 export type ArchiveFormat = "zip";
@@ -1417,6 +1422,7 @@ export type Link =
       kind: "merge";
       mergeId: string;
       origin: string;
+      sourceAt?: LogPos;
     }
   | {
       from: string;
@@ -1435,17 +1441,22 @@ export type Link =
       recovers?: string;
     }
   | {
+      appender?: string;
       branchId: string;
       epoch: number;
       forkHash?: string;
       forkSeq: number;
       kind: "branch";
       name: string;
+      parent?: string;
       recovers?: string;
     }
   | {
+      appender?: string;
       archived?: boolean;
+      at?: LogPos;
       branchId: string;
+      from?: string;
       kind: "branchSet";
       name?: string;
       recovers?: string;
@@ -1457,6 +1468,52 @@ export type Link =
       recovers?: string;
       undrops?: string[];
     };
+/**
+ * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
+ * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
+ * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
+ * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
+ *
+ * Not in the spec's table (Task 20 adds them):
+ * - `ImportError`: a record on the resolved chain cannot be applied
+ *   ([`ImportReport::error`]). Writing past it would build a line that servers able to
+ *   replay it see as a fork, so commits and export wait until a later pass no longer
+ *   reports it.
+ * - `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet
+ *   resolved every branch with nothing waiting (after waiting out the directory-cache
+ *   window when another server wrote before). Until then a commit or an export could extend
+ *   a line the folder has already moved past (plan Task 11, ordering rule).
+ * - `Disconnected`: the database was not reopened after a rebuild's swap (#762,
+ *   `Store::reconnect`): nothing is read or written until the project is opened again.
+ *
+ * Precedence, highest first: `Disconnected` (there is no database to read the rest from),
+ * `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's
+ * content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
+ * nor `OldLayout` ever takes the lease), then
+ * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
+ *
+ * Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
+ * file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
+ * conflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the
+ * project's. A write's reason is the project's, else its subtree's, else the lease's
+ * (`Store::read_only_for`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReadOnlyReason".
+ */
+export type ReadOnlyReason =
+  | (
+      | "LEASE_HELD"
+      | "LEASE_LOST"
+      | "CHAIN_FORK"
+      | "CONFLICT_COPY"
+      | "NEWER_FORMAT"
+      | "OLD_LAYOUT"
+      | "IMPORT_ERROR"
+      | "CATCHING_UP"
+      | "DISCONNECTED"
+    )
+  | "REMOTE_OWNER";
 /**
  * A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for
  * 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
@@ -1814,6 +1871,10 @@ export type EngineEvent =
   | {
       collect: CollectPolicy;
       type: "collect";
+    }
+  | {
+      branches: string[];
+      type: "readOnlyChanged";
     };
 /**
  * The lease as one server sees it.
@@ -1841,43 +1902,6 @@ export type LeaseState =
       reason: string;
       state: "lost";
     };
-/**
- * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
- * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
- * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
- * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
- *
- * Not in the spec's table (Task 20 adds them):
- * - `ImportError`: a record on the resolved chain cannot be applied
- *   ([`ImportReport::error`]). Writing past it would build a line that servers able to
- *   replay it see as a fork, so commits and export wait until a later pass no longer
- *   reports it.
- * - `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet
- *   resolved every branch with nothing waiting (after waiting out the directory-cache
- *   window when another server wrote before). Until then a commit or an export could extend
- *   a line the folder has already moved past (plan Task 11, ordering rule).
- * - `Disconnected`: the database was not reopened after a rebuild's swap (#762,
- *   `Store::reconnect`): nothing is read or written until the project is opened again.
- *
- * Precedence, highest first: `Disconnected` (there is no database to read the rest from),
- * `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's
- * content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
- * nor `OldLayout` ever takes the lease), then
- * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ReadOnlyReason".
- */
-export type ReadOnlyReason =
-  | "LEASE_HELD"
-  | "LEASE_LOST"
-  | "CHAIN_FORK"
-  | "CONFLICT_COPY"
-  | "NEWER_FORMAT"
-  | "OLD_LAYOUT"
-  | "IMPORT_ERROR"
-  | "CATCHING_UP"
-  | "DISCONNECTED";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *
@@ -3359,6 +3383,13 @@ export type WordTiming = "aligned" | "interpolated" | "asr";
  * via the `definition` "WaveFrom".
  */
 export type WaveFrom = "pcm48" | "decode";
+/**
+ * The model's weights class, from the catalogue at the time (§12.7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Weights".
+ */
+export type Weights = "open" | "closed" | "unknown";
 /**
  * What one worker serves.
  *
@@ -6754,6 +6785,19 @@ export interface CommittedTx {
   tx: Tx;
 }
 /**
+ * A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a
+ * `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve
+ * only by arch D39's floors, so a later additive member is read as an unknown key like any
+ * other (counted by the tolerant read, ignored at this version), never refused.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LogPos".
+ */
+export interface LogPos {
+  hash: string;
+  seq: number;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Tx".
  */
@@ -6809,6 +6853,22 @@ export interface Via {
   plugin: string;
 }
 /**
+ * Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BranchReadOnly".
+ */
+export interface BranchReadOnly {
+  /**
+   * `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`).
+   */
+  reason: ReadOnlyReason;
+  /**
+   * The branch whose fork or conflict copy caused it: this one or an ancestor.
+   */
+  scope: string;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchStatus".
  */
@@ -6834,6 +6894,11 @@ export interface BranchStatus {
    * The parent's id (`None` for `main`).
    */
   parent?: string | null;
+  /**
+   * Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),
+   * with the branch that caused it; absent when writable by subtree.
+   */
+  readOnly?: BranchReadOnly;
   /**
    * Bumped whenever an import takes records out of this branch's history (a rewind): the
    * generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
@@ -11822,10 +11887,12 @@ export interface ProxyLibraryFile {
  * `skipConflicting`; they are offered again by the next merge); `excluded`: source records
  * never offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the
  * candidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E
- * Decision 6; omitted when empty); `source_state`: the source branch's state after
+ * Decision 6; omitted when empty); `present`: the source txIds left out as already present
+ * because the target's assets hold the values their `asset.hash` and `asset.update` ops set
+ * (arch D40, #639; omitted when empty); `source_state`: the source branch's state after
  * the merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a
  * copy), first seen first (7A Decision 27). A retry of a committed merge answers from the
- * log: its records and their origins, `skipped`, `excluded` and `not_included` empty,
+ * log: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,
  * `dry_run` false.
  * Nothing left to merge is an empty answer, not an error.
  *
@@ -11846,6 +11913,7 @@ export interface MergeReport {
    * its `skipped` is empty).
    */
   placements?: Placement[];
+  present?: string[];
   skipped: Conflict[];
   sourceState: BranchState;
 }

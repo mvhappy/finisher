@@ -150,6 +150,7 @@ pub(super) const CLI_COMMAND_NAMES: &[&str] = &[
     "schema",
     "schema.param",
     "search",
+    "server.reset-id",
     "status",
     "style.add",
     "style.ls",

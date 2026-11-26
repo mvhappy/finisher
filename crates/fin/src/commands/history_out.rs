@@ -107,6 +107,12 @@ pub struct MergeSummary {
     pub not_included: Option<Vec<String>>,
     #[serde(default)]
     pub not_included_total: Option<usize>,
+    /// The source txIds left out as already present: the target's assets hold the values their
+    /// `asset.hash` and `asset.update` ops set (arch D40, #639).
+    #[serde(default)]
+    pub present: Option<Vec<String>>,
+    #[serde(default)]
+    pub present_total: Option<usize>,
     pub source_state: BranchState,
     pub dry_run: bool,
     #[serde(default)]
@@ -226,6 +232,21 @@ macro_rules! log_entry {
             pub epoch: Option<u64>,
             #[serde(default)]
             pub archived: Option<bool>,
+            /// A `branch` record's parent and creating device's hash (format 4, spec 4 §4.9.2).
+            #[serde(default)]
+            pub parent: Option<String>,
+            /// A `branch` record's creating device, or a transfer's new appender (spec 4 §4.9.4).
+            #[serde(default)]
+            pub appender: Option<String>,
+            /// A transfer's or foreign archive's `{seq, hash}`, the link's `at` (spec 4 §4.9.4;
+            /// renamed: `at` is a string elsewhere, #571).
+            #[serde(default)]
+            #[schemars(extend("x-stored" = true))]
+            pub at_head: Option<fin_core::LogPos>,
+            /// A `merge` record's source head, `{seq, hash}` (format 4).
+            #[serde(default)]
+            #[schemars(extend("x-stored" = true))]
+            pub source_at: Option<fin_core::LogPos>,
             #[serde(default)]
             pub drops: Option<Vec<String>>,
             #[serde(default)]

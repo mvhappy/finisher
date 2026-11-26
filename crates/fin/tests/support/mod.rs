@@ -328,6 +328,37 @@ impl Server {
             let _ = child.wait();
         }
     }
+
+    /// [`Server::stop`], then waits until no process has a project database of its server data
+    /// open (each `projects/<id>/db.lock` free), for a test that opens a project in-process right
+    /// after. A worker the server forked just before the kill holds a copy of the server's
+    /// descriptors, that lock's among them, until it execs or exits; under load that outlasts
+    /// the server's exit (#257).
+    pub fn stop_and_release(&mut self) {
+        self.stop();
+        let Ok(projects) = std::fs::read_dir(self.sd.join("projects")) else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for p in projects.flatten() {
+            let lock = p.path().join("db.lock");
+            let Ok(f) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock)
+            else {
+                continue;
+            };
+            while let Err(std::fs::TryLockError::WouldBlock) = f.try_lock() {
+                assert!(
+                    Instant::now() < deadline,
+                    "{} is still held 30 s after the server stopped",
+                    lock.display()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
 }
 
 impl Drop for Server {
@@ -403,7 +434,8 @@ pub fn finish(args: &[&str], out: Output) -> Run {
 
 /// Writers are strict (arch D51, #323): the error a failed run printed carries details its code's
 /// catalogue row takes (a typed code's declared fields and no other, an untyped code's any
-/// object). A code the catalogue does not list is `internal` and not checked.
+/// object). A code the catalogue does not list is refused (#100, #669): every code `fin` prints
+/// has a row, so none falls back to `internal` (exit 6) unseen.
 pub fn check_error_details(args: &[&str], doc: &Value) {
     let Some(error) = doc.get("error") else {
         return;
@@ -412,7 +444,9 @@ pub fn check_error_details(args: &[&str], doc: &Value) {
         return;
     };
     let Some(row) = fin_errors::find(code) else {
-        return;
+        panic!(
+            "{args:?}: error code {code} has no row in the error catalogue (crates/fin-errors/src/codes/): {doc}"
+        );
     };
     let details = error.get("details").cloned().unwrap_or(Value::Null);
     if let Err(reason) = (row.check)(&details) {

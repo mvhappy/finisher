@@ -1,6 +1,6 @@
 //! Helpers shared by the source, opener and mount tests (plan 5D Tasks 2–3; the mount and
 //! namespace helpers are Unix-only).
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![allow(dead_code)]
 

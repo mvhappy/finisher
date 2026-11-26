@@ -96,7 +96,7 @@ fn without_driver(backend: &str, name: &str, os_build: Option<&str>) -> String {
 /// `SystemVersion.plist`; `None` elsewhere or when it cannot be read.
 pub fn os_build() -> Option<String> {
     if cfg!(target_os = "macos") {
-        // An OS file, never a library or project path (`scripts/clippy-allow.json`).
+        // An OS file, never a library or project path (`clippy-allow.json`).
         #[allow(clippy::disallowed_methods)]
         let text =
             std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok()?;

@@ -15,7 +15,7 @@
 //! a proxy. Both run the real kind (whose manifest never lists a proxy) and the `test-hooks`
 //! probe `media.testRenderVideo` with `checkManifest: false`, so the provider's own rule
 //! (`SourceMode::reads`) faces a manifest that lists one.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

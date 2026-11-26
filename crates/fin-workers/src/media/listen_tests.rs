@@ -1,7 +1,7 @@
 //! The listen's sources (6C Task 21 re-check): decoders pooled per asset within a mix, so many
 //! clips of one original at increasing offsets decode it about once; a cached entry that fails
 //! to open after verifying falls back to the decode.
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+// Fixtures are written and opened by path (`clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
 use super::*;

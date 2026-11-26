@@ -103,6 +103,16 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "IO_ERROR", Internal),
     Entry::typed::<PendingFull>(F, Unavailable),
     Entry::typed::<RevGap>(F, Conflict),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "ARTIFACT_STALE", Internal),
+    Entry::open(F, "INVALID_ARGUMENT", Internal),
+    Entry::open(F, "INVALID_PATCH", Internal),
+    Entry::open(F, "INVALID_TX", Internal),
+    Entry::open(F, "WORD_RANGE_INVALID", Internal),
+    Entry::open(F, "SRT_EMPTY_CUE", Internal),
+    Entry::open(F, "SRT_OVERLAP_TRIMMED", Internal),
+    Entry::open(F, "SRT_SHORT_CUE", Internal),
 ];
 
 /// `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of

@@ -43,6 +43,8 @@ export const AdvisoryActionSchema = Schema.Union([Schema.Literal("warn"), Schema
 export const advisoryActionMatches: Same<typeof AdvisoryActionSchema.Type, T.AdvisoryAction> = true;
 export const AgentModeSchema = Schema.Literals(["plan", "draft", "auto"]);
 export const agentModeMatches: Same<typeof AgentModeSchema.Type, T.AgentMode> = true;
+export const ApprovalKindSchema = Schema.Literals(["rule", "budget", "provider", "plugin"]);
+export const approvalKindMatches: Same<typeof ApprovalKindSchema.Type, T.ApprovalKind> = true;
 export const AssetKindSchema = Schema.Literals(["media", "image", "svg", "lottieTemplate", "font", "lut", "matte"]);
 export const assetKindMatches: Same<typeof AssetKindSchema.Type, T.AssetKind> = true;
 export const AssetRootSchema = Schema.Union([Schema.Struct({
@@ -139,6 +141,13 @@ export const BranchCreatedSchema = Schema.Struct({
   record: CommittedTxSchema,
 });
 export const branchCreatedMatches: Same<typeof BranchCreatedSchema.Type, T.BranchCreated> = true;
+export const ReadOnlyReasonSchema = Schema.Union([Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP", "DISCONNECTED"]), Schema.Literal("REMOTE_OWNER")], { mode: "oneOf" });
+export const readOnlyReasonMatches: Same<typeof ReadOnlyReasonSchema.Type, T.ReadOnlyReason> = true;
+export const BranchReadOnlySchema = Schema.Struct({
+  reason: ReadOnlyReasonSchema,
+  scope: Schema.String,
+});
+export const branchReadOnlyMatches: Same<typeof BranchReadOnlySchema.Type, T.BranchReadOnly> = true;
 export const BranchStatusSchema = Schema.Struct({
   branch: Schema.String,
   exportedThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -146,6 +155,7 @@ export const BranchStatusSchema = Schema.Struct({
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   name: Schema.String,
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  readOnly: Schema.optionalKey(BranchReadOnlySchema),
   rewinds: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   state: BranchStateSchema,
 });
@@ -301,6 +311,8 @@ export const CoreErrorSchema = Schema.Struct({
   message: Schema.String,
 });
 export const coreErrorMatches: Same<typeof CoreErrorSchema.Type, T.CoreError> = true;
+export const CostBasisSchema = Schema.Union([Schema.Literal("unknown"), Schema.Literal("reported"), Schema.Literal("priced"), Schema.Literal("subscription")], { mode: "oneOf" });
+export const costBasisMatches: Same<typeof CostBasisSchema.Type, T.CostBasis> = true;
 export const JournalStateSchema = Schema.Literals(["off", "on", "suspended"]);
 export const journalStateMatches: Same<typeof JournalStateSchema.Type, T.JournalState> = true;
 export const ProjectPolicySchema = Schema.Literals(["default", "never", "unknown"]);
@@ -1009,6 +1021,7 @@ export const MergeReportSchema = Schema.Struct({
   notIncluded: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   origins: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   placements: Schema.optionalKey(Schema.mutable(Schema.Array(PlacementSchema))),
+  present: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   skipped: Schema.mutable(Schema.Array(ConflictSchema)),
   sourceState: BranchStateSchema,
 });
@@ -1161,8 +1174,6 @@ export const QuarantineSummarySchema = Schema.Struct({
   reasons: Schema.Record(Schema.String, Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 });
 export const quarantineSummaryMatches: Same<typeof QuarantineSummarySchema.Type, T.QuarantineSummary> = true;
-export const ReadOnlyReasonSchema = Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP", "DISCONNECTED"]);
-export const readOnlyReasonMatches: Same<typeof ReadOnlyReasonSchema.Type, T.ReadOnlyReason> = true;
 export const ReadOnlySchema = Schema.Struct({
   fix: Schema.String,
   reason: ReadOnlyReasonSchema,
@@ -1437,3 +1448,5 @@ export const WaveResultSchema = Schema.Struct({
   levels: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const waveResultMatches: Same<typeof WaveResultSchema.Type, T.WaveResult> = true;
+export const WeightsSchema = Schema.Literals(["open", "closed", "unknown"]);
+export const weightsMatches: Same<typeof WeightsSchema.Type, T.Weights> = true;

@@ -6,6 +6,7 @@
 // server data only (`<serverData>/media/encoder-quality.json`); the job writes no files.
 import type { EncoderQualityParams, EncoderQualityResult } from "@finisher/core-types";
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { MEDIA_ENCODER_QUALITY } from "../../media/encoder-quality.ts";
 
 export { MEDIA_ENCODER_QUALITY };
@@ -28,3 +29,6 @@ export function mediaEncoderQualityKind(): KindSpec<EncoderQualityParams, Encode
     dedupe: (p) => JSON.stringify([MEDIA_ENCODER_QUALITY, p.encoders ?? []]),
   };
 }
+
+/** Registers the kind (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry) => registry.registerKind(mediaEncoderQualityKind());

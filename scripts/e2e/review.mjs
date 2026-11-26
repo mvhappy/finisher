@@ -35,6 +35,14 @@ async function auditOf(server) {
   }
 }
 
+// The "review" scenario (scripts/e2e/review.mjs) drives the review workflow with an agent credential
+// on its own branches and `fin` as the local reviewer: a protected `main`, a review of four edits
+// (reject one, accept two, leave one), the partial merge and the rest after a stale snapshot, the
+// drop kept out of a plain merge, a `mergeConflict` item superseded by a later merge, the project
+// copied to a second server data (the drop holds, the agent branch is re-derived), the policy
+// (`AUTO_MERGE_UNAVAILABLE`, `HUMAN_ONLY`) and what `events/` and the audit hold (plan 5E Task 11).
+export const SCENARIO = { order: 150 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-rev-");

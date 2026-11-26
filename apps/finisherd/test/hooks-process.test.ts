@@ -353,17 +353,19 @@ describe("the deadline and the slots (Decision 10)", () => {
     expect(none).toMatchObject({ kind: "timeout", detail: "no process slot within 300 ms" });
     expect(none).not.toHaveProperty("started");
     expect(Date.now() - t0).toBeGreaterThanOrEqual(250);
-    // A slot freed 2.9 s into a 3 s deadline: the call still ends at its deadline (about 3 s from
-    // the call, the hook never replies), never a full timeout after the slot (5.9 s or more).
-    const never = userHook(f, ["--sleep", "60000"], { timeoutS: 3 }, "h10");
-    setTimeout(() => held[0]!(), 2900);
+    // A slot freed 2.5 s into a 4 s deadline: the process starts with at most 1.5 s of the call's
+    // deadline left and is killed at it, before its reply 3 s after it started. Had the slot
+    // restarted the clock, the process would have had a full 4 s and replied `allow`. The
+    // outcome tells the two apart, not the wall time (#209: a spawn slowed by load pushed the
+    // end of a correct run past a fixed bound).
+    const late = userHook(f, ["--sleep", "3000", "--reply", "allow"], { timeoutS: 4 }, "h10");
+    setTimeout(() => held[0]!(), 2500);
     const t1 = Date.now();
-    expect(await run(never, request(f), { ...d, timeoutMs: 3000 })).toMatchObject({ kind: "timeout" });
-    const took = Date.now() - t1;
-    expect(took).toBeGreaterThanOrEqual(2900);
-    expect(took).toBeLessThan(5500);
+    expect(await run(late, request(f), { ...d, timeoutMs: 4000 })).toMatchObject({ kind: "timeout", detail: "no reply within 4000 ms", started: true });
+    expect(Date.now() - t1).toBeGreaterThanOrEqual(2500);
     held.slice(1).forEach((r) => r!());
-  });
+    // Its own guard: the run lasts about 4.5 s, near the strict 5 s default.
+  }, 15_000);
 
   test("hook_slots_bound_processes", async () => {
     const slots = new HookSlots(2);

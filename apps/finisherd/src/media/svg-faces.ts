@@ -21,6 +21,7 @@ import { isAbsolute, join } from "node:path";
 import type { SvgFace, SvgFacesRefused } from "@finisher/core-types";
 import { originalMatches } from "@finisher/fin-node";
 import { CHUNK, identOf, MAX_FONT_FILE_BYTES } from "./font-stage.ts";
+import { ORIGINAL_FS } from "./original-fs.ts";
 
 /** fin-graphics' generic families (never pinned). */
 const GENERIC = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
@@ -104,9 +105,14 @@ interface Recorded {
 /**
  * The SHA-256 of the regular file at `path` (at most 64 MiB), or none; with `recorded` (a
  * manifest's asset file) only when the look worker's own opener takes it as that file (fin-node
- * `originalMatches`, #583), checked before a kept hash is used.
+ * `originalMatches`, #583), checked before a kept hash is used. The open, the opener's check and
+ * the reads run as one call under the shared limiter for originals (#218): a stalled volume is none.
  */
-async function sha256Of(path: string, recorded: Recorded | undefined): Promise<string | undefined> {
+function sha256Of(path: string, recorded: Recorded | undefined): Promise<string | undefined> {
+  return ORIGINAL_FS.call(path, () => sha256Now(path, recorded), { kind: "read" }).catch(() => undefined);
+}
+
+async function sha256Now(path: string, recorded: Recorded | undefined): Promise<string | undefined> {
   let h: FileHandle | undefined;
   try {
     h = await open(path, NO_FOLLOW);

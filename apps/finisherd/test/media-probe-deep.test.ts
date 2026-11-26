@@ -13,7 +13,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_PROBE_DEEP, mediaProbeDeepKind, probeDeepDedupe } from "../src/jobs/kinds/media.probeDeep.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { capsDigest, probeDeep } from "../src/media/probe-deep.ts";

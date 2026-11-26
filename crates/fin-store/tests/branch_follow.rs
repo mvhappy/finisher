@@ -1,8 +1,9 @@
-//! Branches through the project folder (plan 4B Task 9): export writes parents before
-//! children, import learns branches from the `branch` records it applies (a worklist, parents
-//! first), child segments that arrive first wait, a set-aside `branch` record takes its
-//! branch's segments with it (Decision 8), and the id counters are raised past imported and
-//! quarantined ids (Decision 28).
+//! Branches through the project folder (plan 4B Task 9; U2 stage 2, spec 4 §4.9.2): export
+//! writes parents before children, import learns a branch from its own directory's first
+//! segment (its `branch` record; a worklist, parents first), child segments whose parent is
+//! not there yet wait, a set-aside `branch` record takes its branch's segments with it
+//! (Decision 8), and the id counters are raised past imported and quarantined ids (Decision
+//! 28).
 //!
 //! Two kinds of setup: servers on the real lease ([`integration_support`], a leader and a
 //! follower on one folder), and servers whose DB is a copy of the creator's at rev 0 with the
@@ -164,8 +165,9 @@ fn decode(path: &Path) -> segment::Segment {
 
 /// The folder round trip: branches made on one server (a fork at the head, below it, at 0,
 /// and a branch of a branch) reach another, with the same index, names, states and heads.
+/// Each is learnt from its own directory's first segment: its `branch` record is its own.
 #[test]
-fn follower_learns_branch_from_parent_record() {
+fn follower_learns_branch_from_its_own_first_segment() {
     let e = is::env();
     let mut a = e.create("a");
     let a1 = is::tg(&a, "a1");
@@ -195,10 +197,11 @@ fn follower_learns_branch_from_parent_record() {
     let got = applied(&r.events);
     for want in [
         ("main", "t1"),
-        ("main", "b1"),
+        (br1.as_str(), "b1"),
         (br1.as_str(), "c1"),
+        (br3.as_str(), "b3"),
         (br3.as_str(), "z1"),
-        (br1.as_str(), "b4"),
+        (br4.as_str(), "b4"),
         (br4.as_str(), "d1"),
     ] {
         assert!(
@@ -206,6 +209,11 @@ fn follower_learns_branch_from_parent_record() {
             "{want:?} in {got:?}"
         );
     }
+    assert!(
+        got.iter()
+            .all(|(b, id)| b != MAIN || !["b1", "b2", "b3", "b4"].contains(&id.as_str())),
+        "no branch record on main: {got:?}"
+    );
     assert_eq!(b.branches(true).unwrap(), a.branches(true).unwrap());
     assert_eq!(states(&b), states(&a));
     let st = b.status();
@@ -223,7 +231,7 @@ fn follower_learns_branch_from_parent_record() {
             deep.fork_seq,
             deep.state
         ),
-        ("deep", Some(br1.as_str()), 3, BranchState::Active)
+        ("deep", Some(br1.as_str()), 4, BranchState::Active)
     );
     assert_eq!(
         st.branches
@@ -321,11 +329,12 @@ fn export_writes_parent_before_child() {
     assert_eq!(files(&e.dir, MAIN).len(), 1, "the parent's segment first");
     assert!(files(&e.dir, br1.as_str()).is_empty());
 
-    // The follower after the same poll: the branch record is there, nothing waits.
+    // The follower after the same poll: main's record is there; the branch, whose `branch`
+    // record is in its own (not yet written) directory, is not known yet, and nothing waits.
     let r = e.poll(&mut b);
     assert!(b.status().unknown_branches.is_empty());
-    assert_eq!(applied(&r.events).len(), 2);
-    assert_eq!(b.head(br1.as_str()), 1, "the fork state");
+    assert_eq!(applied(&r.events), [(MAIN.to_string(), "t1".to_string())]);
+    assert!(b.resolve_branch(br1.as_str()).is_err());
 
     e.flush(&mut a);
     e.poll(&mut b);
@@ -355,10 +364,24 @@ fn export_branch_first_segment_has_no_prev_and_parent_is_fork_hash() {
     assert_eq!(child.len(), 1);
     let seg = decode(&child[0]);
     assert_eq!(seg.header.prev_segment_hash, None);
-    assert_eq!((seg.header.first_seq, seg.header.last_seq), (2, 2));
+    // It starts at `forkSeq + 1` with its own `branch` record, then the edit.
+    assert_eq!((seg.header.first_seq, seg.header.last_seq), (2, 3));
     let first: serde_json::Value = serde_json::from_slice(&seg.records[0]).unwrap();
+    assert_eq!(first["kind"], "branch");
     assert_eq!(first["parentHash"], fork_hash.as_str());
     assert_eq!(first["seq"], 2);
+    let first_hash = format!("blake3:{}", blake3::hash(&seg.records[0]).to_hex());
+    assert_eq!(
+        seg.header.branch_record.as_deref(),
+        Some(first_hash.as_str())
+    );
+    // main's segment holds no `branch` record.
+    assert_eq!(main_seg.records.len(), 2);
+    assert!(
+        main_seg.records.iter().all(|r| {
+            serde_json::from_slice::<serde_json::Value>(r).unwrap()["kind"] != "branch"
+        })
+    );
 }
 
 /// Since spec 4 §4.9.1 a follower's counters are its own namespace's: another device's
@@ -458,7 +481,11 @@ fn imported_branch_record_raises_a_clone_counter() {
     x.set_test_lease(1, true);
     commit_on(&mut x, "t1", MAIN, vec![asset("/m/a.mov")]);
     new_branch(&mut x, "b1", "feature", MAIN);
-    assert_eq!(export(&mut x), 1);
+    assert_eq!(
+        export(&mut x),
+        2,
+        "main's, and br1's with its branch record"
+    );
     y.import().unwrap();
     let mut req = create_req("b2", "next", MAIN, None);
     req.dry_run = true;
@@ -543,9 +570,10 @@ fn child_segments_before_branch_record_wait() {
     assert_eq!(f.branches(true).unwrap(), a.branches(true).unwrap());
 }
 
-/// A stale line on `main` (epoch 1) holds a `branch` record, and that branch a `branch`
-/// record of its own: every record of both children's directories goes to quarantine with
-/// the parent record's reason; nothing waits, nothing is applied.
+/// A stale line on `main` (epoch 1) holds the fork point of a branch, and that branch the
+/// fork point of another: both children are orphans (U2 stage 2, spec 4 §4.9.2, the
+/// stale-epoch trigger): every record of both children's directories goes to quarantine as
+/// `ORPHANED`, the detail naming the set-aside fork point; nothing waits, nothing is applied.
 #[test]
 fn set_aside_branch_record_quarantines_child_segments() {
     let t = tenv();
@@ -555,12 +583,14 @@ fn set_aside_branch_record_quarantines_child_segments() {
     let (a1, br1, br2) = (is::tg(&c, "a1"), is::tg(&c, "br1"), is::tg(&c, "br2"));
     c.set_test_lease(1, true);
     commit_on(&mut c, "x1", MAIN, vec![asset("/m/x.mov")]);
+    let fork1 = c.head(MAIN);
     new_branch(&mut c, "xb", "side", MAIN);
     commit_on(&mut c, "x2", "side", vec![insert(&a1, 0)]);
+    let fork2 = c.head(&br1);
     new_branch(&mut c, "xg", "deeper", "side");
     commit_on(&mut c, "x3", "deeper", vec![insert(&a1, 1)]);
     assert_eq!(export(&mut c), 3);
-    let (xb, xg) = (row_bytes(&c, "xb"), row_bytes(&c, "xg"));
+    let (x1, x2) = (row_bytes(&c, "x1"), row_bytes(&c, "x2"));
 
     a.set_test_lease(2, true);
     commit_on(&mut a, "y1", MAIN, vec![asset("/m/y.mov")]);
@@ -578,8 +608,8 @@ fn set_aside_branch_record_quarantines_child_segments() {
     assert_eq!(f.read_only(), None);
     let mut q = quarantine(&f);
     q.sort();
-    let side = format!("branch record {} set aside", short(&xb));
-    let deeper = format!("branch record {} set aside", short(&xg));
+    let side = format!("fork {} at seq {fork1} set aside", short(&x1));
+    let deeper = format!("fork {} at seq {fork2} set aside", short(&x2));
     let rows: Vec<(&str, &str, &str, &str, bool)> = q
         .iter()
         .map(|r| (r.0.as_str(), r.1.as_str(), r.2.as_str(), r.3.as_str(), r.5))
@@ -588,19 +618,21 @@ fn set_aside_branch_record_quarantines_child_segments() {
         rows,
         [
             ("x1", "main", "STALE_EPOCH", "folder", true),
-            ("x2", br1.as_str(), "STALE_EPOCH", "folder", true),
-            ("x3", br2.as_str(), "STALE_EPOCH", "folder", true),
-            ("xb", "main", "STALE_EPOCH", "folder", true),
-            ("xg", br1.as_str(), "STALE_EPOCH", "folder", true),
+            ("x2", br1.as_str(), "ORPHANED", "folder", true),
+            ("x3", br2.as_str(), "ORPHANED", "folder", true),
+            ("xb", br1.as_str(), "ORPHANED", "folder", true),
+            ("xg", br2.as_str(), "ORPHANED", "folder", true),
         ]
     );
     assert_eq!(q[1].4, side);
     assert_eq!(q[2].4, deeper);
-    assert_eq!(q[4].4, side);
+    assert_eq!(q[3].4, side);
+    assert_eq!(q[4].4, deeper);
     assert_eq!(f.branches(true).unwrap().len(), 1, "main only");
     let st = f.status();
     assert!(st.unknown_branches.is_empty());
-    assert_eq!(st.quarantine.reasons["STALE_EPOCH"], 5);
+    assert_eq!(st.quarantine.reasons["STALE_EPOCH"], 1);
+    assert_eq!(st.quarantine.reasons["ORPHANED"], 4);
 
     // Stable across polls.
     let r = f.import().unwrap();
@@ -630,7 +662,7 @@ fn ids_counter_raised_past_quarantined_ids() {
         vec![insert_as(&c1, "$c1", 0), insert_as(&c1, "$c2", 1)],
     );
     assert_eq!(new_branch(&mut c, "xb", "side", MAIN).branch.id, br1);
-    assert_eq!(export(&mut c), 1);
+    assert_eq!(export(&mut c), 2);
     a.set_test_lease(2, true);
     commit_on(&mut a, "y1", MAIN, vec![asset("/m/y.mov")]);
     a.import().unwrap();
@@ -663,7 +695,8 @@ fn ids_counter_raised_past_quarantined_ids() {
 /// Plan 4B Decision 8 with the same id made on two servers across a takeover: X (epoch 1)
 /// makes `br1` and edits it, Y (epoch 2) took over before X's files landed and makes its own
 /// `br1` at the same fork point. X's segments under `segments/br1/` belong to X's set-aside
-/// branch, never to Y's. Since spec 4 §4.9.1 two servers mint different ids, so Y is a clone
+/// branch, never to Y's: two first records of one id, the higher epoch holds it and the
+/// loser's directory is quarantined `ID_COLLISION` (Decision 33, U2 stage 2). Since spec 4 §4.9.1 two servers mint different ids, so Y is a clone
 /// of X (one server id, one tag), the case the collision machinery is kept for.
 #[test]
 fn same_branch_id_on_two_servers_across_a_takeover() {
@@ -684,15 +717,19 @@ fn same_branch_id_on_two_servers_across_a_takeover() {
     assert_eq!(new_branch(&mut y, "yb", "y-side", MAIN).branch.id, br1);
     assert_eq!(new_branch(&mut x, "xb", "x-side", MAIN).branch.id, br1);
     commit_on(&mut x, "x2", "x-side", vec![insert(&a1, 0)]);
-    assert_eq!(export(&mut x), 2, "X's late files land");
+    assert_eq!(export(&mut x), 1, "X's late files land: its br1 directory");
     let xb = row_bytes(&x, "xb");
 
-    // Y's tail (epoch 2) beats X's `branch` record; X's child segment sits in Y's br1
-    // directory at the same fork point, and has no records of Y's to lose against.
+    // Two first records of one branch id (Decision 33): Y's (epoch 2) holds it; X's whole
+    // br1 directory, its `branch` record included, is set aside as an id collision.
     let r = y.import().unwrap();
     assert!(r.applied.is_empty(), "{:?}", r.applied);
     assert_eq!(r.fork, None);
-    assert_eq!(y.head(&br1), 1, "nothing of X's is applied onto Y's br1");
+    assert_eq!(
+        y.head(&br1),
+        2,
+        "nothing of X's is applied onto Y's br1 (its own branch record)"
+    );
     assert_eq!(y.read_only(), None);
     let q = quarantine(&y);
     let x2 = q.iter().find(|r| r.0 == "x2").unwrap();
@@ -700,7 +737,7 @@ fn same_branch_id_on_two_servers_across_a_takeover() {
         (x2.1.as_str(), x2.2.as_str(), x2.4.clone(), x2.5),
         (
             br1.as_str(),
-            "STALE_EPOCH",
+            "ID_COLLISION",
             format!("branch record {} set aside", short(&xb)),
             true
         )
@@ -725,17 +762,20 @@ fn same_branch_id_on_two_servers_across_a_takeover() {
     assert_eq!(
         set_aside,
         [
-            ("x2".to_string(), "STALE_EPOCH".to_string()),
-            ("xb".to_string(), "STALE_EPOCH".to_string()),
+            ("x2".to_string(), "ID_COLLISION".to_string()),
+            ("xb".to_string(), "ID_COLLISION".to_string()),
         ]
     );
     // And Y's next branch id is past both.
     assert_eq!(new_branch(&mut y, "yc", "y-more", MAIN).branch.id, br2);
 }
 
-/// A `branch` or `branchSet` record in the folder that does not fit the index (made by hand
-/// or by a bug) is an inert row on its parent's chain (plan 4B Decision 33): the parent
-/// keeps following, the index ignores it, status warns; never an error of the pass.
+/// An old-shaped `branch` record (a format 2 segment on its parent's log, no `parent` or
+/// `appender`: an older folder's) that does not fit the index (made by hand or by a bug) is
+/// an inert row on its parent's chain (plan 4B Decision 33): the parent keeps following, the
+/// index ignores it, status warns; never an error of the pass. (Since U2 stage 2 a new
+/// `branch` record is the first of its own log, never a row on a parent: one that does not
+/// fit is not this case.)
 #[test]
 fn unfit_branch_records_are_inert_rows() {
     type Edit = fn(&mut serde_json::Value);
@@ -752,24 +792,32 @@ fn unfit_branch_records_are_inert_rows() {
     for (what, edit) in edits {
         let t = tenv();
         let mut a = create(&t);
+        let a1 = is::tg(&a, "a1");
         let mut f = server(&t, &a, "f");
         commit_on(&mut a, "t1", MAIN, vec![asset("/m/a.mov")]);
+        commit_on(&mut a, "t2", MAIN, vec![insert(&a1, 0)]);
         new_branch(&mut a, "b1", "feature", MAIN);
-        assert_eq!(export(&mut a), 1);
+        assert_eq!(export(&mut a), 2);
         f.import().unwrap();
-        // A second branch record, edited, after the exported segment.
+        // A second branch record (seq 3 on main's head 2, forkSeq 2), made old-shaped (on
+        // main's log, no `parent` or `appender`) and edited, after main's exported segment.
         new_branch(&mut a, "b2", "other", MAIN);
         let mut v: serde_json::Value = serde_json::from_slice(&row_bytes(&a, "b2")).unwrap();
+        assert_eq!(v["seq"], 3);
         v["txId"] = "b2-edited".into();
         v["intent"]["txId"] = "b2-edited".into();
+        v["intent"]["branch"] = MAIN.into();
+        let o = v.as_object_mut().unwrap();
+        o.remove("parent");
+        o.remove("appender");
         edit(&mut v);
         let bad = serde_json::to_vec(&v).unwrap();
         let prev = segment::decode(&fs::read(&files(&t.dir, MAIN)[0]).unwrap())
             .unwrap()
             .hash;
         let h = Header {
-            format_version: segment::FORMAT_VERSION,
-            min_reader_version: segment::MIN_READER_VERSION,
+            format_version: 2,
+            min_reader_version: 2,
             project_id: a.project_id().into(),
             branch: MAIN.into(),
             writer_id: "someone-else".into(),
@@ -839,8 +887,8 @@ fn waiting_child_is_listed_in_status_not_read_only() {
 }
 
 /// Spec 4 §4.9.1 "Ambiguous names are errors": two servers each make a branch named `x`
-/// without seeing the other's (X's on `main`'s log, Y's on `p`'s, so neither line is set
-/// aside). A follower that imports both holds two active `x`: the name is `BRANCH_AMBIGUOUS`
+/// without seeing the other's (X's forked from `main`, Y's from `p`, each the first record of
+/// its own log, so neither line is set aside). A follower that imports both holds two active `x`: the name is `BRANCH_AMBIGUOUS`
 /// for reads and writes, `x#<id>` names each, listings show both as `x#<id>`, and renaming
 /// one clears it.
 #[test]
@@ -853,7 +901,7 @@ fn branch_ambiguous_after_an_import_of_two_same_named_branches() {
     x.set_test_lease(1, true);
     commit_on(&mut x, "t1", MAIN, vec![asset("/m/a.mov")]);
     let p = new_branch(&mut x, "bp", "p", MAIN).branch.id;
-    assert_eq!(export(&mut x), 1);
+    assert_eq!(export(&mut x), 2);
     y.import().unwrap();
     y.set_test_lease(1, true);
 
@@ -864,6 +912,7 @@ fn branch_ambiguous_after_an_import_of_two_same_named_branches() {
         (on_x.as_str(), on_y.as_str()),
         (is::tg(&x, "br2").as_str(), is::tg(&y, "br1").as_str())
     );
+    // Each in its own branch directory; neither parent's log moved.
     assert_eq!(export(&mut x), 1);
     assert_eq!(export(&mut y), 1);
 

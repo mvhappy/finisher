@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { buildSkewNext, parseClass } from "./build-skew-next.mjs";
@@ -34,6 +34,9 @@ const quiet = () => {};
 /** The wasm-bindgen CLI the stub build "finds" (the real one is located and version-checked). */
 const BINDGEN = "/tools/bin/wasm-bindgen";
 const bindgen = () => BINDGEN;
+/** Where the script builds for `target`: it resolves real paths, and a temp dir may sit under a
+ * link (macOS's `/var` is `/private/var`), so the expected paths are the real ones too (#780). */
+const real = (dir) => realpathSync.native(dir);
 const env = (target) => ({ ...(target === undefined ? {} : { CARGO_TARGET_DIR: target }), FIN_SKEW_MIN_FREE_GB: "0" });
 
 test("refuses_default_target_dirs", async () => {
@@ -52,7 +55,7 @@ test("refuses_default_target_dirs", async () => {
   const calls = [];
   const lines = [];
   const addon = await buildSkewNext({ root, argv: ["--class", "breaking"], env: env(outside), run: stubRun(calls), bindgen, log: (l) => lines.push(l) });
-  const out = join(outside, "skew-next", "breaking");
+  const out = join(real(outside), "skew-next", "breaking");
   assert.equal(addon, join(out, "addon"));
   assert.equal(lines.at(-1), addon, "the addon dir is the last line printed");
   assert.equal(calls.length, 5);
@@ -99,7 +102,7 @@ test("builds_the_client_one_step_ahead", async () => {
   const calls = [];
   const lines = [];
   await buildSkewNext({ root, argv: ["--class", "additive"], env: env(target), run: stubRun(calls), bindgen, log: (l) => lines.push(l) });
-  const out = join(target, "skew-next", "additive");
+  const out = join(real(target), "skew-next", "additive");
   // The WASM client (fin-wasm's main build) with the feature, under the class's own target dir…
   const wasm = calls.find((c) => c.args.includes("fin-wasm"));
   assert.ok(wasm, "a fin-wasm build step");

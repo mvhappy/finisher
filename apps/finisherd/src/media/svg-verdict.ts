@@ -53,6 +53,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import type { EnsureOutcome, SvgChecks } from "./svg-check.ts";
 import type { SvgVerdict } from "./svg-check-verdict.ts";
 import { assetFile } from "./roots.ts";
+import { isBusy, ORIGINAL_FS, type OriginalFs } from "./original-fs.ts";
 
 /** The largest SVG read (the workers' `READ_LIMIT`, `fin-workers/src/media/svgs.rs`). */
 export const SVG_READ_LIMIT = 256 * 1024 * 1024;
@@ -84,6 +85,8 @@ export interface SvgVerdictDeps {
   readonly readLimit?: number;
   /** The read deadline (tests); default [`SVG_READ_DEADLINE_MS`]. */
   readonly readDeadlineMs?: number;
+  /** The limiter the stat and the read run under (#218; tests: their own); default the process's. */
+  readonly originals?: OriginalFs;
   /** The clock (tests). */
   readonly now?: () => number;
   /** The monotonic clock in ms (tests); default `performance.now`. */
@@ -177,22 +180,12 @@ async function readUpTo(path: string, limit: number, id: FileId): Promise<Uint8A
   }
 }
 
-const TIMED_OUT = Symbol("timedOut");
-
-/** `p`, or a rejection with `{code: "ETIMEDOUT"}` after `ms` (`p` itself is not stopped). */
-function timed<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject({ code: "ETIMEDOUT", [TIMED_OUT]: true }), ms);
-  });
-  return Promise.race([p, late]).finally(() => clearTimeout(timer));
-}
-
 /** A file that cannot be read: `ORIGINALS_MISSING {asset, reason}`, its path kept out (as the look's). */
 function unreadable(asset: string, e: unknown): FinError {
-  if (isObj(e) && e._tag === "FinError") return e as unknown as FinError;
+  if (isObj(e) && e._tag === "FinError" && !isBusy(e)) return e as unknown as FinError;
   const code = isObj(e) ? e.code : undefined;
-  const reason = code === "ENOENT" || code === "ENOTDIR" ? "notFound" : code === "ETIMEDOUT" ? "timeout" : "io";
+  // A stalled volume (the limiter's `MEDIA_BUSY`, #218) is a timeout here: the answer names no path or mount.
+  const reason = code === "ENOENT" || code === "ENOTDIR" ? "notFound" : isBusy(e) ? "timeout" : "io";
   return finError("ORIGINALS_MISSING", `asset ${asset}'s file cannot be read (${reason})`, { asset, reason }, "relink the asset's file, or add it again");
 }
 
@@ -210,6 +203,9 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
   const fs: SvgFs = { stat: deps.fs?.stat ?? lstatRegular, read: deps.fs?.read ?? readUpTo };
   const limit = deps.readLimit ?? SVG_READ_LIMIT;
   const deadline = deps.readDeadlineMs ?? SVG_READ_DEADLINE_MS;
+  const originals = deps.originals ?? ORIGINAL_FS;
+  /** `f`, a call on the original at `path`, under the shared limiter within the read deadline (#218). */
+  const timed = <T>(path: string, f: () => Promise<T>): Promise<T> => originals.call(path, f, { deadlineMs: deadline });
   /** BLAKE3 by file identity, most recently used last. */
   const hashes = new Map<string, string>();
   /** The read of each file identity in progress: concurrent polls share it. */
@@ -263,12 +259,12 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
     return h;
   };
   const hashOf = async (path: string): Promise<string> => {
-    const key = keyOf(await timed(fs.stat(path), deadline));
+    const key = keyOf(await timed(path, () => fs.stat(path)));
     const hit = cached(key);
     if (hit !== undefined) return hit;
     const joined = reading.get(key);
     if (joined !== undefined) return joined;
-    const run = queue.then(() => timed(job(path), deadline));
+    const run = queue.then(() => timed(path, () => job(path)));
     queue = run.catch(() => undefined);
     reading.set(key, run);
     void run.finally(() => reading.get(key) === run && reading.delete(key)).catch(() => undefined);

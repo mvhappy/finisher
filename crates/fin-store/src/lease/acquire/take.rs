@@ -10,10 +10,43 @@ use super::super::{Lease, LeaseState, Previous, claim, server_lock};
 use super::publish::{create_record, remove_temps};
 use super::{Contender, Expected};
 use crate::fsio;
+use fin_core::CoreError;
 
 impl Contender {
-    /// Claims a fresh epoch and writes our record over `expected` (module docs).
-    pub(super) fn take(&mut self, expected: Expected) -> Result<Lease, LeaseState> {
+    /// One attempt: takes a free lease, our own stopped one, or (where
+    /// [`Params::auto_takeover`]) a confirmed-stale one. Otherwise why not: `HeldElsewhere`,
+    /// `Stale` (sync folders: ask the user), or `Lost` when the folder cannot be reached.
+    /// After success, import before writing (module docs of [`super`]). The epoch claimed is
+    /// above the segments under `<dir>/segments/*/` ([`Contender::try_acquire_with`] asks the
+    /// caller instead).
+    ///
+    /// [`Params::auto_takeover`]: super::super::Params::auto_takeover
+    pub fn try_acquire(&mut self) -> Result<Lease, LeaseState> {
+        let dir = self.dir.clone();
+        self.try_acquire_with(&mut || claim::highest_segment_epoch(&dir))
+    }
+
+    /// `fin project takeover [--confirm]`: like [`Contender::try_acquire`], and also
+    /// - with `confirm` on a sync folder: takes the lease whatever its state (the lease is
+    ///   advisory there; the user has said the other machine stopped);
+    /// - with `confirm` anywhere: replaces a damaged `lease.json`.
+    ///
+    /// Otherwise `LEASE_TAKEOVER_REFUSED` with `details.reason`: `CONFIRM_REQUIRED` (sync),
+    /// `HELD` (a live holder), `STALE_UNCONFIRMED` (looks stopped; the confirming probe comes
+    /// ≥ 5 s after the first), `CONTENDED` (another server is acquiring) or `UNAVAILABLE`
+    /// (the folder cannot be reached). After success, import before writing.
+    pub fn takeover(&mut self, confirm: bool) -> Result<Lease, CoreError> {
+        let dir = self.dir.clone();
+        self.takeover_with(confirm, &mut || claim::highest_segment_epoch(&dir))
+    }
+
+    /// Claims a fresh epoch and writes our record over `expected` (module docs); `floor_of_data` is
+    /// the highest epoch the project's data uses, asked right before the claim.
+    pub(super) fn take(
+        &mut self,
+        expected: Expected,
+        floor_of_data: &mut dyn FnMut() -> u64,
+    ) -> Result<Lease, LeaseState> {
         self.evidence = None;
         let leftover = std::mem::take(&mut self.leftover);
         let own_claim = self.own_claim.take();
@@ -71,7 +104,7 @@ impl Contender {
         let base = [
             floor,
             claims.last().map_or(0, |c| c.epoch),
-            claim::highest_segment_epoch(&self.dir),
+            floor_of_data(),
             registry::last_epoch(&registry::key(&self.dir, &self.server_id)).unwrap_or(0),
         ]
         .into_iter()

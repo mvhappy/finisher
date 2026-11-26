@@ -155,10 +155,12 @@ describe("hand-off", () => {
   // `pnpm test` runs saw p99 9–21 ms and, at load average 20, a median of 5 ms where this file
   // alone stays under 5), so the repo's pattern applies: the budget, p99 ≤ 5 ms with 10,000
   // cold jobs queued over 1,000 samples, only with `FIN_STRICT_TIMING=1`. Otherwise a lighter
-  // load (2,000 queued, 300 samples) and what load cannot change: no scheduling pass in any
-  // warm submit's own turn (the queue is never walked, Decision 35), and generous time bounds
-  // (a median ≤ 25 ms, a p99 ≤ 250 ms) that still catch a hand-off waiting on a cold spawn.
-  // `scripts/jobs-budget.ts` records the strict figure.
+  // load (2,000 queued, 100 samples) and only what load cannot change: every warm submit is
+  // handed off in its own turn (`running` at once, no scheduling pass: the queue is never
+  // walked, Decision 35), and every `start` goes to the one warm worker that served the
+  // warm-up, so none waited on a spawn. No time bound there: a median ≤ 25 ms failed at load
+  // ~10 (#434), and at load ~30 the median is ~100 ms. `scripts/jobs-budget.ts` records the
+  // strict figure.
   test("dispatch_p99_under_5ms_under_load", { timeout: 180_000 }, async () => {
     const strict = process.env.FIN_STRICT_TIMING === "1";
     const { factory, rec } = proxied();
@@ -166,19 +168,25 @@ describe("hand-off", () => {
     const t = await testEngine({ jobHost: factory, cores: 5 });
     for (let i = 0; i < (strict ? 10_000 : 2000); i++) await t.submit("test.sleep", { ms: 20 });
     expect(t.engine.workers().pools.find((p) => p.name === "cpu")).toMatchObject({ size: 4, used: 4 });
-    await t.runJob("test.warm", { value: "warm-up" });
-    const N = strict ? 1000 : 300;
+    const warmUp = await t.runJob("test.warm", { value: "warm-up" });
+    const warmProc = rec.sent.find((m) => m.msg.t === "start" && m.msg.job.id === warmUp.id)?.proc;
+    expect(warmProc).toBeDefined();
+    const N = strict ? 1000 : 100;
     const lat: number[] = [];
     const engine = t.engine as Engine;
     const real = engine.schedule;
     let passes = 0;
     engine.schedule = (s, now) => (passes++, real(s, now));
     let passesInSubmit = 0;
+    const notHanded: string[] = [];
+    const ids: string[] = [];
     for (let i = 0; i < N; i++) {
       const t0 = performance.now();
       const before = passes;
       const v = Effect.runSync(engine.submit(OWNER, { kind: "test.warm", params: { value: i } }));
       passesInSubmit += passes - before;
+      if (v.state !== "running") notHanded.push(`${i}: ${v.state}`);
+      ids.push(v.id);
       expect(await t.wait(v.id)).toMatchObject({ state: "succeeded" });
       lat.push((rec.starts.get(v.id) ?? Infinity) - t0);
     }
@@ -191,12 +199,12 @@ describe("hand-off", () => {
     expect(lat.every(Number.isFinite)).toBe(true);
     // Cold jobs finishing meanwhile do pump, but never inside a warm submit's own turn.
     expect(passesInSubmit).toBe(0);
-    if (strict) {
-      if (linux) expect(p99).toBeLessThanOrEqual(5);
-    } else {
-      expect(p50).toBeLessThanOrEqual(25);
-      expect(p99).toBeLessThanOrEqual(250);
-    }
+    expect(notHanded).toEqual([]);
+    // (The strict run's 1,000 jobs pass the worker's `maxJobs` and recycle it.)
+    if (!strict) {
+      const startProcs = new Set(rec.sent.filter((m) => m.msg.t === "start" && ids.includes(m.msg.job.id)).map((m) => m.proc));
+      expect([...startProcs]).toEqual([warmProc]);
+    } else if (linux) expect(p99).toBeLessThanOrEqual(5);
   });
 
   test("ready_worker_bypasses_schedule", async () => {

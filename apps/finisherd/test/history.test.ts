@@ -94,13 +94,14 @@ describe("branch and history RPCs", () => {
   test("commit on a branch publishes only to that branch", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    const onMain = watch("main", 3);
-    const onBranch = watch(br, 2);
+    // The branch's own `branch` record is its rev 3 (forkSeq + 1); main's head stays at 2.
+    const onMain = watch("main", 2);
+    const onBranch = watch(br, 3);
     await settle();
-    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b1", br, 3, [edit(10)])));
     await until(() => onBranch.revs().length === 1, "the branch's rev");
     await settle();
-    expect(onBranch.revs()).toEqual([3]);
+    expect(onBranch.revs()).toEqual([4]);
     expect(onBranch.seen[0]!.tx.branch).toBe(br);
     expect(onMain.revs()).toEqual([]);
     await onMain.stop();
@@ -110,17 +111,17 @@ describe("branch and history RPCs", () => {
   test("merge publishes each record to the target hub in rev order", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
-    await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
-    const onMain = watch("main", 3);
-    const onBranch = watch(br, 4);
+    await run(r.commit(projectId, branchTx("t-b1", br, 3, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b2", br, 4, [edit(20)])));
+    const onMain = watch("main", 2);
+    const onBranch = watch(br, 5);
     await settle();
     const report = (await run(
       r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }),
     )) as MergeReport;
     expect(report.committed.map((c) => c.tx.txId)).toEqual(["m1-1", "m1-2"]);
     await until(() => onMain.revs().length === 2, "the merge records");
-    expect(onMain.revs()).toEqual([4, 5]);
+    expect(onMain.revs()).toEqual([3, 4]);
     expect(onMain.seen.map((c) => c.tx.txId)).toEqual(["m1-1", "m1-2"]);
     expect(onBranch.revs()).toEqual([]);
     await onMain.stop();
@@ -130,14 +131,14 @@ describe("branch and history RPCs", () => {
   test("undo conflict is CONFLICT with details.conflicts", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    await run(r.commit(projectId, branchTx("t-b1", br, 2, [{ op: "clip.delete", clip }])));
-    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: SESSION }));
+    await run(r.commit(projectId, branchTx("t-b1", br, 3, [{ op: "clip.delete", clip }])));
+    await run(r.commit(projectId, { ...tx("t-m", 2, [{ op: "clip.delete", clip }]), author: SESSION }));
     const err = await failure(r.history(projectId, "merge", { projectId, txId: "m1", author, from: br, into: "main" }));
     expect(err.code).toBe("CONFLICT");
     expect(Array.isArray((err.details as { conflicts?: unknown }).conflicts)).toBe(true);
     // Undoing an insert whose clip an agent session removed meanwhile (not a unit of the
     // person's, arch D44): refused, nothing published.
-    const onMain = watch("main", 4);
+    const onMain = watch("main", 3);
     await settle();
     const undo = await failure(r.history(projectId, "undo", { projectId, txId: "u1", author: "test", branch: "main" }));
     expect(undo.code).toBe("CONFLICT");
@@ -150,8 +151,8 @@ describe("branch and history RPCs", () => {
   test("dryRun publishes nothing", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
-    const onMain = watch("main", 3);
+    await run(r.commit(projectId, branchTx("t-b1", br, 3, [edit(10)])));
+    const onMain = watch("main", 2);
     await settle();
     const dry = (await run(
       r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main", dryRun: true }),
@@ -166,7 +167,7 @@ describe("branch and history RPCs", () => {
     expect(branch.dryRun).toBe(true);
     await settle();
     expect(onMain.revs()).toEqual([]);
-    expect(await Effect.runPromise(Effect.map(r.snapshot(projectId, "main"), (s) => s.rev))).toBe(3);
+    expect(await Effect.runPromise(Effect.map(r.snapshot(projectId, "main"), (s) => s.rev))).toBe(2);
     // The real one publishes.
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
     await until(() => onMain.revs().length === 1, "the merge");
@@ -176,13 +177,13 @@ describe("branch and history RPCs", () => {
   test("ops.subscribe by branch name resolves to the id", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    const byName = watch("feature", 2);
-    const byId = watch(br, 2);
+    const byName = watch("feature", 3);
+    const byId = watch(br, 3);
     await settle();
-    await run(r.commit(projectId, branchTx("t-b1", "feature", 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b1", "feature", 3, [edit(10)])));
     await until(() => byName.revs().length === 1 && byId.revs().length === 1, "the rev on both");
-    expect(byName.revs()).toEqual([3]);
-    expect((await run(r.snapshot(projectId, "feature"))).rev).toBe(3);
+    expect(byName.revs()).toEqual([4]);
+    expect((await run(r.snapshot(projectId, "feature"))).rev).toBe(4);
     expect(r.hubCount().ops).toBe(1);
     const missing = await Effect.runPromise(Effect.flip(Stream.runCollect(r.subscribe(projectId, "nope", 0))));
     expect((missing as FinError).code).toBe("BRANCH_NOT_FOUND");
@@ -193,10 +194,11 @@ describe("branch and history RPCs", () => {
   test("a cascaded branch's rewind ends its subscribers", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b1", br, 3, [edit(10)])));
     const sub = watch("feature", 0);
     const main = watch("main", 0);
-    await until(() => sub.revs().length === 3 && main.revs().length === 3, "the backlogs");
+    // The branch's backlog: main's 1..2, its own `branch` record (3) and its edit (4).
+    await until(() => sub.revs().length === 4 && main.revs().length === 2, "the backlogs");
     // The events an import's cascade emits name the branch by id.
     r.engineOf(projectId)!.emitRewoundForTest(br, 3);
     const exit = await sub.exit();
@@ -211,9 +213,9 @@ describe("branch and history RPCs", () => {
   test("undo, redo and revert publish their records", async () => {
     await project();
     const br = (await create("b1", "feature")).branchInfo.id;
-    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b1", br, 3, [edit(10)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
-    const onMain = watch("main", 3);
+    const onMain = watch("main", 2);
     await until(() => onMain.revs().length === 1, "the merge in the backlog");
     const undo = (await run(r.history(projectId, "undo", { projectId, txId: "u1", author, branch: "main" }))) as HistoryResult;
     const redo = (await run(r.history(projectId, "redo", { projectId, txId: "r1", author, branch: "main" }))) as HistoryResult;
@@ -230,8 +232,8 @@ describe("branch and history RPCs", () => {
     expect(listed).toMatchObject({ groups: [], created: [], committed: [], imported: 0, dryRun: false });
     expect((await failure(r.history(projectId, "recover", { projectId, txId: "rec", author, create: "nope" }))).code).toBe("NOT_FOUND");
 
-    // What a recovery of two groups writes: `branch` records on their parents and the copies on
-    // the new branches, in write order. Each goes to its branch's hub, lowest rev first.
+    // A result whose records span several branches (main's and two new branches', each new one
+    // led by its own `branch` record), in write order. Each goes to its branch's hub, lowest rev first.
     const rec = (branch: string, rev: number): CommittedTx =>
       ({ rev, tx: { txId: `rec-${branch}-${rev}`, branch }, bindings: {}, diff: {} }) as unknown as CommittedTx;
     const report = { groups: [], created: [], imported: 0, manual: null, dryRun: false, committed: [rec("main", 9), rec("br7", 3), rec("br7", 4), rec("main", 10), rec("br8", 5)] };

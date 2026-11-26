@@ -17,13 +17,14 @@
 //   It moves nothing off the machine, so it never asks for an input's content hash; **a remote
 //   materialiser must** (D40: `identity.contentHash` is required before an asset, a font or a
 //   library file leaves the machine, `ASSET_HASH_MISSING`), and the cell binds its own.
-import { readFile, realpath } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError, MappedFile } from "@finisher/contracts";
 import type { Bound, BoundFile, InputBinding, JobInput, JobInputs } from "@finisher/core-types";
 import { type MediaCache, materialiseMediaInputs } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
+import { ORIGINAL_FS, type OriginalFs } from "../media/original-fs.ts";
 import type { Roots } from "../media/roots.ts";
 
 /** Where a job's worker runs: the open core places every job here. */
@@ -133,6 +134,8 @@ export interface LocalMaterialiserDeps {
   readonly bind?: (inDir: string, request: string) => Promise<string>;
   /** Canonicalises the grants (a path that is gone is dropped: the worker reports it). */
   readonly canonical?: (paths: ReadonlyArray<string>) => Promise<string[]>;
+  /** The limiter the binding runs under (#218; tests: their own); default the process's. */
+  readonly originals?: OriginalFs;
 }
 
 /** The local materialiser: inputs are bound where they are on this host (module docs). */
@@ -160,7 +163,9 @@ export function localJobInputMaterialiser(deps: LocalMaterialiserDeps): JobInput
             ...(cacheRoot === undefined ? {} : { cacheRoot }),
             libraries,
           };
-          const answer = JSON.parse(await bind(job.inDir, JSON.stringify(body))) as { reads: string[]; absent: AbsentInput[] };
+          // The binding stats and opens the originals on the libuv pool: one place under the limiter for originals (#218).
+          const bound = await (deps.originals ?? ORIGINAL_FS).call(`the inputs of job ${job.id}`, () => bind(job.inDir, JSON.stringify(body)), { kind: "batch", mark: false });
+          const answer = JSON.parse(bound) as { reads: string[]; absent: AbsentInput[] };
           // A library whose grant is narrower than its root (a proxy's file alone).
           let reads = answer.reads;
           for (const [id, f] of Object.entries(request.libraries ?? {})) {
@@ -207,16 +212,23 @@ export function materialiseFor(
   };
 }
 
-/** Each path resolved (a missing one is left out: the worker reports it), sorted, once each. */
-async function canonicalPaths(paths: ReadonlyArray<string>): Promise<string[]> {
+/**
+ * Each path resolved (a missing one is left out: the worker reports it), sorted, once each. The
+ * grants are originals (`media.thumbs`' and every media job's): each `realpath` runs under the
+ * shared limiter (#218), so a path on a stalled mount fails the prepare `MEDIA_BUSY` (retryable)
+ * instead of holding a pool thread with no deadline.
+ */
+export async function canonicalPaths(paths: ReadonlyArray<string>, originals: OriginalFs = ORIGINAL_FS): Promise<string[]> {
+  // One at a time (a job never puts all its grants on one mount at once).
   const out = new Set<string>();
   for (const p of paths) {
     if (!isAbsolute(p)) continue;
-    try {
-      out.add(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted.
-    }
+    const real = await originals.realpath(p).catch((e: unknown) => {
+      // Missing or unreadable: not granted. A stalled or busy mount is the job's failure.
+      if (toFinError(e).code === "MEDIA_BUSY") throw e;
+      return undefined;
+    });
+    if (real !== undefined) out.add(real);
   }
   return [...out].sort();
 }

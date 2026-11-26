@@ -43,6 +43,17 @@ pub const CODES: &[Entry] = &[
     // A job's staged input is missing, not a regular file, too large or badly named. Raised
     // before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "JOB_INPUT_INVALID", Internal),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "CALL_LIMIT", Internal),
+    Entry::open(F, "CALL_TOO_LARGE", Internal),
+    Entry::open(F, "CHECKPOINT_TOO_LARGE", Internal),
+    Entry::open(F, "HOST_GONE", Internal),
+    Entry::open(F, "JOB_FILE_MISSING", Internal),
+    Entry::open(F, "JOB_ITEM_INVALID", Internal),
+    Entry::open(F, "RESULT_TOO_LARGE", Internal),
+    Entry::open(F, "TEST_FAIL", Internal),
+    Entry::open(F, "UNKNOWN_MESSAGE", Internal),
 ];
 
 /// `JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended

@@ -2,7 +2,7 @@
 //! provider registered on a temporary NTFS directory, connected with callbacks that count
 //! every `FETCH_DATA` and `FETCH_PLACEHOLDERS` (and refuse them, so nothing ever downloads
 //! or hangs). Scans and opens must raise none.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(windows)]
 

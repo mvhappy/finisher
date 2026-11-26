@@ -77,6 +77,7 @@ fn merge(origin: &str) -> Link {
         merge_id: "m".into(),
         from: "x".into(),
         origin: origin.into(),
+        source_at: None,
     }
 }
 

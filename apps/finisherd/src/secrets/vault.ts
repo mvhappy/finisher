@@ -14,8 +14,9 @@
 //   keychain that unlocks later never strands secrets in the files; and when the keychain that
 //   holds this environment's secrets does not answer (locked, absent), the server starts
 //   **without** an identity key or a usable secret box (`SECRETS_KEYCHAIN_UNAVAILABLE`), never
-//   reading the missing key as lost. Asking for another store (`FIN_SECRETS`, a key file) moves
-//   to it, and a key not found there is then a rotation.
+//   reading the missing key as lost. Asking for another store (`FIN_SECRETS`, a key file)
+//   switches to it, copying nothing: a key not found there is then a rotation, and a new data
+//   key leaves provider keys sealed before unreadable.
 // - At start a missing key is made, recorded, then stored: a crash in between is read as a lost
 //   key at the next start. A rotation or reset of a live key is staged, committed, promoted
 //   (`ServerSecrets.stageIdentity`, `recoverStaged`).
@@ -46,6 +47,8 @@ export interface ServerSecrets {
   readonly box: SecretBox;
   /** `server.status` warnings about where secrets are kept. */
   readonly warnings: () => ReadonlyArray<Record<string, unknown>>;
+  /** Why `identity` is unavailable: the vault's reason for the keychain that holds it ([`keychainMissing`]). */
+  readonly missing?: string;
   /**
    * A change of key or environment is **staged, committed, promoted** (review of Task 5), so a
    * crash leaves the old state or the new one, never a server that refuses to start:
@@ -148,10 +151,7 @@ export function secretsWarnings(backend: VaultBackend): ReadonlyArray<Record<str
         backend.kind === "fileWrapped"
           ? "the server keeps its secrets in encrypted files in its data folder"
           : "the server keeps its secrets in files in its private data folder: that folder's permissions are their only protection",
-      fix:
-        backend.reason === "keychainLocked"
-          ? "Unlock the system keychain and restart the server to keep secrets there."
-          : "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.",
+      fix: fileStoreFix(backend.reason),
     },
   ];
 }
@@ -208,10 +208,43 @@ function unavailableBox(reason: string): SecretBox {
       "SECRET_STORE_UNAVAILABLE",
       "the system keychain that holds this server's secrets does not answer",
       { reason },
-      "Unlock the system keychain, then restart the server.",
+      keychainFix(reason),
     );
   };
   return { seal: refuse, open: refuse };
+}
+
+/** What the person does when the keychain holding the secrets does not answer for `reason` (the vault's). */
+export function keychainFix(reason: string | undefined): string {
+  // macOS, past the deadline (#76): most likely a Keychain dialog, which may be the locked
+  // keychain's password prompt (no Always Allow there), or a slow `securityd`.
+  return reason === "keychainPrompt"
+    ? "If a Keychain dialog is showing on this Mac, unlock or answer it; then restart the server."
+    : "Unlock the system keychain, then restart the server.";
+}
+
+/**
+ * The details and fix of `SECRET_STORE_UNAVAILABLE` while the identity key is unavailable
+ * (`ServerSecrets.missing`: the vault's reason, #76), for every path that needs the key.
+ */
+export function identityUnavailable(reason: string | undefined): { details: Record<string, unknown>; fix: string } {
+  return { details: reason === undefined ? {} : { reason }, fix: keychainFix(reason) };
+}
+
+/**
+ * `SECRETS_FILE_STORE`'s fix. The file store chosen at a first start sticks (`meta.secretsBackend`;
+ * `auto` stays on it), so a restart never changes it. `FIN_SECRETS=keychain` moves nothing: it
+ * starts a new, empty store in the keychain, so the identity key is new (a rotation: paired
+ * devices pair again) and so is the data key (`vault-box.ts`), under which provider keys sealed
+ * before no longer open (`SECRET_CORRUPT`: set them again); the old files stay on disk.
+ */
+function fileStoreFix(reason: string | undefined): string {
+  const start =
+    "start the server with FIN_SECRETS=keychain: that starts a new store in the keychain, with a new identity key (paired devices pair again) and stored provider keys to set again; the old files under secrets/ stay on disk.";
+  const stays = "The secrets stay in these files when the server restarts.";
+  if (reason === "keychainLocked") return `${stays} To use the system keychain instead, unlock it and ${start}`;
+  if (reason === "keychainPrompt") return `${stays} To use the system keychain instead, unlock or answer any Keychain dialog showing on this Mac and ${start}`;
+  return "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.";
 }
 
 /** `server.status`'s warning while the keychain recorded as holding the secrets does not answer (`reason`: the vault's). */
@@ -220,7 +253,7 @@ export function keychainWarning(reason: string): Record<string, unknown> {
     code: "SECRETS_KEYCHAIN_UNAVAILABLE",
     details: { reason },
     message: "the system keychain that holds this server's identity and secrets does not answer: paired devices, remote access and stored provider keys are unavailable",
-    fix: "Unlock the system keychain, then restart the server.",
+    fix: keychainFix(reason),
   };
 }
 
@@ -234,7 +267,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
     // The keychain holds this environment's secrets and does not answer: never a rotation.
     const warning = keychainWarning(reason);
     const refuse = (): never => {
-      throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, "Unlock the system keychain, then restart the server.");
+      throw finError("SECRET_STORE_UNAVAILABLE", "the server's secrets are not available now", { reason }, keychainFix(reason));
     };
     return {
       vault,
@@ -242,6 +275,7 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
       identity: undefined,
       box: unavailableBox(reason),
       warnings: () => [warning],
+      missing: reason,
       stageIdentity: refuse,
       promoteIdentity: refuse,
       stageEnv: refuse,

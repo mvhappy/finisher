@@ -411,6 +411,23 @@ pub(super) fn conflicted_dir(
     }
 }
 
+/// The conflict copies in `devices/`, listed only (module docs).
+pub(super) fn device_copies(w: &mut Walk, folder: &dyn SegmentStore) -> io::Result<()> {
+    for it in super::list(folder, &FolderKey::devices())? {
+        let name = it.key.as_ref().and_then(FolderKey::name);
+        if let Some(p) = name.and_then(crate::conflict_names::classify_device_file)
+            && it.meta.what != What::Dir
+        {
+            w.out.push(Entry::Foreign {
+                path: it.path,
+                conflict_copy: Some(p),
+                content: None,
+            });
+        }
+    }
+    Ok(())
+}
+
 impl super::Scanner {
     /// `Interrupted` once [`super::Scanner::cancel`] is raised (checked before each segment or
     /// snapshot file).

@@ -141,9 +141,10 @@ fn aside_ids(s: &Store) -> Vec<String> {
 }
 
 /// The review's repro: A's late `br2` (on `br1`) holds x2 and x3, and `br1` holds a pick of
-/// x2 (p2); B makes its own `br2`, which wins the id, so x2 and x3 are set aside
-/// (`ID_COLLISION`) while p2 stays. Both count, one group holds both, forked where `br2`
-/// forked (before p2: the review found it forked at p2, with s1 and without x2).
+/// x2 (p2); B makes its own `br2`, which wins the id, so A's `br2` log (its `branch` record
+/// xb, x2 and x3: spec 4 §4.9.2, Decision 33) is set aside (`ID_COLLISION`) while p2 stays.
+/// All count, one group holds them, forked where `br2` forked (before s1 and p2: the review
+/// found it forked at p2, with s1 and without x2).
 /// A and B are twins (one server id, so one device tag): B's `br2` is A's id.
 #[test]
 fn pick_of_a_record_set_aside_later_does_not_mark_it_recovered() {
@@ -175,16 +176,17 @@ fn pick_of_a_record_set_aside_later_does_not_mark_it_recovered() {
         },
     );
     e.poll(&mut f);
-    assert_eq!(aside_ids(&f), ["x2", "x3"]);
-    assert_eq!(f.status().quarantine.count, 2, "neither is recovered");
+    assert_eq!(aside_ids(&f), ["x2", "x3", "xb"]);
+    assert_eq!(f.status().quarantine.count, 3, "none is recovered");
     let groups = f.recover_groups().unwrap();
     assert_eq!(groups.len(), 1, "{groups:#?}");
     let g = &groups[0];
-    assert_eq!((g.records, g.records_branch.clone()), (2, tg(&b, "br2")));
-    // br2 forked at br1's fork, t0 on main: the record its first parent names.
+    assert_eq!((g.records, g.records_branch.clone()), (3, tg(&b, "br2")));
+    // br2 forked at br1's head then, its own first record xs (seq 2): the record xb's
+    // parentHash names.
     assert_eq!(
-        (g.branch.as_str(), g.fork_seq),
-        (MAIN, 1),
+        (g.branch.clone(), g.fork_seq),
+        (tg(&b, "br1"), 2),
         "where br2 forked"
     );
     let r = f
@@ -211,7 +213,7 @@ fn pick_of_a_record_set_aside_later_does_not_mark_it_recovered() {
         ["x2", "x3"],
         "x2 is offered, s1 is not on the branch"
     );
-    assert_eq!(r.created[0].fork_seq, 1);
+    assert_eq!(r.created[0].fork_seq, 2);
 }
 
 /// An ordinary pick names its root's hash (`originHash`) and never `recovers`, so it marks

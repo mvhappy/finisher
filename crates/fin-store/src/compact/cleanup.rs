@@ -320,6 +320,7 @@ pub(super) fn orphans<A: StoreAccess>(
 /// `branch` now ends at the pack's last seq: otherwise the pack is kept.
 fn record_originals(store: &Store, branch: &str, d: &Doomed) -> Result<bool, StoreError> {
     let txn = store.conn.unchecked_transaction()?;
+    let own = crate::devices::own_hashes(&txn, &store.project_id, &store.server_id)?;
     for o in &d.originals {
         let seg = o.segment();
         let h = &seg.header;
@@ -336,7 +337,7 @@ fn record_originals(store: &Store, branch: &str, d: &Doomed) -> Result<bool, Sto
         if stored.as_deref() != Some(hash_bytes(last).as_str()) {
             continue;
         }
-        let ours = h.writer_id == store.server_id;
+        let ours = own.contains(&h.writer_id);
         let added = txn.execute(
             "INSERT INTO segments (branch, hash, name, epoch, first_seq, last_seq, pack, replaces, state)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, '[]', ?7) ON CONFLICT(hash) DO NOTHING",

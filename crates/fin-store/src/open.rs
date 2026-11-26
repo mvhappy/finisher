@@ -50,6 +50,7 @@ use fin_core::layout::TextMeasurer;
 use serde_json::json;
 
 use crate::folder::{Backends, LocalFolder, SegmentStore};
+use crate::lease::authority::FolderLeaseAuthority;
 use crate::lease::{MonoClock, Params, ServerLock, SystemClock};
 use crate::project_file::{self, ProjectFile};
 use crate::storage_kind::{self, StorageKind};
@@ -241,6 +242,7 @@ impl Store {
             }
         }
         db::set_meta(&conn, "lastOpenedBy", &db::written_by())?;
+        crate::branch::authority::ensure(&conn)?;
         copies::record(&conn, project_dir)?;
         let mut heads = HashMap::new();
         for branch in db::branches(&conn)? {
@@ -259,6 +261,7 @@ impl Store {
         );
         store.file_newer = file.is_newer();
         store.file_old = file.is_old();
+        store.home = file.replica_of.is_none();
         store.sync_marker = marker;
         store.collect = crate::collect::policy_of(&file);
         store.rebuilt = rebuilt;
@@ -279,16 +282,21 @@ impl Store {
         (kind, storage_warning): (StorageKind, Option<String>),
         opts: &OpenOptions,
     ) -> Store {
-        let mut ctl = tick::LeaseCtl::new(opts.params(kind));
-        // `<server-data>/projects/<id>/lease.lock`; the restart shortcut only where an OS lock
-        // means something (local storage).
-        let data_dir = db_path.parent().unwrap_or(Path::new("."));
-        ctl.server_lock = Some(ServerLock {
-            path: data_dir.join("lease.lock"),
-            shortcut: identity.shortcut_ok
-                && storage_kind::detect(data_dir, None) == StorageKind::Local
-                && storage_kind::local_disk::is_local_disk(data_dir),
+        let params = opts.params(kind);
+        let authority = opts.backends.authority.clone().unwrap_or_else(|| {
+            // `<server-data>/projects/<id>/lease.lock`; the restart shortcut only where an OS
+            // lock means something (local storage).
+            let data_dir = db_path.parent().unwrap_or(Path::new("."));
+            let lock = ServerLock {
+                path: data_dir.join("lease.lock"),
+                shortcut: identity.shortcut_ok
+                    && storage_kind::detect(data_dir, None) == StorageKind::Local
+                    && storage_kind::local_disk::is_local_disk(data_dir),
+            };
+            let dot = project_dir.join(".finisher");
+            Arc::new(FolderLeaseAuthority::new(&dot, params.clone(), Some(lock)))
         });
+        let ctl = tick::LeaseCtl::new(params, authority);
         let commits = Arc::new(crate::rebuild::Commits::default());
         let mut conn = conn;
         crate::rebuild::watch_commits(&mut conn, &commits);
@@ -307,6 +315,7 @@ impl Store {
             follow: status::Follow::default(),
             file_newer: false,
             file_old: false,
+            home: true,
             sync_marker: None,
             collect: crate::collect::CollectPolicy::Default,
             heads: RefCell::new(heads),
@@ -341,6 +350,9 @@ impl Store {
             // Failing to make it (a read-only share) only means the lease cannot be acquired:
             // the store follows.
             let _ = self.folder.make_dir(&crate::folder::FolderKey::dot());
+        }
+        if crate::server_id::copied(self.device().server_data, &self.server_id) {
+            crate::history::forget_past_server_ids(&self.conn, &self.server_id)?;
         }
         crate::history::note_server_id(&self.conn, &self.server_id)?;
         crate::history::ensure_incarnation(&self.conn)?;

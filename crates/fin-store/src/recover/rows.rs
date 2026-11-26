@@ -330,14 +330,14 @@ impl Runner<'_, '_, '_> {
             ));
             return Ok(Ok((0, false)));
         };
-        let Some(parent) = info.parent.clone() else {
+        if info.parent.is_none() {
             self.notes[g].push(note(
                 &rec.tx_id,
                 "INVALID_OP",
                 "main is never renamed or archived; dismiss the group (fin project recover --dismiss <group>)".into(),
             ));
             return Ok(Ok((0, false)));
-        };
+        }
         let archived = rec.archived.unwrap_or(info.archived);
         let name = rec.name.clone().unwrap_or_else(|| info.name.clone());
         if !archived && let Some(holder) = ix.holder(&name).filter(|h| h.id != info.id) {
@@ -360,8 +360,12 @@ impl Runner<'_, '_, '_> {
                 name: rec.name.clone(),
                 archived: rec.archived,
                 recovers: Some(self.forest.rows[i].hash.clone()),
+                appender: None,
+                from: None,
+                at: None,
             };
-            self.no_op_record(&parent, link)?;
+            // On the branch's own log (U2 stage 2, spec 4 §4.9.2).
+            self.no_op_record(&info.id, link)?;
         }
         Ok(Ok((0, true)))
     }

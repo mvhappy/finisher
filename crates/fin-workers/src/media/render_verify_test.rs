@@ -3,7 +3,7 @@
 //! tags of a good file, every structural mismatch typed `ENCODE_FAILED {reason: verify, what}`,
 //! a frame below T5 and a loudness off by more than the encoder's A1 bound as
 //! `EXPORT_QUALITY_LOW` warnings (never failures), progress and cancel.
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+// Fixtures are written and opened by path (`clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

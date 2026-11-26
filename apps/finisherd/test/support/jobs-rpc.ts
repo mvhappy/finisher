@@ -5,7 +5,8 @@ import { withChain } from "../../src/chain/chain.ts";
 import type { ChainJobs, ChainProjects } from "../../src/chain/resolve.ts";
 import { Connections } from "../../src/connections.ts";
 import type { Audit, AuditInput } from "../../src/control/audit.ts";
-import { CallSlots, chainJobs, jobHandlers } from "../../src/jobs/rpc.ts";
+import { CallSlots } from "../../src/call-slots.ts";
+import { chainJobs, jobHandlers } from "../../src/jobs/rpc.ts";
 import type { TestEngine } from "./jobs.ts";
 
 export const A = "01aaaaaaaaaaaaaaaaaaaaaaaa";

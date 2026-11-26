@@ -1,6 +1,6 @@
 # Plan 5D Decision 21: nothing under a library root is read by path except through
 # `fin_library::open_for_read` and the walker's `Source`. `scripts/check-clippy-config.mjs`
-# keeps this list identical in every listed crate; `scripts/clippy-allow.json` lists each
+# keeps this list identical in every listed crate; this crate's `clippy-allow.json` lists each
 # `allow(clippy::disallowed_methods)` with its reason.
 disallowed-methods = [
     { path = "std::fs::File::open", reason = "library files open through fin_library::open_for_read" },

@@ -86,10 +86,18 @@ async function rule(): Promise<CliHomeRule> {
 const read = (r: CliHomeRule, input: Record<string, unknown>): ProviderRequest => ({ tool: "Read", input, cliHome: r, workspace: { real: ws, given: ws } });
 const blocked = (r: CliHomeRule, f: string) => read(r, { file_path: f });
 const ordinary = (r: CliHomeRule) => read(r, { file_path: join(ws, "a.txt") });
+/**
+ * Waits until `ok()` answers true, asserting the answer it saw. Never asks once more: a look may act
+ * (`release` lets a FIFO's reader go, and a second look then finds none waiting, ENXIO).
+ */
 const until = async (ok: () => boolean) => {
   const end = Date.now() + 10_000;
-  while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
-  expect(ok()).toBe(true);
+  let seen = ok();
+  while (!seen && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 10));
+    seen = ok();
+  }
+  expect(seen).toBe(true);
 };
 
 describe.skipIf(HOST === "win32")("the path worker (#288)", () => {

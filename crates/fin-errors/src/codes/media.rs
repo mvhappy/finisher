@@ -44,7 +44,10 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "FORMAT_TEMPLATE_INVALID", Validation),
     Entry::open(F, "AUDIO_EFFECT_UNAVAILABLE", Validation),
     // No container-parse permit freed within its wait (audit-p review S3): other probes hold
-    // them, or a stalled volume does; retry (`details.permits`, `waitedMs`, `path`).
+    // them, or a stalled volume does; retry (`details.permits`, `waitedMs`, `stalled`, `path`).
+    // Also finisherd's limiter for originals (#218): a call on a stalled volume, or under a mount
+    // where one is stuck (`reason: "stalled"`, `path`, `mount`), or no place in its budget in time
+    // (`reason: "busy"`, `waitedMs`, `budget`).
     Entry::open(F, "MEDIA_BUSY", Unavailable),
     // The compositor's GPU (sub-project 6 spec §17): no adapter, not even a software one; the
     // device was lost; an allocation failed. 5C retries the last two on a fresh worker.
@@ -89,6 +92,20 @@ pub const CODES: &[Entry] = &[
     // SVG asset, a warning elsewhere. Raised before the catalogue knew it; admitted untyped (#323).
     Entry::open(F, "FONT_UNPINNED", Internal),
     Entry::typed::<FontMissing>(F, Internal),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "AUDIO_NON_FINITE", Internal),
+    Entry::open(F, "AUDIO_STRETCH_EXTREME", Internal),
+    Entry::open(F, "COLOUR_PROFILE_UNSUPPORTED", Internal),
+    Entry::open(F, "DECODE_FAILED", Internal),
+    Entry::open(F, "EXPORT_ASPECT_FIT", Internal),
+    Entry::open(F, "EXPORT_QUALITY_LOW", Internal),
+    Entry::open(F, "LOUDNESS_TARGET_UNREACHABLE", Internal),
+    Entry::open(F, "MEDIA_FETCH_FAILED", Internal),
+    Entry::open(F, "PREVIEW_SESSION_CLOSED", Internal),
+    Entry::open(F, "SOURCE_OUT_OF_RANGE", Internal),
+    Entry::open(F, "UNSUPPORTED_PIXEL_FORMAT", Internal),
+    Entry::open(F, "WORKER_PROTOCOL", Internal),
 ];
 
 /// `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are

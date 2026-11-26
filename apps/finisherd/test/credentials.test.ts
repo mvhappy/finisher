@@ -383,11 +383,12 @@ describe("credentials on a server", () => {
     ok(await commit(local, projectId, tx("t1", 1, [insert(0, 1, asset)])));
     for (const limit of [0, 101, 1.5]) expect(code(await local.call("history.log", { projectId, branch: "main", limit })), String(limit)).toBe("INVALID_REQUEST");
     ok(await local.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "someone", from: "main", name: "side" }));
-    // By name, as every other branch read: the side branch holds main's records below its fork.
+    // By name, as every other branch read: the side branch holds main's records below its fork,
+    // then its own `branch` record (its first, at forkSeq + 1).
     const side = ok<{ head: number; records: Array<{ rev: number; tx: { txId: string; branch: string } }> }>(
       await local.call("history.log", { projectId, branch: "side", limit: 100 }),
     );
-    expect(side.records.map((r) => r.tx.txId)).toEqual(["t0", "t1"]);
+    expect(side.records.map((r) => r.tx.txId)).toEqual(["t0", "t1", "01bbbbbbbbbbbbbbbbbbbbbbbb"]);
     const one = ok<{ head: number; records: Array<{ rev: number }> }>(await local.call("history.log", { projectId, branch: "main", limit: 1, before: 2 }));
     expect(one.records.map((r) => r.rev)).toEqual([1]);
     expect(code(await local.call("history.log", { projectId, branch: "nope", limit: 1 }))).toBe("BRANCH_NOT_FOUND");

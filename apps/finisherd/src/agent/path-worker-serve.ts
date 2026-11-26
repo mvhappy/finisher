@@ -12,8 +12,8 @@
 //
 // Protocol: `{ ready: true }` once loaded; then `{ id, job, avoid, trace }` in, `{ id, answer,
 // avoided? }` out. A test's entry may serve on another file system (`envFor`).
-import { posix, win32 } from "node:path";
-import { foldFor, hostEnv, type PathEnv } from "./cli-kernel.ts";
+import { hostEnv, type PathEnv } from "./cli-kernel.ts";
+import { under } from "../mounts.ts";
 import { type PathAnswer, type PathJob, runPathJob } from "./path-job.ts";
 
 /** The trace buffer's size: an `Int32` sequence (odd while a write is under way), an `Int32` length (0: no call), then the path's UTF-8 bytes. */
@@ -50,56 +50,6 @@ export function placeOf(trace: SharedArrayBuffer): string | undefined {
   return undefined;
 }
 
-/**
- * The mount a stuck place lies on (#530 review), which the other threads then avoid, so one dead
- * mount costs one thread, not one per file on it. Where that mount is the system's own root, the
- * place itself is kept instead, so a call stuck there (a slow root disk, a link from it to a dead
- * share) never makes every path late:
- *
- * - **Windows:** a UNC share (`\\server\share\`, verbatim `\\?\UNC\…` too) or a drive other
- *   than the system drive (`systemDrive`, `%SystemDrive%`): its root; on the system drive, the place.
- * - **Elsewhere:** the longest mount point of `mounts` holding it (Linux's `/proc/self/mountinfo`,
- *   darwin's table where finisherd has one), compared and chosen as the platform folds names, never
- *   one that folds to `/` (the root, and on darwin `/System/Volumes/Data`, the root's data volume):
- *   with none, or no table, the place.
- */
-export function mountOf(place: string, platform: NodeJS.Platform, mounts: readonly string[] | undefined, systemDrive = process.env.SystemDrive ?? "C:"): string {
-  if (platform === "win32") {
-    const p = winForm(place);
-    const root = win32.parse(p).root;
-    if (root === "") return p;
-    // A UNC share (`\\server\share\`): its root.
-    if (root.startsWith("\\\\")) return root;
-    if (!/^[A-Za-z]:/.test(root)) return p;
-    return root.slice(0, 2).toLowerCase() === systemDrive.slice(0, 2).toLowerCase() ? p : root;
-  }
-  const env = { platform, path: posix };
-  const fold = foldFor(platform);
-  let best: { readonly m: string; readonly len: number } | undefined;
-  for (const m of mounts ?? []) {
-    const f = fold(m);
-    if (f === "/" || !under(place, m, env)) continue;
-    if (best === undefined || f.length > best.len) best = { m, len: f.length };
-  }
-  return best?.m ?? place;
-}
-
-/** A Windows path in its plain form: `\` separators, `\\?\UNC\server\share` as `\\server\share`, `\\?\C:\` as `C:\`. */
-export function winForm(p: string): string {
-  const b = p.replaceAll("/", "\\");
-  if (/^\\\\[?.]\\UNC\\/i.test(b)) return `\\\\${b.slice(8)}`;
-  if (/^\\\\[?.]\\[A-Za-z]:/.test(b)) return b.slice(4);
-  return b;
-}
-
-/** Whether `p` is `place` or under it, as `platform` folds names (on Windows in their plain forms, `winForm`). */
-export function under(p: string, place: string, env: Pick<PathEnv, "platform" | "path">): boolean {
-  const fold = foldFor(env.platform);
-  const win = env.platform === "win32";
-  const a = fold(win ? winForm(p) : p);
-  const b = fold(win ? winForm(place) : place);
-  return a === b || a.startsWith(b.endsWith(env.path.sep) ? b : b + env.path.sep);
-}
 
 class AvoidedError extends Error {
   readonly code = "EAVOIDED";

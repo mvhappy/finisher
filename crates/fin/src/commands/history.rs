@@ -418,7 +418,7 @@ pub fn merge_doc(report: &Value) -> Value {
     }
     let mut doc = json!({ "merge": merge });
     with_placements(&mut doc["merge"], report);
-    for key in ["merged", "skipped", "excluded", "notIncluded"] {
+    for key in ["merged", "skipped", "excluded", "notIncluded", "present"] {
         cap(&mut doc["merge"], key);
     }
     doc
@@ -589,5 +589,9 @@ mod tests {
         assert_eq!(doc["a"].as_array().unwrap().len(), CAP);
         assert_eq!(doc["aTotal"], 25);
         assert!(doc.get("bTotal").is_none());
+        // A merge's `present` list (#639) is cut too.
+        let m = merge_doc(&json!({ "committed": [], "present": (0..25).collect::<Vec<_>>() }));
+        assert_eq!(m["merge"]["presentTotal"], 25);
+        assert_eq!(m["merge"]["present"][CAP - 1], CAP - 1);
     }
 }

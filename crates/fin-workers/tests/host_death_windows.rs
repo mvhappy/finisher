@@ -8,7 +8,7 @@
 //! host. The outer Job's active-process and memory limits are in `host_broker_windows.rs`.
 
 // Tests drive the host and inspect job directories and process state by path; none is a
-// library reader (`scripts/clippy-allow.json`).
+// library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(windows)]
 

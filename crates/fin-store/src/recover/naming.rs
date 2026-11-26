@@ -1,5 +1,6 @@
 //! Who wrote a quarantined record, and the names of recovered branches (plan 4B Decision 27):
-//! `recovered-<server8>-<YYYYMMDD-HHMMSS>`.
+//! `recovered-<dev8>-<YYYYMMDD-HHMMSS>`, `<dev8>` the writer's device hash's first 8 hex
+//! (spec 4 §4.9.2 "Privacy"; a segment of an older folder names the raw server id).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -74,7 +75,8 @@ impl Writers {
     }
 }
 
-/// `<server8>` of a writer id: its first 8 characters when they are letters or digits.
+/// `<dev8>` of a writer id (a device hash): its first 8 characters when they are letters or
+/// digits.
 pub(super) fn server8(writer: Option<&str>) -> String {
     match writer {
         Some(w)

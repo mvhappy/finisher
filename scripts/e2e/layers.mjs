@@ -29,6 +29,7 @@ import { TIMELINE_SIZE, copyJobAside, filesDigest, finAsync, machineClass } from
 import { GOLDEN_DIR, blessing, checkT0, writeStills } from "./layers-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -119,6 +120,18 @@ async function lookPerf(sd, project, runs) {
 
 /** Top-level layer kinds of a plan. */
 const kindsOf = (plan) => plan.layers.map((l) => l.kind);
+
+// The "layers" scenario (scripts/e2e/layers*.mjs) draws every layer kind 6D renders (6D Task 25):
+// generated AV1 clips and an AV1 matte, a PNG, an SVG, a `.cube` LUT and a dotLottie template; a
+// graded clip under a dissolve, a blurred `fit cover` image, a nested timeline of the SVG and the
+// Lottie graphic, a masked clip, an adjustment layer and popping captions. `fin look` at five times
+// skips nothing; plan hashes against `layers-golden/plans.json`; every PNG within T1 of the CPU
+// reference that `fin-workers media --replay --reference` (the test-hooks worker) draws over the
+// same job directory, whose T0 hashes equal `layers-golden/t0.json`'s entry for the fixtures on
+// this machine class (`E2E_LAYERS_BLESS=1` rewrites them, refused under CI). Needs a GPU adapter
+// and the warmed font cache (`FIN_FONT_CACHE`), as "look"'s drawn captions.
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 210, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();

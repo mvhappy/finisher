@@ -30,7 +30,8 @@ enum Backend {
 }
 
 /// Which store the vault uses: `keychain`, `file` or `fileWrapped`; `reason` says why a file
-/// store stands in for the keychain (`keychainLocked`, `keychainAbsent`, `keychainError`).
+/// store stands in for the keychain (`keychainLocked`, `keychainAbsent`, `keychainPrompt`,
+/// `keychainError`).
 #[napi(object)]
 pub struct VaultBackend {
     pub kind: String,

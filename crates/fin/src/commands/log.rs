@@ -101,6 +101,9 @@ fn summary(c: &Served) -> Value {
         "branch": c.tx.branch, "opsTotal": c.tx.ops.len(), "changesTotal": c.diff.changes.len(),
     });
     for (k, v) in c.link.iter().flatten() {
+        // A transfer's or foreign archive's `at` is `{seq, hash}`; `at` is a string elsewhere
+        // in fin's outputs, so it is `atHead` here (one type per key, #571).
+        let k = if k == "at" { "atHead" } else { k.as_str() };
         out[k] = v.clone();
     }
     if let Some(via) = &c.tx.via {

@@ -11,6 +11,7 @@
 import type { TemplateSizeCheckParams, TemplateSizeCheckResult } from "@finisher/core-types";
 import { MEDIA_TEMPLATE_SIZE_CHECK, MEDIA_TEMPLATE_SIZE_CHECK_VERSION, templateSizeMemory } from "../../media/template-size-check.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { copyStaged, templateCheckTimeoutS } from "./media.templateCheck.ts";
 import { testHooks } from "@finisher/fin-node";
@@ -46,3 +47,8 @@ export function mediaTemplateSizeCheckKind(deps: TemplateSizeCheckKindDeps): Kin
     prepare: copyStaged<TemplateSizeCheckParams>(deps.staged),
   };
 }
+
+/** Registers the kind given `templateChecks` (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry, deps) => {
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateSizeCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
+};

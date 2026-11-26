@@ -57,6 +57,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** A fix text must not hand an agent a command line to run (5A Decision: fixes address the user). */
 const COMMAND_IN_FIX = /`|\bfinisherd [a-z-]+|\bfin [a-z-]+/;
 
+// The "auth" scenario (scripts/e2e/auth*.mjs) drives principals and credentials over `fin.sock` and
+// the ticketed WebSocket: an unproved connection, `fin` as `local`, the human-only refusals and the
+// console's challenge codes, ticket and Host/Origin checks, agent credentials (scopes, `branch own`,
+// journal actors, revocation ending live streams, expiry, `TICKET_LIMIT`), a squatted socket, a
+// restart that rotates the keys, the audit rows and a leak grep over every log and the journal.
+export const SCENARIO = { order: 80 };
+
 export async function run() {
   const started = Date.now();
   observed.clear();
@@ -65,6 +72,9 @@ export async function run() {
   live.tmp = tmp;
   const temp = privateTemp(join(tmp, "t"));
   const tempEnv = WIN ? { TEMP: temp, TMP: temp } : {};
+  // No GPU shader cache warm-up (#453): a background `media.shaderCache` job that under load
+  // outlasted the wait for jobs in flight before purge --all (step 7); auth has no use for it.
+  const serverEnv = { ...tempEnv, FIN_SHADER_CACHE: "off" };
   const sd = join(tmp, "s");
   const project = join(tmp, "auth project");
   const servers = [];
@@ -73,7 +83,7 @@ export async function run() {
   let server;
   let squatter;
   try {
-    server = await startServer(sd, tempEnv);
+    server = await startServer(sd, serverEnv);
     servers.push(server);
     /** `fin` as `local` (no credential file), expecting success. */
     const local = (args, cwd = project) => fin(sd, cwd, args, tempEnv);
@@ -339,7 +349,7 @@ export async function run() {
     })();
     await sleep(100);
     stderrs.push(server.stderr());
-    server = await startServer(sd, tempEnv);
+    server = await startServer(sd, serverEnv);
     servers.push(server);
     await sleep(300);
     stop = true;

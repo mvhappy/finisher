@@ -293,7 +293,7 @@ pub(super) fn record_segment(ctx: &Ctx, branch: &str, s: &SegRef) -> Result<(), 
         return Ok(());
     };
     // A pack carries records other servers may have written: never this server's own.
-    let state = if h.writer_id == ctx.server_id && !h.pack {
+    let state = if ctx.own.contains(&h.writer_id) && !h.pack {
         "exported"
     } else {
         "imported"
@@ -314,7 +314,7 @@ pub(super) fn record_segment(ctx: &Ctx, branch: &str, s: &SegRef) -> Result<(), 
         ],
     )?;
     // Who wrote it: a lost segment is re-written only under its writer's id (`export::restore`).
-    if added > 0 && h.writer_id != ctx.server_id {
+    if added > 0 && !ctx.own.contains(&h.writer_id) {
         crate::history::note_segment_writer(ctx.txn, &h.writer_id)?;
     }
     Ok(())

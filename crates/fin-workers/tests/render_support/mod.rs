@@ -4,7 +4,7 @@
 //! in a real `fin-workers media` process, and readers of the exported file (every video frame
 //! as NV12, the whole audio track) and of the mix the worker handed its audio encoder (pass 2,
 //! rebuilt here and checked against the report's `mixDigest`).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![allow(dead_code)]
 

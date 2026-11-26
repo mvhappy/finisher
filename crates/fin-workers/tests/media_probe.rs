@@ -5,7 +5,7 @@
 //! limit is `MEDIA_LIMIT`; a fingerprint other than the params' is `FILE_CHANGED`; a warm worker
 //! refuses the kind. Its sibling `media.exportCheck` (#778) checks an export over the in-process
 //! limit against its report at the container's default limit.
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod support;

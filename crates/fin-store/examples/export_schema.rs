@@ -93,8 +93,11 @@ fn main() {
         g.subschema_for::<fin_core::events::AnyPayload>();
         g.subschema_for::<fin_core::events::EventPayload>();
         fin_core::events::kinds::register_schemas(g);
-        // The journal writer's closed trigger list (#322): stored payloads read it as a `StoredName`.
+        // The journal writer's closed lists (#322, #618): stored payloads read them as a `StoredName`;
+        // contracts' `Weights` and `ApprovalKind` are these.
         g.subschema_for::<fin_core::events::payloads::SessionTrigger>();
+        g.subschema_for::<fin_core::events::payloads::Weights>();
+        g.subschema_for::<fin_core::events::payloads::ApprovalKind>();
         g.subschema_for::<fin_core::events::CollectPolicy>();
         g.subschema_for::<fin_journal::PrivacySettings>();
         g.subschema_for::<fin_journal::ConsentState>();

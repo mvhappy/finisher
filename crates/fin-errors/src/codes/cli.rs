@@ -16,6 +16,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "WAIT_TIMEOUT", Unavailable),
     Entry::open(F, "GUIDE_TOPIC_UNKNOWN", Validation),
     Entry::typed::<CommandRetired>(F, Usage),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "PROTOCOL_ERROR", Internal),
 ];
 
 /// `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a

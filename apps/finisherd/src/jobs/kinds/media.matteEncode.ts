@@ -48,7 +48,7 @@ import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
-import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
+import { blake3Hex, placeContentOnce, probe, probeAsMatte, testHooks } from "@finisher/fin-node";
 import { type MediaProbeWorker, workerBackedProbe } from "../../media/probe-worker.ts";
 import { deadlineIn } from "../../media/deadline.ts";
 import { Effect } from "effect";
@@ -61,7 +61,9 @@ import { matteTurn } from "../../media/matte-turn.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PrepareCtx } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { ORIGINAL_FS } from "../../media/original-fs.ts";
 
 export const MEDIA_MATTE_ENCODE = "media.matteEncode";
 export const MEDIA_TEST_MATTE_PRODUCER = "media.testMatteProducer";
@@ -303,7 +305,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const done = yield* deps.projects.onBranch<{ rev: number }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
-          engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")),
+          // It reads the matte's source original on the libuv pool: one place under the limiter for originals (#218).
+          ORIGINAL_FS.call(`the matte inputs of job ${ctx.job.id}`, () => engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")), { kind: "batch", mark: false }),
         );
         yield* Effect.tryPromise({ try: () => rm(staged, { recursive: true, force: true }), catch: toFinError });
         return { extra: { rev: done.rev } };
@@ -365,3 +368,16 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
     },
   };
 }
+
+/** Registers `media.matteEncode` given every matte read of `projects` (6D Task 17; #230 plan Task 8). */
+export const register: MediaKindRegister = (registry, deps) => {
+  const { onBranch, snapshot, commit, txGet, dirOf, branches, ensure, resolveBranch } = deps.projects;
+  if (onBranch !== undefined && snapshot !== undefined && commit !== undefined && txGet !== undefined && branches !== undefined && ensure !== undefined && resolveBranch !== undefined) {
+    registry.registerKind(mediaMatteEncodeKind({ ...deps, projects: { ensure, onBranch, snapshot, commit, txGet, dirOf, branches, resolveBranch } }));
+  }
+};
+
+/** Registers the test-hooks matte producer, in test builds only (6D Task 17). */
+export const registerTestMatteProducer: MediaKindRegister = (registry, deps) => {
+  if (testHooks !== undefined) registry.registerKind(mediaTestMatteProducerKind(deps));
+};

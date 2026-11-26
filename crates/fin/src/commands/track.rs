@@ -142,7 +142,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TrackCmd, suffix: &str) -> Result<Value, 
                 TrackKindArg::Caption => TrackKind::Caption,
             };
             let id = super::builder::suffixed("$track", suffix);
-            let sent = b.timeline.clone().unwrap_or_else(|| timeline.clone());
+            let sent = (b.timeline.clone()).unwrap_or_else(|| b.placeholder_of(&timeline));
             b.push(Op::TrackAdd(TrackAdd {
                 id,
                 timeline: sent.clone(),

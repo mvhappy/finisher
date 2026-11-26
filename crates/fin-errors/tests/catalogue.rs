@@ -343,3 +343,21 @@ fn rev_gap_is_typed() {
     assert!((e.check)(&json!({ "have": 4 })).is_err());
     assert!((e.check)(&json!({ "have": 4, "got": 6, "x": 1 })).is_err());
 }
+
+/// #100: the library's root suspects exit 5 as `ROOT_EMPTY_SUSPECT` does (wait, or the owner
+/// confirms the root). `WATCH_LIMIT`, a `watchReason` and never an error sent (the library falls
+/// back to polling until the watch limit is raised), is `unavailable` with the other `WATCH_*`
+/// warnings (`WATCH_DEGRADED`, `WATCH_OVERFLOW`, `WATCH_ERROR`).
+#[test]
+fn root_suspects_and_the_watch_limit_are_unavailable() {
+    for code in [
+        "LIBRARY_ROOT_SUSPECT",
+        "ROOT_DROP_SUSPECT",
+        "WATCH_LIMIT",
+        "ROOT_EMPTY_SUSPECT",
+        "WATCH_DEGRADED",
+    ] {
+        let e = fin_errors::find(code).unwrap_or_else(|| panic!("{code} has no row"));
+        assert_eq!((e.class, e.class.exit()), (Class::Unavailable, 5), "{code}");
+    }
+}

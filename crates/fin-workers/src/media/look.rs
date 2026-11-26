@@ -170,7 +170,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         .iter()
         .find(|t| t.id == params.timeline)
         .map(|t| t.rate);
-    let mut first_decode = None;
+    let (mut first_decode, mut first_decode_hw) = (None, None);
     let mut render_micros = 0u64;
     let mut frames = Vec::with_capacity(params.at.len());
     let mut skipped = Vec::new();
@@ -226,7 +226,9 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         stats.sources_opened += src.opened;
         stats.sources_reused += src.reused;
-        first_decode = first_decode.or(src.first_decode);
+        if first_decode.is_none() {
+            (first_decode, first_decode_hw) = (src.first_decode, src.first_decode_hw);
+        }
         if diagnostics && rendered.is_ok() {
             // Decode happens inside `render` (the compositor asks the sources for each layer);
             // composite is the rest, less the readback.
@@ -294,8 +296,9 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         );
         frames.push(frame);
     }
-    let hw =
-        first_decode.is_some_and(|(codec, _)| diag::decodes_in_hardware(&warm.backends, codec));
+    // The decoder that opened (a hardware one that failed to open gave way to the next), never
+    // the first candidate's word (#133; as `media.render`'s `job.done.media.hw`).
+    let hw = first_decode_hw.unwrap_or(false);
     if diagnostics {
         stats.media = Some(diag::job_media(&JobFacts {
             frames: &frames,

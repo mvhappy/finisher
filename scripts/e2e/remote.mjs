@@ -47,6 +47,13 @@ function filesIn(dir, name) {
     .map((f) => ({ name: `${name}/${f.slice(dir.length + 1)}`, text: readFileSync(f, "latin1") }));
 }
 
+// The "remote" scenario (scripts/e2e/remote.mjs, device-lib.mjs) pairs a device written apart from
+// the server (WebCrypto P-256, its own DPoP proofs, a pinned TLS client) over the remote listener on
+// loopback: the descriptor's pin, one-use offers and safety codes, nonces, tokens and tickets, a
+// `wss` subscription, a device's `server.stop`, allowed roots, revocation within 100 ms, a copied
+// server data (`ENV_MOVED`, `env reset`) and the leak grep (plan 5B Task 13).
+export const SCENARIO = { order: 140 };
+
 export async function run() {
   const started = Date.now();
   observed.clear();

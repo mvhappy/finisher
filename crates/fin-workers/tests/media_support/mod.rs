@@ -2,7 +2,7 @@
 //! pattern clip (`fin-codecs`' `pattern_clip`) and an H.264 file no decoder reads, its job
 //! directory (`in/snapshot.json`, `in/manifest.json`, `out/`), plan samples, and the CPU
 //! reference over the same decoded frames.
-// Tests write fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests write fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![allow(dead_code)]
 
@@ -64,6 +64,27 @@ pub fn platform_gpu_or_skip(test: &str) -> bool {
         return true;
     }
     gpu_or_skip(test)
+}
+
+/// A hardware AV1 decoder whose `open` fails, first in line (#133): the worker's
+/// `FIN_TEST_FAKE_DECODER` (test-hooks), under a name this platform has no real decoder of, and
+/// the job's `extra` that avoids the OS's own AV1 decoders (VideoToolbox on Apple M3 and later,
+/// Media Foundation's and D3D11VA on Windows). dav1d opens next: a job reports its backend, `hw: false`.
+pub fn av1_hw_that_fails_to_open() -> ((&'static str, String), serde_json::Value) {
+    let fake = if cfg!(target_os = "macos") {
+        "mf-ms"
+    } else {
+        "videotoolbox"
+    };
+    let avoid: Vec<_> = ["videotoolbox", "mf-ms", "d3d11va"]
+        .into_iter()
+        .filter(|b| *b != fake)
+        .map(|b| serde_json::json!({ "backend": b, "codec": "av1" }))
+        .collect();
+    (
+        ("FIN_TEST_FAKE_DECODER", format!("{fake}:av1:failOpen")),
+        serde_json::json!({ "avoid": { "decoders": avoid } }),
+    )
 }
 
 /// The decoder the worker opens for the fixtures' 8-bit 4:2:0 AV1 clips (the first of

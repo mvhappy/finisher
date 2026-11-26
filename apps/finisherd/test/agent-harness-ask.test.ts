@@ -117,6 +117,9 @@ describe("harness.ask (AM-2)", () => {
     const glob: Rule = { id: "xs", effect: "ask", command: "tool:Bash(*x*)", layer: "user", source: "settings.json", createdAt: 0 };
     const rules: RuleSource = { layers: () => ({ rules: [glob], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
     const req = cli("shell", { command: big }, { nativeShell: true });
+    // 250 ms on a quiet machine (`FIN_STRICT_TIMING=1`); beside other load a decision took
+    // 740 ms (#434), so 2.5 s there, which the quadratic path's 10.8 s still fails.
+    const bound = process.env.FIN_STRICT_TIMING === "1" ? 250 : 2500;
     const timed = async (source: RuleSource) => {
       const p = providerPermissions({ rules: source, dirOf: (id) => dirs.get(id) });
       await Effect.runPromise(p.explain(session(), cli("shell", { command: "warm" }, { nativeShell: true })));
@@ -127,11 +130,11 @@ describe("harness.ask (AM-2)", () => {
     // The harness.ask path alone (no rule at all): its exact lookup of the 32 KB name is bounded.
     const alone = await timed({ layers: () => ({ rules: [], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) });
     expect(alone.x).toMatchObject({ ...HARNESS_ASK, command: `tool:shell(${big})` });
-    expect(alone.ms).toBeLessThan(250);
+    expect(alone.ms).toBeLessThan(bound);
     // The rule-glob path: took 10.8 s here (review B-1); exact lookups take milliseconds.
     const globbed = await timed(rules);
     expect(globbed.x).toMatchObject({ decision: "ask", reason: "rule", rule: "xs", layer: "user", command: `tool:Bash(${big})` });
-    expect(globbed.ms).toBeLessThan(250);
+    expect(globbed.ms).toBeLessThan(bound);
   });
 
   test("unrememberable_name_asks_at_once: a name no rule can hold asks, whatever allows exist", async () => {

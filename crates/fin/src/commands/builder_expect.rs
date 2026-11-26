@@ -1,6 +1,6 @@
 //! `Builder`'s check of `fin apply`'s `expect.rev` against the snapshot it read (plan 7G
 //! Decision 6), before any edit is planned: a head that moved is the answer, not an edit it
-//! broke.
+//! broke; and [`Builder::placeholder_of`], the reference an op names for a working-copy id.
 
 use fin_core::CoreError;
 
@@ -9,6 +9,16 @@ use super::Builder;
 use crate::output::{USAGE, VALIDATION, exit_code};
 
 impl Builder<'_> {
+    /// The reference an op names for `id`, an id read from the working copy: the placeholder
+    /// that bound it when an earlier step of this tx made it, else `id` (a committed id). A
+    /// working id (`MemIds`) never reaches a record (#670 review; `push_composed` does the same
+    /// for composed ops).
+    pub(crate) fn placeholder_of(&self, id: &str) -> String {
+        (self.bound.iter())
+            .find(|(_, bound)| bound.as_str() == id)
+            .map_or_else(|| id.to_owned(), |(placeholder, _)| placeholder.clone())
+    }
+
     /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4, the store's own
     /// error) when the snapshot's head is not `expected`, checked after [`Builder::look_up`]:
     /// a key that already committed answers its commit instead. A dry run compares with `!=`

@@ -11,7 +11,7 @@ import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { assetProbe, unpinnedSvgFonts } from "../src/handlers-asset.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { makeSvgChecks, type SvgChecks } from "../src/media/svg-check.ts";
 import { probeFor } from "../src/probe.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";

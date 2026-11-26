@@ -13,7 +13,7 @@
 //! Skipped without Landlock (or without a GPU for the media rows) unless
 //! `FIN_REQUIRE_LANDLOCK=1` (`FIN_REQUIRE_GPU=1`).
 #![cfg(target_os = "linux")]
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;
