@@ -460,6 +460,7 @@ fn kind_names_are_camel_case() {
         (RecordKind::Branch, "branch", false, false, false),
         (RecordKind::BranchSet, "branchSet", false, false, false),
         (RecordKind::Drop, "drop", false, false, false),
+        (RecordKind::Present, "present", false, false, false),
     ];
     for (kind, name, content, ops, is_4a) in names {
         assert_eq!(serde_json::to_value(kind).unwrap(), json!(name));

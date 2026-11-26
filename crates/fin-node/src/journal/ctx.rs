@@ -98,7 +98,8 @@ pub(crate) fn guard_of_meta(meta_json: Option<&str>) -> Result<WriteGuard, CoreE
 
 /// The commit options of a `tx.commit` call's `metaJson` (`expectRev`, plan 7G Decision 6:
 /// the head the tx was written against; `finisherd` copies the payload's field there; and
-/// `seenGeneration {incarnation, n}`, arch D41: the generation the tx's `seenRev` was read at).
+/// `seenGeneration {incarnation, n}`, arch D41: the generation the tx's `seenRev` was read at;
+/// `activeOnly`, #639: refused on a merged branch, for the server's own file facts).
 /// Absent: none. Malformed: `INVALID_OP` naming the field, and nothing is written.
 pub(crate) fn commit_opts_of_meta(
     meta_json: Option<&str>,
@@ -129,9 +130,18 @@ pub(crate) fn commit_opts_of_meta(
             .with_fix("send seenGeneration as the {incarnation, n} the seenRev was read at")
         })?),
     };
+    let active_only = match meta.get("activeOnly") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| {
+            CoreError::new("INVALID_OP", "activeOnly is not a boolean")
+                .with_details(json!({ "field": "activeOnly" }))
+                .with_fix("send activeOnly as true or false")
+        })?,
+    };
     Ok(fin_store::CommitOpts {
         expect_rev,
         seen_generation,
+        active_only,
     })
 }
 
