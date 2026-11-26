@@ -15,9 +15,9 @@
 - **Attribution (CC BY 4.0 §3(a)):** "Parakeet-TDT 0.6B v2 by NVIDIA
   (huggingface.co/nvidia/parakeet-tdt-0.6b-v2), licensed under CC BY 4.0. Changes: converted
   from the NeMo checkpoint to ONNX (fp32) by the Finisher project; weights unchanged."
-- **Changes:** converted to ONNX by `scripts/models/convert/` (fp32, no quantisation). The
-  converted files are **not published yet**: the owner publishes them to a model repository the
-  owner controls, with this card; `models.lock.json` then pins that repository's commit and the
-  files' SHA-256s. Until then the model ships nothing.
+- **Changes:** converted to ONNX by `scripts/models/convert/` (fp32, no quantisation). Published
+  at huggingface.co/finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx, commit
+  `13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f` (2026-11-26 16:04 CET), with this card and its
+  `conversion.json`; `models.lock.json` pins that commit and each file's SHA-256.
 - **Training data (pl §18.2):** NVIDIA's Granary dataset, about 120,000 hours of English speech
   (the card's "Training Dataset" section); no Finisher data trained it.

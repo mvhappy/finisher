@@ -12,8 +12,10 @@
   2022 OpenAI"; "Whisper's code and model weights are released under the MIT License".
 - **Attribution:** Whisper large-v3-turbo by OpenAI, Copyright (c) 2022 OpenAI, MIT.
 - **Changes:** converted to ONNX by `scripts/models/convert/` (fp32); the vocabulary files are
-  used as published. **Not published yet**: the owner publishes the converted files with this
-  card, and the lock then pins them. Until then the model ships nothing.
+  used as published. Published at
+  huggingface.co/finisher-editor/finisher-whisper-large-v3-turbo-onnx, commit
+  `fbf469778a099c7f0345a61b2b61fab48b830923` (2026-11-26 16:04 CET), with this card and its
+  `conversion.json`; `models.lock.json` pins that commit and each file's SHA-256.
 - **Training data (pl §18.2):** the card says "No information provided" for this checkpoint;
   OpenAI's Whisper papers describe weakly supervised web audio (large-v3: 1 million hours of
   weakly labelled and 4 million hours of pseudo-labelled audio), and turbo is large-v3 with its

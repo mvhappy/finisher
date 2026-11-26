@@ -13,7 +13,9 @@
   §3's patent termination is accepted (`THIRD_PARTY_NOTICES.md`).
 - **Attribution:** wav2vec2-base-960h by Facebook AI Research, Apache-2.0.
 - **Changes:** converted from safetensors to ONNX by `scripts/models/convert/` (fp32); weights
-  unchanged. **Not published yet**: the owner publishes the converted files with this card, and
-  the lock then pins them. Until then the model ships nothing.
+  unchanged. Published at
+  huggingface.co/finisher-editor/finisher-wav2vec2-base-960h-onnx, commit
+  `3d182528bf69072ab60afd07b651dd00c8d1ef82` (2026-11-26 16:04 CET), with this card and its
+  `conversion.json`; `models.lock.json` pins that commit and each file's SHA-256.
 - **Training data (pl §18.2):** pretrained and fine-tuned on 960 hours of LibriSpeech (CC BY
   4.0); no Finisher data trained it.
