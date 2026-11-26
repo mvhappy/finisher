@@ -176,6 +176,50 @@ fn a_look_that_decodes_nothing_says_none() {
     );
 }
 
+/// #133: the look's `media.hw` is the decoder that opened, not the first candidate's. A fake
+/// hardware AV1 decoder whose `open` fails goes first (test-hooks), under a name this platform
+/// has no real decoder of; the job avoids the OS's own AV1 decoders (VideoToolbox on Apple M3
+/// and later, Media Foundation's on Windows), so dav1d opens next and the look says so.
+#[test]
+fn a_looks_hw_is_the_decoder_that_opened() {
+    if !gpu_or_skip("a_looks_hw_is_the_decoder_that_opened") {
+        return;
+    }
+    let fake = if cfg!(target_os = "macos") {
+        "mf-ms"
+    } else {
+        "videotoolbox"
+    };
+    let avoid: Vec<_> = ["videotoolbox", "mf-ms", "d3d11va"]
+        .into_iter()
+        .filter(|b| *b != fake)
+        .map(|b| json!({ "backend": b, "codec": "av1" }))
+        .collect();
+    let mut env = host_env();
+    env.push(("FIN_TEST_FAKE_DECODER", format!("{fake}:av1:failOpen")));
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    p.hello();
+    let fx = Fixture::new();
+    let job = fx.job(None);
+    let mut start = job.start(
+        "media.look",
+        serde_json::to_value(fx.params(&[r("0")])).unwrap(),
+        &["in/snapshot.json", "in/manifest.json", "out/"],
+    );
+    start.diagnostics = true;
+    start.job.extra = Some(json!({ "avoid": { "decoders": avoid } }));
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    let res = result(&run);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let media = res.stats.media.expect("a media object with diagnostics on");
+    assert_eq!(
+        (media.codec.as_str(), media.backend.as_str(), media.hw),
+        ("av1", "dav1d", false),
+        "{media:?}"
+    );
+}
+
 #[test]
 fn capabilities_name_the_gpu_by_numbers_only() {
     if !gpu_or_skip("capabilities_name_the_gpu_by_numbers_only") {
