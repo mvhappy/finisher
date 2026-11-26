@@ -96,22 +96,29 @@ interface JournalEvent {
   readonly payload?: { readonly state?: string; readonly outcome?: string };
 }
 
-/**
- * The server met no damage: its journal (flushed by `diagnostics.status`) holds no kind that says
- * it failed (`error.internal`, `error.panic`) and no project made read-only. The same read must
- * hold an accepted `log.commit` (the row's own edit; the journal keys txIds, so it is matched by
- * outcome): an empty journal (DO_NOT_TRACK, diagnostics off) cannot pass as "no damage".
- */
-async function assertNoDamageEvents(server: Started): Promise<void> {
+/** The server's journal, flushed first (`diagnostics.status`). */
+async function journal(server: Started): Promise<JournalEvent[]> {
   await server.call("diagnostics.status", {});
   const dir = join(server.serverData, "events");
-  const all = existsSync(dir)
+  return existsSync(dir)
     ? readdirSync(dir)
         .filter((n) => n.startsWith("j-") && n.endsWith(".jsonl"))
         .flatMap((n) => readFileSync(join(dir, n), "utf8").split("\n").filter((l) => l.length > 0).map((l) => JSON.parse(l) as JournalEvent))
     : [];
-  const commits = all.filter((e) => e.kind === "log.commit").map((e) => e.payload?.outcome);
-  expect(commits, `the journal logged the row's accepted edit (read: ${all.map((e) => e.kind).join(", ")})`).toContain("accepted");
+}
+
+/** How many `log.commit` entries of the journal say `accepted` (the journal keys txIds, so an edit is matched by outcome). */
+const acceptedCommits = (all: readonly JournalEvent[]): number => all.filter((e) => e.kind === "log.commit" && e.payload?.outcome === "accepted").length;
+
+/**
+ * The server met no damage: its journal holds no kind that says it failed (`error.internal`,
+ * `error.panic`) and no project made read-only. The same read must hold the row's own edit: the
+ * accepted `log.commit` count is exactly one above `acceptedBefore`, read just before that edit,
+ * so an empty journal (DO_NOT_TRACK, diagnostics off) or another edit's entry cannot pass for it.
+ */
+async function assertNoDamageEvents(server: Started, acceptedBefore: number): Promise<void> {
+  const all = await journal(server);
+  expect(acceptedCommits(all), `the journal logged the row's accepted edit, once (read: ${all.map((e) => e.kind).join(", ")})`).toBe(acceptedBefore + 1);
   const damage = all.filter((e) => e.kind === "error.internal" || e.kind === "error.panic" || (e.kind === "storage.state" && e.payload?.state === "readOnly"));
   expect(damage).toEqual([]);
 }
@@ -402,6 +409,7 @@ test.describe("skew", () => {
       expect(p.failure?.message).toContain("server update needed");
       // Per edit, not final: the copy stays writable and its next plain edit is stored.
       expect(p.writable).toEqual({ ok: true });
+      const acceptedBefore = acceptedCommits(await journal(server));
       const plain = await guarded(page, edits(NEXT, "plain", timeline), NEXT);
       expect([plain.rev, plain.schemaVersion]).toEqual([before.rev + 1, SCHEMA_VERSION]);
       await settle();
@@ -415,7 +423,7 @@ test.describe("skew", () => {
       const state = await page.evaluate(() => window.__harness.clientPath.state());
       expect(state.hash, "replay equals a fresh snapshot").toBe(state.freshHash);
       await assertUnharmed(server, projectId, plain.rev);
-      await assertNoDamageEvents(server);
+      await assertNoDamageEvents(server, acceptedBefore);
     });
   });
 

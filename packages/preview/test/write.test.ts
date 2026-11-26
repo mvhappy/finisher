@@ -21,6 +21,7 @@ function handle(refusal?: FinErrorLike): WritableHandle {
     writable: () => {
       if (refusal !== undefined) throw refusal;
     },
+    sendFloor: () => undefined,
     serverRefused: () => undefined,
   };
 }
@@ -132,7 +133,7 @@ describe("commitGuarded", () => {
     await commitGuarded({ current: () => ({ ...handle(), sendFloor }) }, { txCommit }, { projectId: "p1", tx });
     expect(sendFloor).toHaveBeenCalledWith(11);
     expect(txCommit).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", tx: { ...(tx as object), minSchemaVersion: 10 }, generation: GENERATION });
-    // No floor (a server at the client's version, or a build without `sendFloor`): the tx as given.
+    // No floor (a server at the client's version): the tx as given.
     await commitGuarded({ current: () => ({ ...handle(), sendFloor: () => undefined }) }, { txCommit }, { projectId: "p1", tx });
     await commitGuarded({ current: () => handle() }, { txCommit }, { projectId: "p1", tx });
     expect(txCommit.mock.calls.slice(1).map(([p]) => p.tx)).toEqual([tx, tx]);

@@ -36,8 +36,10 @@ export interface WritableHandle extends SessionHandle {
   /** Throws the `FinErrorLike` that refuses a write (`NEWER_FORMAT`); returns when it may. */
   writable(): void;
   /** The floor to send as `tx.minSchemaVersion` beside a tx at `schemaVersion`, when the server is
-   * behind the client (#720); `undefined` otherwise. Absent from a build before #720. */
-  sendFloor?(schemaVersion: number): number | undefined;
+   * behind the client (#720); `undefined` otherwise. Required, as `serverRefused` is: this module
+   * runs only with the wasm build of its own tree (the skew rows' older or newer clients bring their
+   * own session modules), which has both. */
+  sendFloor(schemaVersion: number): number | undefined;
   /** The server refused a write of this copy, a tx at `schemaVersion`, with `errorJson` (#720):
    * throws the final `SERVER_TOO_OLD` (and `writable()` throws it from then on) when the server
    * cannot read this build's edits at all; returns for any other refusal (`EDIT_TOO_NEW`). */
@@ -57,7 +59,7 @@ export async function commitGuarded(
   }
   const generation = JSON.parse(handle.generation) as TxCommitParams["generation"];
   const own = (params.tx as { schemaVersion?: unknown } | null)?.schemaVersion;
-  const floor = typeof own === "number" ? handle.sendFloor?.(own) : undefined;
+  const floor = typeof own === "number" ? handle.sendFloor(own) : undefined;
   const tx = floor === undefined ? params.tx : ({ ...(params.tx as object), minSchemaVersion: floor } as TxCommitParams["tx"]);
   try {
     return await rpc.txCommit({ projectId: params.projectId, tx, generation });
