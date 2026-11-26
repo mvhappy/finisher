@@ -30,28 +30,39 @@
 //! - **`base`** is the highest of the branch's record, its claims, its segments' epochs
 //!   (`floor`: `segments/<branch>/` only) and the last epoch this process held for the branch.
 //!
-//! Not yet here (later tasks of the plan): the beat itself and the scheduler (Task 3: until
-//! then a [`BranchLease`] is not renewed and self-fences at its acquisition + 2×TTL), the
-//! restart shortcut by `beat.lock` (Task 3: our own record under another run is judged like
-//! anyone's), the shared fence pass (Task 4), idle release and the release retry (Task 5).
+//! - **The beat** (Task 3): a held lease is an entry in this server's table for the project
+//!   ([`super::scheduler`]), whose one thread beats for all of them; every attempt joins the
+//!   table first, taking `beat.lock` when the contender has one ([`BranchContender::with_beat_lock`]).
+//!   Another process of this server data holding it → held (follow), nothing written.
+//! - **The restart shortcut per branch** (§4.9.3, Task 3): our own record (device hash) under
+//!   another `run`, not released, while this process holds `beat.lock` on local server data for
+//!   the id the renewal left ([`super::BeatLock::after_renewal`]) → that run's process is gone:
+//!   re-taken at once, at a fresh epoch through a claim. Without the shortcut it is judged like
+//!   anyone's record (by its beat).
+//!
+//! Not yet here (later tasks of the plan): the shared fence pass (Task 4), idle release and the
+//! release retry (Task 5).
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use fin_core::CoreError;
 
 mod held;
 mod observe;
+mod restart;
 mod take;
 
 pub use held::BranchLease;
+pub(crate) use restart::{Restart, restart};
 
 use super::acquire::evidence::Evidence;
 use super::clock::{ProbeSample, ServerClock};
 use super::names;
 use super::record::BranchRecord;
 use super::refusal::refused;
-use super::{LeaseLost, LeaseState, Params};
+use super::scheduler::{self, Handle};
+use super::{BeatLock, LeaseLost, LeaseState, Params};
 
 /// This process's run: a lowercase ULID minted once per process (spec 4 §4.9.3 "The record").
 pub fn process_run() -> &'static str {
@@ -77,7 +88,17 @@ pub struct BranchContender {
     evidence: Option<Evidence>,
     /// The last probe that counted; used to age rival claims.
     counted: Option<ProbeSample>,
+    /// `beat.lock`, taken by every attempt when set.
+    beat_lock: Option<BeatLock>,
+    /// The restart shortcut applies to this attempt (module docs).
+    shortcut: bool,
+    /// Where the table joined is kept for the owner's life (the authority's: `beat.lock` is
+    /// held for as long as the project is open).
+    keep: Option<Keep>,
 }
+
+/// An owner's slot for its table ([`BranchContender::keeping_table`]).
+pub(crate) type Keep = Arc<std::sync::Mutex<Option<Arc<Handle>>>>;
 
 /// What [`BranchContender::take`] expects to replace.
 #[derive(Debug, Clone)]
@@ -146,7 +167,23 @@ impl BranchContender {
             params,
             evidence: None,
             counted: None,
+            beat_lock: None,
+            shortcut: false,
+            keep: None,
         }
+    }
+
+    /// The same, keeping the table it joins in `slot`.
+    pub(crate) fn keeping_table(mut self, slot: Keep) -> BranchContender {
+        self.keep = Some(slot);
+        self
+    }
+
+    /// The same, taking `lock` (`beat.lock`) before every attempt, which also gives the restart
+    /// shortcut where the lock allows it (module docs).
+    pub fn with_beat_lock(mut self, lock: BeatLock) -> BranchContender {
+        self.beat_lock = Some(lock);
+        self
     }
 
     /// The same, as the process run `run` (a test standing in for another process, or a
@@ -172,19 +209,26 @@ impl BranchContender {
         &mut self,
         floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<BranchLease, LeaseState> {
+        let sched = self.join().map_err(|reason| LeaseState::HeldElsewhere {
+            holder: reason,
+            epoch: 0,
+            age_server_ms: None,
+        })?;
         match self
             .observe(true)
             .map_err(|reason| LeaseState::Lost { reason })?
         {
-            Verdict::Free => self.take(Expected::Missing, floor),
-            Verdict::Leftover(r) => self.take(Expected::Record(r), floor),
-            Verdict::Released { record, free: true } => self.take(Expected::Record(record), floor),
+            Verdict::Free => self.take(Expected::Missing, floor, &sched),
+            Verdict::Leftover(r) => self.take(Expected::Record(r), floor, &sched),
+            Verdict::Released { record, free: true } => {
+                self.take(Expected::Record(record), floor, &sched)
+            }
             Verdict::Released { record, .. } => Err(LeaseState::Stale {
                 holder: released_by(&record),
                 epoch: record.epoch,
             }),
             Verdict::Stale { expected, .. } if self.params.auto_takeover => {
-                self.take(expected, floor)
+                self.take(expected, floor, &sched)
             }
             Verdict::Stale { holder, epoch, .. } => Err(LeaseState::Stale { holder, epoch }),
             Verdict::Held {
@@ -212,14 +256,17 @@ impl BranchContender {
         floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<BranchLease, CoreError> {
         let auto = self.params.auto_takeover;
+        let sched = self
+            .join()
+            .map_err(|reason| refused("HELD", &reason, None))?;
         let verdict = self
             .observe(false)
             .map_err(|r| refused("UNAVAILABLE", &r, None))?;
         let taken = match verdict {
-            Verdict::Free => self.take(Expected::Missing, floor),
-            Verdict::Leftover(r) => self.take(Expected::Record(r), floor),
+            Verdict::Free => self.take(Expected::Missing, floor, &sched),
+            Verdict::Leftover(r) => self.take(Expected::Record(r), floor, &sched),
             Verdict::Released { record, free } if free || confirm => {
-                self.take(Expected::Record(record), floor)
+                self.take(Expected::Record(record), floor, &sched)
             }
             Verdict::Released { record, .. } => {
                 return Err(refused(
@@ -228,7 +275,9 @@ impl BranchContender {
                     Some((&released_by(&record), record.epoch, None)),
                 ));
             }
-            Verdict::Stale { expected, .. } if auto || confirm => self.take(expected, floor),
+            Verdict::Stale { expected, .. } if auto || confirm => {
+                self.take(expected, floor, &sched)
+            }
             Verdict::Stale { holder, epoch, .. } => {
                 return Err(refused(
                     "CONFIRM_REQUIRED",
@@ -244,7 +293,7 @@ impl BranchContender {
                 why,
             } => match expected {
                 Some(e) if confirm && (!auto || matches!(e, Expected::Corrupt(_))) => {
-                    self.take(e, floor)
+                    self.take(e, floor, &sched)
                 }
                 Some(_) if !auto => {
                     return Err(refused(
@@ -275,6 +324,27 @@ impl BranchContender {
             ),
             other => refused("CONTENDED", &format!("{other:?}"), None),
         })
+    }
+
+    /// This server's table for the project ([`super::scheduler`]), taking `beat.lock` when set;
+    /// `Err` (why) while another process of this server data beats the project.
+    fn join(&mut self) -> Result<Arc<Handle>, String> {
+        let who = scheduler::Who {
+            dot: &self.dot,
+            server_id: &self.server_id,
+            own: &self.own,
+            run: &self.run,
+            params: &self.params,
+        };
+        let h = scheduler::join(&who, self.beat_lock.as_ref()).map_err(|_| {
+            "another process of this server data beats this project (its beat.lock is held)"
+                .to_string()
+        })?;
+        self.shortcut = h.shortcut();
+        if let Some(k) = &self.keep {
+            *super::clock::lock(k) = Some(h.clone());
+        }
+        Ok(h)
     }
 
     fn record_path(&self) -> PathBuf {

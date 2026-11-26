@@ -103,7 +103,12 @@ pub fn server_id(server_data: &Path) -> Result<String, StoreError> {
 }
 
 /// This server's id, renewed when the server data is a clone (module docs).
+///
+/// Non-exhaustive: only [`server_identity`] makes one outside this crate, so holding one
+/// proves the copy-class renewal ran (`lease::BeatLock::after_renewal`, the restart
+/// shortcut's order).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ServerIdentity {
     pub id: String,
     /// Why the id was just renewed (the server data is a copy, or moved machines).

@@ -74,6 +74,7 @@ pub mod record;
 mod refusal;
 mod registry;
 mod release;
+pub mod scheduler;
 mod server_lock;
 
 use std::path::{Path, PathBuf};
@@ -101,7 +102,7 @@ pub use hooks::{
 pub use params::Params;
 pub use previous::Previous;
 use record::LeaseRecord;
-pub use server_lock::ServerLock;
+pub use server_lock::{BEAT_LOCK, BeatLock, ServerLock};
 
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]

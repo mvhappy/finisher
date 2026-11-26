@@ -18,9 +18,72 @@
 //!
 //! Every acquisition takes the lock first when one is configured; if another process holds
 //! it, the acquisition backs off.
+//!
+//! **`beat.lock`** ([`BeatLock`], spec 4 §4.9.3 "The OS lock"; U2 stage 3 Task 3) is the same
+//! kind of lock for the per-branch leases, beside `lease.lock` until the store switches
+//! (Task 5a): `<server-data>/projects/<id>/beat.lock`, held by the one process of a server data
+//! that beats the project ([`super::scheduler`]) for as long as it beats. A record naming our
+//! device hash under another `run` while the lock is ours proves that run's process gone: the
+//! restart shortcut per branch. It is built only from a [`ServerIdentity`], which only
+//! [`crate::server_identity`] makes, after the copy-class renewal (`otherMachine`,
+//! `otherDirectory`, `sharedId`): a copied server data has a new id by then, so it never takes
+//! its source's records as its own (judge, 2026-11-26).
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
+
+use crate::ServerIdentity;
+
+/// The file name of the per-branch leases' OS lock in a project's server-data directory.
+pub const BEAT_LOCK: &str = "beat.lock";
+
+/// Where `beat.lock` lives, and whether the restart shortcut may use it (module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeatLock {
+    pub(crate) path: PathBuf,
+    /// The server data, where a twin found by the beat is marked (`server-id.shared`).
+    pub(crate) server_data: PathBuf,
+    /// The id the renewal left: the shortcut serves only a holder of this id.
+    pub(crate) id: String,
+    /// A clone would have been detected and the server data is on local storage.
+    pub(crate) shortcut: bool,
+}
+
+impl BeatLock {
+    /// `beat.lock` in `data_dir` (`<server-data>/projects/<id>`), for `identity`, which
+    /// [`crate::server_identity`] returned after its renewal ran: the order the restart
+    /// shortcut needs. `local`: the server data is on local storage.
+    pub fn after_renewal(
+        server_data: &Path,
+        data_dir: &Path,
+        identity: &ServerIdentity,
+        local: bool,
+    ) -> BeatLock {
+        BeatLock {
+            path: data_dir.join(BEAT_LOCK),
+            server_data: server_data.to_path_buf(),
+            id: identity.id.clone(),
+            shortcut: identity.shortcut_ok && local,
+        }
+    }
+
+    /// Test hook: the same for `id` as read, skipping the renewal (a copied server data still
+    /// under its source's id), to show the double holder the order prevents.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn skipping_renewal_for_test(server_data: &Path, data_dir: &Path, id: &str) -> BeatLock {
+        BeatLock {
+            path: data_dir.join(BEAT_LOCK),
+            server_data: server_data.to_path_buf(),
+            id: id.to_string(),
+            shortcut: true,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
 
 /// Where the lock lives and whether the restart shortcut may use it.
 #[derive(Debug, Clone)]

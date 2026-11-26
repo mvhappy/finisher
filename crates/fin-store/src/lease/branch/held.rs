@@ -1,8 +1,10 @@
 //! [`BranchLease`]: one branch's lease, held (module docs of [`super`]).
 //!
-//! Until the beat and its scheduler (plan Task 3) nothing renews it: it self-fences at its
-//! acquisition + 2×TTL, and others judge it by its record's `stampServerMs` (no beat), so it
-//! goes stale for them only after it fenced itself. Its fence ([`BranchLease::check`]) is the
+//! It is an entry in its server's table for the project ([`super::super::scheduler`]), whose
+//! beat keeps it alive: it is lost when the table's one self-fence deadline passes (the last
+//! beat that passed every step + 2×TTL) or the beat finds a twin (`SERVER_ID_SHARED`), and
+//! others judge it by that beat. Dropping it (or releasing it, or losing it) removes its entry.
+//! Its fence ([`BranchLease::check`]) is the
 //! project lease's looks over the branch's own files (`super::super::fence`): the record must
 //! still name this server's device hash, run and epoch, and no claim of the branch above the
 //! epoch may be younger than stale-after. A look that cannot tell refuses the write only
@@ -20,6 +22,7 @@ use super::super::clock::{ServerClock, lock};
 use super::super::names::{self, Claims};
 use super::super::record::{self, BranchRecord, Seen};
 use super::super::registry;
+use super::super::scheduler::Handle;
 use super::super::{LeaseLost, LeaseState, Params, Previous};
 use crate::fsio;
 
@@ -43,12 +46,12 @@ struct Inner {
     status: Mutex<Status>,
     /// Dropped or released: its fence refuses from now on.
     let_go: AtomicBool,
+    /// The table this lease is an entry of, which beats for it.
+    sched: Arc<Handle>,
 }
 
 struct Status {
     lost: Option<String>,
-    /// The monotonic instant the acquisition stamped (Task 3's beat moves it).
-    last_ok: Instant,
 }
 
 /// Why a look refused (as `super::super::fence::Fence`).
@@ -67,9 +70,12 @@ impl BranchLease {
         params: Params,
         clock: ServerClock,
         stamped: Instant,
+        sched: Arc<Handle>,
     ) -> BranchLease {
         let (key, _) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
-        BranchLease {
+        // A table fenced since this attempt joined it: the lease is lost from the start.
+        let lost = sched.register(branch, mine.epoch, stamped).err();
+        let lease = BranchLease {
             inner: Arc::new(Inner {
                 dir: dot.join(names::LEASES_DIR),
                 branch: branch.to_string(),
@@ -79,13 +85,20 @@ impl BranchLease {
                 params,
                 clock,
                 io: Mutex::new(()),
-                status: Mutex::new(Status {
-                    lost: None,
-                    last_ok: stamped,
-                }),
+                status: Mutex::new(Status { lost: None }),
                 let_go: AtomicBool::new(false),
+                sched,
             }),
+        };
+        if let Some(reason) = lost {
+            lease.inner.set_lost(reason);
         }
+        lease
+    }
+
+    /// The table that beats for this lease (counters and test hooks).
+    pub fn scheduler(&self) -> &Arc<Handle> {
+        &self.inner.sched
     }
 
     pub fn epoch(&self) -> u64 {
@@ -153,6 +166,9 @@ impl Drop for BranchLease {
     fn drop(&mut self) {
         self.inner.let_go.store(true, Ordering::SeqCst);
         registry::stopped(&self.inner.key, self.inner.mine.epoch);
+        self.inner
+            .sched
+            .unregister(&self.inner.branch, self.inner.mine.epoch);
     }
 }
 
@@ -171,15 +187,14 @@ impl Inner {
         self.dir.join(names::branch_record(&self.branch))
     }
 
+    /// Lost before, or the table's one deadline passed (or it found a twin).
     fn deadline(&self) -> Result<(), LeaseLost> {
-        let now = self.params.clock.now();
+        let table = self.sched.deadline();
         let mut s = lock(&self.status);
-        if s.lost.is_none() && now >= s.last_ok + self.params.self_fence {
-            s.lost = Some(format!(
-                "self-fenced: no successful beat for {} s",
-                self.params.self_fence.as_secs()
-            ));
+        if let (None, Err(reason)) = (&s.lost, table) {
+            s.lost = Some(reason);
             registry::stopped(&self.key, self.mine.epoch);
+            self.sched.unregister(&self.branch, self.mine.epoch);
         }
         match &s.lost {
             Some(reason) => Err(LeaseLost {
@@ -195,6 +210,7 @@ impl Inner {
         if s.lost.is_none() {
             s.lost = Some(reason);
             registry::stopped(&self.key, self.mine.epoch);
+            self.sched.unregister(&self.branch, self.mine.epoch);
         }
         LeaseLost {
             transient: false,

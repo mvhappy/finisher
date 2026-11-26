@@ -104,6 +104,12 @@ impl BranchContender {
                 Mine::Unknown => {}
             }
         }
+        // The restart shortcut (module docs of `super`): our own record under another run while
+        // this process holds `beat.lock`: that run's process is gone.
+        if r.server_id == self.own && r.run != self.run && !r.released && self.shortcut {
+            self.evidence = None;
+            return Ok(Verdict::Leftover(r));
+        }
         if r.released {
             self.evidence = None;
             let free = self.params.auto_takeover || r.server_id == self.own;
