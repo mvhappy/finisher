@@ -475,18 +475,18 @@ describe("a real export (fin-workers media)", () => {
       const r = await rig(longClip, "8", { clock: clock.clock });
       const params = await paramsFor(r.serverData, r.p);
       const v = await r.t.submit(MEDIA_RENDER, params, { project: r.p.id });
-      const proc = await procOf(r.t, v.id);
-      await until(() => r.t.events.some((e) => e.type === "progress" && e.job.id === v.id) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
-      const early = r.t.jobs.get(v.id);
-      if (early?.finishedAt !== undefined && noGpu(early)) return;
       // A crash mid-render (the export's file begun): the second attempt starts again in an
-      // emptied `out/` (5C) from frame 0.
+      // emptied `out/` (5C) from frame 0. Progress comes before the GPU is asked for, so a host
+      // without an adapter ends the job (`GPU_UNAVAILABLE`) before the file appears (#7).
       const out = join(r.serverData, "jobs", v.id, "out");
       await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
-      // Progress comes before the GPU is asked for, so a host without an adapter fails here.
       const begun = r.t.jobs.get(v.id);
       if (begun?.finishedAt !== undefined && noGpu(begun)) return;
+      expect(begun?.error).toBeUndefined();
       expect(begun?.finishedAt).toBeUndefined();
+      // The worker is writing the file: its process is up now (looked up only here, so a slow
+      // spawn on a loaded host does not use up `procOf`'s wait first).
+      const proc = await procOf(r.t, v.id);
       hostOf(r.t.engine).killProcForTest?.(proc);
       const done = await waitThroughBackoff(r.t, clock, v.id, [], 600_000);
       expect(done.error).toBeUndefined();
