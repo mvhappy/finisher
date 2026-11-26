@@ -126,6 +126,24 @@ describe("a client one model step ahead", () => {
     expect(await e.head("main")).toBe(0);
   });
 
+  // Review finding (last): only a refusal that depends on this model's specs alone is EDIT_TOO_NEW;
+  // a bound beyond the spec is (a newer model may widen it), a structural bound every model holds
+  // keeps its code. At this server's own version both keep theirs.
+  test("a_spec_bound_ahead_is_edit_too_new_a_structural_one_keeps_its_code", async () => {
+    const e = await open();
+    const gain = { op: "track.set", track: "t1", path: "gain", value: 1000 };
+    const refused = await rejection(e.commit(tx("t1", 0, [gain], { floor: SCHEMA_VERSION })));
+    expect(refused.code, refused.message).toBe("EDIT_TOO_NEW");
+    expect(refused.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, key: "gain" });
+    expect((await rejection(e.commit(tx("t2", 0, [gain], { version: SCHEMA_VERSION })))).code).toBe("INVALID_RANGE");
+    const size = { op: "timeline.set", timeline: "tl1", path: "resolution", value: [0, 0] };
+    for (const o of [{ floor: SCHEMA_VERSION }, { version: SCHEMA_VERSION }]) {
+      const kept = await rejection(e.commit(tx("t3", 0, [size], o)));
+      expect(kept.code, JSON.stringify(o)).toBe("INVALID_RANGE");
+    }
+    expect(await e.head("main")).toBe(0);
+  });
+
   // Review finding 5: `fontsPlan`, the pre-check `fin` runs before its commit, reads a client
   // ahead's ops as the commit does, so it answers EDIT_TOO_NEW, not "ops do not decode".
   test("fonts_plan_reads_ops_ahead_as_the_commit_does", async () => {

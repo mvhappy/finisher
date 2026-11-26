@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::RECORD_FLOOR_KEY;
 use crate::error::CoreError;
 use crate::model::SCHEMA_VERSION;
+use crate::params::SPEC_ONLY;
 use crate::tx::Op;
 
 /// Takes the floor off a client's tx JSON (`{schemaVersion, minSchemaVersion?, ops, …}`), and
@@ -113,20 +114,25 @@ fn unescape(segment: &str) -> String {
     segment.replace("~1", "/").replace("~0", "~")
 }
 
-/// The apply-time refusals that say an edit names something this model has no spec for, which
-/// for an edit restamped by [`accept_ahead`] is the newer model's, not a mistake:
-/// `PARAM_UNKNOWN` (a parameter path of any scope, or an effect kind, this model does not know).
-/// Nothing else at apply means "unknown to this model": `SLOT_UNKNOWN` names a template's own
-/// slots (the asset's data), and an apply-time `INVALID_OP` is a structural refusal.
-pub const UNKNOWN_TO_THIS_MODEL: &[&str] = &["PARAM_UNKNOWN"];
+/// The apply-time refusal codes that can depend on this model's parameter specs alone:
+/// `PARAM_UNKNOWN` (a path or effect kind with no spec in its scope), `PARAM_TYPE` (an enum
+/// value not among the spec's) and `INVALID_RANGE` (a value outside a spec's bound). Only a
+/// refusal of these the raise site marks [`SPEC_ONLY`] is: the same codes for the project's data
+/// (an item with no mask, no effect of that id) or a usage rule every model holds (a caption's
+/// `name` override, `enabled` as an effect param, a structural bound) are not. Nothing else at
+/// apply depends on the spec alone: `SLOT_UNKNOWN` names a template's own slots (the asset's
+/// data), and an apply-time `INVALID_OP` is a structural refusal.
+pub const SPEC_ONLY_CODES: &[&str] = &["PARAM_UNKNOWN", "PARAM_TYPE", "INVALID_RANGE"];
 
 /// An edit restamped by [`accept_ahead`] from a client at `client` that decoded but failed at
-/// apply: one of [`UNKNOWN_TO_THIS_MODEL`] is `EDIT_TOO_NEW` with the path (`key`: the
-/// parameter path, or the effect kind when the refusal names no path), since it names what only
-/// the newer model knows; any other refusal is `cause`. (An additive step keeps every older
-/// parameter's meaning, so a parameter this model knows is read as the client meant it.)
+/// apply: a refusal of [`SPEC_ONLY_CODES`] marked [`SPEC_ONLY`] at its source (`details.specOnly`)
+/// is `EDIT_TOO_NEW` with the path (`key`: the parameter path, or the effect kind when the
+/// refusal names no path), since a newer model may have that spec, add that enum value or widen
+/// that bound; any other refusal is `cause`. (An additive step keeps every older parameter's
+/// meaning, so a parameter this model knows is read as the client meant it.)
 pub fn too_new_at_apply(client: u32, cause: CoreError) -> CoreError {
-    if !UNKNOWN_TO_THIS_MODEL.contains(&cause.code.as_str()) {
+    let marked = cause.details.get(SPEC_ONLY) == Some(&Value::Bool(true));
+    if !marked || !SPEC_ONLY_CODES.contains(&cause.code.as_str()) {
         return cause;
     }
     let text = |k: &str| {
@@ -138,7 +144,10 @@ pub fn too_new_at_apply(client: u32, cause: CoreError) -> CoreError {
             .map(str::to_owned)
     };
     let (what, key) = match (text("path"), text("kind")) {
-        (Some(path), _) => (format!("the parameter `{path}`"), Some(path)),
+        (Some(path), _) if cause.code == "PARAM_UNKNOWN" => {
+            (format!("the parameter `{path}`"), Some(path))
+        }
+        (Some(path), _) => (format!("the value of `{path}`"), Some(path)),
         (None, Some(kind)) => (format!("the effect kind `{kind}`"), Some(kind)),
         (None, None) => return cause,
     };

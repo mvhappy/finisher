@@ -50,8 +50,9 @@ pub(crate) struct ClientTx {
     pub ahead: Option<u32>,
 }
 
-/// An apply-time refusal of an edit from a client `ahead` of this server: what names something
-/// only the newer model knows (`fin_core::upgrade::UNKNOWN_TO_THIS_MODEL`, `PARAM_UNKNOWN`) is
+/// An apply-time refusal of an edit from a client `ahead` of this server: one that depends on
+/// this model's specs alone (marked `specOnly` at its source, `fin_core::upgrade::SPEC_ONLY_CODES`:
+/// a path or effect kind with no spec, an enum value or a bound beyond the spec) is
 /// `EDIT_TOO_NEW` with the path (`fin_core::upgrade::too_new_at_apply`); anything else, and any
 /// refusal of an edit at this server's version, is as it was.
 pub(crate) fn at_apply(ahead: Option<u32>, e: CoreError) -> CoreError {

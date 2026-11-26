@@ -157,8 +157,10 @@ pub(crate) fn kind_gate(item: &Item, path: &str, bindings: &Bindings) -> Result<
             template: None,
         };
         let refused = crate::params::find(&scope, path).err().unwrap_or_else(|| {
-            CoreError::new("PARAM_UNKNOWN", format!("{path} has no spec yet"))
-                .with_details(json!({ "reason": "notYet", "path": path }))
+            crate::params::spec_only(
+                CoreError::new("PARAM_UNKNOWN", format!("{path} has no spec yet"))
+                    .with_details(json!({ "reason": "notYet", "path": path })),
+            )
         });
         return Err(about_item(refused, &item.id));
     }

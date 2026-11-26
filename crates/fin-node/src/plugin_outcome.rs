@@ -8,8 +8,10 @@
 //! the host meets (`minSchemaVersion`: a plugin built one additive model step ahead, #720, owner
 //! ruling option 1) is restamped to the host's version and read by the same strict read, as a
 //! client's edit is (`fin_core::upgrade::accept_ahead`): an op or key the host leaves unread, or
-//! a parameter or effect kind it has no spec for at apply (`PARAM_UNKNOWN`), is `invalid` with
-//! `EDIT_TOO_NEW`, the error a client's edit gets.
+//! an apply-time refusal that depends on the host model's specs alone (a parameter or effect
+//! kind it has no spec for, an enum value or a bound beyond its spec:
+//! `fin_core::upgrade::too_new_at_apply`), is `invalid` with `EDIT_TOO_NEW`, the error a
+//! client's edit gets.
 
 use fin_core::plugin_paths::{check_plugin_ops, check_plugin_ops_seen};
 use fin_core::upgrade::client_ops::{client_ops_readable, upcast_client_tx};

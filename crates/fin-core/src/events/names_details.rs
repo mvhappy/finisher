@@ -145,6 +145,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "source",
         "sourceIn",
         "sourceMs",
+        "specOnly",
         "stack",
         "start",
         "step",
