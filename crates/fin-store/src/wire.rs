@@ -60,6 +60,9 @@ pub enum EngineEvent {
     Lagged { dropped: u64 },
     /// The project file's `collect` flag changed (`default` or `never`).
     Collect { collect: crate::CollectPolicy },
+    /// The subtree read-only state (`CHAIN_FORK`, `CONFLICT_COPY`) of `branches` changed:
+    /// see `branches[].readOnly` in the status.
+    ReadOnlyChanged { branches: Vec<String> },
 }
 
 impl EngineEvent {
@@ -88,6 +91,9 @@ impl EngineEvent {
                 incarnation: incarnation.clone(),
             },
             StoreEvent::Collect(collect) => EngineEvent::Collect { collect: *collect },
+            StoreEvent::ReadOnlyChanged { branches } => EngineEvent::ReadOnlyChanged {
+                branches: branches.clone(),
+            },
         }
     }
 }

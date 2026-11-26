@@ -212,7 +212,12 @@ pub fn check_accounting(input: &[SegRef], known: &Known, r: &Resolution) {
     let set_aside = hashes(
         r.quarantine
             .iter()
-            .filter(|(_, q)| *q == QuarantineReason::StaleEpoch || descends(q))
+            .filter(|(_, q)| {
+                matches!(
+                    q,
+                    QuarantineReason::StaleEpoch | QuarantineReason::Transferred
+                ) || descends(q)
+            })
             .map(|(s, _)| s)
             .collect(),
     );

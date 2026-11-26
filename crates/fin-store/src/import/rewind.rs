@@ -29,12 +29,11 @@
 //!     `lease.claim-*` file, is at or above it. A higher epoch nobody claimed looks like a
 //!     hand copy or a bug, not a takeover. The caller reads both before the pass takes the
 //!     database lock ([`lease_top`]) and passes the highest.
-//! (d) No branch without an index row (a root made by hand) is based inside the lost range:
-//!     it is based where `meta` `branchBase.<branch>` = `{"branch", "seq"}` says, else
-//!     inside. A branch with an index row is never "based inside" in that sense: a child
-//!     whose `branch` record is among the lost rows is rewound whole with it (plan 4B
-//!     Decision 7, [`super::cascade`]); one whose `branch` record survives forks below the
-//!     lost range and is untouched. For (b) the cascaded children's rows count as lost rows.
+//!
+//! Plan 4A's (d) (no branch based inside the lost range) and 4B's cascade are gone: a child
+//! whose fork point is among the lost rows is orphaned with them (U2 stage 2, spec 4 §4.9.2,
+//! [`super::orphaned`]); one whose fork point survives is untouched. For (b) the orphaned
+//! children's rows count as lost rows.
 //!
 //! # What ([`run`])
 //!
@@ -56,8 +55,8 @@
 //! 3. the id counters stay where they are (ids the lost records used are never handed out
 //!    again); `idsScannedThrough` moves back so the winner's ids are scanned;
 //! 4. the branch's generation is bumped and the rewind recorded ([`crate::history`]);
-//! 5. the children whose `branch` record was lost are rewound whole, recursively
-//!    ([`super::cascade`]), and the derived tables are recomputed (`crate::derived`).
+//! 5. the children whose fork point was lost are orphaned, recursively
+//!    ([`super::orphaned`]), and the derived tables are recomputed (`crate::derived`).
 //!
 //! The caller then rebuilds `Known` (its `known_tx` no longer holds the lost `txId`s, so a
 //! winner that reuses one is no `TxIdReused`) and resolves once more in the same
@@ -70,14 +69,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
-use serde::Deserialize;
 
-use super::cascade::{self, Child};
 use super::ctx::Ctx;
+use super::orphaned::{self, Child};
 use super::quarantine::{self, Quarantined};
 use crate::chain::{ForkReason, ForkSide, Resolution, SegRef};
 use crate::counters::rewind_scan;
-use crate::db::{self, hash_bytes, to_i64, to_u64};
+use crate::db::{hash_bytes, to_i64, to_u64};
 use crate::history::{self, RewindInfo};
 use crate::lease::{claim, record};
 use crate::storage_kind::StorageKind;
@@ -102,8 +100,10 @@ pub(super) struct Lost {
     /// The first seq that is rewound.
     from_seq: u64,
     winner_epoch: u64,
-    /// The descendants rewound with it ([`cascade::lost_children`]), parents first.
+    /// The descendants orphaned with it ([`orphaned::lost_children`]), parents first.
     children: Vec<Child>,
+    /// It lost to a transfer of the branch (spec 4 §4.9.4): its rows go as `TRANSFERRED`.
+    transfer: bool,
 }
 
 impl Lost {
@@ -114,12 +114,6 @@ impl Lost {
     pub(super) fn children(&self) -> &[Child] {
         &self.children
     }
-}
-
-#[derive(Deserialize)]
-struct BranchBase {
-    branch: String,
-    seq: u64,
 }
 
 /// Whether `res` is an applied line that lost and may be rewound (module docs).
@@ -134,12 +128,18 @@ pub(super) fn eligible(
     let Some(fork) = res.fork.as_ref() else {
         return Ok(None);
     };
-    if fork.reason != ForkReason::AppliedLineLost {
+    // A line lost to a transfer is rewound whatever the epochs, the lease and the storage
+    // kind: transfer resolution is never a `CHAIN_FORK` (spec 4 §4.9.4).
+    let transfer = fork.reason == ForkReason::Transferred;
+    if fork.reason != ForkReason::AppliedLineLost && !transfer {
         return Ok(None);
     }
     // (a)
-    debug_assert!(!kind.is_sync(), "AppliedLineLost on a sync folder");
-    if kind.is_sync() {
+    debug_assert!(
+        transfer || !kind.is_sync(),
+        "AppliedLineLost on a sync folder"
+    );
+    if kind.is_sync() && !transfer {
         return Ok(None);
     }
     let txn = ctx.txn;
@@ -169,8 +169,16 @@ pub(super) fn eligible(
         })
         .max()
         .unwrap_or(0);
-    let children = cascade::lost_children(txn, branch, from_seq)?;
-    // (b), the cascaded children's rows included.
+    let children = orphaned::lost_children(txn, branch, from_seq)?;
+    if transfer {
+        return Ok(Some(Lost {
+            from_seq,
+            winner_epoch,
+            children,
+            transfer,
+        }));
+    }
+    // (b), the orphaned children's rows included.
     if let Some(e) = held {
         let e = to_i64(e)?;
         let mut at_ours: i64 = txn.query_row(
@@ -189,20 +197,6 @@ pub(super) fn eligible(
             return Ok(None);
         }
     }
-    // (d) A branch with an index row is based where its `branch` record says (cascaded with
-    // it when that record is lost); one without (a root made by hand) counts as based inside
-    // unless `meta` records it.
-    for other in db::branches(txn)? {
-        if other == branch || crate::branch::index::get(txn, &other)?.is_some() {
-            continue;
-        }
-        let base: Option<BranchBase> = db::meta(txn, &format!("branchBase.{other}"))?
-            .and_then(|v| serde_json::from_str(&v).ok());
-        match base {
-            Some(b) if b.branch != branch || b.seq < from_seq => {}
-            _ => return Ok(None),
-        }
-    }
     // (c)
     if lease_top.is_none_or(|top| top < winner_epoch) {
         return Ok(None);
@@ -211,6 +205,7 @@ pub(super) fn eligible(
         from_seq,
         winner_epoch,
         children,
+        transfer,
     }))
 }
 
@@ -251,6 +246,7 @@ impl Taken {
             at,
             acknowledged: false,
             retired: false,
+            orphaned: false,
         }
     }
 }
@@ -325,8 +321,7 @@ pub(super) fn take_rows(
     let (mut writers, mut pack_writers) = (BTreeSet::new(), BTreeSet::new());
     let (mut epochs, mut pack_epochs) = (BTreeSet::new(), BTreeSet::new());
     let mut ours_in_folder: HashSet<String> = HashSet::new();
-    let mut our_ids: HashSet<String> = history::server_ids(txn)?.into_iter().collect();
-    our_ids.insert(ctx.server_id().to_string());
+    let our_ids: HashSet<String> = ctx.own.iter().cloned().collect();
     let mut plain = BTreeSet::new();
     let mut packs = BTreeSet::new();
     for s in segs {
@@ -366,7 +361,7 @@ pub(super) fn take_rows(
             || ours_in_folder.contains(&r.tx_hash);
         if mine {
             own += 1;
-            writers.insert(ctx.server_id().to_string());
+            writers.insert(ctx.device.clone());
         }
         if !r.exported {
             epochs.insert(r.epoch);
@@ -437,8 +432,8 @@ pub(super) fn take_rows(
     })
 }
 
-/// Takes the lost rows of `branch` out (module docs, "What", steps 1–4). The caller cascades
-/// to [`Lost::children`] next.
+/// Takes the lost rows of `branch` out (module docs, "What", steps 1–4). The caller orphans
+/// [`Lost::children`] next.
 pub(super) fn run(
     ctx: &mut Ctx,
     branch: &str,
@@ -446,13 +441,24 @@ pub(super) fn run(
     segs: &[SegRef],
 ) -> Result<Rewind, StoreError> {
     let winner = lost.winner_epoch;
+    let transfer = lost.transfer;
     let superseded = |seq: u64, epoch: u64| {
-        format!("seq {seq} (epoch {epoch}) superseded by a line at epoch {winner}")
+        if transfer {
+            format!("seq {seq} (epoch {epoch}) lost to a transfer of the branch")
+        } else {
+            format!("seq {seq} (epoch {epoch}) superseded by a line at epoch {winner}")
+        }
     };
-    let taken = take_rows(ctx, branch, lost.from_seq, segs, None, &superseded)?;
+    let reason = transfer.then_some(quarantine::TRANSFERRED);
+    let taken = take_rows(ctx, branch, lost.from_seq, segs, reason, &superseded)?;
     rewind_scan(ctx.txn, branch, lost.from_seq - 1)?;
     let (count, own) = (taken.count, taken.own);
-    let info = taken.info(lost.from_seq, "appliedLine", winner, ctx.now);
+    let kind = if transfer {
+        "transferred"
+    } else {
+        "appliedLine"
+    };
+    let info = taken.info(lost.from_seq, kind, winner, ctx.now);
     let generation = history::record(ctx.txn, branch, info)?;
     Ok(Rewind {
         branch: branch.to_string(),

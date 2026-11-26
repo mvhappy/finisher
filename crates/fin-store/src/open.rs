@@ -241,6 +241,7 @@ impl Store {
             }
         }
         db::set_meta(&conn, "lastOpenedBy", &db::written_by())?;
+        crate::branch::authority::ensure(&conn)?;
         copies::record(&conn, project_dir)?;
         let mut heads = HashMap::new();
         for branch in db::branches(&conn)? {
@@ -259,6 +260,7 @@ impl Store {
         );
         store.file_newer = file.is_newer();
         store.file_old = file.is_old();
+        store.home = file.replica_of.is_none();
         store.sync_marker = marker;
         store.collect = crate::collect::policy_of(&file);
         store.rebuilt = rebuilt;
@@ -307,6 +309,7 @@ impl Store {
             follow: status::Follow::default(),
             file_newer: false,
             file_old: false,
+            home: true,
             sync_marker: None,
             collect: crate::collect::CollectPolicy::Default,
             heads: RefCell::new(heads),
@@ -341,6 +344,9 @@ impl Store {
             // Failing to make it (a read-only share) only means the lease cannot be acquired:
             // the store follows.
             let _ = self.folder.make_dir(&crate::folder::FolderKey::dot());
+        }
+        if crate::server_id::copied(self.device().server_data, &self.server_id) {
+            crate::history::forget_past_server_ids(&self.conn, &self.server_id)?;
         }
         crate::history::note_server_id(&self.conn, &self.server_id)?;
         crate::history::ensure_incarnation(&self.conn)?;

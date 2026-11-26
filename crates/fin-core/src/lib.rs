@@ -56,8 +56,8 @@ pub use ops::{
 };
 pub use rebase::{Conflict, Conflicts, rebase_tx, rebase_tx_env};
 pub use record::{
-    Link, MAX_DROP_IDS, MIN_READER, RECORD_FORMAT, Record, RecordKind, encode_record, kind_name,
-    record_format, resolve_ops,
+    Link, LogPos, MAX_DROP_IDS, MIN_READER, RECORD_FORMAT, Record, RecordKind, check_record_format,
+    encode_record, kind_name, record_format, resolve_ops,
 };
 pub use replay::{BoundIds, apply_committed, apply_committed_tolerant};
 pub use schema::{json_schema, json_schema_with};

@@ -438,9 +438,9 @@ describe("archive after a merge (arch D42)", () => {
 });
 
 describe("archive at the last writer's end (#352)", () => {
-  /** The `branchSet` records on `main` (the shared branch's parent): `[txId, author]`. */
+  /** The `branchSet` records on the shared branch's own log: `[txId, author]`. */
   const branchSets = async (f: Fixture) =>
-    (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
+    (JSON.parse(await f.e.opsSince(f.shared, 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
 
   /**
    * `shared` (A's `a1`) reviewed into `main` and into `other` with B live, so neither merge
