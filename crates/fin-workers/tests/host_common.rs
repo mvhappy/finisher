@@ -147,9 +147,11 @@ fn env_is_the_allow_list() {
     assert_eq!(cwd, std::fs::canonicalize(h.dir.path()).unwrap());
 }
 
+/// Its kill late, as on a loaded host: the worker is still killed for the protocol error, not
+/// left to end on its own write to a pipe the host closed (#267).
 #[test]
 fn protocol_errors_kill_the_process() {
-    let mut h = host();
+    let mut h = host_with(|o| o.kill_for_delay_for_test = Some(Duration::from_millis(300)));
     for (what, want) in [
         ("json", "json"),
         ("seq", "seq"),
@@ -694,12 +696,31 @@ fn an_answer_before_send_returns_is_on_its_job() {
 /// it and still reports its `Exit` (through its handle on Windows, its pid on Unix).
 #[test]
 fn a_missing_waiter_thread_still_reports_the_exit() {
-    let mut h = host_with(|o| o.fail_waiter_thread_for_test = true);
+    exit_without_thread("jobhost-wait");
+}
+
+/// A spawn whose pipe thread does not start (`EAGAIN` on a host short of threads, #267): the
+/// process is killed before that pipe closes (so it never ends on its own first) and its
+/// `Exit` still goes out, the waiter not waiting for ever on a pipe nobody reads.
+#[test]
+fn a_missing_pipe_thread_still_reports_the_exit() {
+    for name in ["jobhost-out", "jobhost-err", "jobhost-in"] {
+        exit_without_thread(name);
+    }
+}
+
+/// A worker whose thread `name` did not start is killed and reports its `Exit`.
+fn exit_without_thread(name: &'static str) {
+    let mut h = host_with(|o| o.fail_thread_for_test = Some(name));
     let g = h.group();
     let p = h.worker(g);
     let exit = h.exit(p);
-    assert_eq!(exit.reason, ExitReason::SpawnFailed("thread".into()));
-    assert!(killed(&exit), "{exit:?}");
+    assert_eq!(
+        exit.reason,
+        ExitReason::SpawnFailed("thread".into()),
+        "{name}"
+    );
+    assert!(killed(&exit), "{name}: {exit:?}");
     h.group_empty(g);
     h.host.close_group(g);
 }
