@@ -214,9 +214,10 @@ export function sandboxNotice(s: InstanceSandbox): ProviderEvent {
  * skip it).
  */
 export function unconfinedBash(s: InstanceSandbox): boolean {
-  if (s.state === "on" || s.reason === "finisherProfile" || s.reason === "bashRefused" || s.reason === "finUnreachable") return false;
-  if (s.reason === "loosened") return (s.loosened ?? []).some((l) => SKIPS_SANDBOX.has(l.setting));
-  return true;
+  if (s.reason === "finisherProfile") return false;
+  // Commands the user's settings let skip the sandbox run unconfined, whatever else holds (review O6).
+  if ((s.loosened ?? []).some((l) => SKIPS_SANDBOX.has(l.setting))) return true;
+  return !(s.state === "on" || s.reason === "bashRefused" || s.reason === "finUnreachable" || s.reason === "loosened");
 }
 
 /**

@@ -218,6 +218,15 @@ describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
     expect(unconfinedBash(settleSandbox(proved(), { started: true, loosened: [{ setting: "sandbox.excludedCommands", values: ["docker"], from: [USER] }], sites: [] }))).toBe(true);
   });
 
+  test("skipped_commands_are_unconfined_whatever_the_reason (review O6)", () => {
+    const docker = { started: true, loosened: [{ setting: "sandbox.excludedCommands", values: ["docker"], from: [USER] }], sites: [] };
+    for (const proof of ["refused", "unreached"] as const) {
+      const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof }, finServer: "/x.sock" });
+      expect(unconfinedBash(sb)).toBe(false);
+      expect(unconfinedBash(settleSandbox(sb, docker))).toBe(true);
+    }
+  });
+
   test("not_started_at_the_session_says_so_whatever_the_probe_proved", () => {
     const sb = settleSandbox(proved(), { started: false, reason: "socat not installed", loosened: [], sites: [] });
     expect([sb.state, sb.reason, sb.detail, unconfinedBash(sb)]).toEqual(["unavailable", "notStarting", "socat not installed", true]);
