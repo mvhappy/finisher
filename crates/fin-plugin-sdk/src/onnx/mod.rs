@@ -130,17 +130,19 @@ impl Onnx {
             }
             return Ok(onnx);
         }
-        // A library not loaded yet is mapped and asked first, so a wrong version is refused as
-        // such even in a process that already runs another one.
-        let version = library::open(&path).map_err(|e| failed("load", scrub(&e, &path)))?;
-        if !library::version_matches(&version, &named.version) {
-            return Err(version_refusal(&version, &named.version));
-        }
+        // Another library is never mapped beside the one this process runs (its initialisers
+        // would run too).
         if loaded.is_some() {
             return Err(failed(
                 "loaded",
                 "this process already loaded another ONNX Runtime library",
             ));
+        }
+        // Mapped and asked before `ort` sees it. A refused library stays mapped (ONNX Runtime's
+        // static state is not unloaded safely); no environment is built from it.
+        let version = library::open(&path).map_err(|e| failed("load", scrub(&e, &path)))?;
+        if !library::version_matches(&version, &named.version) {
+            return Err(version_refusal(&version, &named.version));
         }
         let env = ort::init_from(&path)
             .map_err(|e| failed("load", scrub(&e.to_string(), &path)))?

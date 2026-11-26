@@ -7,100 +7,13 @@
 //! skip with a notice when it is absent, and fail instead under `FIN_REQUIRE_MODELS=1`.
 #![cfg(feature = "onnx")]
 
-use std::path::{Path, PathBuf};
-use std::sync::Once;
+mod onnx_common;
 
-use fin_plugin_api::protocol::handles::{Handle, root_env_name};
-use fin_plugin_api::protocol::{ModelPath, PluginContext, PluginError};
+use std::path::Path;
+
+use fin_plugin_api::protocol::ModelPath;
 use fin_plugin_sdk::onnx::{self, Onnx, ort};
-use fin_plugin_sdk::roots::Roots;
-use serde_json::json;
-
-const PIN: &str = include_str!("../../../third_party/onnxruntime.json");
-
-fn telemetry_off() {
-    static ONCE: Once = Once::new();
-    // SAFETY: set once, before any test of this binary reads the environment.
-    ONCE.call_once(|| unsafe { std::env::set_var("ORT_DISABLE_TELEMETRY", "1") });
-}
-
-fn pin() -> serde_json::Value {
-    serde_json::from_str(PIN).unwrap()
-}
-
-fn platform() -> &'static str {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", _) => "darwin-arm64",
-        ("windows", _) => "win32-x64",
-        (_, "aarch64") => "linux-arm64",
-        _ => "linux-x64",
-    }
-}
-
-fn require() -> bool {
-    std::env::var_os("FIN_REQUIRE_MODELS").is_some_and(|v| v == "1")
-}
-
-/// The pinned library's folder, or `None` (skipped with a notice) when it is not on this host.
-fn ort_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("FIN_ONNXRUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../resources/native/onnxruntime")
-                .join(platform())
-        });
-    let version = pin()["version"].as_str().unwrap().to_owned();
-    if dir.join(onnx::file_name(&version)).is_file() {
-        return Some(dir);
-    }
-    assert!(
-        !require(),
-        "FIN_REQUIRE_MODELS=1 and no ONNX Runtime library in {dir:?}"
-    );
-    eprintln!(
-        "skipped: no ONNX Runtime library (set FIN_ONNXRUNTIME_DIR or run fetch-onnxruntime)"
-    );
-    None
-}
-
-fn roots(pairs: &[(&str, &Path)]) -> Roots {
-    Roots::from_env(pairs.iter().map(|(h, p)| {
-        let handle: Handle = h.parse().unwrap();
-        (root_env_name(&handle), p.as_os_str().to_owned())
-    }))
-}
-
-fn context(version: Option<&str>, handles: &[&str]) -> PluginContext {
-    let handles: serde_json::Map<_, _> = handles
-        .iter()
-        .map(|h| (h.to_string(), json!({"kind": "dir", "access": "read"})))
-        .collect();
-    let mut ctx = json!({
-        "hostApi": "1.2.0",
-        "plugin": {"id": "@finisher/speech", "version": "1.0.0"},
-        "grants": [],
-        "handles": handles,
-        "locale": "en",
-        "limits": {"timeoutS": 60, "messageBytes": 1048576, "pageBytes": 768000},
-    });
-    if let Some(v) = version {
-        ctx["runtimes"] = json!({"onnxruntime": {"version": v}});
-    }
-    serde_json::from_value(ctx).unwrap()
-}
-
-fn reason(e: &PluginError) -> (&str, Option<&str>) {
-    (
-        e.code.as_str(),
-        e.details.get("reason").and_then(|v| v.as_str()),
-    )
-}
-
-fn runtime_failure(e: &PluginError, want: &str) {
-    assert_eq!(reason(e), ("ANALYSIS_FAILED", Some(want)), "{e:?}");
-    assert_eq!(e.details["stage"], "runtime");
-}
+use onnx_common::*;
 
 #[test]
 fn file_names_are_the_pins() {
@@ -109,30 +22,6 @@ fn file_names_are_the_pins() {
     let version = pin["version"].as_str().unwrap();
     let lib = pin["platforms"][platform()]["lib"].as_str().unwrap();
     assert_eq!(lib.rsplit('/').next().unwrap(), onnx::file_name(version));
-}
-
-#[test]
-fn onnx_refuses_version_mismatch() {
-    telemetry_off();
-    // A fake library (not a shared object) under the right name: refused when it is mapped.
-    let tmp = tempfile::tempdir().unwrap();
-    std::fs::write(tmp.path().join(onnx::file_name("1.31.0")), b"not a library").unwrap();
-    let r = roots(&[(onnx::RUNTIME_HANDLE, tmp.path())]);
-    let e = Onnx::init_with(&r, &context(Some("1.31.0"), &[onnx::RUNTIME_HANDLE])).unwrap_err();
-    runtime_failure(&e, "load");
-    // The real library under another version's name: it reports its own version, refused.
-    let Some(dir) = ort_dir() else { return };
-    let version = pin()["version"].as_str().unwrap().to_owned();
-    let other = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        dir.join(onnx::file_name(&version)),
-        other.path().join(onnx::file_name("1.30.0")),
-    )
-    .unwrap();
-    let r = roots(&[(onnx::RUNTIME_HANDLE, other.path())]);
-    let e = Onnx::init_with(&r, &context(Some("1.30.0"), &[onnx::RUNTIME_HANDLE])).unwrap_err();
-    runtime_failure(&e, "version");
-    assert!(e.message.contains("1.31.0") && !e.message.contains(&*other.path().to_string_lossy()));
 }
 
 #[test]

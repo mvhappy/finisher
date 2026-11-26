@@ -5,11 +5,11 @@
 //! A minimal protobuf walk over `onnx.proto3`, streaming: only the messages that can hold a
 //! `TensorProto` are entered, every other field (weights in `raw_data` included) is skipped by
 //! seeking, so a 900 MB graph is not read into memory. Entered: `ModelProto.graph` (7),
-//! `.functions` (25), `.training_info` (20: `initialization` 1, `algorithm` 3);
+//! `.functions` (25), `.training_info` (20: `initialization` 1, `algorithm` 2);
 //! `GraphProto.node` (1), `.initializer` (5), `.sparse_initializer` (15); `NodeProto.attribute`
-//! (5); `AttributeProto.t` (5), `.g` (6), `.tensors` (8), `.graphs` (10), `.sparse_tensor` (22),
-//! `.sparse_tensors` (23); `FunctionProto.node` (7); `SparseTensorProto.values` (1),
-//! `.indices` (2). In a `TensorProto`, `external_data` (13) entries with the key `location`
+//! (5); `AttributeProto.t` (5), `.g` (6), `.tensors` (10), `.graphs` (11), `.sparse_tensor`
+//! (22), `.sparse_tensors` (23); `FunctionProto.node` (7), `.attribute_proto` (11: default
+//! attribute values, inlined by ONNX Runtime); `SparseTensorProto.values` (1), `.indices` (2). In a `TensorProto`, `external_data` (13) entries with the key `location`
 //! are collected and `data_location` (14) `EXTERNAL` (1) without one is refused.
 
 use std::io::{self, Read, Seek, SeekFrom};
@@ -38,15 +38,16 @@ fn child(msg: Msg, field: u64) -> Option<Msg> {
         (Model, 7) => Graph,
         (Model, 25) => Function,
         (Model, 20) => TrainingInfo,
-        (TrainingInfo, 1 | 3) => Graph,
+        (TrainingInfo, 1 | 2) => Graph,
         (Graph, 1) => Node,
         (Graph, 5) => Tensor,
         (Graph, 15) => Sparse,
         (Node, 5) => Attribute,
-        (Attribute, 5 | 8) => Tensor,
-        (Attribute, 6 | 10) => Graph,
+        (Attribute, 5 | 10) => Tensor,
+        (Attribute, 6 | 11) => Graph,
         (Attribute, 22 | 23) => Sparse,
         (Function, 7) => Node,
+        (Function, 11) => Attribute,
         (Sparse, 1 | 2) => Tensor,
         (Tensor, 13) => Entry,
         _ => return None,
@@ -280,6 +281,28 @@ mod tests {
         let m = model(&[init, node, sparse].concat());
         let got = locations(Cursor::new(m)).unwrap();
         assert_eq!(got, ["a.data", "b.data", "c.data"]);
+    }
+
+    #[test]
+    fn attribute_lists_functions_and_training_are_walked() {
+        // `tensors` (10) and `graphs` (11) of an attribute; packed `ints` (8) are skipped.
+        let ints = field(8, &[1, 2, 3]);
+        let list = field(10, &tensor(Some("t.data"), 0));
+        let sub = field(11, &field(5, &tensor(Some("g.data"), 0)));
+        let node = field(1, &field(5, &[field(1, b"a"), ints, list, sub].concat()));
+        // A function's default attribute value (`attribute_proto`, 11).
+        let func = field(25, &field(11, &field(5, &tensor(Some("f.data"), 0))));
+        // Training info: `algorithm` (2) walked, a binding (3) skipped.
+        let binding = field(3, &[field(1, b"k"), field(2, b"v")].concat());
+        let train = field(
+            20,
+            &[field(2, &field(5, &tensor(Some("a.data"), 0))), binding].concat(),
+        );
+        let mut m = model(&node);
+        m.extend(func);
+        m.extend(train);
+        let got = locations(Cursor::new(m)).unwrap();
+        assert_eq!(got, ["t.data", "g.data", "f.data", "a.data"]);
     }
 
     #[test]

@@ -535,6 +535,9 @@ test("sdk_onnx_counts_only_where_enabled: a plugin on the SDK reaches ort throug
       "CRATE_DEPENDENCY: example-rust-tools reaches ort-sys (only fin-analyze and fin-plugin-sdk may link it)",
     ]);
   }
+  // Through another crate that enables it (the analyzer's library), it breaches.
+  const via = check(g({ ...base, "example-rust-tools": [["fin-analyze"]] }, sdk));
+  assert.ok(via.includes("CRATE_DEPENDENCY: example-rust-tools reaches ort (only fin-analyze and fin-plugin-sdk may link it)"), via.join("\n"));
   // Through a feature of its own, or by taking ort directly, it breaches too.
   const own = { ...sdk, "example-rust-tools": { ml: ["fin-plugin-sdk/onnx"] } };
   assert.equal(check(g({ ...base, "example-rust-tools": [["fin-plugin-sdk"]] }, own)).length, 2);

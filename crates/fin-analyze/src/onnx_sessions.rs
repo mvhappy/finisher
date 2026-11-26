@@ -352,6 +352,9 @@ impl Whisper {
     /// decoder callback. A sequence extending the cached one feeds only the new tokens.
     pub fn logits(&mut self, seq: &[u32]) -> Result<Vec<f32>, PluginError> {
         let fail = |e: String| run_failed("asr", &self.model, e);
+        if seq.is_empty() {
+            return Err(fail("the decoder needs at least one token".into()));
+        }
         let Some((ck, cv, cshape)) = &self.cross else {
             return Err(fail("the decoder ran before the encoder".into()));
         };
@@ -384,7 +387,7 @@ impl Whisper {
             ))
         })
         .map_err(fail)?;
-        if lshape.len() != 3 || lshape[1] != n {
+        if lshape.len() != 3 || lshape[1] != n || lshape[2] <= 0 {
             return Err(fail(format!("decoder logits shape {lshape:?}")));
         }
         let width = lshape[2] as usize;

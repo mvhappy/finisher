@@ -77,7 +77,7 @@ test("ort_init_from_only_in_sdk_and_analyze: ONNX Runtime is loaded by path thro
 test("ort_path_load_only_in_sdk_onnx: the SDK's onnx module may map the library the context names by path, nowhere else (8C Task 11)", () => {
   const src = "fn a(p: &Path) { unsafe { Library::open(Some(p), 2) }; unsafe { Library::load_with_flags(p, 8) }; }\n";
   assert.deepEqual(violations("crates/fin-plugin-sdk/src/onnx/library.rs", src, []), []);
-  for (const where of ["crates/fin-analyze/src/main.rs", "crates/fin-plugin-sdk/src/roots.rs", "crates/fin-plugin-sdk/src/onnx.rs"]) {
+  for (const where of ["crates/fin-analyze/src/main.rs", "crates/fin-plugin-sdk/src/roots.rs", "crates/fin-plugin-sdk/src/onnx.rs", "crates/fin-plugin-sdk/src/onnx/mod.rs"]) {
     const out = violations(where, src, []);
     assert.equal(out.length, 2, `${where}: ${out.join("\n")}`);
     assert.ok(out.every((o) => o.startsWith("RUNTIME_LIB_UNLISTED")), out.join("\n"));

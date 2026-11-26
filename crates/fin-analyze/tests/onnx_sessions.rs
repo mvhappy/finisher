@@ -320,10 +320,9 @@ fn a1_fixture_tolerances() {
         .map(|(id, s)| (id.clone(), a1_outputs(env, s)))
         .collect();
     if std::env::var_os("FIN_A1_BLESS").is_some_and(|v| v == "1") {
-        assert!(
-            cfg!(all(target_os = "linux", target_arch = "x86_64")),
-            "the A1 reference is Linux x64 output: bless it there"
-        );
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            panic!("the A1 reference is Linux x64 output: bless it there");
+        }
         let r = Reference {
             note: "8C Task 11, Decision A1: the four models' outputs on the speech fixture clips (testdata/speech-fixtures.json), made on Linux x64 with the pinned ONNX Runtime and models; other OSes must give the same text and times within 10 ms. Rewritten with FIN_A1_BLESS=1 on Linux x64 only.".into(),
             clips: got,

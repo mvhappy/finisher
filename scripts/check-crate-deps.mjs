@@ -172,6 +172,17 @@ export function enablesSdkOnnx(p) {
   return Object.values(p?.features ?? {}).flat().some((v) => names.some((n) => v === `${n}/onnx` || v === `${n}?/onnx`));
 }
 
+/** What `id` reaches for an [`SDK_ONNX`] rule: everything, when any package it reaches past the
+ * SDK (itself included) turns the SDK's `onnx` on; else what it reaches with the SDK's edges to
+ * [`SDK_ONNX`] cut. So a member reaching `ort` through any crate that enables `onnx` (the
+ * analyzer's library, say) is judged on the full closure. */
+function reachSdkOnnx(g, id) {
+  const past = reachPastSdk(g, id);
+  const reached = [...g.closure([id])].filter((x) => x === id || past.has(g.name(x)));
+  if (!reached.some((x) => enablesSdkOnnx(g.packages.get(x)))) return past;
+  return new Set([...g.closure([id])].filter((x) => x !== id).map((x) => g.name(x)));
+}
+
 /** The packages `id` reaches (itself left out) when the SDK's edges to [`SDK_ONNX`] are not followed. */
 function reachPastSdk(g, id) {
   const seen = new Set();
@@ -212,7 +223,7 @@ export function check(doc) {
     for (const id of g.members) {
       const name = g.name(id);
       if (name === o.crate || o.by.includes(name)) continue;
-      const got = SDK_ONNX.includes(o.crate) && !enablesSdkOnnx(g.packages.get(id)) ? reachPastSdk(g, id) : reach(name);
+      const got = SDK_ONNX.includes(o.crate) ? reachSdkOnnx(g, id) : reach(name);
       if (got.has(o.crate)) breach(name, o.crate, o.why ?? `only ${o.by.join(" and ")} may link it`);
     }
   }

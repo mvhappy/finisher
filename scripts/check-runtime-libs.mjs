@@ -76,9 +76,9 @@ export function loaderUsers(doc, crates) {
 /** Where `ort::init_from` may be called: the SDK's onnx module and the analyzer binary. */
 export const ORT_LOADERS = [/^crates\/fin-plugin-sdk\/src\/onnx(\.rs|\/)/, /^crates\/fin-analyze\//];
 
-/** Where a library may be loaded by a non-literal path: the SDK's onnx module, which maps the
+/** Where a library may be loaded by a non-literal path: the SDK's onnx/library.rs, which maps the
  * ONNX Runtime library the plugin context names before `ort::init_from` opens it. */
-export const ORT_PATH_LOAD = /^crates\/fin-plugin-sdk\/src\/onnx\//;
+export const ORT_PATH_LOAD = /^crates\/fin-plugin-sdk\/src\/onnx\/library\.rs$/;
 
 /** `init_from(` call sites in a blanked Rust source: the bare name, `ort::` paths and aliases. */
 function ortLoads(blanked) {
