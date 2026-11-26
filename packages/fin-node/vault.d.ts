@@ -41,6 +41,12 @@ export interface IdentityKey {
  * `IDENTITY_MISMATCH` when its pin is not `expectedSpki`, `SECRET_CORRUPT` when it is damaged.
  */
 export declare function identityKey(vault: Vault, expectedSpki?: string): IdentityKey | undefined;
+/**
+ * Waits at most `ms` for the keychain call past its deadline that a person may be answering
+ * (#76: a Keychain dialog): `true` once none is waiting (it answered, or there is none), so
+ * opening the vault or reading the key again takes its answer without a second call.
+ */
+export declare function keychainWait(ms: number): boolean;
 /** A new identity key (`created: true`), stored nowhere: the caller records its pin, then stores it. */
 export declare function generateIdentityKey(): IdentityKey;
 /** `base64url(SHA-256(SubjectPublicKeyInfo DER))` of a P-256 PKCS#8 PEM (43 characters). */

@@ -167,6 +167,14 @@ impl Vault {
     }
 }
 
+/// Waits at most `ms` for the keychain call a person may be answering (#76,
+/// `keychain::Remembered`): `true` once none is waiting, so asking again takes its answer. The
+/// start loops on it in short slices, so a signal still stops the server.
+#[napi]
+pub fn keychain_wait(ms: u32) -> bool {
+    keychain::REMEMBERED.wait(std::time::Duration::from_millis(u64::from(ms)))
+}
+
 /// The identity key as JS sees it: the PEM (for the TLS context only), its pin, made now or not.
 #[napi(object)]
 pub struct IdentityKey {

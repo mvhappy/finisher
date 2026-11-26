@@ -476,3 +476,66 @@ fn keychain_round_trips() {
     assert!(kc.delete(&account).unwrap());
     assert_eq!(kc.get(&account).unwrap(), None);
 }
+
+/// #76: a call past its deadline is remembered, not lost: asking the same call again while it
+/// waits starts nothing (no second dialog), and once it answers (here 5 s after it started, past
+/// the 2 s deadline) the same call takes that answer, then is forgotten.
+#[test]
+fn a_late_answer_is_taken_without_a_second_call() {
+    let slot = keychain::Remembered::new();
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let call = |slot: &keychain::Remembered| {
+        let calls = calls.clone();
+        slot.call(
+            "get:env:identity",
+            keychain::DEADLINE,
+            KcError::Prompt,
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                Ok(Some(b"pem".to_vec()))
+            },
+        )
+    };
+    let t = std::time::Instant::now();
+    assert_eq!(call(&slot).unwrap_err().reason(), "keychainPrompt");
+    assert!(t.elapsed() < std::time::Duration::from_secs(3));
+    // Still waiting: the same call again starts nothing.
+    assert_eq!(call(&slot).unwrap_err().reason(), "keychainPrompt");
+    assert!(!slot.wait(std::time::Duration::from_millis(100)));
+    assert!(slot.wait(std::time::Duration::from_secs(10)), "it answers");
+    assert!(
+        slot.wait(std::time::Duration::ZERO),
+        "nothing waits once answered"
+    );
+    assert_eq!(call(&slot).unwrap(), Some(b"pem".to_vec()));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "one keychain call, one dialog"
+    );
+}
+
+/// #76: a refused dialog is the call's own error, taken like an answer: the start then fails.
+/// Another call (another key) while one is remembered runs on its own and is not remembered.
+#[test]
+fn a_late_refusal_is_the_answer_and_other_calls_run_on_their_own() {
+    let slot = keychain::Remembered::new();
+    let short = std::time::Duration::from_millis(20);
+    let denied = slot.call("probe", short, KcError::Prompt, || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Err(KcError::Other("user denied".into()))
+    });
+    assert_eq!(denied.unwrap_err().reason(), "keychainPrompt");
+    let other = slot.call("get:env:secrets-dek", short * 50, KcError::Prompt, || {
+        Ok(Some(b"dek".to_vec()))
+    });
+    assert_eq!(other.unwrap(), Some(b"dek".to_vec()));
+    assert!(slot.wait(std::time::Duration::from_secs(5)));
+    let answer = slot.call("probe", short, KcError::Prompt, || {
+        unreachable!("the remembered answer is taken")
+    });
+    assert_eq!(answer.unwrap_err().reason(), "keychainError");
+    // Forgotten once taken: nothing waits.
+    assert!(slot.wait(std::time::Duration::ZERO));
+}

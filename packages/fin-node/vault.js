@@ -38,6 +38,14 @@ export function identityKey(vault, expectedSpki) {
   return sync(() => native.identityKey(vault.native, expectedSpki ?? undefined)) ?? undefined;
 }
 
+/**
+ * Waits at most `ms` for the keychain call a person may be answering (#76): `true` once none
+ * waits, so opening the vault or reading the key again takes its answer (never a second call).
+ */
+export function keychainWait(ms) {
+  return sync(() => native.keychainWait(ms));
+}
+
 /** A new identity key, stored nowhere yet. */
 export function generateIdentityKey() {
   return sync(() => native.generateIdentityKey());

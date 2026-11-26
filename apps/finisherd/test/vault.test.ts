@@ -20,7 +20,10 @@ import { identityBox } from "../src/secrets/box.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { DEK_NAME, vaultBox } from "../src/secrets/vault-box.ts";
 import { Environment, type EnvironmentDeps } from "../src/env/descriptor.ts";
-import { effectiveMode, IDENTITY_SPKI_META, identityUnavailable, keychainMissing, keychainWarning, loadIdentity, openSecrets, openVault, SECRETS_BACKEND_META, secretsWarnings } from "../src/secrets/vault.ts";
+import {
+  effectiveMode, IDENTITY_SPKI_META, identityUnavailable, KEYCHAIN_WAIT_MS, keychainMissing, keychainWarning, type KeychainWaitIo, loadIdentity,
+  openSecrets, openSecretsAtStart, openVault, type OpenSecretsDeps, SECRETS_BACKEND_META, type ServerSecrets, secretsWarnings,
+} from "../src/secrets/vault.ts";
 import { connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
 
 const ENV = "01envenvenvenvenvenvenvenv";
@@ -310,3 +313,90 @@ describe("server.status", () => {
   });
 });
 
+
+// #76: at start a keychain call past its deadline (`keychainPrompt`, a Keychain dialog) is waited
+// on, not given up: the hint once, progress at most every 30 s, the same call's answer taken.
+describe("a start waits on a Keychain dialog", () => {
+  const prompt = () => Object.assign(new Error("the system keychain cannot be used now"), { code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainPrompt" }, finNode: true });
+  const denied = () => Object.assign(new Error("the system keychain cannot be used now"), { code: "SECRET_STORE_UNAVAILABLE", details: { reason: "keychainError" }, finNode: true });
+  const opened = { missing: undefined } as unknown as ServerSecrets;
+  const deps = {} as OpenSecretsDeps;
+  /** A fake clock that moves by each wait slice; `answers` says after how many slices the dialog is answered. */
+  function io(answerAfterMs: number): KeychainWaitIo & { lines: string[]; waits: number } {
+    let now = 0;
+    const out = {
+      lines: [] as string[],
+      waits: 0,
+      wait: (ms: number) => {
+        out.waits++;
+        now += ms;
+        return now >= answerAfterMs;
+      },
+      write: (line: string) => void out.lines.push(line),
+      now: () => now,
+      yieldNow: () => Promise.resolve(),
+    };
+    return out;
+  }
+
+  test("an answer after 5 s continues the start, with one open after it and the hint once", async () => {
+    const w = io(5_000);
+    let opens = 0;
+    const s = await openSecretsAtStart(deps, undefined, w, () => {
+      opens++;
+      if (opens === 1) throw prompt();
+      return opened;
+    });
+    expect(s).toBe(opened);
+    expect(opens).toBe(2);
+    expect(w.lines.length).toBe(1);
+    expect(w.lines[0]).toMatch(/keychainPrompt/);
+    expect(w.lines[0]).toMatch(/the server continues once it is answered/);
+  });
+
+  test("a refused dialog fails the start with the call's own error", async () => {
+    const w = io(1_000);
+    let opens = 0;
+    await expect(
+      openSecretsAtStart(deps, undefined, w, () => {
+        opens++;
+        throw opens === 1 ? prompt() : denied();
+      }),
+    ).rejects.toMatchObject({ details: { reason: "keychainError" } });
+    expect(opens).toBe(2);
+  });
+
+  test("progress at most every 30 s, and the start gives up after 10 minutes", async () => {
+    const w = io(Number.POSITIVE_INFINITY);
+    await expect(openSecretsAtStart(deps, undefined, w, () => { throw prompt(); })).rejects.toMatchObject({ details: { reason: "keychainPrompt" } });
+    const progress = w.lines.filter((l) => /still waiting for the Keychain dialog/.test(l));
+    expect(progress.length).toBe(Math.floor(KEYCHAIN_WAIT_MS / 30_000) - 1);
+    // `auto` on the keychain holding the secrets: after the cap it starts without them, as before.
+    const missing = { missing: "keychainPrompt" } as unknown as ServerSecrets;
+    expect(await openSecretsAtStart(deps, undefined, io(Number.POSITIVE_INFINITY), () => missing)).toBe(missing);
+  });
+
+  test("a signal while waiting stops the start at once", async () => {
+    const stop = new AbortController();
+    const base = io(Number.POSITIVE_INFINITY);
+    const w = {
+      ...base,
+      wait: (ms: number) => {
+        if (base.waits === 3) stop.abort(new Error("interrupted"));
+        return base.wait(ms);
+      },
+    };
+    let opens = 0;
+    await expect(openSecretsAtStart(deps, stop.signal, w, () => { opens++; throw prompt(); })).rejects.toThrow("interrupted");
+    expect(opens).toBe(1);
+    expect(base.waits).toBeLessThanOrEqual(5);
+  });
+
+  test("other errors and a keychain that answers do not wait", async () => {
+    const w = io(0);
+    await expect(openSecretsAtStart(deps, undefined, w, () => { throw denied(); })).rejects.toMatchObject({ details: { reason: "keychainError" } });
+    expect(await openSecretsAtStart(deps, undefined, w, () => opened)).toBe(opened);
+    expect(w.waits).toBe(0);
+    expect(w.lines).toEqual([]);
+  });
+});
