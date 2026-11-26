@@ -210,7 +210,7 @@ fn probe_truncated_audio_typed() {
 /// 9 since Apple's AAC files (`tests/audio_apple.rs`), 10 since #224's worker limit.
 #[test]
 fn probe_version_bumped() {
-    assert!(PROBE_VERSION > 7);
+    assert_eq!(PROBE_VERSION, 7 + 3);
 }
 
 /// MP3 rows from the fixture cache (`FIN_MEDIA_FIXTURES`): every `*.mp3` there probes as media

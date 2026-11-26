@@ -51,5 +51,5 @@ fn apple_he_aac_probes_the_sbr_rate() {
 /// `iTunSMPB` trim change the probe's output for the same bytes (10 since #224's worker limit).
 #[test]
 fn probe_version_bumped_for_apple_files() {
-    assert!(PROBE_VERSION > 8);
+    assert_eq!(PROBE_VERSION, 8 + 2);
 }
