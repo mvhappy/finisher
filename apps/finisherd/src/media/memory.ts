@@ -5,8 +5,8 @@
 // lookahead). The caps fit a source at the workers' 16 Mi-sample cap (#224): its frame reader's
 // tables (both tracks) peak at 3,264 MiB and hold 2,304 MiB, its audio reader's (the audio track
 // alone) peak at up to 1,665 MiB, so a proxy's or a render's readers of it peak near 4 GiB before
-// any decode or encode; below 24 GiB (32 GiB for the larger rule) of RAM the fraction binds and
-// such a source ends as a memory failure. `media.look` keeps 6A's `MEDIA_MEMORY` (`media.look.ts`): half the RAM up to
+// any decode or encode; below 24 GiB (32 GiB for the larger rule) of RAM the fraction binds, and
+// a job whose sources' tables pass it is refused before it runs (`media/table-memory.ts`, #224). `media.look` keeps 6A's `MEDIA_MEMORY` (`media.look.ts`): half the RAM up to
 // 6 GiB for its warm frame cache, a deviation from §14's interactive row recorded in spec §26.
 import type { MemoryRule } from "../jobs/kinds.ts";
 
