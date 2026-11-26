@@ -265,7 +265,8 @@ export const JobViewSchema = JobViewStruct.pipe(
  * group or host the caller should know is gone), 4 a job that did not succeed and the
  * result codes it carries, 5 unavailable for now (`WATCH_LAGGING`: a `jobs.watch` reader fell
  * `WATCH_BUFFER` events behind; list again, then watch again. `TOO_MANY_WATCHES`: the principal
- * already has `JOB_CALLS_MAX` `jobs.wait`/`jobs.watch` calls open; end one, then retry), 6 internal (`UNKNOWN_MESSAGE` and
+ * already has `JOB_CALLS_MAX` `jobs.wait`/`jobs.watch` calls (or `MODEL_WATCHES_MAX` `models.watch` streams)
+ * open; end one, then retry), 6 internal (`UNKNOWN_MESSAGE` and
  * `CALL_LIMIT` appear only in `reply` errors to a worker; `JOB_INPUT_INVALID`: a job's inputs fail
  * the worker's own check, a bug of the server that wrote them).
  */
