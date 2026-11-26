@@ -4,7 +4,10 @@
 //!
 //! - A registry kind has all its params (`enabled` aside, the effect's own flag): stored, else
 //!   keyframed, else the default. Numbers follow their keyframes (`effects.<fx>.<param>`, number
-//!   keyframes only) as [`NumberCurve`]s cut at the keyframes and the span's ends; enums and
+//!   keyframes only) as [`NumberCurve`]s cut at the keyframes and at the ends of the item's
+//!   whole evaluation, never at the range's (#567, as gain and pan since RENDER-9): the
+//!   planned pieces are those that meet the span, so the first may start before it and the
+//!   last end after it, and the mixer reads each from the samples the full mix does; enums and
 //!   bools are not animatable and resolve from the stored value or the default. A number param
 //!   stored with another shape plays its default.
 //! - A visual kind (on an audio clip only by import; `effect.add` refuses it) does not sound
@@ -17,16 +20,18 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
+use crate::eval::audio::pieces_meeting;
 use crate::eval::interp::{ValueType, resolve};
 use crate::eval::plan::PlanValue;
 use crate::eval::resolve::{default_value, param_name, shape_of};
-use crate::eval::segments::{NumberCurve, breakpoints};
+use crate::eval::segments::NumberCurve;
 use crate::model::{Effect, Interp, Item, Keyframe, ParamValue};
 use crate::params::{EffectDomain, ParamSpec, effect_domain, effect_specs};
 use crate::time::Rational;
 
 /// One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
-/// order; `values` are the params that do not move (enums, bools, text).
+/// order, with the pieces of the item's whole evaluation (the first may start before `from`
+/// and the last end after `to`); `values` are the params that do not move (enums, bools, text).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioEffectPlan {
@@ -51,9 +56,11 @@ pub struct ParamSegment {
 }
 
 /// The enabled audio (and unknown) effects of `item`, in its order, over `[from, to)` (the
-/// part of the item's extent being planned).
+/// part of the item's extent being planned), their numbers cut as in the item's whole
+/// evaluation over `whole` (module docs).
 pub(crate) fn effects_of(
     item: &Item,
+    whole: (Rational, Rational),
     from: Rational,
     to: Rational,
 ) -> Result<Vec<AudioEffectPlan>, CoreError> {
@@ -61,13 +68,14 @@ pub(crate) fn effects_of(
         .effects
         .iter()
         .filter(|e| e.enabled && effect_domain(&e.kind) != Some(EffectDomain::Visual))
-        .map(|e| effect_plan(item, e, from, to))
+        .map(|e| effect_plan(item, e, whole, from, to))
         .collect()
 }
 
 fn effect_plan(
     item: &Item,
     e: &Effect,
+    whole: (Rational, Rational),
     from: Rational,
     to: Rational,
 ) -> Result<AudioEffectPlan, CoreError> {
@@ -109,21 +117,26 @@ fn effect_plan(
             (ParamValue::Number(n), _) | (_, Some(ParamValue::Number(n))) => *n,
             _ => continue,
         };
-        let segments = segments(&NumberCurve::new(kfs, n, item.start)?, from, to);
+        let segments = segments(&NumberCurve::new(kfs, n, item.start)?, whole, from, to);
         plan.numbers.insert(name.to_string(), segments);
     }
     Ok(plan)
 }
 
-/// `curve` over `[from, to)`, cut at its keyframes.
-fn segments(curve: &NumberCurve, from: Rational, to: Rational) -> Vec<ParamSegment> {
-    breakpoints(from, to, curve.cuts().iter().copied())
-        .windows(2)
-        .map(|w| {
-            let piece = curve.piece(w[0], w[1]);
+/// The pieces of `curve` over `whole`, cut at its keyframes, that meet `[from, to)`.
+fn segments(
+    curve: &NumberCurve,
+    (lo, hi): (Rational, Rational),
+    from: Rational,
+    to: Rational,
+) -> Vec<ParamSegment> {
+    pieces_meeting(lo, hi, from, to, curve.cuts().iter().copied())
+        .into_iter()
+        .map(|(p, q)| {
+            let piece = curve.piece(p, q);
             ParamSegment {
-                from: w[0],
-                to: w[1],
+                from: p,
+                to: q,
                 v: piece.v,
                 interp: piece.interp,
                 u: piece.u,

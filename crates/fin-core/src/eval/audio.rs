@@ -80,7 +80,8 @@ pub struct AudioPlan {
 /// item of a nested timeline lists the nested items it sounds through in `via`, outermost
 /// first (its `item` and `track` are its own, on the nested timeline). `effects` are its
 /// enabled effects with their numbers as segments over `[from, to)`, or over
-/// `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
+/// `[preRoll.from, to)` when the item has a pre-roll, uncut by that span like `gain` and
+/// `pan` (#567).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioItem {
@@ -404,7 +405,7 @@ struct Outside {
 }
 
 /// The pieces `[p, q)` of `[lo, hi)` cut at `cuts` that meet `[a, b)`, in order.
-fn pieces_meeting(
+pub(super) fn pieces_meeting(
     lo: Rational,
     hi: Rational,
     a: Rational,
@@ -503,7 +504,7 @@ fn audio_item(
         speed: *speed,
         gain: gain_segments,
         pan: pan_segments,
-        effects: effects_of(item, pre.as_ref().map_or(a, |p| p.from), b)?,
+        effects: effects_of(item, (origin, stop), pre.as_ref().map_or(a, |p| p.from), b)?,
         pre_roll: pre,
     }))
 }
