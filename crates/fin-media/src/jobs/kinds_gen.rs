@@ -8,6 +8,8 @@
 pub mod capabilities;
 #[path = "kinds/encoder_quality.rs"]
 pub mod encoder_quality;
+#[path = "kinds/export_check.rs"]
+pub mod export_check;
 #[path = "kinds/frames.rs"]
 pub mod frames;
 #[path = "kinds/listen.rs"]
@@ -51,6 +53,7 @@ pub const KIND_VERSIONS: &[(&str, u32)] = &[
     (capabilities::NAME, capabilities::VERSION),
     (probe_deep::NAME, probe_deep::VERSION),
     (probe::NAME, probe::VERSION),
+    (export_check::NAME, export_check::VERSION),
     (proxy::NAME, proxy::VERSION),
     (thumbs::NAME, thumbs::VERSION),
     (frames::NAME, frames::VERSION),
@@ -72,6 +75,7 @@ pub const KIND_VERSIONS: &[(&str, u32)] = &[
 pub fn schema_roots(g: &mut SchemaGenerator) {
     capabilities::register_schemas(g);
     encoder_quality::register_schemas(g);
+    export_check::register_schemas(g);
     frames::register_schemas(g);
     listen::register_schemas(g);
     look::register_schemas(g);

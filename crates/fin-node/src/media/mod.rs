@@ -34,8 +34,9 @@
 //! - `Engine::prepare_render_job` (`render.rs` over `render_inputs.rs`, 6E Task 7b): the inputs
 //!   of a `media.render` at the rev preflight checked: a whole-range manifest, originals only.
 //! - `checkExportOutput`, `exportFileMatches`, `exportCommitBound`, `renderFactsDigest`
-//!   (`export_check.rs`, 6E Task 13): the host's demux of an export against its report, the
-//!   commit's idempotence check, the hook timeout's size bound, the facts digest.
+//!   (`export_check.rs` over `export_verify.rs`, 6E Task 13): the host's demux of an export
+//!   against its report, the commit's idempotence check, the hook timeout's size bound, the facts
+//!   digest.
 //! - [`CommitCancel`] (6E Task 13): a commit's cancel flag, set by the kind's hook on its
 //!   interruption.
 //! - [`cache`]: the media cache (`MediaCache`, 6B-1 Task 13): its index, commits, pins and
@@ -47,6 +48,7 @@
 mod asset_job;
 pub mod cache;
 pub mod export_check;
+mod export_verify;
 mod facts;
 pub mod frames;
 mod inputs;

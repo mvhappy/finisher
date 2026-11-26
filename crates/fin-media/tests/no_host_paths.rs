@@ -119,6 +119,7 @@ fn schemas() -> Vec<Schema> {
         s::<TestMatteProducerResult>(),
         s::<ProbeDeepParams>(),
         s::<MediaProbeParams>(),
+        s::<ExportCheckParams>(),
         s::<ProbeDeepResult>(),
         s::<ProxyParams>(),
         s::<ProxyResult>(),
