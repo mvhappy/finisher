@@ -21,7 +21,7 @@ use crate::folder::{FolderKey, SegmentStore};
 use crate::names::{SegmentName, SnapName, hash12};
 use crate::scan::{Entry, NotArrivedWhy};
 use crate::snapfile::SnapHeader;
-use crate::storage_kind::StorageKind;
+use crate::storage_kind::{DirCache, StorageKind};
 use crate::{Store, StoreError};
 
 /// A present snapshot of the branch.
@@ -97,7 +97,7 @@ pub(super) fn seg_name(s: &SegRef) -> Option<String> {
 pub(super) struct ViewPlan {
     branch: String,
     folder: Arc<dyn SegmentStore>,
-    storage: StorageKind,
+    dir_cache: DirCache,
     kind: StorageKind,
     project_id: String,
     genesis: String,
@@ -128,7 +128,7 @@ pub(super) fn plan(store: &Store, branch: &str) -> Result<ViewPlan, StoreError> 
     Ok(ViewPlan {
         branch: branch.to_string(),
         folder: store.folder.clone(),
-        storage: store.storage_kind(),
+        dir_cache: store.dir_cache(),
         kind: store.import.kind,
         project_id: store.project_id.clone(),
         genesis,
@@ -158,7 +158,7 @@ impl ViewPlan {
         let ViewPlan {
             branch,
             folder,
-            storage,
+            dir_cache,
             kind,
             project_id,
             genesis,
@@ -170,7 +170,7 @@ impl ViewPlan {
         let snap_dir = FolderKey::snapshots(&branch).map_err(|e| e.to_string())?;
         // Fresh (§3.9 Phase 1): a listing refresh where the client caches listings.
         let entries = crate::scan::Scanner::new()
-            .scan_folder_for(folder.as_ref(), storage)
+            .scan_folder_for(folder.as_ref(), dir_cache)
             .map_err(|e| format!("cannot list the project folder: {e}"))?;
         let mut segs = vec![];
         let mut snaps = vec![];

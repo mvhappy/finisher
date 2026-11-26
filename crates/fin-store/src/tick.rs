@@ -75,9 +75,11 @@
 //! highest epoch in our database belongs to another server, or `lease.json` was missing while
 //! the folder holds a segment by another writer or above our epochs, that server may have
 //! exported files our directory listing does not show yet. Then the pass that lifts the block must
-//! start at least [`dir_cache_window`] after the acquisition (monotonic): 10 s
-//! ([`DIR_CACHE_WINDOW`], the Windows SMB directory cache), or 65 s on a network share mounted
-//! by macOS ([`MACOS_DIR_CACHE_WINDOW`]). Passes before that still import.
+//! start at least the folder's directory-cache window after the acquisition (monotonic;
+//! [`Store::dir_cache`], [`DirCache::on`]): 10 s ([`DIR_CACHE_WINDOW`], the Windows SMB
+//! directory cache), 65 s on a network share mounted by macOS ([`MACOS_DIR_CACHE_WINDOW`]),
+//! or a Linux NFS mount's directory attribute timeout (the larger of `acdirmin` and
+//! `acdirmax`) plus 5 s (65 s by default). Passes before that still import.
 //!
 //! On a sync folder the block also stays while any file under `segments/` has not arrived
 //! (a placeholder, or incomplete). The window is a directory-cache bound, not a propagation
@@ -95,36 +97,24 @@ use crate::import::ImportReport;
 use crate::lease::authority::{HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope};
 use crate::lease::{Lease, LeaseLost, LeaseState, Params, describe_holder};
 use crate::status::StoreEvent;
-use crate::storage_kind::StorageKind;
+#[cfg(any(test, doc))]
+use crate::storage_kind::{DIR_CACHE_WINDOW, MACOS_DIR_CACHE_WINDOW};
+use crate::storage_kind::{DirCache, MountFacts, StorageKind};
 use crate::{Store, StoreError};
 
-/// How long a directory listing may lag behind another server's writes: the Windows SMB
-/// client's `DirectoryCacheLifetime` (10 s). Linux clients and local disks lag less.
-pub const DIR_CACHE_WINDOW: Duration = Duration::from_secs(10);
+impl Store {
+    /// The project folder's directory cache: the ordering rule's wait and whether scans
+    /// refresh listings ([`DirCache::on`] for the storage kind in use and the mount the
+    /// folder was on at open).
+    pub fn dir_cache(&self) -> DirCache {
+        DirCache::on(self.storage_kind(), &self.mount, cfg!(target_os = "macos"))
+    }
 
-/// [`DIR_CACHE_WINDOW`] on a network share mounted by macOS. smbfs caches a directory's
-/// listing for `dir_cache_min` 30 s up to `dir_cache_max` 60 s (`man nsmb.conf` defaults), for
-/// every process on the machine: a listing measured on the NAS missed another host's new
-/// segments for 30–31 s, and a verifier missed 64 of them for over 27 s. 65 s is
-/// `dir_cache_max` plus a margin for the poll that must start after it. A user's
-/// `/etc/nsmb.conf` can raise `dir_cache_max` (or turn the cache off); a raised value is
-/// not detected and puts the bound back at risk (spec §3.6, a documented limit). The
-/// listing refresh (`crate::scan`) makes the follow fast, never this rule safe: it is best
-/// effort and cannot run read-only.
-pub const MACOS_DIR_CACHE_WINDOW: Duration = Duration::from_secs(65);
-
-/// The ordering rule's wait on `kind` (module docs) on this OS.
-pub fn dir_cache_window(kind: StorageKind) -> Duration {
-    dir_cache_window_on(kind, cfg!(target_os = "macos"))
-}
-
-/// [`dir_cache_window`] as on macOS (`is_macos`) or elsewhere, apart from the `cfg` so both
-/// answers are tested on every OS ([`crate::storage_kind::slow_dir_cache_on`]).
-pub(crate) fn dir_cache_window_on(kind: StorageKind, is_macos: bool) -> Duration {
-    if crate::storage_kind::slow_dir_cache_on(kind, is_macos) {
-        MACOS_DIR_CACHE_WINDOW
-    } else {
-        DIR_CACHE_WINDOW
+    /// Test hook: replaces what the mount table said about the folder's mount at open.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn set_test_mount(&mut self, mount: MountFacts) {
+        self.mount = mount;
     }
 }
 
@@ -416,7 +406,7 @@ impl Store {
             || (missing && self.folder_has_other_writes(known));
         self.note_acquired(previous, lease.epoch(), wait);
         let now = self.ctl.now();
-        let window = dir_cache_window(self.storage_kind());
+        let window = self.dir_cache().window;
         self.ctl.gate = Gate::Pending {
             wait_until: wait.then(|| now + window),
         };
@@ -436,7 +426,7 @@ impl Store {
         match self
             .import
             .scanner
-            .scan_folder_for(self.folder.as_ref(), self.storage_kind())
+            .scan_folder_for(self.folder.as_ref(), self.dir_cache())
         {
             Ok(entries) => entries.iter().any(|e| {
                 matches!(e, crate::scan::Entry::Segment { seg, .. }
