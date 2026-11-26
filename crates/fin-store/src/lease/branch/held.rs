@@ -32,7 +32,7 @@
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::super::activity::Activity;
@@ -42,9 +42,10 @@ use super::super::folder::Acquired;
 use super::super::names;
 use super::super::record::BranchRecord;
 use super::super::registry;
-use super::super::scheduler::{Handle, Idle, LetGo, Mend, Released};
+use super::super::scheduler::{Handle, Released};
 use super::super::{LeaseLost, LeaseState, LostKind, Params, Previous};
 use super::ours::Ours;
+use super::parts::{Dropped, Parts};
 
 /// A held branch lease (module docs). Dropping it lets the lease go, released by the beat once
 /// no fence of it remains; [`BranchLease::release`] marks it released at once.
@@ -52,7 +53,7 @@ pub struct BranchLease {
     inner: Arc<Inner>,
 }
 
-struct Inner {
+pub(super) struct Inner {
     ours: Arc<Ours>,
     key: registry::Key,
     previous: Previous,
@@ -70,8 +71,8 @@ struct Inner {
     acquired: Option<Acquired>,
 }
 
-struct Status {
-    lost: Option<LeaseLost>,
+pub(super) struct Status {
+    pub(super) lost: Option<LeaseLost>,
     /// The holder's release failed its write and is handed to the table ([`BranchLease::release`]):
     /// dropping the lease lets it go to be released from the next beat on.
     retry_release: bool,
@@ -278,134 +279,6 @@ impl Drop for BranchLease {
         } else {
             inner.sched.unregister(branch, epoch);
         }
-    }
-}
-
-/// A lease dropped while held, waiting in its table for its release (module docs).
-struct Dropped {
-    ours: Arc<Ours>,
-    /// The lease's `io`: a pass's [`Mender`] may outlive the lease, mid-write, so the release
-    /// waits for it (else the mend's held record lands over the release, with no entry left).
-    io: Arc<Mutex<()>>,
-    /// Gone once neither the lease nor any fence of it remains.
-    lease: Weak<Inner>,
-    /// The branch had rows not yet exported when the lease was dropped: its record is left
-    /// unreleased.
-    unexported: bool,
-}
-
-impl LetGo for Dropped {
-    fn ready(&self) -> bool {
-        self.lease.strong_count() == 0
-    }
-
-    fn keep(&self) -> bool {
-        self.unexported
-    }
-
-    /// The release ([`Ours::release`]: its looks, the write, the claims again after it; our
-    /// own release torn is mended, #55), under the lease's I/O.
-    fn release(&self, before_write: &mut dyn FnMut()) -> Released {
-        let _io = lock(&self.io);
-        self.ours.release(before_write)
-    }
-}
-
-/// What a held lease lends its table: the repair of its own torn record for the passes (§3.5's
-/// #55 exception, [`Ours::mend_held`]) and its idle release for step 5. It shares the lease's
-/// parts, not the lease, so the table never ends up holding (and dropping) the last of a lease
-/// or of itself.
-struct Parts {
-    ours: Arc<Ours>,
-    io: Arc<Mutex<()>>,
-    status: Arc<Mutex<Status>>,
-    let_go: Arc<AtomicBool>,
-    key: registry::Key,
-    /// The branch's activity, handed at the acquisition (or by [`HeldLease::set_activity`]).
-    activity: Mutex<Activity>,
-}
-
-impl Parts {
-    fn held(&self) -> bool {
-        !self.let_go.load(Ordering::SeqCst) && lock(&self.status).lost.is_none()
-    }
-
-    /// The lease is lost to `why` (a written idle release, or a takeover found right after).
-    fn lose(&self, kind: LostKind, why: &str) {
-        self.let_go.store(true, Ordering::SeqCst);
-        let mut s = lock(&self.status);
-        if s.lost.is_none() {
-            s.lost = Some(LeaseLost::lost(kind, why));
-            registry::stopped(&self.key, self.ours.mine.epoch);
-        }
-    }
-}
-
-impl Idle for Parts {
-    fn activity(&self) -> Activity {
-        lock(&self.activity).clone()
-    }
-
-    fn stopped(&self) {
-        registry::stopped(&self.key, self.ours.mine.epoch);
-    }
-
-    /// Under `io`, so no check of the lease runs meanwhile and the store's writes (marked in
-    /// flight before their fence) are seen by `go`. Written, or overtaken by a takeover, the
-    /// lease is lost; a failed write leaves it held, its record put back (best effort). The
-    /// trust `go`'s pass stored is withdrawn before the write and again after it (`untrust`), so
-    /// a write that landed but counts as failed is found by the lease's next fence.
-    fn release(
-        &self,
-        go: &mut dyn FnMut() -> bool,
-        untrust: &mut dyn FnMut(),
-        before_write: &mut dyn FnMut(),
-    ) -> Option<Released> {
-        let _io = lock(&self.io);
-        if !self.held() || !go() || !self.held() {
-            return None;
-        }
-        untrust();
-        let done = self.ours.release(before_write);
-        untrust();
-        match done {
-            Released::Written => {
-                let idle = self.ours.params.idle_after.as_secs();
-                self.lose(
-                    LostKind::IdleReleased,
-                    &format!("released: the branch was idle for {idle} s"),
-                );
-            }
-            Released::NotOurs => {
-                self.lose(
-                    LostKind::Evidence,
-                    "taken over by another server as it was released for being idle",
-                );
-            }
-            Released::Retry => {}
-        }
-        Some(done)
-    }
-}
-
-impl Mend for Parts {
-    /// Only while the lease is held (not let go, not lost) and nothing of it looks at or writes
-    /// the record: a check or the release holding `io` may be waiting for this very pass, so a
-    /// lease busy elsewhere is left to a later pass. `own_io`: the pass's caller is the lease's
-    /// own check, which holds `io` and waits for this pass, so the mend is its own.
-    fn mend(&self, seen: &[u8], own_io: bool, before_write: &mut dyn FnMut()) -> bool {
-        let _io = if own_io {
-            None
-        } else {
-            match self.io.try_lock() {
-                Ok(g) => Some(g),
-                Err(_) => return false,
-            }
-        };
-        if self.let_go.load(Ordering::SeqCst) || lock(&self.status).lost.is_some() {
-            return false;
-        }
-        self.ours.mend_held(seen, before_write)
     }
 }
 

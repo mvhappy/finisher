@@ -51,6 +51,7 @@ use fin_core::CoreError;
 mod held;
 mod observe;
 mod ours;
+mod parts;
 mod restart;
 mod take;
 
