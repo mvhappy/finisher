@@ -8,7 +8,7 @@
 //! - **An overwrite insert past an append.** Bob's ripple append to an emptied track left
 //!   ours' position past the new end, and it followed to the old end, off `c3`, which in
 //!   alice's frame ours overwrites. A position with a span is now read back through such a
-//!   record's shifts (#724's rule for a closed range, for any covered span).
+//!   record's shifts, for any covered span (#724).
 
 use super::cases_723::{log_of, mv, passed, put, shape};
 use super::*;
@@ -18,7 +18,10 @@ use crate::common::r;
 use crate::seen_support::{lift, one};
 use fin_core::InsertMode::{Overwrite, Ripple};
 use fin_core::rebase::reasons;
-use fin_core::{DeleteMode, Edge, ItemDelete, ItemTrim, TrimMode};
+use fin_core::{
+    DeleteMode, Edge, IdAlloc, IdKind, ItemDelete, ItemTrim, Resolution, TimelineAdd, TrackAdd,
+    TrackKind, TrackRemove, TrimMode,
+};
 
 fn ripple_delete(item: &str) -> Op {
     ItemDelete {
@@ -164,5 +167,65 @@ fn an_overwrite_insert_past_an_append_over_nothing_changed_passes() {
         ],
     );
     let got = passed(&log, (0, 2), vec![put("t4", "13/30", "9/10", Overwrite)]);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+}
+
+// ---- a swept range on a track ours made ----
+
+fn track_add(id: &str, timeline: &str) -> Op {
+    TrackAdd {
+        id: id.into(),
+        timeline: timeline.into(),
+        kind: TrackKind::Video,
+        index: None,
+        name: None,
+    }
+    .into()
+}
+
+/// Bob adds a timeline with a track holding a clip, then removes that track, freeing its id.
+/// Ours (seen 0, base 2) adds a track, which takes the freed id at the base, moves `c1` onto
+/// it and trims `c1`'s end. Its swept range is on that id, which below bob's removal names
+/// his track: on a track our own transaction made, nobody else's record is, so the range is
+/// not read there. Passes, and commutes.
+#[test]
+fn a_swept_range_on_a_track_ours_made_is_not_read_below_the_base() {
+    let mut log = Log::new(base4c(&shape(vec![vec![12], vec![], vec![]], false, false)));
+    let timeline = TimelineAdd {
+        id: "$tl".into(),
+        name: "B".into(),
+        rate: crate::common::secs(30),
+        resolution: Resolution {
+            width: 1920,
+            height: 1080,
+        },
+    };
+    let bobs = vec![
+        timeline.into(),
+        track_add("$tb", "$tl"),
+        put("$tb", "0", "1", Overwrite),
+    ];
+    log.commit("bob", "r0", bobs);
+    let freed = log.head().timelines[1].tracks[0].id.clone();
+    let remove = TrackRemove {
+        track: freed.clone(),
+        with_items: true,
+    };
+    log.commit("bob", "r1", vec![remove.into()]);
+    // Ours' track takes the freed id at the base.
+    assert_eq!(MemIds::after(log.head()).next(IdKind::Track), freed);
+    let trim = ItemTrim {
+        item: "c1".into(),
+        edge: Edge::End,
+        delta: r("-1/30"),
+        mode: TrimMode::Ripple,
+        alone: false,
+    };
+    let ours = vec![
+        track_add("$t9", "tl1"),
+        mv("c1", "$t9", "0", Overwrite),
+        trim.into(),
+    ];
+    let got = passed(&log, (0, 2), ours);
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }
