@@ -118,11 +118,15 @@ pub struct LauncherProbe {
 ///   kernel 7.0 host (Landlock, no unprivileged user namespace, `FIN_REQUIRE_LANDLOCK=1`),
 ///   `cargo test -p fin-sandbox --features test-hooks` (201 passed, the Linux escape cases among
 ///   them) and the e2e claude (manual and auto, both under the launcher), hooks and sandbox steps
-///   pass; finisherd's agent, hook and sandbox tests (181 files) and `exports-pin`: 4,263 passed,
-///   12 skipped, 3 failed outside the row (`agent-command-of`'s `analysis.get`, the branch's base
-///   lacking 8C Task 20a; `agent-rpc`'s start codes where the pinned Codex is present, #792; and
-///   `agent-claude-auto`'s card wait, timed out once at host load ~11 and 26/26 three times
-///   alone, #793). `pnpm sandbox:suite` was not re-run for it.
+///   pass; finisherd's agent, hook and sandbox tests (182 files) and `exports-pin`: 4,269 passed,
+///   12 skipped, 2 failed outside the row (`agent-command-of`'s `analysis.get`, the branch's base
+///   lacking 8C Task 20a; `agent-rpc`'s start codes where the pinned Codex is present, #792);
+///   `agent-claude-auto`'s card wait timed out once in an earlier loaded run (#793), not here.
+///   `pnpm sandbox:suite` on the merged tree (same host): agent 69 denied / 0 uncontrolled /
+///   20 allowed / 2 skipped (user namespace) / 0 failed, hook 30/0/4/0/0, worker 32/0/3/0/0,
+///   plugin 30/0/5/0/0; its OS suites (escape_common 6, escape_agent_linux 12,
+///   escape_worker_linux 9, linux_landlock 12, namespace_linux 10, launcher 5, reaper_linux 6,
+///   spawner_linux 7) all ok.
 /// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
 ///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place

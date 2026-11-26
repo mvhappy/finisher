@@ -15,6 +15,7 @@ Goal: build O11 (#236) for confined Linux sessions (login PATH, home toolchains 
 
 ## Last verification
 - tsc finisherd clean; cargo test -p fin-sandbox --features test-hooks 201 passed.
-- vitest agent/hook/sandbox 181 files + exports-pin: 4263 pass, 12 skip, 3 fail outside the row
-  (agent-command-of `analysis.get`: base lacks 8C Task 20a; agent-rpc with pinned Codex #792; flaky #793).
+- vitest agent/hook/sandbox 182 files + exports-pin: 4269 pass, 12 skip, 2 fail outside the row
+  (agent-command-of `analysis.get`: base lacks 8C Task 20a; agent-rpc with pinned Codex #792).
+- pnpm sandbox:suite (reviewer, merged tree): agent 69/0/20/2/0, hook, worker, plugin 0 failed.
 - e2e claude (launcher manual+auto), hooks, sandbox: pass with FIN_REQUIRE_LANDLOCK=1.
