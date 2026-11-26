@@ -12,7 +12,7 @@
 //! MEDIA_LIMIT}` at that limit), and no worker is started.
 
 use fin_core::CoreError;
-use fin_media::jobs::ExportReport;
+use fin_media::jobs::{ExportExpect, ExportReport};
 use fin_probe::{CONTAINER_MAX_SAMPLES, FileMeta, IN_PROCESS_MAX_SAMPLES};
 use serde_json::json;
 
@@ -25,8 +25,12 @@ pub fn check(path: &std::path::Path, report: &ExportReport, cap: u64) -> Res<()>
         .metadata()
         .map_err(|e| CoreError::new("IO_ERROR", e.to_string()))?;
     let size = meta.len();
-    let Err(mut e) = fin_probe::check_export(&mut file, size, report, IN_PROCESS_MAX_SAMPLES)
-    else {
+    let Err(mut e) = fin_probe::check_export(
+        &mut file,
+        size,
+        &ExportExpect::from(report),
+        IN_PROCESS_MAX_SAMPLES,
+    ) else {
         return Ok(());
     };
     let Some(value) = fin_probe::export_limit(&e, IN_PROCESS_MAX_SAMPLES) else {
@@ -48,8 +52,8 @@ pub fn check(path: &std::path::Path, report: &ExportReport, cap: u64) -> Res<()>
     Err(CoreError::new(
         "MEDIA_LIMIT",
         format!(
-            "the export has more than {IN_PROCESS_MAX_SAMPLES} samples a track: a media worker \
-             checks it"
+            "the export has more than {IN_PROCESS_MAX_SAMPLES} samples a track, more than the \
+             server checks in process"
         ),
     )
     .with_details(json!({
@@ -59,5 +63,9 @@ pub fn check(path: &std::path::Path, report: &ExportReport, cap: u64) -> Res<()>
         "limit": d["limit"],
         "max": d["max"],
         "value": d["value"],
-    })))
+    }))
+    .with_fix(
+        "the server checks it in a media worker when it commits the export; where none runs, \
+         export a shorter range",
+    ))
 }

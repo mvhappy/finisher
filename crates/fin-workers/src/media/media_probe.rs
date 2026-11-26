@@ -138,7 +138,7 @@ pub fn run_export_check(
     fin_probe::check_export(
         &mut file,
         meta.size,
-        &p.report,
+        &p.expect,
         fin_probe::CONTAINER_MAX_SAMPLES,
     )
     .map_err(job_error)?;

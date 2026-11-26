@@ -102,6 +102,11 @@ function failureOf(job: JobView, path: string, memory: (cause: string) => FinErr
   return at(finErrorRaw(e.code, e.message, e.details, e.fix), path);
 }
 
+/** What `media.exportCheck` holds the export against: the report's facts the check reads, no free text. */
+export function exportExpect(r: ExportReport): ExportCheckParams["expect"] {
+  return { bytes: r.bytes, videoCodec: r.video.codec, size: r.size, frames: r.frames, duration: r.duration, audioCodec: r.audio.codec, rate: r.audio.rate, channels: r.audio.channels, samples: r.verify.samples };
+}
+
 /** `e` naming the export it checked as `file` (the commit's `commitError` names it relative to the job), never `path`. */
 function namedFile(e: FinError, path: string): FinError {
   const d = e.details as Record<string, unknown> | null | undefined;
@@ -174,7 +179,7 @@ export function mediaProbeWorker(deps: MediaProbeWorkerDeps): MediaProbeWorker {
         const timedOut = (details: Record<string, unknown>) =>
           finError("WAIT_TIMEOUT", "the export's check by a media worker did not end in time", { path, ...details }, "run the export again (nothing was committed)");
         if (deadline.leftMs() <= 0) return yield* Effect.fail(timedOut({}));
-        const params: ExportCheckParams = { fingerprint: refused.details.fingerprint, report };
+        const params: ExportCheckParams = { fingerprint: refused.details.fingerprint, expect: exportExpect(report) };
         const job = yield* engine.submit(owner, {
           kind: MEDIA_EXPORT_CHECK,
           params,
@@ -182,12 +187,11 @@ export function mediaProbeWorker(deps: MediaProbeWorkerDeps): MediaProbeWorker {
           host: { path } satisfies MediaProbeHost,
           ...(opts.projectId === undefined ? {} : { project: opts.projectId }),
         });
+        // The job is cancelled when its wait ends early: the deadline, or the hook interrupted.
+        const cancel = engine.cancel === undefined ? Effect.void : Effect.ignore(engine.cancel(job.id));
         const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
-          Effect.catch((e) =>
-            e.code !== "WAIT_TIMEOUT"
-              ? Effect.fail(e)
-              : Effect.flatMap(engine.cancel === undefined ? Effect.void : Effect.ignore(engine.cancel(job.id)), () => Effect.fail(timedOut({ job: job.id }))),
-          ),
+          Effect.catch((e) => (e.code !== "WAIT_TIMEOUT" ? Effect.fail(e) : Effect.flatMap(cancel, () => Effect.fail(timedOut({ job: job.id }))))),
+          Effect.onInterrupt(() => cancel),
         );
         const view = done as JobView;
         if (view.state === "succeeded") return;

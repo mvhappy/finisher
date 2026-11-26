@@ -18,7 +18,7 @@
 //   idempotence check); else the file is checked under fin-shm's rules with the cap and demuxed
 //   against the report (`checkExportOutput`: `PLAN_MISMATCH {reason: exportReport}`; a file over
 //   the in-process sample limit is checked by a cold `media.exportCheck` worker within the hook's
-//   first `EXPORT_CHECK_BUDGET_MS`, #778), the
+//   bound less the copy's share and some room, `exportCheckBudgetMs`, #778), the
 //   destination recorded for the temporaries sweep (`<server-data>/media/exports.json`), and the
 //   file renamed into place, or copied when `out/` and the destination are on two devices, never
 //   over an existing file unless `overwrite`, landing `0644 & !umask`. A volume with neither a
@@ -63,12 +63,21 @@ export const COMMIT_FLOOR_BYTES_PER_S = 10_000_000;
 /** The hook bound before the copy's share (Decision 16). */
 export const COMMIT_BASE_S = 60;
 
+/** What a commit keeps, besides the copy's share, for its steps after the export's check (#778). */
+export const EXPORT_CHECK_ROOM_MS = 15_000;
+
 /**
- * How long, from the hook's start, a worker's check of an export over the in-process sample limit
- * may take (#778): the hook's base bound less room for the rest of the commit (the copy has its
- * own share). Past it the commit fails `WAIT_TIMEOUT`; nothing is committed.
+ * How long, from the hook's start, a worker's check of an export of `bytes` over the in-process
+ * sample limit may take (#778): the hook's bound (`renderHookTimeoutS`, which scales with the
+ * export's size cap) less the copy's share of these bytes at 10 MB/s and
+ * [`EXPORT_CHECK_ROOM_MS`]; at least the base bound less that room (45 s; the bound counts the size
+ * cap, which `bytes` is at most, unless the 12 h cap cut it). Past it the commit fails
+ * `WAIT_TIMEOUT`; nothing is committed.
  */
-export const EXPORT_CHECK_BUDGET_MS = (COMMIT_BASE_S - 15) * 1000;
+export function exportCheckBudgetMs(p: RenderParams, bytes: number): number {
+  const left = renderHookTimeoutS(p) * 1000 - Math.ceil(bytes / COMMIT_FLOOR_BYTES_PER_S) * 1000;
+  return Math.max(COMMIT_BASE_S * 1000, left) - EXPORT_CHECK_ROOM_MS;
+}
 
 export interface RenderKindDeps {
   /** `<server-data>`: the jobs root, the font cache, the export record, protected from every destination. */
@@ -305,7 +314,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
       }),
     onSucceeded: (ctx) => {
       // The worker check's budget (#778) runs from the hook's start.
-      const checkBy = deadlineIn(EXPORT_CHECK_BUDGET_MS);
+      const started = Date.now();
       return Effect.gen(function* () {
         const p = ctx.job.params;
         const jobDir = jobDirs(root, ctx.job.id).job;
@@ -349,6 +358,7 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         if (confined && p.overwrite && (deps.platform ?? process.platform) === "win32" && (yield* Effect.promise(() => present(dest.path)))) {
           return yield* Effect.fail(REPLACE_UNSUPPORTED(dest.file));
         }
+        const checkBy = deadlineIn(exportCheckBudgetMs(p, report.bytes) - (Date.now() - started));
         yield* checkExport(deps.mediaProbes, from, report, extra.sizeCap, checkBy, p.projectId).pipe(Effect.mapError((e) => commitError(e, jobDir, dest.file)));
         const prior = (yield* Effect.promise(() => readExportRecord(deps.serverData))).find((e) => e.job === ctx.job.id);
         yield* Effect.tryPromise({

@@ -6976,24 +6976,24 @@
     },
     "ExportCheckParams": {
       "additionalProperties": false,
-      "description": "`media.exportCheck` v1: check the export bound as [`media_probe_input`] against `report`.",
+      "description": "`media.exportCheck` v1: check the export bound as [`media_probe_input`] against `expect`.",
       "properties": {
+        "expect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExportExpect"
+            }
+          ],
+          "description": "What the render worker's report says of the export."
+        },
         "fingerprint": {
           "description": "The in-process check's fingerprint of the export (the host checks the binding against\nit): the worker's must equal it, else the job fails `FILE_CHANGED`.",
           "type": "string"
-        },
-        "report": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/ExportReport"
-            }
-          ],
-          "description": "The render worker's report of the export."
         }
       },
       "required": [
         "fingerprint",
-        "report"
+        "expect"
       ],
       "type": "object"
     },
@@ -7003,6 +7003,76 @@
         "project"
       ],
       "type": "string"
+    },
+    "ExportExpect": {
+      "additionalProperties": false,
+      "description": "What an export's check holds the file against (`fin_probe::check_export`): the facts of the\nrender worker's report it reads, and no more (no free text the worker wrote).",
+      "properties": {
+        "audioCodec": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "bytes": {
+          "description": "The file's size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            }
+          ],
+          "description": "The video's duration, `frames / rate`."
+        },
+        "frames": {
+          "description": "The video's frames (samples, and frames presented).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "description": "The audio's sample rate and channels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "samples": {
+          "description": "The audio samples presented after the priming and padding.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Size"
+            }
+          ],
+          "description": "The encoded frame."
+        },
+        "videoCodec": {
+          "$ref": "#/$defs/VideoCodec"
+        }
+      },
+      "required": [
+        "bytes",
+        "videoCodec",
+        "size",
+        "frames",
+        "duration",
+        "audioCodec",
+        "rate",
+        "channels",
+        "samples"
+      ],
+      "type": "object"
     },
     "ExportFile": {
       "additionalProperties": false,

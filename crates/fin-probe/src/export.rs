@@ -17,7 +17,7 @@ use std::io::{BufReader, Read, Seek};
 use fin_container::Limits;
 use fin_container::demux::Demuxer;
 use fin_core::{CoreError, Rational};
-use fin_media::jobs::ExportReport;
+use fin_media::jobs::ExportExpect;
 use serde_json::{Value, json};
 
 type Res<T> = Result<T, CoreError>;
@@ -77,12 +77,12 @@ pub fn export_limit(e: &CoreError, max_samples: u32) -> Option<u64> {
         .then(|| d["value"].as_u64().unwrap_or(0).div_ceil(scale))
 }
 
-/// The checks (module docs) of the export `r` of `size` bytes, expanding at most `max_samples`
-/// samples a track.
+/// The checks (module docs) of the export `r` of `size` bytes against what its report says
+/// (`ExportExpect::from(&report)`), expanding at most `max_samples` samples a track.
 pub fn check_export<R: Read + Seek>(
     r: R,
     size: u64,
-    report: &ExportReport,
+    report: &ExportExpect,
     max_samples: u32,
 ) -> Res<()> {
     same("bytes", report.bytes, size)?;
@@ -100,7 +100,7 @@ pub fn check_export<R: Read + Seek>(
         ));
     };
     same("tracks", 0, info.ignored.len())?;
-    same("videoCodec", report.video.codec, v.params.codec)?;
+    same("videoCodec", report.video_codec, v.params.codec)?;
     same("size", report.size, v.coded)?;
     let frames = v.table.len() as u64;
     same("frames", report.frames, frames)?;
@@ -111,10 +111,10 @@ pub fn check_export<R: Read + Seek>(
         .map_err(|e| mismatch("duration", json!(report.duration), json!(e.code)))?;
     same("start", 0, start)?;
     same("duration", report.duration, shown)?;
-    same("audioCodec", report.audio.codec, ai.codec)?;
+    same("audioCodec", report.audio_codec, ai.codec)?;
     same(
         "audioFormat",
-        (report.audio.rate, report.audio.channels),
+        (report.rate, report.channels),
         (ai.sample_rate, ai.channels),
     )?;
     same("audioFormat", ai.sample_rate, a.timescale)?;
@@ -123,5 +123,5 @@ pub fn check_export<R: Read + Seek>(
         .map(|s| u64::from(s.duration))
         .sum();
     let presented = total.saturating_sub(u64::from(ai.priming) + u64::from(ai.padding));
-    same("samples", report.verify.samples, presented)
+    same("samples", report.samples, presented)
 }

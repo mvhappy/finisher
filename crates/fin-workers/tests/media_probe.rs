@@ -178,12 +178,12 @@ fn an_export_over_the_in_process_limit_is_checked_by_the_worker() {
     let fp = fin_probe::fingerprint(&path).unwrap();
     let p = ExportCheckParams {
         fingerprint: fp.clone(),
-        report: report.clone(),
+        expect: (&report).into(),
     };
     let r = check(&["media"], &path, &p);
     assert_eq!(r.result(), &serde_json::Value::Null);
     let mut other = p.clone();
-    other.report.frames -= 1;
+    other.expect.frames -= 1;
     let r = check(&["media"], &path, &other);
     let e = r.error();
     assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
@@ -201,9 +201,9 @@ fn the_worker_refuses_what_its_check_refused_before() {
     write_sample_table_mp4(&huge, fin_probe::CONTAINER_MAX_SAMPLES + 1);
     let p = |path: &Path| ExportCheckParams {
         fingerprint: fin_probe::fingerprint(path).unwrap(),
-        report: fin_media::jobs::ExportReport {
+        expect: fin_media::jobs::ExportExpect {
             bytes: std::fs::metadata(path).unwrap().len(),
-            ..report.clone()
+            ..(&report).into()
         },
     };
     let r = check(&["media"], &huge, &p(&huge));

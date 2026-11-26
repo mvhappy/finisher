@@ -5,16 +5,16 @@
 in-process limit (1 Mi a track), with no regression for exports up to 10 M samples a track.
 
 ## Status
-Done, committed: in-process check at 1 Mi; over it, `MEDIA_LIMIT {inProcessLimit}` hands the
-export to the cold `media.exportCheck` kind (worker checks at 10 M); over 10 M refused in
-process as before; worker check bounded by 45 s from the commit hook's start (WAIT_TIMEOUT,
-job cancelled).
+Done, committed: in-process check at 1 Mi; over it the cold `media.exportCheck` kind checks
+at 10 M (probe slot only, interactive priority, budget = hook bound less copy share and 15 s);
+over 10 M refused in process as before. Review of ce6c8ac26 applied (blocker + optionals).
 
 ## Next step
 Coordinator review and merge into sp4c-edit-breadth.
 
 ## Blockers/questions
-None.
+- A check that still times out fails the commit and the engine removes `out/`: no retryable
+  hook outcome exists (reported to the coordinator, not built).
 
 ## Last verification
 - cargo test -p fin-node --features test-hooks --test export_check --test render_facts: pass

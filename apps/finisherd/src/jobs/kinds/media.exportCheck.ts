@@ -10,8 +10,10 @@
 // - **The export is granted alone**: bound as the input `asset:probe` to the canonical path of
 //   the render job's `out/<outName>` (`host.path`, never in the params), whose content the
 //   materialiser checks against `params.fingerprint`; the worker refuses another (`FILE_CHANGED`).
-// - At most [`PROBE_POOL`] of these and `media.probe` run at once (the `probe` pool). One attempt;
-//   no `dedupe` (one commit asks for one check).
+// - **On a finished render's commit path** (#778 review): it takes a `probe` slot only (that pool
+//   of [`PROBE_POOL`] already bounds it, with `media.probe`), never a `cpu` one a queued render may
+//   hold for hours, and runs at `interactive` priority, so it goes before queued `asset.probe`s.
+//   One attempt; no `dedupe` (one commit asks for one check).
 import type { ExportCheckParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -29,9 +31,9 @@ export function mediaExportCheckKind(over: { readonly timeoutS?: number; readonl
     version: 1,
     family: "media",
     scopes: ["project.read"],
-    resources: ["cpu", "probe"],
+    resources: ["probe"],
     warm: false,
-    defaultPriority: "normal",
+    defaultPriority: "interactive",
     qos: "normal",
     timeoutS: over.timeoutS ?? MEDIA_PROBE_TIMEOUT_S,
     maxAttempts: 1,
