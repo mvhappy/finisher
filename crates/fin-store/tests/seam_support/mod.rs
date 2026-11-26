@@ -1,7 +1,7 @@
 //! Folders for the seam tests (`tests/folder_seam.rs`, plan Tasks 3–5): wrappers around
 //! `LocalFolder` ([`Recording`] logs every call it is given; [`Failing`] fails reads,
-//! listings and stats once armed) and [`mem_folder::MemFolder`], a second implementation. Both report the wrapped folder's root, so a store accepts them before the lease has
-//! its own seam (`OpenOptions::folder_for`).
+//! listings and stats once armed) and [`mem_folder::MemFolder`], a second implementation. The wrappers report the wrapped folder's root, so a store accepts them with the default
+//! lease authority (`OpenOptions::folder_for`).
 #![allow(dead_code)]
 
 pub mod mem_folder;
@@ -237,6 +237,17 @@ pub struct Failing {
     /// `validate` calls left before it fails; negative: never fails. Counts every call.
     validations_left: AtomicI64,
     validations: AtomicI64,
+    /// A fault on the listings under `.finisher/segments` only ([`Failing::fault_segment_listings`]).
+    segment_listings: Mutex<Option<ListingFault>>,
+}
+
+/// How [`Failing`] breaks a segment listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListingFault {
+    /// The listing fails part way: no entries, and `cut_short` set (the iterator's error).
+    CutShort,
+    /// The listing fails as a whole (`ErrorKind::Other`).
+    Fails,
 }
 
 impl Failing {
@@ -247,6 +258,30 @@ impl Failing {
             reads_only: AtomicBool::new(false),
             validations_left: AtomicI64::new(-1),
             validations: AtomicI64::new(0),
+            segment_listings: Mutex::new(None),
+        }
+    }
+
+    /// Breaks every listing of `.finisher/segments` and below (`None`: whole listings again).
+    pub fn fault_segment_listings(&self, fault: Option<ListingFault>) {
+        *self.segment_listings.lock().unwrap() = fault;
+    }
+
+    fn listing_fault<E>(
+        &self,
+        dir: &FolderKey,
+        l: io::Result<Listing<E>>,
+    ) -> io::Result<Listing<E>> {
+        let under = dir.to_string().starts_with(".finisher/segments");
+        match *self.segment_listings.lock().unwrap() {
+            Some(ListingFault::Fails) if under => {
+                Err(io::Error::other("the segment listing fails (test)"))
+            }
+            Some(ListingFault::CutShort) if under => Ok(Listing {
+                entries: Vec::new(),
+                cut_short: Some(io::Error::other("the segment listing was cut short (test)")),
+            }),
+            _ => l,
         }
     }
 
@@ -319,11 +354,11 @@ impl SegmentStore for Failing {
     }
     fn list(&self, dir: &FolderKey) -> io::Result<Listing> {
         self.check()?;
-        self.inner.list(dir)
+        self.listing_fault(dir, self.inner.list(dir))
     }
     fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>> {
         self.check()?;
-        self.inner.list_names(dir, types)
+        self.listing_fault(dir, self.inner.list_names(dir, types))
     }
     fn is_dir(&self, dir: &FolderKey) -> bool {
         (self.reads_only.load(Ordering::SeqCst) || self.check().is_ok()) && self.inner.is_dir(dir)

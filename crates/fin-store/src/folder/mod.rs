@@ -292,18 +292,46 @@ impl dyn SegmentStore + '_ {
             .collect()
     }
 
-    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none or
-    /// unreadable): an acquisition's floor (`lease::claim::highest_segment_epoch`, the same
-    /// listings, for a folder on this machine).
-    pub(crate) fn highest_segment_epoch(&self) -> u64 {
-        self.subdirs(&FolderKey::segments_root())
-            .into_iter()
-            .filter_map(|b| self.list_names(&b, false).ok())
-            .flat_map(|files| files.entries)
-            .filter(|f| f.key.is_some())
-            .filter_map(|f| crate::names::SegmentName::parse(&f.name).map(|n| n.epoch()))
-            .max()
-            .unwrap_or(0)
+    /// The highest epoch in a segment name under `.finisher/segments/*/` (0 if none): an
+    /// acquisition's floor ([`crate::lease::authority::LeaseContender`]). A listing that fails, or is
+    /// cut short, part way is an error (transient): it may have missed the highest epoch, and
+    /// a claim above a floor too low could repeat an epoch (plan Task 7, 7.2). A directory that
+    /// is not there counts as empty; a link where a directory belongs as before (0, as
+    /// [`Self::subdirs`]: the link check refuses the store's own folder I/O).
+    pub(crate) fn highest_segment_epoch(&self) -> Result<u64, crate::lease::LeaseLost> {
+        fn whole<E>(l: io::Result<Listing<E>>) -> io::Result<Vec<E>> {
+            match l {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(e) => Err(e),
+                Ok(Listing {
+                    cut_short: Some(e), ..
+                }) => Err(e),
+                Ok(l) => Ok(l.entries),
+            }
+        }
+        let partial = |e: io::Error| crate::lease::LeaseLost {
+            transient: true,
+            reason: format!("cannot list the project's segments in full: {e}"),
+        };
+        let root = FolderKey::segments_root();
+        if self.validate(std::slice::from_ref(&root)).is_err() {
+            return Ok(0);
+        }
+        let mut max = 0;
+        for b in whole(self.list_names(&root, true)).map_err(partial)? {
+            let is_dir = b.what.as_ref().is_some_and(|w| matches!(w, Ok(What::Dir)));
+            let Some(key) = b.key.filter(|_| is_dir) else {
+                continue;
+            };
+            for f in whole(self.list_names(&key, false)).map_err(partial)? {
+                if f.key.is_some()
+                    && let Some(n) = crate::names::SegmentName::parse(&f.name)
+                {
+                    max = max.max(n.epoch());
+                }
+            }
+        }
+        Ok(max)
     }
 
     /// `StoreError::io` of `key`.
