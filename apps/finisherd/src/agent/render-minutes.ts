@@ -64,11 +64,12 @@ function timelineEnd(d: RenderMinutesDeps, payload: unknown): Effect.Effect<{ re
   const ref = field(payload, "branch");
   const named = field(payload, "timeline");
   return Effect.gen(function* () {
-    const branch = yield* d.resolveBranch(projectId, typeof ref === "string" ? ref : "main");
+    const sent = typeof ref === "string" ? ref : "main";
+    const branch = yield* d.resolveBranch(projectId, sent);
     const snapshot = yield* d.snapshot(projectId, branch);
     const timelines = (field(snapshot.project, "timelines") ?? []) as ReadonlyArray<TimelineJson>;
     const tl = typeof named === "string" ? timelines.find((t) => t.id === named) : timelines[0];
-    const read: HeadRead = { projectId, branch, snapshot };
+    const read: HeadRead = { projectId, ref: sent, branch, snapshot };
     return tl === undefined ? { read } : { end: extent(tl), read };
   }).pipe(Effect.orElseSucceed(() => undefined));
 }

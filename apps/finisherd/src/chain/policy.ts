@@ -35,6 +35,8 @@ export type Outcome = { readonly allow: true; readonly guard: WriteGuard; readon
  */
 export interface HeadRead {
   readonly projectId: string;
+  /** The branch reference as the call sent it (its default when it sent none): a handler pins the read only for the same one. */
+  readonly ref: string;
   /** The branch id read. */
   readonly branch: string;
   readonly snapshot: { readonly rev: number; readonly project: unknown };
@@ -148,10 +150,15 @@ export const agentBranchLimitsExcept = (skip: (p: Principal) => boolean): Policy
 /** Agent branch limits, then protected branches (5E Decision 16). */
 export const DEFAULT_POLICIES: ReadonlyArray<PolicyRule> = [agentBranchLimits, protectedBranches];
 
+/** Whether two head reads name the same read (the same project, reference, branch and rev). */
+const sameRead = (a: HeadRead, b: HeadRead): boolean => a.projectId === b.projectId && a.ref === b.ref && a.branch === b.branch && a.snapshot.rev === b.snapshot.rev;
+
 /**
  * Runs `rules` in order: the first `deny` or `ask` wins (giving back what earlier allows took,
- * their `undo`s); the allows' guards are combined, and so are their `undo`s; the first allow's
- * head `read` is the call's.
+ * their `undo`s, and carrying no read); the allows' guards are combined, and so are their
+ * `undo`s. The allows' head `read`s are the call's when they agree; two that do not (#20: only
+ * the command rules read one today) leave the call none, logged: its handler reads the head itself,
+ * as before there was a read, never one rule's read over another's.
  */
 export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput): Effect.Effect<Outcome, FinError> {
   const undos: Effect.Effect<void>[] = [];
@@ -160,6 +167,7 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
     const deny = new Set<string>();
     let allow: Set<string> | undefined;
     let read: HeadRead | undefined;
+    let readsDisagree = false;
     for (const r of rules) {
       const o = yield* r(input);
       if (o === undefined) continue;
@@ -168,7 +176,14 @@ export function runPolicies(rules: ReadonlyArray<PolicyRule>, input: PolicyInput
         return o;
       }
       if (o.undo !== undefined) undos.push(o.undo);
-      read ??= o.read;
+      if (o.read !== undefined && !readsDisagree) {
+        if (read === undefined) read = o.read;
+        else if (!sameRead(read, o.read)) {
+          readsDisagree = true;
+          read = undefined;
+          yield* Effect.logWarning(`finisherd: ${input.tag}: the policies read different branch heads; the handler reads the head itself`);
+        }
+      }
       for (const b of o.guard.denyBranches ?? []) deny.add(b);
       const only = o.guard.allowBranches;
       if (only !== undefined) allow = allow === undefined ? new Set(only) : new Set([...allow].filter((b) => only.includes(b)));

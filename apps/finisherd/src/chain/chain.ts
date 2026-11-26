@@ -14,9 +14,8 @@
 //   6. the handler, with the resolved payload and the guard (`options.guard`), which every
 //      write passes into `fin-node` for the store to check inside its write transaction, and the
 //      branch head a policy decided on (`options.read`, #20), which it acts on instead of reading
-//      the head again; when
-//      it fails with a typed error that committed nothing (`UNCOMMITTED`), what the policy
-//      stage took for the call is given back (`Outcome.undo`: a one-time grant, 7B);
+//      the head again; when it fails with a typed error that committed nothing (`UNCOMMITTED`),
+//      what the policy stage took for the call is given back (`Outcome.undo`: a one-time grant, 7B);
 //   7. after (sub-project 7's hooks; nothing in 5A but `project.open`'s reach re-check).
 // A refusal at stages 2–5 is audited (`auth.denied`: tag, code, scope or rule, principal kind;
 // never the payload; a missing confirmation is `console.refused`) and counted in `rpc.stats`
@@ -373,7 +372,9 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     ...(c.openedProject === undefined ? {} : { openedProject: c.openedProject }),
     origin: c.origin,
     ...(c.seen === undefined ? {} : { seen: c.seen }),
-    ...(c.read === undefined ? {} : { read: c.read }),
+    // Always this call's: options a handler forwards into another chained call (the plugin
+    // host's `tx.commit`) never carry the outer call's read into it.
+    read: c.read,
   });
   /** A refusal counted in `rpc.stats` (streams too: only their refusals, review M5). */
   const counted = (tag: FinRpcTag, payload: unknown, clientId: number, headers: unknown, host?: HostCommit) =>

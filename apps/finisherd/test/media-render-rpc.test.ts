@@ -381,7 +381,7 @@ describe("the long-render rule's head (#20)", () => {
     const decide = () => Effect.runPromise(policy({ tag: "media.render", rule: ruleOf("media.render"), principal: AGENT, payload: req, projects, projectIds: [s.p.id] }));
     // The policy measures the whole timeline at rev 1 (half a second): no ask, the read carried.
     const through = await decide();
-    expect(through).toMatchObject({ allow: true, read: { projectId: s.p.id, branch: "main", snapshot: { rev: 1 } } });
+    expect(through).toMatchObject({ allow: true, read: { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 1 } } });
     // Then a commit makes the timeline end past 10 minutes (rev 2).
     await s.p.engine.commit(tx("t2", 1, [{ op: "clip.insert", id: "$c2", track: "t1", at: "700", asset: s.p.asset, sourceIn: "0", duration: "1/2" }]));
     // The render of the call let through renders rev 1, what the rule measured.
@@ -391,9 +391,29 @@ describe("the long-render rule's head (#20)", () => {
     await run(render(s.deps, agent, req));
     expect(s.submitted[1]!.params).toMatchObject({ rev: 2, to: "1401/2" });
     expect(await decide()).toMatchObject({ ask: { rule: "default.render-long-draft" } });
-    // A read of another project is not this call's: the head is read.
-    await run(render(s.deps, agent, req, { projectId: "other", branch: "main", snapshot: { rev: 1, project: null } }));
-    expect(s.submitted[2]!.params).toMatchObject({ rev: 2 });
+    // A read of another project, or of another reference than the call sent, is not this call's: the head is read.
+    const pinned = (through as { read: HeadRead }).read;
+    await run(render(s.deps, agent, req, { ...pinned, projectId: "other" }));
+    await run(render(s.deps, agent, req, { ...pinned, ref: "draft" }));
+    expect(s.submitted.slice(2).map((j) => j.params.rev)).toEqual([2, 2]);
+  });
+
+  test("render_ends_where_measured: a rev that names another state since (a rewind's reused rev) renders no unmeasured end", async () => {
+    const s = await setup();
+    const short = JSON.parse(await s.p.engine.snapshot("main")) as { rev: number; project: unknown };
+    await s.p.engine.commit(tx("t2", 1, [{ op: "clip.insert", id: "$c2", track: "t1", at: "700", asset: s.p.asset, sourceIn: "0", duration: "1/2" }]));
+    const long = JSON.parse(await s.p.engine.snapshot("main")) as { rev: number; project: unknown };
+    const req = { projectId: s.p.id, template: "av1-web", wait: false };
+    // Measured at "rev 2" holding the short timeline; rev 2 now holds the long one: the render ends at 1/2.
+    await run(render(s.deps, agent, req, { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 2, project: short.project } }));
+    expect(s.submitted[0]!.params).toMatchObject({ rev: 2, from: "0", to: "1/2" });
+    // Measured long, the rev now short: the measured end is past it, refused rather than rendered shorter or longer.
+    const e = await failure(render(s.deps, agent, req, { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 1, project: long.project } }));
+    expect(e.code).toBe("INVALID_RANGE");
+    expect(s.submitted).toHaveLength(1);
+    // A `to` the call sent is its own, pinned or not.
+    await run(render(s.deps, agent, { ...req, to: "1/3" }, { projectId: s.p.id, ref: "main", branch: "main", snapshot: { rev: 2, project: short.project } }));
+    expect(s.submitted[1]!.params).toMatchObject({ rev: 2, to: "1/3" });
   });
 });
 
