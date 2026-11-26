@@ -505,7 +505,7 @@ fn read_chunk(
             )
             .with_details(json!({ "track": track, "sample": n, "samples": samples.len() }))
         })?;
-    let max = Limits::default().max_box_bytes;
+    let max = proxy_limits().max_box_bytes;
     if s.size as u64 > max {
         return Err(
             CoreError::new("MEDIA_LIMIT", "a sample is larger than maxBoxBytes")

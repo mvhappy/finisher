@@ -124,6 +124,8 @@ describe("host calls", () => {
   test("a probe has media.probe's memory rule: it reads up to the workers' 16 Mi samples (#224)", () => {
     const s = setup();
     expect(s.registry.kind("library.probe")!.memory).toEqual(MEDIA_PROBE_MEMORY);
+    // Never warm: the worker sets its 4 GiB address-space limit only when cold.
+    expect(s.registry.kind("library.probe")!.warm).toBeFalsy();
     expect(MEDIA_PROBE_MEMORY).toEqual({ fixedMiB: 3584, sampledMiB: 5120, commitMiB: 5120 });
   });
 
