@@ -193,7 +193,7 @@ fn paper_quote_cut_echoes_words() {
         "{r}"
     );
     // The words are gone from the timeline: c1 ends before them, the right piece after.
-    let right = r["bindings"]["$cut2_0"].as_str().unwrap().to_string();
+    let right = r["bindings"]["$cut1_0"].as_str().unwrap().to_string();
     assert!(not_shown(sd, &dir, &c1, &quote(45, 46)));
     assert!(not_shown(sd, &dir, &right, &quote(45, 46)));
     assert!(try_quote(sd, &dir, &c1, &quote(38, 39)).is_ok());
@@ -249,14 +249,14 @@ fn paper_and_trims_one_transaction() {
         &[],
         vec![
             json!({ "cmd": "paper", "clip": t.id("c1"), "words": ["w:40..w:52"], "mode": "cut" }),
-            json!({ "cmd": "clip.trim", "args": { "clip": "$cut2_0", "end": "-6s" } }),
+            json!({ "cmd": "clip.trim", "args": { "clip": "$cut1_0", "end": "-6s" } }),
         ],
     ));
     assert_eq!(r["rev"], head + 1, "one commit: {r}");
     assert_eq!(r["steps"][1]["index"], 1, "{r}");
     assert_eq!(r["steps"][1]["cmd"], "clip.trim", "{r}");
-    assert_eq!(r["steps"][1]["resolved"]["clip"], "$cut2_0", "{r}");
-    let right = r["bindings"]["$cut2_0"].as_str().unwrap().to_string();
+    assert_eq!(r["steps"][1]["resolved"]["clip"], "$cut1_0", "{r}");
+    let right = r["bindings"]["$cut1_0"].as_str().unwrap().to_string();
     // Trimmed by 6 s, into its tail of words: the last are no longer shown.
     assert!(not_shown(sd, &dir, &right, "word59"));
     assert!(try_quote(sd, &dir, &right, "word53").is_ok());
