@@ -34,6 +34,9 @@ Stage 2 (a drawn frame) comes with 6F Task 16.
 - Folders: the run's project root goes under `FIN_PREVIEW_TARGET` (else the OS temp dir); the
   server data gets a short temp folder of its own, as its socket (`run/fin.sock`) must fit
   `sun_path` (103 bytes on macOS). A `TMPDIR` too deep even for that fails with a hint.
+  The open-codecs ffmpeg, the swapped Electron copy and Playwright's results go under
+  `FIN_PREVIEW_TARGET` too, else under `preview/` of the cache root (`CARGO_TARGET_DIR`, else the
+  user cache dir; `scripts/cache-root.mjs`), never inside the checkout.
 - Hosts (#593): macOS and Windows run the Chromium and Electron rows; the open-codecs Electron
   row skips off Linux until 6F Tasks 24–25. On Windows the server data's temp folder inherits
   its parent's access: a TEMP that grants another account or an AppContainer capability (some

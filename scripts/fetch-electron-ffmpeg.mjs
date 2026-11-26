@@ -6,15 +6,17 @@
 // puts that library in place of the shipped one, so the harness can run Electron twice (default
 // build, open-codecs build) without touching `node_modules`.
 //
-// `<target>` is `FIN_PREVIEW_TARGET`, else `<repo>/target` (git-ignored). Test tooling only.
+// `<target>` is `FIN_PREVIEW_TARGET`, else `preview/` under the cache root of
+// scripts/cache-root.mjs (never inside the checkout). Test tooling only.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { cacheRoot } from "./cache-root.mjs";
 
 export const repoRoot = () => resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const targetRoot = (root = repoRoot(), env = process.env) => resolve(env.FIN_PREVIEW_TARGET ?? join(root, "target"));
+export const targetRoot = (root = repoRoot(), env = process.env) => resolve(env.FIN_PREVIEW_TARGET ?? join(cacheRoot({ root, env }), "preview"));
 export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function readRecords(root = repoRoot()) {
