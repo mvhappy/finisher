@@ -205,6 +205,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "member",
         "message",
         "method",
+        "millis",
         "min",
         "minSchemaVersion",
         "mirrorOf",
