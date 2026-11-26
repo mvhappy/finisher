@@ -18,8 +18,9 @@
 //! thread, and the same call asked again gets its answer once it comes (or `keychainPrompt` while
 //! it has not), never a second call and a second dialog. The start waits on them
 //! ([`Remembered::wait`], `keychainWait` in JS). Writes and deletes stay plainly bounded and
-//! forget a remembered read of their account (its value would be stale), and once the start is
-//! over every call is plainly bounded again ([`Deadlined`]).
+//! forget a remembered read of their account (its value would be stale); one past its deadline
+//! leaves nothing waiting (`Waited::Idle`), so the start fails as before instead of writing again.
+//! Once the start is over every call is plainly bounded again ([`Deadlined`]).
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -39,9 +40,8 @@ pub enum KcError {
     /// change, or for the password of a locked keychain), though a slow or hung `securityd`
     /// (after a wake, say) times out the same way; the code cannot tell which.
     Prompt,
-    /// An error answered by a call that outlived its deadline (a remembered one): most likely
-    /// the person denied or cancelled the Keychain dialog. Still `keychainError`; only its fix
-    /// differs.
+    /// The person denied or cancelled a Keychain dialog (macOS `errSecAuthFailed` or
+    /// `errSecUserCanceled`). Still `keychainError`; only its fix differs.
     Refused(String),
     /// Anything else the backend reported.
     Other(String),
@@ -178,14 +178,18 @@ enum Held {
 }
 
 struct State {
-    /// Whether calls are remembered: only while the server starts.
-    on: bool,
+    /// How many starts are remembering (`remember`): calls are remembered while it is not 0.
+    starts: u32,
     /// Each call past its deadline by its key (`probe`, `get:<account>`).
     calls: std::collections::BTreeMap<String, Held>,
 }
 
 /// The keychain calls a person may be answering (module docs), each by its key (`probe`,
 /// `get:<account>`), so only the same call asked again takes its answer.
+///
+/// The vault's calls come from one thread (the JS main thread, synchronously), so between
+/// finding no remembered call for a key and remembering the new one no other call of that key
+/// runs; two threads asking the same key at once could each start a call (each one bounded).
 pub struct Remembered(std::sync::Mutex<State>);
 
 impl Default for Remembered {
@@ -194,20 +198,34 @@ impl Default for Remembered {
     }
 }
 
-/// The answer of a call that outlived its deadline: an error then most likely is the person
-/// refusing the dialog ([`KcError::Refused`]).
-fn late(a: Answer) -> Answer {
-    a.map_err(|e| match e {
-        KcError::Other(s) => KcError::Refused(s),
-        e => e,
-    })
+/// What [`Remembered::wait`] saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    /// A remembered call answered: asking it again takes its answer.
+    Answered,
+    /// Every remembered call still waits.
+    Waiting,
+    /// No remembered call waits: nothing a person could answer (a write past its deadline,
+    /// say), so waiting is pointless.
+    Idle,
+}
+
+impl Waited {
+    /// The word `keychainWait` answers JS with.
+    pub fn word(self) -> &'static str {
+        match self {
+            Waited::Answered => "answered",
+            Waited::Waiting => "waiting",
+            Waited::Idle => "idle",
+        }
+    }
 }
 
 /// Takes a waiting call's answer if it came: `true` when it is answered now.
 fn settle(held: &mut Held) -> bool {
     if let Held::Waiting(rx) = held {
         match rx.try_recv() {
-            Ok(a) => *held = Held::Answered(late(a)),
+            Ok(a) => *held = Held::Answered(a),
             Err(std::sync::mpsc::TryRecvError::Empty) => return false,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 *held = Held::Answered(Err(ended()));
@@ -234,7 +252,7 @@ fn spawn<T: Send + 'static>(
 impl Remembered {
     pub const fn new() -> Self {
         Remembered(std::sync::Mutex::new(State {
-            on: false,
+            starts: 0,
             calls: std::collections::BTreeMap::new(),
         }))
     }
@@ -245,13 +263,18 @@ impl Remembered {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Remembers calls past their deadline from now on (`true`, as the server starts), or no
-    /// longer (`false`, once it started or gave up): every call is forgotten then.
+    /// Remembers calls past their deadline from now on (`true`, as a start begins), or no
+    /// longer (`false`, as it ends: started or gave up). Starts nest (a count): once the last
+    /// one ends, every call is forgotten.
     #[cfg_attr(test, allow(dead_code))] // the lib's caller is called from JS only
     pub fn remember(&self, on: bool) {
         let mut s = self.state();
-        s.on = on;
-        if !on {
+        s.starts = if on {
+            s.starts.saturating_add(1)
+        } else {
+            s.starts.saturating_sub(1)
+        };
+        if s.starts == 0 {
             s.calls.clear();
         }
     }
@@ -274,7 +297,7 @@ impl Remembered {
     ) -> Answer {
         {
             let mut s = self.state();
-            if !s.on {
+            if s.starts == 0 {
                 drop(s);
                 return within(deadline, past, f);
             }
@@ -292,7 +315,7 @@ impl Remembered {
             Ok(a) => a,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 let mut s = self.state();
-                if s.on {
+                if s.starts > 0 {
                     s.calls.insert(key.to_owned(), Held::Waiting(rx));
                 }
                 Err(past)
@@ -301,10 +324,10 @@ impl Remembered {
         }
     }
 
-    /// Waits at most `limit` for any remembered call still waiting: `true` once one answered
-    /// (asking that call again takes its answer) or none waits; `false` while all still wait.
+    /// Waits at most `limit` for any remembered call still waiting ([`Waited`]). An answer
+    /// already taken, or one no call asks again, never counts.
     #[cfg_attr(test, allow(dead_code))] // the lib's caller is called from JS only
-    pub fn wait(&self, limit: std::time::Duration) -> bool {
+    pub fn wait(&self, limit: std::time::Duration) -> Waited {
         const STEP: std::time::Duration = std::time::Duration::from_millis(10);
         let end = std::time::Instant::now() + limit;
         loop {
@@ -314,18 +337,18 @@ impl Remembered {
                 for held in s.calls.values_mut() {
                     if let Held::Waiting(_) = held {
                         if settle(held) {
-                            return true;
+                            return Waited::Answered;
                         }
                         waiting = true;
                     }
                 }
                 if !waiting {
-                    return true;
+                    return Waited::Idle;
                 }
             }
             let now = std::time::Instant::now();
             if now >= end {
-                return false;
+                return Waited::Waiting;
             }
             std::thread::sleep(STEP.min(end - now));
         }
@@ -413,9 +436,29 @@ pub struct Keyring;
 fn kc_err(e: keyring::Error) -> KcError {
     match e {
         keyring::Error::NoStorageAccess(inner) => KcError::Absent(inner.to_string()),
-        keyring::Error::PlatformFailure(inner) => KcError::Other(inner.to_string()),
+        keyring::Error::PlatformFailure(inner) => {
+            if refused(os_status(&format!("{inner:?}"))) {
+                KcError::Refused(inner.to_string())
+            } else {
+                KcError::Other(inner.to_string())
+            }
+        }
         other => KcError::Other(other.to_string()),
     }
+}
+
+/// The macOS `OSStatus` in a `security-framework` error's debug form (`Error { code: -128, … }`;
+/// `keyring` boxes it as a plain error, and this crate does not depend on that one).
+pub fn os_status(debug: &str) -> Option<i32> {
+    let rest = debug.strip_prefix("Error { code: ")?;
+    let end = rest.find(|c: char| c != '-' && !c.is_ascii_digit())?;
+    rest[..end].parse().ok()
+}
+
+/// Whether `status` is a person refusing a Keychain dialog: `errSecUserCanceled` (-128, Cancel
+/// on a password prompt) or `errSecAuthFailed` (-25293, Deny on an access dialog).
+pub fn refused(status: Option<i32>) -> bool {
+    cfg!(target_os = "macos") && matches!(status, Some(-128 | -25293))
 }
 
 /// Before every keychain call: on Linux the default collection must be unlocked now (it may

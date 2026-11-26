@@ -188,12 +188,16 @@ pub fn keychain_at_start(on: bool) {
 }
 
 /// Waits at most `ms` for a keychain call a person may be answering (#76,
-/// `keychain::Remembered`): `true` once one answered or none waits, so asking again takes its
-/// answer. The start loops on it in short slices, so a signal still stops the server.
+/// `keychain::Remembered`): `answered` once one answered (asking again takes its answer),
+/// `waiting` while all still wait, `idle` when none waits (nothing to wait for). The start loops
+/// on it in short slices, so a signal still stops the server.
 #[cfg_attr(test, allow(dead_code))] // called from JS only
 #[napi]
-pub fn keychain_wait(ms: u32) -> bool {
-    keychain::REMEMBERED.wait(std::time::Duration::from_millis(u64::from(ms)))
+pub fn keychain_wait(ms: u32) -> String {
+    keychain::REMEMBERED
+        .wait(std::time::Duration::from_millis(u64::from(ms)))
+        .word()
+        .to_owned()
 }
 
 /// The identity key as JS sees it: the PEM (for the TLS context only), its pin, made now or not.

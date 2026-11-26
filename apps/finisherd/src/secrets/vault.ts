@@ -170,8 +170,9 @@ export function recoverStaged(vault: Vault, recordedSpki: string | undefined): "
     try {
       return vault.get(name);
     } catch (e) {
-      // A Keychain dialog (#76) is no unreadable entry: the start waits on it and asks again.
-      if (unavailableReason(e) === "keychainPrompt") throw e;
+      // A keychain that does not answer (a dialog, #76, waited on at start; a refused one;
+      // locked; absent) is no unreadable entry: dropping it would lose a committed key.
+      if (unavailableReason(e) !== undefined) throw e;
       // Sealed for another environment (a reset that never committed), or damaged.
       unreadable = true;
       return undefined;
@@ -348,8 +349,11 @@ const KEYCHAIN_SLICE_MS = 250;
 export interface KeychainWaitIo {
   /** Remembers keychain calls past their deadline while the start runs (fin-node `keychainAtStart`). */
   readonly remember: (on: boolean) => void;
-  /** Waits at most `ms` for a keychain call a person may be answering; `true` once one answered or none waits (fin-node `keychainWait`). */
-  readonly wait: (ms: number) => boolean;
+  /**
+   * Waits at most `ms` for a keychain call a person may be answering (fin-node `keychainWait`):
+   * `answered`, `waiting`, or `idle` when none waits (nothing to wait for).
+   */
+  readonly wait: (ms: number) => "answered" | "waiting" | "idle";
   readonly write: (line: string) => void;
   readonly now: () => number;
   /** Lets the event loop run (signals, timers) between slices. */
@@ -378,7 +382,9 @@ function unavailableReason(e: unknown): string | undefined {
  * (fin-node remembers calls during the start, `keychainAtStart`: it keeps the call running, so
  * no second call, no second dialog), saying so at most every 30 s, then opens again, taking its
  * answer: allowed, the start continues (the hint again if the next call prompts too); refused,
- * it fails as any keychain error does. It gives up after [`KEYCHAIN_WAIT_MS`] (10 min) as before
+ * it fails as any keychain error does. A `keychainPrompt` with no call waiting (a write past its
+ * deadline: writes are never remembered) fails at once as before: writing again could store a
+ * second identity key behind the first. It gives up after [`KEYCHAIN_WAIT_MS`] (10 min) as before
  * (a session that cannot show a dialog, SSH or a LaunchDaemon, must not hang for good), and
  * `signal` (SIGINT/SIGTERM interrupting the start) stops the wait at once. Elsewhere a deadline
  * is `keychainAbsent` and nothing waits.
@@ -393,6 +399,8 @@ export async function openSecretsAtStart(
   try {
     return await waitingOpen(deps, signal, io, open);
   } finally {
+    // An interrupted start stops remembering here, once the loop sees the abort (at most one
+    // 250 ms slice after the signal).
     io.remember(false);
   }
 }
@@ -422,6 +430,13 @@ async function waitingOpen(
       };
     }
     if (io.now() - started >= KEYCHAIN_WAIT_MS) return giveUp();
+    // Nothing a person could answer (a write past its deadline): fail as before the wait.
+    const first = io.wait(0);
+    if (first === "idle") return giveUp();
+    if (first === "answered") {
+      hinted = false;
+      continue;
+    }
     if (!hinted) {
       hinted = true;
       io.write(
@@ -430,7 +445,9 @@ async function waitingOpen(
       );
     }
     for (;;) {
-      if (io.wait(KEYCHAIN_SLICE_MS)) {
+      const waited = io.wait(KEYCHAIN_SLICE_MS);
+      if (waited === "idle") return giveUp();
+      if (waited === "answered") {
         // A call answered: should the next open prompt again, it is another dialog (another
         // item), so the hint is printed again.
         hinted = false;

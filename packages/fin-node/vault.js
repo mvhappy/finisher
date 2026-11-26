@@ -44,8 +44,8 @@ export function keychainAtStart(on) {
 }
 
 /**
- * Waits at most `ms` for a keychain call a person may be answering (#76): `true` once one
- * answered or none waits, so opening the vault or reading the key again takes its answer.
+ * Waits at most `ms` for a keychain call a person may be answering (#76): `answered`, `waiting`
+ * or `idle` (none waits); see `vault.d.ts`.
  */
 export function keychainWait(ms) {
   return sync(() => native.keychainWait(ms));

@@ -50,13 +50,24 @@ export declare function identityKey(vault: Vault, expectedSpki?: string): Identi
 export declare function keychainAtStart(on: boolean): void;
 /**
  * Waits at most `ms` for a keychain call past its deadline that a person may be answering
- * (#76: a Keychain dialog): `true` once one answered or none is waiting, so opening the vault
- * or reading the key again takes its answer without a second call.
+ * (#76: a Keychain dialog): `answered` once one answered (opening the vault or reading the key
+ * again takes its answer without a second call), `waiting` while all still wait, `idle` when
+ * none is remembered as waiting (a write past its deadline, say: nothing to wait for).
  */
-export declare function keychainWait(ms: number): boolean;
-/** @internal `test-hooks` builds only: a new, empty fake keychain in place of the OS one (`undefined`: the OS one again). */
+export declare function keychainWait(ms: number): "answered" | "waiting" | "idle";
+/**
+ * @internal `test-hooks` builds only: a new fake keychain in place of the OS one (`undefined`:
+ * the OS one again). The first read of each name in `slow` (and the first write of each in
+ * `slowWrites`) answers after `delayMs`, past `deadlineMs`; a slow read of a name in `deny`
+ * answers a refused dialog; `seed` maps accounts (`<envId>:<name>`) to UTF-8 values.
+ */
 export declare const keychainFakeForTest:
-  | ((fake?: { slow: string[]; delayMs: number; deadlineMs: number } | undefined | null) => void)
+  | ((
+      fake?:
+        | { slow: string[]; deny?: string[]; slowWrites?: string[]; seed?: Record<string, string>; delayMs: number; deadlineMs: number }
+        | undefined
+        | null,
+    ) => void)
   | undefined;
 /** @internal `test-hooks` builds only: the fake keychain's raw calls so far (`get:<account>`, …). */
 export declare const keychainFakeCallsForTest: (() => string[]) | undefined;

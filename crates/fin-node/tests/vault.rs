@@ -17,7 +17,7 @@ mod keychain;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use file::FileStore;
-use keychain::{Choice, KcError, Keychain, Mode, choose};
+use keychain::{Choice, KcError, Keychain, Mode, Waited, choose};
 
 const ENV: &str = "01envenvenvenvenvenvenvenv";
 
@@ -503,10 +503,12 @@ fn a_late_answer_is_taken_without_a_second_call() {
     assert!(t.elapsed() < std::time::Duration::from_secs(3));
     // Still waiting: the same call again starts nothing.
     assert_eq!(call(&slot).unwrap_err().reason(), "keychainPrompt");
-    assert!(!slot.wait(std::time::Duration::from_millis(100)));
-    assert!(slot.wait(std::time::Duration::from_secs(10)), "it answers");
-    assert!(
-        slot.wait(std::time::Duration::ZERO),
+    let ms = std::time::Duration::from_millis;
+    assert_eq!(slot.wait(ms(100)), Waited::Waiting);
+    assert_eq!(slot.wait(ms(10_000)), Waited::Answered, "it answers");
+    assert_eq!(
+        slot.wait(ms(0)),
+        Waited::Idle,
         "nothing waits once answered"
     );
     assert_eq!(call(&slot).unwrap(), Some(b"pem".to_vec()));
@@ -517,9 +519,9 @@ fn a_late_answer_is_taken_without_a_second_call() {
     );
 }
 
-/// #76: a refused dialog is the call's own error, taken like an answer (`Refused`, whose fix
-/// says the dialog was denied): the start then fails. Another call (another key) while one is
-/// remembered runs on its own.
+/// #76: a refused dialog is the call's own error, taken like an answer (the backend reports
+/// `Refused`, whose fix says the dialog was denied): the start then fails. Another call
+/// (another key) while one is remembered runs on its own.
 #[test]
 fn a_late_refusal_is_the_answer_and_other_calls_run_on_their_own() {
     let slot = keychain::Remembered::new();
@@ -527,14 +529,17 @@ fn a_late_refusal_is_the_answer_and_other_calls_run_on_their_own() {
     let short = std::time::Duration::from_millis(20);
     let denied = slot.call("probe", short, KcError::Prompt, || {
         std::thread::sleep(std::time::Duration::from_millis(300));
-        Err(KcError::Other("user denied".into()))
+        Err(KcError::Refused("user denied".into()))
     });
     assert_eq!(denied.unwrap_err().reason(), "keychainPrompt");
     let other = slot.call("get:env:secrets-dek", short * 50, KcError::Prompt, || {
         Ok(Some(b"dek".to_vec()))
     });
     assert_eq!(other.unwrap(), Some(b"dek".to_vec()));
-    assert!(slot.wait(std::time::Duration::from_secs(5)));
+    assert_eq!(
+        slot.wait(std::time::Duration::from_secs(5)),
+        Waited::Answered
+    );
     let answer = slot.call("probe", short, KcError::Prompt, || {
         unreachable!("the remembered answer is taken")
     });
@@ -544,7 +549,7 @@ fn a_late_refusal_is_the_answer_and_other_calls_run_on_their_own() {
     let fix = keychain::unavailable(&refused).fix.unwrap_or_default();
     assert!(fix.contains("denied or cancelled"), "{fix}");
     // Forgotten once taken: nothing waits.
-    assert!(slot.wait(std::time::Duration::ZERO));
+    assert_eq!(slot.wait(std::time::Duration::ZERO), Waited::Idle);
 }
 
 /// A keychain call that answers `value` after `delay`, counting every call it starts.
@@ -578,10 +583,7 @@ fn two_calls_past_their_deadline_are_both_remembered() {
     };
     assert!(ask("get:env:identity", &a, ms(200), b"pem").is_err());
     assert!(ask("get:env:secrets-dek", &b, ms(600), b"dek").is_err());
-    assert!(
-        slot.wait(std::time::Duration::from_secs(5)),
-        "identity answers"
-    );
+    assert_eq!(slot.wait(ms(5_000)), Waited::Answered, "identity answers");
     assert_eq!(
         ask("get:env:identity", &a, ms(0), b"x").unwrap(),
         Some(b"pem".to_vec())
@@ -591,16 +593,17 @@ fn two_calls_past_their_deadline_are_both_remembered() {
         ask("get:env:secrets-dek", &b, ms(0), b"x").unwrap_err(),
         KcError::Prompt
     );
-    assert!(!slot.wait(std::time::Duration::from_millis(10)));
-    assert!(
-        slot.wait(std::time::Duration::from_secs(5)),
+    assert_eq!(slot.wait(ms(10)), Waited::Waiting);
+    assert_eq!(
+        slot.wait(ms(5_000)),
+        Waited::Answered,
         "the data key answers"
     );
     assert_eq!(
         ask("get:env:secrets-dek", &b, ms(0), b"x").unwrap(),
         Some(b"dek".to_vec())
     );
-    assert!(slot.wait(std::time::Duration::ZERO), "nothing waits");
+    assert_eq!(slot.wait(ms(0)), Waited::Idle, "nothing waits");
     assert_eq!((a.load(Ordering::SeqCst), b.load(Ordering::SeqCst)), (1, 1));
 }
 
@@ -632,19 +635,25 @@ fn outside_the_start_calls_are_plainly_bounded() {
         )
         .is_err()
     );
-    assert!(
-        !slot.wait(std::time::Duration::ZERO),
-        "remembered and waiting"
-    );
+    assert_eq!(slot.wait(std::time::Duration::ZERO), Waited::Waiting);
+    // Starts nest: the inner one ending keeps remembering; the last one forgets.
+    slot.remember(true);
     slot.remember(false);
-    assert!(slot.wait(std::time::Duration::ZERO), "forgotten");
+    assert_eq!(slot.wait(std::time::Duration::ZERO), Waited::Waiting);
+    slot.remember(false);
+    assert_eq!(
+        slot.wait(std::time::Duration::ZERO),
+        Waited::Idle,
+        "forgotten"
+    );
 }
 
-/// A raw keychain whose reads of `slow` answer after a delay, counting raw calls by kind.
+/// A raw keychain whose reads and writes answer after a delay, counting raw calls by kind.
 struct SlowRaw {
     entries: std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
     delay: std::time::Duration,
     gets: AtomicUsize,
+    sets: AtomicUsize,
     probes: AtomicUsize,
 }
 
@@ -660,6 +669,8 @@ impl Keychain for SlowRaw {
         Ok(self.entries.lock().unwrap().get(account).cloned())
     }
     fn set(&self, account: &str, value: &[u8]) -> Result<(), KcError> {
+        self.sets.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.delay);
         self.entries
             .lock()
             .unwrap()
@@ -671,6 +682,16 @@ impl Keychain for SlowRaw {
     }
 }
 
+fn slow_raw(delay_ms: u64) -> std::sync::Arc<SlowRaw> {
+    std::sync::Arc::new(SlowRaw {
+        entries: Default::default(),
+        delay: std::time::Duration::from_millis(delay_ms),
+        gets: AtomicUsize::new(0),
+        sets: AtomicUsize::new(0),
+        probes: AtomicUsize::new(0),
+    })
+}
+
 /// #76 review: the chain `OsKeychain` is (`keychain::os()`: `Deadlined` over the raw keychain
 /// and a `Remembered`), with a slow fake raw keychain: during the start a re-ask of the same key
 /// reuses the in-flight call (one raw call, not two); a write forgets the remembered read, so
@@ -678,24 +699,20 @@ impl Keychain for SlowRaw {
 #[test]
 fn the_keychain_chain_reuses_the_in_flight_call_only_during_the_start() {
     let memo: &'static keychain::Remembered = Box::leak(Box::new(keychain::Remembered::new()));
-    let raw = std::sync::Arc::new(SlowRaw {
-        entries: Default::default(),
-        delay: std::time::Duration::from_millis(150),
-        gets: AtomicUsize::new(0),
-        probes: AtomicUsize::new(0),
-    });
+    let raw = slow_raw(150);
     raw.entries
         .lock()
         .unwrap()
         .insert("env:identity".into(), b"old".to_vec());
-    let kc = keychain::Deadlined::new(raw.clone(), memo, std::time::Duration::from_millis(20));
-    let past = keychain::timed_out();
+    let short = std::time::Duration::from_millis(20);
+    let kc = keychain::Deadlined::new(raw.clone(), memo, short);
+    let (past, long) = (keychain::timed_out(), std::time::Duration::from_secs(5));
     memo.remember(true);
     assert_eq!(kc.probe().unwrap_err(), past);
     assert_eq!(kc.get("env:identity").unwrap_err(), past);
     assert_eq!(kc.get("env:identity").unwrap_err(), past, "still waiting");
-    assert!(memo.wait(std::time::Duration::from_secs(5)));
-    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    assert_eq!(memo.wait(long), Waited::Answered);
+    assert_eq!(memo.wait(long), Waited::Answered);
     kc.probe().unwrap();
     assert_eq!(kc.get("env:identity").unwrap(), Some(b"old".to_vec()));
     assert_eq!(
@@ -706,13 +723,14 @@ fn the_keychain_chain_reuses_the_in_flight_call_only_during_the_start() {
     assert_eq!(raw.probes.load(Ordering::SeqCst), 1);
     // A write forgets a remembered read of its account: the next read is a new call.
     assert!(kc.get("env:identity").is_err());
-    kc.set("env:identity", b"new").unwrap();
-    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    let fast = keychain::Deadlined::new(raw.clone(), memo, long);
+    fast.set("env:identity", b"new").unwrap();
+    assert_eq!(memo.wait(long), Waited::Idle, "the stale read is forgotten");
     assert!(
         kc.get("env:identity").is_err(),
         "a new call, not the stale answer"
     );
-    assert!(memo.wait(std::time::Duration::from_secs(5)));
+    assert_eq!(memo.wait(long), Waited::Answered);
     assert_eq!(kc.get("env:identity").unwrap(), Some(b"new".to_vec()));
     assert_eq!(raw.gets.load(Ordering::SeqCst), 3);
     // After the start: plainly bounded, every ask a new raw call.
@@ -720,4 +738,40 @@ fn the_keychain_chain_reuses_the_in_flight_call_only_during_the_start() {
     assert!(kc.get("env:identity").is_err());
     assert!(kc.get("env:identity").is_err());
     assert_eq!(raw.gets.load(Ordering::SeqCst), 5);
+}
+
+/// #76 re-review: a write past its deadline at the start is never remembered, so nothing waits
+/// (`Idle`): the start gives up instead of writing again (one raw write, never a second key).
+#[test]
+fn a_write_past_its_deadline_leaves_nothing_to_wait_for() {
+    let memo: &'static keychain::Remembered = Box::leak(Box::new(keychain::Remembered::new()));
+    let raw = slow_raw(150);
+    let kc = keychain::Deadlined::new(raw.clone(), memo, std::time::Duration::from_millis(20));
+    memo.remember(true);
+    assert_eq!(
+        kc.set("env:identity", b"a").unwrap_err(),
+        keychain::timed_out()
+    );
+    assert_eq!(
+        memo.wait(std::time::Duration::from_millis(500)),
+        Waited::Idle
+    );
+    assert_eq!(raw.sets.load(Ordering::SeqCst), 1);
+    memo.remember(false);
+}
+
+/// #76 re-review: only a person refusing a dialog is `Refused`, told by its `OSStatus`.
+#[test]
+fn a_refusal_is_told_by_its_os_status() {
+    assert_eq!(
+        keychain::os_status(r#"Error { code: -128, message: "User canceled the operation." }"#),
+        Some(-128)
+    );
+    assert_eq!(keychain::os_status("Error { code: -25293 }"), Some(-25293));
+    assert_eq!(keychain::os_status("something else"), None);
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(keychain::refused(Some(-128)), mac);
+    assert_eq!(keychain::refused(Some(-25293)), mac);
+    assert!(!keychain::refused(Some(-25308)));
+    assert!(!keychain::refused(None));
 }
