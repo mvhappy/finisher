@@ -550,7 +550,7 @@ struct Closes {
     linked_mapped: usize,
     rippled: usize,
     /// Passed and excused without the exact check (appended, depends, enabled, reindexed,
-    /// renamed, copied, met): capped like the other runners' ([`EXCUSED_MAX`]).
+    /// renamed, copied, met): capped at [`CLOSE_EXCUSED_MAX`].
     excused: usize,
 }
 
@@ -622,7 +622,10 @@ fn a_passed_close_commutes_with_the_window() {
     assert!(t.checked * 1000 >= cases * CLOSED_CHECKED, "{t:?}");
     assert!(t.linked_mapped * 1000 <= cases * LINKED_MAPPED_MAX, "{t:?}");
     assert!(t.rippled * 1000 <= cases * RIPPLED_MAX + 3000, "{t:?}");
-    assert!(t.excused * 100 <= cases * EXCUSED_MAX, "{t:?}");
+    assert!(
+        t.excused * 1000 <= cases * CLOSE_EXCUSED_MAX + 3000,
+        "{t:?}"
+    );
 }
 
 /// The most, in ‰ of a run's cases, the oracle may excuse as a linked move of bob's mapped
@@ -630,6 +633,12 @@ fn a_passed_close_commutes_with_the_window() {
 /// `seen_oracle::closes::a_linked_move_onto_the_closed_track_is_linked_mapped`): measured at
 /// most 3 of 4096 close cases (0.7‰) over seeds 1-200 (#724).
 const LINKED_MAPPED_MAX: usize = 5;
+
+/// The most close cases, per mille, give or take three cases, the oracle may excuse without
+/// the exact check (appended, depends, enabled, reindexed, renamed, copied, met): their own
+/// cap, since [`EXCUSED_MAX`] (2%) sits far above them. Measured at most 1.5‰ over seeds 1-700
+/// of 4096 cases (#724).
+const CLOSE_EXCUSED_MAX: usize = 3;
 
 /// Closes the judge passed and the oracle checked exactly, in ‰ of [`run_closes`]' cases: at
 /// least this many. Measured over seeds 1-200 of 4096 cases (#724, with a closed range read
@@ -941,7 +950,7 @@ fn measure_closes() {
                 failed += 1;
                 eprintln!("FAILED closes seed {seed}: {e}");
             }
-            Ok(t) if t.excused * 100 > cases * EXCUSED_MAX => {
+            Ok(t) if t.excused * 1000 > cases * CLOSE_EXCUSED_MAX + 3000 => {
                 failed += 1;
                 eprintln!("FAILED closes seed {seed}: excused over the cap: {t:?}");
             }

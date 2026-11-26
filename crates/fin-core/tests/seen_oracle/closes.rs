@@ -516,8 +516,8 @@ fn a_later_move_of_a_mapped_member_is_linked_mapped() {
 
 /// Whether `left` and `right` differ only at or after the earliest place a `watched` item (a
 /// mapped member, an item a member's overwrite cut) takes on each of `tracks`, on either side:
-/// an item reaching past that place counts as after it, and so do the track's transitions. A
-/// track none of them lies on, on either side, is not compared (as `super::only_on`).
+/// an item reaching past that place counts as after it, and so does a transition touching one.
+/// A track none of them lies on, on either side, is not compared (as `super::only_on`).
 pub fn only_after(
     left: Option<&Project>,
     right: Option<&Project>,
@@ -550,10 +550,12 @@ pub fn only_after(
                 continue;
             };
             match from {
-                Some(f) => t.items.retain(|i| i.end().is_ok_and(|e| e <= *f)),
+                Some(f) => t.items.retain(|i| !i.end().is_ok_and(|e| e > *f)),
                 None => t.items.clear(),
             }
-            t.transitions.clear();
+            let kept: Vec<String> = t.items.iter().map(|i| i.id.clone()).collect();
+            t.transitions
+                .retain(|x| x.between.iter().all(|i| kept.contains(i)));
         }
         p
     };
