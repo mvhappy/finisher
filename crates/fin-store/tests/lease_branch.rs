@@ -681,7 +681,8 @@ fn a_held_branch_lease_is_lost_to_another_record_or_a_young_claim_above() {
         l
     };
     assert!(matches!(l.state(), LeaseState::Lost { .. }));
-    // Without a beat yet (Task 3), a branch lease self-fences at its acquisition + 2×TTL.
+    // A clock that jumps past acquisition + 2×TTL before any later beat passed: self-fenced
+    // (a beat that finishes past the deadline revives nothing; `tests/lease_beat.rs`).
     let (_t, dot) = folder();
     let l = contender(&dot, "main", ME, RUN_A, local(&c))
         .try_acquire()

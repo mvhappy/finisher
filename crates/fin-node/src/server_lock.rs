@@ -111,7 +111,7 @@ pub fn server_id(server_data: String) -> Result<String> {
     guarded(
         || {
             fin_store::server_id::server_identity(std::path::Path::new(&server_data))
-                .map(|identity| identity.id)
+                .map(|identity| identity.id().to_string())
                 .map_err(reject)
         },
         || {},
@@ -149,8 +149,8 @@ pub fn server_identity(server_data: String) -> Result<ServerIdentityReport> {
         || {
             fin_store::server_id::server_identity(std::path::Path::new(&server_data))
                 .map(|identity| ServerIdentityReport {
-                    id: identity.id,
-                    renewed: identity.renewed_reason.map(str::to_owned),
+                    id: identity.id().to_string(),
+                    renewed: identity.renewed_reason().map(str::to_owned),
                 })
                 .map_err(reject)
         },
