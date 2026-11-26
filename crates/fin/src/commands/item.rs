@@ -399,7 +399,7 @@ fn plan_move(b: &mut Builder<'_>, a: &MoveArgs) -> Result<Value, CoreError> {
     let item = b.id(&a.item);
     let (_, track, it) = addr::item(&b.work, &item)?;
     let clip = it.kind_name() == "clip";
-    let target_ref = a.track.clone().unwrap_or_else(|| track.id.clone());
+    let target_ref = (a.track.clone()).unwrap_or_else(|| b.placeholder_of(&track.id));
     let target = b.id(&target_ref);
     let to = match a.to.strip_prefix("after:") {
         Some(other) => format!("after:{}", b.id(other)),
@@ -497,7 +497,7 @@ fn plan_unlink(b: &mut Builder<'_>, a: &UnlinkArgs) -> Result<Value, CoreError> 
             );
         };
         let items = in_group(&link);
-        (link, items)
+        (b.placeholder_of(&link), items)
     };
     b.push(
         ItemUnlink {
