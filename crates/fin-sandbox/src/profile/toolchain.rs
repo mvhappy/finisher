@@ -1,17 +1,22 @@
 //! The user's own toolchains in the `agent` profile (owner answer O11, 2026-11-18, spec 7
 //! §8.6.5: "the CLI process gets the user's login `PATH`; `~/.npm`, `~/.cache` and the tool
-//! shims are readable"). `finisherd` resolves the login `PATH` and adds what this answers to a
-//! session's `toolchains`: read-only roots, never the home and never a denied path.
+//! shims are readable"; of `~/.cache` only the toolchains' named caches, owner 2026-11-26).
+//! `finisherd` resolves the login `PATH` and adds what this answers to a session's
+//! `toolchains`: read-only roots, never the home and never a denied path.
 //!
 //! The candidates are `data/<os>/toolchain-home.txt` under the home and every absolute entry of
 //! the login `PATH`, each with its links resolved (a grant through a link is refused by
 //! Landlock), plus, for a resolved entry named `bin`, its parent (an install root:
 //! `…/node/26.13.0/bin`'s `lib/node_modules` holds `npm`), unless that parent is a top-level
-//! directory (`/usr`, `/snap`). A candidate is dropped, never refused, when it does not exist,
-//! lies in a denied path of the profile (`agent_deny_read`: server data, the sensitive home
-//! paths), or is or holds the home, the project folder, a library root or a denied path
-//! (`deny_read` takes out only the listed paths, so `~/.local` would grant everything beside
-//! `~/.local/share/keyrings`). So the result always passes `agent_on`'s toolchain checks.
+//! directory (`/usr`, `/snap`) or lies in a home (`/home`, `/var/home`, `/root`, the user's)
+//! outside the home list's trees: `~/go/bin` grants itself, never `~/go` with its sources, and
+//! another user's `~/bin` never that home (review B2). A candidate is dropped, never refused,
+//! when it does not exist, lies in a denied path of the profile (`agent_deny_read`: server data,
+//! the sensitive home paths), or is or holds the home, the project folder, a library root or a
+//! denied path (`deny_read` takes out only the listed paths, so `~/.local` would grant everything
+//! beside `~/.local/share/keyrings`); each of those is compared both as named and where its links
+//! lead, so a stow-style `~/.ssh` linked into `~/dotfiles` keeps `~/dotfiles` out (review B3).
+//! So the result always passes `agent_on`'s toolchain checks.
 //! Linux only: macOS's and Windows's rows are not in `READY`, and their lists come with them.
 
 use std::path::{Component, Path, PathBuf};
@@ -36,28 +41,61 @@ pub fn user_toolchains_with(
     if os != Os::Linux {
         return Vec::new();
     }
-    let deny = agent_deny_read(os, i);
-    let mut guarded: Vec<&Path> = deny.iter().map(PathBuf::as_path).collect();
-    guarded.extend([i.home.as_path(), i.project_dir.as_path()]);
-    guarded.extend(i.library_roots.iter().map(PathBuf::as_path));
+    // Each path as given and where its links lead: a denied `~/.ssh` that is a link into the
+    // user's dotfiles is denied there too (review B3).
+    let both = |v: Vec<PathBuf>| -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = v
+            .into_iter()
+            .flat_map(|p| {
+                let real = canonical(&p);
+                std::iter::once(p).chain(real)
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    let deny = both(agent_deny_read(os, i));
+    let mut guarded = deny.clone();
+    guarded.extend(both(
+        [i.home.clone(), i.project_dir.clone()]
+            .into_iter()
+            .chain(i.library_roots.iter().cloned())
+            .collect(),
+    ));
     let keep = |p: &Path| {
         p.is_absolute()
             && !deny.iter().any(|d| p.starts_with(d))
             && !guarded.iter().any(|g| g.starts_with(p))
     };
-    let home = crate::data::toolchain_home(os)
+    let listed: Vec<PathBuf> = crate::data::toolchain_home(os)
         .into_iter()
-        .map(|rel| rel.split('/').fold(i.home.clone(), |p, c| p.join(c)));
+        .map(|rel| rel.split('/').fold(i.home.clone(), |p, c| p.join(c)))
+        .collect();
+    // Where an install root may not come from a `bin`'s parent: any home (review B2), except
+    // inside the home list's own trees.
+    let homes = both(
+        HOMES
+            .iter()
+            .map(PathBuf::from)
+            .chain([i.home.clone()])
+            .collect(),
+    );
+    let trees = both(listed.clone());
+    let parent_ok = |root: &Path| {
+        !homes.iter().any(|h| root.starts_with(h)) || trees.iter().any(|t| root.starts_with(t))
+    };
     let given = path
         .iter()
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir));
     let mut out: Vec<PathBuf> = Vec::new();
-    for p in home.chain(given) {
+    for p in listed.iter().cloned().chain(given) {
         let Some(real) = canonical(&p) else {
             continue;
         };
         if let Some(root) = install_root(&real)
+            && parent_ok(&root)
             && keep(&root)
         {
             out.push(root);
@@ -72,6 +110,11 @@ pub fn user_toolchains_with(
     out.retain(|p| !all.iter().any(|q| q != p && p.starts_with(q)));
     out
 }
+
+/// The folders that hold users' homes: no `bin` below them grants its parent (review B2), since
+/// that parent is a home or a folder in one (`~/go` with its sources, `~/dotfiles`, another
+/// user's home). The user's own home, wherever it is, counts too.
+const HOMES: [&str; 3] = ["/home", "/var/home", "/root"];
 
 /// The parent of a `bin` directory, unless it is `/` or a top-level directory.
 fn install_root(p: &Path) -> Option<PathBuf> {
@@ -134,7 +177,10 @@ mod tests {
             ("/h/.local/share/mise", "/h/.local/share/mise"),
             ("/h/.cargo/bin", "/h/.cargo/bin"),
             ("/h/.npm", "/h/.npm"),
+            // `~/.cache` itself is never granted (owner, 2026-11-26): only its named caches.
             ("/h/.cache", "/h/.cache"),
+            ("/h/.cache/pnpm", "/h/.cache/pnpm"),
+            ("/h/.nvm", "/h/.nvm"),
             // mise's `lts` link, an nvm install, a plain `~/bin`, a system entry, a tool under /opt.
             (
                 "/h/.local/share/mise/installs/node/lts/bin",
@@ -187,7 +233,7 @@ mod tests {
             strs(&got),
             [
                 // `~/.cargo` holds its credentials and `~/.local` the keyrings: their `bin` only.
-                "/h/.cache",
+                "/h/.cache/pnpm",
                 "/h/.cargo/bin",
                 // `~/.config` holds `gh`'s and gcloud's sign-ins: its `bin` alone.
                 "/h/.config/bin",
@@ -195,7 +241,8 @@ mod tests {
                 // mise's whole tree covers its installs; nvm's install root, not its `bin` alone.
                 "/h/.local/share/mise",
                 "/h/.npm",
-                "/h/.nvm/versions/node/v22",
+                // nvm's whole tree, from the home list, covers its installs.
+                "/h/.nvm",
                 // `~/bin`'s parent is the home: the entry alone.
                 "/h/bin",
                 // Inside a library root (already read): kept; its parent is the root itself.
@@ -215,6 +262,81 @@ mod tests {
             i.toolchains = user_toolchains_with(Os::Linux, &i, &path, &fs);
             for_os::agent(Os::Linux, &i).unwrap();
         }
+    }
+
+    /// A login `PATH` entry named `bin` under a home grants itself alone, never its parent
+    /// (review B2): `~/go` holds `~/go/src`, `~/dotfiles` and `~/code` hold anything, and another
+    /// user's `~/bin` would grant that user's home. A system prefix keeps its install root.
+    #[test]
+    fn a_bin_under_a_home_grants_itself_alone() {
+        let fs = fs(&[
+            ("/h/go/bin", "/h/go/bin"),
+            ("/h/dotfiles/bin", "/h/dotfiles/bin"),
+            ("/h/code/tool/bin", "/h/code/tool/bin"),
+            ("/home/other/bin", "/home/other/bin"),
+            ("/home/other/app/bin", "/home/other/app/bin"),
+            // A link from a system prefix into the home is judged where it leads.
+            ("/opt/mine/bin", "/h/Documents/mine/bin"),
+            ("/usr/local/bin", "/usr/local/bin"),
+            ("/opt/x/bin", "/opt/x/bin"),
+        ]);
+        let path: Vec<String> = [
+            "/h/go/bin",
+            "/h/dotfiles/bin",
+            "/h/code/tool/bin",
+            "/home/other/bin",
+            "/home/other/app/bin",
+            "/opt/mine/bin",
+            "/usr/local/bin",
+            "/opt/x/bin",
+        ]
+        .map(String::from)
+        .to_vec();
+        let got = user_toolchains_with(Os::Linux, &input(Harness::Codex), &path, &fs);
+        assert_eq!(
+            strs(&got),
+            [
+                "/h/Documents/mine/bin",
+                "/h/code/tool/bin",
+                "/h/dotfiles/bin",
+                "/h/go/bin",
+                "/home/other/app/bin",
+                "/home/other/bin",
+                "/opt/x",
+                "/usr/local",
+            ],
+            "{got:?}"
+        );
+    }
+
+    /// A denied path that is a link (stow-style dotfiles) is denied where it leads too, both as
+    /// a place a candidate lies in and as one it holds (review B3).
+    #[test]
+    fn a_denied_path_behind_a_link_is_denied_where_it_leads() {
+        let fs = fs(&[
+            ("/h/.npmrc", "/h/dotfiles/npm/.npmrc"),
+            ("/h/.ssh", "/h/dotfiles/ssh"),
+            ("/h/dotfiles/npm", "/h/dotfiles/npm"),
+            ("/h/dotfiles/ssh/bin", "/h/dotfiles/ssh/bin"),
+            ("/h/dotfiles/tools", "/h/dotfiles/tools"),
+            // A home-list entry linked into the dotfiles that hold a secret.
+            ("/h/.config/mise", "/h/dotfiles"),
+        ]);
+        let path: Vec<String> = ["/h/dotfiles/npm", "/h/dotfiles/ssh/bin", "/h/dotfiles/tools"]
+            .map(String::from)
+            .to_vec();
+        let i = input(Harness::Codex);
+        let got = user_toolchains_with(Os::Linux, &i, &path, &fs);
+        assert_eq!(strs(&got), ["/h/dotfiles/tools"], "{got:?}");
+    }
+
+    /// The home list names toolchain caches one by one, never `~/.cache` itself (owner,
+    /// 2026-11-26): it holds browser profiles, sign-in tokens and other programs' state.
+    #[test]
+    fn the_home_list_names_caches_never_the_whole_cache() {
+        let list = crate::data::toolchain_home(Os::Linux);
+        assert!(!list.contains(&".cache"), "{list:?}");
+        assert!(list.iter().any(|e| e.starts_with(".cache/")), "{list:?}");
     }
 
     #[test]
