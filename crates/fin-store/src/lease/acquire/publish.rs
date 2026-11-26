@@ -47,7 +47,7 @@ use crate::{fsio, names};
 /// record holds the name. An error means our record is not in place: a publish reported as
 /// failed that did land (a lost reply) is recognised by reading the record back. The temp
 /// file is removed on every path but a crash; [`remove_temps`] sweeps those.
-pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(in crate::lease) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     #[cfg(any(test, feature = "test-hooks"))]
     if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
@@ -65,7 +65,11 @@ pub(super) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result
 
 /// Replaces the empty `lease.json` at `path` (judged stale, re-read empty) by `bytes`: staged
 /// whole and renamed over it (module docs).
-pub(super) fn replace_placeholder(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(in crate::lease) fn replace_placeholder(
+    dir: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     let moved = move_over(&tmp, path, bytes);
     let _ = std::fs::remove_file(&tmp);
@@ -212,7 +216,7 @@ fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
 /// Best effort, once we hold the lease: removes temp files in `dir` left by a
 /// [`create_record`] that crashed. Only that writes temp files directly in `.finisher/`, and
 /// with `lease.json` in place any creation still in progress fails anyway.
-pub(super) fn remove_temps(dir: &Path) {
+pub(in crate::lease) fn remove_temps(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

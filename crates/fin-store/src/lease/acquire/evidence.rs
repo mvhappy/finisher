@@ -5,7 +5,8 @@
 use std::time::Instant;
 
 use super::super::Params;
-use super::super::record::LeaseRecord;
+use super::super::beat::Beat;
+use super::super::record::{BranchRecord, LeaseRecord};
 
 /// What is now in the folder, since when (monotonic) it has been seen unchanged, and since
 /// when it has been seen stale.
@@ -23,6 +24,11 @@ pub(in crate::lease) enum Fingerprint {
     Record(LeaseRecord),
     Claims(Vec<u64>),
     Placeholder(Vec<u64>),
+    /// A branch's record and the beat of the server it names, if any (spec 4 §4.9.3): a live
+    /// holder's beat moves every 5 s, so this changes and the evidence starts over.
+    Branch(BranchRecord, Option<Beat>),
+    /// A branch's record whose server beats under another run (it restarted).
+    DeadRun(BranchRecord, String),
 }
 
 /// What [`judge`] decided.
@@ -49,20 +55,7 @@ pub(in crate::lease) fn judge(
     counts: bool,
     age: Option<i64>,
 ) -> Judged {
-    let ev = match slot.take() {
-        Some(e)
-            if e.seen == seen && at.saturating_duration_since(e.last_at) <= p.stale_after * 2 =>
-        {
-            Evidence { last_at: at, ..e }
-        }
-        _ => Evidence {
-            seen,
-            first_seen: at,
-            stale_since: None,
-            last_at: at,
-        },
-    };
-    let ev = slot.insert(ev);
+    let ev = observed(slot, p, seen, at);
     if !counts {
         // Undecided this round: keep what was seen before.
         return Judged::Held(if ev.stale_since.is_some() {
@@ -84,4 +77,47 @@ pub(in crate::lease) fn judge(
     } else {
         Judged::Held("STALE_UNCONFIRMED")
     }
+}
+
+/// A branch's record whose server beats under another run (`seen` is
+/// [`Fingerprint::DeadRun`]; spec 4 §4.9.3 "Liveness"): its holder restarted and has the first
+/// chance to re-take it, so it is held until this contender has seen the same record and
+/// the same new run for [`Params::min_unchanged`] (self-fence + beat, 25 s) on its own
+/// monotonic clock, and stale from then. No server time is involved: the beat is live.
+pub(in crate::lease) fn judge_dead_run(
+    slot: &mut Option<Evidence>,
+    p: &Params,
+    seen: Fingerprint,
+    at: Instant,
+) -> Judged {
+    let ev = observed(slot, p, seen, at);
+    if at.saturating_duration_since(ev.first_seen) >= p.min_unchanged {
+        Judged::Stale
+    } else {
+        Judged::Held("STALE_UNCONFIRMED")
+    }
+}
+
+/// `slot` after this round's look: kept while `seen` is unchanged and the last look recent
+/// (2 × stale-after), else started over.
+fn observed<'a>(
+    slot: &'a mut Option<Evidence>,
+    p: &Params,
+    seen: Fingerprint,
+    at: Instant,
+) -> &'a mut Evidence {
+    let ev = match slot.take() {
+        Some(e)
+            if e.seen == seen && at.saturating_duration_since(e.last_at) <= p.stale_after * 2 =>
+        {
+            Evidence { last_at: at, ..e }
+        }
+        _ => Evidence {
+            seen,
+            first_seen: at,
+            stale_since: None,
+            last_at: at,
+        },
+    };
+    slot.insert(ev)
 }

@@ -72,10 +72,10 @@ use std::time::Instant;
 
 use fin_core::CoreError;
 
-mod evidence;
+pub(super) mod evidence;
 mod missing;
 mod own_lost;
-mod publish;
+pub(super) mod publish;
 mod take;
 
 use super::clock::{ProbeSample, ServerClock};
@@ -380,7 +380,11 @@ impl Contender {
             }
             Seen::Valid(r) => {
                 if r.server_id == self.server_id {
-                    match registry::lookup(&registry::key(&self.dir, &self.server_id), &r) {
+                    match registry::lookup(
+                        &registry::key(&self.dir, &self.server_id),
+                        &r.server_id,
+                        r.epoch,
+                    ) {
                         Mine::Live => {
                             self.evidence = None;
                             return Ok(Verdict::Held {

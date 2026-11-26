@@ -132,7 +132,7 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
 
 **Files:** `lease/authority.rs` (354: `LeaseScope::Branch(String)`; `FolderLeaseAuthority` dispatches on scope), `lease/acquire/mod.rs` (598: split first — the staleness evidence to `acquire/evidence.rs`), `lease/acquire/take.rs` (252), `lease/acquire/own_lost.rs`, `lease/claim.rs` (per-branch claims, the per-branch segment floor), `lease/registry.rs` (`Key` gains the branch), `lease/previous.rs`; tests `tests/lease_branch.rs` (new).
 
-- [ ] **Failing tests** (§4.9.6 "contender unit tests per branch", on a temp folder with `FakeClock`):
+- [x] **Failing tests** (§4.9.6 "contender unit tests per branch", on a temp folder with `FakeClock`):
   - **free:** no record, no claims → acquired at `base + 1`, `base` = max(the branch's record, its claims, the epochs of `segments/<b>/` names, the last epoch this process held for `b`; Task 13 adds the database's `lease_branches` row);
   - **held:** record `(S, run r, e)`, S's beat names `r` and is fresh → `HeldElsewhere {holder, epoch}`;
   - **stale by beat:** S's beat unchanged and older than 45 s (300 s sync) over two rounds ≥ 5 s apart and seen identical for 25 s → taken on local/network storage; `Stale` and only `--confirm` on sync;
@@ -141,8 +141,16 @@ Line numbers at `c6587f94e`, under `crates/fin-store/src/` unless stated.
   - **released:** free on local/network; on sync only its releaser re-takes without `--confirm`;
   - claims of two branches never compete (concurrent takes of `a` and `b` both succeed at their own `base + 1`); one branch's damaged record leaves the other's acquisition unaffected;
   - `LeaseScope::Project` is unchanged (the store still uses it until Task 5a).
-- [ ] **Implement.** The contender reads `leases/<b>.json`, the branch's claims and the beat of the server the record names. Its floor callback is per branch (`highest_segment_epoch` over `segments/<b>/` only, through `SegmentStore`, with Task 7's fallible floor rules). The store is not touched.
-- [ ] **Done:** `cargo test -p fin-store --test lease_branch`, `--lib lease::authority`, and the lease regression set.
+- [x] **Implement.** The contender reads `leases/<b>.json`, the branch's claims and the beat of the server the record names. Its floor callback is per branch (`highest_segment_epoch` over `segments/<b>/` only, through `SegmentStore`, with Task 7's fallible floor rules). The store is not touched.
+- [x] **Done:** `cargo test -p fin-store --test lease_branch`, `--lib lease::authority`, and the lease regression set.
+
+**Built notes (Task 2).**
+- *Split first:* `acquire/evidence.rs` holds the evidence and a free `judge` over it, shared by both contenders; it adds `judge_dead_run` (the same record and new run seen for `min_unchanged`, monotonic only).
+- *The contender* is `lease/branch/` (`BranchContender`, `BranchLease`), beside `acquire/`, not a generalised `Contender`: the project path is untouched but for the registry and record-read refactors below. Ids are `names::own_id`; the probe is `lease.probe-<hash>`; `run` is `branch::process_run()` (`with_run` for tests and harnesses). The contender creates `leases/` (never `.finisher/`). A beat that cannot be read as one makes the round not count (not "missing beat").
+- *Authority:* `LeaseScope::Branch(String)`; `FolderLeaseAuthority::for_project(id)` gives it the project id the device hash needs; without it, or for a name that is not a branch id, the branch contender refuses (`Lost`/`UNAVAILABLE`) and writes nothing. `observe(Branch(b))` is `leases/<b>.json` existing.
+- *Held lease (until Tasks 3–5):* not renewed, so it self-fences at acquisition + 2×TTL and others judge it by its `stampServerMs`; `check` is the project's two looks over the branch's own files; `check_recent` always checks fully; `release` writes `released` once, no retry.
+- *Shared pieces:* `claim::{list_in, remove_in, remove_below_in}`, `claim::highest_branch_segment_epoch` (the contender's own floor when asked without one) and `SegmentStore::highest_branch_segment_epoch` (the store's, for Task 6); `record::Seen<R>` with `read_as`/`read_branch_settled`; `registry::Key` gains the branch and its entry keeps the server id only (`registry::wrote` went: `lookup` compared nothing else). Our own record under another run is judged like anyone's until Task 3's shortcut.
+- *Gate:* `tests/folder_io_gate.rs` lists the branch module's own lease I/O (class `Lease`) and the renamed claim functions.
 
 ## Task 3: the beat and the scheduler thread per open project
 
