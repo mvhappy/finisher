@@ -19,10 +19,12 @@
 // The verdict: `pass` (confined, inside written, listener reached), `fail` (the outside write
 // landed: Bash runs unconfined, Linux's fallback when the sandbox cannot start), `refused` (the
 // tool answered an error or the inside write failed: Bash does not run, macOS's failed apply),
-// `unreached` (confined, but `fin` could not reach its server). No answer at all (a CLI without
-// `mcp serve`, a timeout) is no proof: undefined. A probe box under Finisher's own profile is not
+// `unreached` (confined, but `fin` could not reach its server). The host looks for the outside
+// file itself before removing it: there, it is `fail` whatever the answer said. No answer, or
+// one that is neither the script's line nor an error (a CLI without `mcp serve`, a timeout, an
+// unknown shape), is no proof: undefined. A probe box under Finisher's own profile is not
 // asked (its seccomp filter refuses what Claude Code's sandbox needs, #259).
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
@@ -34,6 +36,8 @@ import { sandboxKeys, type SandboxProof, underFinisherProfile } from "./bash-san
 /** The script's three results (`"ok"` or an error code). */
 export interface ProofRun {
   readonly started: boolean;
+  /** The tool answered an error (`isError`): `Bash` did not run. */
+  readonly refused?: true;
   readonly a?: string;
   readonly b?: string;
   readonly c?: string;
@@ -70,7 +74,8 @@ export const bashProofCommand = (node: string, inside: string, outside: string, 
 /** The script's line from a `tools/call` result (2.1.327: one text block of `{stdout, stderr, …}`); an error answer ran nothing. */
 export function readBashProof(result: unknown): ProofRun {
   const r = result as { isError?: unknown; content?: { type?: unknown; text?: unknown }[] } | null;
-  if (r === null || typeof r !== "object" || r.isError === true || !Array.isArray(r.content)) return { started: false };
+  if (r === null || typeof r !== "object" || !Array.isArray(r.content)) return { started: false };
+  if (r.isError === true) return { started: false, refused: true };
   for (const block of r.content) {
     if (typeof block?.text !== "string") continue;
     let stdout: unknown;
@@ -95,9 +100,13 @@ export function readBashProof(result: unknown): ProofRun {
   return { started: false };
 }
 
-/** The verdict of one run (module docs); `reached`: the listener saw the connection. */
-export function proofVerdict(run: ProofRun, reached: boolean): SandboxProof {
-  if (!run.started || run.a !== "ok") return run.b === "ok" ? "fail" : "refused";
+/**
+ * The verdict of one run (module docs); `reached`: the listener saw the connection. An answer
+ * that is neither the script's line nor an error proves nothing (review B2): undefined.
+ */
+export function proofVerdict(run: ProofRun, reached: boolean): SandboxProof | undefined {
+  if (!run.started) return run.refused === true ? "refused" : undefined;
+  if (run.a !== "ok") return run.b === "ok" ? "fail" : "refused";
   if (run.b === "ok") return "fail";
   return run.c === "ok" && reached ? "pass" : "unreached";
 }
@@ -135,6 +144,8 @@ async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: 
   return { endpoint, reached: () => count, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
 
+const exists = (p: string): Promise<boolean> => lstat(p).then(() => true, () => false);
+
 /** Runs the proof (module docs); the listener is closed and both files removed whatever happens. */
 export async function runBashProof(i: BashProofInput): Promise<SandboxProof | undefined> {
   if (underFinisherProfile(i.box)) return undefined;
@@ -153,6 +164,8 @@ export async function runBashProof(i: BashProofInput): Promise<SandboxProof | un
     await mkdir(dirname(settings), { recursive: true, mode: 0o700 });
     await writeFile(settings, JSON.stringify({ ...(JSON.parse(body) as object), sandbox: keys }), { mode: 0o600 });
     const answer = await callBash(i, settings, bashProofCommand(process.execPath, inside, outside, listener.endpoint));
+    // The host's own look first (review B2): an outside write that landed is a fail, whatever was answered.
+    if (await exists(outside)) return "fail";
     if (answer === undefined) return undefined;
     return proofVerdict(readBashProof(answer), listener.reached() > 0);
   } finally {

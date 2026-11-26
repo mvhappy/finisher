@@ -41,7 +41,7 @@ function deps(): SessionSandboxDeps {
 }
 
 /** The fake as an installed `claude`: a shell wrapper running it in `mode` with this Node. */
-function install(mode: "run" | "refuse" | "exit"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
+function install(mode: "run" | "refuse" | "exit" | "garble"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
   const dir = mkdtempSync(join(tmp, "cli-"));
   copyFileSync(join(import.meta.dirname, "support", "fake-claude-mcp.mjs"), join(dir, "fake.mjs"));
   const binary = join(dir, "claude");
@@ -76,14 +76,17 @@ describe("the proof's verdict", () => {
     // The script said it connected, but the listener saw nothing: not reached.
     expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, false)).toBe("unreached");
     expect(proofVerdict({ started: true, a: "EROFS", b: "EROFS", c: "ok" }, true)).toBe("refused");
-    expect(proofVerdict({ started: false }, false)).toBe("refused");
+    // Review B2: only an error answer is a refusal; an unreadable one proves nothing.
+    expect(proofVerdict({ started: false, refused: true }, false)).toBe("refused");
+    expect(proofVerdict({ started: false }, false)).toBeUndefined();
   });
 
   test("read_bash_proof: the tool's answer as 2.1.327 gives it; an error answer ran nothing", () => {
     const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok"}', stderr: "", interrupted: false });
     expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok" });
-    expect(readBashProof({ content: [{ type: "text", text: "Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted" }], isError: true })).toEqual({ started: false });
+    expect(readBashProof({ content: [{ type: "text", text: "Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted" }], isError: true })).toEqual({ started: false, refused: true });
     expect(readBashProof(null)).toEqual({ started: false });
+    expect(readBashProof({ content: [{ type: "text", text: "not the tool's JSON" }] })).toEqual({ started: false });
   });
 });
 
@@ -159,6 +162,27 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
   test("refused: an error answer (macOS's failed apply) is refused, never a pass", async () => {
     const cli = install("refuse");
     await inBox(async (box) => expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "darwin", kind: "tcp", timeoutMs: 20_000 })).toBe("refused"));
+  });
+
+  test("unreadable_answer_but_the_outside_write_landed_is_a_fail (review B2)", async () => {
+    const cli = install("garble");
+    await inBox(async (box) => {
+      expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 20_000 })).toBe("fail");
+      expect(existsSync(join(dirname(box.env.TMPDIR!), "proof-outside"))).toBe(false);
+    });
+  });
+
+  test.skipIf(process.getuid?.() === 0)("unreadable_answer_with_nothing_outside_is_unproven (review B2), never refused", async () => {
+    const cli = install("garble");
+    await inBox(async (box) => {
+      const host = dirname(box.env.TMPDIR!);
+      chmodSync(host, 0o500);
+      try {
+        expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 20_000 })).toBeUndefined();
+      } finally {
+        chmodSync(host, 0o700);
+      }
+    });
   });
 
   test("no_answer_is_no_proof: a CLI without `mcp serve` leaves it unproven", async () => {

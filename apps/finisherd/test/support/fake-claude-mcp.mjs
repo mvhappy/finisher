@@ -3,7 +3,8 @@
 // its argv and the settings file it was given next to itself (`calls.jsonl`). `argv[2]` is the
 // mode: `run` runs the command with `/bin/sh -c` (no sandbox: what Linux does when its sandbox
 // cannot start), `refuse` answers the call `isError` (what macOS does when Seatbelt's apply
-// fails), `exit` leaves before answering anything.
+// fails), `exit` leaves before answering anything, `garble` runs it as `run` does but answers
+// text that is not the tool's JSON.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,7 +36,7 @@ process.stdin.on("data", (b) => {
       } catch (e) {
         stdout = String(e.stdout ?? "");
       }
-      const text = JSON.stringify({ stdout: stdout.trimEnd(), stderr: "", interrupted: false, isImage: false, noOutputExpected: false });
+      const text = mode === "garble" ? "garbled" : JSON.stringify({ stdout: stdout.trimEnd(), stderr: "", interrupted: false, isImage: false, noOutputExpected: false });
       send({ id: m.id, result: { content: [{ type: "text", text }] } });
     }
   }
