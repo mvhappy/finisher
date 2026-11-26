@@ -5,6 +5,7 @@
 // here is relative to the document (6F Decision 30).
 import type { AudioRows } from "./audio-rows.ts";
 import type { ClientPath } from "./client-path.ts";
+import type { DecodeRows } from "./decode-rows.ts";
 
 /** WebGPU as far as the smoke rows use it (no `@webgpu/types` dependency). */
 interface GpuAdapterInfo {
@@ -83,6 +84,8 @@ export interface Harness {
   codecHints(): Promise<Record<string, boolean | string>>;
   /** The client-path run's page side (#317, arch D49): `client-path.ts`. */
   clientPath: ClientPath;
+  /** The decode rows' page side (6F Task 13): `decode-rows.ts`. */
+  decode: DecodeRows;
   /** 6F Task 14's audio rows: `audio-rows.ts`. */
   audio: AudioRows;
 }
@@ -298,4 +301,6 @@ function lazy<T extends object>(load: () => Promise<T>): T {
 const clientPath = lazy(() => import("./client-path.ts").then((m) => m.clientPath));
 const audio = lazy(() => import("./audio-rows.ts").then((m) => m.audioRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, audio };
+const decode = lazy(() => import("./decode-rows.ts").then((m) => m.decodeRows));
+
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio };

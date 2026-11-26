@@ -7,12 +7,14 @@ use serde_json::json;
 
 use crate::StoreError;
 
-/// The project file's format revision written by this code (3: U2 stage 2, per-branch logs
-/// and format-4 segments; 2 was U2 stage 1's device tags and `.finisher/devices/`; spec
-/// §4.9.5). A folder below it opens read-only `OLD_LAYOUT`…
-pub const FORMAT_VERSION: u32 = 3;
-/// …and the oldest reader that understands it.
-pub const MIN_READER_VERSION: u32 = 3;
+/// The project file's format revision written by this code (4: U2 stage 3, per-branch leases
+/// under `.finisher/leases/`; 3 was U2 stage 2's per-branch logs and format-4 segments, 2 U2
+/// stage 1's device tags and `.finisher/devices/`; spec §4.9.5). A folder below it opens
+/// read-only `OLD_LAYOUT`…
+pub const FORMAT_VERSION: u32 = 4;
+/// …and the oldest reader that understands it (a stage-2 build, at 3, meets 4 as
+/// `NEWER_FORMAT` and never takes the root `lease.json` beside a branch lease).
+pub const MIN_READER_VERSION: u32 = 4;
 
 /// What the rev-0 project is built from: `fin_core::new_project(id, name, rate)`. `name` is
 /// the name at creation (a later rename changes the file's `name`, not the history).

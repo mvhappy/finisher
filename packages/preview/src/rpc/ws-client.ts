@@ -415,6 +415,8 @@ export function connect(opts: ConnectOptions): WireClient {
     txCommit: (params) => call("tx.commit", params),
     mediaUrl: (params) => call("media.url", params),
     mediaPreviewFrames: (params) => call("media.previewFrames", params),
+    mediaProxy: (params) => call("media.proxy", params),
+    jobsWatch: (params, signal) => stream("jobs.watch", params, signal),
     opsSubscribe: (params, signal) => stream("ops.subscribe", params, signal),
     patchesSubscribe: (params, signal) => stream("patches.subscribe", params, signal),
     stats: () => ({ skipped, protocol: live?.protocol, calls: live?.calls ?? 0 }),

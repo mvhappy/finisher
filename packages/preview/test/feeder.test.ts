@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { AudioFeeder, type AudioPlanLike, type SourceReader } from "../src/audio/feeder.ts";
-import { type AudioDataLike, type DecoderInit, OpusProxyReader, type OpusTrack, Pcm48Reader, PCM48_CHUNK_BYTES, sourcesFor } from "../src/audio/sources.ts";
+import { type AudioDataLike, type OpusDecoderInit, OpusProxyReader, type OpusTrack, Pcm48Reader, PCM48_CHUNK_BYTES, sourcesFor } from "../src/audio/sources.ts";
 import { fillWindow, RATE } from "../src/audio/pcm-ring.ts";
 import { BUDGET_MIN, BUDGET_WINDOW, MixAhead, QuantumBudget } from "../src/audio/mix-ahead.ts";
 import { MixerCore, QUANTUM, type StallNotice } from "../src/audio/worklet.ts";
@@ -210,7 +210,7 @@ function opusTrack(priming: number, segment: number): OpusTrack & { asked: numbe
 
 /** A fake `AudioDecoder`: each chunk's output is its 960 decoded frames, `f32-planar`. */
 function fakeDecoder(log: string[]) {
-  return (init: DecoderInit) => {
+  return (init: OpusDecoderInit) => {
     let pending: AudioDataLike[] = [];
     return {
       decodeQueueSize: 0,
