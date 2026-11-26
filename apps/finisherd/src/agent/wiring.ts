@@ -65,7 +65,7 @@ import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
-import { loginPathResolver, setLoginPathWarningSource } from "../sandbox/login-path.ts";
+import { type LoginPathResolver, loginPathResolver, setLoginPathWarningSource } from "../sandbox/login-path.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
@@ -303,13 +303,18 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const realData = realpathSync(serverData);
     // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read when the first CLI
     // sandbox opens (a detection, usually), never on a server that runs no CLI; a failed read is
-    // logged, warns `LOGIN_PATH_UNREAD` and is tried again later.
-    const loginPath =
-      d.options?.loginPath ??
-      ((r) => {
-        setLoginPathWarningSource(r.warning);
-        return r;
-      })(loginPathResolver({ log }));
+    // logged, warns `LOGIN_PATH_UNREAD` and is tried again later. This runtime's resolver is the
+    // warning's source (one given without a warning clears it), until the runtime stops.
+    const loginPath = d.options?.loginPath ?? loginPathResolver({ log });
+    const loginWarning = (loginPath as Partial<LoginPathResolver>).warning ?? (() => undefined);
+    setLoginPathWarningSource(loginWarning);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        const current = setLoginPathWarningSource(() => undefined);
+        // A runtime built after this one keeps its own.
+        if (current !== loginWarning) setLoginPathWarningSource(current);
+      }),
+    );
     const sandboxDeps: SessionSandboxDeps = {
       serverData: realData,
       projectDirOf: d.registry.dirOf,

@@ -19,8 +19,11 @@
 //
 // Once per server (`loginPathResolver`): an answer is kept for the server's life; a failed read
 // is not: the server logs and warns `LOGIN_PATH_UNREAD {shell, attempts, retryInMs}` (in
-// `server.status`, `agent.providers` and a session's start, `agent/warnings.ts`) and asks again
-// on the first CLI sandbox opened after a backoff of 30 s, doubled per failure up to 10 min.
+// `server.status`, `agent.providers` and a session's start, `agent/warnings.ts`; `retryInMs`
+// counts down to the next read) and, on the first CLI sandbox opened after a backoff of 30 s,
+// doubled per failure up to 10 min, asks again in the background: only the first read is waited
+// for, so a session start never waits on a retry. Each agent runtime makes its own resolver the
+// warning's source and clears it when it stops (`agent/wiring.ts`).
 // A project's own tool versions (mise's `.mise.toml`, `.nvmrc`, `.tool-versions` in the project
 // folder) do not reach this `PATH`: the shell runs in `finisherd`'s folder, not the project's.
 import { spawn } from "node:child_process";
@@ -156,49 +159,75 @@ export interface LoginPathResolverOptions extends LoginPathOptions {
 /** The server's login `PATH`: read on demand, an answer kept, a failure tried again later (module docs). */
 export interface LoginPathResolver {
   (): Promise<string | undefined>;
-  /** `LOGIN_PATH_UNREAD` while the last read failed; none once one answered. */
+  /** `LOGIN_PATH_UNREAD` while the last read failed, `retryInMs` counted down to the next read; none once one answered. */
   warning(): AgentWarning | undefined;
 }
 
-/** `resolveLoginPath` once per server, a failed read tried again after a backoff (module docs). */
+/** What a person runs to see what Finisher asks `shell` (the flags it uses, each with its limit). */
+function shellFix(shell: string, opts: LoginPathOptions): string {
+  const name = basename(shell);
+  const cmd = (flags: string) => `\`${shell} ${flags}-c 'printenv PATH'\``;
+  const login = `${(opts.loginMs ?? LOGIN_TIMEOUT_MS) / 1000} seconds`;
+  const ask = CSH.has(name)
+    ? `${cmd("")} prints your PATH within ${login}`
+    : INTERACTIVE.has(name)
+      ? `${cmd("-i -l ")} prints your PATH within ${(opts.interactiveMs ?? INTERACTIVE_TIMEOUT_MS) / 1000} seconds, or ${cmd("-l ")} within ${login}`
+      : `${cmd("-l ")} prints your PATH within ${login}`;
+  return `Make sure ${ask}; Finisher asks again on its own.`;
+}
+
+/**
+ * `resolveLoginPath` once per server (module docs): the first read is awaited by its callers; after
+ * a failure, a read starts in the background once the backoff has passed, and callers meanwhile
+ * get `undefined` at once (the session keeps `finisherd`'s `PATH`), so no session start waits on a
+ * retry, however long a startup file hangs.
+ */
 export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPathResolver {
   const now = opts.now ?? Date.now;
   const read = opts.read ?? resolveLoginPath;
+  const shell = () => loginShell(opts.parent ?? process.env);
   let found: string | undefined;
-  let pending: Promise<string | undefined> | undefined;
+  let first: Promise<string | undefined> | undefined;
+  let retrying = false;
   let attempts = 0;
   let retryAt = 0;
-  let warning: AgentWarning | undefined;
-  const get = (): Promise<string | undefined> => {
-    if (found !== undefined) return Promise.resolve(found);
-    if (pending !== undefined) return pending;
-    if (attempts > 0 && now() < retryAt) return Promise.resolve(undefined);
-    pending = read(opts)
+  const attempt = (): Promise<string | undefined> =>
+    read(opts)
       .catch(() => undefined)
       .then((v) => {
-        pending = undefined;
         if (v !== undefined) {
           found = v;
           attempts = 0;
-          warning = undefined;
           return v;
         }
         attempts++;
         const wait = Math.min(LOGIN_RETRY_MIN_MS * 2 ** (attempts - 1), LOGIN_RETRY_MAX_MS);
         retryAt = now() + wait;
-        const shell = loginShell(opts.parent ?? process.env);
-        warning = {
-          code: "LOGIN_PATH_UNREAD",
-          message: "Your login shell did not tell Finisher its PATH, so agent sessions use the server's own PATH: tools you installed under your home (mise, nvm, rustup, ~/.local/bin) may not be found.",
-          details: { shell, attempts, retryInMs: wait },
-          fix: `Make sure \`${shell} -l -c 'printenv PATH'\` prints your PATH within ${LOGIN_TIMEOUT_MS / 1000} seconds; Finisher asks again on its own.`,
-        };
-        opts.log?.(`finisherd: LOGIN_PATH_UNREAD: ${shell} did not answer its PATH (attempt ${attempts}); asking again in ${Math.round(wait / 1000)} s`);
+        opts.log?.(`finisherd: LOGIN_PATH_UNREAD: ${shell()} did not answer its PATH (attempt ${attempts}); asking again in ${Math.round(wait / 1000)} s`);
         return undefined;
       });
-    return pending;
+  const get = (): Promise<string | undefined> => {
+    if (found !== undefined) return Promise.resolve(found);
+    if (attempts === 0) return (first ??= attempt());
+    if (!retrying && now() >= retryAt) {
+      retrying = true;
+      void attempt().finally(() => {
+        retrying = false;
+      });
+    }
+    return Promise.resolve(undefined);
   };
-  return Object.assign(get, { warning: () => warning });
+  const warning = (): AgentWarning | undefined => {
+    if (found !== undefined || attempts === 0) return undefined;
+    const sh = shell();
+    return {
+      code: "LOGIN_PATH_UNREAD",
+      message: "Your login shell did not tell Finisher its PATH, so agent sessions use the server's own PATH: tools you installed under your home (mise, nvm, rustup, ~/.local/bin) may not be found.",
+      details: { shell: sh, attempts, retryInMs: Math.max(0, retryAt - now()) },
+      fix: shellFix(sh, opts),
+    };
+  };
+  return Object.assign(get, { warning });
 }
 
 /** The server's resolver's warning, for the agent runtime's warnings (`agent/warnings.ts`); none by default. */

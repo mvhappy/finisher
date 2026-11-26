@@ -14,7 +14,7 @@ import { sandboxUserToolchains } from "@finisher/fin-node";
 import { mergePath } from "../sandbox/login-path.ts";
 
 export interface UserToolchainDeps {
-  /** The user's login `PATH`, read once per server (`loginPathOnce`); absent: `finisherd`'s own. */
+  /** The user's login `PATH` (the server's `loginPathResolver`); absent or `undefined`: `finisherd`'s own. */
   readonly loginPath?: () => Promise<string | undefined>;
   /** The reads it adds (default: fin-node's `sandboxUserToolchains`; tests). */
   readonly userToolchains?: (input: AgentInput, path: readonly string[]) => string[];

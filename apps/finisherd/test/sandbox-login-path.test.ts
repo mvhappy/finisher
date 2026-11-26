@@ -141,36 +141,64 @@ describe.skipIf(WIN)("the login PATH", () => {
   });
 });
 
+/** Lets a read that settled at once finish its bookkeeping. */
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
 describe("a failed read", () => {
-  test("is_not_kept_but_tried_again_after_a_growing_backoff_and_warns_meanwhile", async () => {
+  test("is_not_kept_but_tried_again_in_the_background_after_a_growing_backoff", async () => {
     let now = 1_000_000;
     const answers: Array<string | undefined> = [undefined, undefined, "/opt/x/bin:/bin"];
     let reads = 0;
     const logged: string[] = [];
     const get = loginPathResolver({ parent: { SHELL: "/bin/zsh" }, now: () => now, log: (m) => logged.push(m), read: async () => answers[reads++] });
+    // The first read: the caller waits for it.
     expect(await get()).toBeUndefined();
     expect(reads).toBe(1);
     expect(get.warning()).toMatchObject({ code: "LOGIN_PATH_UNREAD", details: { shell: "/bin/zsh", attempts: 1, retryInMs: LOGIN_RETRY_MIN_MS } });
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/LOGIN_PATH_UNREAD/);
-    // Within the backoff no shell is started; the session keeps finisherd's own PATH.
-    now += LOGIN_RETRY_MIN_MS - 1;
+    // Within the backoff no shell is started, and the warning counts down.
+    now += LOGIN_RETRY_MIN_MS - 1000;
     expect(await get()).toBeUndefined();
     expect(reads).toBe(1);
-    // After it, read again; a second failure doubles the wait.
-    now += 1;
+    expect(get.warning()?.details).toMatchObject({ retryInMs: 1000 });
+    // After it, a read starts in the background; the caller gets finisherd's PATH at once.
+    now += 1000;
     expect(await get()).toBeUndefined();
     expect(reads).toBe(2);
+    await settle();
     expect(get.warning()?.details).toMatchObject({ attempts: 2, retryInMs: 2 * LOGIN_RETRY_MIN_MS });
     now += 2 * LOGIN_RETRY_MIN_MS;
+    expect(await get()).toBeUndefined();
+    expect(reads).toBe(3);
+    await settle();
+    // The background read answered: the next caller gets it, and it is kept.
     expect(await get()).toBe("/opt/x/bin:/bin");
     expect(get.warning()).toBeUndefined();
-    // An answer is kept: no read after it.
     expect(await get()).toBe("/opt/x/bin:/bin");
     expect(reads).toBe(3);
   });
 
-  test("concurrent_callers_share_one_read_and_the_wait_is_capped", async () => {
+  test("a_session_start_never_waits_on_a_retry", async () => {
+    let now = 0;
+    let reads = 0;
+    let release!: (v: string) => void;
+    const hang = new Promise<string>((r) => (release = r));
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, read: async () => (reads++ === 0 ? undefined : hang) });
+    expect(await get()).toBeUndefined();
+    now += LOGIN_RETRY_MAX_MS;
+    // The retry hangs (an rc file that never returns): callers still answer at once, and only one read runs.
+    const t0 = Date.now();
+    expect(await get()).toBeUndefined();
+    expect(await get()).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(100);
+    expect(reads).toBe(2);
+    release("/late/bin");
+    await settle();
+    expect(await get()).toBe("/late/bin");
+  });
+
+  test("concurrent_first_callers_share_one_read_and_the_wait_is_capped", async () => {
     let now = 0;
     let reads = 0;
     let release!: () => void;
@@ -183,15 +211,42 @@ describe("a failed read", () => {
     for (let n = 0; n < 20; n++) {
       now += LOGIN_RETRY_MAX_MS;
       await get();
+      await settle();
     }
-    expect(get.warning()?.details).toMatchObject({ retryInMs: LOGIN_RETRY_MAX_MS });
+    expect(reads).toBe(21);
+    expect(get.warning()?.details).toMatchObject({ attempts: 21, retryInMs: LOGIN_RETRY_MAX_MS });
+  });
+
+  test("the_fix_names_the_commands_and_limits_this_shell_is_asked_with", async () => {
+    const fix = async (shell: string) => {
+      const get = loginPathResolver({ parent: { SHELL: shell }, read: async () => undefined });
+      await get();
+      return get.warning()?.fix ?? "";
+    };
+    // Where the parent's SHELL does not exist, `loginShell` asks the account's: stand-ins on disk.
+    const zsh = join(tmp, "zsh");
+    const tcsh = join(tmp, "tcsh");
+    const dash = join(tmp, "dash");
+    for (const f of [zsh, tcsh, dash]) {
+      writeFileSync(f, "#!/bin/sh\n");
+      chmodSync(f, 0o755);
+    }
+    expect(await fix(zsh)).toContain(`${zsh} -i -l -c 'printenv PATH'`);
+    expect(await fix(zsh)).toMatch(/20 seconds/);
+    expect(await fix(zsh)).toContain(`${zsh} -l -c 'printenv PATH'`);
+    expect(await fix(zsh)).toMatch(/10 seconds/);
+    expect(await fix(tcsh)).toContain(`${tcsh} -c 'printenv PATH'`);
+    expect(await fix(tcsh)).not.toMatch(/-l/);
+    expect(await fix(dash)).toContain(`${dash} -l -c 'printenv PATH'`);
+    expect(await fix(dash)).not.toMatch(/-i/);
   });
 
   test("the_servers_failed_read_is_one_of_the_agent_runtimes_warnings", async () => {
     const enforced = { kind: "enforced" } as const;
     const status = { os: "linux", agent: enforced, hook: enforced, worker: enforced, plugin: enforced } as unknown as SandboxStatus;
     let fail = true;
-    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => (fail ? 0 : 10 * LOGIN_RETRY_MAX_MS), read: async () => (fail ? undefined : "/bin") });
+    let now = 0;
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, read: async () => (fail ? undefined : "/bin") });
     const prev = setLoginPathWarningSource(get.warning);
     try {
       expect(loginPathWarning()).toBeUndefined();
@@ -199,6 +254,9 @@ describe("a failed read", () => {
       await get();
       expect(agentWarnings(status)).toEqual([expect.objectContaining({ code: "LOGIN_PATH_UNREAD", details: expect.objectContaining({ shell: "/bin/sh" }) })]);
       fail = false;
+      now += LOGIN_RETRY_MAX_MS;
+      await get();
+      await settle();
       expect(await get()).toBe("/bin");
       expect(agentWarnings(status)).toEqual([]);
     } finally {
