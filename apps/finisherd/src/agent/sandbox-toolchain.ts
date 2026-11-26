@@ -3,8 +3,12 @@
 // entries it lacks, and its profile input reads, on top of the base toolchain, what fin-sandbox
 // derives from that `PATH` and the home list (`sandboxUserToolchains`: install roots read-only,
 // never the home, the project or a denied path). Every process of the sandbox gets both, the CLI
-// and the commands it runs alike. Only on this host's own OS (a test's simulated OS keeps its
-// input), and not on Windows, which has no login shell and whose rows wait.
+// and the commands it runs alike. A `PATH` entry that is a link outside every granted root is
+// written as where it leads when a grant holds that (review S4): the grants name links resolved,
+// and under the launcher's namespace a link outside them is not there. Only on this host's own OS
+// (a test's simulated OS keeps its input), and not on Windows, which has no login shell and whose
+// rows wait.
+import { realpathSync } from "node:fs";
 import type { AgentInput } from "@finisher/core-types";
 import { sandboxUserToolchains } from "@finisher/fin-node";
 import { mergePath } from "../sandbox/login-path.ts";
@@ -25,7 +29,27 @@ export async function withUserToolchains(
 ): Promise<{ readonly env: Record<string, string>; readonly input: AgentInput }> {
   if (platform === "win32" || platform !== process.platform) return { env, input };
   const path = mergePath(await deps.loginPath?.(), env.PATH);
-  const next = path === undefined ? env : { ...env, PATH: path };
   const extra = (deps.userToolchains ?? sandboxUserToolchains)(input, (path ?? "").split(":"));
-  return { env: next, input: { ...input, toolchains: [...new Set([...(input.toolchains ?? []), ...extra])] } };
+  const toolchains = [...new Set([...(input.toolchains ?? []), ...extra])];
+  const named = path === undefined ? undefined : pathThroughGrants(path, toolchains);
+  return { env: named === undefined ? env : { ...env, PATH: named }, input: { ...input, toolchains } };
+}
+
+/** `path` with each link outside every root of `granted` written as where it leads, when a root holds that; each entry once. */
+export function pathThroughGrants(path: string, granted: readonly string[], real: (p: string) => string | undefined = realOrUndefined): string {
+  const held = (p: string) => granted.some((g) => p === g || p.startsWith(g.endsWith("/") ? g : `${g}/`));
+  const entries = path.split(":").map((e) => {
+    if (e === "" || held(e)) return e;
+    const r = real(e);
+    return r !== undefined && r !== e && held(r) ? r : e;
+  });
+  return [...new Set(entries)].join(":");
+}
+
+function realOrUndefined(p: string): string | undefined {
+  try {
+    return realpathSync(p);
+  } catch {
+    return undefined;
+  }
 }

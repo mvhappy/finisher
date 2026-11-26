@@ -302,6 +302,34 @@
       ],
       "type": "object"
     },
+    "LoginPathUnread": {
+      "additionalProperties": false,
+      "description": "`LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not\nprint its `PATH` within its limits, so CLI sessions run with `finisherd`'s own `PATH` and the\ntoolchains it names; the server asks again after a backoff. A warning (`server.status`,\n`agent.providers`, a session's start), never the error a command exits with.",
+      "properties": {
+        "attempts": {
+          "description": "The reads that failed in a row.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retryInMs": {
+          "description": "How long until the next read may start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shell": {
+          "description": "The shell asked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shell",
+        "attempts",
+        "retryInMs"
+      ],
+      "type": "object"
+    },
     "NameChange": {
       "additionalProperties": false,
       "description": "One change the window refuses.",
@@ -2560,6 +2588,14 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "LOGIN_PATH_UNREAD",
+      "details": {
+        "$ref": "#/$defs/LoginPathUnread"
+      },
+      "feature": "agent"
     },
     {
       "class": "internal",

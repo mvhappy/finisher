@@ -4,7 +4,7 @@
 // toolchain installed under the home runs, while the rest of the home, its secrets and every
 // write outside the session's roots stay denied. `FIN_REQUIRE_LANDLOCK=1` turns the skip on a
 // host without Landlock into a failure.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Session } from "@finisher/contracts";
@@ -12,11 +12,15 @@ import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { openSessionSandbox, type SessionSandbox } from "../src/agent/sandbox.ts";
+import { withUserToolchains } from "../src/agent/sandbox-toolchain.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
 const require = process.env.FIN_REQUIRE_LANDLOCK === "1";
 const LINUX = process.platform === "linux";
+// This host's own Node, installed under the user's home by mise or nvm: the second case runs only
+// then, and says so when it does not (review O5).
+const NODE_UNDER_HOME = realpathSync(process.execPath).startsWith(`${realpathSync(homedir())}/`);
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
 const SESSION = { id: "01S0000000000000000000000A", projectId: "01P0000000000000000000000A", harness: "fake", mode: "draft" } as unknown as Session;
 
@@ -84,24 +88,30 @@ describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)
   test("tools_under_the_home_run_and_the_rest_of_the_home_stays_denied", async () => {
     if (!enforced("tools_under_the_home_run_and_the_rest_of_the_home_stays_denied")) return;
     const home = join(tmp, "home");
-    // A tool installed under the home that reads its own install root (`lib/`), one in
-    // `~/.local/bin`, the npm cache; beside them a secret and a folder no grant names.
-    script(join(home, "tools", "hello", "1.0", "bin", "hello"), `cat "$(dirname "$0")/../lib/greeting.txt"`);
-    mkdirSync(join(home, "tools", "hello", "1.0", "lib"), { recursive: true });
-    writeFileSync(join(home, "tools", "hello", "1.0", "lib", "greeting.txt"), "hello from the home\n");
+    // A tool installed by mise under the home that reads its own install root (`lib/`), one in
+    // `~/.local/bin`, one in `~/go/bin` (on the login `PATH`: itself alone, never `~/go` with its
+    // sources, review B2), the npm cache; beside them a secret and a folder no grant names.
+    const hello = join(home, ".local", "share", "mise", "installs", "hello", "1.0");
+    script(join(hello, "bin", "hello"), `cat "$(dirname "$0")/../lib/greeting.txt"`);
+    mkdirSync(join(hello, "lib"), { recursive: true });
+    writeFileSync(join(hello, "lib", "greeting.txt"), "hello from the home\n");
     script(join(home, ".local", "bin", "mine"), "echo mine");
+    script(join(home, "go", "bin", "gotool"), "echo gotool");
+    mkdirSync(join(home, "go", "src"), { recursive: true });
+    writeFileSync(join(home, "go", "src", "main.go"), "package main\n");
     mkdirSync(join(home, ".npm"), { recursive: true });
     writeFileSync(join(home, ".npm", "cached.txt"), "npm cache\n");
     mkdirSync(join(home, ".ssh"), { recursive: true });
     writeFileSync(join(home, ".ssh", "id_ed25519"), "secret\n");
     mkdirSync(join(home, "notes"), { recursive: true });
     writeFileSync(join(home, "notes", "private.txt"), "private\n");
-    const { box, scope } = await open(home, `${join(home, "tools", "hello", "1.0", "bin")}:${join(home, ".local", "bin")}:/usr/bin:/bin`);
+    const { box, scope } = await open(home, [join(hello, "bin"), join(home, ".local", "bin"), join(home, "go", "bin"), "/usr/bin", "/bin"].join(":"));
     try {
       expect(box.mode).toBe("launcher");
       // The login `PATH` is the session's; its tools run, by name, reading their install root.
       expect(await sh(box, "hello")).toMatchObject({ code: 0, out: "hello from the home\n" });
       expect(await sh(box, "mine")).toMatchObject({ code: 0, out: "mine\n" });
+      expect(await sh(box, "gotool")).toMatchObject({ code: 0, out: "gotool\n" });
       expect(await sh(box, `cat ${join(home, ".npm", "cached.txt")}`)).toMatchObject({ code: 0, out: "npm cache\n" });
       // Read-only: no write into a granted root.
       const write = await sh(box, `echo x > ${join(home, ".local", "bin", "planted")}`);
@@ -109,7 +119,7 @@ describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)
       expect(write.err).toMatch(/Permission denied/);
       expect(existsSync(join(home, ".local", "bin", "planted"))).toBe(false);
       // Not the whole home: a secret and an ungranted folder stay denied.
-      for (const f of [join(home, ".ssh", "id_ed25519"), join(home, "notes", "private.txt")]) {
+      for (const f of [join(home, ".ssh", "id_ed25519"), join(home, "notes", "private.txt"), join(home, "go", "src", "main.go")]) {
         const r = await sh(box, `cat ${f}`);
         expect(r.code, f).not.toBe(0);
         expect(r.err, f).toMatch(/Permission denied/);
@@ -120,13 +130,11 @@ describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)
     }
   });
 
-  test("the_users_own_node_under_the_home_runs_by_name", async () => {
+  // Where this host's Node is not under the home, the synthetic home above stands for it.
+  test.skipIf(!NODE_UNDER_HOME)("the_users_own_node_under_the_home_runs_by_name", async () => {
     if (!enforced("the_users_own_node_under_the_home_runs_by_name")) return;
-    // This host's own Node, installed under the user's home by mise or nvm (where it is not, the
-    // synthetic home above stands for it).
     const home = realpathSync(homedir());
     const node = realpathSync(process.execPath);
-    if (!node.startsWith(`${home}/`)) return;
     const { box, scope } = await open(home, `${dirname(process.execPath)}:/usr/bin:/bin`);
     try {
       const r = await sh(box, `node -e 'process.stdout.write(process.version)'`);
@@ -143,5 +151,33 @@ describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the session's PATH names what the grants hold (review S4)", () => {
+  test("a_link_outside_every_granted_root_is_written_as_where_it_leads", async () => {
+    // `~/bin` links to a folder the grants hold; under the launcher's namespace the link itself,
+    // in the home, is not there, so the PATH names the folder. A link inside a granted root
+    // (mise's `lts`) stays as the user wrote it; so does one whose target no grant holds.
+    const tools = join(tmp, "tools", "bin");
+    const mise = join(tmp, "mise");
+    for (const d of [tools, join(mise, "26", "bin"), join(tmp, "elsewhere", "bin"), join(tmp, "home")]) mkdirSync(d, { recursive: true });
+    symlinkSync(tools, join(tmp, "home", "bin"));
+    symlinkSync(join(mise, "26"), join(mise, "lts"));
+    symlinkSync(join(tmp, "elsewhere", "bin"), join(tmp, "home", "other"));
+    const login = [join(tmp, "home", "bin"), join(mise, "lts", "bin"), join(tmp, "home", "other"), "/usr/bin"].join(":");
+    const input = { toolchains: ["/usr/bin"] } as unknown as Parameters<typeof withUserToolchains>[1];
+    const got = await withUserToolchains({ PATH: "/usr/bin:/opt/own/bin" }, input, { loginPath: async () => login, userToolchains: () => [tools, mise] }, process.platform);
+    expect(got.env.PATH).toBe([tools, join(mise, "lts", "bin"), join(tmp, "home", "other"), "/usr/bin", "/opt/own/bin"].join(":"));
+    expect(got.input.toolchains).toEqual(["/usr/bin", tools, mise]);
+  });
+
+  test("a_link_to_a_folder_already_on_the_path_is_named_once", async () => {
+    const tools = join(tmp, "tools", "bin");
+    mkdirSync(tools, { recursive: true });
+    symlinkSync(tools, join(tmp, "bin"));
+    const input = { toolchains: [] } as unknown as Parameters<typeof withUserToolchains>[1];
+    const got = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => `${tools}:${join(tmp, "bin")}`, userToolchains: () => [tools] }, process.platform);
+    expect(got.env.PATH).toBe(`${tools}:/usr/bin`);
   });
 });

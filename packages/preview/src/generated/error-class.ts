@@ -218,6 +218,7 @@ export const ERROR_CLASS = {
   LISTEN_NEEDS_TLS: "validation",
   LOCAL_ENDPOINT_UNENCRYPTED: "internal",
   LOCKED_FILES: "internal",
+  LOGIN_PATH_UNREAD: "unavailable",
   LOUDNESS_TARGET_UNREACHABLE: "internal",
   LUT_INVALID: "validation",
   MANIFEST_TOO_LARGE: "usage",

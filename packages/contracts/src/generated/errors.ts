@@ -645,6 +645,7 @@ export interface ErrorDetails {
   LOCKED_FILES: {
     [k: string]: unknown;
   };
+  LOGIN_PATH_UNREAD: LoginPathUnread;
   LOUDNESS_TARGET_UNREACHABLE: {
     [k: string]: unknown;
   };
@@ -1588,6 +1589,29 @@ export interface LibraryIdTaken {
   id: string;
 }
 /**
+ * `LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not
+ * print its `PATH` within its limits, so CLI sessions run with `finisherd`'s own `PATH` and the
+ * toolchains it names; the server asks again after a backoff. A warning (`server.status`,
+ * `agent.providers`, a session's start), never the error a command exits with.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LoginPathUnread".
+ */
+export interface LoginPathUnread {
+  /**
+   * The reads that failed in a row.
+   */
+  attempts: number;
+  /**
+   * How long until the next read may start.
+   */
+  retryInMs: number;
+  /**
+   * The shell asked.
+   */
+  shell: string;
+}
+/**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
  * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
@@ -1922,6 +1946,12 @@ export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const LoginPathUnreadSchema = Schema.Struct({
+  attempts: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  retryInMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  shell: Schema.String,
+});
+export const loginPathUnreadMatches: Same<typeof LoginPathUnreadSchema.Type, LoginPathUnread> = true;
 export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias", "removedEarly", "notRemoved"]);
 export const nameChangeReasonMatches: Same<typeof NameChangeReasonSchema.Type, NameChangeReason> = true;
 export const NameChangeSchema = Schema.Struct({
@@ -2018,6 +2048,7 @@ export const ERROR_DETAILS_SCHEMA = {
   FONT_MISSING: FontMissingSchema,
   JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
+  LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
   PENDING_FULL: PendingFullSchema,
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,

@@ -65,7 +65,7 @@ import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
-import { loginPathOnce } from "../sandbox/login-path.ts";
+import { loginPathResolver, setLoginPathWarningSource } from "../sandbox/login-path.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
@@ -106,7 +106,7 @@ export interface AgentServeOptions {
   readonly stopGraceMs?: number;
   /** Another `fin-sandbox-exec` for sessions (tests: one that fails as the launcher does). */
   readonly sandboxLauncher?: string;
-  /** The user's login `PATH` (default: read from their login shell once, `loginPathOnce`; tests). */
+  /** The user's login `PATH` (default: read from their login shell, `loginPathResolver`; tests). */
   readonly loginPath?: () => Promise<string | undefined>;
   /** Tests (7B Task 12): the `auto` merge trigger's availability, verdicts and observer. */
   readonly autoMerge?: AutoMergeTriggerOptions;
@@ -301,9 +301,15 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
     const realData = realpathSync(serverData);
-    // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read once, when the
-    // first CLI sandbox opens (a detection, usually), never on a server that runs no CLI.
-    const loginPath = d.options?.loginPath ?? loginPathOnce();
+    // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read when the first CLI
+    // sandbox opens (a detection, usually), never on a server that runs no CLI; a failed read is
+    // logged, warns `LOGIN_PATH_UNREAD` and is tried again later.
+    const loginPath =
+      d.options?.loginPath ??
+      ((r) => {
+        setLoginPathWarningSource(r.warning);
+        return r;
+      })(loginPathResolver({ log }));
     const sandboxDeps: SessionSandboxDeps = {
       serverData: realData,
       projectDirOf: d.registry.dirOf,
