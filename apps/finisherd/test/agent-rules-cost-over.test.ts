@@ -23,7 +23,6 @@ import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { encodeRemembered } from "../src/agent/rules-file.ts";
 import { MANAGED_SETTINGS, RULES_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
@@ -42,7 +41,6 @@ const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "edi
 const decide = (rules: readonly Rule[], command: string) => new RuleSet(rules).decide([command], SESSION, NOTHING_RESOLVED);
 
 // The path probes' clock stands still (#741): a decision never fails closed for a probe missing its wait under load.
-holdProbeClock();
 
 /** The server's log lines from now (the agent runtime logs a warning to the console's error stream, `StderrLogger`). */
 function stderrLines(): { readonly lines: () => string; readonly restore: () => void } {
