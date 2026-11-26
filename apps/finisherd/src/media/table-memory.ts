@@ -159,14 +159,15 @@ type Track = readonly [held: number, extra: number];
 
 const n = (k: number | undefined, t: Track): Track[] => Array.from({ length: k ?? 0 }, () => t);
 
+/** What an audio reader of `s` (or a frame reader's audio track) holds and builds. */
+const audioTrack = (s: SourceTables): Track => [s.audio * TABLE_BYTES.audioHeld, s.audio * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld)];
+
 /** What `s`'s frame readers (and their copies) hold and build. */
 function frameTracks(s: SourceTables, p: OpenProfile): Track[] {
   const b = TABLE_BYTES;
   const video: Track = [s.video * b.videoHeld, s.video * (b.videoPeak - b.videoHeld)];
   return [...n(p.frames, video), ...n(p.frames, audioTrack(s)), ...n(p.copies, [s.video * b.copy, 0])];
 }
-
-const audioTrack = (s: SourceTables): Track => [s.audio * TABLE_BYTES.audioHeld, s.audio * (TABLE_BYTES.audioPeak - TABLE_BYTES.audioHeld)];
 
 const heldOf = (ts: ReadonlyArray<Track>): number => ts.reduce((a, [h]) => a + h, 0);
 
@@ -187,7 +188,7 @@ export function memoryRefusal(kind: string, needed: number, allowed: number, ass
   const of = asset === undefined ? "" : ` (asset ${asset} is the longest)`;
   return finError(
     "MEDIA_LIMIT",
-    `this ${kind} job needs about ${memoryText(needed)} of memory for its sources' sample tables${of}, and this machine allows it ${memoryText(allowed)}`,
+    `this ${kind} job needs about ${memoryText(needed)} of memory for its sources' sample tables and its work${of}, and this machine allows it ${memoryText(allowed)}`,
     { limit: "memory", needed, allowed, ...(asset === undefined ? {} : { asset }) },
     "run it on a machine with more memory, or trim or split the long source into shorter files",
   );

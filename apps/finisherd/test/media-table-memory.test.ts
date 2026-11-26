@@ -180,7 +180,7 @@ describe("the refusal in the engine", () => {
     expect(v.attempts).toBe(1);
     expect(v.error?.code).toBe("MEDIA_LIMIT");
     expect(v.error?.details).toEqual({ limit: "memory", needed: tableMemory([atCap], { frames: 1, audio: 1 }), allowed: 2048 * MiB, asset: "long" });
-    expect(v.error?.message).toMatch(/^this test\.sleep job needs about 3,8\d\d MiB of memory .* allows it 2,048 MiB$/);
+    expect(v.error?.message).toMatch(/^this test\.sleep job needs about 4,496 MiB of memory .* allows it 2,048 MiB$/);
     expect(t.sink.exits).toEqual([]);
     expect(existsSync(join(t.serverData, "jobs", v.id))).toBe(false);
   });
