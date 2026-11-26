@@ -4,10 +4,22 @@
 mod integration_support;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
-use fin_store::lease::LeaseState;
+use fin_store::lease::{LeaseState, record};
 use fin_store::{MAIN, ReadOnlyReason};
 use integration_support::*;
+
+/// `main`'s lease record (U2 stage 3 Task 5a: the store holds `main`'s branch lease).
+fn main_record(dir: &Path) -> PathBuf {
+    dir.join(".finisher").join("leases").join("main.json")
+}
+
+fn released(path: &Path) -> bool {
+    record::decode_branch(&fs::read(path).unwrap())
+        .expect("a v4 record")
+        .released
+}
 
 #[test]
 fn takeover_after_writer_stops() {
@@ -57,7 +69,7 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
     let mut b = e.open("b");
     assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
     // A follower's close writes nothing.
-    let lease = e.dir.join(".finisher").join("lease.json");
+    let lease = main_record(&e.dir);
     let before = fs::read(&lease).unwrap();
     e.open("c").close().unwrap();
     assert_eq!(
@@ -68,7 +80,7 @@ fn a_clean_close_releases_the_lease_to_another_server_at_once() {
     // The holder's close releases: B takes the lease on its next poll, no staleness wait.
     commit(&mut a, "t2", vec![insert(0, &a1)]);
     a.close().unwrap();
-    assert!(String::from_utf8_lossy(&fs::read(&lease).unwrap()).contains("\"released\":true"));
+    assert!(released(&lease));
     e.poll(&mut b);
     assert_eq!(held_epoch(&b), Some(2), "taken at once");
     // A wrote before: the ordering rule still waits out the directory-cache window.
@@ -330,7 +342,7 @@ fn a_second_process_on_the_same_server_data_follows() {
 fn a_server_data_lock_held_by_someone_else_means_follow() {
     let e = env();
     let a = e.create("a");
-    let lock_path = a.db_path().with_file_name("lease.lock");
+    let lock_path = a.db_path().with_file_name("beat.lock");
     drop(a);
     restart(&e);
     let other = fs::File::open(&lock_path).unwrap();
@@ -342,7 +354,7 @@ fn a_server_data_lock_held_by_someone_else_means_follow() {
     assert_eq!(held_epoch(&a), Some(2));
 }
 
-// ---- Review of 546b7f6: catch-up gate on sync folders and after a missing lease.json ----
+// ---- Review of 546b7f6: catch-up gate on sync folders and after a missing lease record ----
 
 #[test]
 fn on_a_sync_folder_catching_up_waits_for_files_still_arriving() {
@@ -375,13 +387,14 @@ fn on_a_sync_folder_catching_up_waits_for_files_still_arriving() {
 }
 
 #[test]
-fn a_missing_lease_json_still_waits_when_another_server_wrote() {
+fn a_missing_lease_record_still_waits_when_another_server_wrote() {
     let e = env();
     let mut a = e.create("a");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     e.flush(&mut a);
     drop(a);
     let dot = e.dir.join(".finisher");
+    fs::remove_dir_all(dot.join("leases")).unwrap();
     for f in fs::read_dir(&dot).unwrap() {
         let p = f.unwrap().path();
         if p.file_name()
@@ -451,15 +464,15 @@ fn a_cloned_server_data_is_another_server_and_follows() {
     assert_eq!(held_epoch(&a), Some(2));
 }
 
-/// `lease.json` deleted under a holder (spec §3.5, §3.13 item 18): the holder can no longer
+/// `main`'s record deleted under a holder (spec §3.5, §3.13 item 18): the holder can no longer
 /// prove its lease and reports `LEASE_LOST`; another server sees the missing record beside
 /// the holder's claim as held (`LEASE_HELD`). Both wait for the claim to go stale.
 #[test]
-fn a_deleted_lease_json_is_lost_to_its_holder_and_held_to_others() {
+fn a_deleted_lease_record_is_lost_to_its_holder_and_held_to_others() {
     let e = env();
     let mut a = e.create("a");
     let mut b = e.open("b");
-    fs::remove_file(e.dir.join(".finisher").join("lease.json")).unwrap();
+    fs::remove_file(main_record(&e.dir)).unwrap();
     e.advance(6); // the next heartbeat finds it gone
     e.poll(&mut a);
     e.poll(&mut b);
@@ -474,7 +487,7 @@ fn a_deleted_lease_json_is_lost_to_its_holder_and_held_to_others() {
     assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
     match b.lease_state() {
         LeaseState::HeldElsewhere { holder, epoch, .. } => {
-            assert_eq!((holder.as_str(), epoch), (a.server_id(), 1));
+            assert_eq!((holder, epoch), (a.device_hash_for_test(), 1));
         }
         other => panic!("{other:?}"),
     }
@@ -484,10 +497,10 @@ fn a_deleted_lease_json_is_lost_to_its_holder_and_held_to_others() {
 /// free, so no process of ours holds a lease: lost, not held by ourselves. While another
 /// process of this server data still holds the lock, it stays held.
 #[test]
-fn a_deleted_lease_json_is_lost_to_a_restarted_holder_and_held_while_another_process_runs() {
+fn a_deleted_lease_record_is_lost_to_a_restarted_holder_and_held_while_another_process_runs() {
     let e = env();
     let a = e.create("a");
-    fs::remove_file(e.dir.join(".finisher").join("lease.json")).unwrap();
+    fs::remove_file(main_record(&e.dir)).unwrap();
     restart(&e); // "another process" from here on; the first still holds the lock
     let mut a2 = e.open("a");
     assert_eq!(a2.read_only(), Some(ReadOnlyReason::LeaseHeld));
@@ -520,7 +533,6 @@ fn a_store_whose_folder_was_moved_away_releases_the_folder_it_acquired() {
     fs::rename(&e.dir, &away).unwrap();
     let report = a.close().unwrap();
     assert_eq!(report.error, None);
-    let lease = fs::read(away.join(".finisher").join("lease.json")).unwrap();
-    assert!(String::from_utf8_lossy(&lease).contains("\"released\":true"));
+    assert!(released(&main_record(&away)));
     assert!(!e.dir.exists());
 }

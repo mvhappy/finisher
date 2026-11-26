@@ -19,6 +19,7 @@
 //!   entry stays in the table, owed a release, which step 5 writes once no fence of the lease
 //!   remains and the record reads as ours again;
 //! - **a listing error** (`LEASE_CHECK`) tells nothing about any branch: a failed beat (§3.5).
+//!   `leases/` not found is no listing error: no claims, and each held record reads missing.
 //!
 //! In every case the other branches are unaffected. A lease let go and waiting for its release
 //! (step 5) is judged too, so evidence drops its release.
@@ -165,7 +166,13 @@ fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
     };
     #[cfg(any(test, feature = "test-hooks"))]
     let hook = lock(&s.hooks).during_pass.take();
-    let listing = claim::list_branches(&s.dir);
+    // `leases/` gone (the project folder moved away or deleted under us): no claims, and each
+    // held record then reads missing, which is evidence (as the project lease's own check found
+    // its record missing), not a listing error.
+    let listing = match claim::list_branches(&s.dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        other => other,
+    };
     let server_ms = lock(&s.clock).now_server_ms(s.now());
     let pass = match listing {
         Err(e) => {

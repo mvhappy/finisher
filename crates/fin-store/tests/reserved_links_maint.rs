@@ -100,7 +100,8 @@ fn the_store_never_takes_the_lease_through_a_linked_finisher() {
     a.close().unwrap();
     let (_out, moved) = link_out(&e.dir.join(".finisher"));
     let files = names(&moved);
-    let lease = fs::read(moved.join(record::FILE)).unwrap();
+    let main_record = Path::new("leases").join("main.json");
+    let lease = fs::read(moved.join(&main_record)).unwrap();
     let mut b = e.open("b");
     assert_eq!(held_epoch(&b), None);
     // Long past staleness: still not acquired, and a confirmed takeover is refused.
@@ -110,7 +111,7 @@ fn the_store_never_takes_the_lease_through_a_linked_finisher() {
     let refused = fin_core::CoreError::from(b.takeover(true).unwrap_err());
     assert_eq!(refused.code, "LEASE_TAKEOVER_REFUSED", "{refused:?}");
     assert_eq!(names(&moved), files, "nothing written beyond the link");
-    assert_eq!(fs::read(moved.join(record::FILE)).unwrap(), lease);
+    assert_eq!(fs::read(moved.join(&main_record)).unwrap(), lease);
 }
 
 fn lease_at(dir: &Path, clock: &Arc<FakeClock>) -> Lease {

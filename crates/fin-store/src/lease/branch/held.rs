@@ -6,7 +6,9 @@
 //! others judge it by that beat. Releasing or losing it removes its entry. Dropping it while
 //! held lets it go: its fence refuses from then on, and its entry waits in the table until no
 //! fence of it remains, when the beat thread writes its release ([`Dropped`]; never in `drop`
-//! itself, which would release under an export still past its fence, #429).
+//! itself, which would release under an export still past its fence, #429); unless its
+//! activity says the branch has rows not yet exported: then it leaves the table unreleased and
+//! goes stale (Task 5a: a store dropped with rows unexported keeps them its own).
 //! Its fence ([`BranchLease::check`]) is its table's shared fence pass
 //! (`super::super::scheduler::pass`), run now over this lease alone: one listing of `leases/`
 //! and a read of its record; [`HeldLease::check_recent`] trusts a pass that covered it within
@@ -28,6 +30,7 @@
 //! ([`BranchLease::release`]) is handed to the table like a lease dropped while held.
 
 use std::any::Any;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -35,6 +38,7 @@ use std::time::{Duration, Instant};
 use super::super::activity::Activity;
 use super::super::authority::{FenceVerdict, HeldLease, LeaseFence};
 use super::super::clock::{ServerClock, lock};
+use super::super::folder::Acquired;
 use super::super::names;
 use super::super::record::BranchRecord;
 use super::super::registry;
@@ -61,6 +65,9 @@ struct Inner {
     parts: Arc<Parts>,
     /// The table this lease is an entry of, which beats for it.
     sched: Arc<Handle>,
+    /// `.finisher/` as acquired: the folder, not its path (#629, `super::super::folder`).
+    dot: PathBuf,
+    acquired: Option<Acquired>,
 }
 
 struct Status {
@@ -83,7 +90,7 @@ impl BranchLease {
         sched: Arc<Handle>,
         activity: Activity,
     ) -> BranchLease {
-        let (key, _) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
+        let (key, acquired) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
         let epoch = mine.epoch;
         let ours = Arc::new(Ours {
             dir: dot.join(names::LEASES_DIR),
@@ -116,6 +123,8 @@ impl BranchLease {
                 let_go,
                 parts: parts.clone(),
                 sched,
+                dot: dot.to_path_buf(),
+                acquired,
             }),
         };
         // A table fenced since this attempt joined it: the lease is lost from the start.
@@ -136,6 +145,24 @@ impl BranchLease {
 
     pub fn epoch(&self) -> u64 {
         self.inner.ours.mine.epoch
+    }
+
+    /// The beats its table wrote since it started (every lease of the table shares them).
+    pub fn heartbeats(&self) -> u64 {
+        self.inner.sched.beats()
+    }
+
+    /// The beats of its table that failed.
+    pub fn failed_heartbeats(&self) -> u64 {
+        self.inner.sched.failed_beats()
+    }
+
+    /// Test hook: the next `n` beats of its table fail before touching the folder (`u32::MAX`:
+    /// all, so the lease self-fences and others find it stale; `0` restores them).
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn fail_heartbeats(&self, n: u32) {
+        self.inner.sched.fail_beats(n);
     }
 
     /// The branch this lease covers.
@@ -173,17 +200,31 @@ impl BranchLease {
     /// take it at once: whether it was marked. A failed write puts our record back (best
     /// effort) and hands the release to the table, which retries it from the next beat on
     /// (the caller never re-sends); until it lands the record reads held, beaten for.
+    ///
+    /// The project folder renamed away while held (#629, as the project lease's): its path no
+    /// longer reaches the folder acquired, where it is now (`super::super::folder::Acquired`) the
+    /// release's own looks run there (the record still ours, no young claim above), within the
+    /// table's self-fence deadline, and the release is written there, by path; a failure there
+    /// is not retried. Never another folder's record put at the old path.
     pub fn release(self) -> bool {
         let inner = &self.inner;
         let _io = lock(&inner.io);
-        if inner.check_locked(None).is_err() {
+        let moved = inner.moved_to();
+        let fenced = match &moved {
+            Some(_) => inner.sched.deadline(),
+            None => inner.check_locked(None).map(|_| ()),
+        };
+        if fenced.is_err() {
             return false;
         }
         inner.let_go.store(true, Ordering::SeqCst);
         // Its fences refuse (let go) whatever the write does; no trust is left either way.
         let (branch, epoch) = (&inner.ours.branch, inner.ours.mine.epoch);
         inner.sched.untrust(branch, epoch);
-        let done = inner.ours.release(&mut || {});
+        let done = match &moved {
+            Some(dir) => inner.ours.at(dir).release(&mut || {}),
+            None => inner.ours.release(&mut || {}),
+        };
         inner.sched.untrust(branch, epoch);
         match done {
             Released::Written => {
@@ -197,6 +238,7 @@ impl BranchLease {
                 ));
                 false
             }
+            Released::Retry if moved.is_some() => false,
             // Still held: `drop` hands it to the table.
             Released::Retry => {
                 lock(&inner.status).retry_release = true;
@@ -225,6 +267,7 @@ impl Drop for BranchLease {
                 ours: inner.ours.clone(),
                 io: inner.io.clone(),
                 lease: Arc::downgrade(inner),
+                unexported: lock(&inner.parts.activity).unexported(),
             };
             let after = if retry {
                 inner.ours.params.heartbeat
@@ -246,11 +289,18 @@ struct Dropped {
     io: Arc<Mutex<()>>,
     /// Gone once neither the lease nor any fence of it remains.
     lease: Weak<Inner>,
+    /// The branch had rows not yet exported when the lease was dropped: its record is left
+    /// unreleased.
+    unexported: bool,
 }
 
 impl LetGo for Dropped {
     fn ready(&self) -> bool {
         self.lease.strong_count() == 0
+    }
+
+    fn keep(&self) -> bool {
+        self.unexported
     }
 
     /// The release ([`Ours::release`]: its looks, the write, the claims again after it; our
@@ -294,6 +344,10 @@ impl Parts {
 impl Idle for Parts {
     fn activity(&self) -> Activity {
         lock(&self.activity).clone()
+    }
+
+    fn stopped(&self) {
+        registry::stopped(&self.key, self.ours.mine.epoch);
     }
 
     /// Under `io`, so no check of the lease runs meanwhile and the store's writes (marked in
@@ -366,6 +420,13 @@ impl std::fmt::Debug for BranchLease {
 }
 
 impl Inner {
+    /// `leases/` of the folder acquired, when its path no longer reaches it and it is found
+    /// elsewhere (#629).
+    fn moved_to(&self) -> Option<PathBuf> {
+        let a = self.acquired.as_ref().filter(|a| !a.is_at(&self.dot))?;
+        a.locate(&self.dot).ok().map(|d| d.join(names::LEASES_DIR))
+    }
+
     /// Lost before, the table's one deadline passed (or it found a twin), or a fence pass found
     /// evidence against it.
     fn deadline(&self) -> Result<(), LeaseLost> {

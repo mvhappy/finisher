@@ -179,7 +179,7 @@ export async function run() {
     // once (no 45 s staleness wait).
     const moved = join(tmp, "moved project");
     cpSync(project, moved, { recursive: true });
-    const record = readFileSync(join(moved, ".finisher", "lease.json"), "latin1");
+    const record = readFileSync(join(moved, ".finisher", "leases", "main.json"), "latin1");
     assertEqual(record.includes('"released":true'), true, "the clean close released the lease");
     const serverB = await startServer(sdB);
     servers.push(serverB);

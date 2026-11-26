@@ -12,6 +12,7 @@ use super::super::claim::{self, ClaimFile};
 use super::super::clock::unix_ms;
 use super::super::record::{self, BranchRecord, Seen};
 use super::super::registry::{self, Mine};
+use super::super::scheduler;
 use super::super::{names, valid_server_id};
 use super::{BranchContender, Expected, Verdict};
 use crate::fsio;
@@ -34,6 +35,7 @@ impl BranchContender {
     /// folder skips the probe while it could not change the verdict (as the project's,
     /// [`super::super::Contender`]: every probe write there is an upload).
     pub(super) fn observe(&mut self, quiet: bool) -> Result<Verdict, String> {
+        self.own_lost = None;
         if !valid_server_id(&self.server_id) || !names::is_branch_id(&self.branch) {
             return Err(format!(
                 "this server's id is not valid, or {:?} is not a branch id",
@@ -98,6 +100,15 @@ impl BranchContender {
                     });
                 }
                 Mine::Leftover => {
+                    self.evidence = None;
+                    return Ok(Verdict::Leftover(r));
+                }
+                // Not by this path: this process's lease of the folder at another path (moved
+                // since), unless a table of ours still has it (as the project lease's server-data
+                // lock decided, #32).
+                Mine::Unknown
+                    if !scheduler::held_anywhere(&self.own, &self.run, &self.branch, r.epoch) =>
+                {
                     self.evidence = None;
                     return Ok(Verdict::Leftover(r));
                 }
@@ -235,6 +246,9 @@ impl BranchContender {
             ),
         };
         let age = server_now.zip(newest_ms).map(|(n, m)| n - m);
+        if holder == self.own {
+            self.own_lost = self.own_claim_lost(epoch);
+        }
         Ok(
             match evidence::judge(&mut self.evidence, &self.params, seen, at, counts, age) {
                 Judged::Stale => Verdict::Stale {
@@ -251,6 +265,21 @@ impl BranchContender {
                 },
             },
         )
+    }
+
+    /// Our own newest claim at `epoch` beside a missing record: whether no lease of this server
+    /// holds it (`acquire::own_lost`): this process held that epoch and lost it, or it holds
+    /// `beat.lock` on local server data (the attempt joined its table), so no other process of
+    /// this server data holds a lease. A lease of ours still running here keeps it held.
+    fn own_claim_lost(&self, epoch: u64) -> Option<(u64, bool)> {
+        let key = self.key();
+        if registry::stopped_at(&key, epoch) {
+            return Some((epoch, true));
+        }
+        if registry::live(&key) || !self.shortcut {
+            return None;
+        }
+        Some((epoch, false))
     }
 
     /// The branch's claims; a `leases/` that does not exist yet has none.

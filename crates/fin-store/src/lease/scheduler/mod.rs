@@ -236,6 +236,24 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
     Ok(h)
 }
 
+/// Whether a table of this process for server `own` and run `run`, on any path, still has
+/// `(branch, epoch)` (held, or let go and awaiting its release) and is not fenced: then a lease
+/// of this process may still write that record. A record of ours and our run that no table has
+/// is a leftover of this process (its project folder renamed, so the registry's key by path no
+/// longer finds it): nothing of ours writes it any more (`super::branch` observe).
+pub(crate) fn held_anywhere(own: &str, run: &str, branch: &str, epoch: u64) -> bool {
+    let entry = (branch.to_string(), epoch);
+    let live: Vec<Arc<Handle>> = lock(tables())
+        .iter()
+        .filter(|(k, _)| k.1 == own && k.2 == run)
+        .filter_map(|(_, h)| h.upgrade())
+        .collect();
+    live.iter().any(|h| {
+        let s = lock(&h.shared.state);
+        s.lost.is_none() && s.leases.contains(&entry)
+    })
+}
+
 impl Handle {
     /// Whether the restart shortcut may use this table's `beat.lock`.
     pub(crate) fn shortcut(&self) -> bool {
@@ -483,6 +501,17 @@ fn run(shared: &Arc<Shared>, folder: &Path) {
         }
     }
     drop(n);
+    // Fenced: its leases' records are no longer written by this process (`Idle::stopped`).
+    let fenced: Vec<Arc<dyn Idle>> = {
+        let s = lock(&shared.state);
+        match &s.lost {
+            Some(_) => s.idle.values().map(|w| w.idle.clone()).collect(),
+            None => Vec::new(),
+        }
+    };
+    for idle in fenced {
+        idle.stopped();
+    }
     shared.exited();
 }
 

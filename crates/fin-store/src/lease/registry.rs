@@ -159,11 +159,26 @@ pub(super) fn lookup(key: &Key, server_id: &str, epoch: u64) -> Mine {
 }
 
 /// Test hook: this process forgets its leases on `dir` (`.finisher/`), as a new process
-/// would know nothing of them.
+/// would know nothing of them; branch leases taken there from now on are taken as a new process
+/// run ([`run_for_test`]), as a new process's would be.
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn forget_process_for_test(dir: &Path) {
     let k = key(dir, "");
     lock(table()).retain(|key, _| key.0 != k.0);
+    let run = ulid::Ulid::new().to_string().to_ascii_lowercase();
+    lock(runs()).insert(k.0, run);
+}
+
+/// The process run branch leases on `dir` are taken as after [`forget_process_for_test`].
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) fn run_for_test(dir: &Path) -> Option<String> {
+    lock(runs()).get(&spelling(dir)).cloned()
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn runs() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static RUNS: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    RUNS.get_or_init(Mutex::default)
 }
 
 #[cfg(test)]

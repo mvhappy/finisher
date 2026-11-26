@@ -10,11 +10,12 @@
 //!    pass queues its events, also those run outside `tick` (open, a takeover, a rebuild,
 //!    which also queues [`StoreEvent::Rebuilt`] first); each tick returns the queue;
 //! 2. **export** if holding and writable;
-//! 3. **fencing re-check** while holding ([`Lease::check`]): a lost lease is dropped (the
+//! 3. **fencing re-check** while holding ([`HeldLease::check`]: `main`'s lease, U2 stage 3
+//!    Task 5a): a lost lease is dropped (the
 //!    store is `LEASE_LOST`); a check that only could not list the folder is reported in
 //!    status and changes nothing;
 //! 4. **lease retry** when not holding (right after a loss too): one
-//!    [`Contender::try_acquire`](crate::lease::Contender::try_acquire), always at a fresh epoch (a confirmed-stale holder is taken
+//!    [`LeaseContender::try_acquire`] of `main`'s lease, always at a fresh epoch (a confirmed-stale holder is taken
 //!    over where `auto_takeover`; a sync folder needs [`Store::takeover`]). After any
 //!    acquisition the ordering rule applies (below), and when it needs no wait an import pass
 //!    runs at once;
@@ -71,8 +72,9 @@
 //! records other servers exported meanwhile (it would launder: the export labels segments with
 //! the commit epoch, but a new commit raises the tail's epoch).
 //!
-//! When the replaced `lease.json` names another server (or was damaged), or a claim above the
-//! highest epoch in our database belongs to another server, or `lease.json` was missing while
+//! When the replaced record (`leases/main.json`) names another server (or was damaged), or a
+//! claim above the highest epoch in our database belongs to another server, or the record was
+//! missing while
 //! the folder holds a segment by another writer or above our epochs, that server may have
 //! exported files our directory listing does not show yet. Then the pass that lifts the block must
 //! start at least the folder's directory-cache window after the acquisition (monotonic;
@@ -94,12 +96,16 @@ use fin_core::CoreError;
 
 use crate::export::{self, ExportReport, StoreLease};
 use crate::import::ImportReport;
+use crate::lease::activity::{Activity, Binding};
 use crate::lease::authority::{HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope};
-use crate::lease::{Lease, LeaseLost, LeaseState, LostKind, Params, describe_holder};
+use crate::lease::branch::BranchLease;
+use crate::lease::{LeaseLost, LeaseState, LostKind, Params, describe_holder};
 use crate::status::StoreEvent;
+#[cfg(any(test, feature = "test-hooks"))]
+use crate::storage_kind::MountFacts;
 #[cfg(any(test, doc))]
 use crate::storage_kind::{DIR_CACHE_WINDOW, MACOS_DIR_CACHE_WINDOW};
-use crate::storage_kind::{DirCache, MountFacts, StorageKind};
+use crate::storage_kind::{DirCache, StorageKind};
 use crate::{Store, StoreError};
 
 impl Store {
@@ -169,11 +175,20 @@ pub(crate) struct LeaseCtl {
     fixed: bool,
     /// Where leases come from (`folder::Backends::authority`; the folder's own by default).
     authority: Arc<dyn LeaseAuthority>,
+    /// `main`'s activity, handed to every lease of it at its acquisition (U2 stage 3 Task 5a:
+    /// the store takes `main`'s lease, under which every branch writes until Task 6).
+    pub(crate) activity: Activity,
+    /// The store binds `main` for its life, so its lease is never idle-released under a live
+    /// store (today's behaviour; Task 6 replaces it with acquisition on demand).
+    _bound: Binding,
 }
 
 impl LeaseCtl {
     pub(crate) fn new(params: Params, authority: Arc<dyn LeaseAuthority>) -> LeaseCtl {
+        let activity = Activity::new();
         LeaseCtl {
+            _bound: activity.bind(),
+            activity,
             params,
             holder: describe_holder(env!("CARGO_PKG_VERSION")),
             contender: None,
@@ -189,6 +204,18 @@ impl LeaseCtl {
     /// Now, by the lease's monotonic clock.
     pub(crate) fn now(&self) -> Instant {
         self.params.clock.now()
+    }
+
+    /// A commit landed: `main`'s idle window starts again, and it has rows to export until an
+    /// export finds none ([`LeaseCtl::note_exported`]).
+    pub(crate) fn note_committed(&self) {
+        self.activity.committed();
+        self.activity.set_unexported(true);
+    }
+
+    /// An export pass found nothing left to export.
+    pub(crate) fn note_exported(&self) {
+        self.activity.set_unexported(false);
     }
 }
 
@@ -261,8 +288,8 @@ impl Store {
         export::close(&mut self, now)
     }
 
-    /// Takes the lease over (`fin project takeover [--confirm]`, spec §3.5): see
-    /// [`Contender::takeover`](crate::lease::Contender::takeover) for what `confirm` allows and the `LEASE_TAKEOVER_REFUSED`
+    /// Takes `main`'s lease over (`fin project takeover [--confirm]`, spec §3.5): see
+    /// [`BranchContender::takeover`](crate::lease::branch::BranchContender::takeover) for what `confirm` allows and the `LEASE_TAKEOVER_REFUSED`
     /// reasons. On success an import pass runs before this returns, and the ordering rule
     /// applies as after any acquisition. Holding already: the status, unchanged. A project
     /// that needs a newer Finisher is refused (`NEWER_FORMAT`, `crate::newer`).
@@ -353,11 +380,15 @@ impl Store {
             contender,
             holder,
             authority,
+            activity,
             ..
         } = &mut self.ctl;
-        let who = Holder::new(self.server_id.clone(), holder.clone());
+        let who = Holder::new(self.server_id.clone(), holder.clone())
+            .in_project(&self.project_id)
+            .with_activity(activity);
+        let main = LeaseScope::Branch(fin_core::branch::MAIN.to_string());
         contender
-            .get_or_insert_with(|| authority.contender(&LeaseScope::Project, &who))
+            .get_or_insert_with(|| authority.contender(&main, &who))
             .as_mut()
     }
 
@@ -401,7 +432,9 @@ impl Store {
         let known = crate::db::max_epoch(&self.conn).unwrap_or(0);
         let previous = lease.previous();
         let missing = previous.record.is_none() && !previous.damaged;
-        let wait = previous.other_writer_since(&self.server_id, known)
+        // A branch lease's files name servers by their device hash.
+        let own = crate::lease::names::own_id(&self.project_id, &self.server_id);
+        let wait = previous.other_writer_since(&own, known)
             || (missing && self.folder_has_other_writes(known));
         self.note_acquired(previous, lease.epoch(), wait);
         let now = self.ctl.now();
@@ -416,7 +449,7 @@ impl Store {
         self.phase.io_gen += 1;
     }
 
-    /// `lease.json` was missing (deleted, or not synced yet): whether the folder still shows
+    /// The lease record was missing (deleted, or not synced yet): whether the folder still shows
     /// another server's writes (a segment by another writer, or above the epochs we know).
     /// A folder that cannot be listed counts as yes.
     fn folder_has_other_writes(&mut self, known: u64) -> bool {
@@ -512,9 +545,9 @@ impl Store {
         self.export.error.as_ref()
     }
 
-    /// The local lease ([`crate::lease::authority::FolderLeaseAuthority`]'s), while one is in
-    /// force.
-    pub fn lease(&self) -> Option<&Lease> {
+    /// The local lease of `main` ([`crate::lease::authority::FolderLeaseAuthority`]'s), while
+    /// one is in force.
+    pub fn lease(&self) -> Option<&BranchLease> {
         self.export.lease.0.as_ref()?.as_any().downcast_ref()
     }
 
@@ -539,16 +572,6 @@ impl Store {
         self.ctl.fixed = true;
         self.ctl.gate = Gate::Open;
         self.ctl.contender = None;
-    }
-
-    /// Test hook: `lease` becomes the fence of every commit and export, replacing the one in
-    /// force. Unlike an acquisition, commits are allowed at once (no ordering rule).
-    #[cfg(any(test, feature = "test-hooks"))]
-    #[doc(hidden)]
-    pub fn set_lease_for_test(&mut self, lease: Lease) {
-        self.ctl.fixed = false;
-        self.acquired(Box::new(lease));
-        self.ctl.gate = Gate::Open;
     }
 
     /// Test hook: forgets when the last poll ran, so the next `tick` polls.

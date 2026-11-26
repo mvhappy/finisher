@@ -99,6 +99,9 @@ pub struct BranchContender {
     keep: Option<Keep>,
     /// The branch's activity, handed to the lease taken ([`BranchContender::with_activity`]).
     activity: Activity,
+    /// This attempt found our own newest claim beside a missing record that no lease of this
+    /// server holds: its epoch, and whether this process held it (module docs).
+    own_lost: Option<(u64, bool)>,
 }
 
 /// An owner's slot for its table ([`BranchContender::keeping_table`]).
@@ -175,6 +178,7 @@ impl BranchContender {
             shortcut: false,
             keep: None,
             activity: Activity::new(),
+            own_lost: None,
         }
     }
 
@@ -243,6 +247,12 @@ impl BranchContender {
                 self.take(expected, floor, &sched)
             }
             Verdict::Stale { holder, epoch, .. } => Err(LeaseState::Stale { holder, epoch }),
+            Verdict::Held { .. } if let Some((epoch, here)) = self.own_lost.take() => {
+                Err(LeaseState::lost(
+                    super::LostKind::Unavailable,
+                    own_lost(epoch, here, &self.params),
+                ))
+            }
             Verdict::Held {
                 holder, epoch, age, ..
             } => Err(LeaseState::HeldElsewhere {
@@ -376,6 +386,25 @@ fn segment_floor(dot: &Path, branch: &str) -> Result<u64, LeaseLost> {
             "cannot list segments/{branch} in full: {e}; fix the folder's permissions or mount"
         ))
     })
+}
+
+/// Why our own newest claim at `epoch`, beside a missing record, is lost to this server
+/// (`here`: this process held it; else an earlier run's, no process of this server data holding
+/// a lease), as the project lease says it (`acquire::own_lost`). Others see the branch as held.
+fn own_lost(epoch: u64, here: bool, p: &Params) -> String {
+    let what = if here {
+        format!("this server's lease at epoch {epoch} was lost (its record was deleted)")
+    } else {
+        format!(
+            "the branch's record is missing beside this server's claim at epoch {epoch} from an earlier run (no process of this server data holds a lease)"
+        )
+    };
+    if p.auto_takeover {
+        let stale = p.stale_after.as_secs();
+        format!("{what}; it is re-acquired once that claim is stale (~{stale} s)")
+    } else {
+        format!("{what}; on a sync folder `fin project takeover --confirm` re-takes it")
+    }
 }
 
 /// The holder of a released record, as status and refusals name it.

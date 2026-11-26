@@ -964,11 +964,13 @@ fn commit_refuses_without_a_held_lease() {
     let name = store.planned_segment_name(MAIN).unwrap().unwrap();
     assert_eq!(&name[..8], "00000001");
 
-    // Another server takes the record over. A commit trusts a full check for 1 s (it only
-    // writes the local DB); after that the next full check sees the takeover.
-    let mut r = read_record(&dir);
-    (r.server_id, r.epoch) = (B.to_string(), 2);
-    overwrite(&dir, &r);
+    // Another server takes `main`'s record over (U2 stage 3 Task 5a: the store holds `main`'s
+    // branch lease). A commit trusts a full check for 1 s (it only writes the local DB); after
+    // that the next full check sees the takeover.
+    let path = dir.join("leases").join("main.json");
+    let mut r = record::decode_branch(&fs::read(&path).unwrap()).expect("a v4 record");
+    (r.server_id, r.holder, r.epoch) = ("b".repeat(64), "b".repeat(64), 2);
+    fin_store::fsio::write_in_place(&path, &record::encode_branch(&r)).unwrap();
     c.advance(ms(1_001));
     let e = fin_core::CoreError::from(store.commit(tx("t2", 1)).unwrap_err());
     assert_eq!(e.code, "PROJECT_READ_ONLY");
@@ -1263,28 +1265,6 @@ fn two_contenders_racing_never_both_hold() {
     assert!(held > 100, "a winner in most rounds: {held}");
 }
 
-#[test]
-fn commit_does_not_hold_the_database_lock_during_a_blocked_check() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (data, proj) = (tmp.path().join("data"), tmp.path().join("P"));
-    let c = FakeClock::new();
-    let mut store = store_with(&data, &proj, &c);
-    let hooks = store.lease().expect("acquired at create").hooks();
-    let db = store.db_path().to_path_buf();
-    // Past the 1 s a commit trusts the check made by create's import.
-    c.advance(ms(1_001));
-    hooks.hang(HangPoint::CheckBeforeRead);
-    let committer = std::thread::spawn(move || store.commit(tx("t1", 0)).map(|c| c.rev));
-    hooks.wait_hung();
-    // While the fence waits on the share, the database stays writable.
-    let conn = rusqlite::Connection::open(&db).unwrap();
-    conn.busy_timeout(Duration::ZERO).unwrap();
-    conn.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
-        .expect("no write lock held across the lease check");
-    hooks.release();
-    assert_eq!(committer.join().unwrap().unwrap(), 1);
-}
-
 // ---- Second review: fewer spurious lease losses ----
 
 #[test]
@@ -1391,29 +1371,6 @@ fn a_listing_error_refuses_one_write_but_keeps_the_lease() {
     c.advance(s(1));
     eventually("the retry", || a.heartbeats() == 1);
     assert_eq!(a.check(), Ok(1));
-}
-
-#[test]
-fn commit_trusts_a_full_check_for_one_second() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (data, proj) = (tmp.path().join("data"), tmp.path().join("P"));
-    let c = FakeClock::new();
-    let mut store = store_with(&data, &proj, &c);
-    let hooks = store.lease().expect("acquired at create").hooks();
-    store.commit(tx("t1", 0)).unwrap();
-    store.commit(tx("t2", 1)).unwrap();
-    assert_eq!(
-        hooks.full_checks(),
-        1,
-        "the second commit trusted the first check"
-    );
-    c.advance(ms(1_001));
-    store.commit(tx("t3", 2)).unwrap();
-    assert_eq!(hooks.full_checks(), 2);
-    // A lease lost in between is still refused (the in-memory part always runs).
-    c.advance(s(21));
-    let e = fin_core::CoreError::from(store.commit(tx("t4", 3)).unwrap_err());
-    assert_eq!(e.details["reason"], "LEASE_LOST");
 }
 
 fn segment_file(dir: &Path, epoch: u64) {

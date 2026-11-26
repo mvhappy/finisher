@@ -299,6 +299,21 @@ pub fn claim_lands_failing_for_test(dir: &Path) {
     faults(dir, |f| f.claim_lands_failing = true);
 }
 
+/// Test hook: another server takes `branch`'s record in `leases/` of `.finisher/` `dot` over,
+/// at the next epoch, by an in-place write that bypasses its holder (only a full check sees
+/// it). The new holder is a device hash no server has.
+#[doc(hidden)]
+pub fn take_over_branch_record_for_test(dot: &Path, branch: &str) {
+    let path = dot
+        .join(super::names::LEASES_DIR)
+        .join(super::names::branch_record(branch));
+    let mut r = super::record::decode_branch(&std::fs::read(&path).expect("the branch's record"))
+        .expect("a v4 record");
+    let other = "b".repeat(64);
+    (r.server_id, r.holder, r.epoch) = (other.clone(), other, r.epoch + 1);
+    crate::fsio::write_in_place(&path, &super::record::encode_branch(&r)).expect("rewritten");
+}
+
 /// The error [`deny_claim_creates_for_test`] injects.
 pub(super) fn delete_pending() -> io::Error {
     #[cfg(windows)]

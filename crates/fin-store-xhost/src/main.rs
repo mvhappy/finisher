@@ -37,12 +37,15 @@
 //!
 //! Stalls (holder/contender): `--stall-at-ms T --stall-for-ms U [--stall-mode M]`, T from the
 //! start of the loop. Modes:
-//! - `freeze` (default): one last commit, then no ticks, no commits and every heartbeat fails
+//! - `freeze` (default): one last commit, then no ticks, no commits and every beat fails
 //!   (a hung share or lost network, the process alive);
-//! - `ticks`: no ticks or commits; the heartbeat goes on (a stuck main thread);
-//! - `beats`: every heartbeat fails; ticks and commits go on;
-//! - `check`: every heartbeat fails and the next full fence check stops after reading the
-//!   record (`HangPoint::CheckAfterVerify`) until U has passed: a write in flight.
+//! - `ticks`: no ticks or commits; the beat goes on (a stuck main thread);
+//! - `beats`: every beat fails; ticks and commits go on;
+//! - `check`: every beat fails and the next fence pass stops after its reads of `leases/`
+//!   (`Handle::during_next_pass`) until U has passed: a write in flight.
+//!
+//! The store holds `main`'s branch lease (U2 stage 3 Task 5a): its beat (`leases/<hash>.beat`)
+//! keeps it alive, and the beat counters are its table's.
 
 mod db;
 mod edit4c;
@@ -249,6 +252,13 @@ fn create(a: &Args, em: &mut Emitter) -> Result<(), String> {
     if a.free {
         let fin = a.dir.join(".finisher");
         let mut removed = Vec::new();
+        // `main`'s branch lease files (records, claims, beats: U2 stage 3), then the probes
+        // (and an older build's `lease.json` and claims).
+        let leases = fin.join(fin_store::lease::names::LEASES_DIR);
+        if leases.is_dir() {
+            std::fs::remove_dir_all(&leases).map_err(|e| format!("leases: {e}"))?;
+            removed.push("leases/".to_string());
+        }
         for e in std::fs::read_dir(&fin).map_err(|e| e.to_string())? {
             let name = e.map_err(|e| e.to_string())?.file_name();
             let name = name.to_string_lossy().to_string();

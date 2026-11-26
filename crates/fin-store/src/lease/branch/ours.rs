@@ -46,6 +46,17 @@ pub(super) enum Look {
 }
 
 impl Ours {
+    /// The same lease's looks in `leases/` `dir` (its folder found elsewhere, #629).
+    pub fn at(&self, dir: &std::path::Path) -> Ours {
+        Ours {
+            dir: dir.to_path_buf(),
+            branch: self.branch.clone(),
+            mine: self.mine.clone(),
+            params: self.params.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
     pub fn path(&self) -> PathBuf {
         self.dir.join(names::branch_record(&self.branch))
     }

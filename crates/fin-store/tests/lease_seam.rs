@@ -88,7 +88,7 @@ fn create_keyed(e: &Env, server: &str, opts: OpenOptions) -> Store {
 }
 
 /// A retry of a create that lands between the creator's project file and its lease waits on
-/// the authority it was given (`LeaseAuthority::observe`), not on the folder's `lease.json`:
+/// the authority it was given (`LeaseAuthority::observe`), not on the folder's lease record:
 /// it follows, and the creator keeps the lease.
 #[test]
 fn the_creators_retry_waits_on_the_authority() {
@@ -160,7 +160,10 @@ fn a_folder_elsewhere_is_served_when_an_authority_is_given() {
         .filter(|k| k.starts_with(".finisher/segments/main/"))
         .count();
     assert_eq!(segs, 1, "{:?}", files.keys());
-    assert!(dot.join("lease.json").is_file(), "the authority's record");
+    assert!(
+        dot.join("leases").join("main.json").is_file(),
+        "the authority's record"
+    );
     assert!(!e.dir.exists(), "the store's path was never made");
 }
 

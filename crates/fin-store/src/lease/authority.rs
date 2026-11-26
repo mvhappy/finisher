@@ -11,7 +11,9 @@
 //!   store: it refuses once the owner is gone ([`LeaseFence`]).
 //!
 //! [`FolderLeaseAuthority`] is the only implementation that ships: lease v3 on the lease's own
-//! files in `.finisher/` (the module docs of [`super`]), untouched by the seam. Its contender
+//! files in `.finisher/` (the module docs of [`super`]), untouched by the seam. The store takes
+//! `main`'s branch lease ([`LeaseScope::Branch`], U2 stage 3 Task 5a); the project scope
+//! remains for its observers. Its contender
 //! wraps [`Contender`], its held lease is [`Lease`] and its fence [`FolderLeaseFence`]. The lease
 //! files are the local authority's own: they do not go through `SegmentStore`.
 //!
@@ -63,7 +65,9 @@ use super::{
 /// What a lease covers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LeaseScope {
-    /// The whole project: one writer (`lease.json`; the store's until stage 3's switch).
+    /// The whole project: one writer (`lease.json`). The store took it until U2 stage 3's
+    /// switch (Task 5a: it takes `Branch("main")`); kept for its observers (`OLD_LAYOUT`
+    /// folders, a creator of an older build) and its own tests.
     Project,
     /// One branch, by id (spec 4 §4.9.3: `leases/<branch>.json`).
     Branch(String),
@@ -81,6 +85,8 @@ pub struct Holder {
     pub description: String,
     /// The branch's activity signal ([`Holder::with_activity`]).
     pub activity: Option<Activity>,
+    /// The project contended for ([`Holder::in_project`]).
+    pub project_id: Option<String>,
 }
 
 impl Holder {
@@ -89,7 +95,16 @@ impl Holder {
             server_id: server_id.into(),
             description: description.into(),
             activity: None,
+            project_id: None,
         }
+    }
+
+    /// The same, in project `project_id`: a branch lease names this server by its device hash
+    /// in it, so an authority built without the project's id
+    /// ([`FolderLeaseAuthority::for_project`]) takes it from here (the store always sets it).
+    pub fn in_project(mut self, project_id: &str) -> Self {
+        self.project_id = Some(project_id.to_string());
+        self
     }
 
     /// The same, handing a branch lease it takes `activity` at its acquisition (the store's
@@ -300,8 +315,16 @@ impl FolderLeaseAuthority {
         self
     }
 
-    fn run(&self) -> &str {
-        self.run.as_deref().unwrap_or_else(|| branch::process_run())
+    fn run(&self) -> String {
+        #[cfg(any(test, feature = "test-hooks"))]
+        if self.run.is_none()
+            && let Some(r) = super::registry::run_for_test(&self.dot)
+        {
+            return r;
+        }
+        self.run
+            .clone()
+            .unwrap_or_else(|| branch::process_run().to_string())
     }
 
     /// The restart shortcut at open, per branch (spec 4 §4.9.3; `branch::restart`): every
@@ -334,7 +357,7 @@ impl FolderLeaseAuthority {
             dot: &self.dot,
             project_id,
             server_id: &who.server_id,
-            run: self.run(),
+            run: &self.run(),
             params: &self.params,
             lock: self.beat_lock.as_ref(),
             keep: Some(self.table.clone()),
@@ -356,11 +379,11 @@ impl FolderLeaseAuthority {
 impl LeaseAuthority for FolderLeaseAuthority {
     fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
         if let LeaseScope::Branch(b) = scope {
-            return match &self.project_id {
+            return match self.project_id.as_ref().or(who.project_id.as_ref()) {
                 Some(p) if names::is_branch_id(b) => {
                     let mut c =
                         BranchContender::new(&self.dot, p, b, &who.server_id, self.params.clone())
-                            .with_run(self.run())
+                            .with_run(&self.run())
                             .keeping_table(self.table.clone());
                     if let Some(a) = &who.activity {
                         c = c.with_activity(a);

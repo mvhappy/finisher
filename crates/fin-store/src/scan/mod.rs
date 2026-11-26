@@ -1,8 +1,12 @@
 //! Scan of a project folder's `.finisher/` directory (sub-project 4 spec §3.4, §3.6, §3.7).
 //!
 //! Layout read:
-//! - `.finisher/*`: regular files. Our own lease files (`lease.json`, claims, probes) are
-//!   skipped; anything else is foreign, so a conflict copy of `lease.json` shows up.
+//! - `.finisher/*`: regular files. Our own lease files (probes; `lease.json` and its claims,
+//!   still recognised for `OLD_LAYOUT` folders) are skipped; anything else is foreign, so a
+//!   conflict copy of `lease.json` or of a probe shows up.
+//! - `.finisher/leases/*` (U2 stage 3): the per-branch lease files (records, claims, beats) are
+//!   skipped; anything else is foreign, a sync client's copy of one of them with that provider
+//!   as `conflict_copy` (`crate::scope` maps it to its branch, or lists it only).
 //! - `.finisher/segments/<branch>/*` and `.finisher/snapshots/<branch>/*`, where `<branch>`
 //!   is `main` or `br<digits>`. A directory with any other name is one `Foreign` entry and is
 //!   not entered (with `conflict_copy` set when it is a sync client's copy of a branch
@@ -14,7 +18,7 @@
 //! - `.finisher/devices/*`: only sync clients' conflict copies are listed (`Foreign`, never
 //!   read): a copy of a per-device file makes nothing read-only (spec 4 §4.9.2,
 //!   `crate::scope`). The claims themselves are read by `crate::devices`.
-//! - Not scanned: any other directory.
+//! - Not scanned: any other directory (and none inside `leases/`, each a `Foreign` entry).
 //!
 //! A path that is not a regular file (symlink, FIFO, socket, device) is `Foreign` and never
 //! opened. A link in place of `.finisher/` itself or of `segments/`, `snapshots/` or
@@ -185,6 +189,8 @@ enum Place<'a> {
     Conflicted(Provider),
     /// Directly in `compaction/`.
     Compaction,
+    /// Directly in `leases/`.
+    Leases,
 }
 
 /// A scanner that remembers verified files between polls.
@@ -316,6 +322,8 @@ impl Scanner {
         }
         listed.push(FolderKey::devices());
         file::device_copies(&mut w, folder)?;
+        listed.push(FolderKey::leases());
+        file::lease_files(&mut w, folder)?;
         // A link swapped in while the files were read: nothing read through it is used.
         folder.validate(&listed)?;
         self.cache = w.new;

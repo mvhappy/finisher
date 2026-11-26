@@ -214,7 +214,7 @@ fn none_is_not_held_with_todays_reason() {
     for r in [
         none.check(),
         none.quick_check(),
-        none.check_recent(s(1)),
+        none.fence_write(s(1)).map(|f| f.epoch()),
         fence.check(),
         fence.quick_check(),
     ] {
@@ -236,7 +236,7 @@ fn the_fixed_lease_checks_as_before() {
     for r in [
         held.check(),
         held.quick_check(),
-        held.check_recent(s(1)),
+        held.fence_write(s(1)).map(|f| f.epoch()),
         held.fence().check(),
         held.fence().quick_check(),
     ] {
@@ -246,7 +246,7 @@ fn the_fixed_lease_checks_as_before() {
     for r in [
         lost.check(),
         lost.quick_check(),
-        lost.check_recent(s(1)),
+        lost.fence_write(s(1)).map(|f| f.epoch()),
         lost.fence().check(),
         lost.fence().quick_check(),
     ] {

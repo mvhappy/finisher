@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
-use fin_store::lease::{HangPoint, LeaseState};
+use fin_store::lease::LeaseState;
 use fin_store::{MAIN, ReadOnlyReason, Store, StoreEvent, TickOptions, TxStatus};
 use serde_json::{Value, json};
 
@@ -481,13 +481,11 @@ impl Node<'_> {
         if mode == StallMode::Check
             && let Some(l) = self.store.lease()
         {
-            let hooks = l.hooks();
-            hooks.hang(HangPoint::CheckAfterVerify);
+            // The next fence pass (a write's, or a beat's) stops after its reads until the stall
+            // ends: a write in flight (`main`'s branch lease, U2 stage 3 Task 5a).
             let wait = s_end.saturating_duration_since(Instant::now());
-            std::thread::spawn(move || {
-                std::thread::sleep(wait);
-                hooks.release();
-            });
+            l.scheduler()
+                .during_next_pass(move || std::thread::sleep(wait));
         }
         let l = self.lease();
         let mode_s = format!("{mode:?}").to_lowercase();
