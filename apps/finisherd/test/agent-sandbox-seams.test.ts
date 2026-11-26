@@ -233,6 +233,10 @@ describe("a process's own environment (SpawnOptions.env)", () => {
         expect(() => assertSessionEnv({ ...box.env, ...good, [k]: v }, { id: SESSION_ID, harness: "claudeCode" }, { extra: CLAUDE_CODE_ENV }), `${k}=${JSON.stringify(v)}`).toThrow(/a wrong value/);
       }
       expect(() => assertSessionEnv({ ...box.env, ...good }, { id: SESSION_ID, harness: "claudeCode" }, { extra: CLAUDE_CODE_ENV, expect: box.env })).not.toThrow();
+      // A toolchain root the sandbox did not name is not the sandbox's value (re-review round 3).
+      if (!WIN) {
+        expect(() => assertSessionEnv({ ...box.env, ...good, VOLTA_HOME: "/elsewhere" }, { id: SESSION_ID, harness: "claudeCode" }, { extra: CLAUDE_CODE_ENV, expect: box.env })).toThrow(/not the sandbox's value/);
+      }
       // A name in another case is the same variable on Windows: a session name, a name that
       // never passes, or not the harness's exact name.
       for (const [k, reason] of [

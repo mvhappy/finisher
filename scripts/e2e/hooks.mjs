@@ -57,8 +57,10 @@ export async function run() {
     copyFileSync(HOOK, join(sd, "hook.mjs"));
     writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: launched }) }))}\n`);
     const scripts = join(tmp, "fake-scripts.json");
-    // The clip's id carries the device tag, known only once it is inserted: each turn's child reads it from here.
-    const clipFile = join(tmp, "clip-id.txt");
+    // The clip's id carries the device tag, known only once it is inserted: each turn's child reads it
+    // from here. In the project folder, which a confined session reads (Linux has the `agent` row,
+    // #551); the scenario's temp folder is outside the session's grants.
+    const clipFile = join(project, "clip-id.txt");
     writeFileSync(scripts, JSON.stringify(script(4, clipFile)));
     server = await startServer(sd, {
       FIN_TEST_HOOKS: "1",
