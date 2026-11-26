@@ -24,7 +24,8 @@ function standIn(): never {
 }
 const models = modelRpcs({ serverData: undefined, db: undefined, guard: (_tag, self) => self });
 const analysis = analysisHandlers({ analyses: standIn(), assets: standIn(), reach: standIn(), guard: (_tag, self) => self });
-const tables: Record<string | symbol, unknown> = { models, analysis };
+// `ctx.admin.control.serverData` is read when a table is built (`jobs/rpc.ts`'s held-frames roots, #365): no server data here.
+const tables: Record<string | symbol, unknown> = { models, analysis, admin: { control: { serverData: undefined } } };
 const ctx: HandlerCtx = new Proxy(standIn() as object, { get: (target, key) => (Object.hasOwn(tables, key) ? tables[key] : Reflect.get(target, key)) }) as never;
 
 test("handler_tags_are_disjoint_and_complete", () => {
