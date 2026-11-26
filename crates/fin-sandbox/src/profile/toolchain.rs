@@ -10,7 +10,10 @@
 //! `…/node/26.13.0/bin`'s `lib/node_modules` holds `npm`), unless that parent is a top-level
 //! directory (`/usr`, `/snap`) or lies in a home (`/home`, `/var/home`, `/root`, the user's)
 //! outside the home list's trees: `~/go/bin` grants itself, never `~/go` with its sources, and
-//! another user's `~/bin` never that home (review B2). A candidate is dropped, never refused,
+//! another user's `~/bin` never that home (review B2). The named install roots of toolchain
+//! managers (`data/<os>/toolchain-roots.txt`: conda, sdkman, pyenv, volta, bun, asdf, ghcup,
+//! Homebrew on Linux) are granted whole when a candidate lies in one, so their `bin` finds its
+//! `lib` or `Cellar`. A candidate is dropped, never refused,
 //! when it does not exist, lies in a denied path of the profile (`agent_deny_read`: server data,
 //! the sensitive home paths), or is or holds the home, the project folder, a library root or a
 //! denied path (`deny_read` takes out only the listed paths, so `~/.local` would grant everything
@@ -82,8 +85,19 @@ pub fn user_toolchains_with(
             .collect(),
     );
     let trees = both(listed.clone());
+    // The named install roots of toolchain managers, where their links lead (a grant is a real path).
+    let managers: Vec<PathBuf> = crate::data::toolchain_roots(os)
+        .into_iter()
+        .filter_map(|r| match r.strip_prefix("~/") {
+            Some(rel) => Some(rel.split('/').fold(i.home.clone(), |p, c| p.join(c))),
+            None => Some(PathBuf::from(r)).filter(|p| p.is_absolute()),
+        })
+        .filter_map(|r| canonical(&r))
+        .collect();
     let parent_ok = |root: &Path| {
-        !homes.iter().any(|h| root.starts_with(h)) || trees.iter().any(|t| root.starts_with(t))
+        !homes.iter().any(|h| root.starts_with(h))
+            || trees.iter().any(|t| root.starts_with(t))
+            || managers.iter().any(|m| root.starts_with(m))
     };
     let given = path
         .iter()
@@ -99,6 +113,12 @@ pub fn user_toolchains_with(
             && keep(&root)
         {
             out.push(root);
+        }
+        // A manager's whole tree, when the entry lies in it.
+        for m in &managers {
+            if real.starts_with(m) && keep(m) {
+                out.push(m.clone());
+            }
         }
         if keep(&real) {
             out.push(real);
@@ -344,6 +364,98 @@ mod tests {
         let list = crate::data::toolchain_home(Os::Linux);
         assert!(!list.contains(&".cache"), "{list:?}");
         assert!(list.iter().any(|e| e.starts_with(".cache/")), "{list:?}");
+    }
+
+    /// The named install roots of toolchain managers (`data/linux/toolchain-roots.txt`) are
+    /// granted whole when a login `PATH` entry lies in one: conda's python loads
+    /// `../lib/libpython*`, sdkman's java `../lib/libjli.so`, Homebrew's `bin` links into
+    /// `../Cellar`. A root no entry names is not granted; `~/go` and the like stay out, and the
+    /// usual guards still apply (review of 50a4fe298).
+    #[test]
+    fn a_named_manager_root_is_granted_whole_when_the_path_lies_in_it() {
+        let fs = fs(&[
+            ("/h/miniconda3", "/h/miniconda3"),
+            ("/h/miniconda3/bin", "/h/miniconda3/bin"),
+            ("/h/miniconda3/envs/ml/bin", "/h/miniconda3/envs/ml/bin"),
+            ("/h/.sdkman", "/h/.sdkman"),
+            (
+                "/h/.sdkman/candidates/java/current/bin",
+                "/h/.sdkman/candidates/java/21.0.1-tem/bin",
+            ),
+            ("/home/linuxbrew/.linuxbrew", "/home/linuxbrew/.linuxbrew"),
+            (
+                "/home/linuxbrew/.linuxbrew/bin",
+                "/home/linuxbrew/.linuxbrew/bin",
+            ),
+            ("/h/.pyenv", "/h/.pyenv"),
+            ("/h/.pyenv/shims", "/h/.pyenv/shims"),
+            // On disk but named by no entry: not granted.
+            ("/h/anaconda3", "/h/anaconda3"),
+            // Not a manager root: its `bin` alone.
+            ("/h/go/bin", "/h/go/bin"),
+            // A manager root that is a link into dotfiles holding a secret: the guards drop it.
+            ("/h/.ssh", "/h/dotfiles/ssh"),
+            ("/h/.volta", "/h/dotfiles"),
+            ("/h/.volta/bin", "/h/dotfiles/bin"),
+        ]);
+        let path: Vec<String> = [
+            "/h/miniconda3/bin",
+            "/h/miniconda3/envs/ml/bin",
+            "/h/.sdkman/candidates/java/current/bin",
+            "/home/linuxbrew/.linuxbrew/bin",
+            "/h/.pyenv/shims",
+            "/h/go/bin",
+            "/h/.volta/bin",
+        ]
+        .map(String::from)
+        .to_vec();
+        let got = user_toolchains_with(Os::Linux, &input(Harness::Codex), &path, &fs);
+        assert_eq!(
+            strs(&got),
+            [
+                "/h/.pyenv",
+                "/h/.sdkman",
+                "/h/dotfiles/bin",
+                "/h/go/bin",
+                "/h/miniconda3",
+                "/home/linuxbrew/.linuxbrew",
+            ],
+            "{got:?}"
+        );
+    }
+
+    /// The manager roots are a named list (owner's named-caches style), never "any hidden
+    /// folder under the home".
+    #[test]
+    fn the_manager_roots_are_named() {
+        let roots = crate::data::toolchain_roots(Os::Linux);
+        for want in [
+            "~/miniconda3",
+            "~/anaconda3",
+            "~/miniforge3",
+            "~/.sdkman",
+            "~/.pyenv",
+            "~/.volta",
+            "~/.bun",
+            "~/.asdf",
+            "~/.ghcup",
+            "/home/linuxbrew/.linuxbrew",
+        ] {
+            assert!(roots.contains(&want), "{want} {roots:?}");
+        }
+        assert!(
+            roots
+                .iter()
+                .all(|r| r.starts_with("~/") || r.starts_with('/')),
+            "{roots:?}"
+        );
+        assert!(
+            !roots
+                .iter()
+                .any(|r| ["~/go", "~/dotfiles", "~/code", "~"].contains(r)),
+            "{roots:?}"
+        );
+        assert!(crate::data::toolchain_roots(Os::Macos).is_empty());
     }
 
     #[test]

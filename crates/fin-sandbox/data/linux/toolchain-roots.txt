@@ -1,0 +1,19 @@
+# The install roots of toolchain managers on Linux (owner answer O11, spec 7 §8.6.5; review of
+# #551): `~/` is the user's home, any other entry is absolute. A root is granted read-only, whole,
+# when a login PATH entry (links resolved) lies in it, since its `bin` needs the rest of the tree:
+# conda's python loads `../lib/libpython*`, sdkman's java `../lib/libjli.so`, Homebrew's `bin`
+# links into `../Cellar`, pyenv's and asdf's shims run `../libexec`. A named list, as the caches
+# are (owner, 2026-11-26): never "any folder under the home", so `~/go`, `~/dotfiles` and `~/code`
+# grant their `bin` alone. The profile's guards still drop a root that is or holds the home, the
+# project, a library root or a denied path.
+~/miniconda3
+~/anaconda3
+~/miniforge3
+~/mambaforge
+~/.sdkman
+~/.pyenv
+~/.volta
+~/.bun
+~/.asdf
+~/.ghcup
+/home/linuxbrew/.linuxbrew

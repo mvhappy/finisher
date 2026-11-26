@@ -11,6 +11,7 @@ const PLUGIN_SYSTEM_LINUX: &str = include_str!("../data/linux/plugin-system.txt"
 const PLUGIN_SYSTEM_MACOS: &str = include_str!("../data/macos/plugin-system.txt");
 const PLUGIN_SYSTEM_WINDOWS: &str = include_str!("../data/windows/plugin-system.txt");
 const HOME_LINUX: &str = include_str!("../data/linux/toolchain-home.txt");
+const ROOTS_LINUX: &str = include_str!("../data/linux/toolchain-roots.txt");
 const CLAUDE_LINUX: &str = include_str!("../data/linux/toolchain-claudeCode.txt");
 const CLAUDE_MACOS: &str = include_str!("../data/macos/toolchain-claudeCode.txt");
 const CLAUDE_WINDOWS: &str = include_str!("../data/windows/toolchain-claudeCode.txt");
@@ -68,6 +69,16 @@ pub fn toolchain_base(os: Os) -> Vec<&'static str> {
 pub fn toolchain_home(os: Os) -> Vec<&'static str> {
     match os {
         Os::Linux => entries(HOME_LINUX).collect(),
+        Os::Macos | Os::Windows => Vec::new(),
+    }
+}
+
+/// The install roots of toolchain managers on `os` (`data/linux/toolchain-roots.txt`; spec 7
+/// §8.6.5): `~/…` under the home, else absolute. Each is granted whole when a login `PATH` entry
+/// lies in it (`profile::user_toolchains`). Linux only, as the home list.
+pub fn toolchain_roots(os: Os) -> Vec<&'static str> {
+    match os {
+        Os::Linux => entries(ROOTS_LINUX).collect(),
         Os::Macos | Os::Windows => Vec::new(),
     }
 }
