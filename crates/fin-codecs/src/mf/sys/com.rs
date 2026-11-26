@@ -76,6 +76,7 @@ static MFPLAT: OnceLock<Result<Mfplat, Missing>> = OnceLock::new();
 /// with [`MOD_NOT_FOUND`]; nothing is unloaded).
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
+#[cfg(feature = "testing")]
 pub(crate) fn hide_media_foundation(hidden: bool) {
     HIDDEN.store(hidden, Ordering::SeqCst);
 }
