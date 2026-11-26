@@ -387,7 +387,7 @@ describe("the probe", () => {
   });
 
   withFake("probe_asks_sandbox_status_only_with_keys: the CLI's own Bash sandbox posture, cost-free (2.1.321+)", async () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowAllUnixSockets: true } } as const;
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowedDomains: ["127.0.0.1:1"] } } as const;
     const V = SANDBOX_STATUS_SINCE;
     const { binary } = install(UNSIGNED, V);
     expect((await run(probe(detection(V), "s0", probeDeps(binary)))).bashSandbox).toBeUndefined();

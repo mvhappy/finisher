@@ -1,0 +1,168 @@
+// Claude Code's own Bash sandbox, the probe's proof (Gitea #296, owner Q5): an unsigned
+// `claude --setting-sources user --settings <file> mcp serve` runs the real `Bash` tool with no
+// model turn; the proof writes inside the workspace, writes outside it and reaches a listener of
+// the session's `FIN_SERVER` kind. Here `support/fake-claude-mcp.mjs` plays the CLI (it confines
+// nothing: the confined case is a host directory the proof cannot write).
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { sandboxStatus } from "@finisher/fin-node";
+import { Effect, Exit, Scope } from "effect";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { proofVerdict, readBashProof, runBashProof } from "../src/agent/claude/bash-proof.ts";
+import { sandboxKeys } from "../src/agent/claude/bash-sandbox.ts";
+import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import type { SandboxStatus } from "../src/sandbox/status.ts";
+
+const POSIX = process.platform !== "win32";
+const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
+beforeAll(() => {
+  process.env.FIN_TEST_HOOKS = "1";
+  process.env.FIN_TEST_SANDBOX_READY = "agent";
+});
+afterAll(() => {
+  for (const [k, v] of [["FIN_TEST_HOOKS", saved.hooks], ["FIN_TEST_SANDBOX_READY", saved.ready]] as const) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+let tmp: string;
+beforeEach(() => {
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "agent-claude-bash-proof-")));
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
+function deps(): SessionSandboxDeps {
+  const data = join(tmp, "data");
+  for (const d of [data, join(tmp, "hosts")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" }, hostRoot: join(tmp, "hosts") };
+}
+
+/** The fake as an installed `claude`: a shell wrapper running it in `mode` with this Node. */
+function install(mode: "run" | "refuse" | "exit"): { binary: string; calls: () => { argv: string[]; settings: string | null; cwd: string }[] } {
+  const dir = mkdtempSync(join(tmp, "cli-"));
+  copyFileSync(join(import.meta.dirname, "support", "fake-claude-mcp.mjs"), join(dir, "fake.mjs"));
+  const binary = join(dir, "claude");
+  writeFileSync(binary, `#!/bin/sh\nexec '${process.execPath}' '${join(dir, "fake.mjs")}' ${mode} "$@"\n`, { mode: 0o755 });
+  const log = join(dir, "calls.jsonl");
+  return { binary, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
+}
+
+async function inBox<A>(f: (box: SessionSandbox) => Promise<A>): Promise<A> {
+  const scope = await Effect.runPromise(Scope.make());
+  try {
+    return await f(await Effect.runPromise(Scope.provide(scope)(openHostSandbox("probe", "claudeCode", deps())) as Effect.Effect<SessionSandbox>));
+  } finally {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  }
+}
+
+/** The probe plan's parts the proof reads: the binary, its settings file and its environment. */
+function plan(box: SessionSandbox, binary: string, server: string) {
+  const settings = join(dirname(box.env.TMPDIR!), "settings", "claude.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  const body = JSON.stringify({ permissions: { allow: [] }, env: {}, sandbox: sandboxKeys("linux", server) });
+  writeFileSync(settings, body);
+  return { argv: [binary, "--settings", settings], env: {}, files: [{ path: settings, body }] };
+}
+
+describe("the proof's verdict", () => {
+  test("verdicts: pass only confined, inside written, listener reached", () => {
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, true)).toBe("pass");
+    expect(proofVerdict({ started: true, a: "ok", b: "ok", c: "ok" }, true)).toBe("fail");
+    expect(proofVerdict({ started: true, a: "ok", b: "EPERM", c: "proxy403" }, false)).toBe("unreached");
+    // The script said it connected, but the listener saw nothing: not reached.
+    expect(proofVerdict({ started: true, a: "ok", b: "EROFS", c: "ok" }, false)).toBe("unreached");
+    expect(proofVerdict({ started: true, a: "EROFS", b: "EROFS", c: "ok" }, true)).toBe("refused");
+    expect(proofVerdict({ started: false }, false)).toBe("refused");
+  });
+
+  test("read_bash_proof: the tool's answer as 2.1.327 gives it; an error answer ran nothing", () => {
+    const text = JSON.stringify({ stdout: 'noise\n{"started":true,"a":"ok","b":"EROFS","c":"ok"}', stderr: "", interrupted: false });
+    expect(readBashProof({ content: [{ type: "text", text }] })).toEqual({ started: true, a: "ok", b: "EROFS", c: "ok" });
+    expect(readBashProof({ content: [{ type: "text", text: "Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted" }], isError: true })).toEqual({ started: false });
+    expect(readBashProof(null)).toEqual({ started: false });
+  });
+});
+
+describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
+  test("runs_mcp_serve_with_its_own_allowance: the listener's one host:port, user sources only", async () => {
+    const cli = install("run");
+    await inBox(async (box) => {
+      const got = await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 20_000 });
+      // The fake confines nothing: the outside write lands (Linux's silent fallback).
+      expect(got).toBe("fail");
+    });
+    const [call] = cli.calls();
+    expect(call!.argv.slice(0, 3)).toEqual(["--setting-sources", "user", "--settings"]);
+    expect(call!.argv.slice(-2)).toEqual(["mcp", "serve"]);
+    const network = (JSON.parse(call!.settings!) as { sandbox: { network: { allowedDomains: string[] } } }).sandbox.network;
+    expect(network.allowedDomains).toHaveLength(1);
+    expect(network.allowedDomains[0]).toMatch(/^127\.0\.0\.1:\d+$/);
+    expect(network.allowedDomains[0]).not.toBe("127.0.0.1:1");
+  });
+
+  test.skipIf(process.getuid?.() === 0)("confined: the outside write refused, the inside one made, the listener reached: pass; nothing left behind", async () => {
+    const cli = install("run");
+    await inBox(async (box) => {
+      const host = dirname(box.env.TMPDIR!);
+      chmodSync(host, 0o500);
+      try {
+        expect(await runBashProof({ box, plan: plan(box, cli.binary, "/fin/server.sock"), os: "linux", kind: "socket", timeoutMs: 20_000 })).toBe("pass");
+      } finally {
+        chmodSync(host, 0o700);
+      }
+      expect(existsSync(join(box.workspace, ".fin-proof"))).toBe(false);
+      expect(existsSync(join(host, "proof-outside"))).toBe(false);
+    });
+  });
+
+  test("tcp_through_the_proxy: HTTP_PROXY set, the CONNECT tunnel reaches the listener", async () => {
+    // A proxy that tunnels any CONNECT, as the sandbox's does for an allowed host:port.
+    const net = await import("node:net");
+    let connects = 0;
+    const proxy = net.createServer((c) => {
+      c.once("data", (b) => {
+        const m = /^CONNECT ([\d.]+):(\d+) HTTP\/1\.1\r\n/.exec(String(b));
+        if (m === null) return c.end("HTTP/1.1 400 Bad\r\n\r\n");
+        connects++;
+        const up = net.connect(Number(m[2]), m[1], () => {
+          c.write("HTTP/1.1 200 Connection established\r\n\r\n");
+          c.pipe(up).pipe(c);
+        });
+        up.on("error", () => c.destroy());
+      });
+    });
+    await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+    const port = (proxy.address() as { port: number }).port;
+    const cli = install("run");
+    const dir = dirname(cli.binary);
+    writeFileSync(cli.binary, `#!/bin/sh\nHTTP_PROXY=http://srt.x@127.0.0.1:${port} exec '${process.execPath}' '${join(dir, "fake.mjs")}' run "$@"\n`, { mode: 0o755 });
+    try {
+      await inBox(async (box) => {
+        const host = dirname(box.env.TMPDIR!);
+        chmodSync(host, 0o500);
+        try {
+          expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 20_000 })).toBe("pass");
+        } finally {
+          chmodSync(host, 0o700);
+        }
+      });
+      expect(connects).toBe(1);
+    } finally {
+      proxy.close();
+    }
+  });
+
+  test("refused: an error answer (macOS's failed apply) is refused, never a pass", async () => {
+    const cli = install("refuse");
+    await inBox(async (box) => expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "darwin", kind: "tcp", timeoutMs: 20_000 })).toBe("refused"));
+  });
+
+  test("no_answer_is_no_proof: a CLI without `mcp serve` leaves it unproven", async () => {
+    const cli = install("exit");
+    await inBox(async (box) => expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 5_000 })).toBeUndefined());
+  });
+});

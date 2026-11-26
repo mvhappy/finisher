@@ -22,6 +22,9 @@
 // version known to have the command (`SANDBOX_STATUS_SINCE`, review S5; an older one is not
 // asked and its sandbox is unavailable), and the answer is cached per presence of the Linux
 // sandbox's helpers (`bwrap`, `socat` on `PATH`: in the flags hash, so one appearing probes again).
+// Where it starts, the probe proves it (Gitea #296, owner Q5: `bash-proof.ts`, an unsigned
+// `claude mcp serve` running the real `Bash` tool, no model turn, no sign-in): cached with the
+// rest, per version, flags (the `FIN_SERVER` kind is in them) and OS.
 //
 // The permission path (Decision 10): `stdio` first; a version that refuses the value (it exits
 // before answering `initialize`, naming `--permission-prompt-tool`) is probed again with the
@@ -40,7 +43,8 @@ import { finError, toFinError } from "../../errors.ts";
 import type { Detection } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { sessionDirs } from "../session-dirs.ts";
-import { parseSandboxStatus, type SandboxProbe, type SandboxSettings } from "./bash-sandbox.ts";
+import { runBashProof } from "./bash-proof.ts";
+import { parseSandboxStatus, type SandboxProbe, type SandboxProof, type SandboxSettings } from "./bash-sandbox.ts";
 import { claudeFrameRules } from "../cli/frames.ts";
 import { APPROVE_TOOL, CLI_TOOLS, type ClaudeMode, cliTools, instancePlan, type LaunchPlan, writeLaunchFiles } from "./launch.ts";
 import { checkInit, checkInitialize, type CheckOptions, mcpReply, versionError } from "./probe-check.ts";
@@ -65,11 +69,10 @@ export interface ProbeDeps {
   readonly bashSandboxKeys?: SandboxSettings;
   /** The flags carry the frames' deny rules (#365), for the host sandbox's own workspace. */
   readonly framesWithheld?: true;
-  /**
-   * The Bash sandbox's confinement proof on this host (`bash-sandbox.ts` module docs): none on
-   * 2.1.321, which runs `Bash` only for a paid model turn. TODO(7D Task 18): a proof route.
-   */
-  readonly bashSandboxProof?: (box: SessionSandbox, plan: Omit<LaunchPlan, "dropped">) => Promise<"pass" | "fail" | undefined>;
+  /** The session's `FIN_SERVER` kind the proof reaches (default: `tcp` where the keys allow a host:port, else `socket`). */
+  readonly finServerKind?: "tcp" | "socket";
+  /** The Bash sandbox's confinement proof on this host (default `runBashProof`, `bash-proof.ts`; tests replace it). */
+  readonly bashSandboxProof?: (box: SessionSandbox, plan: Omit<LaunchPlan, "dropped">, kind: "tcp" | "socket") => Promise<SandboxProof | undefined>;
 }
 
 /** Where a probe result is cached. */
@@ -96,7 +99,7 @@ const CachedResult = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, resolvedModel: Schema.optionalKey(Str) })),
   capabilities: Schema.Array(Str),
   restricted: Schema.optionalKey(Schema.Boolean),
-  bashSandbox: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean, reason: Schema.optionalKey(Str), proof: Schema.optionalKey(Schema.Literals(["pass", "fail"])) })),
+  bashSandbox: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean, reason: Schema.optionalKey(Str), proof: Schema.optionalKey(Schema.Literals(["pass", "fail", "refused", "unreached"])) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
   autoPending: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -353,6 +356,14 @@ async function sandboxStatus(box: SessionSandbox, plan: Omit<LaunchPlan, "droppe
   return ended.code === 0 ? parseSandboxStatus(out) : { enabled: false, reason: "noStatus" };
 }
 
+/** The Bash sandbox's proof (module docs) against a listener of the session's `FIN_SERVER` kind. */
+function proveSandbox(box: SessionSandbox, plan: Omit<LaunchPlan, "dropped">, deps: ProbeDeps): Promise<SandboxProof | undefined> {
+  const kind = deps.finServerKind ?? (deps.bashSandboxKeys?.network?.allowedDomains === undefined ? "socket" : "tcp");
+  if (deps.bashSandboxProof !== undefined) return deps.bashSandboxProof(box, plan, kind);
+  const os = deps.os ?? process.platform;
+  return runBashProof({ box, plan, os, kind, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }), ...(deps.timeoutMs === undefined ? {} : { timeoutMs: deps.timeoutMs }) });
+}
+
 /** One probe instance in `box` with permission path `path`. */
 async function runInstance(box: SessionSandbox, detected: string, path: "stdio" | "mcp", deps: ProbeDeps): Promise<RunOutcome> {
   const os = deps.os ?? process.platform;
@@ -381,7 +392,7 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
     if (!("models" in facts)) throw facts;
     // The sandbox's posture here, cost-free (`bash-sandbox.ts`); and its proof, where one can run.
     const found = deps.bashSandboxKeys === undefined ? undefined : sandboxStatusKnown(detected) ? await sandboxStatus(box, plan, deps) : { enabled: false, reason: "noStatusCommand" };
-    const proof = found?.enabled === true ? await deps.bashSandboxProof?.(box, plan) : undefined;
+    const proof = found?.enabled === true ? await proveSandbox(box, plan, deps) : undefined;
     const bashSandbox = found === undefined ? {} : { bashSandbox: { ...found, ...(proof === undefined ? {} : { proof }) } };
     const base = { version: detected, permissionPath: path, models: facts.models, ...bashSandbox };
     // Anything but exactly the unsigned account: no user line, ever; the first real instance completes the probe.

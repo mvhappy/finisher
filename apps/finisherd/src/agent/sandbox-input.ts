@@ -4,7 +4,7 @@
 // (through `sandbox/launch.ts`).
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
-import type { FinError } from "@finisher/contracts";
+import type { FinError, Harness } from "@finisher/contracts";
 import type { AgentInput, FinEndpoint } from "@finisher/core-types";
 import { sandboxAgentCheck, type sandboxAgentDenyRead, type sandboxAgentGrants } from "@finisher/fin-node";
 import type { Effect } from "effect";
@@ -119,6 +119,12 @@ export interface SessionSandboxDeps {
   readonly localEndpoint: string;
   /** The agent listener's endpoint, started on first need (Linux). */
   readonly agentListener?: () => Promise<string>;
+  /**
+   * A `direct` session of this harness on Linux is given the agent listener as `FIN_SERVER`, not
+   * the local socket (Gitea #296, owner Q2): Claude Code's own Bash sandbox lets `fin` reach one
+   * loopback host:port through its proxy, and allows no single Unix socket on Linux.
+   */
+  readonly listenerFor?: (harness: Harness) => boolean;
   /** The roots of the libraries the project references. */
   readonly libraryRoots?: (projectId: string) => Promise<readonly string[]>;
   readonly status?: () => SandboxStatus;
@@ -218,6 +224,12 @@ export const canonical = (p: string) => realpath(p).catch(() => p);
 export function within(p: string, dir: string): boolean {
   const r = relative(dir, p);
   return r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r));
+}
+
+/** `FIN_SERVER` of a `direct` session: the local socket, or the agent listener where `listenerFor` asks for it on Linux (#296). */
+export async function directServer(deps: Pick<SessionSandboxDeps, "localEndpoint" | "agentListener" | "listenerFor">, harness: Harness, platform: NodeJS.Platform): Promise<{ env: string; fin: undefined }> {
+  if (platform === "linux" && deps.agentListener !== undefined && deps.listenerFor?.(harness) === true) return { env: await deps.agentListener(), fin: undefined };
+  return { env: deps.localEndpoint, fin: undefined };
 }
 
 /** `FIN_SERVER` and the policy's `fin` endpoint under the launcher, per OS. */
