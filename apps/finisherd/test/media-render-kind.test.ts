@@ -479,7 +479,9 @@ describe("a real export (fin-workers media)", () => {
       // emptied `out/` (5C) from frame 0. Progress comes before the GPU is asked for, so a host
       // without an adapter ends the job (`GPU_UNAVAILABLE`) before the file appears (#7).
       const out = join(r.serverData, "jobs", v.id, "out");
-      await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
+      await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000).catch((e: Error) => {
+        throw new Error(`${e.message}: the job is ${JSON.stringify(r.t.jobs.get(v.id))}`);
+      });
       const begun = r.t.jobs.get(v.id);
       if (begun?.finishedAt !== undefined && noGpu(begun)) return;
       expect(begun?.error).toBeUndefined();
