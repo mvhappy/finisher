@@ -3152,8 +3152,8 @@ export type ProxyAudioCodec = "opus";
  * What a proxy's key says of the source's audio (6C Task 20 review): none, one this build
  * has no decoder for, or one a decoder of a class decodes. It is read from this build's static
  * tables ([`audio_decoder_for_proxy`] over [`AUDIO_BACKENDS`]), not from what the machine can do
- * at run time. So a **build** whose tables gain a decoder for the codec or container (AAC on
- * macOS and Windows with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
+ * at run time. So a **build** whose tables gain a decoder for the codec or container (as AAC
+ * on macOS and Windows did with 6C Tasks 15–16; WebM audio) changes the key, and a video-only entry
  * made without it is made again. What does **not** change the key: a decoder the tables list
  * but the machine lacks or refuses at run time (Media Foundation's AAC on Windows N without the
  * Media Feature Pack; a profile such as HE-AAC that the listed decoder refuses), and a corrupt
