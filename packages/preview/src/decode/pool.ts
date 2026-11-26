@@ -1,77 +1,45 @@
 /**
  * The decoder pool (6F Decisions 8–12): WebCodecs `VideoDecoder`s fed whole GOPs fetched through
- * capability URLs, each with its frame ring.
+ * capability URLs, each with its frame ring (`lane.ts`).
  *
  * - **Readers.** A reader is one consumer of an asset's frames: a layer or item (`SeekOptions.reader`,
  *   default the asset). Two clips of one recording at 0 s and 60 s in one frame are two readers
- *   (Decision 14's case): each has its own decoder per tier ("lane"), ring, last good frame and
+ *   (Decision 14's case): each has its own lane (decoder and ring) per tier, last good frame and
  *   seek sequence, so neither cancels the other. The proxy entry (its bytes and sample table) is
  *   shared per (asset, tier) (`entries.ts`).
+ * - **Caps** (judge ruling, 2026-11-26): at most [`MAX_LANES_PER_TIER`] lanes per (asset, tier) and
+ *   [`MAX_DECODERS`] in the pool (so at most 64 ring frames), the `540` lanes included. At the pool's
+ *   cap the least recently used lane no reader holds in the current render tick (`SeekOptions.tick`)
+ *   and none is waiting on is closed first. A reader still over a cap attaches to the lane of the
+ *   same asset and tier whose playhead is nearest: it is served what that lane reaches without a
+ *   reset, never cancels the owner, and raises `PREVIEW_STALLED {what: video, asset, reason:
+ *   decoders, millis}` once per episode (until it has a lane of its own again).
  * - **Sampling** (Decision 11). The frame of a source time is `frame_at(table.bin, t)` in `fin-wasm`
  *   (`SourceFrames`), the function `fin look` and export use; the proxy's own table is for byte
- *   offsets only, and its decode index is the original frame index (Decision 10).
- * - **Timestamps.** Each chunk's `timestamp` is its sample index (= the original frame index), so a
- *   decoded `VideoFrame.timestamp` is that index, not microseconds; `duration` stays in µs. Ingest
- *   (Task 9) must not read the timestamp as a time.
- * - **Playback.** A target the decoder already has queued is waited for; one in the same or the
- *   next GOP past what is queued is reached by queueing more delta chunks, no reset or flush. The
- *   lane keeps [`AHEAD`] frames queued past the playhead (fewer while the decoder's queue is longer
- *   than the ring), so stepping frame by frame finds each frame decoded.
- * - **Scrub** (Decision 12). Anything else (backward, or beyond the next GOP) is a seek: decode
- *   from the keyframe at or before the target, in the `1080` proxy, or the `540` one while a drag
- *   moves faster than 2 s of timeline per second of wall time (or `1080` is not ready). A newer
- *   seek cancels older decodes: `decoder.reset()` once the target's GOP is fetched and about to
- *   be queued. A target that does not come out within [`STALL_FLUSH_MS`] (or the end of the
- *   stream) is flushed out.
+ *   offsets only, and its decode index is the original frame index (Decision 10). Decoded
+ *   `VideoFrame.timestamp`s are that index, not microseconds (`lane.ts`).
+ * - **Scrub** (Decision 12): the `1080` proxy, or the `540` one while a drag moves faster than 2 s of
+ *   timeline per second of wall time (or `1080` is not ready).
  * - **Codec** (Decision 8). An H.264 entry the browser refuses to configure, or whose first GOP
  *   fails before its first output, is asked for again as AV1 and `codecFallback` is reported; a
  *   refused config otherwise is `CODEC_UNAVAILABLE`, a failed decode `DECODE_FAILED`.
- * - **Idle** decoders close 5 s after their last use (not while a seek runs on them).
+ * - **Lifetime.** A lane closes 5 s after its last use (not while a request runs on it); a reader
+ *   left with no lane is forgotten then. `release(reader)` closes a reader's lanes and frames now.
  *
  * **Frames handed out** are the ring's own, pinned (`frame-ring.ts`): an answer's frame is the
- * reader's last good frame, valid until the reader's next frame is answered or the pool closes;
- * the caller never closes it. Pins count in the ring's bound of 8, so nothing escapes it while
- * the decoder is open; a decoder that closes leaves its pinned frames to their readers.
+ * reader's last good frame, valid until the reader's next frame is answered, the reader is
+ * released or the pool closes; the caller never closes it. Pins count in the ring's bound of 8.
  */
 import type { CapTarget } from "../session/cap-urls.ts";
 import { type FinErrorLike, finError } from "../session/rpc.ts";
 import { defaultIsConfigSupported, type IsConfigSupported, type ProxyCodec } from "../probe.ts";
 import { type CodecFallback, type DecodeRpc, type Entry, type PoolCaps, ProxyEntries, type SourceFramesLike } from "./entries.ts";
-import { FrameRing, RING_MAX } from "./frame-ring.ts";
 import type { DemuxLike, Tier } from "./gop-fetcher.ts";
+import { type ChunkInit, DecodeFailure, type DecoderInit, type DecoderLike, type FrameLike, Lane, Stalled, Superseded } from "./lane.ts";
 
 export type { CodecFallback, DecodeRpc, PoolCaps, SourceFramesLike } from "./entries.ts";
+export { AHEAD, type ChunkInit, type DecoderInit, type DecoderLike, type FrameLike, STALL_FLUSH_MS } from "./lane.ts";
 export type { CapTarget };
-
-/** What the pool uses of a `VideoFrame`. */
-export interface FrameLike {
-  readonly timestamp: number;
-  close(): void;
-}
-
-export interface DecoderInit {
-  output(frame: FrameLike): void;
-  error(e: Error): void;
-}
-
-/** What the pool uses of a `VideoDecoder`. */
-export interface DecoderLike {
-  readonly state: string;
-  readonly decodeQueueSize: number;
-  configure(config: VideoDecoderConfig): void;
-  decode(chunk: never): void;
-  flush(): Promise<void>;
-  reset(): void;
-  close(): void;
-}
-
-export interface ChunkInit {
-  readonly type: "key" | "delta";
-  /** The original frame index: what the decoder hands back on the frame. */
-  readonly timestamp: number;
-  readonly duration: number;
-  readonly data: Uint8Array;
-}
 
 export type PoolEvent =
   | { readonly type: "notice"; readonly notice: FinErrorLike }
@@ -101,8 +69,10 @@ export interface PoolOptions {
 export interface SeekOptions {
   /** The playhead is being dragged: decode for latency, and drop to `540` when the drag is fast. */
   readonly dragging?: boolean;
-  /** Who reads (a layer or item id); default the asset. Readers never cancel each other. */
+  /** Who reads (a layer or item id, unique in the pool); default the asset. Readers never cancel each other. */
   readonly reader?: string;
+  /** The render tick this request belongs to: a lane used in the current tick is never closed for another. */
+  readonly tick?: number;
 }
 
 export interface FrameAnswer {
@@ -115,7 +85,8 @@ export interface FrameAnswer {
   readonly stale: boolean;
   /** The time is outside the source (spec §10.2: its first or last frame is shown). */
   readonly outOfRange: boolean;
-  readonly reason?: "superseded" | "proxyUnavailable" | "error";
+  /** `stalled`: the reader shares a lane past the caps and its target is not reachable there now. */
+  readonly reason?: "superseded" | "proxyUnavailable" | "error" | "stalled";
 }
 
 export interface PoolReport {
@@ -125,59 +96,26 @@ export interface PoolReport {
   readonly decoders: number;
   /** Frames held by each open decoder's ring (pinned ones included). */
   readonly ringFrames: readonly number[];
+  /** Lanes (each one decoder at most). */
+  readonly lanes: number;
 }
 
 export const IDLE_CLOSE_MS = 5_000;
 /** Seconds of timeline per second of wall time above which a drag uses the `540` proxy. */
 export const FAST_DRAG = 2;
-/** Frames kept queued past the playhead: the ring's room after the playhead's frame and the reader's last good one. */
-export const AHEAD = RING_MAX - 2;
-/** A target queued but not out after this long is flushed out (a decoder that holds frames back). */
-export const STALL_FLUSH_MS = 500;
-
-/** A seek a newer one replaced. */
-class Superseded extends Error {}
-/** The decoder refused the entry's config (`configure`), or failed decoding. */
-class DecodeFailure extends Error {
-  readonly configure: boolean;
-  constructor(cause: unknown, configure: boolean) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
-    this.configure = configure;
-  }
-}
-
-interface Waiter {
-  resolve(frame: FrameLike): void;
-  reject(e: unknown): void;
-}
-
-interface Lane {
-  readonly tier: Tier;
-  entry: Entry | undefined;
-  decoder: DecoderLike | undefined;
-  readonly ring: FrameRing<FrameLike>;
-  /** Bumped by each seek that resets the decoder: an older decode that finds it changed was cancelled. */
-  gen: number;
-  readonly waiters: Map<number, Waiter[]>;
-  sawOutput: boolean;
-  idle: ReturnType<typeof setTimeout> | undefined;
-  /** In-flight seeks on the lane (the idle close waits for none). */
-  busy: number;
-  /** The last sample queued since the last configure; the highest index output. */
-  queuedTo: number;
-  outputTo: number;
-  /** After a flush (or before any configure) only a keyframe may follow. */
-  needKey: boolean;
-  /** Queueing more chunks runs one at a time. */
-  chain: Promise<void>;
-}
+export const MAX_LANES_PER_TIER = 4;
+export const MAX_DECODERS = 8;
 
 interface Reader {
+  readonly key: string;
   readonly asset: string;
-  readonly lanes: Map<Tier, Lane>;
+  readonly own: Map<Tier, Lane>;
+  readonly shared: Map<Tier, Lane>;
   seq: number;
   last: { t: number; at: number } | undefined;
   good: { frame: FrameLike; index: number; tier: Tier; lane: Lane } | undefined;
+  /** When the current over-cap episode began (its notice is sent once). */
+  stalledSince: number | undefined;
 }
 
 const defaultDecoder = (init: DecoderInit): DecoderLike => new VideoDecoder(init as VideoDecoderInit) as unknown as DecoderLike;
@@ -186,10 +124,12 @@ const defaultChunk = (init: ChunkInit): unknown => new EncodedVideoChunk(init as
 export class DecoderPool {
   readonly #o: PoolOptions;
   readonly #readers = new Map<string, Reader>();
+  readonly #lanes = new Set<Lane>();
   readonly #entries: ProxyEntries;
   readonly #abort = new AbortController();
   readonly #now: () => number;
   readonly #idleMs: number;
+  #uses = 0;
   #closed = false;
 
   constructor(o: PoolOptions) {
@@ -221,24 +161,36 @@ export class DecoderPool {
     const fast = this.#fast(r, t.num / t.den) && dragging;
     for (let attempt = 0; ; attempt++) {
       const picked = await this.#pick(r, fast ? ["540", "1080"] : ["1080", "540"]);
-      if (this.#closed || seq !== r.seq) return this.#stale(r, "superseded");
-      if (!("lane" in picked)) return this.#stale(r, picked.making ? "proxyUnavailable" : "error");
-      const { lane, entry } = picked;
+      if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) return this.#stale(r, "superseded");
+      if (!("entry" in picked)) return this.#stale(r, picked.making ? "proxyUnavailable" : "error");
+      const { entry } = picked;
       const at = entry.frames.frameAt(t.num, t.den);
       const index = at[0]!;
+      const slot = this.#slot(r, entry, index, opts.tick);
+      if (slot === undefined) return this.#stale(r, "stalled");
+      const { lane, owner } = slot;
       lane.busy++;
-      this.#stopIdle(lane);
+      lane.lastUse = ++this.#uses;
+      lane.lastTick = opts.tick;
+      if (lane.idle !== undefined) clearTimeout(lane.idle);
+      lane.idle = undefined;
       try {
-        const frame = await this.#frame(lane, entry, index, dragging);
-        if (this.#closed || seq !== r.seq) {
-          this.#release(lane, index, frame);
+        const frame = await lane.frame(index, dragging, owner);
+        if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) {
+          lane.release(index, frame);
           return this.#stale(r, "superseded");
         }
-        if (r.good !== undefined) this.#release(r.good.lane, r.good.index, r.good.frame);
+        if (r.good !== undefined) r.good.lane.release(r.good.index, r.good.frame);
         r.good = { frame, index, tier: lane.tier, lane };
         return { frame, index, tier: lane.tier, stale: false, outOfRange: at[1] === 1 };
       } catch (e) {
         if (e instanceof Superseded || this.#closed) return this.#stale(r, "superseded");
+        if (e instanceof Stalled) return this.#stale(r, "stalled");
+        // The entry was freed under this request (another reader's H.264 fallback): try again on its successor.
+        if (e instanceof DOMException && e.name === "AbortError") {
+          if (attempt === 0) continue;
+          return this.#stale(r, "superseded");
+        }
         const failure = e instanceof DecodeFailure ? e : new DecodeFailure(e, false);
         if (entry.codec === "h264" && !lane.sawOutput && attempt === 0) {
           this.#entries.fallBack(asset, lane.tier, failure.configure ? "configure" : "decode");
@@ -258,9 +210,22 @@ export class DecoderPool {
     }
   }
 
+  /** Closes `reader`'s lanes and its last good frame now (a layer or item gone from the timeline). */
+  release(reader: string): void {
+    const r = this.#readers.get(reader);
+    if (r === undefined) return;
+    this.#readers.delete(reader);
+    for (const lane of [...r.own.values()]) this.#remove(lane);
+    for (const lane of r.shared.values()) lane.attached.delete(r.key);
+    r.shared.clear();
+    // Unpinned in a lane still open (a shared one), else closed: its own lanes are gone.
+    if (r.good !== undefined) r.good.lane.release(r.good.index, r.good.frame);
+    r.good = undefined;
+  }
+
   report(): PoolReport {
-    const open = [...this.#readers.values()].flatMap((r) => [...r.lanes.values()]).filter((l) => l.decoder !== undefined);
-    return { codec: this.#o.codec, codecFallback: [...this.#entries.fallbacks], decoders: open.length, ringFrames: open.map((l) => l.ring.size) };
+    const open = [...this.#lanes].filter((l) => l.decoder !== undefined);
+    return { codec: this.#o.codec, codecFallback: [...this.#entries.fallbacks], decoders: open.length, ringFrames: open.map((l) => l.ring.size), lanes: this.#lanes.size };
   }
 
   /** Closes every decoder, ring, fetched proxy and last good frame, and stops watching jobs. */
@@ -269,19 +234,25 @@ export class DecoderPool {
     this.#closed = true;
     this.#abort.abort();
     const closed = new Set<FrameLike>();
+    for (const lane of this.#lanes) for (const f of lane.shut()) closed.add(f);
+    this.#lanes.clear();
     for (const r of this.#readers.values()) {
-      for (const lane of r.lanes.values()) for (const f of this.#shut(lane)) closed.add(f);
       if (r.good !== undefined) closed.add(r.good.frame);
       r.good = undefined;
     }
+    this.#readers.clear();
     for (const f of closed) f.close();
     this.#entries.close();
   }
 
   #reader(asset: string, reader: string | undefined): Reader {
-    const id = `${asset}\n${reader ?? ""}`;
-    let r = this.#readers.get(id);
-    if (r === undefined) this.#readers.set(id, (r = { asset, lanes: new Map(), seq: 0, last: undefined, good: undefined }));
+    const key = reader ?? asset;
+    let r = this.#readers.get(key);
+    if (r !== undefined && r.asset !== asset) {
+      this.release(key); // the id now reads another asset: start over
+      r = undefined;
+    }
+    if (r === undefined) this.#readers.set(key, (r = { key, asset, own: new Map(), shared: new Map(), seq: 0, last: undefined, good: undefined, stalledSince: undefined }));
     return r;
   }
 
@@ -296,230 +267,84 @@ export class DecoderPool {
     return wall <= 0 ? moved > 0 : moved / wall > FAST_DRAG;
   }
 
-  /** The first of `tiers` whose entry is ready, with the reader's lane on it. */
-  async #pick(r: Reader, tiers: readonly Tier[]): Promise<{ lane: Lane; entry: Entry } | { making: boolean }> {
+  /** The first of `tiers` whose entry is ready. */
+  async #pick(r: Reader, tiers: readonly Tier[]): Promise<{ entry: Entry } | { making: boolean }> {
     let making = false;
     for (const tier of tiers) {
       const st = await this.#entries.get(r.asset, tier);
-      if (st.s === "ready") return { lane: this.#lane(r, tier, st.entry), entry: st.entry };
+      if (st.s === "ready") return { entry: st.entry };
       making ||= st.s === "making";
     }
     return { making };
   }
 
-  /** The reader's lane on `entry`: a lane on another entry (an H.264 one replaced) starts over. */
-  #lane(r: Reader, tier: Tier, entry: Entry): Lane {
-    let lane = r.lanes.get(tier);
-    if (lane === undefined) {
-      lane = { tier, entry, decoder: undefined, ring: new FrameRing(RING_MAX), gen: 0, waiters: new Map(), sawOutput: false, idle: undefined, busy: 0, queuedTo: -1, outputTo: -1, needKey: true, chain: Promise.resolve() };
-      r.lanes.set(tier, lane);
-    } else if (lane.entry !== entry) {
-      this.#shut(lane);
-      lane.entry = entry;
-      lane.sawOutput = false;
+  /** The reader's lane on `entry`: its own, a new one within the caps, else the nearest one it may share. */
+  #slot(r: Reader, entry: Entry, index: number, tick: number | undefined): { lane: Lane; owner: boolean } | undefined {
+    const { tier } = entry;
+    const own = r.own.get(tier);
+    if (own !== undefined) {
+      // Pinned frames the old ring hands back stay their readers' (`Lane.release` closes them).
+      if (own.entry !== entry) own.rebase(entry);
+      return { lane: own, owner: true };
     }
-    return lane;
-  }
-
-  /** Frame `index` of the lane, pinned for the caller: from the ring, from the decoder's queue, by queueing more, or by a seek. */
-  async #frame(lane: Lane, entry: Entry, index: number, latency: boolean): Promise<FrameLike> {
-    lane.ring.setPlayhead(index);
-    const held = lane.ring.get(index);
-    const d = lane.decoder;
-    const open = d !== undefined && d.state === "configured" && !lane.needKey;
-    if (held !== undefined) {
-      lane.ring.pin(index);
-      if (open) this.#queue(lane, entry, index + AHEAD);
-      return held;
+    const same = [...this.#lanes].filter((l) => l.asset === r.asset && l.tier === tier);
+    if (same.length < MAX_LANES_PER_TIER && this.#lanes.size >= MAX_DECODERS) {
+      const victim = [...this.#lanes].filter((l) => l.busy === 0 && (tick === undefined || l.lastTick !== tick)).sort((a, b) => a.lastUse - b.lastUse)[0];
+      if (victim !== undefined) this.#remove(victim);
     }
-    if (open && index > lane.outputTo && index <= lane.queuedTo) {
-      const want = this.#wait(lane, index);
-      this.#queue(lane, entry, index + AHEAD);
-      return this.#watchStall(lane, index, want);
+    if (same.length < MAX_LANES_PER_TIER && this.#lanes.size < MAX_DECODERS) {
+      r.shared.get(tier)?.attached.delete(r.key);
+      r.shared.delete(tier);
+      r.stalledSince = undefined;
+      const lane = new Lane(r.key, entry, { createDecoder: this.#o.createDecoder ?? defaultDecoder, createChunk: this.#o.createChunk ?? defaultChunk, signal: this.#abort.signal });
+      this.#lanes.add(lane);
+      r.own.set(tier, lane);
+      return { lane, owner: true };
     }
-    const k = entry.fetcher.keyframeAtOrBefore.bind(entry.fetcher);
-    if (open && index > lane.queuedTo && k(index) <= k(Math.min(lane.queuedTo + 1, entry.fetcher.samples - 1))) {
-      const want = this.#wait(lane, index);
-      this.#queue(lane, entry, index + AHEAD);
-      return this.#watchStall(lane, index, want);
+    // Over a cap: share the lane of this asset and tier whose playhead is nearest.
+    const near = same.filter((l) => l.entry === entry).sort((a, b) => Math.abs(a.playhead - index) - Math.abs(b.playhead - index))[0];
+    const now = this.#now();
+    if (r.stalledSince === undefined) {
+      r.stalledSince = now;
+      this.#notice(finError("PREVIEW_STALLED", `too many decoders: a reader of asset ${r.asset} shares another's (${tier})`, { what: "video", asset: r.asset, reason: "decoders", millis: 0 }, "fewer layers of one asset at once, or wait for idle ones to close"));
     }
-    return this.#seekTo(lane, entry, index, latency);
-  }
-
-  /** A seek: decode from the keyframe at or before `index`, cancelling what was queued. */
-  async #seekTo(lane: Lane, entry: Entry, index: number, latency: boolean): Promise<FrameLike> {
-    const gen = ++lane.gen;
-    const { fetcher } = entry;
-    const key = fetcher.keyframeAtOrBefore(index);
-    const planned = await fetcher.prefetch(index, lane.tier, this.#abort.signal);
-    const end = Math.min(index + AHEAD, Math.max(index, planned), fetcher.samples - 1);
-    const samples = await fetcher.samplesFor(key, end, this.#abort.signal);
-    if (gen !== lane.gen || lane.entry !== entry || this.#closed) throw new Superseded("a newer seek");
-    // The target's GOP is about to be queued: what older seeks queued is cancelled now.
-    this.#rejectWaiters(lane, new Superseded("a newer seek"));
-    const decoder = this.#decoder(lane);
-    try {
-      if (decoder.state === "configured") decoder.reset();
-      decoder.configure({ ...entry.config, optimizeForLatency: latency });
-    } catch (e) {
-      this.#closeDecoder(lane);
-      throw new DecodeFailure(e, true);
+    if (near === undefined) return undefined;
+    if (r.shared.get(tier) !== near) {
+      r.shared.get(tier)?.attached.delete(r.key);
+      r.shared.set(tier, near);
+      near.attached.add(r.key);
     }
-    lane.needKey = false;
-    lane.queuedTo = key - 1;
-    lane.outputTo = key - 1;
-    const want = this.#wait(lane, index);
-    this.#decode(lane, decoder, samples);
-    return this.#watchStall(lane, index, want);
+    return { lane: near, owner: false };
   }
 
-  /** Queues chunks after what is queued up to `to` (one run at a time), throttled by the decoder's queue. */
-  #queue(lane: Lane, entry: Entry, to: number): void {
-    lane.chain = lane.chain
-      .then(async () => {
-        const d = lane.decoder;
-        const gen = lane.gen;
-        const last = Math.min(to, entry.fetcher.samples - 1);
-        if (d === undefined || d.state !== "configured" || lane.needKey || lane.queuedTo >= last) return;
-        // The decoder's queue is longer than the ring: it gets more when it has caught up.
-        const playhead = lane.ring.playhead;
-        if (d.decodeQueueSize > RING_MAX && lane.queuedTo >= playhead) return;
-        const from = lane.queuedTo + 1;
-        await entry.fetcher.prefetch(from, lane.tier, this.#abort.signal);
-        const samples = await entry.fetcher.samplesFor(from, last, this.#abort.signal);
-        if (gen !== lane.gen || lane.decoder !== d || d.state !== "configured" || lane.needKey || lane.queuedTo !== from - 1) return;
-        this.#decode(lane, d, samples);
-      })
-      .catch(() => {
-        // A fetch that failed or was aborted: the next request queues again, or seeks.
-      });
-  }
-
-  #decode(lane: Lane, decoder: DecoderLike, samples: ReadonlyArray<{ index: number; key: boolean; durUs: number; data: Uint8Array }>): void {
-    const makeChunk = this.#o.createChunk ?? defaultChunk;
-    try {
-      for (const s of samples) {
-        decoder.decode(makeChunk({ type: s.key ? "key" : "delta", timestamp: s.index, duration: s.durUs, data: s.data }) as never);
-        lane.queuedTo = s.index;
-      }
-    } catch (e) {
-      this.#fail(lane, decoder, e);
-      return;
+  /** Closes a lane and forgets it; its owner and attached readers lose it. */
+  #remove(lane: Lane): void {
+    lane.shut(); // its pinned frames stay their readers' last good ones
+    this.#lanes.delete(lane);
+    const owner = this.#readers.get(lane.owner);
+    if (owner?.own.get(lane.tier) === lane) owner.own.delete(lane.tier);
+    for (const key of lane.attached) {
+      const a = this.#readers.get(key);
+      if (a?.shared.get(lane.tier) === lane) a.shared.delete(lane.tier);
     }
-    // The end of the stream: nothing more pushes the last frames out but a flush.
-    if (lane.entry !== undefined && lane.queuedTo >= lane.entry.fetcher.samples - 1) this.#flush(lane);
+    lane.attached.clear();
   }
 
-  /** Flushes what is queued out; any waiter still missing after it never comes. */
-  #flush(lane: Lane): void {
-    const d = lane.decoder;
-    if (d === undefined || d.state !== "configured" || lane.needKey) return;
-    lane.needKey = true;
-    const gen = lane.gen;
-    d.flush().then(
-      () => {
-        if (gen === lane.gen && lane.decoder === d) this.#rejectWaiters(lane, new DecodeFailure(new Error("the frame was not output"), false));
-      },
-      () => {
-        // A reset (a newer seek), a close or an error: each settles the waiters itself.
-      },
-    );
-  }
-
-  /** Flushes the queue out when `want` (frame `index`) has not come out after `STALL_FLUSH_MS`. */
-  #watchStall(lane: Lane, index: number, want: Promise<FrameLike>): Promise<FrameLike> {
-    const gen = lane.gen;
-    const timer = setTimeout(() => {
-      if (gen === lane.gen && lane.waiters.has(index)) this.#flush(lane);
-    }, STALL_FLUSH_MS);
-    const clear = (): void => clearTimeout(timer);
-    want.then(clear, clear);
-    return want;
-  }
-
-  /** Frame `index` when it comes out, pinned for the caller. */
-  #wait(lane: Lane, index: number): Promise<FrameLike> {
-    return new Promise<FrameLike>((resolve, reject) => {
-      const list = lane.waiters.get(index) ?? [];
-      list.push({ resolve, reject });
-      lane.waiters.set(index, list);
-    });
-  }
-
-  #decoder(lane: Lane): DecoderLike {
-    if (lane.decoder !== undefined && lane.decoder.state !== "closed") return lane.decoder;
-    const make = this.#o.createDecoder ?? defaultDecoder;
-    const decoder: DecoderLike = make({
-      output: (frame) => {
-        if (lane.decoder !== decoder || this.#closed) {
-          frame.close();
-          return;
-        }
-        lane.sawOutput = true;
-        const index = frame.timestamp;
-        lane.outputTo = Math.max(lane.outputTo, index);
-        const waiting = lane.waiters.get(index) ?? [];
-        lane.waiters.delete(index);
-        // Pinned once per waiter: each gives it back (`#release`) when it is done with it.
-        const held = lane.ring.put(index, frame, waiting.length);
-        for (const w of waiting) w.resolve(held);
-      },
-      error: (e) => this.#fail(lane, decoder, e),
-    });
-    lane.decoder = decoder;
-    lane.needKey = true;
-    return decoder;
-  }
-
-  /** The decoder failed (it closed itself): its waiters fail with it; the ring's frames stay. */
-  #fail(lane: Lane, decoder: DecoderLike, e: unknown): void {
-    if (lane.decoder !== decoder) return;
-    const configure = e instanceof DOMException && e.name === "NotSupportedError";
-    this.#closeDecoder(lane);
-    this.#rejectWaiters(lane, new DecodeFailure(e, configure));
-  }
-
-  #rejectWaiters(lane: Lane, e: unknown): void {
-    const all = [...lane.waiters.values()].flat();
-    lane.waiters.clear();
-    for (const w of all) w.reject(e);
-  }
-
-  #closeDecoder(lane: Lane): void {
-    const d = lane.decoder;
-    lane.decoder = undefined;
-    lane.needKey = true;
-    if (d !== undefined && d.state !== "closed") d.close();
-  }
-
-  /** Gives back a frame handed out: unpinned while its ring holds it, else (its decoder gone) closed. */
-  #release(lane: Lane, index: number, frame: FrameLike): void {
-    if (lane.ring.get(index) === frame) lane.ring.unpin(index);
-    else frame.close();
-  }
-
-  #stopIdle(lane: Lane): void {
+  /** A use ended: the lane closes `idleMs` after the last one; a reader left with nothing is forgotten. */
+  #touch(lane: Lane): void {
     if (lane.idle !== undefined) clearTimeout(lane.idle);
     lane.idle = undefined;
-  }
-
-  /** A use ended: the decoder closes `idleMs` after the last one, unless a seek runs on it then. */
-  #touch(lane: Lane): void {
-    this.#stopIdle(lane);
-    if (this.#closed || lane.busy > 0) return;
+    if (this.#closed || lane.busy > 0 || !this.#lanes.has(lane)) return;
     lane.idle = setTimeout(() => {
       lane.idle = undefined;
-      if (lane.busy === 0) this.#shut(lane);
+      if (lane.busy > 0) return;
+      const readers = [lane.owner, ...lane.attached];
+      this.#remove(lane);
+      for (const key of readers) {
+        const r = this.#readers.get(key);
+        if (r !== undefined && r.own.size === 0 && r.shared.size === 0) this.release(key);
+      }
     }, this.#idleMs);
-  }
-
-  /** Closes the lane's decoder and ring; answers the pinned frames, now their readers'. */
-  #shut(lane: Lane): FrameLike[] {
-    this.#stopIdle(lane);
-    lane.gen++;
-    this.#rejectWaiters(lane, new Superseded("closed"));
-    this.#closeDecoder(lane);
-    return lane.ring.clear();
   }
 
   #stale(r: Reader, reason: NonNullable<FrameAnswer["reason"]>): FrameAnswer {

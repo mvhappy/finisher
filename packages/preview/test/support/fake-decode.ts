@@ -43,6 +43,8 @@ export class FakeDecoder implements DecoderLike {
   static failDecodeOf: string | undefined;
   /** ... once this many frames came out of that decoder. */
   static failAfter = 0;
+  /** Decoded frames held back (not output, not in the decode queue) until more input or a flush. */
+  static holdBack = 0;
   readonly n: number;
   state: "unconfigured" | "configured" | "closed" = "unconfigured";
   config: VideoDecoderConfig | undefined;
@@ -50,6 +52,7 @@ export class FakeDecoder implements DecoderLike {
   readonly decoded: number[] = [];
   outputs = 0;
   #pending: number[] = [];
+  #withheld: number[] = [];
   #flushes: Array<{ resolve(): void; reject(e: unknown): void }> = [];
   readonly init: DecoderInit;
   constructor(init: DecoderInit) {
@@ -76,7 +79,7 @@ export class FakeDecoder implements DecoderLike {
     }
     this.decoded.push(chunk.timestamp);
     this.#pending.push(chunk.timestamp);
-    if (!FakeDecoder.hold) queueMicrotask(() => this.#emit(1));
+    if (!FakeDecoder.hold) queueMicrotask(() => this.#emit(1, FakeDecoder.holdBack));
   }
   flush(): Promise<void> {
     log.push(`d${this.n}:flush`);
@@ -88,13 +91,14 @@ export class FakeDecoder implements DecoderLike {
   /** Outputs every decoded chunk as a frame and settles the flushes. */
   release(): void {
     if (this.state !== "configured") return;
-    this.#emit(this.#pending.length);
+    this.#emit(this.#pending.length, 0);
     for (const f of this.#flushes.splice(0)) f.resolve();
   }
   reset(): void {
     if (this.state === "closed") throw new Error("closed");
     log.push(`d${this.n}:reset`);
     this.#pending = [];
+    this.#withheld = [];
     for (const f of this.#flushes.splice(0)) f.reject(new DOMException("reset", "AbortError"));
     this.state = "unconfigured";
   }
@@ -102,11 +106,15 @@ export class FakeDecoder implements DecoderLike {
     log.push(`d${this.n}:close`);
     for (const f of this.#flushes.splice(0)) f.reject(new DOMException("closed", "AbortError"));
     this.#pending = [];
+    this.#withheld = [];
     this.state = "closed";
   }
-  #emit(n: number): void {
+  /** Decodes `n` queued chunks and outputs all decoded frames but the last `keep`. */
+  #emit(n: number, keep: number): void {
     if (this.state !== "configured") return;
-    for (const ts of this.#pending.splice(0, n)) {
+    this.#withheld.push(...this.#pending.splice(0, n));
+    const out = this.#withheld.splice(0, Math.max(0, this.#withheld.length - keep));
+    for (const ts of out) {
       this.outputs++;
       this.init.output(new FakeFrame(ts, this.config!.codec));
     }
@@ -263,6 +271,7 @@ export function resetFakes(): void {
   FakeDecoder.hold = false;
   FakeDecoder.failDecodeOf = undefined;
   FakeDecoder.failAfter = 0;
+  FakeDecoder.holdBack = 0;
   FakeFrame.all = [];
   FakeDemux.all = [];
   log.length = 0;

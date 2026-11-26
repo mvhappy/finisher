@@ -5,7 +5,8 @@
  * as `fin-wasm`'s `SourceFrames` (the one sampling rule, `frame_at`).
  *
  * - `PROXY_UNAVAILABLE` (still `making`): a notice, the job watched (`jobs.watch`) and the entry
- *   asked for again when it ends (`onReady`); without a job, again after [`RETRY_MS`].
+ *   asked for again when it ends (`onReady`); without a job, again after [`RETRY_MS`]. After a
+ *   second job that ends without succeeding the entry stays `PROXY_UNAVAILABLE` (no more asking).
  * - An entry that fails to open is reported and asked for again after [`RETRY_MS`].
  * - Codec (Decision 8): an H.264 entry whose config the browser refuses is asked for again as
  *   AV1 (`fallBack`, which the pool also calls when a first GOP fails); the asset stays on AV1.
@@ -76,6 +77,8 @@ export class ProxyEntries {
   readonly #o: EntriesOptions;
   readonly #slots = new Map<string, Slot>();
   readonly #av1Only = new Set<string>();
+  /** Proxy jobs of each (asset, tier) that ended without succeeding. */
+  readonly #jobFailures = new Map<string, number>();
   readonly fallbacks: CodecFallback[] = [];
 
   constructor(o: EntriesOptions) {
@@ -197,11 +200,26 @@ export class ProxyEntries {
       return;
     }
     void (async () => {
+      let ended: string | undefined;
       try {
-        for await (const e of this.#o.rpc.jobsWatch({ ids: [job] }, this.#o.signal)) if (e.jobView.id === job && ENDED.has(e.jobView.state as JobState)) break;
+        for await (const e of this.#o.rpc.jobsWatch({ ids: [job] }, this.#o.signal)) {
+          if (e.jobView.id === job && ENDED.has(e.jobView.state as JobState)) {
+            ended = e.jobView.state;
+            break;
+          }
+        }
       } catch {
         // A watch that failed (a lost connection): ask again all the same.
       }
+      // A job that did not succeed is asked for once more; a second such job ends the asking.
+      if (ended !== undefined && ended !== "succeeded" && (this.#jobFailures.get(id) ?? 0) >= 1) {
+        if (this.#o.signal.aborted || this.#slots.get(id) !== making) return;
+        const error = finError("PROXY_UNAVAILABLE", `the ${tier} proxy of asset ${asset} could not be made`, { asset, tier, job, state: ended }, "see the job's error (fin jobs get), then make the proxy again");
+        this.#slots.set(id, { s: "failed", error });
+        this.#o.notice(error);
+        return;
+      }
+      if (ended !== undefined && ended !== "succeeded") this.#jobFailures.set(id, (this.#jobFailures.get(id) ?? 0) + 1);
       again();
     })();
   }

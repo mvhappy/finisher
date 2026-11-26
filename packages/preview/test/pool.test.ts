@@ -122,7 +122,7 @@ describe("DecoderPool", () => {
     const good = await pool.seek("a1", T(10));
     const shown = good.frame as FakeFrame;
     expect(shown.timestamp).toBe(10);
-    // The ring may drop frame 10 (many seeks ahead): the shown frame is the pool's own copy.
+    // Seeks far ahead: frame 10 stays pinned while shown, then goes back to its ring.
     for (const f of [40, 70, 100]) await pool.seek("a1", T(f));
     // A decode that fails keeps the last good frame up and reports it.
     FakeDecoder.failDecodeOf = "av01";
@@ -264,7 +264,7 @@ describe("DecoderPool", () => {
     pool.close();
   });
 
-  it("two readers of one asset never cancel each other (one decoder each)", async () => {
+  it("two_readers_far_apart_do_not_supersede", async () => {
     const { pool, rpc } = setup();
     // Two clips of one recording, at 0 s and 3 s, drawn in the same frame, each request in turn.
     for (let f = 0; f < 20; f++) {
@@ -373,5 +373,175 @@ describe("DecoderPool", () => {
     // The 540 lane's frame went back to its ring (unpinned), and nothing outlives close().
     pool.close();
     expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+  });
+
+  it("newest_request_wins_over_an_older_seek_waiting_on_its_fetch", async () => {
+    const { pool, caps } = setup();
+    await pool.seek("a1", T(0)); // warm: 0..6 queued and out
+    FakeDecoder.hold = true;
+    let open!: () => void;
+    caps.gate = () => new Promise<void>((r) => (open = r));
+    const far = pool.seek("a1", T(100)); // a seek, its GOP's fetch held
+    await settle();
+    const near = pool.seek("a1", T(8)); // newer: continues the queue (its bytes are held already)
+    await settle();
+    caps.gate = undefined;
+    open();
+    await settle();
+    // The older seek gave way: no reset after the newer request.
+    expect(log.filter((l) => l.endsWith(":reset"))).toEqual([]);
+    FakeDecoder.all[0]!.release();
+    expect(await far).toMatchObject({ stale: true, reason: "superseded" });
+    expect(await near).toMatchObject({ stale: false, index: 8 });
+    pool.close();
+  });
+
+  it("fifth_reader_shares_nearest_lane_and_notices", async () => {
+    const { pool, events } = setup();
+    for (const [k, f] of [0, 20, 40, 80].entries()) expect((await pool.seek("a1", T(f), { reader: `r${k}` })).stale).toBe(false);
+    expect(pool.report().lanes).toBe(4);
+    // The fifth reader at 82 shares r3's lane (playhead 80, the nearest): 82 is already queued there.
+    const a = await pool.seek("a1", T(82), { reader: "r4" });
+    expect(a).toMatchObject({ stale: false, index: 82 });
+    expect(pool.report().lanes).toBe(4);
+    // A target only a reset would reach is not taken from the owner: stalled, the owner untouched.
+    expect(await pool.seek("a1", T(110), { reader: "r4" })).toMatchObject({ stale: true, reason: "stalled", index: 82 });
+    expect(await pool.seek("a1", T(81), { reader: "r3" })).toMatchObject({ stale: false, index: 81 });
+    expect(log.filter((l) => l.endsWith(":reset"))).toEqual([]);
+    // One notice for the episode.
+    const stalls = events.flatMap((e) => (e.type === "notice" && e.notice.code === "PREVIEW_STALLED" ? [e.notice] : []));
+    expect(stalls).toMatchObject([{ details: { what: "video", asset: "a1", reason: "decoders" } }]);
+    // Once a lane frees up, the fifth reader gets its own and a later episode notices again.
+    pool.release("r0");
+    expect(await pool.seek("a1", T(110), { reader: "r4" })).toMatchObject({ stale: false, index: 110 });
+    expect(pool.report().lanes).toBe(4);
+    pool.close();
+    expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+  });
+
+  it("global_cap_evicts_idle_lane_first", async () => {
+    const { pool, events } = setup();
+    for (let k = 1; k <= 8; k++) await pool.seek(`a${k}`, T(k), { tick: 1 });
+    expect(pool.report().lanes).toBe(8);
+    const first = FakeDecoder.all[0]!;
+    // A ninth asset in tick 2: a1's lane (least recently used, not used in tick 2) is closed for it.
+    for (let k = 2; k <= 8; k++) await pool.seek(`a${k}`, T(k + 1), { tick: 2 });
+    expect((await pool.seek("a9", T(3), { tick: 2 })).stale).toBe(false);
+    expect(first.state).toBe("closed");
+    expect(pool.report().lanes).toBe(8);
+    // Every lane is in use in tick 2 now: a tenth asset has no lane to close or share.
+    expect(await pool.seek("a10", T(3), { tick: 2 })).toMatchObject({ frame: null, stale: true, reason: "stalled" });
+    expect(events.some((e) => e.type === "notice" && e.notice.code === "PREVIEW_STALLED")).toBe(true);
+    expect(pool.report().decoders).toBeLessThanOrEqual(8);
+    // a1 comes back in tick 3 and gets a lane again.
+    expect((await pool.seek("a1", T(4), { tick: 3 })).stale).toBe(false);
+    pool.close();
+  });
+
+  it("release_closes_decoder_and_frames", async () => {
+    const { pool } = setup();
+    await pool.seek("a1", T(5), { reader: "x" });
+    await pool.seek("a1", T(60), { reader: "x", dragging: true }); // a 540 lane too
+    await pool.seek("a1", T(5), { reader: "y" });
+    expect(pool.report().lanes).toBe(3);
+    pool.release("x");
+    expect(pool.report().lanes).toBe(1);
+    expect(FakeDecoder.all.slice(0, 2).map((d) => d.state)).toEqual(["closed", "closed"]);
+    const open = FakeFrame.all.filter((f) => !f.closed);
+    expect(open.length).toBeGreaterThan(0);
+    expect(open.every((f) => FakeDecoder.all[2]!.decoded.includes(f.timestamp))).toBe(true); // y's only
+    pool.release("y");
+    expect(pool.report().lanes).toBe(0);
+    expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+    pool.close();
+  });
+
+  it("a reader whose lanes idled out is forgotten, its frame closed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool } = setup();
+    const a = await pool.seek("a1", T(5), { reader: "x" });
+    vi.advanceTimersByTime(5_000);
+    expect(pool.report().lanes).toBe(0);
+    expect((a.frame as FakeFrame).closed).toBe(true);
+    // Seeking again starts afresh.
+    expect((await pool.seek("a1", T(6), { reader: "x" })).stale).toBe(false);
+    pool.close();
+  });
+
+  it("a decoder holding frames back is flushed after 500 ms, then continues at the next keyframe", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool } = setup();
+    FakeDecoder.holdBack = 8; // more than is queued past any target
+    let done = false;
+    const p = pool.seek("a1", T(26)).then((x) => ((done = true), x));
+    await settle();
+    expect(done).toBe(false);
+    vi.advanceTimersByTime(499);
+    await settle();
+    expect(done).toBe(false);
+    vi.advanceTimersByTime(1);
+    await settle();
+    expect(log.filter((l) => l.endsWith(":flush"))).toHaveLength(1);
+    expect(await p).toMatchObject({ stale: false, index: 26 });
+    // The next GOP follows from its keyframe: no reset, no re-decode.
+    const next = pool.seek("a1", T(50));
+    await settle();
+    vi.advanceTimersByTime(500);
+    await settle();
+    expect(await next).toMatchObject({ stale: false, index: 50 });
+    expect(log.filter((l) => l.endsWith(":reset"))).toEqual([]);
+    expect(log).toContain("d0:decode 45k");
+    pool.close();
+  });
+
+  it("a decoder that is only slow is not flushed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool } = setup();
+    FakeDecoder.hold = true; // nothing comes out: its queue stays full
+    const p = pool.seek("a1", T(20));
+    await settle();
+    vi.advanceTimersByTime(3_000);
+    await settle();
+    expect(log.filter((l) => l.endsWith(":flush"))).toEqual([]);
+    FakeDecoder.all[0]!.release();
+    expect(await p).toMatchObject({ stale: false, index: 20 });
+    pool.close();
+  });
+
+  it("queueing ahead waits while the decoder's queue is longer than the ring", async () => {
+    const { pool } = setup();
+    FakeDecoder.hold = true;
+    void pool.seek("a1", T(0)); // queues 0..6
+    await settle();
+    const d = FakeDecoder.all[0]!;
+    expect(d.decoded).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    void pool.seek("a1", T(5)); // queued, not out: tops up to 11 (queue of 7 ≤ 8)
+    await settle();
+    expect(d.decodeQueueSize).toBe(12);
+    void pool.seek("a1", T(6)); // the queue is 12 > 8 and the playhead is queued: nothing more
+    await settle();
+    expect(d.decoded.at(-1)).toBe(11);
+    d.release();
+    await settle();
+    pool.close();
+  });
+
+  it("a proxy job that fails twice is not asked for a third time", async () => {
+    const { pool, rpc, events } = setup();
+    let n = 0;
+    rpc.answer = () => ({ making: `job-${++n}` });
+    expect(await pool.seek("a1", T(1))).toMatchObject({ reason: "proxyUnavailable" });
+    await settle();
+    rpc.jobState("job-1", "failed"); // 1080's first job
+    await settle();
+    rpc.jobState("job-3", "failed"); // its second
+    await settle();
+    const calls1080 = rpc.proxyCalls.filter((c) => c.tier === "1080").length;
+    expect(calls1080).toBe(2);
+    const unavailable = events.flatMap((e) => (e.type === "notice" && e.notice.code === "PROXY_UNAVAILABLE" ? [e.notice] : []));
+    expect(unavailable.at(-1)).toMatchObject({ details: { asset: "a1", tier: "1080", state: "failed" } });
+    await pool.seek("a1", T(1));
+    expect(rpc.proxyCalls.filter((c) => c.tier === "1080").length).toBe(2);
+    pool.close();
   });
 });
