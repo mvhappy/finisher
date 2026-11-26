@@ -57,8 +57,8 @@ async function mountPlayer(o: MountOptions): Promise<PlayerReport> {
   const canvas = document.createElement("canvas");
   canvas.width = o.width;
   canvas.height = o.height;
-  canvas.style.width = `${o.width}px`;
-  canvas.style.height = `${o.height}px`;
+  // Shown at half size, pinned to the top-left: inside the smallest window a shell opens.
+  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.width / 2}px`, height: `${o.height / 2}px` });
   canvas.id = "player";
   document.body.append(canvas);
   const opts = { canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline };
