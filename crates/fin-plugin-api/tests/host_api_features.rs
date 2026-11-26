@@ -198,6 +198,7 @@ fn the_host_announces_the_built_rows() {
             "model:captionstyle.safeArea",
             "model:captionstyle.origin",
             "model:style.setSafeArea",
+            "model:track.closeRange",
             // #720: the host reads a `tx` result's `minSchemaVersion`.
             "wire:tx.minSchemaVersion",
         ])

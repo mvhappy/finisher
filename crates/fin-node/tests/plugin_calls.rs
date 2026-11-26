@@ -184,7 +184,12 @@ fn the_rust_sdks_outcome_one_step_ahead_applies_at_the_hosts_version() {
     let out = fin_plugin_api::protocol::CommandOut::tx(vec![op]).with_floor_for(reads);
     let mut sent = serde_json::to_value(out).unwrap();
     assert_eq!(sent["schemaVersion"], SCHEMA_VERSION);
-    let floor = fin_core::upgrade::floor_for(SCHEMA_VERSION).expect("the last step is additive");
+    // After a breaking last step (schema 11, #724) there is no floor and no host one step
+    // behind reads this SDK's ops: nothing more to check until an additive step.
+    let Some(floor) = fin_core::upgrade::floor_for(SCHEMA_VERSION) else {
+        assert!(sent.get("minSchemaVersion").is_none(), "{sent}");
+        return;
+    };
     assert_eq!(sent["minSchemaVersion"], floor, "{sent}");
     sent["schemaVersion"] = json!(SCHEMA_VERSION + 1);
     sent["minSchemaVersion"] = json!(floor + 1);

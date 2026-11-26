@@ -1954,6 +1954,12 @@
             "tx.ops.*.op": "item.split"
           },
           "method": "tx.commit"
+        },
+        {
+          "match": {
+            "tx.ops.*.op": "track.closeRange"
+          },
+          "method": "tx.commit"
         }
       ],
       "toolName": "transcript_cut",
@@ -1975,6 +1981,12 @@
         {
           "match": {
             "tx.ops.*.op": "item.split"
+          },
+          "method": "tx.commit"
+        },
+        {
+          "match": {
+            "tx.ops.*.op": "track.closeRange"
           },
           "method": "tx.commit"
         }

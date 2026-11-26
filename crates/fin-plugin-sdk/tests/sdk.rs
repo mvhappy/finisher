@@ -717,8 +717,10 @@ fn results_context_and_log() {
         "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
         "schemaVersion": v,
     });
-    let floor = fin_core::upgrade::floor_for(v).expect("the last step is additive");
-    want["minSchemaVersion"] = json!(floor);
+    // None after a breaking last step (schema 11, #724): the plain form.
+    if let Some(floor) = fin_core::upgrade::floor_for(v) {
+        want["minSchemaVersion"] = json!(floor);
+    }
     assert_eq!(result(host.serve(unanswered).0), want);
     run.join().unwrap();
     let (m, _) = run_one("context", 1, unanswered);

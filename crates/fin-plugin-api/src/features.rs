@@ -212,6 +212,9 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("captionstyle.safeArea"),
     Feature::Model("captionstyle.origin"),
     Feature::Model("style.setSafeArea"),
+    // Model schema 11 (#724; breaking): the `track.closeRange` op (its inverse
+    // `track.openRange` is internal and has no row).
+    Feature::Model("track.closeRange"),
     // #720: a `tx` result's reader floor (`CommandOut::Tx.minSchemaVersion`).
     TX_FLOOR,
 ];

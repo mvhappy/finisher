@@ -314,7 +314,7 @@ fn a_project_file_with_a_newer_schema_makes_read_only_at_the_next_poll() {
     let mut a = e.create("a");
     edit_project_file(&e.dir, |f| {
         f.insert("schemaVersion".into(), 99.into());
-        // Breaking: no floor this code meets (it writes its own, 9, since #316).
+        // Breaking: no floor this code meets (it writes one only below its version: 9 at 10).
         f.remove("minSchemaVersion");
     });
     e.poll(&mut a);

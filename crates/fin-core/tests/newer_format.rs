@@ -1,8 +1,8 @@
 //! Arch D39 (#298, plan arch-schema9 Task 2): a value written by a newer Finisher is "update
 //! needed" (`NEWER_FORMAT`, naming both versions and the step's class), never damage
 //! (`REPLAY_FAILED`, `INVALID_FORMAT`); the floor a writer stamps beside the version is
-//! omitted while it equals the version, and written since the first additive step (9 → 10,
-//! #316).
+//! omitted while it equals the version: written at 10 (the first additive step, 9 → 10, #316)
+//! and omitted again at 11 (the breaking 10 → 11, #724, raises the floor to the version).
 // Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
 // which leaves their helpers unused there.
 #![cfg_attr(
@@ -15,7 +15,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::*;
-use fin_core::upgrade::{SNAPSHOT_FLOOR_KEY, floor_for};
+use fin_core::upgrade::{SNAPSHOT_FLOOR_KEY, floor_for, newer_format};
 use fin_core::{
     CoreError, MIN_READER_SCHEMA, Record, SCHEMA_VERSION, apply_committed, encode_record,
     resolve_ops, upcast_record, upcast_snapshot,
@@ -168,21 +168,34 @@ fn replaying_a_newer_intent_is_newer_format() {
     apply_committed(&project(), &r.intent, &r.bindings).unwrap();
 }
 
-/// Since the first additive step (9 → 10, #316) the floor is below the version, so a record
-/// written now carries it right after `schemaVersion`; an older version's floor is omitted (it
-/// equals that version). The project JSON never holds one: a snapshot's floor is beside it
-/// (`SNAPSHOT_FLOOR_KEY`, in the store's row or a `.fsnap` header).
+/// The breaking 10 → 11 (#724) raised the floor to the version, so a record written now
+/// carries none again (it carried 9 at 10, after the additive 9 → 10, #316); an older
+/// version's floor is not this code's to write. The project JSON never holds one: a snapshot's
+/// floor is beside it (`SNAPSHOT_FLOOR_KEY`, in the store's row or a `.fsnap` header).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_floor_is_omitted_while_it_equals_the_version() {
-    assert_eq!((MIN_READER_SCHEMA, S), (9, 10));
-    assert_eq!((floor_for(S), floor_for(S - 1)), (Some(9), None));
+    assert_eq!((MIN_READER_SCHEMA, S), (11, 11));
+    assert_eq!((floor_for(S), floor_for(S - 1)), (None, None));
     let r = sample();
-    assert_eq!(r.min_schema_version, Some(9));
+    assert_eq!(r.min_schema_version, None);
     let text = String::from_utf8(encode_record(&r)).unwrap();
     assert!(
-        text.contains("\"schemaVersion\":10,\"minSchemaVersion\":9"),
+        text.contains("\"schemaVersion\":11,\"parentHash\"") && !text.contains("minSchemaVersion"),
         "{text}"
+    );
+    // So a reader at 10 refuses what this code writes as breaking (the floor read as the
+    // version), though 9 → 10 alone was additive.
+    let e = newer_format(
+        "record",
+        r.schema_version,
+        r.min_schema_version.unwrap_or(r.schema_version),
+        10,
+    );
+    assert_eq!(
+        e.details,
+        json!({ "kind": "record", "schemaVersion": 11, "minSchemaVersion": 11, "supported": 10,
+                "class": "breaking" })
     );
     let snap = serde_json::to_string(&project()).unwrap();
     assert!(!snap.contains(SNAPSHOT_FLOOR_KEY), "{snap}");

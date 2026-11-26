@@ -339,9 +339,10 @@ proptest! {
         let composed = match paper_edit(&base, "c1", &t, &ranges(s, &fr), mode, false) {
             Ok(x) => x,
             Err(e) if e.code == "INVALID_REQUEST" => {
-                // Only the linked refusals, and not for most cases.
+                // Only a cut under a frame from a member's edge (no gap is refused since the
+                // tracks close ranges, #724), and not for most cases.
                 let reason = e.details["reason"].as_str().unwrap_or_default();
-                prop_assert!(["linkedNoRoom", "linkedEdge"].contains(&reason), "{:?}", e);
+                prop_assert_eq!(reason, "linkedEdge", "{:?}", e);
                 let skipped = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
                 let total = TOTAL.load(Ordering::Relaxed);
                 prop_assert!(total < 40 || skipped * 4 < total, "{} of {} refused", skipped, total);
@@ -359,7 +360,6 @@ proptest! {
             i.start.checked_sub(source_in.checked_div(*speed).unwrap()).unwrap()
         };
         let z0: Vec<Rational> = ["c1", "c2"].iter().map(|id| z(item(&base, id))).collect();
-        let mut groups: std::collections::BTreeMap<String, Vec<Rational>> = Default::default();
         // The downstream pair moved alike, and stays one group.
         let (d3, d4) = (item(&applied.project, "c3"), item(&applied.project, "c4"));
         prop_assert_eq!(
@@ -367,18 +367,24 @@ proptest! {
             (z(d4) - z(item(&base, "c4"))).unwrap()
         );
         prop_assert!(d3.common.link.is_some() && d3.common.link == d4.common.link);
-        for (k, tr) in applied.project.timelines[0].tracks[..2].iter().enumerate() {
-            for i in &tr.items {
-                if i.id == "c3" || i.id == "c4" {
-                    continue;
-                }
-                if let Some(l) = &i.common.link {
-                    groups.entry(l.clone()).or_default().push((z(i) - z0[k]).unwrap());
+        // Whatever the links: every part of the video and of the audio that overlap on the
+        // timeline moved by the same time (one segment), and they share a group.
+        let parts = |k: usize| -> Vec<(Rational, Rational, Rational, Option<String>)> {
+            applied.project.timelines[0].tracks[k]
+                .items
+                .iter()
+                .filter(|i| i.id != "c3" && i.id != "c4")
+                .map(|i| (i.start, i.end().unwrap(), (z(i) - z0[k]).unwrap(), i.common.link.clone()))
+                .collect()
+        };
+        let (v, au) = (parts(0), parts(1));
+        for (vs, ve, vm, vl) in &v {
+            for (as_, ae, am, al) in &au {
+                if vs < ae && as_ < ve {
+                    prop_assert_eq!(vm, am, "{:?} / {:?}", v, au);
+                    prop_assert!(vl.is_some() && vl == al, "{:?} / {:?}", v, au);
                 }
             }
-        }
-        for (g, moved) in groups {
-            prop_assert!(moved.windows(2).all(|w| w[0] == w[1]), "group {}: {:?}", g, moved);
         }
     }
 }
