@@ -18,4 +18,4 @@
 - none
 
 ## Last verification
-- (filled after the run)
+- 2026-11-26: `pnpm gates` all 57 passed; `pnpm test:gates` 940/942, the 2 failures are `build-skew-next.test.mjs` (#780, macOS `/private/var` temp path; file untouched here).
