@@ -264,9 +264,6 @@ impl Store {
         store.rebuilt = rebuilt;
         store.db_lock = Some(db_lock);
         store.start(Some(file))?;
-        // Arch D39 (#637): an additive step's derived table an older binary left stale (it
-        // writes without maintaining it) is rebuilt before this store serves it.
-        crate::derived_stale::catch_up(&mut store.conn)?;
         Ok(store)
     }
 

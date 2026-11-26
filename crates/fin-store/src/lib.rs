@@ -22,7 +22,6 @@ mod create;
 mod db;
 mod dblock;
 mod derived;
-mod derived_stale;
 pub mod devices;
 mod diffs;
 mod drops_index;
@@ -94,11 +93,6 @@ pub use create::{
     fail_next_create_marker_for_test,
 };
 pub use db::{SNAPSHOT_EVERY, replay_record};
-#[cfg(any(test, feature = "test-hooks"))]
-#[doc(hidden)]
-pub use derived_stale::{
-    AdditiveDerived, install_derived_for_test, set_additive_derived_for_test,
-};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use db::{replays_for_test, snapshot_reads_for_test};
 pub use export::ExportReport;
