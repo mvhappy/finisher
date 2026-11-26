@@ -5,9 +5,9 @@
  * `CapUrls`, and `media.proxy`/`jobs.watch`.
  */
 import type { CapTarget } from "../../src/session/cap-urls.ts";
-import type { DecodeRpc, DecoderInit, DecoderLike, FrameLike, MediaProxyParams, MediaProxyResult, PoolCaps, SourceFramesLike } from "../../src/decode/pool.ts";
+import type { DecodeRpc, DecoderInit, DecoderLike, FrameLike, PoolCaps, SourceFramesLike } from "../../src/decode/pool.ts";
 import type { DemuxLike } from "../../src/decode/gop-fetcher.ts";
-import type { JobWatchEvent } from "@finisher/contracts";
+import type { JobWatchEvent, MediaProxyParams, MediaProxyResult } from "../../src/session/rpc.ts";
 
 export const FPS = 30;
 export const SAMPLES = 120;
@@ -17,19 +17,18 @@ export const MOOV_END = 300_000;
 export const FILE_LEN = MOOV_END + SAMPLES * SAMPLE_BYTES;
 
 export class FakeFrame implements FrameLike {
+  /** Every frame any fake decoder output, to check that all are closed in the end. */
+  static all: FakeFrame[] = [];
   closed = false;
   readonly timestamp: number;
   readonly codec: string;
   constructor(timestamp: number, codec: string) {
     this.timestamp = timestamp;
     this.codec = codec;
+    FakeFrame.all.push(this);
   }
   close(): void {
     this.closed = true;
-  }
-  clone(): FakeFrame {
-    if (this.closed) throw new Error("clone of a closed frame");
-    return new FakeFrame(this.timestamp, this.codec);
   }
 }
 
@@ -38,16 +37,19 @@ export const log: string[] = [];
 
 export class FakeDecoder implements DecoderLike {
   static all: FakeDecoder[] = [];
-  /** Outputs wait for `release()` (else they come on `flush`). */
+  /** Outputs wait for `release()` (else each comes a microtask after its `decode`). */
   static hold = false;
-  /** Fails the first `decode` of a config whose codec starts with this, through the error callback. */
+  /** Fails a `decode` of a config whose codec starts with this, through the error callback ... */
   static failDecodeOf: string | undefined;
+  /** ... once this many frames came out of that decoder. */
+  static failAfter = 0;
   readonly n: number;
   state: "unconfigured" | "configured" | "closed" = "unconfigured";
   config: VideoDecoderConfig | undefined;
   configs: VideoDecoderConfig[] = [];
   readonly decoded: number[] = [];
-  #pending: Array<{ timestamp: number }> = [];
+  outputs = 0;
+  #pending: number[] = [];
   #flushes: Array<{ resolve(): void; reject(e: unknown): void }> = [];
   readonly init: DecoderInit;
   constructor(init: DecoderInit) {
@@ -68,12 +70,13 @@ export class FakeDecoder implements DecoderLike {
   decode(chunk: { timestamp: number; type: string }): void {
     if (this.state !== "configured") throw new Error(`decode while ${this.state}`);
     log.push(`d${this.n}:decode ${chunk.timestamp}${chunk.type === "key" ? "k" : ""}`);
-    if (FakeDecoder.failDecodeOf !== undefined && this.config?.codec.startsWith(FakeDecoder.failDecodeOf)) {
+    if (FakeDecoder.failDecodeOf !== undefined && this.config?.codec.startsWith(FakeDecoder.failDecodeOf) && this.outputs >= FakeDecoder.failAfter) {
       queueMicrotask(() => this.#fail(new DOMException("bad bitstream", "EncodingError")));
       return;
     }
     this.decoded.push(chunk.timestamp);
-    this.#pending.push({ timestamp: chunk.timestamp });
+    this.#pending.push(chunk.timestamp);
+    if (!FakeDecoder.hold) queueMicrotask(() => this.#emit(1));
   }
   flush(): Promise<void> {
     log.push(`d${this.n}:flush`);
@@ -85,8 +88,7 @@ export class FakeDecoder implements DecoderLike {
   /** Outputs every decoded chunk as a frame and settles the flushes. */
   release(): void {
     if (this.state !== "configured") return;
-    const out = this.#pending.splice(0);
-    for (const p of out) this.init.output(new FakeFrame(p.timestamp, this.config!.codec));
+    this.#emit(this.#pending.length);
     for (const f of this.#flushes.splice(0)) f.resolve();
   }
   reset(): void {
@@ -101,6 +103,13 @@ export class FakeDecoder implements DecoderLike {
     for (const f of this.#flushes.splice(0)) f.reject(new DOMException("closed", "AbortError"));
     this.#pending = [];
     this.state = "closed";
+  }
+  #emit(n: number): void {
+    if (this.state !== "configured") return;
+    for (const ts of this.#pending.splice(0, n)) {
+      this.outputs++;
+      this.init.output(new FakeFrame(ts, this.config!.codec));
+    }
   }
   #fail(e: DOMException): void {
     if (this.state === "closed") return;
@@ -223,11 +232,12 @@ export class FakeDecodeRpc implements DecodeRpc {
     if (a === "ready") return { asset: p.asset, tier, codec, key, state: "ready", job: null };
     return { asset: p.asset, tier, codec, key, state: "making", job: a.making };
   }
-  jobsWatch(p: { ids: readonly string[] }, signal: AbortSignal): AsyncIterable<JobWatchEvent> {
-    this.watchCalls.push([...p.ids]);
+  jobsWatch(p: { readonly ids?: readonly string[] | undefined }, signal: AbortSignal): AsyncIterable<JobWatchEvent> {
+    const ids = p.ids ?? [];
+    this.watchCalls.push([...ids]);
     const queue: JobWatchEvent[] = [];
     let wake: (() => void) | undefined;
-    this.#watchers.push({ ids: p.ids, push: (e) => (queue.push(e), wake?.()) });
+    this.#watchers.push({ ids, push: (e) => (queue.push(e), wake?.()) });
     return (async function* () {
       while (!signal.aborted) {
         const e = queue.shift();
@@ -244,7 +254,7 @@ export class FakeDecodeRpc implements DecodeRpc {
   }
   /** A job's state as `jobs.watch` sends it. */
   jobState(id: string, state: string): void {
-    for (const w of this.#watchers) if (w.ids.includes(id)) w.push({ type: "state", job: { id, state } } as unknown as JobWatchEvent);
+    for (const w of this.#watchers) if (w.ids.includes(id)) w.push({ type: "state", jobView: { id, state } } as unknown as JobWatchEvent);
   }
 }
 
@@ -252,6 +262,8 @@ export function resetFakes(): void {
   FakeDecoder.all = [];
   FakeDecoder.hold = false;
   FakeDecoder.failDecodeOf = undefined;
+  FakeDecoder.failAfter = 0;
+  FakeFrame.all = [];
   FakeDemux.all = [];
   log.length = 0;
 }

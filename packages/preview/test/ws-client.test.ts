@@ -146,11 +146,34 @@ describe("ws-client", () => {
       ["tx.commit", () => c.txCommit({ projectId: "p1", tx, generation: GEN }), { projectId: "p1", tx, generation: GEN }],
       ["media.url", () => c.mediaUrl({ projectId: "p1", asset: "a1", rung: "proxy540" } as never), { projectId: "p1", asset: "a1", rung: "proxy540" }],
       ["media.previewFrames", () => c.mediaPreviewFrames({ projectId: "p1", timeline: "tl", at: ["0"] }), { projectId: "p1", timeline: "tl", at: ["0"] }],
+      ["media.proxy", () => c.mediaProxy({ projectId: "p1", asset: "a1", tier: "1080", codec: "av1", wait: false }), { projectId: "p1", asset: "a1", tier: "1080", codec: "av1", wait: false }],
     ];
     for (const [tag, call] of calls) expect(await call()).toEqual({ echo: tag });
     const sent = requests((await s.conn()).received);
     expect(sent.map((f) => [f.tag, f.payload])).toEqual(calls.map(([tag, , payload]) => [tag, payload]));
-    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+  });
+
+  it("jobs_watch_streams_job_events", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next });
+    const got: unknown[] = [];
+    const run = (async () => {
+      for await (const e of c.jobsWatch({ ids: ["j1"] }, new AbortController().signal)) got.push(e);
+    })();
+    const conn = await s.conn();
+    const [req] = requests(await conn.until((f) => requests(f).length === 1));
+    expect(req).toMatchObject({ tag: "jobs.watch", payload: { ids: ["j1"] } });
+    conn.chunk(req!.id, [{ type: "state", jobView: { id: "j1", state: "running" } }]);
+    await conn.until((f) => acks(f) === 1);
+    conn.chunk(req!.id, [{ type: "state", jobView: { id: "j1", state: "succeeded" } }]);
+    await conn.until((f) => acks(f) === 2);
+    conn.succeed(req!.id, null);
+    await run;
+    expect(got).toEqual([
+      { type: "state", jobView: { id: "j1", state: "running" } },
+      { type: "state", jobView: { id: "j1", state: "succeeded" } },
+    ]);
   });
 
   it("unary_error_exit_throws_fin_error", async () => {

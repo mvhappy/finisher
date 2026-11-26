@@ -13,3 +13,4 @@ export * from "./probe.ts";
 export * from "./decode/frame-ring.ts";
 export * from "./decode/gop-fetcher.ts";
 export * from "./decode/pool.ts";
+export * from "./decode/entries.ts";

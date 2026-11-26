@@ -8,6 +8,11 @@
  * are not `close()`d. When a frame comes in over the bound, the one farthest **behind** the
  * playhead is closed first; with none behind, the one farthest ahead (never the playhead's own
  * while another is left).
+ *
+ * A frame handed out (a reader's last good frame, a frame on its way to a reader) is **pinned**:
+ * it stays in the ring, counted in the bound, and is never evicted until unpinned. No copy of a
+ * frame exists outside the ring while its decoder is open, so the bound is the decoder's real
+ * count. `clear` closes the unpinned frames and hands the pinned ones to the caller.
  */
 
 /** What the ring needs of a `VideoFrame`. */
@@ -20,6 +25,7 @@ export const RING_MAX = 8;
 export class FrameRing<F extends RingFrame> {
   readonly max: number;
   readonly #frames = new Map<number, F>();
+  readonly #pins = new Map<number, number>();
   #playhead = 0;
 
   constructor(max = RING_MAX) {
@@ -53,32 +59,76 @@ export class FrameRing<F extends RingFrame> {
     return [...this.#frames.keys()].sort((a, b) => a - b);
   }
 
-  /** Holds `frame` as original frame `index` (closing one held there already), then keeps the bound. */
-  put(index: number, frame: F): void {
+  /**
+   * Holds `frame` as original frame `index`, pinned `pins` times, then keeps the bound. A frame
+   * already held there is replaced (and closed) unless it is pinned: then `frame` is closed and
+   * the held one kept (and pinned `pins` more times). Answers the frame held.
+   */
+  put(index: number, frame: F, pins = 0): F {
     const old = this.#frames.get(index);
-    if (old !== undefined && old !== frame) old.close();
-    this.#frames.set(index, frame);
+    let held = frame;
+    if (old !== undefined && old !== frame) {
+      if (this.isPinned(index)) {
+        frame.close();
+        held = old;
+      } else old.close();
+    }
+    this.#frames.set(index, held);
+    for (let i = 0; i < pins; i++) this.pin(index);
+    this.#trim();
+    return held;
+  }
+
+  /** Keeps frame `index` (held) until a matching `unpin`. */
+  pin(index: number): void {
+    if (!this.#frames.has(index)) throw new RangeError(`frame ${index} is not held`);
+    this.#pins.set(index, (this.#pins.get(index) ?? 0) + 1);
+  }
+
+  unpin(index: number): void {
+    const n = this.#pins.get(index);
+    if (n === undefined) return;
+    if (n > 1) this.#pins.set(index, n - 1);
+    else this.#pins.delete(index);
+    this.#trim();
+  }
+
+  isPinned(index: number): boolean {
+    return this.#pins.has(index);
+  }
+
+  /** Closes and forgets every unpinned frame; the pinned ones are forgotten unclosed and returned (now the caller's). */
+  clear(): F[] {
+    const kept: F[] = [];
+    for (const [i, f] of this.#frames) {
+      if (this.#pins.has(i)) kept.push(f);
+      else f.close();
+    }
+    this.#frames.clear();
+    this.#pins.clear();
+    return kept;
+  }
+
+  #trim(): void {
     while (this.#frames.size > this.max) {
       const victim = this.#victim();
+      if (victim === undefined) return; // all pinned: the bound holds again once one is unpinned
       this.#frames.get(victim)!.close();
       this.#frames.delete(victim);
     }
   }
 
-  /** Closes and forgets every frame. */
-  clear(): void {
-    for (const f of this.#frames.values()) f.close();
-    this.#frames.clear();
-  }
-
-  /** The farthest behind the playhead, else the farthest ahead of it. */
-  #victim(): number {
+  /** The farthest behind the playhead, else the farthest ahead of it, else the playhead's own; never a pinned one. */
+  #victim(): number | undefined {
     let behind: number | undefined;
     let ahead: number | undefined;
+    let at: number | undefined;
     for (const i of this.#frames.keys()) {
+      if (this.#pins.has(i)) continue;
       if (i < this.#playhead) behind = behind === undefined ? i : Math.min(behind, i);
       else if (i > this.#playhead) ahead = ahead === undefined ? i : Math.max(ahead, i);
+      else at = i;
     }
-    return behind ?? ahead ?? this.#playhead;
+    return behind ?? ahead ?? at;
   }
 }

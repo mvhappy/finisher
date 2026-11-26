@@ -80,4 +80,31 @@ describe("FrameRing", () => {
     expect(all.filter((f) => !f.closed).map((f) => f.tag)).toEqual(["22", "23", "24", "25", "26", "27", "28", "29"]);
     expect(() => new FrameRing<Frame>(0)).toThrow();
   });
+
+  it("ring_pinned_frames_count_in_the_bound_and_are_never_evicted", () => {
+    const ring = new FrameRing<Frame>(4);
+    const f0 = new Frame("0");
+    ring.put(0, f0, 1); // handed out: a reader's last good frame
+    ring.setPlayhead(10);
+    for (let i = 10; i < 20; i++) ring.put(i, new Frame(String(i)));
+    // Frame 0 is the farthest behind but pinned: it stays, and it is one of the 4.
+    expect(ring.size).toBe(4);
+    expect(ring.indices()).toEqual([0, 10, 11, 12]);
+    expect(f0.closed).toBe(false);
+    // A re-decode of a pinned index keeps the pinned frame (the reader holds it) and closes the new one.
+    const again = new Frame("0'");
+    expect(ring.put(0, again)).toBe(f0);
+    expect(again.closed).toBe(true);
+    // Unpinned, it is the first to go.
+    ring.unpin(0);
+    ring.put(13, new Frame("13"));
+    expect(f0.closed).toBe(true);
+    expect(ring.indices()).toEqual([10, 11, 12, 13]);
+    // `clear` closes the unpinned frames and hands the pinned ones over, unclosed.
+    ring.pin(11);
+    const kept = ring.clear();
+    expect(kept.map((f) => f.tag)).toEqual(["11"]);
+    expect(kept[0]!.closed).toBe(false);
+    expect(ring.size).toBe(0);
+  });
 });

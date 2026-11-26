@@ -46,6 +46,7 @@ export interface T3Report {
 export interface ProbeAnswer {
   label: string;
   index: number | null;
+  tier: string | null;
   stale: boolean;
   outOfRange: boolean;
   frame: FrameHash | null;
@@ -114,9 +115,11 @@ async function t3(file: string): Promise<T3Report> {
 /**
  * The frame-id row: a `DecoderPool` over the fixture proxy (`proxy` as `proxy.mp4`, `table` as
  * `table.bin`, both read through `CapUrls` with byte ranges), asked for the frame at each probe
- * time in turn; each answer's frame is hashed.
+ * time in three passes: forward (playback steps through the ring and the decoder's queue),
+ * backward (each step a seek), and the midpoints again as a fast drag (the `540` lane; the
+ * fixture stands for both tiers). Each answer's frame is hashed.
  */
-async function frameIds(o: { proxy: string; table: string; probes: Array<{ label: string; num: number; den: number }> }): Promise<ProbeAnswer[]> {
+async function frameIds(o: { proxy: string; table: string; probes: Array<{ label: string; num: number; den: number }> }): Promise<{ forward: ProbeAnswer[]; backward: ProbeAnswer[]; drag: ProbeAnswer[] }> {
   const g = await wasm();
   const files: Record<string, string> = { "proxy.mp4": o.proxy, "table.bin": o.table };
   const mint = async (t: CapTarget): Promise<MediaUrlResult> => {
@@ -126,9 +129,11 @@ async function frameIds(o: { proxy: string; table: string; probes: Array<{ label
   };
   const caps = new CapUrls({ rpc: { mediaUrl: mint }, baseUrl: location.origin, mint });
   const notices: unknown[] = [];
+  // The drag pass's wall clock: 1 ms a request, so a frame a request is a fast drag.
+  const clock = { t: 0 };
   const pool = new DecoderPool({
     rpc: {
-      mediaProxy: async (p) => ({ asset: p.asset, tier: p.tier ?? "1080", codec: "av1", key: "fixture", state: "ready", job: null }),
+      mediaProxy: async (p) => ({ asset: p.asset, tier: p.tier ?? "1080", codec: "av1", key: `fixture-${p.tier ?? "1080"}`, state: "ready", job: null }),
       jobsWatch: () => {
         throw new Error("no job is watched here");
       },
@@ -136,19 +141,26 @@ async function frameIds(o: { proxy: string; table: string; probes: Array<{ label
     caps,
     projectId: "harness",
     codec: "av1",
+    now: () => clock.t,
     createDemux: (len) => new g.ProxyDemux(len),
     createSourceFrames: (bin) => new g.SourceFrames(bin),
     onEvent: (e) => notices.push(e),
   });
+  const ask = async (p: { label: string; num: number; den: number }, dragging: boolean): Promise<ProbeAnswer> => {
+    clock.t += dragging ? 1 : 1_000;
+    const a = await pool.seek("fixture", { num: p.num, den: p.den }, { dragging });
+    if (a.stale) throw new Error(`${p.label}: no frame (${a.reason}): ${JSON.stringify(notices)}`);
+    const frame = a.frame === null ? null : await hashFrame(a.frame as unknown as VideoFrame, (a.frame as FrameLike).timestamp);
+    return { label: p.label, index: a.index, tier: a.tier, stale: a.stale, outOfRange: a.outOfRange, frame };
+  };
   try {
-    const answers: ProbeAnswer[] = [];
-    for (const p of o.probes) {
-      const a = await pool.seek("fixture", { num: p.num, den: p.den });
-      if (a.stale) throw new Error(`${p.label}: no frame (${a.reason}): ${JSON.stringify(notices)}`);
-      const frame = a.frame === null ? null : await hashFrame(a.frame as unknown as VideoFrame, (a.frame as FrameLike).timestamp);
-      answers.push({ label: p.label, index: a.index, stale: a.stale, outOfRange: a.outOfRange, frame });
-    }
-    return answers;
+    const forward: ProbeAnswer[] = [];
+    for (const p of o.probes) forward.push(await ask(p, false));
+    const backward: ProbeAnswer[] = [];
+    for (const p of [...o.probes].reverse()) backward.push(await ask(p, false));
+    const drag: ProbeAnswer[] = [];
+    for (const p of o.probes.filter((x) => x.label.startsWith("mid "))) drag.push(await ask(p, true));
+    return { forward, backward, drag };
   } finally {
     pool.close();
   }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DecoderPool, type PoolEvent, type PoolOptions } from "../src/decode/pool.ts";
-import { FakeCaps, FakeDecodeRpc, FakeDecoder, FakeDemux, type FakeFrame, FakeFrames, log, resetFakes, settle } from "./support/fake-decode.ts";
+import { FakeCaps, FakeDecodeRpc, FakeDecoder, FakeDemux, FakeFrame, FakeFrames, GOP, log, resetFakes, SAMPLES, settle } from "./support/fake-decode.ts";
 
 const T = (frame: number) => ({ num: frame, den: 30 });
 
@@ -44,11 +44,11 @@ describe("DecoderPool", () => {
     expect(log).toContain("d0:decode 15k");
     expect(d.decoded).toContain(20);
     expect(d.config).toMatchObject({ codec: "av01.0.08M.08", codedWidth: 960, codedHeight: 540, optimizeForLatency: false });
-    // Frame 21 was decoded ahead and comes from the ring without another decode.
-    const before = d.decoded.length;
+    // Frame 21 was decoded ahead and comes from the ring: no reset, no second decode of it.
     const b = await pool.seek("a1", T(21));
     expect((b.frame as FakeFrame).timestamp).toBe(21);
-    expect(d.decoded.length).toBe(before);
+    expect(log.filter((l) => l === "d0:reset" || l === "d0:configure")).toEqual(["d0:configure"]);
+    expect(d.decoded.filter((x) => x === 21)).toHaveLength(1);
     pool.close();
   });
 
@@ -243,5 +243,135 @@ describe("DecoderPool", () => {
     expect(pool.report().ringFrames.every((n) => n <= 8)).toBe(true);
     expect(pool.report().ringFrames.length).toBe(2);
     pool.close();
+  });
+
+  it("sequential_playback_never_redecodes_a_gop", async () => {
+    const { pool } = setup();
+    const answers = [];
+    // 60 Hz requests of 30 fps content: each frame asked for twice, as rAF does.
+    for (let f = 0; f < SAMPLES; f++) for (let k = 0; k < 2; k++) answers.push(await pool.seek("a1", T(f)));
+    const d = FakeDecoder.all[0]!;
+    expect(FakeDecoder.all).toHaveLength(1);
+    // One configure, no reset: every chunk queued once, in order, each GOP from its keyframe once.
+    expect(log.filter((l) => l.endsWith(":reset"))).toEqual([]);
+    expect(log.filter((l) => l.endsWith(":configure"))).toEqual(["d0:configure"]);
+    expect(d.decoded).toEqual([...Array(SAMPLES).keys()]);
+    expect(log.filter((l) => /decode \d+k$/.test(l))).toHaveLength(SAMPLES / GOP);
+    // Never a stale frame once warmed (the first request opens the lane).
+    expect(answers.filter((a) => a.stale)).toEqual([]);
+    expect(answers.map((a) => a.index)).toEqual([...Array(SAMPLES).keys()].flatMap((f) => [f, f]));
+    expect(pool.report().ringFrames.every((n) => n <= 8)).toBe(true);
+    pool.close();
+  });
+
+  it("two readers of one asset never cancel each other (one decoder each)", async () => {
+    const { pool, rpc } = setup();
+    // Two clips of one recording, at 0 s and 3 s, drawn in the same frame, each request in turn.
+    for (let f = 0; f < 20; f++) {
+      const [a, b] = await Promise.all([pool.seek("a1", T(f), { reader: "clipA" }), pool.seek("a1", T(90 + f), { reader: "clipB" })]);
+      expect([a.stale, b.stale], `step ${f}`).toEqual([false, false]);
+      expect([(a.frame as FakeFrame).timestamp, (b.frame as FakeFrame).timestamp]).toEqual([f, 90 + f]);
+      expect((a.frame as FakeFrame).closed || (b.frame as FakeFrame).closed).toBe(false);
+    }
+    // One entry per tier is shared; each reader has its own decoder and ring, each within 8.
+    expect(rpc.proxyCalls).toHaveLength(1);
+    expect(FakeDemux.all).toHaveLength(1);
+    expect(pool.report().decoders).toBe(2);
+    expect(pool.report().ringFrames.every((n) => n <= 8)).toBe(true);
+    expect(log.filter((l) => l.endsWith(":reset"))).toEqual([]);
+    pool.close();
+  });
+
+  it("every frame is closed after close(), the ring bound counting handed-out frames", async () => {
+    const { pool } = setup();
+    for (const f of [3, 4, 40, 41, 100, 2]) await pool.seek("a1", T(f));
+    await pool.seek("a1", T(60), { dragging: true }); // a fast drag: the 540 lane too
+    await pool.seek("a1", T(7), { reader: "other" });
+    expect(pool.report().ringFrames.every((n) => n <= 8)).toBe(true);
+    pool.close();
+    expect(FakeFrame.all.length).toBeGreaterThan(0);
+    expect(FakeFrame.all.filter((f) => !f.closed).map((f) => f.timestamp)).toEqual([]);
+  });
+
+  it("close() while a frame is on its way leaks nothing", async () => {
+    const { pool } = setup();
+    await pool.seek("a1", T(0));
+    FakeDecoder.hold = true;
+    const pending = pool.seek("a1", T(50));
+    await settle();
+    FakeDecoder.all[0]!.release(); // outputs: the waiter resolves, its seek resumes after close
+    pool.close();
+    expect((await pending).stale).toBe(true);
+    await settle();
+    expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
+  });
+
+  it("an H.264 failure after a first output does not fall back", async () => {
+    const { pool, rpc, events } = setup({ codec: "h264" });
+    expect((await pool.seek("a1", T(2))).stale).toBe(false);
+    FakeDecoder.failDecodeOf = "avc1";
+    FakeDecoder.failAfter = 1;
+    const bad = await pool.seek("a1", T(80));
+    expect(bad).toMatchObject({ stale: true, reason: "error", index: 2 });
+    expect(rpc.proxyCalls.map((c) => c.codec)).toEqual(["h264"]);
+    expect(pool.report().codecFallback).toEqual([]);
+    expect(events.some((e) => e.type === "notice" && e.notice.code === "DECODE_FAILED")).toBe(true);
+    pool.close();
+  });
+
+  it("a refused AV1 config is CODEC_UNAVAILABLE, not DECODE_FAILED", async () => {
+    const { pool, events } = setup({
+      createDecoder: (init) => {
+        const d = new FakeDecoder(init);
+        d.configure = () => {
+          throw new TypeError("unsupported config");
+        };
+        return d;
+      },
+    });
+    expect(await pool.seek("a1", T(2))).toMatchObject({ stale: true, reason: "error" });
+    const codes = events.flatMap((e) => (e.type === "notice" ? [e.notice] : []));
+    expect(codes).toMatchObject([{ code: "CODEC_UNAVAILABLE", details: { direction: "decode", where: "client" } }]);
+    pool.close();
+  });
+
+  it("the idle close waits for a seek in flight", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool, caps } = setup();
+    await pool.seek("a1", T(1));
+    const d = FakeDecoder.all[0]!;
+    let open!: () => void;
+    caps.gate = () => new Promise<void>((r) => (open = r));
+    const slow = pool.seek("a1", T(100)); // its GOP takes longer than the idle time to fetch
+    await settle();
+    vi.advanceTimersByTime(6_000);
+    expect(d.state).toBe("configured");
+    caps.gate = undefined;
+    open();
+    const a = await slow;
+    expect(a.stale).toBe(false);
+    expect(a.index).toBe(100);
+    pool.close();
+  });
+
+  it("concurrent seeks on the 540 and 1080 lanes: the older answer is dropped", async () => {
+    const { pool, clock, caps } = setup();
+    await pool.seek("a1", T(0));
+    await pool.seek("a1", T(1), { dragging: true }); // opens the 540 entry too (dt 0: fast)
+    // A fast drag to 50 (540) whose fetch is slow, then a slow seek to 52 (1080) that answers first.
+    let open!: () => void;
+    caps.gate = (t) => ("key" in t && t.key.includes("540") ? new Promise<void>((r) => (open = r)) : Promise.resolve());
+    const older = pool.seek("a1", T(50), { dragging: true });
+    await settle();
+    clock.t += 10_000;
+    const newer = await pool.seek("a1", T(52));
+    expect(newer).toMatchObject({ stale: false, tier: "1080", index: 52 });
+    caps.gate = undefined;
+    open();
+    const o = await older;
+    expect(o).toMatchObject({ stale: true, reason: "superseded", index: 52 });
+    // The 540 lane's frame went back to its ring (unpinned), and nothing outlives close().
+    pool.close();
+    expect(FakeFrame.all.filter((f) => !f.closed)).toEqual([]);
   });
 });

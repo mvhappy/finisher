@@ -2,10 +2,10 @@
 
 Goal: 6F Task 13: decoder pool, GOP fetch, frame ring, codec probe, decode harness rows.
 
-Status: done; unit tests and harness `decode` rows pass (Chromium, Electron, open-codecs).
+Status: review fixes in (readers, continue path, pins, PreviewRpc media.proxy/jobs.watch); all tests pass.
 
 Next step: controller review and merge into the batch branch.
 
 Blockers/questions: none.
 
-Last verification: `pnpm --filter @finisher/preview test` 105/105; playwright decode+smoke 23 passed 1 skipped; clippy fin-wasm (native, wasm32) clean but for fin-store's existing warning.
+Last verification: preview test 115/115; tsc clean; playwright decode+smoke 23 passed 1 skipped (3 shells).

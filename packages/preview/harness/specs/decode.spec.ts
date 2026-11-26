@@ -2,7 +2,8 @@
 // of generated fixtures, copied out as I420, equals dav1d's planes frame by frame (AV1 decoding is
 // normative). The frame-id row: the shipped `DecoderPool` (GOP fetches through `CapUrls` with byte
 // ranges, `fin-wasm`'s demux and `frame_at`, the frame ring) shows, at each midpoint between two of
-// the original's frames and a millionth of a tick either side, the frame `fin_media::frame_at` names.
+// the original's frames and a millionth of a tick either side, the frame `fin_media::frame_at` names,
+// stepping forward (playback), backward (seeks) and as a fast drag (the 540 lane).
 //
 // The fixtures are made at run time by `fin-wasm`'s `decode_fixtures` example (SVT-AV1 pattern
 // clips, dav1d's planes and the native `frame_at` answers; nothing is committed) and served by the
@@ -88,23 +89,34 @@ test.describe("decode", () => {
     const probes = fx.frameIds.probes;
     const supported = await opened.page.evaluate(async () => typeof VideoDecoder !== "undefined" && (await VideoDecoder.isConfigSupported({ codec: "av01.0.04M.08", codedWidth: 192, codedHeight: 108 })).supported === true);
     test.skip(!supported, "this shell does not decode AV1 (VideoDecoder.isConfigSupported)");
-    const answers = await opened.page.evaluate((o) => window.__harness.decode.frameIds(o), { proxy: fx.frameIds.proxy, table: fx.frameIds.table, probes: probes.map(({ label, num, den }) => ({ label, num, den })) });
+    const passes = await opened.page.evaluate((o) => window.__harness.decode.frameIds(o), { proxy: fx.frameIds.proxy, table: fx.frameIds.table, probes: probes.map(({ label, num, den }) => ({ label, num, den })) });
     // The frame a hash shows is the one dav1d decoded to it, whose id is read from its pixels.
     const proxy = fx.fixtures.find((f) => f.file === fx.frameIds.proxy)!;
     const idOf = new Map(proxy.frames.map((f) => [f.sha256, f.id]));
-    info.annotations.push({ type: "probes", description: `${probes.length} probe times` });
-    expect(answers).toHaveLength(probes.length);
-    probes.forEach((p, k) => {
-      const a = answers[k]!;
-      // The browser's sampling rule is the native one (spec §10.2, Decision 11) ...
-      expect(a.index, `${p.label}: frame_at in the browser`).toBe(p.index);
-      expect(a.outOfRange, p.label).toBe(p.outOfRange);
-      expect(a.stale, p.label).toBe(false);
-      // ... and the frame the pool shows for it is that frame: its id, read back.
-      expect(a.frame?.sha256, `${p.label}: an I420 frame`).toBeTruthy();
-      expect(idOf.get(a.frame!.sha256!), `${p.label}: the id shown`).toBe(p.index);
-    });
+    const byLabel = new Map(probes.map((p) => [p.label, p]));
+    const check = (pass: string, answers: typeof passes.forward, tier: string) => {
+      for (const a of answers) {
+        const p = byLabel.get(a.label)!;
+        const where = `${pass} ${a.label}`;
+        // The browser's sampling rule is the native one (spec §10.2, Decision 11) ...
+        expect(a.index, `${where}: frame_at in the browser`).toBe(p.index);
+        expect(a.outOfRange, where).toBe(p.outOfRange);
+        expect(a.stale, where).toBe(false);
+        expect(a.tier, where).toBe(tier);
+        // ... and the frame the pool shows for it is that frame: its id, read back.
+        expect(a.frame?.sha256, `${where}: an I420 frame`).toBeTruthy();
+        expect(idOf.get(a.frame!.sha256!), `${where}: the id shown`).toBe(p.index);
+      }
+    };
+    expect(passes.forward).toHaveLength(probes.length);
+    expect(passes.backward).toHaveLength(probes.length);
+    expect(passes.drag).toHaveLength(probes.filter((p) => p.label.startsWith("mid ")).length);
+    check("forward", passes.forward, "1080");
+    check("backward", passes.backward, "1080");
+    // A fast drag moves to the 540 lane (the fixture stands for both tiers): same frames.
+    check("drag", passes.drag, "540");
+    info.annotations.push({ type: "probes", description: `${probes.length} probe times, forward and backward, ${passes.drag.length} dragged` });
     // The probes cross every midpoint, so each original frame was shown at least once.
-    expect(new Set(answers.map((a) => a.index)).size).toBe(proxy.frames.length);
+    expect(new Set(passes.forward.map((a) => a.index)).size).toBe(proxy.frames.length);
   });
 });

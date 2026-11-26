@@ -134,8 +134,13 @@ export class GopFetcher {
   async samplesFor(from: number, to: number, signal?: AbortSignal): Promise<EncodedSample[]> {
     const out: EncodedSample[] = [];
     for (let index = from; index <= to; index++) {
-      await this.#until(() => this.#demux.chunk(index, false), signal);
-      const c = this.#demux.take();
+      // `chunk` and `take` run together, with no await between: readers share the demux.
+      let c: ReturnType<DemuxLike["take"]>;
+      await this.#until(() => {
+        const need = this.#demux.chunk(index, false);
+        if (need === undefined) c = this.#demux.take();
+        return need;
+      }, signal);
       if (c === undefined) throw new Error(`the demux answered sample ${index} ready but gave no chunk`);
       out.push({ index, data: c.data, key: c.key, ptsUs: c.ptsUs, durUs: c.durUs });
       // The binding's chunk is a wasm object: its memory goes back now, not at a finalizer.
