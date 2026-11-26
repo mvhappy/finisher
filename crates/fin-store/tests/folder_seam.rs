@@ -132,10 +132,12 @@ fn writes_reach_the_folder_only_through_the_trait() {
     );
 }
 
-/// Until the lease has its own seam, a folder that is not the directory the store is given
-/// is refused at once (`DB_ERROR`), and nothing is written anywhere.
+/// Without a lease authority of its own (`Backends::authority`), a folder that is not the
+/// directory the store is given is refused at once (`DB_ERROR`), and nothing is written
+/// anywhere: the default authority keeps the lease in that directory. With one, it is served
+/// (`tests/lease_seam.rs`).
 #[test]
-fn a_folder_elsewhere_is_refused_until_the_lease_has_a_seam() {
+fn a_folder_elsewhere_without_an_authority_is_refused() {
     let e = env();
     let elsewhere: PathBuf = e.root.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
@@ -465,14 +467,14 @@ fn a_store_takes_its_lease_from_the_authority_it_was_given() {
     impl LeaseContender for HandsOut {
         fn try_acquire(
             &mut self,
-            _floor: &mut dyn FnMut() -> u64,
+            _floor: &mut dyn FnMut() -> Result<u64, fin_store::lease::LeaseLost>,
         ) -> Result<Box<dyn HeldLease>, LeaseState> {
             Ok(Box::new(FixedLease::new(7, true)))
         }
         fn takeover(
             &mut self,
             _confirm: bool,
-            _floor: &mut dyn FnMut() -> u64,
+            _floor: &mut dyn FnMut() -> Result<u64, fin_store::lease::LeaseLost>,
         ) -> Result<Box<dyn HeldLease>, CoreError> {
             Ok(Box::new(FixedLease::new(7, true)))
         }

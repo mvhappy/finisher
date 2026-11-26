@@ -197,6 +197,48 @@ mod links {
         assert_eq!(st.what, What::Other, "stat does not follow it");
     }
 
+    /// The epoch floor (`highest_segment_epoch`): `.finisher/segments` as a link reads 0 (the
+    /// store's own I/O refuses it); a link check that fails for another reason (an `lstat`
+    /// refused) refuses the floor, naming the directory (plan Task 7, 7.2).
+    #[test]
+    fn the_floor_reads_a_link_as_0_and_refuses_a_failed_check() {
+        let (tmp, f) = temp_folder();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(outside.join("main")).unwrap();
+        std::fs::write(
+            outside
+                .join("main")
+                .join("00000009-000000000001-000000000001-0123456789ab.fseg"),
+            b"x",
+        )
+        .unwrap();
+        f.make_dir(&FolderKey::dot()).unwrap();
+        let segs = f.path(&FolderKey::segments_root());
+        symlink(&outside, &segs).unwrap();
+        let store: &dyn SegmentStore = &f;
+        assert_eq!(store.highest_segment_epoch().unwrap(), 0);
+        std::fs::remove_file(&segs).unwrap();
+        f.make_dir(&FolderKey::segments_root()).unwrap();
+        crate::reserved::fail_link_checks_for_test(&segs, true);
+        let got = store.highest_segment_epoch();
+        crate::reserved::fail_link_checks_for_test(&segs, false);
+        let lost = got.unwrap_err();
+        assert!(lost.transient);
+        assert!(
+            lost.reason
+                .starts_with("cannot list .finisher/segments in full: ")
+                && lost
+                    .reason
+                    .ends_with("; fix the folder's permissions or mount"),
+            "{}",
+            lost.reason
+        );
+        assert!(
+            !lost.reason.contains(&*tmp.path().to_string_lossy()),
+            "relative only"
+        );
+    }
+
     /// An entry whose metadata cannot be read is still listed under its name, with the
     /// error as its metadata; the listing itself does not fail. (A directory without search permission: `lstat`
     /// of its entries is refused.)

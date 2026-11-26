@@ -52,7 +52,7 @@ fn contender(auth: &Arc<dyn LeaseAuthority>, id: &str) -> Box<dyn LeaseContender
 }
 
 fn acquire(c: &mut dyn LeaseContender) -> Result<Box<dyn HeldLease>, LeaseState> {
-    c.try_acquire(&mut || 0)
+    c.try_acquire(&mut || Ok(0))
 }
 
 fn held_elsewhere(r: Result<Box<dyn HeldLease>, LeaseState>) -> Option<i64> {
@@ -152,7 +152,7 @@ fn a_takeover_goes_through_the_contender() {
     let auth = authority(&dot, &c);
     let a = acquire(contender(&auth, A).as_mut()).unwrap();
     let mut b = contender(&auth, B);
-    let refused = b.takeover(false, &mut || 0).unwrap_err();
+    let refused = b.takeover(false, &mut || Ok(0)).unwrap_err();
     assert_eq!(refused.code, "LEASE_TAKEOVER_REFUSED");
     assert_eq!(refused.details["reason"], "HELD");
     drop(a);
@@ -168,7 +168,7 @@ fn segment_epochs_that_rise_between_two_attempts_raise_the_next_claim() {
     let mut floor = 5;
     let mut ask = || {
         asked.fetch_add(1, Ordering::SeqCst);
-        floor
+        Ok(floor)
     };
     let first = a.try_acquire(&mut ask).unwrap();
     assert_eq!(first.epoch(), 6, "above the segment epochs");
@@ -176,11 +176,41 @@ fn segment_epochs_that_rise_between_two_attempts_raise_the_next_claim() {
     floor = 40;
     let mut ask = || {
         asked.fetch_add(1, Ordering::SeqCst);
-        floor
+        Ok(floor)
     };
     let second = a.try_acquire(&mut ask).unwrap();
     assert_eq!(second.epoch(), 41, "the floor is asked again, not kept");
     assert_eq!(asked.load(Ordering::SeqCst), 2, "once per claim");
+}
+
+/// A floor that cannot be read in full (a segment listing cut short) refuses the claim with
+/// `Lost` and claims nothing; the next attempt, with a floor, claims above it (plan 7.2).
+#[test]
+fn a_floor_that_fails_refuses_the_claim_and_the_next_attempt_claims() {
+    let (_t, dot) = folder();
+    let c = FakeClock::new();
+    let auth = authority(&dot, &c);
+    let mut a = contender(&auth, A);
+    let mut cut = || {
+        Err(LeaseLost {
+            transient: true,
+            reason: "the segments cannot be listed in full".to_string(),
+        })
+    };
+    match a.try_acquire(&mut cut) {
+        Err(LeaseState::Lost { reason }) => assert!(reason.contains("segments"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    let claims: Vec<_> = std::fs::read_dir(&dot)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("lease.claim-"))
+        .collect();
+    assert!(claims.is_empty(), "{claims:?}");
+    let refused = a.takeover(true, &mut cut).unwrap_err();
+    assert_eq!(refused.details["reason"], "UNAVAILABLE", "{refused:?}");
+    let held = a.try_acquire(&mut || Ok(5)).unwrap();
+    assert_eq!(held.epoch(), 6);
 }
 
 #[test]
