@@ -17,6 +17,7 @@ import { combineCounts, registerLibraryKinds } from "../../src/library/kinds.ts"
 import { LibraryPoolBook, libraryPools } from "../../src/library/pools.ts";
 import { mediaColumns, planProbed, rationalMs } from "../../src/library/probed.ts";
 import type { LibraryRow } from "../../src/library/registry.ts";
+import { MEDIA_PROBE_MEMORY } from "../../src/media/memory.ts";
 
 const KEY = "0123456789abcdef0123456789abcdef";
 const volume: VolumeIdentity = { key: KEY, kind: "apfs", devId: "1", mountRoot: true, caseSensitive: false, enumeration: "fake", remote: false, sample: [] };
@@ -118,6 +119,14 @@ describe("host calls", () => {
     expect(await failCode(onCall({ ...ctx, job: job("J3", "library.scan", params) }, "library.batch", { file: "ok.ndjson", seq: 0 }))).toBe("INTERNAL");
     s.kinds.jobDone(view);
     expect(s.kinds.live()).toBe(0);
+  });
+
+  test("a probe has media.probe's memory rule: it reads up to the workers' 16 Mi samples (#224)", () => {
+    const s = setup();
+    expect(s.registry.kind("library.probe")!.memory).toEqual(MEDIA_PROBE_MEMORY);
+    // Never warm: the worker sets its 4 GiB address-space limit only when cold.
+    expect(s.registry.kind("library.probe")!.warm).toBeFalsy();
+    expect(MEDIA_PROBE_MEMORY).toEqual({ fixedMiB: 3584, sampledMiB: 5120, commitMiB: 5120 });
   });
 
   test("probed_results_land_with_the_attempts_expectations", async () => {

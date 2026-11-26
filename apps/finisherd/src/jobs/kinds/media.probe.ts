@@ -14,12 +14,14 @@
 //   file), at most [`PROBE_POOL`] at once (the `probe` pool), in the caller's project.
 // - **Limits** (as `media.svgCheck`'s): the worker's own address-space limit on Linux (`RLIMIT_AS`,
 //   4 GiB, set before it opens the file: `media_probe.rs`), the worker's sample limit (16 Mi a
-//   track; past it `MEDIA_LIMIT`), and the host's memory rule below. One attempt.
+//   track, `fin_probe::WORKER_MAX_SAMPLES`, every decoder's too; past it `MEDIA_LIMIT`), and the
+//   host's memory rule (`MEDIA_PROBE_MEMORY`, `media/memory.ts`). One attempt.
 import type { MediaProbeParams } from "@finisher/core-types";
 import type { Probe } from "@finisher/contracts";
 import { dirname } from "node:path";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { MEDIA_PROBE_MEMORY } from "../../media/memory.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
 import { bindInputs, INPUT_FILES, libraryRequest, type MaterialiseRequest, workerLibraryFile } from "../materialiser.ts";
 import { libraryFileReads } from "./media.proxy.ts";
@@ -29,12 +31,8 @@ import type { MediaKindRegister } from "./media.look.ts";
 export const MEDIA_PROBE = "media.probe";
 /** The probe's time limit (s): an open at the worker's sample limit takes a few seconds. */
 export const MEDIA_PROBE_TIMEOUT_S = 60;
-/**
- * Memory: the largest tables the worker reads (16 Mi samples on each of two tracks, about 165
- * bytes a sample at an open's peak) are about 2.6 GiB resident; the worker's address-space limit
- * (4 GiB) is the deterministic bound on Linux.
- */
-export const MEDIA_PROBE_MEMORY: MemoryRule = { fixedMiB: 3072, sampledMiB: 4096, commitMiB: 4096 };
+/** Memory (`media/memory.ts`, shared with `library.probe`, which reads files at the same limit). */
+export { MEDIA_PROBE_MEMORY } from "../../media/memory.ts";
 /** The `asset:` id a non-library file is bound as (`fin_media::jobs::MEDIA_PROBE_ASSET`). */
 export const MEDIA_PROBE_ASSET = "probe";
 

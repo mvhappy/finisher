@@ -50,8 +50,8 @@
 //! - `media.probe` v1 (readiness audit MEDIAIO-2 part 2, cold and single-use): the shallow probe
 //!   of a file whose tables are over `finisherd`'s in-process limit, under an address-space
 //!   limit and the worker's sample limit (`media_probe.rs`); `media.exportCheck` v1 (#778), its
-//!   sibling, checks an export over that limit against its report at the container's default
-//!   limit (`media_probe::run_export_check`).
+//!   sibling, checks an export over that limit against its report at the same worker limit
+//!   (`media_probe::run_export_check`).
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
 //!   or a client's commit accepts it (`template_check.rs`); `media.templateSizeCheck` v1 (#238)
@@ -101,7 +101,7 @@ mod lotties;
 mod luts;
 mod matte_encode;
 mod mattes;
-mod media_probe;
+pub(crate) mod media_probe;
 mod mix_sources;
 mod mux_audio;
 mod open_cache;
@@ -128,7 +128,7 @@ pub mod replay;
 mod scale;
 mod shader_cache;
 mod sources;
-mod svg_check;
+pub(crate) mod svg_check;
 mod svgs;
 mod template_check;
 #[cfg(feature = "test-hooks")]
