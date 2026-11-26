@@ -177,8 +177,14 @@ impl Recording {
     }
 }
 
-fn recording(words: &Path) -> Recording {
-    let blank = Recording::blank();
+/// [`base`] (less its transitions unless `transitions`) after the setup commands.
+fn recording(words: &Path, transitions: bool) -> Recording {
+    let blank = Recording::edited(|p| {
+        let tracks = p.timelines[0].tracks.iter_mut();
+        tracks
+            .filter(|_| !transitions)
+            .for_each(|t| t.transitions.clear());
+    });
     let w = words.display().to_string();
     let setup: [&[&str]; 4] = [
         &[
@@ -220,6 +226,11 @@ const REFUSED_ALIKE: &[&str] = &[
     "asset.add --matte",
     "caption.resync",
 ];
+
+/// The examples planned against the base less its crossfade tr1: a cut inside c1 splits its
+/// linked c3, tr1's left item, and a paper edit refuses to drop that transition
+/// (`transitionAtCut`, #724).
+const WITHOUT_TRANSITIONS: &[&str] = &["transcript.cut"];
 
 /// One `analysis.get` page holding asset a1's transcript: "one two three" at 1, 2 and 3 s.
 fn a1_transcript() -> Value {
@@ -295,7 +306,8 @@ fn every_composable_command_round_trips() {
     std::fs::write(&file, words).unwrap();
     let srt = dir.path().join("subs.srt");
     std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
-    let backend = recording(&file);
+    // Each example plans against `backends[WITHOUT_TRANSITIONS.contains(..)]`.
+    let backends = [recording(&file, true), recording(&file, false)];
     let examples = examples(&file.display().to_string(), &srt.display().to_string());
     // Every argument of every composable command is given in some example.
     let mut missing = Vec::new();
@@ -316,9 +328,14 @@ fn every_composable_command_round_trips() {
             Some(_) if cmd == "asset.add" => "asset.add --matte".to_string(),
             _ => cmd.to_string(),
         };
-        let a = via_line(&backend, line_of(cmd, args.clone()));
+        let backend = &backends[usize::from(WITHOUT_TRANSITIONS.contains(&cmd))];
+        if WITHOUT_TRANSITIONS.contains(&cmd) {
+            let refused = via_line(&backends[0], line_of(cmd, args.clone())).unwrap_err();
+            assert_eq!(refused["details"]["reason"], "transitionAtCut", "{refused}");
+        }
+        let a = via_line(backend, line_of(cmd, args.clone()));
         let shell_words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let b = via_shell(&backend, &shell_words);
+        let b = via_shell(backend, &shell_words);
         assert_eq!(a, b, "{cmd} {args}: line and shell differ");
         assert_eq!(
             a.is_err(),
@@ -349,13 +366,15 @@ fn batch_bindings_for_every_create() {
     std::fs::write(&file, words).unwrap();
     let srt = dir.path().join("subs.srt");
     std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
-    let backend = recording(&file);
+    // Each example plans against `backends[WITHOUT_TRANSITIONS.contains(..)]`.
+    let backends = [recording(&file, true), recording(&file, false)];
     let mut binds = std::collections::BTreeSet::new();
     for (cmd, args, _) in examples(&file.display().to_string(), &srt.display().to_string()) {
+        let backend = &backends[usize::from(WITHOUT_TRANSITIONS.contains(&cmd))];
         backend.sent.borrow_mut().clear();
         let line = line_of(cmd, args.clone()).unwrap();
         let globals = Globals::default();
-        let r = Builder::new(&backend, &globals).and_then(|mut b| {
+        let r = Builder::new(backend, &globals).and_then(|mut b| {
             let resolved = plan(&mut b, &line, Some(3))?;
             b.finish(&globals, resolved)
         });
