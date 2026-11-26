@@ -154,11 +154,11 @@ fn name_then_move(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> io::Resu
 
 /// `tmp` renamed over the empty `lease.json` at `path`. A rename reported as failed whose
 /// record is ours on reading back landed; a transient error ([`fsio::is_transient`]) is
-/// retried as reads are. Only a rename the share refuses ([`rename_refused`]) falls back to
+/// retried as reads are, and `PermissionDenied` [`DENIED_RETRIES`] times. Only a rename the share refuses ([`rename_refused`]) falls back to
 /// writing `bytes` into the empty file (not crash-safe; the file is emptied again if that
 /// write fails, as it was never valid); any other error fails this attempt.
 fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut attempt = 0;
+    let (mut attempt, mut denied) = (0, 0);
     loop {
         match rename(tmp, path) {
             Ok(()) => return Ok(()),
@@ -167,6 +167,12 @@ fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
             }
             Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
                 attempt += 1;
+                std::thread::sleep(fsio::RETRY_DELAY);
+            }
+            // Windows answers `PermissionDenied` while another process holds `lease.json`
+            // open: tried again a few times before it counts as a refusal.
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && denied < DENIED_RETRIES => {
+                denied += 1;
                 std::thread::sleep(fsio::RETRY_DELAY);
             }
             Err(e) if rename_refused(&e) => break,
@@ -180,6 +186,9 @@ fn move_over(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     result
 }
+
+/// How often a rename refused with `PermissionDenied` is tried again ([`move_over`]).
+pub(crate) const DENIED_RETRIES: u32 = 5;
 
 /// Whether a rename error means the file system or share will not rename over a file (as
 /// opposed to a failure of this attempt): unsupported, or refused with `EACCES`/`EPERM`.
@@ -202,7 +211,14 @@ fn rename_refused(e: &io::Error) -> bool {
 fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(dir) = path.parent()
-        && super::super::hooks::faults(dir, |f| f.refuse_rename)
+        && super::super::hooks::faults(dir, |f| {
+            f.renames += 1;
+            let refuse = f.refuse_rename > 0;
+            if f.refuse_rename != u32::MAX {
+                f.refuse_rename = f.refuse_rename.saturating_sub(1);
+            }
+            refuse
+        })
     {
         return Err(ErrorKind::PermissionDenied.into());
     }

@@ -139,7 +139,9 @@ pub(super) struct Faults {
     /// The next heartbeat writes that land damaged, and whether each also reports an error.
     pub(super) torn_writes: VecDeque<bool>,
     pub(super) crash_after_placeholder: bool,
-    pub(super) refuse_rename: bool,
+    /// Renames still to refuse (`u32::MAX`: every one), and renames attempted so far.
+    pub(super) refuse_rename: u32,
+    pub(super) renames: u32,
 }
 
 pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
@@ -194,7 +196,21 @@ pub fn crash_after_placeholder_for_test(dir: &Path) {
 /// (`EACCES`, a share that will not rename over a file), so it is written in place.
 #[doc(hidden)]
 pub fn refuse_rename_for_test(dir: &Path) {
-    faults(dir, |f| f.refuse_rename = true);
+    faults(dir, |f| f.refuse_rename = u32::MAX);
+}
+
+/// Test hook: the next `n` renames over an empty `lease.json` in `dir` are refused with
+/// `PermissionDenied` (as Windows answers while another process holds the file open); later
+/// ones go through.
+#[doc(hidden)]
+pub fn refuse_renames_for_test(dir: &Path, n: u32) {
+    faults(dir, |f| f.refuse_rename = n);
+}
+
+/// Test hook: how many renames over an empty `lease.json` in `dir` were attempted.
+#[doc(hidden)]
+pub fn renames_for_test(dir: &Path) -> u32 {
+    faults(dir, |f| f.renames)
 }
 
 /// Test hook: publishing a new `lease.json` in `dir` finds no hard links (FAT, macOS smbfs),

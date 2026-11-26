@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fin_store::lease::ServerLock;
 use fin_store::lease::claim::{self, claim_name};
 use fin_store::lease::record::{self, LeaseRecord};
 use fin_store::lease::{
     Contender, FakeClock, Lease, LeaseState, Params, claim_lands_failing_for_test,
     crash_after_placeholder_for_test, deny_claim_creates_for_test, no_hard_links_for_test,
-    refuse_rename_for_test, tear_record_writes_for_test,
+    refuse_rename_for_test, refuse_renames_for_test, renames_for_test, tear_record_writes_for_test,
 };
 use fin_store::storage_kind::StorageKind;
 use tempfile::TempDir;
@@ -259,14 +260,89 @@ fn without_hard_links_the_first_record_is_renamed_over_its_name() {
 /// an orphan claim of ours that would hold every acquisition off for 45 s.
 #[test]
 fn our_claim_that_landed_with_an_error_is_kept() {
-    let (_t, dir) = folder();
+    let (t, dir) = folder();
     let c = FakeClock::new();
     claim_lands_failing_for_test(&dir);
-    let a = acquire(&dir, A, local(&c));
+    let a = Contender::new(&dir, A, "holder a", local(&c))
+        .with_server_lock(server_lock(&t))
+        .try_acquire()
+        .unwrap();
     assert_eq!(a.epoch(), 1);
     assert_eq!(claims(&dir), [1]);
     assert_eq!(read_record(&dir).unwrap().server_id, A);
     assert_eq!(a.check(), Ok(1));
+}
+
+fn server_lock(t: &TempDir) -> ServerLock {
+    ServerLock {
+        path: t.path().join("lease.lock"),
+        shortcut: true,
+    }
+}
+
+/// Forward fix (a): without the server-data lock (none configured, or it could not be
+/// taken), nothing proves no other acquisition under our id runs, so a landed claim of ours
+/// found on the retry is not adopted: the acquisition backs off, as before #57.
+#[test]
+fn our_landed_claim_is_not_adopted_without_the_server_lock() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    claim_lands_failing_for_test(&dir);
+    let (holder, epoch) = held_elsewhere(Lease::acquire(&dir, A, "holder a", local(&c)));
+    assert_eq!(epoch, 1);
+    assert!(holder.contains("this server"), "{holder}");
+    assert!(!dir.join("lease.json").exists());
+}
+
+/// Forward fix (a): what serialises acquisitions under one id is the server-data lock (the
+/// lease registry tracks only running and stopped leases, not acquisitions in progress):
+/// while another acquisition (here: another process, the test) holds it, an acquisition backs
+/// off before it claims anything.
+#[test]
+fn an_acquisition_in_progress_holds_others_of_this_server_off() {
+    let (t, dir) = folder();
+    let c = FakeClock::new();
+    let lock = server_lock(&t);
+    let held = fs::File::create(&lock.path).unwrap();
+    held.try_lock().unwrap();
+    let (holder, _) = held_elsewhere(
+        Contender::new(&dir, A, "holder a", local(&c))
+            .with_server_lock(lock.clone())
+            .try_acquire(),
+    );
+    assert!(holder.contains("another process"), "{holder}");
+    assert_eq!(claims(&dir), Vec::<u64>::new(), "nothing claimed");
+    drop(held);
+    let a = Contender::new(&dir, A, "holder a", local(&c))
+        .with_server_lock(lock)
+        .try_acquire()
+        .unwrap();
+    assert_eq!(a.epoch(), 1);
+}
+
+/// Forward fix (c): a rename refused with `PermissionDenied` (Windows, while another process
+/// holds `lease.json` open) is tried again before it counts as a refusal: two refusals, then
+/// the rename goes through; refused every time, the record is written in place after the
+/// retries (1 + 5 attempts).
+#[test]
+fn a_denied_rename_is_retried_before_it_falls_back() {
+    let (_t, dir) = folder();
+    let c = FakeClock::new();
+    no_hard_links_for_test(&dir);
+    refuse_renames_for_test(&dir, 2);
+    let a = acquire(&dir, A, local(&c));
+    assert_eq!(renames_for_test(&dir), 3);
+    assert_eq!(read_record(&dir).unwrap().server_id, A);
+    assert_eq!(a.check(), Ok(1));
+
+    let (_t2, dir) = folder();
+    no_hard_links_for_test(&dir);
+    refuse_rename_for_test(&dir);
+    let a = acquire(&dir, A, local(&c));
+    assert_eq!(renames_for_test(&dir), 6);
+    assert_eq!(read_record(&dir).unwrap().server_id, A);
+    assert_eq!(temps(&dir), 0);
+    drop(a);
 }
 
 fn held_elsewhere(r: Result<Lease, LeaseState>) -> (String, u64) {
