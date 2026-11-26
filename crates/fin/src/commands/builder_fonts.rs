@@ -73,14 +73,17 @@ impl Builder<'_> {
         if !needs_fonts(ops) || self.backend.dry_run_only() {
             return None;
         }
-        // The pins fin prepended; a command whose own ops start with pins (`fonts pin` first in
-        // a batch) keeps those.
-        let lead = |ops: &[Op]| {
-            ops.iter()
-                .take_while(|op| matches!(op, Op::FontPin(_)))
-                .count()
-        };
-        let pins = lead(ops).saturating_sub(lead(&self.ops));
+        // The pins fin prepended; a command whose own ops start with pins (`fonts pin` lines
+        // first in a batch, one `font.pin` each) keeps those. Counted from the inputs, the same
+        // on every attempt: a line that fails to plan on this one pushes no op.
+        let lead = ops
+            .iter()
+            .take_while(|op| matches!(op, Op::FontPin(_)))
+            .count();
+        let own = (self.inputs.iter())
+            .take_while(|i| i["cmd"] == "fonts.pin")
+            .count();
+        let pins = lead.saturating_sub(own);
         let notes = self.backend.fonts_plan(&self.branch, &[]).ok()?.notes;
         let planned: Vec<Value> = ops[..pins].iter().map(pin_echo).collect();
         Some(json!({ "planned": planned, "notes": notes }))
