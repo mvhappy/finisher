@@ -18,6 +18,7 @@ import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { beforeGpuJob } from "./caps.ts";
 import { deadlineIn, waitLeft, within } from "./deadline.ts";
+import { lookWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** At most this many times in one look (`LOOK_MAX_TIMES`). */
@@ -125,12 +126,8 @@ function checkRequest(r: LookRequest): FinError | undefined {
 }
 
 /** A finished job's result, or its error. */
-/** The job's `LookResult` as the answer names it: its drawn `frames` as `stills` (#571). */
-function answerOf(result: unknown): unknown {
-  if (result === null || typeof result !== "object" || !("frames" in result)) return result;
-  const { frames, ...rest } = result as { frames: unknown };
-  return { stills: frames, ...rest };
-}
+/** The job's `LookResult` as the answer names it (`lookWire`: `frames` as `stills`, #571; #771's renames). */
+const answerOf = lookWire;
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(answerOf(job.result));

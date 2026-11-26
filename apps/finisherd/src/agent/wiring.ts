@@ -359,10 +359,11 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const roots = d.roots === undefined ? {} : { roots: d.roots };
     const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
-    const toolRules = (sessionId: string) => {
+    const toolRules = async (sessionId: string) => {
       try {
         const s = core.store.get(sessionId);
-        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s }).rules);
+        // The project's files read off the event loop (#530); late, they count none (advisory only).
+        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s, files: await rules.prefetch({ session: s }) }).rules.filter((r) => r.id !== "project.unreadable"));
       } catch (e) {
         log(`agent rules: the rulesAdvisory count could not be read: ${e instanceof Error ? e.message : String(e)}`);
         return 0;

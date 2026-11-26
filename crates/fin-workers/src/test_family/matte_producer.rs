@@ -16,8 +16,6 @@ use fin_media::testing::moving_circle;
 use fin_shm::JobDir;
 use serde_json::Value;
 
-pub const KIND: &str = "media.testMatteProducer";
-
 fn failed(e: fin_core::CoreError) -> JobError {
     JobError::new(e.code, e.message).with_details(e.details)
 }

@@ -26,7 +26,7 @@ const ABANDONED_KEY: &str = "compactionAbandoned";
 
 /// What one compaction run did (serialised camelCase; `waiting` and `abandoned` as
 /// `[name, why]` pairs).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactReport {
     /// Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:
@@ -50,7 +50,7 @@ pub struct CompactReport {
 }
 
 /// One manifest as status shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingCompaction {
     pub manifest: String,
@@ -65,7 +65,7 @@ pub struct PendingCompaction {
 }
 
 /// Compaction in `fin project status`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionStatus {
     /// Manifests seen while holding the lease.

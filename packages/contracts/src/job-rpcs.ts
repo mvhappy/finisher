@@ -109,4 +109,4 @@ export const JobsTargetSuccess = Schema.Struct({
 });
 
 /** `jobs.workers` (`jobs.control`, and every project in reach): pools, warm workers, live processes, stuck pools, the host's caps. */
-export const JobsWorkersSuccess = Schema.Unknown;
+export { JobsWorkersSuccess } from "./rpc-results.ts";

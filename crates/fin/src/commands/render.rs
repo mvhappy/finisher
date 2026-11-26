@@ -385,6 +385,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
                     }
                 }
             }
+            // #771: the report's parts as the answer names them.
+            super::media_wire::render_report(&mut report);
             Ok(report)
         }
         Followed::Report(mut result) => {

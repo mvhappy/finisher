@@ -10,14 +10,9 @@
 //!   `item` (`"0"`, `"1"`, … in `at` order) whose value is its [`LookFrame`].
 
 //!
-//! One module per job family's types: [`look`] (`media.look`), [`caps`]
-//! (`media.capabilities` v2, 6B-1), [`probe`] (`media.probeDeep`, 6B-1),
-//! [`manifest`] and [`inputs`] (the job inputs), [`proxy`] (`media.proxy`, 6B-1), [`thumbs`] (`media.thumbs`, 6B-1), [`pcm`]
-//! (`media.pcm`, 6C), [`wave`] (`media.waveform`, 6C), [`listen`] (`media.listen`, 6C),
-//! [`svg_check`] (`media.svgCheck`, 6D), [`template_check`] (`media.templateCheck`, 6D),
-//! [`matte`] (`media.matteEncode`, 6D), [`frames`] (`media.frames`, 6B-2), [`render`]
-//! (`media.render`, 6E), [`preview_frames`] (`media.previewFrames`, 6F), [`encoder_quality`]
-//! (`media.encoderQuality`, 6E Task 30).
+//! One module per job family's types, and [`manifest`] and [`inputs`] (the job inputs). Each
+//! kind is declared once, by its descriptor in [`kinds`] (`kinds/<kind>.rs`, #230), which names
+//! its types.
 
 pub mod caps;
 pub mod encoder_quality;
@@ -59,6 +54,11 @@ pub use svg_check::*;
 pub use template_check::*;
 pub use thumbs::*;
 pub use wave::*;
+
+mod kind;
+pub use kind::{MediaKind, MediaParams, ParamsCheck};
+#[path = "kinds_gen.rs"]
+pub mod kinds;
 
 use fin_core::CoreError;
 use serde_json::json;

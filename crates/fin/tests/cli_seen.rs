@@ -86,7 +86,14 @@ impl Fake {
                 "fonts.status" => Reply::Ok(json!({ "files": [] })),
                 // An agent session's state (its default branch), under an agent credential.
                 "agent.self" => Reply::Ok(json!({ "projectId": PROJECT, "defaultBranch": "main" })),
-                "eval.frame" | "eval.audio" => Reply::Ok(json!({ "layers": [] })),
+                // The plans as fin-core makes them (their typed outputs check them, #740).
+                "eval.frame" => Reply::Ok(json!({
+                    "timeline": "tl1", "t": "0", "resolution": { "width": 1920, "height": 1080 },
+                    "layers": [],
+                })),
+                "eval.audio" => {
+                    Reply::Ok(json!({ "timeline": "tl1", "from": "0", "to": "1", "items": [] }))
+                }
                 _ => Reply::fail("NOT_FOUND", json!({ "unexpected": tag })),
             }
         });

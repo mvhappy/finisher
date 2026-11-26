@@ -100,7 +100,7 @@ use crate::{ServerIdentity, StoreError, db, dblock};
 const OPEN_WAITS: Duration = Duration::from_secs(30);
 
 /// What a rebuild did.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RebuildReport {
     /// `missing`, `corrupt`, `manual` or `seedDiffers`.

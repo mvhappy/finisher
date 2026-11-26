@@ -21,11 +21,6 @@ import { cardPath } from "./support/card-path.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-const probeClock = holdProbeClock();
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -490,18 +485,17 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     if (process.env.FIN_STRICT_TIMING === "1") expect(median).toBeLessThan(20);
   });
 
-  describe("a Glob's probes cover every folder its walk reaches (#289 review r4, r5)", () => {
-    /**
-     * `base` with the mount `onMount` names never answering off the loop (`hung`) or answering
-     * (alive); every synchronous call on the mount is counted.
-     */
-    const mounted = (base: PathEnv, onMount: (p: string) => boolean, hung: boolean) => {
+  // Once a probe of whole paths ran before the walk and had to cover every folder a Glob's walk
+  // reaches (#289 review r4, r5); since #530 the walk itself runs in the path worker, so a mount
+  // that does not answer there costs its deadline (`agent-path-worker-spell.test.ts`). The
+  // decisions on a live mount stay as they were.
+  describe("a Glob's root is decided by the walk on the mount it reaches (#289 review r4, r5)", () => {
+    /** `base`, every synchronous call on the mount `onMount` names counted. */
+    const mounted = (base: PathEnv, onMount: (p: string) => boolean) => {
       const calls = { sync: 0 };
-      const wrapped = Object.fromEntries(
+      const env = Object.fromEntries(
         Object.entries(base).map(([k, v]) => [k, typeof v !== "function" ? v : (...a: unknown[]) => (typeof a[0] === "string" && onMount(a[0]) && calls.sync++, (v as (...x: unknown[]) => unknown).apply(base, a))]),
       ) as unknown as PathEnv;
-      const off = <T>(f: (p: string) => T) => (p: string) => (hung && onMount(p) ? new Promise<T>(() => {}) : Promise.resolve().then(() => f(p)));
-      const env: PathEnv = { ...wrapped, realpathAsync: off((p) => base.realpath(p)), lstatAsync: off((p) => base.lstat(p)) };
       return { env, calls };
     };
     const under = (prefix: string, fold = false) => (p: string) => (fold ? p.toLowerCase().replaceAll("/", "\\") : p).startsWith(fold ? prefix.toLowerCase() : prefix);
@@ -533,28 +527,19 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     for (const k of cases) {
       test.skipIf(k.posix === true && process.platform === "win32")(k.name, async () => {
         const c = k.make();
-        // Alive: the walk decides, by the rule: the matching one denies, an unrelated one allows.
-        const alive = mounted(c.fs, c.mount, false);
-        expect(await decideOn(c, alive.env, c.rule), "alive, matching").toBe("deny");
-        expect(await decideOn(c, alive.env, c.unrelated), "alive, unrelated").toBe("allow");
+        // The walk decides, by the rule: the matching one denies, an unrelated one allows.
+        const alive = mounted(c.fs, c.mount);
+        expect(await decideOn(c, alive.env, c.rule), "matching").toBe("deny");
+        expect(await decideOn(c, alive.env, c.unrelated), "unrelated").toBe("allow");
         expect(alive.calls.sync, "the walk ran on the mount").toBeGreaterThan(0);
-        // Hung: the probe does not answer, so the request fails closed (even an unrelated rule
-        // denies) before any synchronous call on the mount.
-        // Its timeout is what is tested, on the wall clock.
-        probeClock.wall();
-        const hung = mounted(c.fs, c.mount, true);
-        expect(await decideOn(c, hung.env, c.unrelated), "hung, unrelated").toBe("deny");
-        expect(hung.calls.sync, "no synchronous call on the hung mount").toBe(0);
       });
     }
   });
 
   test("a rule folder on a mount that never answers does not hold the decision, and its rule holds for every request (#289 review)", async () => {
-    // A request path under the folder never answers either: its timeout is tested, on the wall clock.
-    probeClock.wall();
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
-    // The rule's folder never answers (a request path whose probe never answers fails closed
-    // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
+    // The rule's folder never answers (a request path that never answers fails closed instead, in
+    // the path worker: `agent-path-worker-spell.test.ts`).
     const env: PathEnv = { ...base, realpathAsync: (p) => (p.replace(/\/+$/, "") === "/mnt/off" ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))) };
     const pp = providerPermissions({ rules: source([rule("off", "deny", "tool:Read(/mnt/off/*)")]), dirOf: () => "/p", home, platform: env });
     const run = (file_path: string) => Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Read", input: { file_path } }));

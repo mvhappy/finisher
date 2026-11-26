@@ -5,7 +5,7 @@
  * `pnpm --filter @finisher/core-types generate:errors`.
  */
 
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 
 export { ERROR_CLASS, type ErrorClass, type ErrorCode } from "./error-class.ts";
 
@@ -1448,8 +1448,16 @@ export interface ServerTooOld {
 }
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-/** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
-const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;
+/**
+ * A value Rust has validated, passed through: any object, kept whole (its keys are never
+ * dropped), typed as its generated type `name`. Its JSON Schema is the output conventions'
+ * stored boundary (`x-stored`, #740): typed by that definition, its members outside the
+ * conventions' rules (`STORED_DEFS` in `scripts/output-conventions.mjs` lists the names).
+ */
+export const stored = <A>(name: string): Schema.Codec<A> =>
+  Schema.Record(Schema.String, Schema.Unknown)
+    .check(Schema.makeFilter(() => true, { toJsonSchema: () => ({ "x-stored": name }) }))
+    .pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false }))) as unknown as Schema.Codec<A>;
 
 export const AssetHashMissingSchema = Schema.Struct({
   assets: Schema.mutable(Schema.Array(Schema.String)),

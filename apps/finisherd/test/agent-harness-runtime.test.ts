@@ -24,8 +24,6 @@ import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { cardPath } from "./support/card-path.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
-import { manualProbeClock } from "./support/probe-clock.ts";
 
 const KEY = Buffer.alloc(32, 7);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -36,13 +34,7 @@ let control: ControlStore;
 let clock: ReturnType<typeof manualClock>;
 let store: AgentStore;
 const cleanups: (() => Promise<void>)[] = [];
-// The request probes' clock stands still (`useProbeClock`), as in agent-harness-ask (#508): under
-// load their 100 ms wait passed before a path resolved, and a card that offers a remember came
-// back as the late probe's fail-closed card (`remember: false`).
-let restoreClock: () => void;
-
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "harness-runtime-"));
   control = openControlStore(dir, { serverId: "sid", checkpoint: false });
   clock = manualClock(1_794_571_200_000);
@@ -50,7 +42,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   for (const c of cleanups.splice(0)) await c();
   await control.close();
   rmSync(dir, { recursive: true, force: true });

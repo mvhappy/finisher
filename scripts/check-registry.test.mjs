@@ -9,7 +9,7 @@ import { bundledAliases, untypedAdded } from "./check-registry.mjs";
 
 // The generator prints the registry for `registry`, the outputs for `outputs` and the flags for
 // `flags`.
-const OUTPUTS = { version: 1, outputs: { a: { type: "object" } } };
+const OUTPUTS = { version: 1, outputs: { a: { type: "object", properties: { n: { type: "integer" } } } } };
 const FLAGS = { version: 1, flags: ["dry-run", "project"] };
 const generatorOf = (registry, outputs = OUTPUTS) =>
   `const a = process.argv[2]; process.stdout.write(a === "outputs" ? ${JSON.stringify(JSON.stringify(outputs))} : a === "flags" ? ${JSON.stringify(JSON.stringify(FLAGS))} : ${JSON.stringify(JSON.stringify(registry))});`;
@@ -159,7 +159,7 @@ test("an output that breaks a convention fails, naming the output and the key (#
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /OUTPUT_SESSION_KEY: agent\.wait: child: /);
   assert.match(r.out, /OUTPUT_TIMESTAMP: agent\.wait: doneAt: /);
-  writeFileSync(join(root, "scripts/output-conventions-allow.json"), JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["agent.wait"] }, { rule: "OUTPUT_TIMESTAMP", key: "doneAt", at: ["agent.wait"] }]));
+  writeFileSync(join(root, "scripts/output-conventions-allow.json"), JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["agent.wait child"] }, { rule: "OUTPUT_TIMESTAMP", key: "doneAt", at: ["agent.wait doneAt"] }]));
   assert.equal(gate(root).code, 0);
 });
 

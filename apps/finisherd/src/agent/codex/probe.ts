@@ -35,7 +35,8 @@ import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
 import { finServerKind, type ProofResult, runProof } from "./probe-proof.ts";
-import { agentRoots, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, type InstanceFacts, threadStartRefused, versionError } from "./probe-check.ts";
+import { type AgentPlaces, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, configPaths, type InstanceFacts, instancePaths, isPlaces, listPaths, type Placer, threadStartRefused, versionError } from "./probe-check.ts";
+import { placerFor } from "./agent-places.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
 import { type CodexRpc, codexRpc } from "./rpc.ts";
 
@@ -184,7 +185,16 @@ export interface ProbeSteps {
   proof(rpc: CodexRpc): Promise<ProofResult>;
   /** The launch whose `thread/start` the probe sends and checks, for `proof`. */
   planFor(proof: ProofResult): CodexLaunch;
+  /** Places the agent's roots and the listed paths off the event loop (tests); default `placerFor(launch)`. */
+  readonly place?: Placer;
 }
+
+/** `place`'s places for `paths`, or its refusal thrown. */
+const placed = async (place: Placer, paths: readonly string[]): Promise<AgentPlaces> => {
+  const p = await place(paths);
+  if (!isPlaces(p)) throw p;
+  return p;
+};
 
 const run = <A>(e: Effect.Effect<A, FinError>): Promise<A> =>
   Effect.runPromise(Effect.result(e)).then((r) => {
@@ -210,7 +220,8 @@ export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHom
   ok(checkInitialize(initialize, pinned, codexHome));
   await run(rpc.notify("initialized"));
   const config = (await run(rpc.requestRaw("config/read", { includeLayers: true }))).raw;
-  ok(checkConfig(config, launch));
+  const place = steps.place ?? placerFor(launch);
+  ok(checkConfig(config, launch, await placed(place, configPaths(config))));
   const requirements = (await run(rpc.requestRaw("configRequirements/read", undefined))).raw;
   ok(checkRequirements(requirements, launch));
   const cwds = [launch.startParams.cwd!];
@@ -218,7 +229,7 @@ export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHom
     skills: await run(rpc.request("skills/list", { cwds, forceReload: true })),
     hooks: await run(rpc.request("hooks/list", { cwds })),
   };
-  ok(checkAgentRoots(lists.skills, lists.hooks, agentRoots(launch)));
+  ok(checkAgentRoots(lists.skills, lists.hooks, await placed(place, listPaths(lists.skills, lists.hooks))));
   // Free and unsigned: before the account is read, so a deferred probe still records it.
   const proof = await steps.proof(rpc);
   const account = await run(rpc.request("account/read", {}));
@@ -321,12 +332,12 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
  * caller hands the instance's models there. A complete probe is returned as cached; a missing one
  * is `INTERNAL`.
  */
-export function completeProbe(serverData: string, key: ProbeKey, facts: InstanceFacts, plan: CodexLaunch): Effect.Effect<CodexProbeResult, FinError> {
+export function completeProbe(serverData: string, key: ProbeKey, facts: InstanceFacts, plan: CodexLaunch, place: Placer = placerFor(plan)): Effect.Effect<CodexProbeResult, FinError> {
   return Effect.tryPromise({
     try: async () => {
       const entry = (await readCodexProbeCache(serverData)).find((e) => sameKey(e, key));
       if (entry === undefined) throw finError("INTERNAL", "no Codex probe to complete", { version: key.version });
-      ok(checkInstance(facts, plan));
+      ok(checkInstance(facts, plan, await placed(place, instancePaths(facts))));
       if (entry.result.initPending !== true) return entry.result as CodexProbeResult;
       const { initPending: _, ...rest } = entry.result;
       const result: CodexProbeResult = rest;

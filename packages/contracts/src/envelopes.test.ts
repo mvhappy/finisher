@@ -121,8 +121,9 @@ test("every generated schema lists its definition's fields, required as Rust has
   for (const [name, schema] of generated) {
     const def = defs[name] as { properties?: Json; required?: string[] } | undefined;
     expect(def, name).toBeDefined();
-    // `CommittedTx`, `PatchRecord` (#320) and `CommitAnswer` (#617) are passed through (`Schema.Unknown`); every other object is a `Struct`.
-    if (def!.properties === undefined || ["CommittedTx", "PatchRecord", "CommitAnswer"].includes(name)) continue;
+    // The stored types (`CommittedTx`, `PatchRecord` #320, `CommitAnswer` #617, `AnyPayload`,
+    // `AudioPlan`, `FramePlan`, `Op` #740) are passed through (`stored`); every other object is a `Struct`.
+    if (def!.properties === undefined || ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"].includes(name)) continue;
     objects++;
     const ours = Schema.toJsonSchemaDocument(schema).schema as { properties: Json; required?: string[] };
     expect(Object.keys(ours.properties).sort(), name).toEqual(Object.keys(def!.properties).sort());

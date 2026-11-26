@@ -152,6 +152,21 @@ fn field_attrs(src: &str) -> Vec<String> {
 fn every_always_sent_nullable_key_is_required_and_nullable_in_both() {
     let check = "deserialize_with = \"crate::registry_output::nullable\"";
     let schema = "#[schemars(required, transform = crate::registry_output::or_null)]";
+    // The schema half by reference (#740): a type's reference or `null` (`ref_or_null`), marked
+    // `x-stored` for a stored type (`stored_or_null`).
+    let by_ref = |a: &str| {
+        [
+            "stored_or_null::<",
+            "ref_or_null::<",
+            "stored_probe_or_null\"",
+        ]
+        .iter()
+        .any(|f| {
+            a.contains(&format!(
+                "#[schemars(required, schema_with = \"crate::registry_output::{f}"
+            ))
+        })
+    };
     let mut files = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
     let (mut seen, mut bad) = (0, Vec::new());
     while let Some(p) = files.pop() {
@@ -164,7 +179,10 @@ fn every_always_sent_nullable_key_is_required_and_nullable_in_both() {
         }
         let src = std::fs::read_to_string(&p).unwrap();
         for attrs in field_attrs(&src) {
-            let (c, s) = (attrs.contains(check), attrs.contains(schema));
+            let (c, s) = (
+                attrs.contains(check),
+                attrs.contains(schema) || by_ref(&attrs),
+            );
             let required = attrs.contains("schemars(required");
             seen += usize::from(c);
             if c != s || (required && !s) {
@@ -271,7 +289,82 @@ const OPEN_DEFS: &[&str] = &[
     "/$defs/Generation",
     // `fin_core`'s worker diagnostics (`events::payloads`), in `fin media probe`'s `media`.
     "/$defs/JobEncoder",
+    // `fin_core`'s model and history types an output echoes as they are (#740: typed, no longer
+    // `Value`): a set's interpolation, mask, safe area and font source, an asset's location and
+    // audio, a history result's placements, a record's `via`, an embedded error.
+    "/$defs/AssetLocation",
+    "/$defs/AssetRoot",
+    "/$defs/AudioInfo",
+    "/$defs/Cause",
+    "/$defs/CoreError",
+    "/$defs/FontSource",
+    "/$defs/Interp",
+    "/$defs/Landed",
+    "/$defs/Mask",
+    "/$defs/Placement",
+    "/$defs/SafeArea",
+    "/$defs/Via",
+    // `fin-store`'s status and reports as the server sends them (#740): `project status`, the
+    // lease, read-only reason and font entries of `status`, `project verify|rebuild|compact`.
+    "/$defs/BranchStatus",
+    "/$defs/Busy",
+    "/$defs/Check",
+    "/$defs/CompactReport",
+    "/$defs/CompactionStatus",
+    "/$defs/FontFailed",
+    "/$defs/FontFetching",
+    "/$defs/FontMissing",
+    "/$defs/FontsSummary",
+    "/$defs/LeaseState",
+    "/$defs/PendingCompaction",
+    "/$defs/ProjectStatusView",
+    "/$defs/QuarantineSummary",
+    "/$defs/ReadOnly",
+    "/$defs/RebuildReport",
+    "/$defs/StatusWarning",
+    "/$defs/VerifyReport",
 ];
+
+/// The definitions a stored reference (`x-stored`, #740) reaches: a stored type and every
+/// definition it uses. They are fin-core's, as the producer stores them; their reads stay
+/// tolerant, so they are not this check's.
+fn stored_defs(schema: &Value) -> std::collections::BTreeSet<String> {
+    fn refs(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(r) = m.get("$ref").and_then(Value::as_str)
+                    && let Some(n) = r.strip_prefix("#/$defs/")
+                {
+                    out.push(n.to_string());
+                }
+                m.values().for_each(|x| refs(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| refs(x, out)),
+            _ => {}
+        }
+    }
+    fn marked(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if m.get("x-stored") == Some(&json!(true)) {
+                    refs(v, out);
+                }
+                m.values().for_each(|x| marked(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| marked(x, out)),
+            _ => {}
+        }
+    }
+    let mut todo = Vec::new();
+    marked(schema, &mut todo);
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(n) = todo.pop() {
+        if seen.insert(n.clone()) {
+            refs(&schema["$defs"][&n], &mut todo);
+        }
+    }
+    seen
+}
 
 #[test]
 fn every_output_type_refuses_unknown_keys() {
@@ -279,8 +372,18 @@ fn every_output_type_refuses_unknown_keys() {
     for c in commands() {
         if let Output::Document(s) | Output::Lines(s) = c.output {
             let mut here = Vec::new();
-            all_closed(&(s.raw)(), "", &mut here);
-            here.retain(|at| !OPEN_DEFS.contains(&at.as_str()));
+            let raw = (s.raw)();
+            all_closed(&raw, "", &mut here);
+            let stored = stored_defs(&raw);
+            here.retain(|at| {
+                let def = at
+                    .strip_prefix("/$defs/")
+                    .map(|r| r.split('/').next().unwrap_or(r));
+                !OPEN_DEFS
+                    .iter()
+                    .any(|d| at == d || at.starts_with(&format!("{d}/")))
+                    && !def.is_some_and(|d| stored.contains(d))
+            });
             open.extend(here.into_iter().map(|at| format!("{}: {at}", c.id())));
         }
     }
