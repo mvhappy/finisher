@@ -302,5 +302,15 @@ export const JOB_ERROR_CODES = {
   UNKNOWN_MESSAGE: 6,
   CALL_LIMIT: 6,
   JOB_INPUT_INVALID: 6,
+  // Raised before the catalogue knew them (#100, #669): internal, as fin-errors' jobs rows say.
+  CALL_TOO_LARGE: 6,
+  CHECKPOINT_TOO_LARGE: 6,
+  HOST_GONE: 6,
+  JOB_FILE_MISSING: 6,
+  JOB_ITEM_INVALID: 6,
+  RESULT_TOO_LARGE: 6,
+  TEST_FAIL: 6,
+  // A media worker's answer that breaks the protocol (fin-errors' media row, internal).
+  WORKER_PROTOCOL: 6,
 } as const satisfies Record<string, 3 | 4 | 5 | 6>;
 export type JobErrorCode = keyof typeof JOB_ERROR_CODES;
