@@ -234,6 +234,8 @@ const DENIALS = new Map<string, string>([
  * (`diagnostics.record`: a run's `cli.command` and `error.panic`). A closed connection interrupts
  * its calls in flight, and the chain may yield before the handler runs, so these run
  * uninterruptibly from their start (#297: a run's entry was lost when its connection closed first).
+ * Never a human-only RPC: once the connection is gone, the chain's lazy reads of its revocation and
+ * agent origin answer as for no connection, so an origin check would pass.
  */
 export const DETACHED_RPCS: ReadonlySet<string> = new Set(["diagnostics.record"]);
 
