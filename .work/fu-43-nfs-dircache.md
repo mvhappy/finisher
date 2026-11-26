@@ -1,11 +1,11 @@
 # fu-43-nfs-dircache
 
-Goal: #43 Linux NFS ordering-rule wait from mount options (acdirmax + 5 s), listing refresh under nocto; #54 cifs/NFS mount options that break the lease warn MOUNT_CACHE_UNSAFE.
+Goal: #43 Linux NFS ordering-rule wait from mount options (max(acdirmin, acdirmax) + 5 s), listing refresh under nocto; #54 cifs/NFS mount options that break the lease warn MOUNT_CACHE_UNSAFE.
 
-Status: implemented and verified locally; awaiting the real-NFS run.
+Status: review findings S1, S2, O3-O7 and the NFS project-file retry fixed; measured on a loopback NFS share (spec 4 §3.6).
 
-Next step: parent runs the env-gated test tests/dir_cache.rs::a_real_nfs_listing_shows_another_clients_file_within_the_wait on a loopback NFS share (two mounts, the second nosharecache).
+Next step: owner review and landing into sp4c-edit-breadth.
 
-Blockers/questions: fin-errors raised.rs fails on the base (FIN_TEST_ALONE in fin-workers, #364 work), not this branch.
+Blockers/questions: fin-errors every_raised_code_has_a_row fails on the base (#790, FIN_TEST_ALONE), not this branch.
 
-Last verification: fin-store lib (storage_kind, tick::tests, scan::tests) 40 ok; tests dir_cache, integration_lease, storage_kind, folder_io_gate, segments_missing, scan, folder_seam, compact ok; fin-errors catalogue ok; clippy -D warnings ok; pnpm regen ok (no diff after commit); contracts vitest error-catalogue + index 25 ok.
+Last verification: fin-store lib 257 ok; 9 integration suites 111 ok; real-NFS test ok at defaults, nocto+acdirmax=20, acdirmin=5+acdirmax=20; clippy/fmt ok; pnpm regen no diff.

@@ -22,8 +22,8 @@
 //!
 //! A segment is re-written only once the import has waited for it for the directory-cache
 //! window ([`crate::Store::dir_cache`]: 10 s; 65 s on a macOS network share; a Linux NFS
-//! mount's `acdirmax` plus 5 s): a listing
-//! may not show a new file for that long, and a compaction's pack that the listing does not
+//! mount's directory attribute timeout plus 5 s): a listing may not show a new file for that
+//! long, and a compaction's pack that the listing does not
 //! show yet makes the originals it deleted look missing. On a sync folder only after
 //! [`crate::status::missing_after`] (10 min): its client may still be delivering the file,
 //! and a file written on two devices at once can come back as a conflict copy.
@@ -127,7 +127,7 @@ fn plan(
     }
     let kind = store.storage_kind();
     let after = if kind.is_sync() {
-        crate::status::missing_after(kind)
+        crate::status::missing_after(kind, store.dir_cache().window)
     } else {
         store.dir_cache().window
     };

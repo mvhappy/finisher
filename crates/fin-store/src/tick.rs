@@ -78,8 +78,8 @@
 //! start at least the folder's directory-cache window after the acquisition (monotonic;
 //! [`Store::dir_cache`], [`DirCache::on`]): 10 s ([`DIR_CACHE_WINDOW`], the Windows SMB
 //! directory cache), 65 s on a network share mounted by macOS ([`MACOS_DIR_CACHE_WINDOW`]),
-//! or a Linux NFS mount's `acdirmax` plus 5 s (65 s by default). Passes before that still
-//! import.
+//! or a Linux NFS mount's directory attribute timeout (the larger of `acdirmin` and
+//! `acdirmax`) plus 5 s (65 s by default). Passes before that still import.
 //!
 //! On a sync folder the block also stays while any file under `segments/` has not arrived
 //! (a placeholder, or incomplete). The window is a directory-cache bound, not a propagation

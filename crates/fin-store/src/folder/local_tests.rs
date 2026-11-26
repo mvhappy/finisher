@@ -341,19 +341,70 @@ mod links {
     }
 }
 
-/// #58: which missing project files are retried. On a network share a folder or a parent the
-/// cache hides is; a hidden parent only on a macOS share (its grandparent's listing refreshed);
-/// a local folder, a missing grandparent and a missing parent elsewhere fail at once.
+/// #58, #43: which missing project files are retried. On a network share a folder or a parent
+/// the cache hides is; a hidden parent only where the cache can hide it that long (a macOS
+/// share, its grandparent's listing refreshed; a Linux NFS mount's negative lookups); a local
+/// folder, a missing grandparent and a missing parent elsewhere fail at once.
 #[test]
-fn a_hidden_parent_is_retried_only_on_a_macos_share() {
+fn a_hidden_parent_is_retried_only_where_the_cache_hides_it() {
     let w = Duration::from_secs(12);
     let zero = (Duration::ZERO, false);
-    assert_eq!(missing_retry(0, StorageKind::Network, true, w), (w, true));
-    assert_eq!(missing_retry(1, StorageKind::Network, false, w), (w, false));
-    assert_eq!(missing_retry(2, StorageKind::Network, true, w), (w, true));
-    assert_eq!(missing_retry(2, StorageKind::Network, false, w), zero);
-    assert_eq!(missing_retry(1, StorageKind::Local, false, w), zero);
-    assert_eq!(missing_retry(2, StorageKind::Local, false, w), zero);
+    assert_eq!(
+        missing_retry(0, StorageKind::Network, true, true, w),
+        (w, true)
+    );
+    assert_eq!(
+        missing_retry(1, StorageKind::Network, false, false, w),
+        (w, false)
+    );
+    assert_eq!(
+        missing_retry(2, StorageKind::Network, true, true, w),
+        (w, true)
+    );
+    assert_eq!(
+        missing_retry(2, StorageKind::Network, false, true, w),
+        (w, false)
+    );
+    assert_eq!(
+        missing_retry(2, StorageKind::Network, false, false, w),
+        zero
+    );
+    assert_eq!(missing_retry(1, StorageKind::Local, false, true, w), zero);
+    assert_eq!(missing_retry(2, StorageKind::Local, true, true, w), zero);
+}
+
+/// Only "not found" and "not a directory" (and a non-directory) count as missing.
+#[test]
+fn only_a_missing_path_is_not_maybe_a_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("f");
+    std::fs::write(&file, b"x").unwrap();
+    assert!(may_be_dir(tmp.path()));
+    assert!(!may_be_dir(&tmp.path().join("missing")));
+    assert!(!may_be_dir(&file));
+    assert!(!may_be_dir(&file.join("below")));
+}
+
+/// #43: a Linux NFS client answers "not found" from a cached negative lookup until the parent
+/// directory's attributes time out (measured 30 s at the defaults), so the project file's read
+/// retries the folder's negative-lookup window, a hidden parent included; elsewhere 12 s.
+#[test]
+fn a_linux_nfs_share_retries_a_missing_project_file_for_its_negative_lookups() {
+    use crate::storage_kind::DirCache;
+    let twelve = crate::project_file::NETWORK_RETRY;
+    assert_eq!(twelve, Duration::from_secs(12));
+    assert_eq!(network_retry(DirCache::default()), (twelve, false));
+    let mac = DirCache {
+        refresh: true,
+        ..DirCache::default()
+    };
+    assert_eq!(network_retry(mac), (twelve, true));
+    let nfs = DirCache {
+        window: Duration::from_secs(65),
+        refresh: false,
+        negative_lookups: Some(Duration::from_secs(65)),
+    };
+    assert_eq!(network_retry(nfs), (Duration::from_secs(65), true));
 }
 
 /// #58: on a macOS share (the test hook) a project whose parent another host makes after the

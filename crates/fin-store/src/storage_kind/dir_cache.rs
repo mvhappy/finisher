@@ -25,8 +25,9 @@ pub const DIR_CACHE_WINDOW: Duration = Duration::from_secs(10);
 /// effort and cannot run read-only.
 pub const MACOS_DIR_CACHE_WINDOW: Duration = Duration::from_secs(65);
 
-/// What a Linux NFS mount's `acdirmax` is extended by: the margin [`MACOS_DIR_CACHE_WINDOW`]
-/// adds to smbfs's `dir_cache_max`, for the poll that must start after it.
+/// What a Linux NFS or cifs mount's directory attribute timeout is extended by: the margin
+/// [`MACOS_DIR_CACHE_WINDOW`] adds to smbfs's `dir_cache_max`, for the poll that must start
+/// after it.
 pub const NFS_DIR_CACHE_MARGIN: Duration = Duration::from_secs(5);
 
 /// A folder's directory cache as the ordering rule and the scans treat it.
@@ -37,6 +38,11 @@ pub struct DirCache {
     /// Whether each import scan first refreshes the listings it follows from
     /// (`crate::scan::refresh_listing`; best effort, it only speeds following).
     pub refresh: bool,
+    /// How long a lookup may keep answering "not found" for a path another server created,
+    /// where that is longer than the 12 s a missing project file is retried on any network
+    /// share (`crate::project_file::NETWORK_RETRY`): on a Linux NFS mount, `window` (a
+    /// negative lookup lasts until its directory's cached attributes time out).
+    pub negative_lookups: Option<Duration>,
 }
 
 impl Default for DirCache {
@@ -44,6 +50,7 @@ impl Default for DirCache {
         DirCache {
             window: DIR_CACHE_WINDOW,
             refresh: false,
+            negative_lookups: None,
         }
     }
 }
@@ -54,19 +61,25 @@ impl DirCache {
     /// Only a network share differs from [`DirCache::default`]:
     /// - mounted by macOS: [`MACOS_DIR_CACHE_WINDOW`], refreshed (every share: smbfs is the
     ///   measured case);
-    /// - a Linux NFS mount: its `acdirmax` plus [`NFS_DIR_CACHE_MARGIN`], never below
-    ///   [`DIR_CACHE_WINDOW`]. The client serves a directory's attributes from its cache
-    ///   for up to `acdirmax` (60 s by default, `actimeo` sets it, `noac` turns the cache
-    ///   off) and only a changed mtime or change attribute makes it drop its cached entries
-    ///   and listing (nfs(5), "Directory entry caching"), so another server's new segment
-    ///   can stay out of a listing that long. With close-to-open (`cto`, the default) an
-    ///   `opendir` revalidates the directory's attributes first (fs/nfs/dir.c
-    ///   `nfs_lookup_verify_inode`: `LOOKUP_OPEN` on a directory forces a GETATTR unless
-    ///   `nocto`), so a fresh listing is current; the rule does not rely on that kernel
-    ///   detail and waits the full window anyway, as on macOS. Under `nocto` nothing
-    ///   revalidates the listing, so scans refresh it: creating a file in the directory
-    ///   through this client returns the directory's new attributes, and a change attribute
-    ///   that moved by more than our own create drops the cached listing.
+    /// - a Linux NFS mount: how long it caches a directory's attributes
+    ///   ([`super::NfsCache::dir_attr_max`]: the larger of `acdirmin` and `acdirmax`, 60 s by
+    ///   default; `noac` turns the cache off) plus [`NFS_DIR_CACHE_MARGIN`], never below
+    ///   [`DIR_CACHE_WINDOW`]. Only a changed mtime or change attribute makes the client drop a
+    ///   directory's cached entries, listing and negative lookups (nfs(5), "Directory entry
+    ///   caching"), so another server's new segment can stay out of a listing, and a new
+    ///   directory out of a lookup made before it existed (measured: 60.1 s at the defaults),
+    ///   that long. With close-to-open (`cto`, the default) an `opendir` revalidates the
+    ///   directory's attributes first (fs/nfs/dir.c `nfs_lookup_verify_inode`: `LOOKUP_OPEN`
+    ///   on a directory forces a GETATTR unless `nocto`), so a fresh listing is current; the
+    ///   rule does not rely on that kernel detail and waits the full window anyway, as on
+    ///   macOS. Scans never refresh an NFS listing: under `nocto`, creating and removing a
+    ///   probe before each listing (once a second) kept another client's new file out of it
+    ///   for over 90 s, where a plain listing showed it in 1 s (spec §3.6, measured), so the
+    ///   refresh would defeat the window. `lookupcache=none` revalidates lookups, not
+    ///   listings, and changes nothing;
+    /// - a Linux cifs mount whose `acdirmax` (or `actimeo`) plus the margin exceeds
+    ///   [`DIR_CACHE_WINDOW`]: that, by mount.cifs(8)'s attribute cache (not measured; such a
+    ///   mount also warns `MOUNT_CACHE_UNSAFE`).
     pub fn on(kind: StorageKind, mount: &MountFacts, is_macos: bool) -> DirCache {
         if kind != StorageKind::Network {
             return DirCache::default();
@@ -75,12 +88,23 @@ impl DirCache {
             return DirCache {
                 window: MACOS_DIR_CACHE_WINDOW,
                 refresh: true,
+                negative_lookups: None,
             };
         }
-        match mount.nfs {
-            Some(nfs) if !nfs.acdirmax.is_zero() => DirCache {
-                window: (nfs.acdirmax + NFS_DIR_CACHE_MARGIN).max(DIR_CACHE_WINDOW),
-                refresh: !nfs.cto,
+        let window = |attr: Duration| (attr + NFS_DIR_CACHE_MARGIN).max(DIR_CACHE_WINDOW);
+        let negative = crate::project_file::NETWORK_RETRY;
+        match (mount.nfs, mount.cifs_acdirmax) {
+            (Some(nfs), _) if !nfs.dir_attr_max.is_zero() => {
+                let window = window(nfs.dir_attr_max);
+                DirCache {
+                    window,
+                    refresh: false,
+                    negative_lookups: (window > negative).then_some(window),
+                }
+            }
+            (_, Some(acdirmax)) => DirCache {
+                window: window(acdirmax),
+                ..DirCache::default()
             },
             _ => DirCache::default(),
         }

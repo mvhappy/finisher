@@ -278,7 +278,9 @@ impl SegmentStore for LocalFolder {
     }
 
     /// Judged by the folder, or by its parent when the folder itself is what the cache hides,
-    /// or by its grandparent when the parent is hidden too ([`missing_retry`]).
+    /// or by its grandparent when the parent is hidden too ([`missing_retry`], for as long as
+    /// [`network_retry`] says). Read at open, before the store exists, so the mount table is
+    /// read here.
     fn missing_file_retry(&self) -> (Duration, bool) {
         let root = &self.root;
         let abs = std::path::absolute(root).unwrap_or_else(|_| root.clone());
@@ -286,17 +288,18 @@ impl SegmentStore for LocalFolder {
             .ancestors()
             .take(3)
             .enumerate()
-            .find(|(_, a)| a.is_dir())
+            .find(|(_, a)| may_be_dir(a))
         else {
             return (Duration::ZERO, false);
         };
         #[cfg(any(test, feature = "test-hooks"))]
         if let Some(w) = crate::project_file::network_hook() {
-            return missing_retry(up, StorageKind::Network, true, w);
+            return missing_retry(up, StorageKind::Network, true, true, w);
         }
         let kind = storage_kind::detect(existing, None);
-        let slow = storage_kind::dir_cache(existing, kind).refresh;
-        missing_retry(up, kind, slow, crate::project_file::NETWORK_RETRY)
+        let cache = storage_kind::dir_cache(existing, kind);
+        let (window, deep) = network_retry(cache);
+        missing_retry(up, kind, cache.refresh, deep, window)
     }
 
     fn refresh_root(&self, left: &mut RootProbes) {
@@ -332,24 +335,52 @@ fn root_and_above(root: &Path) -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
     (abs, parent, grand)
 }
 
+/// Whether `path` is a directory, or might be: a stat that fails other than "not found" (or
+/// "not a directory") proves nothing missing (a share answering `EIO`, `ESTALE` or, from one
+/// test server, `EREMOTEIO` right after a failed lookup), so the read keeps retrying.
+pub(crate) fn may_be_dir(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(m) => m.is_dir(),
+        Err(e) => !matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
+    }
+}
+
 /// How long a missing project file is retried, and whether listings are refreshed meanwhile,
 /// when the nearest directory that exists is `up` levels above the folder (0: the folder, 1:
-/// its parent, 2: its grandparent) on storage `kind` (`slow_cache`:
+/// its parent, 2: its grandparent) on storage `kind` (`refresh`:
 /// [`storage_kind::DirCache::refresh`]); `window` is the network retry. On network storage a
 /// folder or a parent the client's cache hides is retried (spec 4 §3.4). A hidden parent is
-/// retried only where its grandparent's listing can be refreshed (macOS shares, whose cache
-/// hides a directory another host just made for up to 60 s: spec 4 §4.8 item 4, #58);
-/// anywhere else, and on any local disk, a missing parent is a typo and fails at once.
+/// retried only where the cache can hide it (`deep`): on macOS shares, whose cache hides a
+/// directory another host just made for up to 60 s, its grandparent's listing refreshed
+/// (spec 4 §4.8 item 4, #58), and on Linux NFS mounts, whose negative lookups hide it until
+/// the grandparent's attributes time out (#43); anywhere else, and on any local disk, a
+/// missing parent is a typo and fails at once.
 pub(crate) fn missing_retry(
     up: usize,
     kind: StorageKind,
-    slow_cache: bool,
+    refresh: bool,
+    deep: bool,
     window: Duration,
 ) -> (Duration, bool) {
     match (kind, up) {
-        (StorageKind::Network, 0 | 1) => (window, slow_cache),
-        (StorageKind::Network, 2) if slow_cache => (window, true),
+        (StorageKind::Network, 0 | 1) => (window, refresh),
+        (StorageKind::Network, 2) if deep => (window, refresh),
         _ => (Duration::ZERO, false),
+    }
+}
+
+/// How long a missing project file is retried on a network share whose directory cache is
+/// `cache`, and whether a hidden parent is too: a Linux NFS mount's negative lookups
+/// ([`storage_kind::DirCache::negative_lookups`]) hide the folder, and its parent, that long;
+/// elsewhere [`crate::project_file::NETWORK_RETRY`], a hidden parent only where the listing
+/// is refreshed (a macOS share).
+pub(crate) fn network_retry(cache: storage_kind::DirCache) -> (Duration, bool) {
+    match cache.negative_lookups {
+        Some(w) => (w, true),
+        None => (crate::project_file::NETWORK_RETRY, cache.refresh),
     }
 }
 

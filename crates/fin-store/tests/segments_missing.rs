@@ -120,6 +120,42 @@ fn a_server_that_cannot_restore_warns_once_its_waiting_persists() {
     );
 }
 
+/// A listing can miss a file for the folder's directory-cache window, so on a share whose
+/// window is longer than 60 s (a Linux NFS mount caching directory attributes for 120 s:
+/// 125 s) the warning waits the window out (spec §3.4, §3.6).
+#[test]
+fn on_a_share_with_a_long_directory_cache_the_warning_waits_it_out() {
+    use fin_store::storage_kind::{MountFacts, NfsCache, StorageKind};
+    let e = env();
+    let a = three_segments(&e);
+    a.close().unwrap();
+    remove_middle(&e);
+    let mut c = e.open("c");
+    c.set_test_storage_kind(StorageKind::Network);
+    c.set_test_mount(MountFacts {
+        nfs: Some(NfsCache {
+            dir_attr_max: std::time::Duration::from_secs(120),
+            cto: true,
+        }),
+        ..MountFacts::default()
+    });
+    let window = c.dir_cache().window.as_secs();
+    assert!(window > 60, "{window}");
+    e.poll(&mut c);
+    assert_eq!(c.status().waiting.len(), 1);
+    e.advance(61);
+    e.poll(&mut c);
+    assert_eq!(
+        warning(&c, "SEGMENTS_MISSING"),
+        None,
+        "a listing may still miss it"
+    );
+    e.advance(window - 61);
+    e.poll(&mut c);
+    let m = warning(&c, "SEGMENTS_MISSING").expect("the window waited out");
+    assert!(m.contains(&format!("over {window} s")), "{m}");
+}
+
 /// On a sync folder the holder waits 10 min before re-writing (its client may still be
 /// delivering the file; one written on two devices can come back as a conflict copy).
 #[test]
