@@ -96,11 +96,16 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The code-shaped literals of `text` before its first `#[cfg(test)]` module (they close files).
+/// The code-shaped literals of `text` before its first inline `#[cfg(test)]` module (they close
+/// files). An out-of-line `mod tests;` declaration does not end the scan.
 fn literals(text: &str) -> BTreeSet<String> {
-    let text = text
-        .find("#[cfg(test)]\nmod ")
-        .map_or(text, |at| &text[..at]);
+    let inline = text.match_indices("#[cfg(test)]\nmod ").find(|&(at, _)| {
+        text[at..]
+            .lines()
+            .nth(1)
+            .is_some_and(|l| l.trim_end().ends_with('{'))
+    });
+    let text = inline.map_or(text, |(at, _)| &text[..at]);
     text.split('"')
         .skip(1)
         .step_by(2)

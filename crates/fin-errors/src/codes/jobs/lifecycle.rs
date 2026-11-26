@@ -86,7 +86,7 @@ impl Details for JobNotFound {
 
 /// `JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is
 /// gone; `reason` `unknownGroup`, `groupClosed` or `shutDown`, `error` the host's words. A spawn
-/// so refused ends the job's attempt with it, hence the job relays' `job` and `asset`.
+/// so refused ends the job's attempt with it, hence the job relays' `job`, `asset` and `fix`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct JobhostState {
@@ -96,6 +96,8 @@ pub struct JobhostState {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobhostState {

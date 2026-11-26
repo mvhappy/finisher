@@ -3514,7 +3514,7 @@
     },
     "JobhostState": {
       "additionalProperties": false,
-      "description": "`JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is\ngone; `reason` `unknownGroup`, `groupClosed` or `shutDown`, `error` the host's words. A spawn\nso refused ends the job's attempt with it, hence the job relays' `job` and `asset`.",
+      "description": "`JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is\ngone; `reason` `unknownGroup`, `groupClosed` or `shutDown`, `error` the host's words. A spawn\nso refused ends the job's attempt with it, hence the job relays' `job`, `asset` and `fix`.",
       "properties": {
         "asset": {
           "type": [
@@ -3524,6 +3524,12 @@
         },
         "error": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "job": {
           "type": [

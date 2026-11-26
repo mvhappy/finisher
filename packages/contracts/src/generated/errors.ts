@@ -2208,7 +2208,7 @@ export interface HostGone {
 /**
  * `JOBHOST_STATE` (fin-node's job host): a call on a group or host the caller should know is
  * gone; `reason` `unknownGroup`, `groupClosed` or `shutDown`, `error` the host's words. A spawn
- * so refused ends the job's attempt with it, hence the job relays' `job` and `asset`.
+ * so refused ends the job's attempt with it, hence the job relays' `job`, `asset` and `fix`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "JobhostState".
@@ -2216,6 +2216,7 @@ export interface HostGone {
 export interface JobhostState {
   asset?: string | null;
   error: string;
+  fix?: string | null;
   job?: string | null;
   reason: string;
 }
@@ -5066,6 +5067,7 @@ export const jobTimeoutMatches: Same<typeof JobTimeoutSchema.Type, JobTimeout> =
 export const JobhostStateSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
 });
