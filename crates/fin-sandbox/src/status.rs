@@ -113,9 +113,15 @@ pub struct LauncherProbe {
 ///   hooks e2e step pass with it, and a blocking hook starts within #190's p95 of 100 ms under
 ///   the launcher (64.2 ms; the namespace path is #547). Hooks are mandatory (owner, 2026-11-23,
 ///   #425).
-/// - `agent` on Linux: the escape suite passes, finisherd's agent, hook and sandbox tests and the
-///   claude, hooks and sandbox e2e steps pass with it, once a confined session runs the user's
-///   toolchains under the home (owner answer O11, `profile::user_toolchains`; #551).
+/// - `agent` on Linux (2026-11-26, #551), once a confined session runs the user's toolchains
+///   under the home (owner answer O11, `profile::user_toolchains`): with it in `READY` on a
+///   kernel 7.0 host (Landlock, no unprivileged user namespace, `FIN_REQUIRE_LANDLOCK=1`),
+///   `cargo test -p fin-sandbox --features test-hooks` (199 passed, the Linux escape cases among
+///   them) and the e2e claude (manual and auto, both under the launcher), hooks and sandbox steps
+///   pass; finisherd's agent, hook and sandbox tests (180 files) and `exports-pin`: 4,260 passed,
+///   12 skipped, 2 failed outside the row (`agent-command-of`'s `analysis.get`, the branch's base
+///   lacking 8C Task 20a; `agent-rpc`'s start codes where the pinned Codex is present, #792).
+///   `pnpm sandbox:suite` was not re-run for it.
 /// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
 ///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
