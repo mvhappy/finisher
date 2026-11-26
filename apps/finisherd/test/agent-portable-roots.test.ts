@@ -15,7 +15,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { portableNameIn } from "../src/agent/portable-names.ts";
 import { folderRoot, libraryRoot, type MappedRoot, namingCandidates, rootBinding } from "../src/agent/portable-roots.ts";
@@ -32,7 +31,6 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { folderKeyOf } from "../src/media/linked-folders.ts";
 import { cardPath } from "./support/card-path.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { manualProbeClock } from "./support/probe-clock.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const F1 = "01hzx8k3q9v7m2n4p6r8s0t1w3";
@@ -51,8 +49,6 @@ let ruleStore: RuleStore;
 let mapped: MappedRoot[];
 let n = 0;
 const dirs = new Map<string, string>();
-let restoreClock: () => void;
-
 const session = (id: string, projectId: string) => ({ id, projectId, mode: "draft", role: "editor", harness: "codex" }) as unknown as Session;
 const S1 = session("S1", "P1");
 const S2 = session("S2", "P2");
@@ -61,7 +57,6 @@ const folder = (id: string, ...parts: string[]) => folderRoot({ id, root: join(r
 const library = (id: string, state = "online", volume = "v1", ...parts: string[]) => libraryRoot({ id, root: join(realDir, ...parts), rootKey: folderKeyOf(join(realDir, ...parts)), volume: { key: volume }, state });
 
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "portable-roots-"));
   realDir = realpathSync.native(dir);
   serverData = join(dir, "server-data");
@@ -84,7 +79,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });

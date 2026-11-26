@@ -22,8 +22,8 @@ export interface RulesFileUse {
 export const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
 const name = (u: RulesFileUse) => u.file ?? RULES_FILE;
-const unreadable = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} cannot be read`, { field: u.field, reason: "unreadable" }, `fix or remove ${name(u)}${u.instead}`);
-const notRegular = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} is not a regular file (a symlink, a folder or a FIFO)`, { field: u.field, reason: "notRegular" }, `replace ${name(u)} with a plain file${u.instead}`);
+export const unreadable = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} cannot be read`, { field: u.field, reason: "unreadable" }, `fix or remove ${name(u)}${u.instead}`);
+export const notRegular = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} is not a regular file (a symlink, a folder or a FIFO)`, { field: u.field, reason: "notRegular" }, `replace ${name(u)} with a plain file${u.instead}`);
 /** `INVALID_REQUEST {reason: fileFull}`: the file is (or would be) past `RULES_FILE_MAX`. */
 export const fileFull = (u: RulesFileUse, would = false) =>
   finError("INVALID_REQUEST", `${name(u)} ${would ? "would pass" : "is larger than"} ${RULES_FILE_MAX} bytes`, { field: u.field, reason: "fileFull" }, `remove rules from the file${u.instead}`);

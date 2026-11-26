@@ -20,11 +20,6 @@ import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts"
 import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
-
-// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
-// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
-holdProbeClock();
 
 const WIN = process.platform === "win32";
 /** This host's platform: the guard's path functions and the real file system agree (PC run at 3963230d). */

@@ -15,12 +15,16 @@
 //   `--project`, are checked before `fin` starts (the same confinement `fin` applies itself under
 //   an agent credential, §5.6). What it cannot read is refused, and without the index nothing
 //   runs: the tool fails closed in front of `fin`'s own check.
+// - **No host path back (#212):** the stderr tail and all a failed `fin` printed (its error JSON,
+//   other JSON, text) are scrubbed (`fin-scrub.ts`): the workspace and the project folder become
+//   relative to the workspace; server data and any other absolute path become `<path>`.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { NEVER_PASSED } from "../../env.ts";
 import { finError } from "../../errors.ts";
+import { finScrubber, scrubFinStdout, scrubRoots, scrubTail } from "./fin-scrub.ts";
 import { causeOf } from "./path-free.ts";
 import type { ToolOutcome } from "../runtime-deps.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
@@ -50,6 +54,8 @@ export interface SessionEnv {
   readonly index?: FinIndex;
   /** Compare paths case-insensitively (default: Windows and macOS). */
   readonly fold?: boolean;
+  /** Server data: a folder `fin`'s failures may name (its endpoint, `FIN_SERVER`, is one too), never shown to the model. */
+  readonly serverData?: string;
 }
 
 /** One flag of a command: its spellings and how many values it takes (`null`: an open count). */
@@ -367,6 +373,8 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     await checkProject(parsed.project, env.cwd, env.roots[1], fold);
     await checkPaths(parsed.paths, env.cwd, env.roots, fold);
   }
+  const server = { ...(env.serverData === undefined ? {} : { data: env.serverData }), ...(env.env["FIN_SERVER"] === undefined ? {} : { endpoint: env.env["FIN_SERVER"] }) };
+  const scrub = finScrubber(await scrubRoots(env.cwd, env.roots?.[1], server));
   // Checked right before the spawn: an interrupt during the checks above starts nothing.
   if (env.signal?.aborted) throw finError("SESSION_INTERRUPTED", "the fin call was stopped before it started", {});
   const timeoutMs = env.timeoutMs ?? TOOL_TIMEOUT_MS;
@@ -384,6 +392,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     let outBytes = 0;
     let cut = false;
     let err = Buffer.alloc(0);
+    let errCut = false;
     let timedOut = false;
     let aborted = false;
     child.stdout!.on("data", (b: Buffer) => {
@@ -396,7 +405,10 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     });
     child.stderr!.on("data", (b: Buffer) => {
       err = Buffer.concat([err, b]);
-      if (err.length > 4 * STDERR_TAIL) err = err.subarray(err.length - STDERR_TAIL);
+      if (err.length > 4 * STDERR_TAIL) {
+        err = err.subarray(err.length - STDERR_TAIL);
+        errCut = true;
+      }
     });
     child.stdin!.on("error", () => {});
     child.stdin!.end(call.stdin ?? "");
@@ -422,7 +434,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       env.signal?.removeEventListener("abort", onAbort);
-      const stderr = err.subarray(Math.max(0, err.length - STDERR_TAIL)).toString("utf8");
+      const stderr = err.length === 0 ? "" : scrubTail(err, errCut, STDERR_TAIL, scrub);
       const tail = stderr === "" ? {} : { stderrTail: stderr };
       if (timedOut || aborted) {
         const e = timedOut
@@ -430,7 +442,7 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
           : finError("SESSION_INTERRUPTED", "the fin call was stopped", {});
         return done({ ok: false, output: { exit: code, signal, error: { code: e.code, message: e.message, details: e.details, ...(e.fix ? { fix: e.fix } : {}) }, ...tail } });
       }
-      const stdout = parseOut(Buffer.concat(out).toString("utf8"));
+      const stdout = scrubFinStdout(parseOut(Buffer.concat(out).toString("utf8")), code !== 0, scrub);
       done({ ok: code === 0, output: { exit: code, ...(signal === null ? {} : { signal }), stdout, ...(cut ? { stdoutTruncated: true } : {}), ...tail } });
     });
   });

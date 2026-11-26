@@ -1,7 +1,9 @@
 // The catalog's size per file with the FTS `dir` column (plan 5D Task 7a, Decision 23): a
 // generated 100k-file tree in 5k directories, scanned through batch files and probed, must
-// stay ≤ 1 KiB per file; otherwise directory tokens move to a `dirnames` table. The figure
-// and the throughput are printed for the 5D budget record in spec 5.
+// stay ≤ 1 KiB per file with real `fp2` fingerprints (#643: stored as tagged BLOBs,
+// `core/fp-store.ts`, to stay within it). The figure and the throughput are printed for the 5D
+// budget record in spec 5.
+import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { ScanBatch, ScanEntry } from "@finisher/core-types";
@@ -63,10 +65,13 @@ function batches(): ScanBatch[] {
   return out;
 }
 
+/** A real `fp2:` fingerprint's shape: the tag and 64 hex of a BLAKE3 digest (here SHA-256). */
+const fingerprint = (i: number): string => `fp2:${createHash("sha256").update(String(i)).digest("hex")}`;
+
 /** A probe as fin-probe answers for a typical camera MP4. */
 const probe = (i: number) => ({
   kind: "media",
-  fingerprint: `fp2:${i.toString(16).padStart(32, "0")}`,
+  fingerprint: fingerprint(i),
   size: 1_000_000 + i,
   media: {
     container: "mp4",

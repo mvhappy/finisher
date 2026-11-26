@@ -1,7 +1,9 @@
 //! Compaction (sub-project 4 spec §3.9): many small segments of a branch become a few packs
 //! that hold the same records byte for byte, so history is kept whole. Compaction is the only
-//! code that deletes files from the project folder, and what it deletes may be another
-//! machine's only copy of history, so every step re-checks, from a fresh read, what it acts on.
+//! code that deletes files under `.finisher/` (the other delete in the project folder is
+//! fin-node's sweep of unreferenced `assets/matte-*.mp4`, #363, which never touches history),
+//! and what it deletes may be another machine's only copy of history, so every step
+//! re-checks, from a fresh read, what it acts on.
 //!
 //! # When ([`run`]; `tick` calls it on every poll, [`Store::compact`] on demand)
 //!

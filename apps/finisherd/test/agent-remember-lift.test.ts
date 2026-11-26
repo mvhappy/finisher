@@ -13,7 +13,7 @@ import { manualClock } from "../src/agent/clock.ts";
 import { commandNaming } from "../src/agent/command-of.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
-import { remember, removeRemembered } from "../src/agent/remember.ts";
+import { rememberNow, removeRemembered } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
 import { listed } from "../src/agent/rules-rpc.ts";
@@ -452,7 +452,7 @@ describe("remembered allows through command aliases", () => {
     expect(store.get("01REMEMBEREDL0000000000000")?.command).toBe("clip.put");
   });
 
-  test("a listed rule says when its command is an old name, and the console shows it", () => {
+  test("a listed rule says when its command is an old name, and the console shows it", async () => {
     const at = (command: string) => listed({ id: command, effect: "deny", command, layer: "user", source: "settings.json", createdAt: 0 }, true, false, naming);
     expect(at("clip.put")).toMatchObject({ renamed: { to: "item.insert", state: "live" }, oldNamesOnly: true });
     expect(at("clip.place")).toMatchObject({ renamed: { to: "item.insert", state: "retired" } });
@@ -501,7 +501,7 @@ describe("the remembered file across servers (#678)", () => {
     return {
       ruleStore,
       rules,
-      remember: (command: string, decision: "allow" | "deny") => remember(deps, card(command), decision, "project", PERSON).rule,
+      remember: async (command: string, decision: "allow" | "deny") => (await rememberNow(deps, card(command), decision, "project", PERSON)).rule,
       decide: (command: string) => {
         const l = rules.layers({ projectIds: [P] });
         return new RuleSet(l.rules, l.lifts).decide([command], undefined, NOTHING_RESOLVED).effect;
@@ -513,15 +513,15 @@ describe("the remembered file across servers (#678)", () => {
   const rulesFile = () => join(proj, "finisher.rules.json");
   const rememberedFile = () => join(proj, "finisher.remembered.json");
 
-  test("a project remember leaves finisher.rules.json's bytes and rulesHash as they were; the trust still holds", () => {
+  test("a project remember leaves finisher.rules.json's bytes and rulesHash as they were; the trust still holds", async () => {
     const A = serverAt("A");
     writeFileSync(rulesFile(), JSON.stringify({ rules: [{ id: "p.deny", effect: "deny", command: "render" }] }));
     const bytes = readFileSync(rulesFile());
     A.trustNow();
     const hash = A.rules.project(P).rulesHash;
     A.ask("checkpoint");
-    const allow = A.remember("checkpoint", "allow");
-    A.remember("export", "deny");
+    const allow = await A.remember("checkpoint", "allow");
+    await A.remember("export", "deny");
     expect(readFileSync(rulesFile()).equals(bytes)).toBe(true);
     expect(A.rules.project(P)).toMatchObject({ status: "trusted", rulesHash: hash });
     expect(A.ruleStore.trustOf(P)!.rulesHash).toBe(hash);
@@ -530,15 +530,15 @@ describe("the remembered file across servers (#678)", () => {
     expect([A.decide("checkpoint"), A.decide("export"), A.decide("render")]).toEqual(["allow", "deny", "deny"]);
   });
 
-  test("another server with a trust row applies the remembered deny without re-trusting; without one nothing applies; the allow lifts nothing there", () => {
+  test("another server with a trust row applies the remembered deny without re-trusting; without one nothing applies; the allow lifts nothing there", async () => {
     const A = serverAt("A");
     const B = serverAt("B");
     writeFileSync(rulesFile(), JSON.stringify({ rules: [{ id: "p.deny", effect: "deny", command: "render" }] }));
     A.trustNow();
     B.trustNow();
     const bTrust = B.ruleStore.trustOf(P);
-    A.remember("export", "deny");
-    A.remember("checkpoint", "allow");
+    await A.remember("export", "deny");
+    await A.remember("checkpoint", "allow");
     // B: trusted before the remember, still trusted (same hash), and the deny applies.
     expect(B.ruleStore.trustOf(P)).toEqual(bTrust);
     expect(B.rules.project(P).status).toBe("trusted");
@@ -556,7 +556,7 @@ describe("the remembered file across servers (#678)", () => {
     expect(C.rules.project(P).remembered).toMatchObject({ applies: false });
   });
 
-  test("a record names its file: a legacy allow's proves nothing in the remembered file, a remembered one's nothing in the rules file", () => {
+  test("a record names its file: a legacy allow's proves nothing in the remembered file, a remembered one's nothing in the rules file", async () => {
     const A = serverAt("A");
     A.ask("export");
     A.ask("checkpoint");
@@ -571,19 +571,19 @@ describe("the remembered file across servers (#678)", () => {
     A.trustNow();
     expect(A.decide("export")).toBe("ask");
     // A remembered allow copied into the trusted rules file lifts nothing there either.
-    const rule = A.remember("checkpoint", "allow");
+    const rule = await A.remember("checkpoint", "allow");
     writeFileSync(rulesFile(), JSON.stringify({ rules: [{ id: rule.id, effect: "allow", command: "checkpoint" }] }));
     writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [] }));
     A.trustNow();
     expect(A.decide("checkpoint")).toBe("ask");
   });
 
-  test("a hand revocation of a remembered allow sticks at this server's next read, whatever the rules file holds", () => {
+  test("a hand revocation of a remembered allow sticks at this server's next read, whatever the rules file holds", async () => {
     const A = serverAt("A");
     A.ask("checkpoint");
     writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
     A.trustNow();
-    const rule = A.remember("checkpoint", "allow");
+    const rule = await A.remember("checkpoint", "allow");
     const line = { id: rule.id, effect: "allow", command: "checkpoint" };
     const bytes = readFileSync(rememberedFile());
     // (b) A rules file that is not JSON does not stop the revocation.
@@ -597,7 +597,7 @@ describe("the remembered file across servers (#678)", () => {
     B.ask("checkpoint");
     writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
     B.trustNow();
-    const r2 = B.remember("checkpoint", "allow");
+    const r2 = await B.remember("checkpoint", "allow");
     const bytes2 = readFileSync(rememberedFile());
     writeFileSync(rulesFile(), JSON.stringify({ rules: [{ id: r2.id, effect: "allow", command: "checkpoint" }] }));
     expect(B.rules.project(P).status).toBe("changed");
@@ -609,7 +609,7 @@ describe("the remembered file across servers (#678)", () => {
     expect(line.id).toBe(rule.id);
   });
 
-  test("removing a rules-file allow by id through the remembered file is refused and changes nothing; a newer remembered file too", () => {
+  test("removing a rules-file allow by id through the remembered file is refused and changes nothing; a newer remembered file too", async () => {
     const A = serverAt("A");
     A.ask("export");
     const legacy = { id: "01LEGACY0000000000000000000", effect: "allow", command: "export" };
@@ -626,7 +626,7 @@ describe("the remembered file across servers (#678)", () => {
     const broken: Array<() => void> = [() => writeFileSync(rememberedFile(), JSON.stringify({ version: 2, rules: [] }))];
     if (process.platform !== "win32") broken.push(() => symlinkSync(target, rememberedFile()));
     for (const make of broken) {
-      const rule = A.remember("checkpoint", "allow");
+      const rule = await A.remember("checkpoint", "allow");
       const bytes = readFileSync(rememberedFile());
       writeFileSync(target, bytes);
       rmSync(rememberedFile());
@@ -641,13 +641,13 @@ describe("the remembered file across servers (#678)", () => {
     }
     // Unknown anywhere: nothing removed, nothing forgotten.
     expect(removeRemembered(deps, P, "01NOPE")).toEqual({ removed: false });
-    const rule = A.remember("checkpoint", "allow");
+    const rule = await A.remember("checkpoint", "allow");
     expect(A.decide("checkpoint")).toBe("allow");
     expect(removeRemembered(deps, P, rule.id)).toEqual({ removed: true });
     expect(A.decide("checkpoint")).toBe("ask");
   });
 
-  test("a hand-written allow in the remembered file lifts nothing; a legacy remembered allow in finisher.rules.json still lifts", () => {
+  test("a hand-written allow in the remembered file lifts nothing; a legacy remembered allow in finisher.rules.json still lifts", async () => {
     const A = serverAt("A");
     A.ask("checkpoint");
     A.ask("export");
@@ -659,7 +659,7 @@ describe("the remembered file across servers (#678)", () => {
     expect(A.decide("checkpoint")).toBe("ask");
     expect(A.decide("export")).toBe("allow");
     // Trusting again keeps the legacy record (the rules file holds it) and a remembered file's (#678).
-    const rule = A.remember("checkpoint", "allow");
+    const rule = await A.remember("checkpoint", "allow");
     A.trustNow();
     expect([A.decide("checkpoint"), A.decide("export")]).toEqual(["allow", "allow"]);
     expect(A.ruleStore.proves({ ...rule, createdAt: 0 }, P)).toBe(true);
@@ -673,7 +673,7 @@ describe("the remembered file across servers (#678)", () => {
 });
 
 describe("agent migration 0017 (#678 review)", () => {
-  test("agent_remembered gains the file a project record belongs to; rows before it are the rules file's", () => {
+  test("agent_remembered gains the file a project record belongs to; rows before it are the rules file's", async () => {
     const db = new DatabaseSync(":memory:");
     for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 17)) m.up(db);
     const insert = (ruleId: string) => db.prepare("INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt) VALUES (?, 'project', 'P', NULL, 'allow', 'checkpoint', 'A', 1)").run(ruleId);

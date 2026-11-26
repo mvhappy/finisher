@@ -5,6 +5,7 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { matchExpression, queryTerms } from "../fts.ts";
 import { CatalogFailure } from "../protocol.ts";
+import { fpText } from "./fp-store.ts";
 
 /** At most this many terms, and this many characters, in a query: more is `SEARCH_QUERY_INVALID`. */
 export const MAX_TERMS = 16;
@@ -123,7 +124,7 @@ function filters(a: SearchArgs): { sql: string[]; params: Array<string | number>
   return { sql, params };
 }
 
-const COLS = "f.id, f.dirId, f.nameNfc, f.relKey, f.kind, f.size, f.durationMs, f.width, f.height, f.fp, f.state, f.collision, f.lastChange";
+const COLS = `f.id, f.dirId, f.nameNfc, f.relKey, f.kind, f.size, f.durationMs, f.width, f.height, ${fpText("f.fp")} AS fp, f.state, f.collision, f.lastChange`;
 
 /**
  * Where an empty query resumes: after `(lastChange, id)` of this library's last hit on the

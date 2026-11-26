@@ -24,7 +24,7 @@ import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
 import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
-import { localFrameReader } from "./builtin/tool-images.ts";
+import { ruledFrameReader } from "./builtin/frame-rules.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
@@ -276,9 +276,11 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
-    // `agents.frames` (#359) covers the built-in loop only until the CLI follow-up.
+    // `agents.frames` (#359, #365): what withholding frames cannot stop in a CLI session (spec §4.4).
     if (framesOffAnywhere(serverData) && (settings.claudeCode.enabled || settings.codex.enabled)) {
-      log("agents.frames withholds frames from the built-in agent only: Claude Code and Codex sessions still read frames themselves");
+      log(
+        "agents.frames withholds frames for some projects: their Claude Code sessions are denied Read of image files under the project's workspace/, Codex runs without view_image, and both are told why; best effort: the CLI's shell can still print an image file's bytes (base64, cat), an image read before frames were withheld is replayed on resume, managed settings (allowManagedPermissionRulesOnly) override the rules, and the user's own MCP servers, skills and plugins are not covered",
+      );
     }
     const prices = new OpenRouterPrices(join(serverData, "agents", "openrouter-models.json"), core.clock);
     let catalogue: Catalogue;
@@ -355,12 +357,17 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
     const roots = d.roots === undefined ? {} : { roots: d.roots };
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots, log });
+    // A rule naming `where.costOver` is said at start, and once per load after (#185): it fails closed, never silently.
+    rules.sayUnknownWhere();
+    // The provider permissions before the adapters: the built-in frame reader is decided by them too (#570).
+    const permissions = providerPermissions({ rules, dirOf });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
-    const toolRules = (sessionId: string) => {
+    const toolRules = async (sessionId: string) => {
       try {
         const s = core.store.get(sessionId);
-        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s }).rules);
+        // The project's files read off the event loop (#530); late, they count none (advisory only).
+        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s, files: await rules.prefetch({ session: s }) }).rules.filter((r) => r.id !== "project.unreadable"));
       } catch (e) {
         log(`agent rules: the rulesAdvisory count could not be read: ${e instanceof Error ? e.message : String(e)}`);
         return 0;
@@ -371,7 +378,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       "builtin",
       BuiltinAdapter({
         gateway,
-        frames: localFrameReader((projectId) => d.registry.dirOf(projectId)),
+        // In the read path-rule family (#570, `builtin/frame-rules.ts`).
+        frames: ruledFrameReader((projectId) => d.registry.dirOf(projectId), { permissions, session: (id) => core.store.get(id) }),
         sendFrames: (projectId) => framesPolicy(serverData, projectId),
         catalogue,
         finPath,
@@ -421,7 +429,6 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const hookWiring = buildHooks({ config: hooks, plugins, serverData: realData, audit: d.audit, log, credentials: core.credentials.base, sessions: core.store, process: hookProcess, naming, ...(d.options?.hooks === undefined ? {} : { options: d.options.hooks }) });
     yield* Effect.addFinalizer(() => Effect.promise(() => hookWiring.close()));
     const key = approvalKey(serverData);
-    const permissions = providerPermissions({ rules, dirOf });
     // The approvals need the runtime (their nodes, answers): made after it, looked up late.
     let approvals: AgentApprovals | undefined;
     const requests = new ProviderRequests({ permissions, approvals: () => approvals, key, consume: (id) => core.store.consumeApproval(id), attribution });
@@ -456,6 +463,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
         builtin: builtinExecutor({
           finPath,
           projectDirOf: d.registry.dirOf,
+          serverData,
           ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }),
           permissions,
           approvals: () => approvals,

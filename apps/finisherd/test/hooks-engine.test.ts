@@ -502,6 +502,37 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect(readdirSync(join(f.serverData, "hooks", "run"))).toEqual([]);
   });
 
+  test("plugin_rows_changed_during_resolution_are_not_kept (#192 review): a stand-in listed as a folder went is not kept under the key read before", async () => {
+    const f = fixture();
+    let gone = false;
+    let vanish = true;
+    let resolves = 0;
+    // The folder goes right after the key's digest is read, before the rows are.
+    const digest = () => {
+      const d = gone ? "p@1:active:storeMissing" : "p@1:active";
+      if (vanish) {
+        vanish = false;
+        gone = true;
+      }
+      return d;
+    };
+    const rows = () => (resolves++, [{ plugin: "p", event: "PreMerge" as const, handler: gone ? ".manifest" : "gate" }]);
+    const ran: string[] = [];
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: rows });
+    const e = engine(f, { config, plugins: { run: async (h) => (ran.push(h.id), { reply: "allow" }), digest } });
+    await fire(e, "PreMerge");
+    expect(ran).toEqual([".manifest"]);
+    // Reinstalled with the same tree: the digest is the one read before, and the guard itself runs.
+    gone = false;
+    await fire(e, "PreMerge");
+    expect(ran).toEqual([".manifest", "gate"]);
+    // Kept now: a further dispatch resolves nothing again.
+    const before = resolves;
+    await fire(e, "PreMerge");
+    expect(ran.at(-1)).toBe("gate");
+    expect(resolves).toBe(before);
+  });
+
   test("a rejected run is a failure under onTimeout, not a defect", async () => {
     const f = fixture();
     const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: () => f.dir, plugins: () => [{ plugin: "p", event: "PreMerge", handler: "h" }, { plugin: "p", event: "SessionStart", handler: "u" }] });

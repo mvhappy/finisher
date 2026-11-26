@@ -52,8 +52,10 @@
 //   relative path in the project folder as the store resolves it; a call adding none is 0
 //   bytes; **a size that cannot be known holds**, failing closed: only `deny` and `ask` rules
 //   are ever evaluated), `minutesOver` (a render's output minutes, from its payload:
-//   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold). **Inert until its source
-//   exists:** `costOver` (no per-call cost estimate yet; a condition with no value never holds).
+//   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold). **No source yet:** `costOver`
+//   (no per-call cost estimate, #185, `rules-unknown-where.ts`): refused on write, and a read
+//   rule's holds, failing closed as an unknown size: a `deny` or `ask` applies to every call its
+//   other conditions hold for; an `allow` never fires (none decides; the gc lift skips it).
 // - **Outcomes.** `deny` is `RULE_DENIED {rule, layer}` (exit 7). `ask` names the command, rule
 //   and layer for the chain's ask: a session with an active run gets a durable card and
 //   `APPROVAL_PENDING` (exit 8, `approvals.ts`), anything else 5A's `APPROVAL_REQUIRED`.
@@ -110,9 +112,9 @@ export function holds(w: RuleWhere | undefined, session: Session | undefined, r:
     if (id === undefined || !r.branches.includes(id)) return false;
   }
   const over = (limit: number | undefined, value: number | undefined) => limit === undefined || (value !== undefined && value > limit);
-  // Unknown bytes hold (fail closed); unknown minutes and cost do not (inert, module docs).
-  const bytes = w.bytesOver === undefined || r.bytes === undefined || r.bytes > w.bytesOver;
-  return bytes && over(w.minutesOver, r.minutes) && over(w.costOver, r.costMicros);
+  // Unknown bytes and cost hold (fail closed); unknown minutes do not (module docs).
+  const failClosed = (limit: number | undefined, value: number | undefined) => limit === undefined || value === undefined || value > limit;
+  return failClosed(w.bytesOver, r.bytes) && over(w.minutesOver, r.minutes) && failClosed(w.costOver, r.costMicros);
 }
 
 /** Where a remembered allow was given: its project, and its session when session-scoped. */

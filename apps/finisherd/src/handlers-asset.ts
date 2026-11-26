@@ -23,6 +23,8 @@ import type { ChainProjects } from "./chain/resolve.ts";
 import { finError } from "./errors.ts";
 import { requireAbsolute } from "./paths.ts";
 import type { SvgChecks } from "./media/svg-check.ts";
+import { MEDIA_PROBE_WAIT_MS, type MediaProbeWorker } from "./media/probe-worker.ts";
+import { deadlineIn } from "./media/deadline.ts";
 import { type TemplateChecks, templateUnchecked } from "./media/template-check.ts";
 import { locationOf } from "./media/roots.ts";
 import type { ProbedFile, VettedOriginals } from "./media/vetted.ts";
@@ -45,6 +47,10 @@ export interface AssetProbeDeps {
   readonly vetted?: Pick<VettedOriginals, "noteProbe">;
   /** 7G Task 10: placing a workspace file (`place: true`); absent: every file is linked. */
   readonly place?: PlaceDeps;
+  /** MEDIAIO-2 part 2: the cold `media.probe` of a file over the in-process sample limit; absent: that limit's `MEDIA_LIMIT` stands. */
+  readonly mediaProbes?: MediaProbeWorker;
+  /** The deadline of a probe that may hand off (tests); default [`MEDIA_PROBE_WAIT_MS`]. */
+  readonly mediaProbeWaitMs?: number;
 }
 
 const noChecks = (fingerprint: string): FinError =>
@@ -117,7 +123,10 @@ export function assetProbe(
   // The probe of `file` for `who`, with a stage of its own for the check workers.
   const probedWithStage = (who: Principal | undefined, file: string): Effect.Effect<Probe, FinError> => {
     const stage = as === "matte" ? undefined : stager?.stagePath();
-    const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage), (p) => checked(p, stage, file)), pinned);
+    // One deadline over the in-process probe (its wait for a parse permit) and a worker probe
+    // after it (review S2): the wait `fin` reads `asset.probe` with.
+    const worker = deps.mediaProbes === undefined ? undefined : { probes: deps.mediaProbes, deadline: deadlineIn(deps.mediaProbeWaitMs ?? MEDIA_PROBE_WAIT_MS) };
+    const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage, worker), (p) => checked(p, stage, file)), pinned);
     return stage === undefined || stager === undefined ? run : Effect.ensuring(run, Effect.promise(() => stager.discard(stage)));
   };
   // The probe joins the ledger, and its answer names where the file is (arch D40).

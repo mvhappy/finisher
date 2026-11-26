@@ -21,6 +21,7 @@ pub mod names;
 mod names_cli_gen;
 mod names_details;
 pub mod names_jobs;
+mod names_jobs_gen;
 pub mod names_media;
 pub mod names_rpc;
 mod names_rpc_gen;

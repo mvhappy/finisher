@@ -15,7 +15,6 @@ import { subjectOf } from "../src/agent/approvals.ts";
 import { portableNameIn } from "../src/agent/portable-names.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import type { PathEnv } from "../src/agent/cli-kernel.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { rememberAnswer } from "../src/agent/remember.ts";
@@ -26,7 +25,6 @@ import { AgentStore } from "../src/agent/store.ts";
 import { NO_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { manualProbeClock } from "./support/probe-clock.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
@@ -39,14 +37,11 @@ let control: ControlStore;
 let ruleStore: RuleStore;
 let n = 0;
 const dirs = new Map<string, string>();
-let restoreClock: () => void;
-
 const session = (id: string, projectId: string) => ({ id, projectId, mode: "draft", role: "editor", harness: "codex" }) as unknown as Session;
 const S1 = session("S1", "P1");
 const sessions = new Map([S1].map((s) => [s.id, s]));
 
 beforeEach(() => {
-  restoreClock = useProbeClock(manualProbeClock().clock);
   dir = mkdtempSync(join(tmpdir(), "portable-ws-res-"));
   const serverData = join(dir, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -65,7 +60,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  restoreClock();
   await control.close();
   rmSync(dir, { recursive: true, force: true });
 });

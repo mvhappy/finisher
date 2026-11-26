@@ -177,6 +177,8 @@ describe("pools", () => {
       { name: "gpu", size: 1, used: 0, stuck: false },
       { name: "hwenc", size: 2, used: 0, stuck: false },
       { name: "net", size: 4, used: 0, stuck: false },
+      // MEDIAIO-2 part 2: the cold `media.probe` workers, two at a time.
+      { name: "probe", size: 2, used: 0, stuck: false },
     ]);
     expect(defaultPools(1).size("cpu")).toBe(1);
     const p = makePools({ cpu: 2, gpu: 1 });

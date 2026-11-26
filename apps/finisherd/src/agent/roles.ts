@@ -14,7 +14,8 @@
 //   source `role:<name>`, `createdAt` 0 (bundled data has no creation time). A role `allow`
 //   never overrides another layer's `ask` or `deny` (evaluation, `rules.ts`), so it cannot widen;
 //   a literal `allow` naming a human-only scope is refused here as an obvious authoring mistake
-//   (scopes gate on their own).
+//   (scopes gate on their own). A rule naming `where.costOver` is refused (`notSupported`, #185:
+//   no per-call cost estimate yet, `rules-unknown-where.ts`): a shipped role never holds one.
 // - **Tools.** `tools.allow` is the allow-set of tool names: the built-in agent's (`fin`,
 //   `workspace_*`) and the Claude Code vocabulary 7D builds `--tools` from (the CLI enables
 //   exactly the named tools it maps, plan 7D Decision 2; a tool a newer CLI adds stays off). A
@@ -28,6 +29,7 @@ import { Mode, type Harness, Rule, RuleCommand, RuleEffect, RuleWhere, type Budg
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
 import { NEVER_SESSION_SCOPES } from "./credentials.ts";
+import { roleCostOverReason, unknownWhereOf } from "./rules-unknown-where.ts";
 
 export interface Role {
   readonly name: string;
@@ -131,6 +133,7 @@ function decodeRole(raw: unknown, file: string): Role {
     if (x.effect === "allow" && [...NEVER_SESSION_SCOPES].some((s) => x.command === s || x.command.startsWith(`${s}.`))) {
       invalid(file, `rules[${i}].command`, `a role cannot allow ${x.command}: no session may hold it`);
     }
+    if (unknownWhereOf(x.where) !== undefined) invalid(file, `rules[${i}].where.costOver`, roleCostOverReason(x.id));
   });
   const rules: Rule[] = r.rules.map((x) => ({ ...x, layer: "role", source: `role:${r.name}`, createdAt: 0 }));
   return { ...r, rules } as Role;

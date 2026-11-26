@@ -80,8 +80,9 @@ pub fn agent_wait() -> Duration {
 }
 
 /// The read timeout of a call the server holds for its own wait (CLI-3): `media.look`,
-/// `media.probeDeep`, `asset.reprobe --deep`, `asset.probe` (an SVG or a template is checked by a
-/// job; the server sniffs it, so every probe may be one), a `tx.commit` adding a template (the
+/// `media.probeDeep`, `asset.reprobe` (`--deep`: the deep probe's wait; else a file over the
+/// in-process sample limit is probed by a job), `asset.probe` (an SVG or a template is checked by a
+/// job, and so is a media file over that limit; the server sniffs it, so every probe may be one), a `tx.commit` adding a template (the
 /// commit gate checks its file first, 6D Decision 27) and `media.capabilities`: the server's wait
 /// plus [`slack`]. Each server wait is one deadline over every phase of the call (the capability
 /// answer a look or deep probe waits for first, a second SVG check run; finisherd's
@@ -93,6 +94,8 @@ pub fn held(tag: &str, payload: &Value) -> Option<Duration> {
         "media.look" => w.look,
         "media.probeDeep" => w.probe_deep,
         "asset.reprobe" if payload["deep"] == Value::Bool(true) => w.probe_deep,
+        // A file over the in-process sample limit is probed by a job (MEDIAIO-2 part 2).
+        "asset.reprobe" => w.svg_check,
         "asset.probe" => w.svg_check,
         "tx.commit" if adds_template(payload) => w.svg_check,
         "media.capabilities" => w.capabilities,
@@ -162,7 +165,11 @@ mod tests {
             held("asset.reprobe", &json!({ "deep": true })),
             Some(ms(w.probe_deep) + slack())
         );
-        assert_eq!(held("asset.reprobe", &json!({})), None);
+        // Its file may be probed by a `media.probe` job (MEDIAIO-2 part 2).
+        assert_eq!(
+            held("asset.reprobe", &json!({})),
+            Some(ms(w.svg_check) + slack())
+        );
         assert_eq!(
             held("asset.probe", &json!({})),
             Some(ms(w.svg_check) + slack())

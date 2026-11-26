@@ -80,7 +80,7 @@ import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-mark
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
-import { refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
 import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
@@ -122,6 +122,8 @@ interface Prepared {
   readonly workspace: string;
   /** A session's workspace as configured, unresolved (`SessionSandbox.workspaceGiven`, #374); a host sandbox's has none. */
   readonly workspaceGiven?: string;
+  /** `workspace/shared/` resolved (`SessionSandbox.shared`); a host sandbox's has none. */
+  readonly shared?: string;
   /** Where a process may start (at any depth). */
   readonly roots: readonly string[];
   readonly input: AgentInput;
@@ -190,7 +192,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           if (sid === null) throw finError("SANDBOX_UNAVAILABLE", "no SID for the project's container", { profile: "agent", os, need: "the project's container SID" });
           deps.allowPipe(sid);
         };
-        return { env, workspace, workspaceGiven: join(dir, "workspace", s.id), roots: [workspace, shared], input, beforeGrant };
+        return { env, workspace, workspaceGiven: join(dir, "workspace", s.id), shared, roots: [workspace, shared], input, beforeGrant };
       },
     },
     deps,
@@ -381,7 +383,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         built === undefined || home === undefined
           ? []
           : [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())];
-      if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
+      // The start's check off the event loop, bounded (#530): the inventories and the session folders' listing run in the path worker.
+      if (built !== undefined && home !== undefined && !b.host) {
+        const given = [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideGiven(deps.serverData, home)];
+        const skipped = (folders: readonly string[]) => deps.log?.(`sandbox: ${b.id}: the CLI-home overlap check left out ${folders.length} folder(s) on a mount that does not answer: ${folders.join(", ")}`);
+        const refused = await overlapRefusal(built, given, deps.projectDirs?.() ?? [], deps.sessionRoots?.(), b.harness, platform, undefined, undefined, skipped);
+        if (refused !== undefined) throw refused;
+      }
       const rule = built === undefined || b.host ? built : { ...built, writableNow };
       // The guard's path worker loads now, before the session's first file tool (#288).
       if (rule !== undefined) void pathWorker().prewarm();
@@ -393,6 +401,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         ...(warning === undefined ? {} : { warning }),
         workspace,
         ...(p.workspaceGiven === undefined ? {} : { workspaceGiven: p.workspaceGiven }),
+        ...(p.shared === undefined ? {} : { shared: p.shared }),
         ...(rule === undefined ? {} : { cliHome: rule }),
         spawn: (argv, opts) =>
           Effect.tryPromise({

@@ -2,7 +2,7 @@
 // live in `control.db` and no Rust type models them. The change list of a `branchReview` is the
 // generated `ReviewPlan` (fin-core), derived at the item's snapshot and never stored.
 import { Schema, SchemaTransformation } from "effect";
-import { anyObject } from "./agent-nodes.ts";
+import { stored } from "./generated/schemas.ts";
 
 /** Open `branchReview`/`mergeConflict`/`pluginSuggestion` items one project may hold (Decision 10; `REVIEW_LIMIT`). */
 export const REVIEW_LIMIT = 256;
@@ -81,7 +81,7 @@ export type StoredReviewSubject = { readonly conflicts: ReadonlyArray<unknown> }
 
 const ReviewSubjectWire = Schema.Union([
   /** A `mergeConflict`'s conflicts (fin-core's `Conflict`s the merge reported, at most 200). */
-  Schema.Struct({ kind: Schema.Literal("conflicts"), conflicts: Schema.Array(anyObject) }),
+  Schema.Struct({ kind: Schema.Literal("conflicts"), conflicts: Schema.Array(stored<unknown>("Conflict")) }),
   /** A `pluginSuggestion`'s plugin. */
   Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
 ]);

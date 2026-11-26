@@ -26,6 +26,7 @@ import { checkLibraryId, openCatalog } from "./open.ts";
 import { CatalogFailure, type Reply, type Request, nextTurn, toWire } from "./protocol.ts";
 import { Watches } from "../watch.ts";
 import { newSink, settleEvents } from "./core/file-events.ts";
+import { FP_PARAM, fpText } from "./core/fp-store.ts";
 
 export interface IndexerData {
   readonly extensions: ReadonlyArray<CatalogExtensionRef>;
@@ -358,10 +359,10 @@ async function purgeMissing(a: Record<string, unknown>): Promise<unknown> {
   const before = int(a.before, "before");
   const beforeGen = int(a.beforeGen, "beforeGen");
   const pick = c.db.prepare(
-    "SELECT id, fp FROM files WHERE state = 'missing' AND missingSince < ? AND coalesce(missingGen, 0) < ? ORDER BY id LIMIT ?",
+    `SELECT id, ${fpText("fp")} AS fp FROM files WHERE state = 'missing' AND missingSince < ? AND coalesce(missingGen, 0) < ? ORDER BY id LIMIT ?`,
   );
   const del = c.db.prepare("DELETE FROM files WHERE id = ?");
-  const orphan = c.db.prepare("DELETE FROM stages WHERE fp = ? AND NOT EXISTS (SELECT 1 FROM files WHERE fp = ?)");
+  const orphan = c.db.prepare(`DELETE FROM stages WHERE fp = ${FP_PARAM} AND NOT EXISTS (SELECT 1 FROM files WHERE fp = ${FP_PARAM})`);
   const fts = c.apply.fts;
   let deleted = 0;
   for (;;) {

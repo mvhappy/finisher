@@ -21,7 +21,7 @@ import { type Bundled, type BundledStatus, defaultBundledRoot, makeBundled } fro
 import { type Content, type ContentProblem, type FontSink, makeContent } from "./content.ts";
 import { type CommandsOf, type ManifestCheck, makeCommandsOf, makeManifestCheck } from "./manifest-check.ts";
 import { commandNamesOf } from "./command-names.ts";
-import { reconcileStore, type StoreProblem } from "./store-sync.ts";
+import { type ReconcileOptions, reconcileStore, type StoreProblem } from "./store-sync.ts";
 import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import { ReviewStore } from "../reviews/store.ts";
@@ -68,8 +68,11 @@ export interface PluginsShape {
   readonly bundled: () => BundledStatus;
   /** Installs, updates and checks the plugins that come with the app (Task 10); runs at start. */
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
-  /** Aligns the store's folders with the rows: orphans are deleted, rows without a folder disabled. */
-  readonly reconcileStore: () => Effect.Effect<void, FinError>;
+  /**
+   * The start's store check (`store-sync.ts`): orphan folders are deleted, rows without a folder
+   * listed (and disabled unless they guard); its notices, each also logged as a warning.
+   */
+  readonly reconcileStore: (options?: ReconcileOptions) => Effect.Effect<readonly string[], FinError>;
   /**
    * Records every installed code plugin's command names (#550) at start: plugins installed
    * before the table, and any an older build changed since. One whose manifest no longer
@@ -136,7 +139,9 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       onFailure: (error) =>
         Effect.sync(() => {
           tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: false, code: error.code });
-          return { id, kind: "failed" as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
+          // `details` is an error's facts, an object (absent details are not sent either way).
+          const details = error.details as { readonly [k: string]: unknown } | undefined;
+          return { id, kind: "failed" as const, error: { code: error.code, message: error.message, ...(details === undefined ? {} : { details }), ...(error.fix === undefined ? {} : { fix: error.fix }) } };
         }),
       onSuccess: (r) =>
         Effect.sync(() => {
@@ -214,9 +219,10 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     content,
     bundled: bundled.status,
     syncBundled: () => bundled.sync(),
-    reconcileStore: () =>
-      Effect.map(reconcileStore(native, tables, clock), (r) => {
+    reconcileStore: (options) =>
+      Effect.flatMap(reconcileStore(native, tables, clock, options), (r) => {
         problems = r.problems;
+        return Effect.as(Effect.forEach(r.notices, (n) => Effect.logWarning(n), { discard: true }), r.notices);
       }),
     recordCommandNames: () =>
       Effect.andThen(
@@ -288,10 +294,13 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       const audit = yield* AuditTag;
       const fonts = yield* Fonts;
       const plugins = makePlugins(serverData, native, tables, clock, { audit, fonts: fonts.setExtraCatalogs, ...(bundledRoot === undefined ? {} : { bundledRoot }), ...(host === undefined ? {} : { host }), ...(suggestions === undefined ? {} : { suggestions }) });
-      yield* plugins.reconcileStore();
+      // Bundled rows without a folder wait for the bundled sync, which puts the folder back (#192).
+      yield* plugins.reconcileStore({ bundled: "defer" });
       yield* plugins.recordCommandNames();
       // The plugins that come with the app: installed, updated or revoked before anything is served.
       yield* Effect.catch(plugins.syncBundled(), (e) => Effect.logWarning(`finisherd: bundled plugins could not be checked: ${e.code}`));
+      // Then the problems as they stand, and the bundled rows still without a folder settled.
+      yield* plugins.reconcileStore({ bundled: "only" });
       // The enabled packs' font catalogs join the server's before anything is served.
       yield* plugins.content.sync();
       // Every plan a previous process stored goes, unexpired or not (#242 review): an older
