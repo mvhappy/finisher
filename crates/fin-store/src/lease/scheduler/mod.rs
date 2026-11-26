@@ -470,7 +470,10 @@ impl Shared {
 
 fn run(shared: &Arc<Shared>, folder: &Path) {
     if catch_unwind(AssertUnwindSafe(|| beat_until_stopped(shared))).is_err() {
-        shared.lose(LostKind::Unavailable, "the beat thread panicked".to_string());
+        shared.lose(
+            LostKind::Unavailable,
+            "the beat thread panicked".to_string(),
+        );
     }
     let mut n = lock(threads());
     if let Some(c) = n.get_mut(folder) {

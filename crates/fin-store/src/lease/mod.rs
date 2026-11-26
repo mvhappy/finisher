@@ -321,7 +321,10 @@ impl Lease {
         let thread = match thread {
             Ok(t) => Some(t),
             Err(e) => {
-                inner.set_lost(LostKind::Unavailable, format!("cannot start the heartbeat thread: {e}"));
+                inner.set_lost(
+                    LostKind::Unavailable,
+                    format!("cannot start the heartbeat thread: {e}"),
+                );
                 heartbeat::exited(&inner);
                 None
             }

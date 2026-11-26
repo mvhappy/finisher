@@ -176,7 +176,11 @@ fn released_after(kind: StorageKind, beats: u32) {
     eventually("the lease learns it", || !held(&*l));
     assert_eq!(l.state().lost_kind(), Some(LostKind::IdleReleased));
     let refused = l.check().unwrap_err();
-    assert_eq!(refused.kind, LostKind::IdleReleased, "a released lease fences nothing");
+    assert_eq!(
+        refused.kind,
+        LostKind::IdleReleased,
+        "a released lease fences nothing"
+    );
     assert_eq!(t.idle_released(), 1);
     assert_eq!(t.held(), 0, "its entry left the table");
 }

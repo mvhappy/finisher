@@ -24,7 +24,7 @@
 //! window is released by its table's step 5 (`scheduler::idle`, through [`Parts`]),
 //! and then reads as lost (`released`). A release whose write fails, idle or the holder's, is
 //! retried by the table from the next beat on, and until it lands the record reads held: an idle
-//! one keeps the lease held (its fence passes); the holder's ([`BranchLease::release`]) is handed
+//! one keeps the lease held (its next fence runs a pass of its own); the holder's ([`BranchLease::release`]) is handed
 //! to the table like a lease dropped while held.
 
 use std::any::Any;

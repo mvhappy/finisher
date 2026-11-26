@@ -89,7 +89,8 @@ impl LeaseHooks {
 
     /// Loses the lease for a reason no fence found (as a heartbeat thread that panicked).
     pub fn lose(&self, reason: &str) {
-        self.0.set_lost(super::LostKind::Evidence, reason.to_string());
+        self.0
+            .set_lost(super::LostKind::Evidence, reason.to_string());
     }
 
     /// How many full checks (with folder I/O) this lease has done.

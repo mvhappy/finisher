@@ -65,7 +65,10 @@ impl Inner {
         self.verify_at(&mut io, &path).map_err(refused)?;
         self.no_newer_claim_in(&dir, server_now).map_err(refused)?;
         self.releasable()?;
-        self.set_lost(super::LostKind::Released, "released by a clean close".to_string());
+        self.set_lost(
+            super::LostKind::Released,
+            "released by a clean close".to_string(),
+        );
         #[cfg(any(test, feature = "test-hooks"))]
         self.hang.at(super::HangPoint::ReleaseBeforeWrite);
         crate::reserved::no_links(&dir).map_err(|e| e.to_string())?;

@@ -290,9 +290,7 @@ fn the_mem_authority_claims_nothing_on_a_floor_error() {
     let e = env();
     let auth = MemLeaseAuthority::new(e.clock.clone());
     let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a", "server a"));
-    let lost = || {
-        Err(fin_store::lease::LeaseLost::unsure("cannot list"))
-    };
+    let lost = || Err(fin_store::lease::LeaseLost::unsure("cannot list"));
     match a.try_acquire(&mut lost.clone()) {
         Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("cannot list")),
         other => panic!("{other:?}"),

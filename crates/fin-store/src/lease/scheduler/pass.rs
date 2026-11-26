@@ -41,8 +41,8 @@ use std::time::{Duration, Instant};
 use super::super::authority::{FencePass, FenceVerdict};
 use super::super::claim::{self, ClaimFile};
 use super::super::clock::lock;
-use super::super::{LeaseLost, LostKind, names};
 use super::super::record::{self, BranchRecord, Seen};
+use super::super::{LeaseLost, LostKind, names};
 use super::{Handle, Shared};
 
 /// A held lease in a table: its branch and epoch.

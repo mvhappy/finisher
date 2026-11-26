@@ -376,7 +376,10 @@ fn checked(
         .lost
         .get(&(scope.clone(), epoch))
     {
-        return Err(LeaseLost::lost(fin_store::lease::LostKind::Bound, why.clone()));
+        return Err(LeaseLost::lost(
+            fin_store::lease::LostKind::Bound,
+            why.clone(),
+        ));
     }
     let mut records = shared.records.lock().unwrap();
     match records.get_mut(scope) {

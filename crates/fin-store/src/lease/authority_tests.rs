@@ -190,9 +190,7 @@ fn a_floor_that_fails_refuses_the_claim_and_the_next_attempt_claims() {
     let c = FakeClock::new();
     let auth = authority(&dot, &c);
     let mut a = contender(&auth, A);
-    let mut cut = || {
-        Err(LeaseLost::unsure("the segments cannot be listed in full"))
-    };
+    let mut cut = || Err(LeaseLost::unsure("the segments cannot be listed in full"));
     match a.try_acquire(&mut cut) {
         Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("segments"), "{reason}"),
         other => panic!("{other:?}"),

@@ -291,7 +291,10 @@ fn a_beat_read_back_under_another_run_is_server_id_shared_and_loses_every_lease(
         let err = l.quick_check().unwrap_err();
         assert!(err.reason.contains("SERVER_ID_SHARED"), "{err:?}");
         assert_eq!(err.kind, fin_store::lease::LostKind::Twin);
-        assert_eq!(l.state().lost_kind(), Some(fin_store::lease::LostKind::Twin));
+        assert_eq!(
+            l.state().lost_kind(),
+            Some(fin_store::lease::LostKind::Twin)
+        );
     }
     eventually("the beat thread ends", || {
         beat_threads_for_test(&e.dot) == 0
