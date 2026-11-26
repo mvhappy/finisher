@@ -118,8 +118,9 @@ export function descriptors(dir) {
 
 const byOrder = (ks) => [...ks].sort((a, b) => a.order - b.order || (a.mod < b.mod ? -1 : a.mod > b.mod ? 1 : 0));
 
-/** `text` without comments (each comment line left empty, so offsets of code stay per line). */
-const uncommented = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).replace(/^[ \t]*\/\/.*$/gm, "");
+/** `text` without comments (each comment line left empty, so offsets of code stay per line).
+ * Line comments go first, so a `/*` inside one (`kinds/*.rs`) opens no block. */
+const uncommented = (text) => text.replace(/^[ \t]*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
 
 /** The worker's arm and hello line of each kind (not commented out, under no `cfg` but the
  * feature its descriptor names), else MEDIA_KIND_UNDISPATCHED / _UNLISTED / _CFG; and no kind

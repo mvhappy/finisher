@@ -174,6 +174,11 @@ test("a_kind_named_by_a_literal_is_reported", () => {
   const o2 = gen(withWorker(kinds, arm));
   assert.notEqual(o2.code, 0);
   assert.match(o2.out, /MEDIA_KIND_LITERAL media\.old/);
+  // A `/*` inside a line comment opens no block: the code after it still counts.
+  const slash = `${worker(["look"]).replace("static KINDS", "//! The descriptors (`kinds/*.rs`).\nstatic KINDS")}/* a later block comment */\n`;
+  assert.equal(gen(withWorker(kinds, slash)).code, 0, gen(withWorker(kinds, slash)).out);
+  const slashOld = slash.replace("static KINDS: &[KindVersion] = &[\n", '$&    KindVersion::new("media.old", 1),\n');
+  assert.match(gen(withWorker(kinds, slashOld)).out, /MEDIA_KIND_LITERAL media\.old/);
   // A literal in a comment is no kind.
   const commented = worker(["look"]).replace("fn run() {", '// ("media.old", 1) => old::run(job),\nfn run() {');
   assert.equal(gen(withWorker(kinds, commented)).code, 0);
