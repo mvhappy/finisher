@@ -3,7 +3,7 @@
 Goal: #724 — `track.closeRange` (+ internal `track.openRange`), schema 10 → 11 (breaking), rebase
 and seen-rev rules per lane C, and `paper_edit` closing ranges instead of the stand-in clip.
 
-Status: integration re-merged at 3bfd13fa8 (#789 + #790), `seen_judge::step` keeps #789's
+Status: lane C OK to land (10075); integration re-merged again; landing.
 per-position rule and `Plan::range` (lane C 10033); close seed 52 pinned; 10033's optional
 items 1-3 done; #43's DETAIL_KEYS gap fixed. Awaiting lane C's short delta re-check. Not merged.
 
