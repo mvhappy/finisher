@@ -31,6 +31,10 @@ pub struct Params {
     pub clock: Arc<dyn MonoClock>,
     /// How often the heartbeat thread looks at the clock.
     pub poll: Duration,
+    /// A branch lease with no activity this long is released (spec 4 §4.9.3 "Idle release"):
+    /// 6 beats (30 s) on local and network storage, 10 beats (10 min) on a sync folder, where
+    /// every release and re-acquisition is an upload to every device.
+    pub idle_after: Duration,
 }
 
 impl Params {
@@ -65,6 +69,7 @@ impl Params {
             auto_takeover: !kind.is_sync(),
             clock: Arc::new(SystemClock),
             poll: Duration::from_millis(250),
+            idle_after: heartbeat * if kind.is_sync() { 10 } else { 6 },
         }
     }
 }

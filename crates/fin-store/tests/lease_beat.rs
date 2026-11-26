@@ -86,6 +86,8 @@ fn params(kind: StorageKind, c: &Arc<FakeClock>) -> Params {
     Params {
         clock: c.clone(),
         poll: ms(2),
+        // Not about idle release (`lease_idle`): its leases never idle out here.
+        idle_after: Duration::from_secs(1 << 40),
         ..Params::for_kind(kind)
     }
 }
@@ -288,7 +290,11 @@ fn a_beat_read_back_under_another_run_is_server_id_shared_and_loses_every_lease(
     for l in [&main, &br1] {
         let err = l.quick_check().unwrap_err();
         assert!(err.reason.contains("SERVER_ID_SHARED"), "{err:?}");
-        assert!(matches!(l.state(), LeaseState::Lost { .. }));
+        assert_eq!(err.kind, fin_store::lease::LostKind::Twin);
+        assert_eq!(
+            l.state().lost_kind(),
+            Some(fin_store::lease::LostKind::Twin)
+        );
     }
     eventually("the beat thread ends", || {
         beat_threads_for_test(&e.dot) == 0
@@ -404,10 +410,19 @@ fn the_restart_shortcut_re_takes_a_branch_with_unexported_rows_and_releases_the_
     drop(bare);
     let a = authority(&e.dot, &c, RUN_C, Some(lock_of(&data, &id)));
     let mut asked = Vec::new();
-    let kept = a.restart(&Holder::new(me.clone(), "test"), &mut |b| {
-        asked.push(b.to_string());
-        b == "main"
-    });
+    // Each branch's lease is handed the store's activity of that branch at its re-take.
+    let main_activity = fin_store::lease::activity::Activity::new();
+    let kept = a.restart_with(
+        &Holder::new(me.clone(), "test"),
+        &mut |b| {
+            asked.push(b.to_string());
+            b == "main"
+        },
+        &mut |b| match b {
+            "main" => main_activity.clone(),
+            _ => fin_store::lease::activity::Activity::new(),
+        },
+    );
     assert_eq!(
         asked,
         ["br1", "main"],
@@ -417,6 +432,7 @@ fn the_restart_shortcut_re_takes_a_branch_with_unexported_rows_and_releases_the_
     let (b, main) = &kept[0];
     assert_eq!((b.as_str(), main.epoch()), ("main", 4));
     assert_eq!(main.quick_check(), Ok(4));
+    assert_eq!(main.activity(), Some(main_activity));
     let r = read_record(&e, "main");
     assert_eq!((r.run.as_str(), r.epoch, r.released), (RUN_C, 4, false));
     // br1 had nothing unexported: released at open (at its fresh epoch), free for anyone.

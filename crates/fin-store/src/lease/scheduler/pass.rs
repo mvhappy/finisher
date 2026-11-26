@@ -28,7 +28,11 @@
 //! table's pass lock, so leases asking together share it rather than each running its own. A
 //! fresh check (no `max_age`) runs one over its own lease only: the listing and its record. A
 //! pass that could not read a branch held, or a failed beat, leaves nothing of it to trust, nor
-//! does a pass that was still running when a beat failed (§3.5). Passes never run under the
+//! does a pass that was still running when a beat failed (§3.5). A release write (idle, the
+//! holder's, a let-go one) withdraws its lease's trust right before it and again right after it,
+//! and no pass running across either stores trust: a write that landed but counts as failed (its
+//! read-back failed) leaves the lease held with its record reading released to other servers, so
+//! its next fence must run a pass and find that ([`Shared::untrust`]). Passes never run under the
 //! table's state lock (nor, the store's contract, under its database lock).
 
 use std::sync::Arc;
@@ -37,8 +41,8 @@ use std::time::{Duration, Instant};
 use super::super::authority::{FencePass, FenceVerdict};
 use super::super::claim::{self, ClaimFile};
 use super::super::clock::lock;
-use super::super::names;
 use super::super::record::{self, BranchRecord, Seen};
+use super::super::{LeaseLost, LostKind, names};
 use super::{Handle, Shared};
 
 /// A held lease in a table: its branch and epoch.
@@ -76,45 +80,56 @@ impl Handle {
         epoch: u64,
         max_age: Option<Duration>,
     ) -> FenceVerdict {
-        let entry = (branch.to_string(), epoch);
-        let _one = lock(&self.shared.passing);
-        {
-            let now = self.shared.now();
-            let st = lock(&self.shared.state);
-            if let Some(why) = st.evicted.get(&entry) {
-                return FenceVerdict::Lost(why.clone());
-            }
-            let fresh =
-                |t: &Instant| max_age.is_some_and(|m| now.saturating_duration_since(*t) <= m);
-            if st.trust.get(&entry).is_some_and(fresh) {
-                return FenceVerdict::Held;
-            }
-        }
-        let mut held = match max_age {
-            Some(_) => entries(&self.shared),
-            None => Vec::new(),
-        };
-        if !held.contains(&entry) {
-            held.push(entry.clone());
-        }
-        let pass = run(&self.shared, &held, Some(&entry));
-        // Lost by the bound in this very pass (its verdict there is only `Unsure`).
-        if let Some(why) = lock(&self.shared.state).evicted.get(&entry) {
-            return FenceVerdict::Lost(why.clone());
-        }
-        let scope = super::super::authority::LeaseScope::Branch(entry.0);
-        pass.verdict(&scope, epoch).cloned().unwrap_or_else(|| {
-            FenceVerdict::Unsure("the fence pass did not cover the branch".to_string())
-        })
+        fence_in(&self.shared, branch, epoch, max_age)
     }
 
-    /// Why `(branch, epoch)` is lost if a pass found evidence against it.
-    pub(crate) fn evicted(&self, branch: &str, epoch: u64) -> Option<String> {
+    /// Why `(branch, epoch)` is lost if a pass found evidence against it (or the per-branch bound
+    /// lost it).
+    pub(crate) fn evicted(&self, branch: &str, epoch: u64) -> Option<LeaseLost> {
         lock(&self.shared.state)
             .evicted
             .get(&(branch.to_string(), epoch))
             .cloned()
     }
+}
+
+/// [`Handle::fence`] on the table's shared part (step 5's idle release runs it, holding the
+/// lease's I/O as a lease's own check does).
+pub(super) fn fence_in(
+    s: &Shared,
+    branch: &str,
+    epoch: u64,
+    max_age: Option<Duration>,
+) -> FenceVerdict {
+    let entry = (branch.to_string(), epoch);
+    let _one = lock(&s.passing);
+    {
+        let now = s.now();
+        let st = lock(&s.state);
+        if let Some(why) = st.evicted.get(&entry) {
+            return FenceVerdict::Lost(why.reason.clone());
+        }
+        let fresh = |t: &Instant| max_age.is_some_and(|m| now.saturating_duration_since(*t) <= m);
+        if st.trust.get(&entry).is_some_and(fresh) {
+            return FenceVerdict::Held;
+        }
+    }
+    let mut held = match max_age {
+        Some(_) => entries(s),
+        None => Vec::new(),
+    };
+    if !held.contains(&entry) {
+        held.push(entry.clone());
+    }
+    let pass = run(s, &held, Some(&entry));
+    // Lost by the bound in this very pass (its verdict there is only `Unsure`).
+    if let Some(why) = lock(&s.state).evicted.get(&entry) {
+        return FenceVerdict::Lost(why.reason.clone());
+    }
+    let scope = super::super::authority::LeaseScope::Branch(entry.0);
+    pass.verdict(&scope, epoch).cloned().unwrap_or_else(|| {
+        FenceVerdict::Unsure("the fence pass did not cover the branch".to_string())
+    })
 }
 
 /// Every lease in the table (those let go and waiting for their release among them).
@@ -140,12 +155,13 @@ pub(super) fn step(s: &Shared) -> Result<(), ()> {
 /// `own`'s I/O if any (its lease's check).
 fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
     let started = s.now();
-    // A beat failing from here on fails this pass too (`apply`).
-    let (failed_beats, menders) = {
+    // A beat failing, or a release write, from here on leaves this pass nothing to trust
+    // (`apply`).
+    let (since, menders) = {
         let st = lock(&s.state);
         let menders: Vec<Option<Arc<dyn Mend>>> =
             held.iter().map(|e| st.menders.get(e).cloned()).collect();
-        (st.failed, menders)
+        ((st.failed, st.distrusts), menders)
     };
     #[cfg(any(test, feature = "test-hooks"))]
     let hook = lock(&s.hooks).during_pass.take();
@@ -191,7 +207,7 @@ fn run(s: &Shared, held: &[Entry], own: Option<&Entry>) -> FencePass {
     if let Some(f) = hook {
         f();
     }
-    apply(s, started, failed_beats, &pass);
+    apply(s, started, since, &pass);
     pass
 }
 
@@ -266,15 +282,28 @@ fn hook(s: &Shared) {
     let _ = s;
 }
 
-/// Stores `pass` (begun at `started`, after `failed_beats` failed beats) in the table: for the
-/// leases found held, when (the bound's clock) and trust unless a beat failed meanwhile (§3.5:
-/// the next fence runs a full check); no trust for those it could not read held; evidence
-/// evicts its lease (and any release owed to it). A lease let go is only dropped: its `Drop`
+/// The test hook run right before a release step 5 writes (`LetGo::release`, the idle
+/// release).
+pub(super) fn release_hook(s: &Shared) {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(f) = lock(&s.hooks).before_release_write.take() {
+        f();
+    }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = s;
+}
+
+/// Stores `pass` (begun at `started`, after `since`: the failed beats and the release writes so
+/// far) in the table: for the leases found held, when (the bound's clock) and trust unless a
+/// beat failed meanwhile (§3.5: the next fence runs a full check) or a release was written
+/// meanwhile (its record may read released already: [`Shared::untrust`]); no trust for those
+/// it could not read held; evidence evicts its lease (and any release owed to it). A lease let
+/// go is only dropped: its `Drop`
 /// ran, so nothing would ever unregister an eviction kept for it, and its fences refuse
 /// already. Then every held lease no pass has read held for 2×TTL is lost alone ([`bound`]).
-fn apply(s: &Shared, started: Instant, failed_beats: u64, pass: &FencePass) {
+fn apply(s: &Shared, started: Instant, since: (u64, u64), pass: &FencePass) {
     let mut st = lock(&s.state);
-    let trusted = st.failed == failed_beats;
+    let trusted = (st.failed, st.distrusts) == since;
     for (scope, e, v) in &pass.verdicts {
         let super::super::authority::LeaseScope::Branch(b) = scope else {
             continue;
@@ -300,7 +329,8 @@ fn apply(s: &Shared, started: Instant, failed_beats: u64, pass: &FencePass) {
                 let let_go = st.let_go.len() != owed;
                 st.forget(&entry);
                 if !let_go {
-                    st.evicted.insert(entry, why.clone());
+                    st.evicted
+                        .insert(entry, LeaseLost::lost(LostKind::Evidence, why.clone()));
                 }
             }
         }
@@ -333,6 +363,7 @@ fn bound(s: &Shared, st: &mut super::State) {
         st.trust.remove(&entry);
         st.menders.remove(&entry);
         st.owed.insert(entry.clone());
-        st.evicted.insert(entry, why);
+        st.evicted
+            .insert(entry, LeaseLost::lost(LostKind::Bound, why));
     }
 }

@@ -23,10 +23,10 @@ impl Lease {
 impl FolderLeaseFence {
     fn dropped(&self) -> Result<(), LeaseLost> {
         if *lock(&self.0.stop) {
-            return Err(LeaseLost {
-                transient: false,
-                reason: "this server let the lease go".to_string(),
-            });
+            return Err(LeaseLost::lost(
+                super::LostKind::LetGo,
+                "this server let the lease go",
+            ));
         }
         Ok(())
     }

@@ -16,8 +16,11 @@
 //!    lease of the table is lost and the id is marked shared (`server-id.shared`), so every
 //!    store open under it refuses writes until the next open renews it;
 //! 5. the due releases: each lease dropped while held (`LetGo`) whose fence no longer exists
-//!    anywhere is released (its entry stays in the table, beaten for, until then); Task 5 adds
-//!    the idle releases. This step runs every poll, not only after a beat.
+//!    anywhere is released (its entry stays in the table, beaten for, until then), and so is a
+//!    holder's release whose write failed (the authority retries it from the next beat on; the
+//!    record reads held until it lands); then the idle releases ([`idle`]): a held lease whose
+//!    branch showed no activity for its window, retried at the next beat when its write fails
+//!    (the lease reads as held meanwhile). This step runs every poll, not only after a beat.
 //!
 //! **One self-fence deadline**: the last beat that passed every step (or, before the first,
 //! the acquisition that filled an empty table) + 2×TTL, for every lease of the table at once.
@@ -38,22 +41,24 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+mod beating;
+mod idle;
 mod let_go;
 mod pass;
 #[cfg(any(test, feature = "test-hooks"))]
 mod test_hooks;
 
+pub(crate) use idle::Idle;
+use idle::Watch;
 pub(crate) use let_go::{LetGo, Released};
 use let_go::{Pending, releases};
 pub(crate) use pass::Mend;
 
-use super::beat::{self, Beat};
 use super::clock::{ServerClock, lock};
 use super::server_lock::{self, BeatHold, BeatLock};
-use super::{JOIN_WAIT, Params, RETRY_AFTER, names};
-use crate::fsio;
+use super::{JOIN_WAIT, LeaseLost, LostKind, Params, RETRY_AFTER, names};
 
 /// What makes one table: the folder (`.finisher/`, as spelled), the device hash and the run.
 type Key = (PathBuf, String, String);
@@ -130,21 +135,31 @@ struct State {
     seen: HashMap<(String, u64), Instant>,
     /// Each held lease's repair of its own torn record ([`Mend`]).
     menders: HashMap<(String, u64), Arc<dyn Mend>>,
+    /// Each held lease's idle window and release ([`idle`]).
+    idle: HashMap<(String, u64), Watch>,
     /// Leases lost by the per-branch bound, still in `leases`, owed a release once let go.
     owed: BTreeSet<(String, u64)>,
     /// Leases a pass lost, and why (out of `leases`, or `owed`).
-    evicted: HashMap<(String, u64), String>,
+    evicted: HashMap<(String, u64), LeaseLost>,
     /// The last beat that passed every step, or the acquisition that filled an empty table.
     last_ok: Option<Instant>,
-    lost: Option<String>,
+    lost: Option<LeaseLost>,
     /// The beat counter last written.
     counter: u64,
     beats: u64,
     failed: u64,
+    /// Bumped by every [`Shared::untrust`]: a pass running across one stores no trust.
+    distrusts: u64,
     /// Leases let go whose release step 5 wrote (or found written).
     released: u64,
     /// Leases let go whose record step 5 found another's: nothing written.
     not_ours: u64,
+    /// Held leases step 5 released after their idle window.
+    idle_released: u64,
+    /// Release writes (idle, or a holder's that failed) that failed and wait for a retry.
+    failed_releases: u64,
+    /// Times step 5 ran (a test waits for it).
+    steps: u64,
     fail_next: u32,
     stop: bool,
     exited: bool,
@@ -156,6 +171,7 @@ struct Hooks {
     before_read_back: Option<Box<dyn FnOnce() + Send>>,
     during_pass: Option<Box<dyn FnOnce() + Send>>,
     before_mend_write: Option<Box<dyn FnOnce() + Send>>,
+    before_release_write: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl State {
@@ -165,6 +181,7 @@ impl State {
         self.trust.remove(entry);
         self.seen.remove(entry);
         self.menders.remove(entry);
+        self.idle.remove(entry);
         self.owed.remove(entry);
         self.evicted.remove(entry);
     }
@@ -172,7 +189,7 @@ impl State {
 
 enum Failed {
     Retry,
-    Lost(String),
+    Lost(LeaseLost),
     Stopped,
 }
 
@@ -226,14 +243,16 @@ impl Handle {
     }
 
     /// Adds `(branch, epoch)`, acquired at `stamped` (monotonic), with the repair of its own torn
-    /// record, starting the thread if it is not running. A fenced table refuses (`Err`: why).
+    /// record and its idle release, starting the thread if it is not running. A fenced table
+    /// refuses (`Err`: why).
     pub(crate) fn register(
         &self,
         branch: &str,
         epoch: u64,
         stamped: Instant,
         mend: Arc<dyn Mend>,
-    ) -> Result<(), String> {
+        idle: Arc<dyn Idle>,
+    ) -> Result<(), LeaseLost> {
         let mut s = lock(&self.shared.state);
         if let Some(l) = &s.lost {
             return Err(l.clone());
@@ -244,6 +263,7 @@ impl Handle {
         let entry = (branch.to_string(), epoch);
         s.seen.insert(entry.clone(), stamped);
         s.menders.insert(entry.clone(), mend);
+        s.idle.insert(entry.clone(), Watch::new(idle, stamped));
         s.leases.insert(entry);
         drop(s);
         let mut thread = lock(&self.thread);
@@ -263,9 +283,9 @@ impl Handle {
                     }
                     drop(n);
                     let reason = format!("cannot start the beat thread: {e}");
-                    self.shared.lose(reason.clone());
+                    self.shared.lose(LostKind::Unavailable, reason.clone());
                     self.shared.exited();
-                    return Err(reason);
+                    return Err(LeaseLost::lost(LostKind::Unavailable, reason));
                 }
             }
         }
@@ -273,8 +293,9 @@ impl Handle {
     }
 
     /// Keeps `(branch, epoch)`, dropped while held or owed a release ([`Handle::owes`]), until
-    /// step 5 releases it (module docs); a fenced or stopping table only removes it.
-    pub(crate) fn let_go(&self, branch: &str, epoch: u64, lease: Box<dyn LetGo>) {
+    /// step 5 releases it (module docs), not before `after` (a holder's release whose write
+    /// failed waits for the next beat); a fenced or stopping table only removes it.
+    pub(crate) fn let_go(&self, branch: &str, epoch: u64, lease: Box<dyn LetGo>, after: Duration) {
         let entry = (branch.to_string(), epoch);
         let mut s = lock(&self.shared.state);
         if s.lost.is_some() || s.stop || !s.leases.contains(&entry) {
@@ -285,7 +306,11 @@ impl Handle {
         s.owed.remove(&entry);
         s.evicted.remove(&entry);
         s.menders.remove(&entry);
-        let not_before = self.shared.now();
+        s.idle.remove(&entry);
+        if !after.is_zero() {
+            s.failed_releases += 1;
+        }
+        let not_before = self.shared.now() + after;
         s.let_go.push(Pending {
             entry,
             lease,
@@ -312,13 +337,21 @@ impl Handle {
     }
 
     /// The one self-fence deadline (module docs): `Err` once it passed or the table is fenced.
-    pub(crate) fn deadline(&self) -> Result<(), String> {
+    pub(crate) fn deadline(&self) -> Result<(), LeaseLost> {
         self.shared.deadline()
+    }
+
+    /// [`Shared::untrust`] for `(branch, epoch)` (the holder's release, around its write).
+    pub(crate) fn untrust(&self, branch: &str, epoch: u64) {
+        self.shared.untrust(&(branch.to_string(), epoch));
     }
 
     /// Why the table is fenced, if it is.
     pub fn lost(&self) -> Option<String> {
-        lock(&self.shared.state).lost.clone()
+        lock(&self.shared.state)
+            .lost
+            .as_ref()
+            .map(|l| l.reason.clone())
     }
 
     /// Beats that passed every step so far.
@@ -384,24 +417,37 @@ impl Shared {
         self.params.clock.now()
     }
 
-    fn lose(&self, reason: String) {
+    /// `entry`'s trust withdrawn, and none stored by a pass running now ([`pass`]): called under
+    /// the lease's I/O right before a release write and again right after it, so the lease's next
+    /// fence runs a pass of its own whatever the write did (one that landed but counts as failed
+    /// leaves the lease held while its record reads released).
+    fn untrust(&self, entry: &(String, u64)) {
+        let mut s = lock(&self.state);
+        s.trust.remove(entry);
+        s.distrusts += 1;
+    }
+
+    fn lose(&self, kind: LostKind, reason: String) {
         let mut s = lock(&self.state);
         if s.lost.is_none() {
-            s.lost = Some(reason);
+            s.lost = Some(LeaseLost::lost(kind, reason));
         }
         self.wake.notify_all();
     }
 
-    fn deadline(&self) -> Result<(), String> {
+    fn deadline(&self) -> Result<(), LeaseLost> {
         let now = self.now();
         let mut s = lock(&self.state);
         if s.lost.is_none()
             && !s.leases.is_empty()
             && s.last_ok.is_some_and(|t| now >= t + self.params.self_fence)
         {
-            s.lost = Some(format!(
-                "self-fenced: no successful beat for {} s",
-                self.params.self_fence.as_secs()
+            s.lost = Some(LeaseLost::lost(
+                LostKind::SelfFenced,
+                format!(
+                    "self-fenced: no successful beat for {} s",
+                    self.params.self_fence.as_secs()
+                ),
             ));
             self.wake.notify_all();
         }
@@ -424,7 +470,10 @@ impl Shared {
 
 fn run(shared: &Arc<Shared>, folder: &Path) {
     if catch_unwind(AssertUnwindSafe(|| beat_until_stopped(shared))).is_err() {
-        shared.lose("the beat thread panicked".to_string());
+        shared.lose(
+            LostKind::Unavailable,
+            "the beat thread panicked".to_string(),
+        );
     }
     let mut n = lock(threads());
     if let Some(c) = n.get_mut(folder) {
@@ -461,7 +510,7 @@ fn beat_until_stopped(s: &Shared) {
             return;
         }
         if s.now() >= next {
-            let outcome = beat(s);
+            let outcome = beating::beat(s);
             let mut st = lock(&s.state);
             match outcome {
                 Ok(stamped) => {
@@ -484,111 +533,12 @@ fn beat_until_stopped(s: &Shared) {
             }
             s.wake.notify_all();
         }
-        // 5. The due releases (Task 5 adds the idle ones).
+        // 5. The due releases: leases let go, then the idle ones.
         releases(s);
+        idle::releases(s);
+        lock(&s.state).steps += 1;
+        s.wake.notify_all();
     }
-}
-
-/// One beat (module docs). Returns the monotonic instant it started, which a pass moves the
-/// deadline to.
-fn beat(s: &Shared) -> Result<Instant, Failed> {
-    let started = s.now();
-    {
-        let mut st = lock(&s.state);
-        if st.fail_next > 0 {
-            st.fail_next = st.fail_next.saturating_sub(1);
-            return Err(Failed::Retry);
-        }
-    }
-    // 1. Server time.
-    let stamp = {
-        let mut clock = lock(&s.clock);
-        if clock.needs_probe(started) {
-            let _ = clock.probe();
-        }
-        clock.now_server_ms(s.now())
-    };
-    let Some(stamp) = stamp else {
-        return Err(Failed::Retry);
-    };
-    // 2. The shared fence pass.
-    pass::step(s).map_err(|()| Failed::Retry)?;
-    // 3. The deadline, in memory, right before writing.
-    let previous = in_memory(s)?;
-    let counter = lock(&s.state).counter;
-    let n = if counter > 0 {
-        counter
-    } else {
-        read_counter(s)
-    } + 1;
-    // 4. Write, then read back.
-    if crate::reserved::no_links(&s.dir).is_err() {
-        return Err(Failed::Retry);
-    }
-    let path = s.dir.join(names::beat(&s.own));
-    let bytes = beat::encode(&Beat::new(&s.own, &s.run, n, stamp));
-    if fsio::write_in_place_or_create(&path, &bytes).is_err() {
-        return Err(Failed::Retry);
-    }
-    #[cfg(any(test, feature = "test-hooks"))]
-    if let Some(f) = lock(&s.hooks).before_read_back.take() {
-        f();
-    }
-    match fsio::read_uncached_once(&path)
-        .ok()
-        .and_then(|b| beat::decode(&b))
-    {
-        Some(b) if b.server_id == s.own && b.run != s.run => {
-            return Err(Failed::Lost(twin(s, &b.run)));
-        }
-        Some(b) if b.server_id == s.own && b.beat >= n => {}
-        // Torn, missing (deleted: the next beat creates it again) or an older beat of ours.
-        _ => return Err(Failed::Retry),
-    }
-    // The deadline again, from the previous success: a beat finishing past it revives nothing.
-    if s.now() >= previous + s.params.self_fence {
-        s.deadline().map_err(Failed::Lost)?;
-    }
-    let mut st = lock(&s.state);
-    if st.stop {
-        return Err(Failed::Stopped);
-    }
-    st.lost
-        .as_ref()
-        .map_or(Ok(()), |l| Err(Failed::Lost(l.clone())))?;
-    st.counter = n;
-    st.last_ok = Some(started);
-    Ok(started)
-}
-
-/// Step 3: not stopped, not fenced; the last success.
-fn in_memory(s: &Shared) -> Result<Instant, Failed> {
-    s.deadline().map_err(Failed::Lost)?;
-    let st = lock(&s.state);
-    if st.stop {
-        return Err(Failed::Stopped);
-    }
-    Ok(st.last_ok.unwrap_or_else(|| s.now()))
-}
-
-/// The counter in our beat file (any run of ours), so a new run's beats count on.
-fn read_counter(s: &Shared) -> u64 {
-    fsio::read_uncached_once(&s.dir.join(names::beat(&s.own)))
-        .ok()
-        .and_then(|b| beat::decode(&b))
-        .filter(|b| b.server_id == s.own)
-        .map_or(0, |b| b.beat)
-}
-
-/// A read-back naming our device hash under another run: a live twin (module docs). The id
-/// is marked shared so every store open under it refuses writes until the next open renews it.
-fn twin(s: &Shared, run: &str) -> String {
-    if let Some(data) = &s.server_data {
-        let _ = crate::server_id::mark_shared(data, &s.server_id);
-    }
-    format!(
-        "SERVER_ID_SHARED: the beat read back under another run ({run}): another live server uses this server's id; every branch lease is let go until the next open renews the id"
-    )
 }
 
 /// Test hook: the live `fin-lease-beat` threads on the folder whose `.finisher/` is `dot`.
