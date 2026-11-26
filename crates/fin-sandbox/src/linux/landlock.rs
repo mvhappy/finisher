@@ -15,9 +15,10 @@
 //! - **pathname sockets** (ABI ≥ 9): `RESOLVE_UNIX` on `unix_sockets` only.
 //!
 //! Every right the ABI knows is handled, so `MAKE_CHAR`, `MAKE_BLOCK` and anything not granted
-//! above is refused everywhere. At ABI ≥ 4 TCP is handled too: `connect` only to the ports of
-//! [`Net`] (and 80 and 443 for `agent`), `bind` never, for every profile (Decision 6a). At
-//! ABI ≥ 6 abstract sockets and signals are scoped to the domain.
+//! above is refused everywhere. At ABI ≥ 4 TCP is handled too: `bind` never, for every profile
+//! (Decision 6a); `connect` only to the ports of [`Net`] for every profile but `agent`, whose
+//! `connect` is not handled (Landlock scopes it by port alone, whatever the address: owner
+//! decision 2026-11-26, #551). At ABI ≥ 6 abstract sockets and signals are scoped to the domain.
 //!
 //! A root is opened `O_PATH` by `openat2` with `RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`;
 //! a link anywhere on its path is refused (the caller resolved links, and a parent swapped for
@@ -51,8 +52,6 @@ pub const TSYNC_ABI: u32 = 8;
 /// The ABI that scopes abstract sockets and signals to the domain (kernel 6.12). Below it a
 /// confined process can signal one outside its domain (the residual of `linux/reaper.rs`).
 pub const SCOPE_ABI: u32 = 6;
-/// The ports `agent` reaches besides its loopback ports (owner decision 5: open egress).
-pub const AGENT_WEB_PORTS: [u16; 2] = [80, 443];
 
 /// A Landlock ABI version as the kernel reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -260,15 +259,23 @@ fn device_access(a: DeviceAccess) -> BitFlags<AccessFs> {
     }
 }
 
-/// TCP `connect` and `bind` are handled for every profile; no rule ever grants `bind`.
-fn net_handled(_profile: Profile) -> BitFlags<AccessNet> {
-    AccessNet::BindTcp | AccessNet::ConnectTcp
+/// TCP `bind` is handled for every profile and no rule ever grants it; `connect` for every
+/// profile but `agent`. Landlock limits `connect` by port alone, whatever the address, so a
+/// port list cannot tell loopback from the internet: the agent's open egress (owner decision 5)
+/// reaches every port, a local MCP server's included (owner decision 2026-11-26, #551).
+fn net_handled(profile: Profile) -> BitFlags<AccessNet> {
+    if profile == Profile::Agent {
+        AccessNet::BindTcp.into()
+    } else {
+        AccessNet::BindTcp | AccessNet::ConnectTcp
+    }
 }
 
-/// The TCP ports `connect` may reach (ABI ≥ 4).
+/// The TCP ports `connect` may reach (ABI ≥ 4), for a profile whose `connect` is handled;
+/// none for `Net::Open` (the agent's, whose `connect` is not).
 pub fn connect_ports(policy: &SandboxPolicy) -> Vec<u16> {
     let mut ports = match &policy.net {
-        Net::Open { loopback } => loopback.iter().copied().chain(AGENT_WEB_PORTS).collect(),
+        Net::Open { .. } => Vec::new(),
         Net::Loopback { ports } => ports.clone(),
         Net::None => Vec::new(),
     };

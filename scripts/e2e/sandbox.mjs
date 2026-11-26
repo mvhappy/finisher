@@ -1,6 +1,6 @@
 // The "sandbox" scenario (plan 7C Task 14): agent processes and warm workers under fin-sandbox, on
-// a real `finisherd` with the test-hooks fin-node (`FIN_TEST_HOOKS=1`, the `agent` and `worker`
-// profiles made ready by `FIN_TEST_SANDBOX_READY`, as Task 16 will make them by default).
+// a real `finisherd` with the test-hooks fin-node (`FIN_TEST_HOOKS=1`; the `agent` and `worker`
+// profiles are in `READY` on Linux, and made ready by `FIN_TEST_SANDBOX_READY` elsewhere).
 //   1. a session of the scripted `fake` harness starts from the console; its turn runs a shell
 //      script through the session sandbox (`spec.sandbox.spawn`: on Linux `fin-sandbox-exec`, the
 //      subreaper and Landlock), the stand-in for a CLI agent's process until 7D/7E;
@@ -121,7 +121,8 @@ export async function run() {
     server = await startServer(sd, {
       FIN_TEST_HOOKS: "1",
       FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR,
-      FIN_TEST_SANDBOX_READY: "agent,worker",
+      // Linux has both rows in `READY` (#424, #551): nothing forced there.
+      ...(process.platform === "linux" ? {} : { FIN_TEST_SANDBOX_READY: "agent,worker" }),
       FIN_TEST_FAKE_SCRIPTS: scripts,
     });
     const status = await consoleRpc(server, "server.status", {}, { confirm: false });

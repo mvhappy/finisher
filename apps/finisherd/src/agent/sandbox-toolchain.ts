@@ -1,0 +1,66 @@
+// The user's own toolchains in a CLI session (owner answer O11, 2026-11-18, spec 7 §8.6.5): the
+// session's `PATH` is the user's login `PATH` (`sandbox/login-path.ts`), then `finisherd`'s own
+// entries it lacks, and its profile input reads, on top of the base toolchain, what fin-sandbox
+// derives from that `PATH` and the home list (`sandboxUserToolchains`: install roots read-only,
+// never the home, the project or a denied path). Every process of the sandbox gets both, the CLI
+// and the commands it runs alike. A `PATH` entry that is a link outside every granted root is
+// written as where it leads when a grant holds that (review S4): the grants name links resolved,
+// and under the launcher's namespace a link outside them is not there. `VOLTA_HOME` and
+// `ASDF_DATA_DIR` name the user's volta or asdf root when a grant is that root (re-review S2): the
+// session's processes have a `HOME` of their own, where the shims would look. Only on this host's
+// own OS (a test's simulated OS keeps its input), and not on Windows, which has no login shell and
+// whose rows wait.
+import { realpathSync } from "node:fs";
+import type { AgentInput } from "@finisher/core-types";
+import { sandboxUserToolchains } from "@finisher/fin-node";
+import { join } from "node:path";
+import { mergePath } from "../sandbox/login-path.ts";
+import { TOOLCHAIN_ROOT_ENV } from "./sandbox-env.ts";
+
+export interface UserToolchainDeps {
+  /** The user's login `PATH` (the server's `loginPathResolver`); absent or `undefined`: `finisherd`'s own. */
+  readonly loginPath?: () => Promise<string | undefined>;
+  /** The reads it adds (default: fin-node's `sandboxUserToolchains`; tests). */
+  readonly userToolchains?: (input: AgentInput, path: readonly string[]) => string[];
+}
+
+/** `env` with the login `PATH` and `input` with the toolchain reads it adds (module docs). */
+export async function withUserToolchains(
+  env: Record<string, string>,
+  input: AgentInput,
+  deps: UserToolchainDeps,
+  platform: NodeJS.Platform,
+): Promise<{ readonly env: Record<string, string>; readonly input: AgentInput }> {
+  if (platform === "win32" || platform !== process.platform) return { env, input };
+  const path = mergePath(await deps.loginPath?.(), env.PATH);
+  const extra = (deps.userToolchains ?? sandboxUserToolchains)(input, (path ?? "").split(":"));
+  const toolchains = [...new Set([...(input.toolchains ?? []), ...extra])];
+  const named = path === undefined ? undefined : pathThroughGrants(path, toolchains);
+  // volta's, asdf's, elan's and rustup's shims and proxies find the user's root, which the grants
+  // hold, through these variables, not the session's `HOME`.
+  const roots: Record<string, string> = {};
+  for (const [k, rel] of Object.entries(TOOLCHAIN_ROOT_ENV)) {
+    const r = input.home === undefined ? undefined : realOrUndefined(join(input.home, rel));
+    if (r !== undefined && toolchains.includes(r)) roots[k] = r;
+  }
+  return { env: { ...(named === undefined ? env : { ...env, PATH: named }), ...roots }, input: { ...input, toolchains } };
+}
+
+/** `path` with each link outside every root of `granted` written as where it leads, when a root holds that; each entry once. */
+export function pathThroughGrants(path: string, granted: readonly string[], real: (p: string) => string | undefined = realOrUndefined): string {
+  const held = (p: string) => granted.some((g) => p === g || p.startsWith(g.endsWith("/") ? g : `${g}/`));
+  const entries = path.split(":").map((e) => {
+    if (e === "" || held(e)) return e;
+    const r = real(e);
+    return r !== undefined && r !== e && held(r) ? r : e;
+  });
+  return [...new Set(entries)].join(":");
+}
+
+function realOrUndefined(p: string): string | undefined {
+  try {
+    return realpathSync(p);
+  } catch {
+    return undefined;
+  }
+}
