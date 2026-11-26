@@ -216,7 +216,9 @@ describe("the job and the RPC", () => {
     ]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     expect(statSync(join(cache.entryDir(a.key)!, "chunk-000002.f32")).size).toBe(302_848 * 8);
-    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: a.key, state: "ready", cached: true, job: null });
+    // A cache hit has no `result`, but its length and chunks (a browser reader needs them, 6F Task 14).
+    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: a.key, state: "ready", cached: true, job: null, frames: 2_400_000, chunks: 3 });
+    expect(a).toMatchObject({ frames: 2_400_000, chunks: 3 });
     // An unknown asset, and a fingerprint that moved since the ask, are refused.
     expect((await Effect.runPromise(Effect.flip(pcm.request(OWNER, { projectId: pid, asset: "a404" })))).code).toBe("ASSET_NOT_FOUND");
   }, 180_000);
@@ -308,7 +310,7 @@ describe("a worker that dies", () => {
     expect((v.result as { itemErrors?: unknown[] }).itemErrors ?? []).toEqual([]);
     expect(((await cache.lookup(p.key)) as EntryMeta).files).toEqual(want);
     // No poison is left: asking again (dedupe would answer a poisoned job) is a cache hit.
-    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: p.key, state: "ready", cached: true, job: null });
+    expect(await run(pcm.request(OWNER, { projectId: pid, asset }))).toEqual({ asset, recipe: "pcm48", key: p.key, state: "ready", cached: true, job: null, frames: 2_400_000, chunks: 3 });
   }, 240_000);
 
   test("an item acknowledged before the worker died is committed, not run again or poisoned", async () => {
