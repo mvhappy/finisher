@@ -5,13 +5,15 @@ Plan Task 14: `packages/preview/src/audio/{feeder,pcm-ring,worklet,mix-ahead}.ts
 `test/{pcm-ring,feeder}.test.ts`, harness `harness/specs/audio.spec.ts`, finisherd `pcm48_files_via_media_url`.
 
 ## Status
-- Rings, copy loop, feeder, readers, mix-ahead and their TS tests: green.
+- All listed tests exist and pass; ready for review and merge into sp6f-preview.
 
 ## Next step
-- finisherd `pcm48_files_via_media_url`; harness page module and `audio.spec.ts` rows.
+- Task 16 (player) wires `mediaPcm` into the RPC client, the feeder into the render worker and
+  `QuantumBudget.path()` into `PlayerReport.audioPath`.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- vitest (preview audio tests) pass; `tsc -p packages/preview/tsconfig.json` clean.
+- `pnpm --filter @finisher/preview test` 100/100; harness `specs/audio.spec.ts` 5/5 in chromium,
+  electron, electron-open-codecs; finisherd `pcm48_files_via_media_url` passes; preview tsc clean.
