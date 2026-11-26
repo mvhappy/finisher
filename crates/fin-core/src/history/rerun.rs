@@ -5,37 +5,34 @@ use crate::apply::ApplyMode;
 use crate::ops::Op;
 use crate::record::{Record, RecordKind};
 
-/// Whether `op` marks a copy of unknown origin as an inverse's: an internal op, or a
-/// `caption.setWords`. Clients may send that op since plan 8C (Decision 22), but it is still
-/// mostly an inverse (of `caption.setText`, `split`, `merge`), whose times may lie outside the
-/// item after a start trim and which a client's checks would refuse; read as internal, as
-/// before 8C, a copy of an undo still re-runs, and a copy of a client's resync re-runs with the
-/// structural checks.
-fn inverse_shaped(op: &Op) -> bool {
-    op.is_internal() || matches!(op, Op::CaptionSetWords(_))
-}
-
 /// The mode a copy of `r` re-runs in, by `root`, the kind of its origin root when the log
 /// holds the root ([`super::origin::Roots::root_kind`]): `Client` for an edit (full client
 /// policy); `Internal` for an undo, redo or revert, or a copy of one however many times copied
 /// (inverses may remove and restore, name the ids they bring back, and carry inverse-only
-/// fields). A copy whose root the log does not hold is `Client` unless one of its ops is
-/// internal or a `caption.setWords` ([`inverse_shaped`]).
+/// fields). A copy of unknown origin (its root is not in the log, or is itself a copy) is
+/// `Client` unless one of its ops is internal.
 ///
-/// `Client` is `ClientSchema8` (arch D40) when the edit's file is not new input: `r` or its
+/// `Client` is `ClientSchema8` (arch D40) when the edit's ops are not new input: `r` or its
 /// root (`root_schema8`; a copy of one is stamped 9) was stored at model schema 8 or earlier,
-/// or `r` is a copy whose root the log does not hold (a recovery's `cherryPick` of a
-/// quarantined row, say). Its asset ops may then name the schema-8 file an upcast left
-/// (`legacy`, `fp1:`). A client's own edit is never a copy, and a copy took its ops from a
-/// stored record, which a client's rule refused such a file in when it was written at 9.
+/// or `r` is a copy of unknown origin (a recovery's `cherryPick` of a quarantined row, say).
+/// Its asset ops may then name the schema-8 file an upcast left (`legacy`, `fp1:`), and its
+/// `caption.setWords` is judged as an inverse's (#728 O2): clients may send that op since plan
+/// 8C (Decision 22), but it is mostly an inverse (of `caption.setText`, `split`, `merge`)
+/// whose times may lie outside the item after a start trim, so a copy of an undo still
+/// re-runs, while the copy's other ops keep the client's checks. A client's own edit is never
+/// a copy, and a copy took its ops from a stored record, which a client's rule refused such a
+/// file or word in when it was written at 9.
 pub(super) fn rerun_mode(r: &Record, root: Option<RecordKind>, root_schema8: bool) -> ApplyMode {
-    let copy = matches!(r.kind, RecordKind::CherryPick | RecordKind::Merge);
+    let unknown = matches!(
+        root.unwrap_or(r.kind),
+        RecordKind::CherryPick | RecordKind::Merge
+    );
     let client = match root.unwrap_or(r.kind) {
         RecordKind::Edit => true,
-        RecordKind::CherryPick | RecordKind::Merge => !r.intent.ops.iter().any(inverse_shaped),
+        RecordKind::CherryPick | RecordKind::Merge => !r.intent.ops.iter().any(Op::is_internal),
         _ => false,
     };
-    let schema8 = root_schema8 || r.upcast_from.is_some() || (copy && root.is_none());
+    let schema8 = root_schema8 || r.upcast_from.is_some() || unknown;
     match (client, schema8) {
         (true, true) => ApplyMode::ClientSchema8,
         (true, false) => ApplyMode::Client,
@@ -62,17 +59,18 @@ mod tests {
         .unwrap()
     }
 
-    /// A copy whose root the log does not hold re-runs internally when it holds a
-    /// `caption.setWords` (client-accepted since 8C, but mostly an inverse whose times may lie
-    /// outside the item), as before 8C; a client op alone keeps it a client's.
+    /// A copy whose root the log does not hold re-runs as a stored client record when it holds
+    /// a `caption.setWords` (client-accepted since 8C; the apply judges that op alone as an
+    /// inverse's, #728 O2), as it does with a client op alone; an internal op makes it
+    /// internal.
     #[test]
-    fn a_copy_of_unknown_root_holding_set_words_reruns_internally() {
+    fn a_copy_of_unknown_root_holding_set_words_reruns_as_a_stored_client_record() {
         let set_words = json!({"op": "caption.setWords", "item": "cap1",
                                "words": [{"text": "a", "start": "-1", "end": "1/2"}]});
         assert!(!pick_of(set_words.clone()).intent.ops[0].is_internal());
         assert_eq!(
             rerun_mode(&pick_of(set_words), None, false),
-            ApplyMode::Internal
+            ApplyMode::ClientSchema8
         );
         let text = json!({"op": "caption.setText", "item": "cap1", "text": "a"});
         assert_eq!(

@@ -250,6 +250,96 @@ fn set_words_accepted_from_clients_with_checks() {
     assert!(internal.is_ok());
 }
 
+/// A client's word holds at most the transcript's per-word byte cap (#728 O3), counted in
+/// UTF-8 bytes; inverses and other internal applies are not re-judged.
+#[test]
+fn set_words_caps_each_word_at_the_transcript_word_bytes() {
+    use fin_core::analysis::MAX_WORD_BYTES;
+    let p = with_captions();
+    let words = |text: String| vec![w(&text, "0", "1/5"), w("b", "1/5", "4/5")];
+    for at_cap in ["x".repeat(MAX_WORD_BYTES), "é".repeat(MAX_WORD_BYTES / 2)] {
+        assert!(try_apply(&p, vec![set_words("cap1", words(at_cap), None)]).is_ok());
+    }
+    for over in [
+        "x".repeat(MAX_WORD_BYTES + 1),
+        "é".repeat(MAX_WORD_BYTES / 2 + 1),
+    ] {
+        let bytes = over.len();
+        let e = try_apply(&p, vec![set_words("cap1", words(over), None)]).unwrap_err();
+        assert_eq!(e.code, "INVALID_OP", "{e:?}");
+        assert_eq!(e.details["word"], json!(0));
+        assert_eq!(e.details["max"], json!(MAX_WORD_BYTES));
+        assert_eq!(e.details["actual"], json!(bytes));
+    }
+    let long = words("x".repeat(MAX_WORD_BYTES + 1));
+    let tx_ = tx(vec![set_words("cap1", long, None)]);
+    assert!(apply_tx_mode(&p, &tx_, &mut MemIds::after(&p), ApplyMode::Internal).is_ok());
+}
+
+/// A caption's source is a transcript: a well-formed ref of another kind (built-in or a
+/// pack's) is refused (#728 O3).
+#[test]
+fn set_words_source_must_be_a_transcript() {
+    let p = with_captions();
+    let good = vec![w("Hi", "0", "1/5"), w("there", "1/5", "4/5")];
+    for artifact in [
+        "ar:scenes:aaaaaaaaaaaaaaaa",
+        "ar:@acme/vision:faces:aaaaaaaaaaaaaaaa",
+    ] {
+        let source = CaptionSource {
+            artifact: artifact.into(),
+            word_range: [0, 2],
+        };
+        let e = try_apply(&p, vec![set_words("cap1", good.clone(), Some(source))]).unwrap_err();
+        assert_eq!(e.code, "INVALID_OP", "{artifact}: {e:?}");
+        assert_eq!(e.details["reason"], json!("kind"), "{artifact}");
+        assert_eq!(e.details["artifact"], json!(artifact));
+    }
+}
+
+/// A re-run of a stored client record ([`ApplyMode::ClientSchema8`], what a copy of unknown
+/// origin runs in) judges a `caption.setWords` as an inverse's (structure only), and every
+/// other op by the client's policy (#728 O2).
+#[test]
+fn stored_rerun_judges_set_words_alone_as_internal() {
+    let p = with_captions(); // cap1: 4/5 s long
+    let run = |ops: Vec<Op>| {
+        apply_tx_mode(
+            &p,
+            &tx(ops),
+            &mut MemIds::after(&p),
+            ApplyMode::ClientSchema8,
+        )
+    };
+    // An undo's words: times outside the item and a word over the byte cap.
+    let undo = set_words(
+        "cap1",
+        vec![
+            w("a", "-1", "1/5"),
+            w(
+                &"x".repeat(fin_core::analysis::MAX_WORD_BYTES + 1),
+                "1/5",
+                "2",
+            ),
+        ],
+        None,
+    );
+    assert!(run(vec![undo.clone()]).is_ok());
+    // A literal new id is refused from clients, beside the setWords too.
+    let marker: Op = fin_core::MarkerAdd {
+        id: "mk9".into(),
+        timeline: p.timelines[0].id.clone(),
+        at: r("0"),
+        duration: None,
+        label: "m".into(),
+        color: None,
+    }
+    .into();
+    let e = run(vec![undo, marker]).unwrap_err();
+    assert_eq!(e.code, "INVALID_OP", "{e:?}");
+    assert_eq!(e.details["opIndex"], json!(1));
+}
+
 fn start_trim(item: &str, delta: &str) -> Op {
     ItemTrim {
         item: item.into(),

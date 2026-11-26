@@ -8,14 +8,18 @@
 //!   and not overlapping ([`check_caption_words`]).
 //! - A client's (policy, [`check_client`]): the track is not locked (`TRACK_LOCKED`); at most
 //!   [`crate::captions::MAX_CAPTION_WORDS`] words (`CAPTION_TOO_LONG`); each word's text is
-//!   not blank and holds no control or bidi character (the transcript's rule)
-//!   ([`crate::analysis::forbidden_char`]; `INVALID_OP`); every time lies inside the block's
-//!   shown range `[0, duration]` (`INVALID_RANGE`); a `source` names an artifact ref
-//!   (`ar:<kind>:<hex16>`) and a non-empty word range (`INVALID_OP`).
+//!   not blank, at most [`MAX_WORD_BYTES`] bytes and holds no control or bidi character (the
+//!   transcript's rule) ([`crate::analysis::forbidden_char`]; `INVALID_OP {word, max,
+//!   actual}` for the bytes); every time lies inside the block's shown range `[0, duration]`
+//!   (`INVALID_RANGE`); a `source` names a transcript artifact ref (`ar:transcript:<hex16>`)
+//!   and a non-empty word range (`INVALID_OP`, `reason: kind` for a ref of another kind).
+//!   Whether the project can reach that artifact is the server's to judge (#728): fin-core
+//!   holds no artifact index.
 //! - Inverses and other internal applies keep times outside the item (an undo restores what a
 //!   start trim moved out, Decision 13) and are not re-judged: they only restore words a
-//!   caption held. A copy of unknown origin that holds this op re-runs as internal, as before
-//!   8C (`history::rerun`).
+//!   caption held. A re-run of a stored client record (a copy of unknown origin,
+//!   `history::rerun`) judges this op alone the same way; its other ops keep the client's
+//!   checks (#728 O2).
 //!
 //! The word times are item-relative, so a rebase maps them through the content offsets of the
 //! steps between (Decision 16); a stale client op whose mapped times leave the shown range is
@@ -26,7 +30,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::analysis::{ArtifactRef, forbidden_char};
+use crate::analysis::{
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, MAX_WORD_BYTES, forbidden_char,
+};
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{CaptionSource, Project, Word};
@@ -69,12 +75,12 @@ pub(crate) fn apply(
     };
     let id = bindings.resolve(&s.item)?;
     let (ti, i) = caption_at(project, &id)?;
-    if !bindings.internal() {
+    if !bindings.words_as_inverse() {
         check_unlocked(ti.get(project), Some(&id), bindings)?;
     }
     check_word_count(&id, s.words.len(), bindings)?;
     check_caption_words(&s.words, None)?;
-    if !bindings.internal() {
+    if !bindings.words_as_inverse() {
         check_client(s, ti.get(project).items[i].duration)?;
     }
     let track = ti.get(project).id.clone();
@@ -91,6 +97,9 @@ pub(crate) fn apply(
         .into(),
     ])
 }
+
+/// The only kind a caption's source names.
+const TRANSCRIPT: ArtifactKind = ArtifactKind::Builtin(BuiltinArtifactKind::Transcript);
 
 /// A client's checks beyond the structural ones (module docs): word texts, times inside the
 /// shown range `[0, duration]`, and the source's shape.
@@ -111,11 +120,32 @@ fn check_client(s: &CaptionSetWords, duration: Rational) -> Result<(), CoreError
             .with_details(json!({ "item": s.item, "path": "words", "word": k, "codePoint": cp }))
             .with_fix("give each word some text, without control or bidi characters"));
         }
+        if w.text.len() > MAX_WORD_BYTES {
+            return Err(CoreError::new(
+                "INVALID_OP",
+                format!("word {k} is {} bytes, over {MAX_WORD_BYTES}", w.text.len()),
+            )
+            .with_details(json!({ "item": s.item, "path": "words", "word": k,
+                                  "max": MAX_WORD_BYTES, "actual": w.text.len() }))
+            .with_fix(format!("keep each word to {MAX_WORD_BYTES} bytes of UTF-8")));
+        }
     }
     check_caption_words(&s.words, Some(duration))?;
     if let Some(src) = &s.source {
         let [first, end] = src.word_range;
-        if ArtifactRef::parse(&src.artifact).is_err() || first >= end {
+        let kind = ArtifactRef::parse(&src.artifact).map(|a| a.kind);
+        if kind.as_ref().is_ok_and(|k| *k != TRANSCRIPT) {
+            return Err(CoreError::new(
+                "INVALID_OP",
+                format!("source {:?} is not a transcript", src.artifact),
+            )
+            .with_details(
+                json!({ "item": s.item, "path": "source", "artifact": src.artifact,
+                                  "reason": "kind" }),
+            )
+            .with_fix("name a transcript artifact as ar:transcript:<hex16>"));
+        }
+        if kind.is_err() || first >= end {
             return Err(CoreError::new(
                 "INVALID_OP",
                 format!(

@@ -175,6 +175,14 @@ impl Bindings {
         self.schema8_files
     }
 
+    /// Whether a `caption.setWords` is judged as an inverse's (structure only, no client
+    /// checks): an internal apply, or a re-run of a stored client record
+    /// ([`ApplyMode::ClientSchema8`], what a copy of unknown origin runs in), whose other ops
+    /// keep the client's checks (#728 O2).
+    pub(crate) fn words_as_inverse(&self) -> bool {
+        self.internal || self.schema8_files
+    }
+
     /// Whether policy checks run. Replay ([`ApplyMode::Replay`]) checks structure only: what
     /// was committed under the rules of its day is not re-judged.
     pub(crate) fn policy(&self) -> bool {
