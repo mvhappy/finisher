@@ -24,7 +24,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Body;
 use crate::events::approx::approx_struct;
-use crate::events::class::{Blake3Hex, Code, Content, Hashed, IdRef, Name, StoredName};
+use crate::events::class::{Blake3Hex, BlobRef, Code, Content, Hashed, IdRef, Name, StoredName};
 use crate::events::names::{self, NameTable};
 
 /// The most txIds one `agent.toolResult` lists.
@@ -320,6 +320,12 @@ pub struct AgentTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Content<Body>", extend("x-fin-content" = "modelInput"))]
     pub tools: Option<Content<Body>>,
+    // The images the request showed the model (#329), each once, as a blob of its decoded
+    // bytes (`image/png`, `image/webp`); a `v: 2` `messagesDelta` names them by index. Absent
+    // when the request had none (additive in v1, like `purpose`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Content<Vec<BlobRef>>", extend("x-fin-content" = "modelInput"))]
+    pub images: Option<Content<Vec<BlobRef>>>,
 }
 approx_struct!(AgentTurn {
     turn_id,
@@ -353,6 +359,7 @@ approx_struct!(AgentTurn {
     output,
     system,
     tools,
+    images,
 });
 
 /// How a tool result's txIds were joined to its call (§12.3).

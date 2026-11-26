@@ -296,12 +296,14 @@ impl Payload for p::RenderSample {}
 
 impl Payload for p::AgentTurn {
     fn blobs(&self) -> Vec<&BlobRef> {
-        body_blobs(&[
+        let mut out = body_blobs(&[
             self.messages_delta.as_ref(),
             self.output.as_ref(),
             self.system.as_ref(),
             self.tools.as_ref(),
-        ])
+        ]);
+        out.extend(self.images.iter().flat_map(|i| i.0.iter()));
+        out
     }
 
     fn strip_content(&mut self) {
@@ -310,6 +312,7 @@ impl Payload for p::AgentTurn {
         self.output = None;
         self.system = None;
         self.tools = None;
+        self.images = None;
     }
 }
 

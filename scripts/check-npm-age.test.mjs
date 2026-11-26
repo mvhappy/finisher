@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findViolations } from "./check-crate-age.mjs";
@@ -158,17 +158,20 @@ test("main fails on a young locked package and caches what it learned", async ()
     console.log = (l) => lines.push(l);
     console.error = () => {};
     process.exitCode = 0;
-    await main(["--root", root, "--delay-ms", "0"], {});
+    const env = { CARGO_TARGET_DIR: `${root}-target` };
+    await main(["--root", root, "--delay-ms", "0"], env);
     assert.equal(process.exitCode, 1);
     assert.equal(lines.filter((l) => l.startsWith("openai 7.47.0: published")).length, 1);
     assert.match(lines.at(-1), /1 package\(s\) younger than 7 days/);
-    const cache = JSON.parse(readFileSync(join(root, "target", "npm-age-cache.json"), "utf8"));
+    // The cache follows CARGO_TARGET_DIR; nothing lands in the checkout.
+    const cache = JSON.parse(readFileSync(join(env.CARGO_TARGET_DIR, "npm-age-cache.json"), "utf8"));
+    assert.equal(existsSync(join(root, "target")), false);
     assert.equal(cache["openai@7.47.0"], young);
 
     // Second run: fully cached (no network), and a 1-day threshold passes.
     globalThis.fetch = async () => assert.fail("cache miss");
     lines.length = 0;
-    await main(["--root", root, "--days", "1"], {});
+    await main(["--root", root, "--days", "1"], env);
     assert.equal(process.exitCode, 0);
     assert.deepEqual(lines, []);
   } finally {
@@ -177,13 +180,13 @@ test("main fails on a young locked package and caches what it learned", async ()
     console.error = realErr;
     process.exitCode = 0;
     rmSync(root, { recursive: true, force: true });
+    rmSync(`${root}-target`, { recursive: true, force: true });
   }
 });
 
 test("main reports a missing lockfile", async () => {
   const root = mkdtempSync(join(tmpdir(), "npm-age-"));
   try {
-    mkdirSync(join(root, "target"));
     await assert.rejects(main(["--root", root], {}), /no pnpm-lock\.yaml/);
   } finally {
     rmSync(root, { recursive: true, force: true });

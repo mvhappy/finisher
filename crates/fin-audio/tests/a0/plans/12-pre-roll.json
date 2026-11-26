@@ -11,7 +11,7 @@
             "numbers": {
               "band1Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -28,7 +28,7 @@
               ],
               "band1Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -45,7 +45,7 @@
               ],
               "band1Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -62,7 +62,7 @@
               ],
               "band2Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -79,7 +79,7 @@
               ],
               "band2Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -96,7 +96,7 @@
               ],
               "band2Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -113,7 +113,7 @@
               ],
               "band3Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -130,7 +130,7 @@
               ],
               "band3Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -147,7 +147,7 @@
               ],
               "band3Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -164,7 +164,7 @@
               ],
               "band4Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -181,7 +181,7 @@
               ],
               "band4Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -198,7 +198,7 @@
               ],
               "band4Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -215,7 +215,7 @@
               ],
               "band5Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -232,7 +232,7 @@
               ],
               "band5Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -249,7 +249,7 @@
               ],
               "band5Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -266,7 +266,7 @@
               ],
               "band6Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -283,7 +283,7 @@
               ],
               "band6Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -300,7 +300,7 @@
               ],
               "band6Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -317,7 +317,7 @@
               ],
               "band7Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -334,7 +334,7 @@
               ],
               "band7Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -351,7 +351,7 @@
               ],
               "band7Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -368,7 +368,7 @@
               ],
               "band8Freq": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -385,7 +385,7 @@
               ],
               "band8Gain": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -402,7 +402,7 @@
               ],
               "band8Q": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -435,7 +435,7 @@
             "numbers": {
               "attack": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -452,7 +452,7 @@
               ],
               "knee": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -469,7 +469,7 @@
               ],
               "makeup": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -486,7 +486,7 @@
               ],
               "ratio": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -503,7 +503,7 @@
               ],
               "release": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -520,7 +520,7 @@
               ],
               "threshold": [
                 {
-                  "from": "872/375",
+                  "from": "0",
                   "interp": {
                     "type": "hold"
                   },
@@ -596,7 +596,7 @@
             "numbers": {
               "attack": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -613,7 +613,7 @@
               ],
               "hold": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -630,7 +630,7 @@
               ],
               "range": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -647,7 +647,7 @@
               ],
               "release": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -664,7 +664,7 @@
               ],
               "threshold": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -687,7 +687,7 @@
             "numbers": {
               "frequency": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -704,7 +704,7 @@
               ],
               "q": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -721,7 +721,7 @@
               ],
               "range": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -738,7 +738,7 @@
               ],
               "ratio": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },
@@ -755,7 +755,7 @@
               ],
               "threshold": [
                 {
-                  "from": "7/3",
+                  "from": "1",
                   "interp": {
                     "type": "hold"
                   },

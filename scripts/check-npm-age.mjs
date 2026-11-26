@@ -5,13 +5,14 @@
 //
 //   node scripts/check-npm-age.mjs [--days N] [--delay-ms MS] [--registry URL] [--root DIR]
 //
-// Publication dates never change, so every answer is cached in `target/npm-age-cache.json`
-// (git-ignored); only package names with an uncached locked version hit the network (one
+// Publication dates never change, so every answer is cached in `npm-age-cache.json` under the
+// cache root (scripts/cache-root.mjs, never the checkout); only package names with an uncached locked version hit the network (one
 // metadata request per name, `--delay-ms` apart, 200 ms by default). Set
 // FIN_NPM_MIN_AGE_DAYS / FIN_NPM_REGISTRY instead of the flags if you prefer.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ageCachePath } from "./cache-root.mjs";
 import { loadAllow } from "./dep-age-allow.mjs";
 import { allowNotes, defaultSleep, findViolations, option, readCache, writeCache, DEFAULT_MIN_DAYS } from "./check-crate-age.mjs";
 
@@ -104,7 +105,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const lock = join(root, "pnpm-lock.yaml");
   if (!existsSync(lock)) throw new Error(`no pnpm-lock.yaml under ${root}`);
   const packages = parseLock(readFileSync(lock, "utf8"));
-  const cachePath = join(root, "target", "npm-age-cache.json");
+  const cachePath = ageCachePath("npm-age-cache.json", { root, env });
   const cache = readCache(cachePath);
   const missing = packages.filter((p) => !cache[`${p.name}@${p.version}`]).length;
   if (missing) console.error(`npm-age: ${missing} of ${packages.length} packages to look up on ${registry} (cached: ${packages.length - missing})`);
