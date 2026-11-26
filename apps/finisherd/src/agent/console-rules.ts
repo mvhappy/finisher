@@ -29,6 +29,7 @@ import { projectArg } from "./console.ts";
 import { projectScopeWritable } from "./adopt.ts";
 import { promptLine } from "./console-prompts.ts";
 import { CONFLICTED_FIX, REMEMBERED_FILE } from "./remembered-file.ts";
+import { COST_OVER_FLAG, unknownWhereEffect } from "./rules-unknown-where.ts";
 import { isRootRule, isWorkspaceRule, rootHostForm, rootNote, rootTrustLine, WORKSPACE_TRUST_LINE, workspaceNote } from "./workspace-wording.ts";
 
 const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => valueOf<A>(await c.call(tag, payload));
@@ -42,8 +43,15 @@ const adoptionNote = (r: ListedRule) =>
   : r.declined === true ? "  [declined on this server]"
   : "";
 
+/**
+ * The `where` conditions the server cannot evaluate yet, and what the rule does without them (#185):
+ * `costOver` said in full; a name this console does not know (a later server's) said generically.
+ */
+const unknownWhereNote = (r: ListedRule) =>
+  r.unknownWhere === undefined || r.unknownWhere.length === 0 ? "" : `  [${r.unknownWhere.map((n) => (n === "costOver" ? `costOver: ${unknownWhereEffect(r.effect)}` : `${safe(n)}: the server cannot evaluate it yet`)).join("; ")}]`;
+
 export function ruleLine(r: ListedRule): string {
-  const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
+  const where = `${r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`}${unknownWhereNote(r)}`;
   const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
   return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${workspaceNote(r.command)}${rootNote(r)}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
 }
@@ -156,6 +164,8 @@ const whole = (flag: string, v: string | undefined) => {
 };
 
 async function add(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
+  // `where.costOver` has no per-call cost estimate yet (#185): said by name, not as an unknown flag.
+  if (has(ctx.args, "cost-over")) usage(COST_OVER_FLAG);
   onlyFlags(ctx.args, "agent rules add", ["project", "session", "branch", "mode", "preset", "bytes-over", "minutes-over", "json"]);
   const [effect, command, ...more] = rest;
   if ((effect !== "allow" && effect !== "ask" && effect !== "deny") || command === undefined || more.length > 0) {

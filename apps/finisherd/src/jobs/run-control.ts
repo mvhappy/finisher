@@ -20,7 +20,10 @@ export class RunControl {
   requested: StopReason | undefined;
   /** A pause was asked (it may have been outranked by a close since). */
   pauseRequested = false;
+  /** Raised to utility QoS (spec 5 §6.2, Gitea #84): the run's later spawns start there. */
+  promoted = false;
   #stops = new Set<(reason: StopReason, graceMs: number) => void>();
+  #promotes = new Set<() => void>();
   #grace = 0;
 
   constructor(spent = true) {
@@ -41,6 +44,21 @@ export class RunControl {
     if (this.requested !== undefined) stop(this.requested, this.#grace);
     return () => {
       this.#stops.delete(stop);
+    };
+  }
+
+  /** Raises the run to utility QoS once; each bound attempt sends its processes `promote`. */
+  promote(): void {
+    if (this.promoted) return;
+    this.promoted = true;
+    for (const f of [...this.#promotes]) f();
+  }
+
+  /** Calls `f` at the promotion (not for one made before: those spawns start at utility); the function returned unbinds it. */
+  onPromote(f: () => void): () => void {
+    this.#promotes.add(f);
+    return () => {
+      this.#promotes.delete(f);
     };
   }
 }

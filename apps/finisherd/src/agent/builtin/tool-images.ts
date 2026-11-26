@@ -10,6 +10,10 @@
 //   beneath that root without a symlink (`localFrameReader`); a regular file of at most `bytes`,
 //   with the PNG signature; its size from the IHDR, not from the JSON; its BLAKE3. Neither the
 //   bytes in the answer nor a fetch through `media.url`.
+// - **The read path rules** (#570, spec agent §7.4): the reader is in the read family. With a
+//   `FrameGate` (`frame-rules.ts`, as `wiring.ts` builds it) each frame is decided before it is
+//   opened, when attached and again each time a request would show it; one the gate withholds is
+//   refused `ruled`, its label naming the rule (no host path), and is never opened.
 // - **Limits:** an image ≤ 3.75 MiB and ≤ 2000 px on its long side, the first 8 of a result; a
 //   request shows at most 20 images and 12 MiB. The window is a function of the conversation
 //   only and steps by 10, so an older message changes once per ten new images, not on each: with
@@ -69,11 +73,20 @@ export interface FrameContext {
   readonly sessionId: string;
 }
 
-export type FrameRefusal = "outside" | "notFound" | "notFile" | "unreadable" | "tooLarge" | "notPng";
+export type FrameRefusal = "outside" | "notFound" | "notFile" | "unreadable" | "tooLarge" | "notPng" | "ruled";
 
 export type FrameRead =
   | { readonly rel: string; readonly data: Buffer; readonly width: number; readonly height: number; readonly hash: string }
-  | { readonly refused: FrameRefusal };
+  | { readonly refused: FrameRefusal; readonly note?: string };
+
+/** A frame withheld by the rules: why, in words with no host path (`frame-rules.ts`). */
+export interface FrameRuled {
+  readonly refused: "ruled";
+  readonly note: string;
+}
+
+/** The read path rules on a frame, by its real path, before it is opened (#570): undefined lets it be read. */
+export type FrameGate = (ctx: FrameContext, path: string) => Promise<FrameRuled | undefined>;
 
 /** Reads a frame a tool result named (an absolute path, or one relative to the project folder). */
 export interface FrameReader {
@@ -105,7 +118,7 @@ function refusalOf(e: unknown): FrameRefusal {
  * writes inside the two roots, never `workspace/` or the project folder (§8.1); a process that
  * can swap those runs with the user's own rights and could read the file itself.
  */
-export function localFrameReader(projectDir: (projectId: string) => string | undefined): FrameReader {
+export function localFrameReader(projectDir: (projectId: string) => string | undefined, gate?: FrameGate): FrameReader {
   return {
     async read(ctx, file, maxBytes) {
       const dir = projectDir(ctx.projectId);
@@ -126,9 +139,13 @@ export function localFrameReader(projectDir: (projectId: string) => string | und
       const root = join(project, "workspace", segs[1]!);
       if ((await realpath(root).catch(() => "")) !== root) return { refused: "outside" };
       const base = process.platform === "win32" ? root : project;
+      const path = join(root, ...segs.slice(2));
+      // Decided by the read path rules before it is opened (module docs).
+      const ruled = gate === undefined ? undefined : await gate(ctx, path);
+      if (ruled !== undefined) return ruled;
       let data: Buffer;
       try {
-        data = await readBeneath(base, join(root, ...segs.slice(2)), maxBytes);
+        data = await readBeneath(base, path, maxBytes);
       } catch (e) {
         return { refused: refusalOf(e) };
       }
@@ -176,6 +193,7 @@ const REFUSED: Record<FrameRefusal, string> = {
   unreadable: "could not be read",
   tooLarge: "larger than the image limit; call fin look again with a smaller --size of the same aspect",
   notPng: "not a PNG",
+  ruled: "withheld by a rule",
 };
 
 /**
@@ -217,7 +235,7 @@ export async function attachImages(ctx: FrameContext, providerId: string, answer
     const r = await reader.read(ctx, f.file, l.bytes);
     if ("refused" in r) {
       const fit = r.refused === "tooLarge" ? fittingSize(f, l) : undefined;
-      lines.push(`Frame ${n}${atText(f.at)}: ${f.file}: not shown (${REFUSED[r.refused]}${fit === undefined ? "" : `, e.g. --size ${fit}`})`);
+      lines.push(`Frame ${n}${atText(f.at)}: ${f.file}: not shown (${r.note ?? REFUSED[r.refused]}${fit === undefined ? "" : `, e.g. --size ${fit}`})`);
       continue;
     }
     if (Math.max(r.width, r.height) > l.side) {
@@ -263,6 +281,19 @@ export function imageTokensOf(messages: readonly ModelMessage[], l: ImageLimits 
  */
 export async function materialise(ctx: FrameContext, messages: readonly ModelMessage[], reader: FrameReader, l: ImageLimits = IMAGE_LIMITS, opts: { readonly withheld?: boolean } = {}): Promise<ModelMessage[]> {
   const shown = shownRefs(messages, l);
+  // Every shown frame read (and its rules decided, #570) at once, not one after another (#570 review).
+  const reads = new Map<string, ReturnType<FrameReader["read"]>>();
+  if (opts.withheld !== true) {
+    for (const [i, m] of messages.entries()) {
+      if (m.role === "tool" && m.images !== undefined) m.images.refs.forEach((r, j) => {
+          if (!shown.has(`${i}:${j}`)) return;
+          const read = reader.read(ctx, r.file, l.bytes);
+          // Awaited below in order; a rejection is seen there, never as unhandled meanwhile.
+          read.catch(() => undefined);
+          reads.set(`${i}:${j}`, read);
+        });
+    }
+  }
   const out: ModelMessage[] = [];
   for (const [i, m] of messages.entries()) {
     if (m.role !== "tool" || m.images === undefined) {
@@ -281,7 +312,12 @@ export async function materialise(ctx: FrameContext, messages: readonly ModelMes
         notes.push(`Frame ${r.n}: not shown in this request (older frames are left out)`);
         continue;
       }
-      const got = await reader.read(ctx, r.file, l.bytes);
+      const got = await reads.get(`${i}:${j}`)!;
+      // Withheld by a rule since it was attached (#570): said so, never as a frame gone.
+      if ("refused" in got && got.refused === "ruled") {
+        notes.push(`Frame ${r.n}: not shown (${got.note ?? REFUSED.ruled})`);
+        continue;
+      }
       if ("refused" in got || got.hash !== r.hash) {
         notes.push(`Frame ${r.n}: [frame no longer available]`);
         continue;

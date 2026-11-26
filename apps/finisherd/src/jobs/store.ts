@@ -122,9 +122,9 @@ export interface JobQuery {
 
 /** Legal transitions (anything else is a bug). `running → running` starts another run in place. */
 const LEGAL: Readonly<Record<JobState, ReadonlyArray<JobState>>> = {
-  queued: ["running", "paused", "cancelled", "failed"],
+  queued: ["queued", "running", "paused", "cancelled", "failed"],
   running: ["running", "succeeded", "failed", "cancelled", "interrupted", "queued", "paused"],
-  paused: ["queued", "cancelled"],
+  paused: ["paused", "queued", "cancelled"],
   interrupted: ["queued"],
   succeeded: [],
   failed: [],

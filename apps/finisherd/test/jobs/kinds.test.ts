@@ -38,6 +38,8 @@ describe("job kinds", () => {
     expect(() => r.registerKind(spec({ kind: "fam.restart1", crashRestarts: true }))).toThrow(/crashRestarts needs a cold batch/);
     expect(() => r.registerKind(spec({ kind: "fam.restart2", crashRestarts: true, batch, warm: true } as Partial<KindSpec>))).toThrow(/crashRestarts needs a cold batch/);
     r.registerKind(spec({ kind: "fam.restart3", crashRestarts: true, batch } as Partial<KindSpec>));
+    // Promotion (spec 5 §6.2, Gitea #84) reaches cold runs only: no warm kind runs at background QoS.
+    expect(() => r.registerKind(spec({ kind: "fam.warmbg", warm: true, qos: "background" }))).toThrow(/warm kind cannot run at background QoS/);
     // A helper is granted files, never a directory (Landlock would grant its subtree; #424 review).
     const dirHelper = [{ kind: "codec" as const, id: "h", profile: "worker" as const, files: ["out/scratch/"] }];
     expect(() => r.registerKind(spec({ kind: "fam.helperdir", files: [{ name: "out/scratch/", mode: "write" }], helpers: dirHelper }))).toThrow(/helper h.*out\/scratch\/.*directory/);
@@ -135,7 +137,7 @@ describe("job kinds", () => {
   test("test_kinds_register", async () => {
     const r = makeKindRegistry();
     registerTestKinds(r, { binaryDir: "/bin-dir" });
-    expect(r.kinds().length).toBe(19);
+    expect(r.kinds().length).toBe(20);
     expect(r.kind("test.crash")?.batch?.restrict({ items: ["a", "b"], how: "abort" } as never, ["b"])).toEqual({ items: ["b"], how: "abort" });
     expect(r.kind("test.checkpoint")?.resumable).toBe(true);
     expect(r.kind("test.warm")).toMatchObject({ warm: true, defaultPriority: "interactive" });

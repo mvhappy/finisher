@@ -194,12 +194,16 @@ class ColdAttempt extends AttemptBase {
     const { env, row, kind, family, control } = this.a;
     const rule = memoryRule(kind, family, row);
     const memoryBytes = rule === undefined ? undefined : resolveMemoryRule(hostMemoryRule(rule, env.host.caps().cgroupMemory), env.totalMem);
-    const qos = row.priority === "interactive" ? "normal" : kind.qos;
-    this.#group = env.host.openGroup({ label: `${kind.kind} ${row.id}`, qos, ...(memoryBytes === undefined ? {} : { memoryBytes }) });
+    this.#group = env.host.openGroup({ label: `${kind.kind} ${row.id}`, qos: this.qos(), ...(memoryBytes === undefined ? {} : { memoryBytes }) });
     const done = new Promise<Outcome>((resolve) => {
       this.settle = resolve;
     });
-    this.unbind = control.bind((reason, graceMs) => this.stop(reason, graceMs));
+    const unstop = control.bind((reason, graceMs) => this.stop(reason, graceMs));
+    const unpromote = control.onPromote(() => this.promote());
+    this.unbind = () => {
+      unstop();
+      unpromote();
+    };
     let grants: HelperGrant[];
     try {
       grants = await this.helpers.start(helpers);
@@ -216,7 +220,9 @@ class ColdAttempt extends AttemptBase {
       return this.fault === undefined ? { ok: false, error: stopped(), cause: "stopped" } : { ok: false, ...this.fault };
     }
     try {
-      await env.host.spawn(this.#group, this.#request(), (e, proc) => this.#onEvent(e, proc, memoryBytes, grants), row.id);
+      const req = this.#request();
+      this.spawnedAt(req.qos);
+      await env.host.spawn(this.#group, req, (e, proc) => this.#onEvent(e, proc, memoryBytes, grants), row.id);
     } catch (e) {
       await this.#endGroup();
       const raw = toFinError(e);
@@ -268,13 +274,17 @@ class ColdAttempt extends AttemptBase {
         ...[...new Set([...(kind.reads?.(this.a.extra, this.a.params as never) ?? []), ...inputReadsOf(this.a.extra), ...extras.reads])].map((path) => ({ path, mode: "read" as const })),
       ],
       ...(own?.limits === undefined ? {} : { limits: own.limits }),
-      qos: row.priority === "interactive" ? "normal" : kind.qos,
+      qos: this.qos(),
       label: `${kind.kind} ${row.id}`,
     };
   }
 
   #onEvent(e: ProcEvent, proc: number, memoryBytes: number | undefined, grants: HelperGrant[]): void {
-    this.proc ??= proc;
+    if (this.proc === undefined) {
+      this.proc = proc;
+      // Promoted between its spawn request (at background) and now: `promote` skips one spawned above.
+      if (this.a.control.promoted) this.promote();
+    }
     switch (e.type) {
       case "hello":
         // F2: asked for a sandbox, applied nothing (the host accepts it only where Landlock is off).

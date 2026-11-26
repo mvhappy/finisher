@@ -11,6 +11,7 @@ import type {
   TestFilesParams,
   TestHelperParams,
   TestPluginMinorParams,
+  TestQosParams,
   TestSleepParams,
   TestSpawnParams,
   TestWarmParams,
@@ -154,6 +155,8 @@ export function registerTestKinds(
     }),
     kind({ kind: "test.badHello", family: "testbad" }),
     kind<TestFailParams>({ kind: "test.fail" }),
+    // Reports its QoS class and encoder deadline (spec 5 §6.2, Gitea #84); tests override its QoS.
+    kind<TestQosParams>({ kind: "test.qos" }),
     // A plugin family's kind is never submittable by RPC (review M3).
     kind<TestPluginMinorParams>({ kind: "test.pluginMinor", family: "testplugin", warm: true, rpc: false }),
   ] as KindSpec<never>[];
