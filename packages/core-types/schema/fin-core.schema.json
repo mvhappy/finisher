@@ -17401,6 +17401,46 @@
           "description": "Takes an item's mask (and the keyframes of its params) off."
         },
         {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TrackCloseRange"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TrackOpenRange"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`."
+        },
+        {
           "description": "Client alias of `item.insert` of a clip in ripple mode.",
           "properties": {
             "asset": {
@@ -27474,6 +27514,26 @@
       ],
       "type": "object"
     },
+    "TrackCloseRange": {
+      "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Rational"
+        },
+        "to": {
+          "$ref": "#/$defs/Rational"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "TrackKind": {
       "enum": [
         "video",
@@ -27497,6 +27557,26 @@
       "required": [
         "track",
         "index"
+      ],
+      "type": "object"
+    },
+    "TrackOpenRange": {
+      "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Rational"
+        },
+        "duration": {
+          "$ref": "#/$defs/Rational"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "at",
+        "duration"
       ],
       "type": "object"
     },
@@ -29652,6 +29732,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-minReaderSchema": 9,
-  "x-schemaVersion": 10
+  "x-minReaderSchema": 11,
+  "x-schemaVersion": 11
 }

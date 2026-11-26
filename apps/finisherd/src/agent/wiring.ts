@@ -66,6 +66,7 @@ import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
+import { type LoginPathResolver, loginPathResolver, pushLoginPathWarningSource } from "../sandbox/login-path.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
@@ -106,6 +107,8 @@ export interface AgentServeOptions {
   readonly stopGraceMs?: number;
   /** Another `fin-sandbox-exec` for sessions (tests: one that fails as the launcher does). */
   readonly sandboxLauncher?: string;
+  /** The user's login `PATH` (default: read from their login shell, `loginPathResolver`; tests). */
+  readonly loginPath?: () => Promise<string | undefined>;
   /** Tests (7B Task 12): the `auto` merge trigger's availability, verdicts and observer. */
   readonly autoMerge?: AutoMergeTriggerOptions;
   /** Tests (7F Task 4): the hook processes' sandbox status or launcher. */
@@ -299,6 +302,20 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
     const realData = realpathSync(serverData);
+    // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read when the first CLI
+    // sandbox opens (a detection, usually), never on a server that runs no CLI; a failed read is
+    // logged, warns `LOGIN_PATH_UNREAD` and is tried again later. This runtime's resolver is the
+    // newest warning source (one given without a warning hides older ones) until the runtime
+    // stops; the resolver it made is closed then (a read in flight ends, its shells killed).
+    const own = d.options?.loginPath === undefined ? loginPathResolver({ log }) : undefined;
+    const loginPath = d.options?.loginPath ?? own!;
+    const removeWarning = pushLoginPathWarningSource((loginPath as Partial<LoginPathResolver>).warning ?? (() => undefined));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        removeWarning();
+        own?.close();
+      }),
+    );
     const sandboxDeps: SessionSandboxDeps = {
       serverData: realData,
       projectDirOf: d.registry.dirOf,
@@ -311,6 +328,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
           return dir === undefined ? [] : [join(dir, "workspace", id)];
         }),
       finPath,
+      loginPath,
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),
       // #296 (owner Q2): a Linux Claude Code session with its own Bash sandbox reaches `fin` over the listener.

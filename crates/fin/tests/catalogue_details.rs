@@ -124,22 +124,37 @@ fn transcript_builder_refusals_fit_their_rows() {
             json!({ "stage": "read", "rule": "wordCharacter",
                                        "at": "/words/3", "artifact": art }),
         ),
-        // fin-core `paper_edit` (`compose/paper_cut.rs`) on this branch's integration.
+        // fin-core `paper_edit` (`compose/paper_cut.rs`, `compose/paper_edit.rs`; #724).
         (
             3,
             "INVALID_REQUEST",
-            json!({ "reason": "linkedEdge", "member": "c3" }),
+            json!({ "reason": "linkedEdge", "item": "c3" }),
         ),
         (
             3,
             "INVALID_REQUEST",
-            json!({ "reason": "transitionAtCut", "item": "c3", "track": "t2" }),
+            json!({ "reason": "transitionAtCut", "transition": "x1",
+                                       "item": ["c2", "c3"], "track": "t2" }),
         ),
         (
             3,
             "INVALID_REQUEST",
-            json!({ "reason": "linkedKind", "member": "g1", "kind": "graphic" }),
+            json!({ "reason": "linkedKind", "item": "cap1", "kind": "caption" }),
         ),
+        (
+            3,
+            "INVALID_REQUEST",
+            json!({ "reason": "cutUnderFrame", "words": [3, 4], "timeline": ["1/90", "1/45"] }),
+        ),
+        // The `track.closeRange`s a paper edit sends (#724): a locked followed track, a range
+        // strictly inside an item, an empty or negative range.
+        (3, "TRACK_LOCKED", json!({ "track": "t2", "item": null })),
+        (
+            3,
+            "OVERWRITE_SPLITS_ITEM",
+            json!({ "item": "c4", "start": "0", "end": "4", "from": "1", "to": "2" }),
+        ),
+        (3, "INVALID_RANGE", json!({ "from": "2", "to": "1" })),
         // `fin transcript show` with no cached transcript (Gitea #684 decision 2).
         (
             3,

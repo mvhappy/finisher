@@ -457,6 +457,23 @@ fn every_variant() -> Vec<Op> {
         .into(),
     );
     ops.push(fin_core::MaskRemove { item: "c1".into() }.into());
+    // Schema 11 (#724).
+    ops.push(
+        fin_core::TrackCloseRange {
+            track: "t1".into(),
+            from: r(1),
+            to: r(2),
+        }
+        .into(),
+    );
+    ops.push(
+        fin_core::TrackOpenRange {
+            track: "t1".into(),
+            at: r(1),
+            duration: r(1),
+        }
+        .into(),
+    );
     // The test-only synthetic op (#317).
     #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
     ops.push(
@@ -526,7 +543,9 @@ fn every_variant() -> Vec<Op> {
             | Op::CaptionMerge(_)
             | Op::CaptionSetStyle(_)
             | Op::MaskSet(_)
-            | Op::MaskRemove(_) => {}
+            | Op::MaskRemove(_)
+            | Op::TrackCloseRange(_)
+            | Op::TrackOpenRange(_) => {}
             #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
             Op::SkewProbe(_) => {}
         }

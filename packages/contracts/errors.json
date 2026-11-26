@@ -339,6 +339,56 @@
       ],
       "type": "object"
     },
+    "LoginPathUnread": {
+      "additionalProperties": false,
+      "description": "`LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not\nprint its `PATH` within its limits, so CLI sessions run with `finisherd`'s own `PATH` and the\ntoolchains it names; the server asks again after a backoff. A warning (`server.status`,\n`agent.providers`, a session's start), never the error a command exits with.",
+      "properties": {
+        "attempts": {
+          "description": "The reads that failed in a row.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retryInMs": {
+          "description": "How long until the next read may start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shell": {
+          "description": "The shell asked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shell",
+        "attempts",
+        "retryInMs"
+      ],
+      "type": "object"
+    },
+    "MountCacheUnsafe": {
+      "additionalProperties": false,
+      "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
+      "properties": {
+        "fsType": {
+          "description": "The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).",
+          "type": "string"
+        },
+        "options": {
+          "description": "The offending options, as the mount table spells them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "fsType",
+        "options"
+      ],
+      "type": "object"
+    },
     "NameChange": {
       "additionalProperties": false,
       "description": "One change the window refuses.",
@@ -2607,6 +2657,14 @@
       "feature": "store"
     },
     {
+      "class": "unavailable",
+      "code": "LOGIN_PATH_UNREAD",
+      "details": {
+        "$ref": "#/$defs/LoginPathUnread"
+      },
+      "feature": "agent"
+    },
+    {
       "class": "internal",
       "code": "LOUDNESS_TARGET_UNREACHABLE",
       "details": {
@@ -2776,6 +2834,14 @@
         "type": "object"
       },
       "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "MOUNT_CACHE_UNSAFE",
+      "details": {
+        "$ref": "#/$defs/MountCacheUnsafe"
+      },
+      "feature": "store"
     },
     {
       "class": "validation",

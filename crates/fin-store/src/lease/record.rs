@@ -317,7 +317,11 @@ pub(crate) fn read_settled_with(
 
 /// A branch's record at `path`, uncached, re-read as [`read_settled`] does.
 pub(crate) fn read_branch_settled(path: &Path) -> io::Result<Seen<BranchRecord>> {
-    settled(&|| read_as(&|| fsio::read_uncached_once(path), decode_branch))
+    #[cfg(any(test, feature = "test-hooks"))]
+    let faults = || injected_branch(path);
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let faults = || None;
+    settled(&|| read_faulted(&|| fsio::read_uncached_once(path), decode_branch, &faults))
 }
 
 fn settled<R>(read: &dyn Fn() -> io::Result<Seen<R>>) -> io::Result<Seen<R>> {
@@ -330,6 +334,31 @@ fn settled<R>(read: &dyn Fn() -> io::Result<Seen<R>>) -> io::Result<Seen<R>> {
         seen = read();
     }
     seen
+}
+
+/// A branch record's read scripted by [`super::hooks::fault_branch_record_reads_for_test`], if
+/// any; every attempt is counted.
+#[cfg(any(test, feature = "test-hooks"))]
+fn injected_branch(path: &Path) -> Option<io::Result<Seen<BranchRecord>>> {
+    use super::hooks::{ReadFault, faults};
+    use super::names::{LeaseFile, parse_leases_entry};
+    let dir = path.parent()?;
+    let Some(LeaseFile::Record(branch)) = parse_leases_entry(path.file_name()?.to_str()?) else {
+        return None;
+    };
+    let fault = faults(dir, |f| {
+        f.branch_read_count += 1;
+        f.branch_reads.get_mut(&branch)?.pop_front()
+    })?;
+    match fault {
+        ReadFault::Real | ReadFault::Stale => None,
+        ReadFault::Error(kind) => Some(Err(io::Error::new(kind, "injected read failure"))),
+        ReadFault::Torn => {
+            let mut bytes = fsio::read_uncached_once(path).unwrap_or_default();
+            bytes.truncate(bytes.len() / 2);
+            Some(Ok(Seen::Corrupt(bytes)))
+        }
+    }
 }
 
 /// A read scripted by [`super::hooks::fault_record_reads_for_test`], if any.

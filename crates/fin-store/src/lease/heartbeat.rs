@@ -63,7 +63,10 @@ enum Failed {
 
 pub(super) fn run(inner: &Arc<Inner>) {
     if catch_unwind(AssertUnwindSafe(|| beat_until_stopped(inner))).is_err() {
-        inner.set_lost("the heartbeat thread panicked".to_string());
+        inner.set_lost(
+            super::LostKind::Unavailable,
+            "the heartbeat thread panicked".to_string(),
+        );
     }
     exited(inner);
 }

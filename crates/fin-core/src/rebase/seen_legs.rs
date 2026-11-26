@@ -1,5 +1,5 @@
 //! Where a placing op lands, read in its own frame for the seen-rev judgment (`seen_judge`,
-//! D41): the span an overwrite covers ([`span`]), the legs of a linked move's other members
+//! D41): the span each position covers ([`spans`]), the legs of a linked move's other members
 //! ([`legs`]), the link groups a put-back brings its items back into ([`groups`]), and an op's
 //! own shift starts read back to its input frame ([`unshift`]).
 
@@ -19,25 +19,39 @@ use super::map::{Assoc, StepMap};
 /// A placing op's landing, in its own frame.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Leg {
-    /// The span its named position covers ([`span`]).
-    pub span: Option<Rational>,
+    /// Per position it names (`Op::positions_mut` order), the span that position covers
+    /// ([`spans`]).
+    pub spans: Vec<Option<Rational>>,
     /// A linked move's other members: each one's track, where it lands and, for an overwrite,
     /// the span it covers there.
     pub members: Vec<(String, Rational, Option<Rational>)>,
 }
 
-/// The length an op's position covers without moving what lies there: an overwrite insert's
-/// or move's (the moved item's length in `frame`, the op's own frame, where `bound` names the
-/// placeholders our earlier ops bound), a lift restore's. `None` for a ripple (what lies there
-/// moves on) and for an op with no position.
-pub(super) fn span(op: &Op, frame: &Project, bound: &BTreeMap<String, String>) -> Option<Rational> {
+/// Per position an op names (`Op::positions_mut` order), the length it covers without moving
+/// what lies there: an overwrite insert's or move's (the moved item's length in `frame`, the
+/// op's own frame, where `bound` names the placeholders our earlier ops bound), a lift
+/// restore's, a closed range's `from` (`to − from`: it reads every item in the range; its `to`
+/// covers nothing). `None` for a ripple (what lies there moves on); empty for an op with no
+/// position.
+pub(super) fn spans(
+    op: &Op,
+    frame: &Project,
+    bound: &BTreeMap<String, String>,
+) -> Vec<Option<Rational>> {
     match op {
-        Op::ItemInsert(i) => (i.mode == InsertMode::Overwrite).then_some(i.duration),
-        Op::ItemMove(m) if m.mode == InsertMode::Overwrite => {
-            Some(moved(frame, bound, &m.item)?.duration)
+        Op::ItemInsert(i) => vec![(i.mode == InsertMode::Overwrite).then_some(i.duration)],
+        Op::ItemMove(m) => {
+            let over = m.mode == InsertMode::Overwrite;
+            vec![
+                over.then(|| moved(frame, bound, &m.item))
+                    .flatten()
+                    .map(|i| i.duration),
+            ]
         }
-        Op::ItemRestore(r) => (r.mode == DeleteMode::Lift).then_some(r.item.duration),
-        _ => None,
+        Op::ItemRestore(r) => vec![(r.mode == DeleteMode::Lift).then_some(r.item.duration)],
+        Op::TrackCloseRange(c) => vec![c.to.checked_sub(c.from).ok(), None],
+        Op::ClipInsert { .. } | Op::TrackOpenRange(_) => vec![None],
+        _ => Vec::new(),
     }
 }
 
@@ -83,7 +97,7 @@ pub(super) fn legs(base: &Project, tx: &Tx, mode: ApplyMode) -> Result<Vec<Leg>,
     let none = BTreeMap::new();
     if !tx.ops.iter().any(|o| matches!(o, Op::ItemMove(_))) {
         let leg = |o: &Op| Leg {
-            span: span(o, base, &none),
+            spans: spans(o, base, &none),
             members: Vec::new(),
         };
         return Ok(tx.ops.iter().map(leg).collect());
@@ -94,7 +108,7 @@ pub(super) fn legs(base: &Project, tx: &Tx, mode: ApplyMode) -> Result<Vec<Leg>,
     let mut out = Vec::with_capacity(tx.ops.len());
     for (k, op) in tx.ops.iter().enumerate() {
         out.push(Leg {
-            span: span(op, run.project(), run.bound()),
+            spans: spans(op, run.project(), run.bound()),
             members: members(op, run.project(), run.bound()),
         });
         run.op(k, op, ids)?;

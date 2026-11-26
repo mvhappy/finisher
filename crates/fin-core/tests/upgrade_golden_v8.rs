@@ -21,9 +21,11 @@ fn golden(name: &str) -> Value {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_9_is_breaking() {
-    assert_eq!(SCHEMA_VERSION, 10);
+    assert_eq!(SCHEMA_VERSION, 11);
     assert_eq!(step_class(8), Some(StepClass::Breaking));
-    assert_eq!(MIN_READER_SCHEMA, 9);
+    // The floor it set (9) held through the additive 9 → 10 (#316); the breaking 10 → 11
+    // (#724) raised it to 11.
+    assert_eq!(MIN_READER_SCHEMA, 11);
 }
 
 /// A schema-8 snapshot with an absolute-path asset (in a bin), a relative one, a Windows path
@@ -35,7 +37,8 @@ fn snapshot_v8_upcasts_to_the_v9_golden() {
     let v8 = golden("snapshot_v8.json");
     let want = golden("snapshot_v9.json");
     let got = upcast_snapshot(v8.clone()).unwrap();
-    // The frozen v9 golden, then the additive 9 → 10 (#316), which only stamps the version.
+    // The frozen v9 golden, then the additive 9 → 10 (#316) and the breaking 10 → 11 (#724),
+    // both identities that only stamp the version.
     let mut current = want.clone();
     current["schemaVersion"] = json!(SCHEMA_VERSION);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
@@ -68,7 +71,7 @@ fn records_v8_upcast_to_the_v9_goldens() {
     for name in ["add", "update", "other"] {
         let v8 = golden(&format!("record_v8_{name}.json"));
         let mut want = golden(&format!("record_v9_{name}.json"));
-        // The additive 9 → 10 (#316) only stamps the version, the intent's too.
+        // The steps after 9 (#316, #724) only stamp the version, the intent's too.
         want["schemaVersion"] = json!(SCHEMA_VERSION);
         want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
         let got = serde_json::to_value(upcast_record(v8).unwrap()).unwrap();

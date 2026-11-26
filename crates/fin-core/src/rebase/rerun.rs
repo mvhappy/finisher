@@ -12,6 +12,7 @@ use crate::tx::{ChangeKind, Diff, EntityKind};
 use super::conflict::{Conflict, reasons};
 use super::engine::PreparedRebase;
 use super::footprint::{Footprint, Touch};
+use super::map::StepMap;
 
 /// The op that failed to re-run, as [`rerun_conflict`] reads it: its footprint, the
 /// footprints of our earlier ops, and the placeholders bound so far.
@@ -141,8 +142,71 @@ pub(super) fn carve_conflict(
     created: &BTreeSet<String>,
     theirs: &[(&str, &Footprint)],
 ) -> Option<(&'static str, String)> {
+    beyond(ours, rerun, bound, created).find_map(|(x, _)| {
+        theirs
+            .iter()
+            .find(|(_, f)| changed(f, x))
+            .map(|(tx, _)| (reasons::SAME_EDGE, tx.to_string()))
+    })
+}
+
+/// The stricter rule of a two-ended range (`track.closeRange`, #724): a range can stretch at
+/// the head (its `from` anchored to an item another author moved since, an item shifted into
+/// it by a ripple), and an item merely shifted into it was neither created nor changed by
+/// anyone, so [`carve_conflict`] would let the re-run delete it silently. Anything the re-run
+/// removed or edge-moved beyond what the op did in its own frame is `SAME_EDGE`, blamed on the
+/// earliest intervening record that created or changed it; else on the earliest whose step
+/// shifted its track or moved an item there (`shifters`: each unmirrored step's map); else on
+/// the earliest on its track at all (a footprint's `tracks` also holds the tracks of any
+/// change); else on none.
+pub(super) fn range_conflict(
+    ours: &Footprint,
+    rerun: &Diff,
+    bound: &std::collections::BTreeMap<String, String>,
+    created: &BTreeSet<String>,
+    theirs: &[(&str, &Footprint)],
+    shifters: &[(&str, Option<&StepMap>)],
+) -> Option<(&'static str, Option<String>)> {
+    let (x, c) = beyond(ours, rerun, bound, created).next()?;
+    // Every item and transition change names its track; none would only lose the blame.
+    let track = c.track.as_deref().unwrap_or_default();
+    let on_track = |f: &Footprint| f.tracks.contains(track);
+    let moved = |f: &Footprint| {
+        on_track(f)
+            && f.touches
+                .iter()
+                .any(|(_, t)| *t == Touch::Param("start".into()))
+    };
+    let shifted = |tx: &str| {
+        shifters
+            .iter()
+            .any(|(t, m)| *t == tx && m.is_some_and(|m| m.shifts_track(track)))
+    };
+    let blame = theirs
+        .iter()
+        .find(|(_, f)| changed(f, x))
+        .or_else(|| theirs.iter().find(|(tx, f)| shifted(tx) || moved(f)))
+        .or_else(|| theirs.iter().find(|(_, f)| on_track(f)))
+        .map(|(tx, _)| tx.to_string());
+    Some((reasons::SAME_EDGE, blame))
+}
+
+/// Whether record footprint `f` created or touched entity `x`.
+fn changed(f: &Footprint, x: &str) -> bool {
+    f.creates.iter().any(|y| y == x) || f.touches.iter().any(|(y, _)| y == x)
+}
+
+/// The items and transitions the re-run (`rerun`, the op's diff at the head) removed or moved
+/// an edge of beyond what the op did to them in its own frame (`ours`, [`carve_conflict`]),
+/// each named as our transaction names it (an entity of ours by the placeholder that bound it).
+fn beyond<'a>(
+    ours: &'a Footprint,
+    rerun: &'a Diff,
+    bound: &'a std::collections::BTreeMap<String, String>,
+    created: &'a BTreeSet<String>,
+) -> impl Iterator<Item = (&'a str, &'a crate::tx::Change)> + 'a {
     // What the op did to `x` in its own frame covers `c` at the head.
-    let covered = |x: &str, c: &crate::tx::Change| {
+    let covered = move |x: &str, c: &crate::tx::Change| {
         let ours_whole = ours.creates.iter().any(|y| y == x) || created.contains(x);
         let removed = ours.removes.iter().any(|y| y == x);
         let same_edge = c.edge.is_some_and(|e| {
@@ -161,7 +225,7 @@ pub(super) fn carve_conflict(
         .filter(|c| c.change == ChangeKind::Removed)
         .map(|c| c.id.as_str())
         .collect();
-    let with_container = |c: &crate::tx::Change| {
+    let with_container = move |c: &crate::tx::Change| {
         [&c.track, &c.timeline]
             .into_iter()
             .flatten()
@@ -173,8 +237,8 @@ pub(super) fn carve_conflict(
         // A carve takes items and the transitions at their cuts.
         .filter(|c| matches!(c.kind, EntityKind::Item | EntityKind::Transition))
         .filter(|c| c.change == ChangeKind::Removed || c.edge.is_some())
-        .filter(|c| !with_container(c))
-        .map(|c| {
+        .filter(move |c| !with_container(c))
+        .map(move |c| {
             // An entity of ours is named by the placeholder that bound it.
             let x = bound
                 .iter()
@@ -182,13 +246,5 @@ pub(super) fn carve_conflict(
                 .map_or(c.id.as_str(), |(p, _)| p.as_str());
             (x, c)
         })
-        .filter(|(x, c)| !covered(x, c))
-        .map(|(x, _)| x)
-        .find_map(|x| {
-            theirs.iter().find_map(|(tx, f)| {
-                let changed =
-                    f.creates.iter().any(|y| y == x) || f.touches.iter().any(|(y, _)| y == x);
-                changed.then(|| (reasons::SAME_EDGE, tx.to_string()))
-            })
-        })
+        .filter(move |(x, c)| !covered(x, c))
 }

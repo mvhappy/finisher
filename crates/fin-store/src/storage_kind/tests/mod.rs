@@ -1,5 +1,6 @@
 use super::*;
 use std::path::PathBuf;
+mod mount;
 
 fn p(s: &str) -> PathBuf {
     PathBuf::from(s)

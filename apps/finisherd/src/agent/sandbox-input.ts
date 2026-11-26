@@ -15,6 +15,7 @@ import type { SandboxedChild } from "../sandbox/launch.ts";
 import type { SweepOutcome } from "../sandbox/marked-sweep.ts";
 import type { SandboxMechanism, SandboxStatus, SandboxWarning } from "../sandbox/status.ts";
 import type { CliHomeRule, Unconfinable } from "./cli-home.ts";
+import type { UserToolchainDeps } from "./sandbox-toolchain.ts";
 
 export { type ChildExit, LAUNCHER_UNAVAILABLE, REAP_GRACE_MS, type SandboxedChild } from "../sandbox/launch.ts";
 
@@ -102,7 +103,7 @@ export interface SandboxViolation {
   readonly rootKind: "none";
 }
 
-export interface SessionSandboxDeps {
+export interface SessionSandboxDeps extends UserToolchainDeps {
   /** Server data, links resolved. */
   readonly serverData: string;
   readonly projectDirOf: (projectId: string) => string | undefined;

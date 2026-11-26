@@ -89,7 +89,8 @@ impl LeaseHooks {
 
     /// Loses the lease for a reason no fence found (as a heartbeat thread that panicked).
     pub fn lose(&self, reason: &str) {
-        self.0.set_lost(reason.to_string());
+        self.0
+            .set_lost(super::LostKind::Evidence, reason.to_string());
     }
 
     /// How many full checks (with folder I/O) this lease has done.
@@ -143,6 +144,13 @@ pub(super) struct Faults {
     /// Renames still to fail as busy ([`busy_error`]), and renames attempted so far.
     pub(super) busy_renames: u32,
     pub(super) renames: u32,
+    /// Scripted reads of `dir/<branch>.json`, by branch ([`fault_branch_record_reads_for_test`]).
+    pub(super) branch_reads: HashMap<String, VecDeque<ReadFault>>,
+    /// Reads of a branch record in `dir` attempted so far ([`branch_record_reads_for_test`]).
+    pub(super) branch_read_count: u64,
+    /// Release writes of a branch record still to fail, by branch
+    /// ([`fail_branch_record_writes_for_test`]).
+    pub(super) branch_write_fails: HashMap<String, u32>,
 }
 
 pub(super) fn faults<T>(dir: &Path, f: impl FnOnce(&mut Faults) -> T) -> T {
@@ -160,6 +168,52 @@ pub fn fault_record_reads_for_test(dir: &Path, skip: usize, fault: ReadFault, n:
             .chain(std::iter::repeat_n(fault, n))
             .collect();
     });
+}
+
+/// Test hook: of the next reads of branch `branch`'s record in `leases/` `dir` (by anyone in this
+/// process), `skip` are real, then `n` return `fault` ([`ReadFault::Stale`] reads as real); later
+/// ones are real again. Replaces any earlier script for the branch.
+#[doc(hidden)]
+pub fn fault_branch_record_reads_for_test(
+    dir: &Path,
+    branch: &str,
+    skip: usize,
+    fault: ReadFault,
+    n: usize,
+) {
+    faults(dir, |f| {
+        let script = std::iter::repeat_n(ReadFault::Real, skip)
+            .chain(std::iter::repeat_n(fault, n))
+            .collect();
+        f.branch_reads.insert(branch.to_string(), script);
+    });
+}
+
+/// Test hook: the next `n` writes of branch `branch`'s record in `leases/` `dir` by its lease (a
+/// release, a mend) fail before touching the file (an SMB write refused); a release's put-back
+/// after it is real.
+#[doc(hidden)]
+pub fn fail_branch_record_writes_for_test(dir: &Path, branch: &str, n: u32) {
+    faults(dir, |f| f.branch_write_fails.insert(branch.to_string(), n));
+}
+
+/// Whether the release write of `branch`'s record in `dir` about to happen fails
+/// ([`fail_branch_record_writes_for_test`]).
+pub(super) fn branch_write_fails(dir: &Path, branch: &str) -> bool {
+    faults(dir, |f| match f.branch_write_fails.get_mut(branch) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Test hook: the reads of branch records in `leases/` `dir` attempted so far (each re-read of
+/// a torn one counts).
+#[doc(hidden)]
+pub fn branch_record_reads_for_test(dir: &Path) -> u64 {
+    faults(dir, |f| f.branch_read_count)
 }
 
 /// Test hook: the next acquisition that creates `dir/lease.json` "crashes" once its record is

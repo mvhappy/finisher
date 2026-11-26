@@ -204,7 +204,7 @@ impl Contender {
     ) -> Result<Lease, LeaseState> {
         match self
             .observe(true)
-            .map_err(|reason| LeaseState::Lost { reason })?
+            .map_err(|reason| LeaseState::lost(super::LostKind::Unavailable, reason))?
         {
             Verdict::Free => self.take(Expected::Missing, floor),
             Verdict::Leftover(r) => {
@@ -222,9 +222,10 @@ impl Contender {
                 self.take(expected, floor)
             }
             Verdict::Stale { holder, epoch, .. } => Err(LeaseState::Stale { holder, epoch }),
-            Verdict::Held { .. } if let Some(own) = self.own_lost.take() => Err(LeaseState::Lost {
-                reason: own.reason(&self.params),
-            }),
+            Verdict::Held { .. } if let Some(own) = self.own_lost.take() => Err(LeaseState::lost(
+                super::LostKind::Unavailable,
+                own.reason(&self.params),
+            )),
             Verdict::Held {
                 holder, epoch, age, ..
             } => Err(LeaseState::HeldElsewhere {
@@ -300,7 +301,7 @@ impl Contender {
             },
         };
         taken.map_err(|s| match s {
-            LeaseState::Lost { reason } => refused("UNAVAILABLE", &reason, None),
+            LeaseState::Lost { reason, .. } => refused("UNAVAILABLE", &reason, None),
             LeaseState::HeldElsewhere {
                 holder,
                 epoch,

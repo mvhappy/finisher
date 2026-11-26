@@ -209,11 +209,12 @@ impl Scanner {
     }
 
     /// [`Scanner::scan`] of a folder on `kind`, as import and follow need it: fresh. Where the
-    /// client caches listings for up to a minute ([`crate::storage_kind::slow_dir_cache`]),
+    /// client caches listings for up to a minute ([`crate::storage_kind::DirCache::refresh`]),
     /// `segments/` and each `segments/<branch>/` are refreshed ([`refresh_listing`]) right
     /// before they are listed.
     pub fn scan_for(&mut self, project_dir: &Path, kind: StorageKind) -> io::Result<Vec<Entry>> {
-        self.scan_folder_for(&LocalFolder::open(project_dir.to_path_buf()), kind)
+        let cache = crate::storage_kind::dir_cache(project_dir, kind);
+        self.scan_folder_for(&LocalFolder::open(project_dir.to_path_buf()), cache)
     }
 
     /// [`Scanner::scan`] of `folder`'s `.finisher/` (entry paths are its
@@ -222,13 +223,13 @@ impl Scanner {
         self.walk(folder, false)
     }
 
-    /// [`Scanner::scan_for`] of `folder`.
+    /// [`Scanner::scan_for`] of `folder`, whose directory cache is `cache`.
     pub fn scan_folder_for(
         &mut self,
         folder: &dyn SegmentStore,
-        kind: StorageKind,
+        cache: crate::storage_kind::DirCache,
     ) -> io::Result<Vec<Entry>> {
-        self.walk(folder, crate::storage_kind::slow_dir_cache(kind))
+        self.walk(folder, cache.refresh)
     }
 
     /// The scan, refreshing the segment listings first when `refresh`.
@@ -329,10 +330,12 @@ pub fn scan(project_dir: &Path) -> io::Result<Vec<Entry>> {
 
 /// Makes the client drop its cached listing of `dir` by creating and removing a file in it:
 /// on macOS smbfs a change made through this machine invalidates that directory's cache at
-/// once (measured; a `stat` of the directory does not). Best effort: any failure (a
-/// read-only share, a missing directory) is ignored and the listing may then be up to a
-/// minute old, which only delays following; the ordering rule never relies on this
-/// (`tick::MACOS_DIR_CACHE_WINDOW`). The file has a temp name ([`crate::names::temp_name`]), which
+/// once (measured; a `stat` of the directory does not); on a Linux NFS mount without
+/// close-to-open the create's reply carries the directory's new attributes, which do the same
+/// ([`crate::storage_kind::DirCache::on`]). Best effort: any failure (a read-only share, a
+/// missing directory) is ignored and the listing may then be up to a minute old, which only
+/// delays following; the ordering rule never relies on this
+/// ([`crate::storage_kind::DirCache::window`]). The file has a temp name ([`crate::names::temp_name`]), which
 /// every reader skips and the holder's temp sweep removes if a crash leaves it. Returns the
 /// probe if it was created but could not be removed (outside `.finisher/` nothing sweeps it:
 /// the caller does).

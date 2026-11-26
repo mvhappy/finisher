@@ -480,11 +480,10 @@ impl Backend for Behind {
 /// Review finding 1 (#720): the floor `fin` sends comes from the version the server served its
 /// snapshot at, read off the wire before anything upcasts it: a server one step behind gets
 /// `floor_for(SCHEMA_VERSION)` in the commit's opts and in `fonts.plan`; one at this build's
-/// version gets none.
+/// version gets none. After a breaking last step (schema 11, #724) that floor is `None` too.
 #[test]
 fn a_server_behind_gets_the_floor_with_the_commit_and_the_font_plan() {
     let floor = fin_core::upgrade::floor_for(fin_core::SCHEMA_VERSION);
-    assert!(floor.is_some(), "the last step is additive");
     for (served, want) in [
         (fin_core::SCHEMA_VERSION - 1, floor),
         (fin_core::SCHEMA_VERSION, None),
