@@ -59,26 +59,34 @@ if (process.platform === "win32" && process.env.FIN_SANDBOX_NODE_GUARD === "1") 
     "stdio \"ignore\" is not supported inside the Windows sandbox on this machine: Windows' " +
     "NUL device denies AppContainers access (its DACL has no ALL APPLICATION PACKAGES write " +
     "entry); use \"inherit\" or a file instead";
-  let nulVerdict; // undefined: not probed; true: NUL opens; false: access denied
+  // Per mode, whether NUL opens: undefined until probed; true: it opens; false: access denied.
+  const nulVerdict = { r: undefined, w: undefined };
 
-  // Whether this container can open NUL as libuv does for an `ignore` slot. Only a denial
-  // counts: any other error is left for the spawn itself to report.
-  const nulWorks = () => {
-    if (nulVerdict !== undefined) return nulVerdict;
+  // Whether this container can open NUL as libuv does for an `ignore` slot: read-only for
+  // stdin, write-only for stdout and stderr, so each is probed (once) on its own. Only a
+  // denial counts: any other error is left for the spawn itself to report.
+  const nulWorks = (mode) => {
+    if (nulVerdict[mode] !== undefined) return nulVerdict[mode];
     const fs = require("node:fs");
     try {
-      fs.closeSync(fs.openSync("\\\\.\\NUL", "r+"));
-      nulVerdict = true;
+      fs.closeSync(fs.openSync("\\\\.\\NUL", mode));
+      nulVerdict[mode] = true;
     } catch (e) {
-      nulVerdict = !(e && (e.code === "EACCES" || e.code === "EPERM"));
+      nulVerdict[mode] = !(e && (e.code === "EACCES" || e.code === "EPERM"));
     }
-    return nulVerdict;
+    return nulVerdict[mode];
   };
 
-  // Whether a `stdio` option ignores one of the first three slots (libuv opens NUL only for
-  // those; an `ignore` past them is just not passed).
-  const ignored = (stdio) =>
-    stdio === "ignore" || (Array.isArray(stdio) && stdio.slice(0, 3).includes("ignore"));
+  // The NUL modes a `stdio` option needs: libuv opens NUL only for an `ignore` in the first
+  // three slots (an `ignore` past them is just not passed), read for slot 0, write for 1 and 2.
+  const nulModes = (stdio) => {
+    if (stdio === "ignore") return ["r", "w"];
+    if (!Array.isArray(stdio)) return [];
+    const modes = [];
+    if (stdio[0] === "ignore") modes.push("r");
+    if (stdio[1] === "ignore" || stdio[2] === "ignore") modes.push("w");
+    return modes;
+  };
 
   const PIPES = new Set(["pipe", "overlapped", "ipc"]);
   // Whether a `stdio` option asks for a pipe (Node's defaults: three pipes; `fork` always has
@@ -118,7 +126,7 @@ if (process.platform === "win32" && process.env.FIN_SANDBOX_NODE_GUARD === "1") 
       if ((always || piped(opts && opts.stdio, fork)) && !pipesWork()) {
         throw refuse();
       }
-      if (ignored(opts && opts.stdio) && !nulWorks()) {
+      if (nulModes(opts && opts.stdio).some((m) => !nulWorks(m))) {
         throw refuse("WINDOWS_NODE_NUL", NUL_MESSAGE);
       }
       return real.apply(this, args);
