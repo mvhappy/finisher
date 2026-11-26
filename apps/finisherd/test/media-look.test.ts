@@ -265,7 +265,7 @@ describe("media.capabilities", () => {
     const failing = {
       submit: () => {
         calls++;
-        return Effect.fail(toFinError(Object.assign(new Error("busy"), { finNode: true, code: "JOB_QUEUE_FULL" })));
+        return Effect.fail(toFinError(Object.assign(new Error("busy"), { finNode: true, code: "JOB_QUEUE_FULL", details: { limit: 1 } })));
       },
       wait: () => Effect.die("unreachable"),
     };

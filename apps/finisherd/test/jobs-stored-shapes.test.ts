@@ -83,7 +83,7 @@ describe("a stored non-object value is wrapped as {value: x}, an error's missing
     ["params null", { params: "null" }, { params: { value: null } }],
     ["error.details null", { error: JSON.stringify({ code: "JOB_FAILED", message: "m", details: null }) }, { error: { code: "JOB_FAILED", message: "m", details: {} } }],
     ["error without details", { error: JSON.stringify({ code: "JOB_FAILED", message: "m" }) }, { error: { code: "JOB_FAILED", message: "m", details: {} } }],
-    ["error.details \"s\"", { error: JSON.stringify({ code: "JOB_FAILED", message: "m", details: "s" }) }, { error: { code: "JOB_FAILED", message: "m", details: { value: "s" } } }],
+    ["error.details \"s\"", { error: JSON.stringify({ code: "TEST_FAIL", message: "m", details: "s" }) }, { error: { code: "TEST_FAIL", message: "m", details: { value: "s" } } }],
   ] as const) {
     test(`${name}: jobs.get, a jobs.list page and a jobs.watch element encode`, async () => {
       const t = await testEngine();

@@ -412,7 +412,8 @@ fn preflight_aspect_warning() {
     assert_eq!(codes(&r.warnings), ["EXPORT_ASPECT_FIT"]);
     let w = &r.warnings[0];
     assert_eq!(w.details["timeline"], json!([1920, 1080]));
-    assert_eq!(w.details["template"], json!([1080, 1920]));
+    assert_eq!(w.details["frame"], json!([1080, 1920]));
+    assert_eq!(w.details["template"], "av1-vertical");
     assert_eq!(
         w.details["viewport"],
         json!({ "x": 0, "y": 656, "width": 1080, "height": 608 })

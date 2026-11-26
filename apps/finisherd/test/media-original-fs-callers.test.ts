@@ -107,10 +107,10 @@ describe("in-process probes", () => {
 describe("a client's error", () => {
   test("names neither the original's path nor its mount (#212), as `scrubPath` hides the path", () => {
     const path = "/mnt/nas/clips/a.mov";
-    const e = finError("MEDIA_BUSY", "the volume holding the file is not answering: no answer in 10000 ms (/mnt/nas)", { reason: "stalled", path, mount: "/mnt/nas" }, "check /mnt/nas");
+    const e = finError("MEDIA_BUSY", "the volume holding the file is not answering: no answer in 10000 ms (/mnt/nas)", { reason: "stalled", path, mount: "/mnt/nas", waitedMs: 10000 }, "check /mnt/nas");
     const out = scrubPath(e, path, "a1");
     expect(out.code).toBe("MEDIA_BUSY");
-    expect(out.details).toEqual({ reason: "stalled", asset: "a1" });
+    expect(out.details).toEqual({ reason: "stalled", waitedMs: 10000, asset: "a1" });
     expect(JSON.stringify([out.message, out.details, out.fix])).not.toContain("/mnt/nas");
   });
 });
