@@ -3,7 +3,7 @@
 //! path, and when the file is an SVG (a sniff: fin-node parses no SVG) they copy its bytes there,
 //! from the handle the fingerprint read, into a private file made beside it (`create_new`, no
 //! link followed) and renamed over it. `finisherd` copies it into the check's `in/svg.svg`.
-// The staging file is under the server's data, never a library path (`scripts/clippy-allow.json`).
+// The staging file is under the server's data, never a library path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::fs::{File, OpenOptions};

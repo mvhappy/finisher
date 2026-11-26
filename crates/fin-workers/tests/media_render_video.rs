@@ -4,7 +4,7 @@
 //! rendered, writes each NV12 frame to `out/frame-<n>.nv12` (Y then UV). The real kind
 //! (`media.render`, Task 12) feeds the same frames to the encoder. GPU tests pick the adapter
 //! with `FIN_GPU` and skip without one unless `FIN_REQUIRE_GPU=1`.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

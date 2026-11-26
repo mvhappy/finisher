@@ -3,7 +3,7 @@
 //! host drives the worker. With `start.diagnostics` off the family sends nothing and builds
 //! nothing; with it on every payload decodes as its registered kind and holds no path and no
 //! adapter or driver name.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

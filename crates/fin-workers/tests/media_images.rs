@@ -2,7 +2,7 @@
 //! `fin-graphics::image` through the manifest's original and the no-follow opener, drawn by the
 //! GPU compositor within T1 of the CPU reference over the same pictures; a missing file is the
 //! layer's `ORIGINALS_MISSING` skip; under Linux Landlock the image file alone is granted.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

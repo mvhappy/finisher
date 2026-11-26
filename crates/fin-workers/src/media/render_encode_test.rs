@@ -2,7 +2,7 @@
 //! file's structure, `moov` first, the interleave, frame ids after a restart) and
 //! `fin-codecs`' fakes for what a real encoder cannot be made to do (hang, run on a GPU,
 //! reorder, be slow).
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+// Fixtures are written and opened by path (`clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

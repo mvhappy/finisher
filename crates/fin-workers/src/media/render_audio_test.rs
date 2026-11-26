@@ -3,7 +3,7 @@
 //! progress in both phases, cancel between blocks, a silent track for a silent timeline, the
 //! encoders' priming cut exactly, and originals only (no cache entry; what cannot be read
 //! refuses).
-// Fixtures are written and opened by path (`scripts/clippy-allow.json`: `fin-workers/src` tests).
+// Fixtures are written and opened by path (`clippy-allow.json`: `fin-workers/src` tests).
 #![allow(clippy::disallowed_methods)]
 
 use std::cell::{Cell, RefCell};

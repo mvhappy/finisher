@@ -1,6 +1,6 @@
 //! `asset.probe` of a library file (plan 5D Task 13): `probe_with` over `open_for_read` with
 //! the catalogued row, its refusals as their own codes, and never a probe by name.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 

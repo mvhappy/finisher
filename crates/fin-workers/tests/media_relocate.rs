@@ -27,7 +27,7 @@
 //! thread this case's bytes matched). The render case compares what
 //! is deterministic (the plan, render and mix digests, the frame and sample counts) and holds the
 //! moved export to T5 through the worker's own decode check.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

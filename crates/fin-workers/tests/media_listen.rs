@@ -2,7 +2,7 @@
 //! (`fin-workers media`, cold): a project with two audio tracks over synthetic WAV files, measured
 //! per track and for the mix, from decoded originals or from a `pcm48` entry `media.pcm` made,
 //! with the plan samples checked and missing sources noted.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

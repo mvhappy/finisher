@@ -1,0 +1,78 @@
+[
+  {
+    "path": "src/library/jobfiles.rs",
+    "reason": "Opens the job's own in/*.ndjson grants, paths the host handed the process; never a library path."
+  },
+  {
+    "path": "src/media/fonts.rs",
+    "reason": "Stats a file of the server's own font cache, and a job's granted asset font files, without following links: the cache's for fin_library::open_for_read's expectation, both to tell when bytes kept in memory are stale."
+  },
+  {
+    "path": "src/media/fonts_test.rs",
+    "reason": "Unit tests write a font cache and font asset files into a temporary directory by path, and rewrite, replace and link them between reads; never a library path."
+  },
+  {
+    "path": "src/media/svgs_tests.rs",
+    "reason": "Unit tests write a font cache, an SVG and a job manifest into a temporary directory by path and remove a font file between draws; never a library path."
+  },
+  {
+    "path": "src/media/escape.rs",
+    "reason": "The media escape suite's probe makes file-system attempts by path inside a sandboxed media worker (test-hooks builds only)."
+  },
+  {
+    "path": "src/test_family/mod.rs",
+    "reason": "The test families read and write the job's own files and process reports by path (test-hooks builds only)."
+  },
+  {
+    "path": "examples/reference_render",
+    "reason": "A developer tool: reads a kept job directory, its originals and an exported file by path (the e2e look and render scenarios' CPU oracle); never a library reader."
+  },
+  {
+    "path": "tests",
+    "reason": "Tests drive the worker binary and inspect job directories by path; none is a library reader."
+  },
+  {
+    "path": "src/media/open_cache.rs",
+    "reason": "Unit tests write fixture clips and stat them by path; the module itself opens originals only through fin-library's no-follow opener."
+  },
+  {
+    "path": "src/media/pairs.rs",
+    "reason": "Unit tests write a fixture clip and open it by path; the module decodes through readers the open cache opened."
+  },
+  {
+    "path": "src/media/bound_tests.rs",
+    "reason": "Tests build and inspect temporary job directories by path; none is a library reader."
+  },
+  {
+    "path": "src/media/sources_tests.rs",
+    "reason": "Canonicalises the temporary directory a missing proxy entry is named under; never a library path."
+  },
+  {
+    "path": "src/media/audio_src_tests.rs",
+    "reason": "Unit tests write fixture WAV files and PCM entries into temporary directories and open them by path; never a library path."
+  },
+  {
+    "path": "tests/media_wave.rs",
+    "reason": "Tests write fixture WAV files and a pcm48 entry into temporary directories and read the worker's outputs by path; never a library path."
+  },
+  {
+    "path": "src/media/proxy_audio_tests.rs",
+    "reason": "Unit tests check the proxy audio's scratch file in a temporary job directory by path; never a library path."
+  },
+  {
+    "path": "src/media/listen_tests.rs",
+    "reason": "Unit tests write a fixture WAV into a temporary directory and stat it by path; never a library path."
+  },
+  {
+    "path": "src/media/render_audio_test.rs",
+    "reason": "Unit tests write fixture originals and a pcm48 entry into temporary directories, stat and remove them by path, and check the export's scratch file; never a library path."
+  },
+  {
+    "path": "src/media/render_encode_test.rs",
+    "reason": "Unit tests read the export's MP4 back from a temporary job directory by path; never a library path."
+  },
+  {
+    "path": "src/media/render_verify_test.rs",
+    "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
+  }
+]
