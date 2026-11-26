@@ -707,7 +707,8 @@ fn an_unlistable_segment_directory_refuses_the_fallback_floor() {
     }
     let mut k = contender(&dot, "main", ME, RUN_A, local(&c));
     let r = k.try_acquire();
-    let lost = matches!(&r, Err(LeaseState::Lost { reason }) if reason.contains("segments/main"));
+    let lost =
+        matches!(&r, Err(LeaseState::Lost { reason, .. }) if reason.contains("segments/main"));
     let taken = k.takeover(false).map(|l| l.epoch());
     fs::set_permissions(&seg, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(lost, "{:?}", r.map(|l| l.epoch()));

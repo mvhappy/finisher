@@ -76,9 +76,9 @@ impl Store {
             self.ctl.gate = Gate::Open;
             self.phase.io_gen += 1;
         }
-        self.ctl.seen = LeaseState::Lost {
-            reason: "another live server uses this server's id: the lease was let go until the next open renews the id"
-                .to_string(),
-        };
+        self.ctl.seen = LeaseState::lost(
+            crate::lease::LostKind::Twin,
+            "another live server uses this server's id: the lease was let go until the next open renews the id",
+        );
     }
 }

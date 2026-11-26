@@ -152,7 +152,7 @@ fn a_torn_own_record_is_not_rewritten_beside_a_higher_claim() {
         );
         c.advance(s(15));
         match a.state() {
-            LeaseState::Lost { reason } => assert!(reason.contains("self-fenced"), "{reason}"),
+            LeaseState::Lost { reason, .. } => assert!(reason.contains("self-fenced"), "{reason}"),
             other => panic!("{torn_fails}: {other:?}"),
         }
         assert_eq!(fs::read(dir.join("lease.json")).unwrap(), torn);
@@ -188,7 +188,7 @@ fn a_crash_after_naming_the_first_record_is_taken_over_once_stale() {
     claim::keep_backed_off_claims_for_test(&dir);
     crash_after_placeholder_for_test(&dir);
     match Lease::acquire(&dir, A, "holder a", local(&c)) {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("lease.json"), "{reason}"),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("lease.json"), "{reason}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(

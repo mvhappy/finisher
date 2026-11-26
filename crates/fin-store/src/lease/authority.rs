@@ -23,8 +23,9 @@
 //! its life, [`FolderLeaseAuthority::with_beat_lock`]; the restart shortcut at open,
 //! [`FolderLeaseAuthority::restart`]); the shared fence pass over a set of held leases (built,
 //! Task 4: [`LeaseAuthority::fence_pass`], run and stored by the table, which a branch lease's
-//! [`HeldLease::check_recent`] trusts for §3.5's 1 s); idle release as a [`HeldLease`] policy
-//! inside the local authority.
+//! [`HeldLease::check_recent`] trusts for §3.5's 1 s); idle release inside the local authority
+//! (built, Task 5: the table's step 5 reads the store's [`Activity`], handed over by
+//! [`HeldLease::set_activity`], in memory) and the release retry.
 //!
 //! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
 //! holds only its claimant's server id, and `claim::claim_next_with` adopts a claim whose
@@ -48,8 +49,11 @@ use std::time::Duration;
 
 use fin_core::CoreError;
 
+use super::activity::{Activity, WriteFence};
 use super::branch::{self, BranchContender, Keep};
 use super::clock::lock;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use super::fixed::FixedLease;
 pub use super::handle::FolderLeaseFence;
 use super::refusal::refused;
 use super::{
@@ -75,6 +79,8 @@ pub enum LeaseScope {
 pub struct Holder {
     pub server_id: String,
     pub description: String,
+    /// The branch's activity signal ([`Holder::with_activity`]).
+    pub activity: Option<Activity>,
 }
 
 impl Holder {
@@ -82,7 +88,17 @@ impl Holder {
         Self {
             server_id: server_id.into(),
             description: description.into(),
+            activity: None,
         }
+    }
+
+    /// The same, handing a branch lease it takes `activity` at its acquisition (the store's
+    /// per-branch signal, [`Activity`]), so its idle window reads the branch from the start.
+    /// Without one a branch lease starts on a fresh activity (idle from its acquisition) until
+    /// [`HeldLease::set_activity`]. The project lease has no idle release and ignores it.
+    pub fn with_activity(mut self, activity: &Activity) -> Self {
+        self.activity = Some(activity.clone());
+        self
     }
 }
 
@@ -185,16 +201,45 @@ pub trait HeldLease: Send + Sync + Debug {
     /// Lets the lease go and marks it released, so others take it at once
     /// ([`Lease::release`]): whether it was marked.
     ///
-    /// A release whose write fails is not final: the authority keeps it and retries it, and the
-    /// lease reads as held until the write lands (sub-project 4 spec §4.9.3, "Idle release"). The
-    /// folder authority does not do that yet: it returns `false`, the lease is gone either way and
-    /// others wait out its staleness (the store-side caller's contract today, `export::close`).
-    /// Stage 3 (#216) moves the retry into the authority, which then owns it: the caller
-    /// releases once and never re-sends.
+    /// A release whose write fails is not final for a branch lease: its table keeps it and
+    /// retries it from the next beat on, and the record reads held (beaten for) until the write
+    /// lands (sub-project 4 spec §4.9.3 step 5); it returns `false` and the caller never re-sends.
+    /// The project lease (`lease.json`) has no such retry: `false`, the lease is gone either way
+    /// and others wait out its staleness (the store-side caller's contract, `export::close`).
     fn release(self: Box<Self>) -> bool;
 
     /// The fence for I/O run without the owner ([`LeaseFence`]).
     fn fence(&self) -> Arc<dyn LeaseFence>;
+
+    /// The fence for a store write (spec 4 §4.9.3 "Idle release"; U2 stage 3 Tasks 5a and 6):
+    /// the write is marked in flight on the lease's activity first ([`Activity::writing`]), then
+    /// fenced ([`HeldLease::check_recent`] for `Some(max_age)`, a commit's 1 s; else
+    /// [`HeldLease::check`]). The [`WriteFence`] keeps the write marked: hold it through the
+    /// commit (an export through its segment's write), so no idle release runs between the fence
+    /// and the commit. Refused, nothing stays marked. The one way a store fences a write to a
+    /// branch: it cannot fence without marking the write.
+    fn fence_write(&self, max_age: Option<Duration>) -> Result<WriteFence, LeaseLost> {
+        let in_flight = self.activity().map(|a| a.writing());
+        let epoch = match max_age {
+            Some(m) => self.check_recent(m)?,
+            None => self.check()?,
+        };
+        Ok(WriteFence::new(epoch, in_flight))
+    }
+
+    /// The activity signal the lease's idle release reads (`None`: a lease with no idle
+    /// release, the project lease and the test leases).
+    fn activity(&self) -> Option<Activity> {
+        None
+    }
+
+    /// Replaces the lease's activity signal ([`Activity`], which the store keeps per branch): a
+    /// branch lease is released after its idle window (spec 4 §4.9.3 "Idle release"). The store
+    /// hands its signal at acquisition ([`Holder::with_activity`]); this is for a lease taken
+    /// without it, and it starts the idle window again. Not while a [`WriteFence`] of the lease
+    /// is held (its write stays marked on the old signal only; the restarted window covers it,
+    /// but the store's rule is one signal per branch). A lease with no idle release ignores it.
+    fn set_activity(&self, _activity: &Activity) {}
 
     /// The concrete lease, for what only one implementation has (the local [`Lease`]'s
     /// heartbeat counters and test hooks, `Store::lease`).
@@ -264,10 +309,23 @@ impl FolderLeaseAuthority {
     /// re-taken at a fresh epoch, then kept when `unexported(branch)` and released otherwise.
     /// The leases kept, by branch. Call it only with the identity's id the renewal left (the
     /// order [`BeatLock::after_renewal`] carries).
+    /// Each lease re-taken starts on a fresh activity: the store hands its own with
+    /// [`FolderLeaseAuthority::restart_with`].
     pub fn restart(
         &self,
         who: &Holder,
         unexported: &mut dyn FnMut(&str) -> bool,
+    ) -> Vec<(String, Box<dyn HeldLease>)> {
+        self.restart_with(who, unexported, &mut |_| Activity::new())
+    }
+
+    /// [`FolderLeaseAuthority::restart`], handing each branch's lease `activity(branch)` at its
+    /// re-take (as [`Holder::with_activity`] does for an acquisition).
+    pub fn restart_with(
+        &self,
+        who: &Holder,
+        unexported: &mut dyn FnMut(&str) -> bool,
+        activity: &mut dyn FnMut(&str) -> Activity,
     ) -> Vec<(String, Box<dyn HeldLease>)> {
         let Some(project_id) = &self.project_id else {
             return Vec::new();
@@ -281,7 +339,7 @@ impl FolderLeaseAuthority {
             lock: self.beat_lock.as_ref(),
             keep: Some(self.table.clone()),
         };
-        branch::restart(&r, unexported)
+        branch::restart(&r, unexported, activity)
             .into_iter()
             .map(|(b, l)| (b, Box::new(l) as Box<dyn HeldLease>))
             .collect()
@@ -300,10 +358,13 @@ impl LeaseAuthority for FolderLeaseAuthority {
         if let LeaseScope::Branch(b) = scope {
             return match &self.project_id {
                 Some(p) if names::is_branch_id(b) => {
-                    let c =
+                    let mut c =
                         BranchContender::new(&self.dot, p, b, &who.server_id, self.params.clone())
                             .with_run(self.run())
                             .keeping_table(self.table.clone());
+                    if let Some(a) = &who.activity {
+                        c = c.with_activity(a);
+                    }
                     Box::new(match &self.beat_lock {
                         Some(l) => c.with_beat_lock(l.clone()),
                         None => c,
@@ -403,9 +464,10 @@ impl LeaseContender for Refusing {
         &mut self,
         _floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, LeaseState> {
-        Err(LeaseState::Lost {
-            reason: self.0.clone(),
-        })
+        Err(LeaseState::lost(
+            super::LostKind::Unavailable,
+            self.0.clone(),
+        ))
     }
 
     fn takeover(
@@ -471,110 +533,6 @@ impl HeldLease for Lease {
 
     fn as_any(&self) -> &dyn Any {
         self
-    }
-}
-
-/// Test hook: a lease at `epoch`, held or lost, with no I/O and no heartbeat
-/// (`Store::set_test_lease`, and authority doubles in tests).
-#[cfg(any(test, feature = "test-hooks"))]
-#[derive(Debug, Clone, Default)]
-pub struct FixedLease {
-    epoch: u64,
-    held: bool,
-    previous: Previous,
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl FixedLease {
-    pub fn new(epoch: u64, held: bool) -> FixedLease {
-        FixedLease {
-            epoch,
-            held,
-            previous: Previous::default(),
-        }
-    }
-
-    fn lost() -> LeaseLost {
-        LeaseLost {
-            transient: false,
-            reason: "the test lease is lost".to_string(),
-        }
-    }
-
-    fn checked(epoch: u64, held: bool) -> Result<u64, LeaseLost> {
-        if held { Ok(epoch) } else { Err(Self::lost()) }
-    }
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl HeldLease for FixedLease {
-    fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    fn check(&self) -> Result<u64, LeaseLost> {
-        Self::checked(self.epoch, self.held)
-    }
-
-    fn quick_check(&self) -> Result<u64, LeaseLost> {
-        self.check()
-    }
-
-    fn check_recent(&self, _max_age: Duration) -> Result<u64, LeaseLost> {
-        self.check()
-    }
-
-    fn state(&self) -> LeaseState {
-        match self.check() {
-            Ok(epoch) => LeaseState::Held { epoch },
-            Err(l) => LeaseState::Lost { reason: l.reason },
-        }
-    }
-
-    fn previous(&self) -> &Previous {
-        &self.previous
-    }
-
-    /// Nothing to mark: as dropping it.
-    fn release(self: Box<Self>) -> bool {
-        false
-    }
-
-    fn fence(&self) -> Arc<dyn LeaseFence> {
-        Arc::new(FixedFence {
-            epoch: self.epoch,
-            held: self.held,
-        })
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
-/// A [`FixedLease`]'s fence: its values, copied (the fence of a test lease matches any test
-/// lease with the same values).
-#[cfg(any(test, feature = "test-hooks"))]
-struct FixedFence {
-    epoch: u64,
-    held: bool,
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl LeaseFence for FixedFence {
-    fn check(&self) -> Result<u64, LeaseLost> {
-        FixedLease::checked(self.epoch, self.held)
-    }
-
-    fn quick_check(&self) -> Result<u64, LeaseLost> {
-        self.check()
-    }
-
-    fn is(&self, lease: &dyn HeldLease) -> bool {
-        lease
-            .as_any()
-            .downcast_ref::<FixedLease>()
-            .is_some_and(|l| l.epoch == self.epoch && l.held == self.held)
     }
 }
 

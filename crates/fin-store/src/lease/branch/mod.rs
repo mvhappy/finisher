@@ -40,8 +40,8 @@
 //!   re-taken at once, at a fresh epoch through a claim. Without the shortcut it is judged like
 //!   anyone's record (by its beat).
 //!
-//! Not yet here (later tasks of the plan): the shared fence pass (Task 4), idle release and the
-//! release retry (Task 5).
+//! The held lease's fence is its table's shared fence pass (Task 4); its idle release and the
+//! release retry are the table's step 5 (Task 5, [`super::scheduler`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -58,6 +58,7 @@ pub use held::BranchLease;
 pub(crate) use restart::{Restart, restart};
 
 use super::acquire::evidence::Evidence;
+use super::activity::Activity;
 use super::clock::{ProbeSample, ServerClock};
 use super::names;
 use super::record::BranchRecord;
@@ -96,6 +97,8 @@ pub struct BranchContender {
     /// Where the table joined is kept for the owner's life (the authority's: `beat.lock` is
     /// held for as long as the project is open).
     keep: Option<Keep>,
+    /// The branch's activity, handed to the lease taken ([`BranchContender::with_activity`]).
+    activity: Activity,
 }
 
 /// An owner's slot for its table ([`BranchContender::keeping_table`]).
@@ -171,6 +174,7 @@ impl BranchContender {
             beat_lock: None,
             shortcut: false,
             keep: None,
+            activity: Activity::new(),
         }
     }
 
@@ -191,6 +195,13 @@ impl BranchContender {
     /// harness): a server-id-shaped ULID.
     pub fn with_run(mut self, run: &str) -> BranchContender {
         self.run = run.to_string();
+        self
+    }
+
+    /// The same, handing every lease it takes the branch's `activity` at its acquisition (spec 4
+    /// §4.9.3 "Idle release"; without it a fresh one, idle from the acquisition).
+    pub fn with_activity(mut self, activity: &Activity) -> BranchContender {
+        self.activity = activity.clone();
         self
     }
 
@@ -217,7 +228,7 @@ impl BranchContender {
         })?;
         match self
             .observe(true)
-            .map_err(|reason| LeaseState::Lost { reason })?
+            .map_err(|reason| LeaseState::lost(super::LostKind::Unavailable, reason))?
         {
             Verdict::Free => self.take(Expected::Missing, floor, &sched),
             Verdict::Leftover(r) => self.take(Expected::Record(r), floor, &sched),
@@ -313,7 +324,7 @@ impl BranchContender {
             },
         };
         taken.map_err(|s| match s {
-            LeaseState::Lost { reason } => refused("UNAVAILABLE", &reason, None),
+            LeaseState::Lost { reason, .. } => refused("UNAVAILABLE", &reason, None),
             LeaseState::HeldElsewhere {
                 holder,
                 epoch,
@@ -360,11 +371,10 @@ impl BranchContender {
 /// The floor of a contender asked without one: the highest epoch under `segments/<branch>/`;
 /// a listing that fails refuses the claim (plan Task 7's rule: a cut-short listing refuses).
 fn segment_floor(dot: &Path, branch: &str) -> Result<u64, LeaseLost> {
-    super::claim::highest_branch_segment_epoch(dot, branch).map_err(|e| LeaseLost {
-        transient: true,
-        reason: format!(
+    super::claim::highest_branch_segment_epoch(dot, branch).map_err(|e| {
+        LeaseLost::unsure(format!(
             "cannot list segments/{branch} in full: {e}; fix the folder's permissions or mount"
-        ),
+        ))
     })
 }
 

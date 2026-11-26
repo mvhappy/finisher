@@ -28,7 +28,7 @@ impl BranchContender {
     ) -> Result<BranchLease, LeaseState> {
         self.evidence = None;
         let mono = self.params.clock.clone();
-        let lost = |reason: String| LeaseState::Lost { reason };
+        let lost = |reason: String| LeaseState::lost(super::super::LostKind::Unavailable, reason);
         let busy = |holder: String, epoch| LeaseState::HeldElsewhere {
             holder,
             epoch,
@@ -189,6 +189,7 @@ impl BranchContender {
             self.clock.clone(),
             stamped,
             sched.clone(),
+            self.activity.clone(),
         ))
     }
 

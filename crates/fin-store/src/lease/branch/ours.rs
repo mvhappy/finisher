@@ -7,7 +7,7 @@
 //! too leaves our record torn: every byte that of our record or of it released. That record,
 //! and only that (§3.5's exception for our own torn record, #55), is mended by writing it
 //! released, when no claim above our epoch exists (of any age) and the path still reaches the
-//! folder ([`Ours::mend_released`]). A held lease's own record torn so is written back held, by
+//! folder (`Ours::mend_released`). A held lease's own record torn so is written back held, by
 //! its table's fence pass ([`Ours::mend_held`]). Either mend looks for claims again after its
 //! write, as the landed repairs do (§3.5 step 5): an acquirer that claimed above us and wrote
 //! its record between our look and our write lost that record to ours, and the branch is not
@@ -20,6 +20,7 @@ use super::super::claim;
 use super::super::clock::ServerClock;
 use super::super::names::{self, Claims};
 use super::super::record::{self, BranchRecord, Seen};
+use super::super::scheduler::Released;
 use crate::fsio;
 
 /// One lease's record, as this server wrote it, and how to look at the branch's files.
@@ -90,16 +91,54 @@ impl Ours {
         self.write_record(&self.released(), true)
     }
 
+    /// The release with its looks (§3.5 "Release on a clean close"): the record still ours and
+    /// no young claim above our epoch, then the write, then the claims again. `Written` once it
+    /// reads released (now or before; our own torn release mended, [`Ours::mend_released`]);
+    /// `NotOurs` when the record is another's, or a young claim above ours shows right after our
+    /// write (a takeover's record, written between our looks and our write, lost to ours); `Retry`
+    /// when a look cannot tell or the write fails (our record put back, best effort).
+    /// `before_write` runs right before the write.
+    pub fn release(&self, before_write: &mut dyn FnMut()) -> Released {
+        match self.verify().and_then(|()| self.no_newer_claim()) {
+            Ok(()) => {
+                before_write();
+                if !self.mark_released() {
+                    return Released::Retry;
+                }
+                match self.no_newer_claim() {
+                    Err(Look::Lost) => Released::NotOurs,
+                    Ok(()) | Err(_) => Released::Written,
+                }
+            }
+            Err(Look::Released) => Released::Written,
+            Err(Look::Torn(seen)) => self.mend_released(&seen, before_write),
+            Err(Look::Lost) => Released::NotOurs,
+            Err(Look::Unsure) => Released::Retry,
+        }
+    }
+
     /// Writes the release over `seen` (the record read, not decoding) when that is provably our
-    /// own release, or its put-back, landed in part (module docs): whether it reads back so,
-    /// with still no claim above our epoch.
-    pub fn mend_released(&self, seen: &[u8]) -> bool {
+    /// own release, or its put-back, landed in part, and no claim above our epoch exists, of any
+    /// age (module docs). `Written` when it reads back so and the claims, listed again, still
+    /// show none above us; `NotOurs` when they do (an acquirer's record, written meanwhile, lost
+    /// to ours: never counted released, nor found "ours, released" by a later try); `Retry`
+    /// when it is not provably ours, a claim is above us already, or the write fails.
+    fn mend_released(&self, seen: &[u8], before_write: &mut dyn FnMut()) -> Released {
         let mine = record::encode_branch(&self.mine);
         let released = record::encode_branch(&self.released());
-        record::provably_ours(seen, &mine, &released)
-            && self.no_claim_above()
-            && self.write_record(&self.released(), false)
-            && self.no_claim_above()
+        if !record::provably_ours(seen, &mine, &released) || !self.no_claim_above() {
+            return Released::Retry;
+        }
+        before_write();
+        if !self.write_record(&self.released(), false) {
+            return Released::Retry;
+        }
+        match self.claim_above() {
+            Some(true) => Released::NotOurs,
+            // A listing that fails after the write: the record reads released, nothing says
+            // otherwise (as the plain release's re-check).
+            Some(false) | None => Released::Written,
+        }
     }
 
     /// Writes our record back over `seen` (the record read, not decoding) when every byte of it
@@ -124,8 +163,15 @@ impl Ours {
     /// No claim of the branch above our epoch, of any age (every acquirer claims above every
     /// epoch first); a listing that fails says no.
     fn no_claim_above(&self) -> bool {
+        self.claim_above() == Some(false)
+    }
+
+    /// Whether a claim of the branch above our epoch exists, of any age (`None`: the listing
+    /// failed).
+    fn claim_above(&self) -> Option<bool> {
         claim::list_in(&self.dir, Claims::Branch(&self.branch))
-            .is_ok_and(|c| c.iter().all(|c| c.epoch <= self.mine.epoch))
+            .ok()
+            .map(|c| c.iter().any(|c| c.epoch > self.mine.epoch))
     }
 
     /// `r` written in place (our record put back after a failed write, if `put_back`), unless
@@ -135,7 +181,11 @@ impl Ours {
             return false;
         }
         let path = self.path();
-        if fsio::write_in_place(&path, &record::encode_branch(r)).is_err() {
+        #[cfg(any(test, feature = "test-hooks"))]
+        let failed = super::super::hooks::branch_write_fails(&self.dir, &self.branch);
+        #[cfg(not(any(test, feature = "test-hooks")))]
+        let failed = false;
+        if failed || fsio::write_in_place(&path, &record::encode_branch(r)).is_err() {
             if put_back {
                 let _ = fsio::write_in_place(&path, &record::encode_branch(&self.mine));
             }

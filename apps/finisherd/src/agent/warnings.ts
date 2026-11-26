@@ -4,13 +4,16 @@
 // `agent` profile is not enforced on this host (not yet ready on this OS, or Landlock off),
 // agent tools run as the user and a tool can read `local.key` and authenticate as `local`, so
 // the session's scopes, branch and path reach constrain only tools that use `FIN_CREDENTIAL`
-// as they should.
+// as they should. While the user's login `PATH` could not be read (`LOGIN_PATH_UNREAD`, owner
+// answer O11, `sandbox/login-path.ts`), sessions run with the server's own `PATH`: that warns too.
 import type { AgentWarning } from "@finisher/contracts";
+import { loginPathWarning } from "../sandbox/login-path.ts";
 import { currentSandboxStatus, sandboxWarnings, type SandboxStatus } from "../sandbox/status.ts";
 
-/** The agent runtime's warnings now: the `agent` profile's, if it is not enforced. */
+/** The agent runtime's warnings now: the `agent` profile's, if it is not enforced, then the login `PATH`'s. */
 export function agentWarnings(status: SandboxStatus = currentSandboxStatus()): AgentWarning[] {
-  return sandboxWarnings(status, ["agent"]);
+  const login = loginPathWarning();
+  return [...sandboxWarnings(status, ["agent"]), ...(login === undefined ? [] : [login])];
 }
 
 /**

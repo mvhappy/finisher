@@ -76,10 +76,10 @@ pub(crate) struct StoreLease(pub(crate) Option<Box<dyn HeldLease>>);
 /// Why there is no epoch while no lease is held (`LEASE_LOST`; the reason reaches clients in
 /// its details).
 fn not_held() -> CoreError {
-    CoreError::from(LeaseLost {
-        transient: false,
-        reason: "this server does not hold the lease".to_string(),
-    })
+    CoreError::from(LeaseLost::lost(
+        crate::lease::LostKind::Unavailable,
+        "this server does not hold the lease",
+    ))
 }
 
 impl StoreLease {

@@ -96,6 +96,8 @@ fn folder() -> Folder {
     let params = Params {
         clock: c.clone(),
         poll: ms(2),
+        // Not about idle release (`lease_idle`): its leases never idle out here.
+        idle_after: Duration::from_secs(1 << 40),
         ..Params::for_kind(StorageKind::Local)
     };
     let a = FolderLeaseAuthority::new(&dot, params, None)
@@ -434,6 +436,7 @@ fn unread_for_two_ttl_lost_alone(f: &dyn Fixture) {
     let lost = held[1].check_recent(WINDOW).unwrap_err();
     assert!(!lost.transient, "{lost:?}");
     assert!(lost.reason.contains("2×TTL"), "{lost:?}");
+    assert_eq!(lost.kind, fin_store::lease::LostKind::Bound);
     assert!(!held[1].quick_check().unwrap_err().transient);
     let code = fin_core::CoreError::from(lost).code;
     assert_eq!(code, "LEASE_LOST");

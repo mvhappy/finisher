@@ -95,7 +95,7 @@ use fin_core::CoreError;
 use crate::export::{self, ExportReport, StoreLease};
 use crate::import::ImportReport;
 use crate::lease::authority::{HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope};
-use crate::lease::{Lease, LeaseLost, LeaseState, Params, describe_holder};
+use crate::lease::{Lease, LeaseLost, LeaseState, LostKind, Params, describe_holder};
 use crate::status::StoreEvent;
 #[cfg(any(test, doc))]
 use crate::storage_kind::{DIR_CACHE_WINDOW, MACOS_DIR_CACHE_WINDOW};
@@ -177,9 +177,7 @@ impl LeaseCtl {
             params,
             holder: describe_holder(env!("CARGO_PKG_VERSION")),
             contender: None,
-            seen: LeaseState::Lost {
-                reason: "not acquired yet".to_string(),
-            },
+            seen: LeaseState::lost(LostKind::Unavailable, "not acquired yet"),
             gate: Gate::Open,
             check_error: None,
             last_poll: None,
@@ -378,9 +376,10 @@ impl Store {
             return false;
         }
         if !self.folder.dot_is_dir() {
-            self.ctl.seen = LeaseState::Lost {
-                reason: format!("{} cannot be reached", self.project_dir.display()),
-            };
+            self.ctl.seen = LeaseState::lost(
+                LostKind::Unavailable,
+                format!("{} cannot be reached", self.project_dir.display()),
+            );
             return false;
         }
         let mut floor = self.segment_floor();

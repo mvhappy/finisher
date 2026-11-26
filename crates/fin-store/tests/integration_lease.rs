@@ -500,7 +500,7 @@ fn a_deleted_lease_json_is_lost_to_a_restarted_holder_and_held_while_another_pro
         a2.lease_state()
     );
     match a2.lease_state() {
-        LeaseState::Lost { reason } => assert!(reason.contains("earlier run"), "{reason}"),
+        LeaseState::Lost { reason, .. } => assert!(reason.contains("earlier run"), "{reason}"),
         other => panic!("{other:?}"),
     }
     let mut b = e.open("b");
