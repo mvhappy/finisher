@@ -113,6 +113,8 @@ pub enum Feature {
     Call(HostMethod),
     /// An op or model member, `<op name | type.member>` (type lowercased): `model:<it>`.
     Model(&'static str),
+    /// A protocol behaviour no manifest key names: `wire:<it>`.
+    Wire(&'static str),
 }
 
 impl Feature {
@@ -123,6 +125,7 @@ impl Feature {
             Feature::Field(f) => format!("field:{f}"),
             Feature::Call(m) => format!("call:{}", m.name()),
             Feature::Model(m) => format!("model:{m}"),
+            Feature::Wire(w) => format!("wire:{w}"),
         })
     }
 
@@ -130,7 +133,7 @@ impl Feature {
     pub fn legacy_name(self) -> &'static str {
         match self {
             Feature::Kind(k) => k.key(),
-            Feature::Field(f) | Feature::Model(f) => f,
+            Feature::Field(f) | Feature::Model(f) | Feature::Wire(f) => f,
             Feature::Call(m) => m.name(),
         }
     }
@@ -150,6 +153,13 @@ pub const ANALYZER_ARTIFACT_SCHEMA: Feature = Feature::Field("analyzers[].artifa
 /// A command's `aliases`, its old names (arch D54 for `plugin:` names, #550): an older host
 /// refuses the pack rather than drop them. Added after the freeze: no legacy row.
 pub const COMMAND_ALIASES: Feature = Feature::Field("commands[].aliases");
+
+/// The host reads a `tx` command result's `minSchemaVersion` (#720, owner ruling option 1): the
+/// reader floor beside the plugin's `schemaVersion`, which lets a host one additive model step
+/// behind the plugin read its ops strictly and commit them at the host's version. A host built
+/// before it refuses the key (`CommandOut` denies unknown fields), so the SDKs send the floor
+/// only to a host announcing this. Added after the freeze: no legacy row.
+pub const TX_FLOOR: Feature = Feature::Wire("tx.minSchemaVersion");
 
 /// The `field:` ids validation derives from a manifest (`featureUndeclared`, `validate::host_api`):
 /// a manifest setting one must `require` it. A field id is only enforced from this list, so every
@@ -205,6 +215,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     // Model schema 11 (#724; breaking): the `track.closeRange` op (its inverse
     // `track.openRange` is internal and has no row).
     Feature::Model("track.closeRange"),
+    // #720: a `tx` result's reader floor (`CommandOut::Tx.minSchemaVersion`).
+    TX_FLOOR,
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

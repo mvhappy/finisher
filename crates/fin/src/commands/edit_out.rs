@@ -163,6 +163,13 @@ pub struct Edit<C, R> {
     pub deprecated: Option<Deprecated>,
 }
 
+/// An `apply` paper edit's `cmd`: `paper` (plan 7G Decision 8; not a `batch` line).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub enum PaperCmd {
+    #[serde(rename = "paper")]
+    Is,
+}
+
 /// Each composable command: its step's `cmd` (a one-value type) and its part.
 macro_rules! steps {
     ($($variant:ident $marker:ident $cmd:literal => $ty:ty,)*) => {
@@ -187,6 +194,8 @@ macro_rules! steps {
         #[serde(untagged)]
         pub enum ApplyEdit {
             $($variant(Edit<$marker, $ty>),)*
+            /// A paper edit (plan 7G Decision 8): `transcript.cut|keep`'s part.
+            Paper(Edit<PaperCmd, t::PaperEdit>),
         }
 
         /// The commands a step is typed for: exactly the composable rows

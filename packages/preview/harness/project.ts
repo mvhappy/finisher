@@ -64,10 +64,17 @@ export async function seedProject(h: RunningHarness, p: { projectId: string; dir
   const committed = await h.call<{ bindings: Record<string, string> }>("tx.commit", { projectId: p.projectId, tx, generation: snap.generation });
   const track = committed.bindings.$v;
   if (track === undefined) throw new Error(`track.add bound no track: ${JSON.stringify(committed)}`);
-  // What `fin asset add` commits of a probe (`Probed::into_asset_add`): the media's own fields only.
+  // What `fin asset add` commits of a probe (`Probed::into_asset_add`): the media's own fields only,
+  // under the model's key names (below).
   // Schema 9 (arch D40): the file by the location the probe answered, and its whole-file hash.
   const assetAdd: Record<string, unknown> = { op: "asset.add", kind: probe.kind, location: probe.location, fingerprint: probe.fingerprint };
   for (const k of ["contentHash", "duration", "video", "audio"] as const) if (probe[k] !== undefined) assetAdd[k] = probe[k];
+  // The answer names the record's keys as the wire does (#571): `video.displaySize` is the
+  // model's `display`, renamed back as `fin` does (`probed.rs` `wire::video`, #784).
+  if (isRecord(assetAdd.video) && "displaySize" in assetAdd.video) {
+    const { displaySize, ...video } = assetAdd.video;
+    assetAdd.video = { ...video, display: displaySize };
+  }
   return { timeline, track, clip, assetAdd };
 }
 
@@ -75,4 +82,8 @@ export async function seedProject(h: RunningHarness, p: { projectId: string; dir
 export function makeProxies(h: RunningHarness, dir: string, asset: string): void {
   const r = h.fin(["media", "proxy", asset], { cwd: dir }) as { state?: string };
   if (r.state !== "ready") throw new Error(`fin media proxy ${asset} answered ${JSON.stringify(r)}`);
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }

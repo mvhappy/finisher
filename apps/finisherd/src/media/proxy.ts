@@ -39,6 +39,7 @@ import type { PcmService } from "./pcm.ts";
 import type { ThumbsService } from "./thumbs.ts";
 import type { WaveService } from "./wave.ts";
 import { assetFile } from "./roots.ts";
+import { hostOf, type SourceTables, sourceTables } from "./table-memory.ts";
 
 /** The stored `ProxyResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
 type ProxyResultWire = WireKeys<ProxyResult, { readonly decoder: "decoderName"; readonly size: "dimensions" }>;
@@ -148,6 +149,8 @@ interface Source {
   /** `MediaInfo.duration` as the probe wrote it (a rational string), when it gave one. */
   readonly duration?: string;
   readonly display?: { readonly width: number; readonly height: number };
+  /** Its sample counts from the asset's probe facts, for the job's memory preflight (#224). */
+  readonly tables?: SourceTables;
 }
 
 export type AssetSource = Source;
@@ -158,6 +161,8 @@ interface Planned {
   readonly params: ProxyParams;
   readonly codec: ProxyCodec;
   readonly key: string;
+  /** The source's sample counts: the job's `host` (#224). */
+  readonly tables?: SourceTables;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -194,6 +199,10 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
   "CODEC_UNAVAILABLE",
   "ASSET_TYPE_UNSUPPORTED",
   "ASSET_CHANGED",
+  // A source past the workers' sample cap, or whose tables need more memory than this machine
+  // gives the job (#224's preflight, `{limit: memory}`): the same again until the file changes.
+  // Remembered until finisherd restarts, even if the host's memory limit changes meanwhile.
+  "MEDIA_LIMIT",
 ]);
 
 /** A job that ended without its proxy (failed, cancelled; a poisoned job included). */
@@ -275,7 +284,8 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
     const fingerprint = a.fingerprint;
     const d = a.video.display ?? a.video;
     const display = typeof d.width === "number" && typeof d.height === "number" ? { width: d.width, height: d.height } : undefined;
-    return Effect.map(assetFile(deps.registry, projectId, asset, a), (path) => ({ projectId, branch, asset, fingerprint, path, ...(display === undefined ? {} : { display }) }));
+    const tables = sourceTables(a, asset);
+    return Effect.map(assetFile(deps.registry, projectId, asset, a), (path) => ({ projectId, branch, asset, fingerprint, path, ...(display === undefined ? {} : { display }), ...(tables === undefined ? {} : { tables }) }));
   };
 
   /** The planner's view of asset `asset` (its JSON `a`, from a snapshot of `branch`). */
@@ -310,6 +320,7 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       ({ codec, p }): Planned => ({
         codec,
         key: p.key,
+        ...(src.tables === undefined ? {} : { tables: src.tables }),
         params: {
           fingerprint: src.fingerprint,
           tier,
@@ -358,7 +369,7 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
 
   /** Submits `planned` (dedupe: its key); a job that already ended (a poisoned one) fails with its error. */
   const submit = (owner: JobOwner, planned: Planned, priority?: "normal"): Effect.Effect<JobView, FinError> =>
-    Effect.flatMap(deps.engine.submit(owner, { kind: MEDIA_PROXY, params: planned.params, project: planned.params.projectId!, ...(priority === undefined ? {} : { priority }) }), (job) => {
+    Effect.flatMap(deps.engine.submit(owner, { kind: MEDIA_PROXY, params: planned.params, project: planned.params.projectId!, ...(priority === undefined ? {} : { priority }), ...hostOf(planned.tables) }), (job) => {
       jobs.set(planned.key, job.id);
       return endedWithout(job) ? Effect.fail(remember(planned.key, errorOf(job))) : Effect.succeed(job);
     });

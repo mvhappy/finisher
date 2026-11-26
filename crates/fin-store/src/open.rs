@@ -51,7 +51,7 @@ use serde_json::json;
 
 use crate::folder::{Backends, LocalFolder, SegmentStore};
 use crate::lease::authority::{FolderLeaseAuthority, LeaseAuthority};
-use crate::lease::{MonoClock, Params, ServerLock, SystemClock};
+use crate::lease::{BeatLock, MonoClock, Params, ServerLock, SystemClock};
 use crate::project_file::{self, ProjectFile};
 use crate::storage_kind::{self, StorageKind};
 use crate::{
@@ -132,18 +132,23 @@ impl OpenOptions {
 
     /// The lease authority of a store on `project_dir` ([`Backends::authority`]); by default
     /// lease v3 on the files in `project_dir/.finisher`, under the server-data `lock` (none
-    /// for a store that only observes).
+    /// for a store that only observes), for project `project_id` with `beat.lock` for its
+    /// branch leases (U2 stage 3 Task 3; the store takes none before Task 5a).
     pub(crate) fn authority_for(
         &self,
         project_dir: &Path,
-        lock: Option<(Params, ServerLock)>,
+        lock: Option<(Params, ServerLock, String, BeatLock)>,
     ) -> Arc<dyn LeaseAuthority> {
         if let Some(a) = &self.backends.authority {
             return a.clone();
         }
         let dot = project_dir.join(".finisher");
         match lock {
-            Some((params, lock)) => Arc::new(FolderLeaseAuthority::new(&dot, params, Some(lock))),
+            Some((params, lock, project_id, beat)) => Arc::new(
+                FolderLeaseAuthority::new(&dot, params, Some(lock))
+                    .for_project(&project_id)
+                    .with_beat_lock(beat),
+            ),
             None => Arc::new(FolderLeaseAuthority::new(
                 &dot,
                 self.params(StorageKind::Local),
@@ -307,18 +312,22 @@ impl Store {
         opts: &OpenOptions,
     ) -> Store {
         let params = opts.params(kind);
-        // The server-data lock `<server-data>/projects/<id>/lease.lock`, for the default
-        // authority only; the restart shortcut only where an OS lock means something (local
-        // storage).
+        // The server-data locks `<server-data>/projects/<id>/lease.lock` (the project lease)
+        // and `beat.lock` (the branch leases), for the default authority only; the restart
+        // shortcut only where an OS lock means something (local storage). `identity` is what
+        // `server_identity` returned after the copy-class renewal, so a copied server data's
+        // shortcut serves only its new id (`BeatLock::after_renewal`).
         let lock = opts.backends.authority.is_none().then(|| {
             let data_dir = db_path.parent().unwrap_or(Path::new("."));
+            let server_data = data_dir.parent().and_then(Path::parent).unwrap_or(data_dir);
+            let local = storage_kind::detect(data_dir, None) == StorageKind::Local
+                && storage_kind::local_disk::is_local_disk(data_dir);
             let lock = ServerLock {
                 path: data_dir.join("lease.lock"),
-                shortcut: identity.shortcut_ok
-                    && storage_kind::detect(data_dir, None) == StorageKind::Local
-                    && storage_kind::local_disk::is_local_disk(data_dir),
+                shortcut: identity.shortcut_ok() && local,
             };
-            (params.clone(), lock)
+            let beat = BeatLock::after_renewal(server_data, data_dir, &identity, local);
+            (params.clone(), lock, project_id.clone(), beat)
         });
         let authority = opts.authority_for(project_dir, lock);
         let ctl = tick::LeaseCtl::new(params, authority);
@@ -331,8 +340,8 @@ impl Store {
             db_path,
             project_dir: project_dir.to_path_buf(),
             folder,
-            server_id: identity.id,
-            identity_note: identity.renewed,
+            server_id: identity.id().to_string(),
+            identity_note: identity.renewed().map(str::to_owned),
             export: export::ExportState::default(),
             import: import::ImportState::with_kind(kind),
             storage_warning,

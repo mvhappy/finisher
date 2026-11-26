@@ -213,7 +213,7 @@ fn build(
             history::note_server_id(&conn, &id)?;
         }
     }
-    history::note_server_id(&conn, &plan.identity.id)?;
+    history::note_server_id(&conn, plan.identity.id())?;
     let heads = std::collections::HashMap::from([(MAIN.to_string(), Head::made(rev0))]);
     let mut store = Store::new(
         conn,

@@ -38,6 +38,7 @@ impl Backend for Counting {
             rev: self.rev,
             project: serde_json::from_value(project()).unwrap(),
             generation: None,
+            served_schema: None,
         })
     }
     fn commit(&self, tx: &Tx, _: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {

@@ -100,6 +100,14 @@ async function until<A>(f: () => A | undefined | false, what: string, ms = 8000)
 
 const status = (sessionId: string, want: Session["status"]) => until(() => get(sessionId).status === want, `${sessionId} ${want}`);
 
+/**
+ * `sessionId`'s credential has ended: an end commits the session's state and queues the
+ * revocation in one transaction, and the revocation runs after it (`RuntimeEngine.after`; one a
+ * busy control.db refuses waits for the outbox's next drain, `runtime-outbox.ts`), so a session
+ * seen `ended` may still authenticate for a moment (#537). Waits until it has left the outbox.
+ */
+const revoked = (sessionId: string) => until(() => !server.core.store.outbox(sessionId).some((i) => i.effect.kind === "revokeCredential"), `${sessionId}'s credential revoked`);
+
 /** A root session started by a person, in its first run (or idle without a prompt); its credential's client. */
 async function root(local: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
   const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
@@ -489,6 +497,7 @@ describe("ending and waiting", () => {
     const { child, ...rest } = want;
     expect(ok<{ children: WireChild[] }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 1000 })).children).toEqual([{ session: child, ...rest }]);
     // Its credential ended with it.
+    await revoked(c.session.id);
     await expect(server.agent(credentialPath(server.core.store.root, c.session.id))).rejects.toThrow(/CREDENTIAL_REVOKED/);
   });
 
@@ -560,6 +569,7 @@ describe("ending and waiting", () => {
     expect(get(c.session.id).statusReason).toBe("rootEnded");
     const result = nodes(c.session.id).find((x) => x.kind === "toolResult")!;
     expect(result.payload).toEqual({ ok: true, output: { exit: 0, stdout: "viewed" } });
+    await revoked(c.session.id);
     await expect(server.agent(credentialPath(server.core.store.root, c.session.id))).rejects.toThrow(/CREDENTIAL_REVOKED/);
     // Its own child (in a call too) ended with the root, not interrupted by its parent's end.
     await status(g.session.id, "ended");

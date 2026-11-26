@@ -79,6 +79,7 @@ export const ROWS = [
       "packages/core-types/schema/fin-core.schema.json",
       "packages/core-types/src/generated/index.ts",
       "packages/contracts/src/generated/schemas.ts",
+      "packages/plugin-sdk/src/generated/model.ts",
     ],
   },
   {

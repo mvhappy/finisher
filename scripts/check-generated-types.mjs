@@ -13,6 +13,7 @@ const FILES = [
   "packages/core-types/schema/fin-core.schema.json",
   "packages/core-types/src/generated/index.ts",
   "packages/contracts/src/generated/schemas.ts",
+  "packages/plugin-sdk/src/generated/model.ts",
 ];
 
 /** Each generator, the package it writes into (`--out <tmp>/<package>`) and the files it owns. */

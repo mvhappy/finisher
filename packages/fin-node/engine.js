@@ -151,8 +151,8 @@ export class Engine {
     return call(this.#native.evalAudio(branch, timeline ?? null, from, to, rev ?? null));
   }
 
-  fontsPlan(branch, opsJson) {
-    return call(this.#native.fontsPlan(branch, opsJson));
+  fontsPlan(branch, opsJson, schemaVersion, minSchemaVersion) {
+    return call(this.#native.fontsPlan(branch, opsJson, schemaVersion ?? null, minSchemaVersion ?? null));
   }
 
   // Arch D40: each call that reads originals takes the `Roots` JSON first (`media-jobs.d.ts`).

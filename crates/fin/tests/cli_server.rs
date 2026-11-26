@@ -23,14 +23,14 @@ fn reset_id_renews_the_id_at_the_next_open() {
     let done = ok(fin(&sd, cwd, &["server", "reset-id"]));
     assert_eq!(done, json!({ "reset": true, "serverId": old }));
     let next = server_identity(&sd).unwrap();
-    assert_ne!(next.id, old);
-    assert_eq!(next.renewed_reason, Some("reset"));
+    assert_ne!(next.id(), old);
+    assert_eq!(next.renewed_reason(), Some("reset"));
     let p = "01jbcdefghjkmnpqrstvwxyz00";
     assert_ne!(
         fin_store::devices::device_hash(p, &old),
-        fin_store::devices::device_hash(p, &next.id)
+        fin_store::devices::device_hash(p, next.id())
     );
-    assert_eq!(server_identity(&sd).unwrap().renewed, None, "once");
+    assert_eq!(server_identity(&sd).unwrap().renewed(), None, "once");
 }
 
 #[test]
@@ -50,11 +50,11 @@ fn reset_id_refuses_while_finisherd_runs() {
     let run = fin(&sd, tmp.path(), &["server", "reset-id"]);
     assert_error(&run, 5, "SERVER_RUNNING");
     drop(lock);
-    assert_eq!(server_identity(&sd).unwrap().id, id, "nothing marked");
+    assert_eq!(server_identity(&sd).unwrap().id(), id, "nothing marked");
     // Never with --dry-run or --idem-key: it changes the server data, offline.
     for flag in ["--dry-run", "--idem-key=k"] {
         let run = fin(&sd, tmp.path(), &["server", "reset-id", flag]);
         assert_eq!(run.code, 2, "{flag}: {}", run.stdout);
     }
-    assert_eq!(server_identity(&sd).unwrap().id, id);
+    assert_eq!(server_identity(&sd).unwrap().id(), id);
 }

@@ -1487,6 +1487,10 @@
             },
             {
               "$ref": "#/$defs/Edit_FontsUnpinCmd"
+            },
+            {
+              "$ref": "#/$defs/Edit_PaperCmd",
+              "description": "A paper edit (plan 7G Decision 8): `transcript.cut|keep`'s part."
             }
           ],
           "description": "One `apply` edit's result, by its command."
@@ -4553,6 +4557,80 @@
           ],
           "type": "object"
         },
+        "Edit_PaperCmd": {
+          "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/PaperCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
         "Edit_ParamSetCmd": {
           "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
           "properties": {
@@ -5979,6 +6057,13 @@
           "description": "A step's `cmd`: `mask.set`.",
           "enum": [
             "mask.set"
+          ],
+          "type": "string"
+        },
+        "PaperCmd": {
+          "description": "An `apply` paper edit's `cmd`: `paper` (plan 7G Decision 8; not a `batch` line).",
+          "enum": [
+            "paper"
           ],
           "type": "string"
         },
