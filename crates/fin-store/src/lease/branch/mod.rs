@@ -40,8 +40,8 @@
 //!   re-taken at once, at a fresh epoch through a claim. Without the shortcut it is judged like
 //!   anyone's record (by its beat).
 //!
-//! Not yet here (later tasks of the plan): the shared fence pass (Task 4), idle release and the
-//! release retry (Task 5).
+//! The held lease's fence is its table's shared fence pass (Task 4); its idle release and the
+//! release retry are the table's step 5 (Task 5, [`super::scheduler`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};

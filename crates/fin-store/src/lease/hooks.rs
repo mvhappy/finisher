@@ -188,8 +188,9 @@ pub fn fault_branch_record_reads_for_test(
     });
 }
 
-/// Test hook: the next `n` release writes of branch `branch`'s record in `leases/` `dir` fail
-/// before touching the file (an SMB write refused); the put-back that follows is real.
+/// Test hook: the next `n` writes of branch `branch`'s record in `leases/` `dir` by its lease (a
+/// release, a mend) fail before touching the file (an SMB write refused); a release's put-back
+/// after it is real.
 #[doc(hidden)]
 pub fn fail_branch_record_writes_for_test(dir: &Path, branch: &str, n: u32) {
     faults(dir, |f| f.branch_write_fails.insert(branch.to_string(), n));

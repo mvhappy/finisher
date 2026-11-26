@@ -23,8 +23,9 @@
 //! its life, [`FolderLeaseAuthority::with_beat_lock`]; the restart shortcut at open,
 //! [`FolderLeaseAuthority::restart`]); the shared fence pass over a set of held leases (built,
 //! Task 4: [`LeaseAuthority::fence_pass`], run and stored by the table, which a branch lease's
-//! [`HeldLease::check_recent`] trusts for §3.5's 1 s); idle release as a [`HeldLease`] policy
-//! inside the local authority.
+//! [`HeldLease::check_recent`] trusts for §3.5's 1 s); idle release inside the local authority
+//! (built, Task 5: the table's step 5 reads the store's [`Activity`], handed over by
+//! [`HeldLease::set_activity`], in memory) and the release retry.
 //!
 //! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
 //! holds only its claimant's server id, and `claim::claim_next_with` adopts a claim whose
@@ -188,12 +189,11 @@ pub trait HeldLease: Send + Sync + Debug {
     /// Lets the lease go and marks it released, so others take it at once
     /// ([`Lease::release`]): whether it was marked.
     ///
-    /// A release whose write fails is not final: the authority keeps it and retries it, and the
-    /// lease reads as held until the write lands (sub-project 4 spec §4.9.3, "Idle release"). The
-    /// folder authority does not do that yet: it returns `false`, the lease is gone either way and
-    /// others wait out its staleness (the store-side caller's contract today, `export::close`).
-    /// Stage 3 (#216) moves the retry into the authority, which then owns it: the caller
-    /// releases once and never re-sends.
+    /// A release whose write fails is not final for a branch lease: its table keeps it and
+    /// retries it from the next beat on, and the record reads held (beaten for) until the write
+    /// lands (sub-project 4 spec §4.9.3 step 5); it returns `false` and the caller never re-sends.
+    /// The project lease (`lease.json`) has no such retry: `false`, the lease is gone either way
+    /// and others wait out its staleness (the store-side caller's contract, `export::close`).
     fn release(self: Box<Self>) -> bool;
 
     /// The fence for I/O run without the owner ([`LeaseFence`]).
