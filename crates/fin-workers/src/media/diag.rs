@@ -347,17 +347,6 @@ pub fn audio_codec_name(codec: AudioCodec) -> &'static str {
     }
 }
 
-/// Whether the decoder an 8-bit 4:2:0 `codec` stream opens first decodes in hardware.
-pub fn decodes_in_hardware(backends: &fin_codecs::ProbeResult, codec: VideoCodec) -> bool {
-    let s = fin_codecs::StreamDesc {
-        codec,
-        profile: None,
-        bit_depth: 8,
-        chroma: fin_media::Chroma::Yuv420,
-    };
-    (backends.decoder_candidates(&s, None).first()).is_some_and(|d| d.hw())
-}
-
 fn support(s: CapLevel) -> SupportClass {
     match s {
         CapLevel::Hw => SupportClass::Hw,
