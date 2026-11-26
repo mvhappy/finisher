@@ -27,6 +27,8 @@
 mod families;
 mod library;
 mod media;
+#[cfg(test)]
+mod test_alone;
 #[cfg(feature = "test-hooks")]
 mod test_family;
 #[cfg(unix)]

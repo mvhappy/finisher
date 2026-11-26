@@ -8,6 +8,7 @@
 // write-once placement (an orphan of the same txId replaced) and the stagings released.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -128,7 +129,7 @@ describe("the kinds", () => {
     expect(validateJobParams(MEDIA_TEST_MATTE_PRODUCER, 1, { frames: 2, width: 64, height: 64 })).toMatchObject({ ok: true });
     const r = makeKindRegistry();
     const no = () => Effect.die(0);
-    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no, resolveBranch: no } });
+    registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: no, dirOf: () => undefined, onBranch: no, snapshot: no, commit: no, txGet: no, branches: no, ensure: no, resolveBranch: no, on: no } });
     expect(r.kind(MEDIA_MATTE_ENCODE)?.warm).toBe(false);
     expect(r.kind(MEDIA_TEST_MATTE_PRODUCER)?.warm).toBe(false);
   });
@@ -154,8 +155,9 @@ async function project(serverData: string, journal = false) {
     commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
     branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),
+    on: <A>(_: string, f: (e: Engine, roots: string) => Promise<string>) => on<A>(() => f(engine, rootsOf(dir))),
   };
-  return { engine, dir, registry, projectId: engine.projectId, source };
+  return { engine, dir, registry, projectId: engine.projectId, source, serverData };
 }
 
 /** Adds `file` to `p` as another video source on main; its asset id. */
@@ -580,6 +582,45 @@ describe("onSucceeded", () => {
       expect(existsSync(file), "the undone record's file stays for a redo").toBe(true);
     }, 120_000);
 
+  });
+
+  describe("the record of the mattes this server placed (#363, owner decision 2026-11-26)", () => {
+    /** The digests `meta` `placedMattes` holds in the project's database here. */
+    const placed = (p: Project): string[] => {
+      const db = new DatabaseSync(join(p.serverData, "projects", p.projectId, "project.fdb"), { readOnly: true });
+      try {
+        const row = db.prepare("SELECT value FROM meta WHERE key = 'placedMattes'").get() as { value: string } | undefined;
+        return row === undefined ? [] : (JSON.parse(row.value) as { digests: string[] }).digests;
+      } finally {
+        db.close();
+      }
+    };
+    const digestOf = (path: string): string => path.slice("assets/matte-".length, -".mp4".length);
+
+    test("the hook places its matte through the engine's record: recorded before it appears, the entry kept by a failed commit", async () => {
+      const p = await project(mkdtempSync(join(work, "sd-")));
+      const seen: string[][] = [];
+      const on: Project["registry"]["on"] = (id, f) => (seen.push(matteFiles(p)), p.registry.on(id, f));
+      const { file, path, run } = await hook({ txId: "txr9", p, host: host(caller(U(3), { denyBranches: ["main"] })), projects: { on } });
+      expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
+      expect(seen, "one engine call, with nothing placed yet").toEqual([[]]);
+      expect(existsSync(file)).toBe(true);
+      expect(placed(p)).toEqual([digestOf(path)]);
+    }, 120_000);
+
+    test("a committed matte leaves no entry", async () => {
+      const { p, path, run } = await hook({ txId: "txr8" });
+      expect((await run()).value).toMatchObject({ path });
+      expect(placed(p)).toEqual([]);
+    }, 120_000);
+
+    test("a record that cannot be written places nothing", async () => {
+      const on: Project["registry"]["on"] = () => Effect.fail(finError("DB_ERROR", "the database is full"));
+      const { p, run } = await hook({ txId: "txr7", projects: { on } });
+      expect((await run()).error?.code).toBe("DB_ERROR");
+      expect(matteFiles(p)).toEqual([]);
+      expect(readdirSync(join(p.dir, "assets")), "no temp file left").toEqual([]);
+    }, 120_000);
   });
 
   test("a job without a caller is refused, never committed under an open guard", async () => {

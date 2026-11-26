@@ -5,14 +5,20 @@
 //! copies it brought in included: merges are transitive) is left to merge into T: each one's
 //! origin root is on T's lineage or copied there, or it is not a candidate at all (an undo
 //! tied to T's records, [`candidates`]), or its origin root is dropped for T (a `drop`
-//! record, [`super::dropped_for`]). Reads records' origins (`LogView::find`,
+//! record, [`super::dropped_for`]), or it is present there by a `present` mark (the merge
+//! left it out because the target's own records hold its file facts, #639), or it is an undo,
+//! redo or revert tied to one ([`super::present`]). Reads records' origins (`LogView::find`,
 //! `merge_group`), never diffs or states. A new edit on B is a candidate again, so B is active again. A merge into a
 //! descendant (updating a child from its parent) never makes the parent merged, as it never
-//! drops the parent's undo stack (Decision 22).
+//! drops the parent's undo stack (Decision 22). A mark counts as the merge: the store pairs
+//! a branch with every target holding a `merge` record or a `present` mark from it.
 //!
 //! The store keeps the state in its branch index and recomputes it from the log alone, so a
 //! follower that applies the records in any order, and a rebuild, derive the same.
 
+use std::collections::HashSet;
+
+use super::candidates::unit_record_in;
 use super::merge::{common_point, path_after};
 use super::origin::Roots;
 use super::{Lineage, LogView, candidates};
@@ -36,13 +42,22 @@ pub fn left_to_merge(
     let target = path_after(log, &target_l, &c)?;
     let roots = Roots::new(log, &target_l, &source, &target)?;
     let dropped = super::dropped_for(log, &target_l)?;
-    Ok(candidates(&source, &roots, &dropped)
-        .picks
-        .into_iter()
-        .map(|i| &source[i])
-        .filter(|r| r.branch == branch)
-        .map(|r| r.record.tx_id.clone())
-        .collect())
+    // As the merge planner reads them: a record marked present stands for the target's own
+    // edit, so an undo, redo or revert tied to it is excluded, not left to merge.
+    let mut held: HashSet<&str> = (0..source.len())
+        .filter(|&i| roots.marked[i])
+        .map(|i| source[i].record.tx_id.as_str())
+        .collect();
+    let mut left = Vec::new();
+    for i in candidates(&source, &roots, &dropped).picks {
+        let r = &source[i].record;
+        if unit_record_in(&source[..i], r, |t| held.contains(t)).is_some() {
+            held.insert(&r.tx_id);
+        } else if source[i].branch == branch {
+            left.push(r.tx_id.clone());
+        }
+    }
+    Ok(left)
 }
 
 /// The lineage of `branch` in index `ix` (as the store reads it from its `branches` table):

@@ -34,6 +34,8 @@ fn lease_files(dir: &std::path::Path) -> Value {
         .ok()
         .map(|b| match fin_store::lease::record::decode(&b) {
             Some(r) => json!(r),
+            // An empty `lease.json` is a no-hard-links publish cut short (#55), not damage.
+            None if b.is_empty() => json!({ "placeholder": true }),
             None => json!({ "damaged": true, "len": b.len() }),
         });
     let mut claims = Vec::new();

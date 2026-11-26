@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
 import { serverIdentity } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
 import { renderMinutes, renderOutputMs } from "../src/agent/render-minutes.ts";
@@ -19,10 +19,13 @@ import { commandRules } from "../src/agent/command-rules.ts";
 import { NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
 import "../src/agent/store.ts";
 import { hashOf, projectRules, RULES_FILE, settingsRules, trustProject } from "../src/agent/trust.ts";
-import type { PolicyInput } from "../src/chain/policy.ts";
+import { chainOf } from "../src/chain/chain.ts";
+import { type HeadRead, type PolicyInput, type PolicyRule, runPolicies } from "../src/chain/policy.ts";
+import { finError } from "../src/errors.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
+import { chainHarness } from "./support/chain-harness.ts";
 import { confirmed, ok } from "./support/ndjson-client.ts";
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "editor", mode: "draft", provider: "openrouter", rootBranch: "br1" } as unknown as Session;
@@ -101,13 +104,73 @@ describe("the long-render rule (Decision 19)", () => {
     // The minutes are the output's: a branch named in the payload is read for its end.
     const s = snapshots(720);
     const minutes = renderMinutes(s.deps);
-    expect(await Effect.runPromise(minutes(input("media.render", { projectId: "01P", branch: "br7" })))).toBe(12);
+    // And that read is the one the render then renders (#20).
+    expect(await Effect.runPromise(minutes(input("media.render", { projectId: "01P", branch: "br7" })))).toMatchObject({ minutes: 12, read: { projectId: "01P", ref: "br7", branch: "br7", snapshot: { rev: 1 } } });
     expect(s.asked).toEqual([{ projectId: "01P", branch: "br7" }]);
     // A range needs no read.
-    expect(await Effect.runPromise(minutes(input("media.render", { projectId: "01P", from: "0", to: "90" })))).toBe(1.5);
+    expect(await Effect.runPromise(minutes(input("media.render", { projectId: "01P", from: "0", to: "90" })))).toEqual({ minutes: 1.5 });
     expect(s.asked).toHaveLength(1);
     // Other calls have no minutes.
-    expect(await Effect.runPromise(minutes(input("media.look", { projectId: "01P", at: ["0"] })))).toBeUndefined();
+    expect(await Effect.runPromise(minutes(input("media.look", { projectId: "01P", at: ["0"] })))).toEqual({});
+  });
+
+  test("render_pins_the_measured_head (#20): a commit after the policy's read does not reach the render, which gets that read", async () => {
+    // A branch whose head moves on each read: rev 1 (the timeline 9 minutes long), then rev 2 (12 minutes).
+    let rev = 0;
+    const timeline = (end: number) => ({ id: "tl1", tracks: [{ items: [{ start: "0", duration: String(end) }] }] });
+    const moving = {
+      resolveBranch: (_p: string, ref: string) => Effect.succeed(ref === "main" ? "br0" : ref),
+      snapshot: () => Effect.sync(() => ((rev += 1), { rev, project: { timelines: [timeline(rev === 1 ? 540 : 720)] } })),
+    };
+    const policy = commandRules(source(EDITOR.rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(moving) });
+    const reached: Array<{ read: unknown; chain: unknown }> = [];
+    const h = chainHarness({ 1: AGENT }, { projects: PROJECTS, policies: [policy] }, () => ({
+      "media.render": (_payload: unknown, options: Record<string, unknown>) =>
+        Effect.sync(() => {
+          reached.push({ read: options.read, chain: chainOf(options)?.read });
+          return { job: "j1" };
+        }),
+    }));
+    // The policy measured 9 minutes at rev 1: let through, carrying that read to the handler.
+    expect(Exit.isSuccess(await h.call(1, "media.render", render()))).toBe(true);
+    const pinned = { projectId: "01P", ref: "main", branch: "br0", snapshot: { rev: 1, project: { timelines: [timeline(540)] } } };
+    expect(reached).toEqual([{ read: pinned, chain: pinned }]);
+    // The head has moved on (rev 2, 12 minutes): a render reading it again would be over the
+    // limit. The next call is measured there and asks; the call let through never saw it.
+    const asked = await h.call(1, "media.render", render());
+    expect(Exit.isFailure(asked) && JSON.stringify(asked.cause)).toContain("APPROVAL_");
+    expect(reached).toHaveLength(1);
+    // A range needs no read: nothing is carried, the handler reads the head itself.
+    expect(Exit.isSuccess(await h.call(1, "media.render", render({ from: "0", to: "60" })))).toBe(true);
+    expect(reached[1]).toEqual({ read: undefined, chain: undefined });
+  });
+
+  test("render_read_carried_through_ask_paths (#20): a one-time grant and a dry run's ask carry the read; a plain ask carries none", async () => {
+    const s = snapshots(720);
+    const rules = (o: Parameters<typeof commandRules>[2] = {}) => commandRules(source(EDITOR.rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps), ...o });
+    const read = { projectId: "01P", ref: "main", branch: "br0", snapshot: { rev: 1 } };
+    // 12 minutes: the rule asks, and an ask carries nothing to a handler.
+    expect(await Effect.runPromise(rules()(input("media.render", render())))).toEqual({ ask: expect.objectContaining({ rule: "default.render-long-draft" }) });
+    // A dry run's ask lets it through (no card): with the read.
+    expect(await Effect.runPromise(rules()(input("media.render", render({ dryRun: true }))))).toMatchObject({ allow: true, read });
+    // A one-time grant a person gave for this call: with the read, and the grant's undo.
+    const granted = await Effect.runPromise(rules({ grants: () => Effect.succeed(Effect.void) })(input("media.render", render())));
+    expect(granted).toMatchObject({ allow: true, read });
+    expect(granted).toHaveProperty("undo");
+  });
+
+  test("run_policies_reads (#20): a later deny or ask drops the read, disagreeing reads leave none, agreeing ones stay", async () => {
+    const at = (rev: number, ref = "main"): HeadRead => ({ projectId: "01P", ref, branch: "br0", snapshot: { rev, project: null } });
+    const allow = (read?: HeadRead): PolicyRule => () => Effect.succeed({ allow: true, guard: { denyBranches: [] }, ...(read === undefined ? {} : { read }) });
+    const run = (...rules: PolicyRule[]) => Effect.runPromise(runPolicies(rules, input("media.render", render())));
+    expect(await run(allow(at(1)), allow())).toMatchObject({ allow: true, read: at(1) });
+    expect(await run(allow(at(1)), allow(at(1)))).toMatchObject({ read: at(1) });
+    // A later deny or ask ends the call: no read to carry.
+    expect(await run(allow(at(1)), () => Effect.succeed({ deny: finError("RULE_DENIED", "no") }))).not.toHaveProperty("read");
+    expect(await run(allow(at(1)), () => Effect.succeed({ ask: { reason: "a person first" } }))).toEqual({ ask: { reason: "a person first" } });
+    // Two reads that disagree (another rev, another reference): none, whatever comes after.
+    expect(await run(allow(at(1)), allow(at(2)))).not.toHaveProperty("read");
+    expect(await run(allow(at(1)), allow(at(1, "br0")), allow(at(1)))).not.toHaveProperty("read");
   });
 
   test("render_named_from_media_render: the stale kind: render row is gone, a rule on render matches media.render", () => {

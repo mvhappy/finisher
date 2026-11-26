@@ -699,3 +699,24 @@ fn gop_plan_spans_interleaved_audio() {
     assert_eq!(spans.len(), 1, "{spans:?}");
     assert_eq!((spans[0].first_sample, spans[0].last_sample), (0, 44));
 }
+
+/// The browser reads a proxy at 10 M samples a track, below the workers' 16 Mi (#224): a track
+/// past it is `MEDIA_LIMIT` at 10 M, refused before its table is expanded.
+#[test]
+fn a_proxy_past_ten_million_samples_is_refused_here() {
+    assert_eq!(
+        fin_wasm::core::demux::proxy_limits(),
+        fin_container::Limits {
+            max_samples: 10_000_000,
+            ..fin_container::Limits::default()
+        }
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.mp4");
+    fin_probe::fixtures::write_sample_table_mp4(&path, 10_000_001);
+    let bytes = std::fs::read(&path).unwrap();
+    let e = open_proxy(&mut whole(&bytes)).unwrap_err();
+    assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
+    assert_eq!(e.details["limit"], "maxSamples", "{e:?}");
+    assert_eq!(e.details["max"], 10_000_000, "{e:?}");
+}

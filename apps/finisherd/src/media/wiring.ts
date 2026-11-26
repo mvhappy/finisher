@@ -82,6 +82,7 @@ import { type MediaProbeWorker, mediaProbeWorker } from "./probe-worker.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
 import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
+import { sweepHeldFrames } from "./held-frames.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
@@ -207,6 +208,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
           (removed) => removed.length > 0 && log(`finisherd: removed ${removed.length} export commit temporar${removed.length === 1 ? "y" : "ies"} a stopped server left`),
           (e: unknown) => log(`finisherd: the export temporaries sweep failed: ${e instanceof Error ? e.message : String(e)}`),
         );
+  // #365: held frames past their week (each held look sweeps its own project's too).
+  if (serverData !== undefined) void sweepHeldFrames(serverData);
   let caps: CapabilitiesCache | undefined;
   let proxies: ProxyService | undefined;
   // 6C Task 18: the pcm48 of an asset first used on an audio track, beside the proxy hook.
@@ -231,7 +234,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     await legacyRelink.atOpen(id);
     const projects = registry as Pick<ProjectRegistryShape, "branches">;
     const branches = await Effect.runPromise(Effect.orElseSucceed(projects.branches(id, false), () => ({ branches: [] })));
-    for (const b of branches.branches) if (b.state !== "archived") await hashFill.used(id, b.id);
+    for (const b of branches.branches) if (b.state === "active") await hashFill.used(id, b.id);
   };
   /**
    * One file work run per project at a time (#762): a call while one runs joins it. An open that

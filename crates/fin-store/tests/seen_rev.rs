@@ -162,6 +162,7 @@ impl P {
     fn opts(&self) -> CommitOpts {
         CommitOpts {
             expect_rev: None,
+            active_only: false,
             seen_generation: Some(self.s.generation_token(MAIN)),
         }
     }
@@ -475,6 +476,7 @@ fn seen_generation_without_seen_rev_is_ignored() {
     // A generation that matches nothing: never read, so never refused.
     let opts = CommitOpts {
         expect_rev: None,
+        active_only: false,
         seen_generation: Some(Generation {
             incarnation: "elsewhere".into(),
             n: 9,
@@ -694,6 +696,7 @@ mod rewound {
     fn opts(g: &Generation) -> CommitOpts {
         CommitOpts {
             expect_rev: None,
+            active_only: false,
             seen_generation: Some(g.clone()),
         }
     }
@@ -998,6 +1001,7 @@ fn branch_records_are_frames_for_every_author() {
         t.branch = b.clone();
         let opts = CommitOpts {
             expect_rev: None,
+            active_only: false,
             seen_generation: Some(p.s.generation_token(&b)),
         };
         let c = p.s.commit_expecting(t, None, &opts).unwrap();

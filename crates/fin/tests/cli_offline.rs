@@ -458,12 +458,14 @@ fn without_a_server_online_commands_are_unavailable() {
     ] {
         assert_error(&env.run(args), 3, "PROJECT_NOT_FOUND");
     }
+    // No offline mode apart from `project rebuild` (#641): a dry run of an add is refused too.
     let offline = Env::offline();
-    assert_error(
-        &offline.run(&["asset", "add", "a.mp4"]),
-        5,
-        "SERVER_UNAVAILABLE",
-    );
+    for args in [
+        &["asset", "add", "a.mp4"][..],
+        &["asset", "add", "a.mp4", "--dry-run"],
+    ] {
+        assert_error(&offline.run(args), 5, "SERVER_UNAVAILABLE");
+    }
 }
 
 /// Branches and history are planned by the server: with the snapshot hook (no server) every
