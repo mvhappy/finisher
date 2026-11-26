@@ -1400,6 +1400,15 @@
       ],
       "type": "string"
     },
+    "ApprovalKind": {
+      "enum": [
+        "rule",
+        "budget",
+        "provider",
+        "plugin"
+      ],
+      "type": "string"
+    },
     "Arch": {
       "enum": [
         "x86_64",
@@ -28791,6 +28800,15 @@
         "from"
       ],
       "type": "object"
+    },
+    "Weights": {
+      "description": "The model's weights class, from the catalogue at the time (§12.7).",
+      "enum": [
+        "open",
+        "closed",
+        "unknown"
+      ],
+      "type": "string"
     },
     "Widening": {
       "description": "One permission an update widens: the same `perm`, granting more.",

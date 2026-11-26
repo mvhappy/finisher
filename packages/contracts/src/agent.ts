@@ -11,6 +11,7 @@ import { anyObject, open, otherTyped } from "./agent-nodes.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
 import { ClientContext } from "./client-context.ts";
+import { ApprovalKindSchema, CostBasisSchema, WeightsSchema } from "./generated/schemas.ts";
 import { WorkspaceGcSuccess } from "./workspace.ts";
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
@@ -27,13 +28,13 @@ export type BuiltinPreset = typeof BuiltinPreset.Type;
 /**
  * Whether a model's weights are published (`open`), not (`closed`), or not known (`unknown`):
  * a provenance tag on every session and turn (spec §12.7; owner decision 1), never a licence
- * statement. A local model is never `closed`.
+ * statement. A local model is never `closed`. fin-core's `Weights`, generated (#618).
  */
-export const Weights = Schema.Literals(["open", "closed", "unknown"]);
+export const Weights = WeightsSchema;
 export type Weights = typeof Weights.Type;
 
-/** What the agent's work cost: how the figure was known (plan 7A Decisions 8, 19). */
-export const CostBasis = Schema.Literals(["reported", "priced", "subscription", "unknown"]);
+/** What the agent's work cost: how the figure was known (plan 7A Decisions 8, 19). fin-core's `CostBasis`, generated (#618). */
+export const CostBasis = CostBasisSchema;
 export type CostBasis = typeof CostBasis.Type;
 
 /** Tokens and money used by a run or a session; money in millionths of a USD. */
@@ -184,9 +185,11 @@ export const Node = nodeOut(nodeFields);
 export type Node = typeof KnownNode.Type;
 const KnownNode = Schema.Struct(nodeFields);
 
-export const ApprovalKind = Schema.Literals(["rule", "budget", "provider", "plugin"]);
+/** fin-core's `ApprovalKind`, generated (#618): the journal writer sends it on fin-core's wire forms. */
+export const ApprovalKind = ApprovalKindSchema;
 export type ApprovalKind = typeof ApprovalKind.Type;
 
+/** An answer: fin-core's `ApprovalDecision` less `expired`, which the journal takes from the status (#618 pins it). */
 export const ApprovalDecision = Schema.Literals(["allow", "deny"]);
 export type ApprovalDecision = typeof ApprovalDecision.Type;
 

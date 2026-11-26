@@ -1267,6 +1267,11 @@ export type EntityKind =
 export type CaptionAnimation = "none" | "pop" | "karaoke" | "fade" | "slideUp";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ApprovalKind".
+ */
+export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArchiveFormat".
  */
 export type ArchiveFormat = "zip";
@@ -3359,6 +3364,13 @@ export type WordTiming = "aligned" | "interpolated" | "asr";
  * via the `definition` "WaveFrom".
  */
 export type WaveFrom = "pcm48" | "decode";
+/**
+ * The model's weights class, from the catalogue at the time (§12.7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Weights".
+ */
+export type Weights = "open" | "closed" | "unknown";
 /**
  * What one worker serves.
  *
