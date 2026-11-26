@@ -72,10 +72,13 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "FILE_NOT_LISTED", Internal),
     Entry::open(F, "LIBRARY_BATCH_INVALID", Internal),
     Entry::open(F, "LIBRARY_BATCH_REFUSED", Internal),
-    // #100: refusing to accept a root that looks unmounted or empty, a listing that would mark
-    // most of a library missing after an accepted volume, and a watch that does not fit the
-    // kernel's limit (the library is polled): wait, or the owner acts, as `ROOT_EMPTY_SUSPECT`
-    // and the other watch reasons (exit 5).
+    // #100: the refusal to accept a root that looks unmounted or empty, and a listing that would
+    // mark most of a library missing after an accepted volume (the library goes offline): wait,
+    // or the owner confirms the root, as `ROOT_EMPTY_SUSPECT` (exit 5). `WATCH_LIMIT` is a
+    // `watchReason`, never sent as an error: the catalog's directories do not fit the kernel's
+    // watch limit, so the library falls back to polling until the limit is raised, as the other
+    // `WATCH_*` warnings (its sibling reasons `ENOSPC`, `EACCES`, `EMFILE`, `WATCH_ROOT_GONE`
+    // are reasons, not codes).
     Entry::open(F, "LIBRARY_ROOT_SUSPECT", Unavailable),
     Entry::open(F, "ROOT_DROP_SUSPECT", Unavailable),
     Entry::open(F, "WATCH_LIMIT", Unavailable),

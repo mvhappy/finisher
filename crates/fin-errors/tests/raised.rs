@@ -1,16 +1,26 @@
 //! Every code raised has a row (#100, #669): the error and warning codes the non-test sources of
-//! the crates, the server and the packages raise in the usual forms are all in the catalogue, so a
-//! new raise site cannot fall back to `internal` (exit 6) unseen. The forms: the first argument
-//! of a call to a name ending in `Error`, `Failure` or `error`, or to `finErrorRaw` or `warn`
-//! (`CoreError::new("X"`, `JobError::new("X"`, `finError("X"`, `new CatalogFailure("X"`,
-//! `warn("X"`, `warn(warnings, "X"`), and the value of a `code` key (`code: "X"`,
-//! `"code": "X"`, `code: "X".into()`). A code chosen at run time (a variable, a match on an OS
-//! error) is not seen here: strict mode refuses it in tests (`FIN_STRICT_ERRORS`, `fin`'s
-//! `finish()`). A literal of these forms that no client ever sees as a code (an errno name, a
-//! state row's code, an internal discriminator) is listed with its reason in
-//! `tests/data/not_codes.txt`. Not scanned: tools with their own error vocabulary that never
-//! reach Finisher's wire (`fin-plugin` and its registry editor, the plugin test harness, the
-//! eval runner).
+//! the crates, the server and the packages raise are all in the catalogue, so a new raise site
+//! cannot fall back to `internal` (exit 6) unseen. A code-shaped literal (`^[A-Z][A-Z0-9_]+$`) is
+//! taken for a raised code:
+//! - in any raise form: the first argument of a call to a name ending in `Error`, `Failure` or
+//!   `error`, or to `finErrorRaw` or `warn` (`CoreError::new("X"`, `finError("X"`,
+//!   `warn(warnings, "X"`), or the value of a `code` key (`code: "X"`, `"code": "X"`);
+//! - with an underscore, wherever a value is chosen or handed on: any argument of a call
+//!   (`refuse(path, "X")`, `Invalid::new("X"`), a `=>` result, `return`, a ternary's branch or
+//!   `??`, a block's tail (`if … { "X" } else { "Y" }`), a binding or an assignment
+//!   (`const X: &str = "X"`, `let code = …`).
+//!
+//! An environment variable read (`var("FIN_X")`, `env!(…)`) and a prefix (`"GPU_"`) are skipped.
+//! A literal that is no code where it stands (an env var's name, a reason in `details`, a name
+//! table's name) is listed in `tests/data/not_codes.txt` with its file and the reason, and holds
+//! in that file only.
+//!
+//! Not seen here, so left to strict mode in tests (`FIN_STRICT_ERRORS`, `fin`'s `finish()`): a
+//! code built at run time (`format!`, a template, a code relayed from a worker, a plugin or the
+//! OS), one in an array or an object value other than `code`'s (a table of codes), one after
+//! `||`, and one whose call is not balanced in its brackets before it. Not scanned: tools with
+//! their own error vocabulary that never reach Finisher's wire (`fin-plugin` and its registry
+//! editor, the plugin test harness, the eval runner).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -159,7 +169,74 @@ fn raise_head(before: &str) -> bool {
         || name == "warn"
 }
 
-/// Each code `text` raises in a scanned form, with its 1-based line.
+/// The opener (`(`, `[` or `{`) of the innermost bracket `before` leaves open, if any (brackets
+/// inside strings are not told apart; they are mostly balanced).
+fn enclosing(before: &str) -> Option<char> {
+    let mut depth = 0usize;
+    for c in before.chars().rev().take(4000) {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth == 0 => return Some(c),
+            '(' | '[' | '{' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Calls whose argument is an environment variable's name (`std::env::var("FIN_X")`, `env!(…)`).
+const ENV_READS: [&str; 9] = [
+    "var",
+    "var_os",
+    "env",
+    "env_path",
+    "env_flag",
+    "env_remove",
+    "remove_var",
+    "set_var",
+    "test_hook",
+];
+
+/// Whether a code-shaped literal sits where a value is chosen or handed on (`before` the text up
+/// to it, `after` the text after it): an argument of a call; a match arm's or an arrow
+/// function's result (`=>`); `return`; either branch of a ternary (`?`, `:`) or `??`; the tail of
+/// a block (`{ "X" }`, `else { "X" }`); the value of a binding or an assignment
+/// (`const X: &str = "X"`, `let code = …`, `e.code = "X"`). Not: an array element, an object
+/// value other than `code`'s, a comparison, a match pattern.
+fn value_position(before: &str, after: &str) -> bool {
+    let b = before.trim_end();
+    if b.ends_with("=>") || b.ends_with("??") || b.ends_with('?') {
+        return true;
+    }
+    if ident_before(b) == "return" {
+        return true;
+    }
+    if b.ends_with('{') {
+        return after.trim_start().starts_with('}');
+    }
+    if let Some(call) = b.strip_suffix('(') {
+        // An environment variable read is never a code.
+        let call = call.trim_end();
+        let call = call.strip_suffix('!').unwrap_or(call);
+        return !ENV_READS.contains(&ident_before(call));
+    }
+    if b.ends_with(',') {
+        return enclosing(b) == Some('(');
+    }
+    if let Some(lhs) = b.strip_suffix('=') {
+        return !lhs.ends_with(['=', '!', '<', '>']);
+    }
+    if let Some(head) = b.strip_suffix(':') {
+        // A ternary's else branch: a `?` since the expression began.
+        let start = head.rfind([',', ';', '{', '(', '[']).map_or(0, |i| i + 1);
+        return head[start..].contains(" ? ");
+    }
+    false
+}
+
+/// Each code `text` raises in a scanned form, with its 1-based line: any code-shaped literal in a
+/// raise form ([`raise_head`]), and one with an underscore where a value is chosen or handed on
+/// ([`value_position`]).
 fn raised(text: &str) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     let mut from = 0;
@@ -169,30 +246,41 @@ fn raised(text: &str) -> Vec<(String, usize)> {
             break;
         };
         let lit = &text[open + 1..open + 1 + len];
-        if is_code(lit) && raise_head(&text[..open]) {
-            out.push((lit.to_string(), text[..open].lines().count().max(1)));
+        if is_code(lit) {
+            let before = &text[..open];
+            let after = &text[open + len + 2..];
+            // A literal ending in `_` is a prefix (`starts_with("GPU_")`), never a whole code.
+            let wide = lit.contains('_') && !lit.ends_with('_') && value_position(before, after);
+            if raise_head(before) || wide {
+                out.push((lit.to_string(), before.lines().count().max(1)));
+            }
         }
         from = open + 1;
     }
     out
 }
 
-fn not_codes() -> BTreeMap<String, String> {
+/// `tests/data/not_codes.txt`: `CODE<TAB>path<TAB>reason` lines, sorted, each pair once. An
+/// exemption holds in its own file only, so a literal that is no code there cannot hide the same
+/// code raised elsewhere.
+fn not_codes() -> BTreeMap<(String, String), String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/not_codes.txt");
     let text = std::fs::read_to_string(path).unwrap();
     let mut out = BTreeMap::new();
-    let mut last = String::new();
+    let mut last = (String::new(), String::new());
     for line in text.lines().filter(|l| !l.is_empty()) {
-        let (code, why) = line
-            .split_once('\t')
-            .unwrap_or_else(|| panic!("not CODE<TAB>reason: {line:?}"));
+        let mut parts = line.splitn(3, '\t');
+        let (Some(code), Some(file), Some(why)) = (parts.next(), parts.next(), parts.next()) else {
+            panic!("not CODE<TAB>path<TAB>reason: {line:?}");
+        };
+        let key = (code.to_string(), file.to_string());
         assert!(
-            code > last.as_str(),
-            "not_codes.txt is not sorted or repeats {code}"
+            key > last,
+            "not_codes.txt is not sorted or repeats {code} in {file}"
         );
-        assert!(!why.trim().is_empty(), "{code}: no reason");
-        last = code.to_string();
-        out.insert(code.to_string(), why.to_string());
+        assert!(!why.trim().is_empty(), "{code} in {file}: no reason");
+        last = key.clone();
+        out.insert(key, why.to_string());
     }
     out
 }
@@ -228,15 +316,21 @@ fn every_raised_code_has_a_row() {
         } else {
             text
         };
-        let rel = file.strip_prefix(&root).unwrap().display().to_string();
+        let rel = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         for (code, line) in raised(&text) {
             if rows.contains(code.as_str()) {
                 continue;
             }
-            if exempt.contains_key(&code) {
-                seen_exempt.insert(code);
+            let key = (code, rel.clone());
+            if exempt.contains_key(&key) {
+                seen_exempt.insert(key);
                 continue;
             }
+            let (code, _) = key;
             missing
                 .entry(code)
                 .or_default()
@@ -248,14 +342,14 @@ fn every_raised_code_has_a_row() {
         "raised codes with no row in crates/fin-errors/src/codes/ (add a row; or, for a literal no \
          client sees as a code, a line in tests/data/not_codes.txt): {missing:#?}"
     );
-    for code in exempt.keys() {
+    for key @ (code, file) in exempt.keys() {
         assert!(
             !rows.contains(code.as_str()),
             "not_codes.txt lists {code}, which has a row: delete the line"
         );
         assert!(
-            seen_exempt.contains(code),
-            "not_codes.txt lists {code}, which no scanned source raises any more: delete the line"
+            seen_exempt.contains(key),
+            "not_codes.txt lists {code} in {file}, which no longer holds it in a scanned form: delete the line"
         );
     }
 }
@@ -284,11 +378,49 @@ fn the_scan_finds_the_raise_forms() {
         found(r#"warn("A_ONE", m); warn(w, "B_TWO", 3)"#),
         ["A_ONE", "B_TWO"]
     );
-    // Not raised: a reason, an env var, a comparison, a second argument of another call.
-    assert_eq!(found(r#"{ reason: "A_ONE" }"#), Vec::<String>::new());
-    assert_eq!(found(r#"std::env::var("FIN_X")"#), Vec::<String>::new());
-    assert_eq!(found(r#"e.code === "A_ONE""#), Vec::<String>::new());
-    assert_eq!(found(r#"f(x, "A_ONE")"#), Vec::<String>::new());
+    // Not raised: a reason, an env var, a comparison.
+    let none = Vec::<String>::new();
+    assert_eq!(found(r#"{ reason: "A_ONE" }"#), none);
+    assert_eq!(found(r#"std::env::var("FIN_X")"#), none);
+    assert_eq!(found(r#"env!("CARGO_PKG_VERSION")"#), none);
+    assert_eq!(found(r#"e.code === "A_ONE""#), none);
+}
+
+/// The review's misses (#100): a code as a later argument, a binding, a branch of a choice.
+#[test]
+fn the_scan_finds_a_code_wherever_a_value_is_chosen() {
+    let found = |t: &str| -> Vec<String> { raised(t).into_iter().map(|(c, _)| c).collect() };
+    let none = Vec::<String>::new();
+    // Any argument of a call (`refuse(path, "PRIVATE_FILE_UNSAFE")`, `Invalid::new(`).
+    assert_eq!(found(r#"refuse(path, "A_ONE", m)"#), ["A_ONE"]);
+    assert_eq!(found("Invalid::new(\n  \"A_ONE\",\n  m)"), ["A_ONE"]);
+    assert_eq!(found(r#"f(g(x), "A_ONE")"#), ["A_ONE"]);
+    // `let code = if … { "A" } else { "B" }` (`INVALID_SID`), a match arm, `return`.
+    assert_eq!(
+        found(r#"let code = if bad { "A_ONE" } else { "B_TWO" };"#),
+        ["A_ONE", "B_TWO"]
+    );
+    assert_eq!(
+        found(r#"match k { K::A => "A_ONE", _ => "B_TWO" }"#),
+        ["A_ONE", "B_TWO"]
+    );
+    assert_eq!(found(r#"return "A_ONE";"#), ["A_ONE"]);
+    // A ternary's branches, `??`, a binding, an assignment.
+    assert_eq!(
+        found(r#"const c = ok ? "A_ONE" : "B_TWO";"#),
+        ["A_ONE", "B_TWO"]
+    );
+    assert_eq!(found(r#"x ?? "A_ONE""#), ["A_ONE"]);
+    assert_eq!(found(r#"const CANCELLED: &str = "A_ONE";"#), ["A_ONE"]);
+    assert_eq!(found(r#"e.code = "A_ONE";"#), ["A_ONE"]);
+    // Not: no underscore, a prefix, an array element, an object value, a match pattern, a
+    // comparison.
+    assert_eq!(found(r#"return "TIMEOUT";"#), none);
+    assert_eq!(found(r#"s.starts_with("GPU_")"#), none);
+    assert_eq!(found(r#"const T = ["A_ONE", "B_TWO"];"#), none);
+    assert_eq!(found(r#"{ reason: "A_ONE", at: "B_TWO" }"#), none);
+    assert_eq!(found(r#"match c { "A_ONE" | "B_TWO" => 1, _ => 2 }"#), none);
+    assert_eq!(found(r#"if (c === "A_ONE" || c != "B_TWO") {}"#), none);
     // The line of each.
     assert_eq!(raised("a\n\nfinError(\"A_ONE\")"), [("A_ONE".into(), 3)]);
 }

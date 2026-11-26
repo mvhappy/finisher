@@ -159,7 +159,8 @@ describe("strict errors at the encode point", () => {
   test("a code the catalogue does not list is refused", async () => {
     const exit = await call("strict", "test.unknown", {});
     expect(errorOf(exit)).toMatchObject({ code: "INTERNAL" });
-    expect(refusals(exit)[0]).toMatchObject({ code: "A_PLUGINS_OWN_CODE", path: "$.exit.cause[0].error.code", reason: expect.stringContaining("no row") });
+    expect(refusals(exit)[0]).toMatchObject({ code: "A_PLUGINS_OWN_CODE", path: "$.exit.cause[0].error.code", reason: expect.stringContaining("no catalogue row") });
+    expect(errorOf(exit)?.message).toMatch(/^an error's code has no catalogue row \(FIN_STRICT_ERRORS\): A_PLUGINS_OWN_CODE at /);
     expect(errorOf(await call("lax", "test.unknown", {}))).toMatchObject({ code: "A_PLUGINS_OWN_CODE", details: UNDECLARED });
   });
 

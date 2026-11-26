@@ -1906,6 +1906,15 @@
       "feature": "server"
     },
     {
+      "class": "internal",
+      "code": "INVALID_SID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "validation",
       "code": "INVALID_TIME",
       "details": {
@@ -2406,6 +2415,15 @@
         "type": "object"
       },
       "feature": "analysis"
+    },
+    {
+      "class": "internal",
+      "code": "MODEL_LICENCE_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
     },
     {
       "class": "unavailable",
@@ -3041,6 +3059,15 @@
         "type": "object"
       },
       "feature": "agent"
+    },
+    {
+      "class": "internal",
+      "code": "PRIVATE_FILE_UNSAFE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
     },
     {
       "class": "validation",

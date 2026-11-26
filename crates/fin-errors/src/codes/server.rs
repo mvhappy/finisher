@@ -78,4 +78,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "SECRETS_FILE_STORE", Internal),
     Entry::open(F, "SECRETS_KEYCHAIN_UNAVAILABLE", Internal),
     Entry::open(F, "SOCKET_PATH_TOO_LONG", Internal),
+    // Found by the wider scan (#100 review): a private file (a credential, a hook's secret) whose
+    // folder or file is not private (fin-node `private_file`); a named pipe's security
+    // descriptor that does not parse (Windows). `internal`, as raised.
+    Entry::open(F, "PRIVATE_FILE_UNSAFE", Internal),
+    Entry::open(F, "INVALID_SID", Internal),
 ];

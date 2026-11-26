@@ -162,6 +162,7 @@ INVALID_PATCH	internal
 INVALID_PATH	validation
 INVALID_RANGE	validation
 INVALID_REQUEST	validation
+INVALID_SID	internal
 INVALID_TIME	validation
 INVALID_TX	internal
 IO_ERROR	internal
@@ -218,6 +219,7 @@ MODEL_CONTEXT_EXCEEDED	unavailable
 MODEL_DOWNLOAD_FAILED	unavailable
 MODEL_HASH_MISMATCH	conflict
 MODEL_IN_USE	unavailable
+MODEL_LICENCE_REFUSED	internal
 MODEL_MISSING	unavailable
 MODEL_UNKNOWN	validation
 MODE_FORBIDS	denied
@@ -289,6 +291,7 @@ POISON_ITEM	conflict
 POLICY_BUSY	unavailable
 PREVIEW_SESSION_CLOSED	internal
 PRICING_UNKNOWN	unavailable
+PRIVATE_FILE_UNSAFE	internal
 PROJECT_COPY	validation
 PROJECT_DB_MISMATCH	validation
 PROJECT_DB_MISSING	validation

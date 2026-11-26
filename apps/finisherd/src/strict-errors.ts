@@ -37,7 +37,7 @@ export function refusedErrors(value: unknown, path = "$", out: Refusal[] = []): 
   if (typeof value !== "object" || value === null) return out;
   const o = value as Record<string, unknown>;
   if (isError(o) && !Object.hasOwn(ERROR_CLASS, o.code as string)) {
-    out.push({ code: o.code as string, path: `${path}.code`, reason: "the code has no row in the error catalogue (crates/fin-errors/src/codes/)" });
+    out.push({ code: o.code as string, path: `${path}.code`, reason: NO_ROW });
   } else if (isError(o)) {
     const reason = checkDetails(o.code as string, Object.hasOwn(o, "details") ? o.details : {});
     if (reason !== undefined) out.push({ code: o.code as string, path: `${path}.details`, reason });
@@ -46,10 +46,20 @@ export function refusedErrors(value: unknown, path = "$", out: Refusal[] = []): 
   return out;
 }
 
+/** The reason of a refusal whose code has no catalogue row. */
+const NO_ROW = "the code has no catalogue row (add one in crates/fin-errors/src/codes/)";
+
 /** The log line and the `INTERNAL` message of strict mode's refusals (the RPC and HTTP paths alike). */
 export function refusalTexts(refused: ReadonlyArray<Refusal>): { readonly log: string; readonly message: string } {
   const text = refused.map((r) => `${r.code} at ${r.path}: ${r.reason}`).join("; ");
-  return { log: `finisherd: FIN_STRICT_ERRORS: ${text}\n`, message: `an error's details are not what its catalogue row declares (FIN_STRICT_ERRORS): ${text}` };
+  const noRow = refused.filter((r) => r.reason === NO_ROW).length;
+  const what =
+    noRow === refused.length
+      ? "an error's code has no catalogue row"
+      : noRow === 0
+        ? "an error's details are not what its catalogue row declares"
+        : "errors are not what the error catalogue declares (a code with no row, or details its row refuses)";
+  return { log: `finisherd: FIN_STRICT_ERRORS: ${text}\n`, message: `${what} (FIN_STRICT_ERRORS): ${text}` };
 }
 
 /** What an HTTP answer is to `strictAnswer`: its status, body and own headers. */

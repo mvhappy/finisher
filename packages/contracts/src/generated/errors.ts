@@ -524,6 +524,9 @@ export interface ErrorDetails {
   INVALID_REQUEST: {
     [k: string]: unknown;
   };
+  INVALID_SID: {
+    [k: string]: unknown;
+  };
   INVALID_TIME: {
     [k: string]: unknown;
   };
@@ -686,6 +689,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   MODEL_IN_USE: {
+    [k: string]: unknown;
+  };
+  MODEL_LICENCE_REFUSED: {
     [k: string]: unknown;
   };
   MODEL_MISSING: {
@@ -891,6 +897,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   PRICING_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  PRIVATE_FILE_UNSAFE: {
     [k: string]: unknown;
   };
   PROJECT_COPY: {

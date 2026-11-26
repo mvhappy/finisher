@@ -345,8 +345,9 @@ fn rev_gap_is_typed() {
 }
 
 /// #100: the library's root suspects exit 5 as `ROOT_EMPTY_SUSPECT` does (wait, or the owner
-/// confirms the root), and so does `WATCH_LIMIT` (the library is polled until the watch limit
-/// is raised), with the other watch reasons (`WATCH_DEGRADED`, `WATCH_OVERFLOW`, `WATCH_ERROR`).
+/// confirms the root). `WATCH_LIMIT`, a `watchReason` and never an error sent (the library falls
+/// back to polling until the watch limit is raised), is `unavailable` with the other `WATCH_*`
+/// warnings (`WATCH_DEGRADED`, `WATCH_OVERFLOW`, `WATCH_ERROR`).
 #[test]
 fn root_suspects_and_the_watch_limit_are_unavailable() {
     for code in [
