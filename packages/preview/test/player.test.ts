@@ -1,0 +1,324 @@
+// 6F Task 16: the player core (`player.ts`): providers, remount, fallback, the support check,
+// and the render worker's seam (`render-worker.ts`) over a real `MessageChannel`.
+import { MessageChannel } from "node:worker_threads";
+import { describe, expect, it } from "vitest";
+import { type AudioOut, createPlayer, mount, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
+import { missingApis, PREVIEW_APIS } from "../src/notices.ts";
+import type { DrawRequest, Drawn, FrameProvider, ProviderContext } from "../src/provider.ts";
+import { RenderWorkerClient, serveRenderWorker } from "../src/render-worker.ts";
+import { displayConstantsFor } from "../src/clock/display-constants.ts";
+import { finErr } from "./support/fake-rpc.ts";
+
+const layer = (item: string, kind: string, extra: Record<string, unknown> = {}) => ({ item, kind, track: "t1", blend: "normal", crop: {}, opacity: 1, local: "0", transform: {}, ...extra });
+
+/** A 2 s, 30 fps timeline: a clip with an effect, a caption, a graphic and an image over it. */
+function planAt(t: string): Record<string, unknown> {
+  return {
+    t,
+    timeline: "tl1",
+    resolution: { width: 640, height: 360 },
+    layers: [
+      layer("c1", "clip", { source: { asset: "a1", time: t }, effects: [{ kind: "blur" }] }),
+      layer("img1", "image", { source: { asset: "a2", time: "0" } }),
+      layer("g1", "graphic", { graphic: { asset: "a3", time: t } }),
+      layer("cap1", "caption", { caption: { layout: null, words: [] } }),
+    ],
+  };
+}
+
+function fakeSession() {
+  return {
+    ready: Promise.resolve(),
+    current: () => ({
+      frameJson: (_tl: string, t: string) => JSON.stringify(planAt(t)),
+      audioJson: (_tl: string, from: string, to: string) => JSON.stringify({ timeline: "tl1", from, to, items: [] }),
+      timelineJson: () => JSON.stringify({ rate: "30", end: "2", resolution: { width: 640, height: 360 } }),
+    }),
+    on: () => () => undefined,
+    close: async () => undefined,
+  };
+}
+
+class FakeProvider implements FrameProvider {
+  readonly draws: DrawRequest[] = [];
+  lose = false;
+  closed = false;
+  readonly name: FrameProvider["name"];
+  constructor(name: FrameProvider["name"]) {
+    this.name = name;
+  }
+  async draw(r: DrawRequest): Promise<Drawn> {
+    if (this.lose) throw finErr("GPU_DEVICE_LOST", { reason: "test" });
+    this.draws.push(r);
+    return { seq: r.seq, time: r.time, frame: r.frame, stale: false, skipped: [] };
+  }
+  report() {
+    return { ingest: "planes" as const, adapter: { vendor: 1, device: 2, description: "fake" }, lottie: "server" as const };
+  }
+  close(): void {
+    this.closed = true;
+  }
+}
+
+function factory(name: FrameProvider["name"]): { make: ProviderMake; made: FakeProvider[] } {
+  const made: FakeProvider[] = [];
+  return {
+    made,
+    make: async () => {
+      const p = new FakeProvider(name);
+      made.push(p);
+      return p;
+    },
+  };
+}
+
+/** rAF and the clock under the test's control. */
+function frames() {
+  let now = 0;
+  let cb: ((ts: number) => void) | undefined;
+  return {
+    now: () => now,
+    raf: (f: (ts: number) => void) => {
+      cb = f;
+      return 1;
+    },
+    cancelRaf: () => {
+      cb = undefined;
+    },
+    /** One rAF at `ms` later. */
+    step(ms = 1000 / 60) {
+      now += ms;
+      const f = cb;
+      cb = undefined;
+      f?.(now);
+    },
+  };
+}
+
+/** An audio output whose clock the test moves: it starts at once and plays from context time 1. */
+function fakeAudio() {
+  const ts = { contextTime: 0, performanceTime: 0 };
+  const a: AudioOut & { ts: typeof ts; starts: number[]; stops: number } = {
+    ts,
+    starts: [],
+    stops: 0,
+    clock: { getOutputTimestamp: () => ({ ...ts }) },
+    async start(_plan: string, sample: number) {
+      a.starts.push(sample);
+      return 1;
+    },
+    stop() {
+      a.stops++;
+    },
+    path: () => "worklet",
+    onStall: () => () => undefined,
+    close: () => undefined,
+  };
+  return a;
+}
+
+function fakeVideo() {
+  const v = {
+    started: [] as string[],
+    stopped: 0,
+    time: "0",
+    shown: "c1" as string | null,
+    async start(t: string) {
+      v.started.push(t);
+      v.time = t;
+    },
+    tick() {
+      return { time: v.time, shown: v.shown, ended: false };
+    },
+    stop() {
+      v.stopped++;
+      return v.time;
+    },
+    report: () => ({ src: null, notices: [] }),
+    close: () => undefined,
+  };
+  return v satisfies VideoPlaybackLike;
+}
+
+async function core(o: { engine?: ProviderMake[]; serverFrames: ProviderMake; audio?: AudioOut; video?: () => VideoPlaybackLike }): Promise<{ p: PlayerCore; f: ReturnType<typeof frames> }> {
+  const f = frames();
+  const p = await createPlayer({
+    projectId: "p1",
+    branch: "main",
+    timeline: "tl1",
+    session: fakeSession(),
+    engine: o.engine,
+    serverFrames: o.serverFrames,
+    audio: o.audio,
+    video: o.video ?? (() => fakeVideo()),
+    ...f,
+    display: displayConstantsFor({ os: "linux", browser: "chromium" }),
+    displayIntervalMs: 1000 / 60,
+  });
+  return { p, f };
+}
+
+describe("support", () => {
+  it("unsupported_lists_every_missing_api", async () => {
+    expect(PREVIEW_APIS).toEqual(["webgpu", "webcodecs", "crossOriginIsolated", "audioWorklet", "offscreenCanvas"]);
+    expect(missingApis({})).toEqual([...PREVIEW_APIS]);
+    const full = {
+      navigator: { gpu: {} },
+      VideoDecoder: class {},
+      AudioDecoder: class {},
+      EncodedVideoChunk: class {},
+      crossOriginIsolated: true,
+      AudioWorkletNode: class {},
+      OffscreenCanvas: class {},
+      HTMLCanvasElement: { prototype: { transferControlToOffscreen() {} } },
+    };
+    expect(missingApis(full)).toEqual([]);
+    expect(missingApis({ ...full, crossOriginIsolated: false, AudioWorkletNode: undefined })).toEqual(["crossOriginIsolated", "audioWorklet"]);
+    // WebCodecs is both halves (video and audio decode); OffscreenCanvas needs the transfer.
+    expect(missingApis({ ...full, AudioDecoder: undefined, HTMLCanvasElement: { prototype: {} } })).toEqual(["webcodecs", "offscreenCanvas"]);
+    // `mount` refuses with every one of them (Node has none of these APIs) and names the fallback.
+    const err = await mount({ canvas: {} as HTMLCanvasElement, rpc: {} as never, projectId: "p1", branch: "main", timeline: "tl1" }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ code: "PREVIEW_UNSUPPORTED", details: { missing: [...PREVIEW_APIS] } });
+    expect((err as { fix: string }).fix).toContain("mountFallback");
+  });
+});
+
+describe("remount and fallback", () => {
+  it("device_lost_remounts_once_then_fallback", async () => {
+    const compositor = factory("compositor");
+    const server = factory("serverFrames");
+    const { p } = await core({ engine: [compositor.make], serverFrames: server.make, audio: fakeAudio() });
+    await p.seek("1");
+    expect(compositor.made).toHaveLength(1);
+    expect(compositor.made[0]!.draws.map((d) => d.time)).toEqual(["1"]);
+
+    // First loss: the provider is made again and the frame drawn on the new one.
+    compositor.made[0]!.lose = true;
+    await p.seek("3/2");
+    expect(compositor.made).toHaveLength(2);
+    expect(compositor.made[0]!.closed).toBe(true);
+    expect(compositor.made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(p.report()).toMatchObject({ mode: "engine", provider: "compositor", remounts: 1 });
+
+    // Second loss: no third device; the fallback (server frames, `<video>` playback) takes over.
+    compositor.made[1]!.lose = true;
+    await p.seek("2");
+    expect(compositor.made).toHaveLength(2);
+    expect(compositor.made[1]!.closed).toBe(true);
+    expect(server.made).toHaveLength(1);
+    expect(server.made[0]!.draws.map((d) => d.time)).toEqual(["2"]);
+    const r = p.report();
+    expect(r).toMatchObject({ mode: "fallback", provider: "serverFrames", remounts: 1 });
+    const lost = r.notices.filter((n) => n.code === "GPU_DEVICE_LOST");
+    expect(lost.map((n) => n.details)).toEqual([
+      { reason: "test", provider: "compositor", then: "remount" },
+      { reason: "test", provider: "compositor", then: "fallback" },
+    ]);
+    await p.close();
+    expect(server.made[0]!.closed).toBe(true);
+  });
+
+  it("fallback_reports_absent_layers", async () => {
+    const server = factory("serverFrames");
+    const video = fakeVideo();
+    const { p, f } = await core({ serverFrames: server.make, video: () => video });
+    const seen: unknown[] = [];
+    p.on("notice", (n) => seen.push(n));
+    expect(p.report()).toMatchObject({ mode: "fallback", provider: "serverFrames", audioPath: "videoElement" });
+    p.play();
+    await Promise.resolve();
+    expect(video.started).toEqual(["0"]);
+    video.time = "1/2";
+    f.step();
+    const absent = p.report().notices.filter((n) => n.code === "LAYER_UNAVAILABLE");
+    // The `<video>` shows the clip itself: what it cannot draw is every other layer and the clip's effects.
+    expect(absent.map((n) => n.details)).toEqual([
+      { reason: "noCompositor", item: "c1", kind: "clip", part: "effects", drawn: true },
+      { reason: "noCompositor", item: "img1", kind: "image" },
+      { reason: "noCompositor", item: "g1", kind: "graphic" },
+      { reason: "noCompositor", item: "cap1", kind: "caption" },
+    ]);
+    expect(seen).toHaveLength(absent.length);
+    // Once per item: later ticks add nothing.
+    f.step();
+    expect(p.report().notices.filter((n) => n.code === "LAYER_UNAVAILABLE")).toHaveLength(4);
+    // Pausing stops the element and shows its time from the server; a seek scrubs the same way.
+    p.pause();
+    expect(video.stopped).toBe(1);
+    await p.seek("1");
+    expect(server.made[0]!.draws.map((d) => d.time)).toEqual(["1/2", "1"]);
+    await p.close();
+  });
+});
+
+describe("engine playback", () => {
+  it("plays_to_end_frames_in_order", async () => {
+    const compositor = factory("compositor");
+    const audio = fakeAudio();
+    const { p, f } = await core({ engine: [compositor.make], serverFrames: factory("serverFrames").make, audio });
+    const drawn: number[] = [];
+    p.on("frame", (e) => drawn.push((e as { frame: number }).frame));
+    p.play();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(audio.starts).toEqual([0]);
+    // The audio clock runs 2.2 s from context time 1: the scheduler follows it to the end.
+    for (let i = 0; i <= 140; i++) {
+      audio.ts.contextTime = 1 + i / 60;
+      audio.ts.performanceTime = f.now();
+      f.step();
+      await Promise.resolve();
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    expect(drawn.length).toBeGreaterThan(30);
+    expect(drawn).toEqual([...drawn].sort((a, b) => a - b));
+    expect(drawn.at(-1)).toBe(59);
+    expect(p.report().state).toBe("ended");
+    expect(audio.stops).toBe(1);
+    await p.close();
+  });
+});
+
+describe("render worker", () => {
+  it("remote_provider_draws_in_the_worker_and_calls_back", async () => {
+    const { port1, port2 } = new MessageChannel();
+    const made: Array<{ ctx: ProviderContext; p: FakeProvider }> = [];
+    serveRenderWorker(port2 as unknown as MessagePort, {
+      providers: {
+        serverFrames: async (ctx) => {
+          const p = new FakeProvider("serverFrames");
+          made.push({ ctx, p });
+          await ctx.rpc.mediaPreviewFrames({ projectId: ctx.projectId, timeline: ctx.timeline, at: ["0"] });
+          return p;
+        },
+      },
+      surface: () => ({ width: 640, height: 360, show: () => undefined }),
+    });
+    const calls: unknown[] = [];
+    const rpc = {
+      mediaPreviewFrames: async (p: unknown) => {
+        calls.push(p);
+        return { frames: [] };
+      },
+    };
+    const client = new RenderWorkerClient(port1 as unknown as MessagePort, rpc as never);
+    try {
+      expect(await client.providers()).toEqual(["serverFrames"]);
+      const remote = await client.provider("serverFrames", { projectId: "p1", branch: "main", timeline: "tl1", fps: "30" });
+      expect(calls).toEqual([{ projectId: "p1", timeline: "tl1", at: ["0"] }]);
+      const d = await remote.draw({ seq: 1, tick: 1, time: "1", frame: 30, planJson: "{}", dragging: false, playing: false });
+      expect(d).toEqual({ seq: 1, time: "1", frame: 30, stale: false, skipped: [] });
+      expect(made[0]!.p.draws).toHaveLength(1);
+      made[0]!.p.lose = true;
+      await expect(remote.draw({ seq: 2, tick: 2, time: "2", frame: 60, planJson: "{}", dragging: false, playing: false })).rejects.toMatchObject({ code: "GPU_DEVICE_LOST" });
+      remote.close();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(made[0]!.p.closed).toBe(true);
+    } finally {
+      client.close();
+      port1.close();
+    }
+  });
+});
