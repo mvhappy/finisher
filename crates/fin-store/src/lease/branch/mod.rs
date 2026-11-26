@@ -217,7 +217,7 @@ impl BranchContender {
         })?;
         match self
             .observe(true)
-            .map_err(|reason| LeaseState::Lost { reason })?
+            .map_err(|reason| LeaseState::lost(super::LostKind::Unavailable, reason))?
         {
             Verdict::Free => self.take(Expected::Missing, floor, &sched),
             Verdict::Leftover(r) => self.take(Expected::Record(r), floor, &sched),
@@ -313,7 +313,7 @@ impl BranchContender {
             },
         };
         taken.map_err(|s| match s {
-            LeaseState::Lost { reason } => refused("UNAVAILABLE", &reason, None),
+            LeaseState::Lost { reason, .. } => refused("UNAVAILABLE", &reason, None),
             LeaseState::HeldElsewhere {
                 holder,
                 epoch,
@@ -360,11 +360,10 @@ impl BranchContender {
 /// The floor of a contender asked without one: the highest epoch under `segments/<branch>/`;
 /// a listing that fails refuses the claim (plan Task 7's rule: a cut-short listing refuses).
 fn segment_floor(dot: &Path, branch: &str) -> Result<u64, LeaseLost> {
-    super::claim::highest_branch_segment_epoch(dot, branch).map_err(|e| LeaseLost {
-        transient: true,
-        reason: format!(
+    super::claim::highest_branch_segment_epoch(dot, branch).map_err(|e| {
+        LeaseLost::unsure(format!(
             "cannot list segments/{branch} in full: {e}; fix the folder's permissions or mount"
-        ),
+        ))
     })
 }
 

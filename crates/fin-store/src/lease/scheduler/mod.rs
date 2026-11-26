@@ -58,7 +58,7 @@ pub(crate) use pass::Mend;
 
 use super::clock::{ServerClock, lock};
 use super::server_lock::{self, BeatHold, BeatLock};
-use super::{JOIN_WAIT, Params, RETRY_AFTER, names};
+use super::{JOIN_WAIT, LeaseLost, LostKind, Params, RETRY_AFTER, names};
 
 /// What makes one table: the folder (`.finisher/`, as spelled), the device hash and the run.
 type Key = (PathBuf, String, String);
@@ -140,10 +140,10 @@ struct State {
     /// Leases lost by the per-branch bound, still in `leases`, owed a release once let go.
     owed: BTreeSet<(String, u64)>,
     /// Leases a pass lost, and why (out of `leases`, or `owed`).
-    evicted: HashMap<(String, u64), String>,
+    evicted: HashMap<(String, u64), LeaseLost>,
     /// The last beat that passed every step, or the acquisition that filled an empty table.
     last_ok: Option<Instant>,
-    lost: Option<String>,
+    lost: Option<LeaseLost>,
     /// The beat counter last written.
     counter: u64,
     beats: u64,
@@ -189,7 +189,7 @@ impl State {
 
 enum Failed {
     Retry,
-    Lost(String),
+    Lost(LeaseLost),
     Stopped,
 }
 
@@ -252,7 +252,7 @@ impl Handle {
         stamped: Instant,
         mend: Arc<dyn Mend>,
         idle: Arc<dyn Idle>,
-    ) -> Result<(), String> {
+    ) -> Result<(), LeaseLost> {
         let mut s = lock(&self.shared.state);
         if let Some(l) = &s.lost {
             return Err(l.clone());
@@ -283,9 +283,9 @@ impl Handle {
                     }
                     drop(n);
                     let reason = format!("cannot start the beat thread: {e}");
-                    self.shared.lose(reason.clone());
+                    self.shared.lose(LostKind::Unavailable, reason.clone());
                     self.shared.exited();
-                    return Err(reason);
+                    return Err(LeaseLost::lost(LostKind::Unavailable, reason));
                 }
             }
         }
@@ -337,7 +337,7 @@ impl Handle {
     }
 
     /// The one self-fence deadline (module docs): `Err` once it passed or the table is fenced.
-    pub(crate) fn deadline(&self) -> Result<(), String> {
+    pub(crate) fn deadline(&self) -> Result<(), LeaseLost> {
         self.shared.deadline()
     }
 
@@ -348,7 +348,10 @@ impl Handle {
 
     /// Why the table is fenced, if it is.
     pub fn lost(&self) -> Option<String> {
-        lock(&self.shared.state).lost.clone()
+        lock(&self.shared.state)
+            .lost
+            .as_ref()
+            .map(|l| l.reason.clone())
     }
 
     /// Beats that passed every step so far.
@@ -424,24 +427,27 @@ impl Shared {
         s.distrusts += 1;
     }
 
-    fn lose(&self, reason: String) {
+    fn lose(&self, kind: LostKind, reason: String) {
         let mut s = lock(&self.state);
         if s.lost.is_none() {
-            s.lost = Some(reason);
+            s.lost = Some(LeaseLost::lost(kind, reason));
         }
         self.wake.notify_all();
     }
 
-    fn deadline(&self) -> Result<(), String> {
+    fn deadline(&self) -> Result<(), LeaseLost> {
         let now = self.now();
         let mut s = lock(&self.state);
         if s.lost.is_none()
             && !s.leases.is_empty()
             && s.last_ok.is_some_and(|t| now >= t + self.params.self_fence)
         {
-            s.lost = Some(format!(
-                "self-fenced: no successful beat for {} s",
-                self.params.self_fence.as_secs()
+            s.lost = Some(LeaseLost::lost(
+                LostKind::SelfFenced,
+                format!(
+                    "self-fenced: no successful beat for {} s",
+                    self.params.self_fence.as_secs()
+                ),
             ));
             self.wake.notify_all();
         }
@@ -464,7 +470,7 @@ impl Shared {
 
 fn run(shared: &Arc<Shared>, folder: &Path) {
     if catch_unwind(AssertUnwindSafe(|| beat_until_stopped(shared))).is_err() {
-        shared.lose("the beat thread panicked".to_string());
+        shared.lose(LostKind::Unavailable, "the beat thread panicked".to_string());
     }
     let mut n = lock(threads());
     if let Some(c) = n.get_mut(folder) {

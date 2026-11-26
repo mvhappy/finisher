@@ -64,9 +64,7 @@ impl Store {
             } else {
                 WHY
             };
-            self.ctl.seen = LeaseState::Lost {
-                reason: reason.to_string(),
-            };
+            self.ctl.seen = LeaseState::lost(crate::lease::LostKind::Unavailable, reason);
         }
         true
     }

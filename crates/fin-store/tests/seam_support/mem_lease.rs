@@ -321,7 +321,7 @@ impl LeaseContender for MemContender {
                 epoch,
                 age_server_ms: None,
             },
-            Refused::Floor(l) => LeaseState::Lost { reason: l.reason },
+            Refused::Floor(l) => LeaseState::from(l),
         })
     }
 
@@ -351,10 +351,7 @@ struct MemHeld {
 }
 
 fn lost(reason: impl Into<String>) -> LeaseLost {
-    LeaseLost {
-        reason: reason.into(),
-        transient: false,
-    }
+    LeaseLost::lost(fin_store::lease::LostKind::Evidence, reason)
 }
 
 /// The check every handle makes: the owner is there and the record is still this lease;
@@ -367,7 +364,10 @@ fn checked(
     beat: bool,
 ) -> Result<u64, LeaseLost> {
     if !owner.load(SeqCst) {
-        return Err(lost("this server let the lease go"));
+        return Err(LeaseLost::lost(
+            fin_store::lease::LostKind::LetGo,
+            "this server let the lease go",
+        ));
     }
     if let Some(why) = shared
         .pass
@@ -376,7 +376,7 @@ fn checked(
         .lost
         .get(&(scope.clone(), epoch))
     {
-        return Err(lost(why.clone()));
+        return Err(LeaseLost::lost(fin_store::lease::LostKind::Bound, why.clone()));
     }
     let mut records = shared.records.lock().unwrap();
     match records.get_mut(scope) {
@@ -417,7 +417,7 @@ impl HeldLease for MemHeld {
     fn state(&self) -> LeaseState {
         match self.quick_check() {
             Ok(epoch) => LeaseState::Held { epoch },
-            Err(l) => LeaseState::Lost { reason: l.reason },
+            Err(l) => LeaseState::from(l),
         }
     }
 
@@ -458,11 +458,18 @@ impl MemHeld {
     fn passed(&self, max_age: Option<Duration>) -> Result<(), LeaseLost> {
         match self.shared.fenced(&self.scope, self.epoch, max_age) {
             FenceVerdict::Held => Ok(()),
-            FenceVerdict::Lost(why) => Err(lost(why)),
-            FenceVerdict::Unsure(reason) => Err(LeaseLost {
-                reason,
-                transient: true,
-            }),
+            // Only the bound fills `lost` (as the folder authority's evictions by it).
+            FenceVerdict::Lost(why) => {
+                let key = (self.scope.clone(), self.epoch);
+                let bound = self.shared.pass.lock().unwrap().lost.contains_key(&key);
+                let kind = if bound {
+                    fin_store::lease::LostKind::Bound
+                } else {
+                    fin_store::lease::LostKind::Evidence
+                };
+                Err(LeaseLost::lost(kind, why))
+            }
+            FenceVerdict::Unsure(reason) => Err(LeaseLost::unsure(reason)),
         }
     }
 }

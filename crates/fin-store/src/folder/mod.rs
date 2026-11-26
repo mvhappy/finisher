@@ -331,11 +331,10 @@ impl dyn SegmentStore + '_ {
         }
         let partial = |dir: &FolderKey| {
             let dir = dir.to_string();
-            move |e: io::Error| crate::lease::LeaseLost {
-                transient: true,
-                reason: format!(
+            move |e: io::Error| {
+                crate::lease::LeaseLost::unsure(format!(
                     "cannot list {dir} in full: {e}; fix the folder's permissions or mount"
-                ),
+                ))
             }
         };
         let root = FolderKey::segments_root();

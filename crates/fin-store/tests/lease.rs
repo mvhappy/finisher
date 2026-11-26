@@ -642,7 +642,7 @@ fn reads_failing_until_the_deadline_lose_the_lease_only_then() {
     assert_eq!(a.state(), LeaseState::Held { epoch: 1 });
     c.advance(s(1));
     match a.state() {
-        LeaseState::Lost { reason } => assert!(reason.contains("self-fenced"), "{reason}"),
+        LeaseState::Lost { reason, .. } => assert!(reason.contains("self-fenced"), "{reason}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(a.heartbeats(), 0);
@@ -772,7 +772,7 @@ fn a_deleted_record_loses_the_lease_in_a_beat_at_once() {
     c.advance(s(5));
     a.hooks().wait_exited();
     match a.state() {
-        LeaseState::Lost { reason } => assert!(reason.contains("missing"), "{reason}"),
+        LeaseState::Lost { reason, .. } => assert!(reason.contains("missing"), "{reason}"),
         other => panic!("{other:?}"),
     }
     assert!(!dir.join("lease.json").exists());
@@ -782,7 +782,7 @@ fn a_deleted_record_loses_the_lease_in_a_beat_at_once() {
     assert_eq!((holder.as_str(), epoch), (A, 1));
     let mut a2 = contender(&dir, A, local(&c));
     match a2.try_acquire() {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("epoch 1"), "{reason}"),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("epoch 1"), "{reason}"),
         other => panic!("{other:?}"),
     }
     // A takeover is refused as for any live-looking holder, but says what happened.
@@ -811,7 +811,7 @@ fn a_deleted_record_on_a_sync_folder_is_re_taken_by_a_confirmed_takeover() {
     a.hooks().wait_exited();
     let mut a2 = contender(&dir, A, sync(&c));
     match a2.try_acquire() {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("--confirm"), "{reason}"),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("--confirm"), "{reason}"),
         other => panic!("{other:?}"),
     }
     let e = a2.takeover(false).unwrap_err();
@@ -833,7 +833,7 @@ fn a_crash_before_publishing_the_first_record_leaves_no_damaged_record() {
     claim::keep_backed_off_claims_for_test(&dir);
     crash_before_publishing_record_for_test(&dir);
     match Lease::acquire(&dir, A, "holder a", local(&c)) {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("lease.json"), "{reason}"),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("lease.json"), "{reason}"),
         other => panic!("{other:?}"),
     }
     assert!(!dir.join("lease.json").exists());
@@ -872,7 +872,7 @@ fn a_claim_denied_past_the_retries_is_tried_again_later() {
     let c = FakeClock::new();
     deny_claim_creates_for_test(&dir, 61);
     match Lease::acquire(&dir, A, "holder a", local(&c)) {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("claim"), "{reason}"),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("claim"), "{reason}"),
         other => panic!("{other:?}"),
     }
     assert!(claims(&dir).is_empty());

@@ -184,7 +184,7 @@ fn a_floor_that_cannot_be_read_refuses_the_claim(how: ListingFault) {
     e.poll(&mut b);
     assert_eq!(held_epoch(&b), None, "{how:?}: no claim on a partial floor");
     match b.lease_state() {
-        LeaseState::Lost { reason } => assert!(
+        LeaseState::Lost { reason, .. } => assert!(
             reason.contains("cannot list .finisher/segments") && reason.contains("permissions"),
             "{how:?}: {reason}"
         ),
@@ -291,13 +291,10 @@ fn the_mem_authority_claims_nothing_on_a_floor_error() {
     let auth = MemLeaseAuthority::new(e.clock.clone());
     let mut a = auth.contender(&LeaseScope::Project, &Holder::new("a", "server a"));
     let lost = || {
-        Err(fin_store::lease::LeaseLost {
-            reason: "cannot list".into(),
-            transient: true,
-        })
+        Err(fin_store::lease::LeaseLost::unsure("cannot list"))
     };
     match a.try_acquire(&mut lost.clone()) {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("cannot list")),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("cannot list")),
         other => panic!("{other:?}"),
     }
     let refused = a.takeover(true, &mut lost.clone()).unwrap_err();

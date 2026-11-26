@@ -70,6 +70,7 @@ mod handle;
 mod heartbeat;
 #[cfg(any(test, feature = "test-hooks"))]
 mod hooks;
+mod lost;
 pub mod names;
 mod params;
 mod previous;
@@ -104,6 +105,7 @@ pub use hooks::{
     fault_record_reads_for_test, no_hard_links_for_test, refuse_rename_for_test, renames_for_test,
     tear_record_writes_for_test,
 };
+pub use lost::LostKind;
 pub use params::Params;
 pub use previous::Previous;
 use record::LeaseRecord;
@@ -138,16 +140,24 @@ pub enum LeaseState {
     /// The holder is confirmed stopped, but this storage kind needs confirmation to take over.
     Stale { holder: String, epoch: u64 },
     /// This server's lease is lost (or could not be acquired: the folder is unreachable).
-    Lost { reason: String },
+    /// `kind`: why, typed ([`LostKind`]); in process only, not in the serialized state.
+    Lost {
+        reason: String,
+        #[serde(skip)]
+        kind: LostKind,
+    },
 }
 
 /// Why [`Lease::check`] refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeaseLost {
     pub reason: String,
     /// Only this check failed (the folder could not be listed, or `lease.json` could not be
     /// read as one valid record): the write is refused but the lease is not lost.
     pub transient: bool,
+    /// Why, typed ([`LostKind::Unsure`] when `transient`); build one with [`LeaseLost::lost`] or
+    /// [`LeaseLost::unsure`].
+    pub kind: LostKind,
 }
 
 impl From<LeaseLost> for CoreError {
@@ -231,7 +241,7 @@ struct Io {
 }
 
 struct Status {
-    lost: Option<String>,
+    lost: Option<LeaseLost>,
     /// The monotonic instant the last successful heartbeat (or the acquisition) stamped.
     last_ok: Instant,
     heartbeats: u64,
@@ -311,7 +321,7 @@ impl Lease {
         let thread = match thread {
             Ok(t) => Some(t),
             Err(e) => {
-                inner.set_lost(format!("cannot start the heartbeat thread: {e}"));
+                inner.set_lost(LostKind::Unavailable, format!("cannot start the heartbeat thread: {e}"));
                 heartbeat::exited(&inner);
                 None
             }
@@ -339,7 +349,7 @@ impl Lease {
             Ok(()) => LeaseState::Held {
                 epoch: self.inner.epoch,
             },
-            Err(l) => LeaseState::Lost { reason: l.reason },
+            Err(l) => l.into(),
         }
     }
 
@@ -466,13 +476,10 @@ impl Inner {
                 "self-fenced: no successful heartbeat for {} s",
                 self.params.self_fence.as_secs()
             );
-            self.lose(&mut s, reason);
+            self.lose(&mut s, LostKind::SelfFenced, reason);
         }
         match &s.lost {
-            Some(reason) => Err(LeaseLost {
-                transient: false,
-                reason: reason.clone(),
-            }),
+            Some(l) => Err(l.clone()),
             None => Ok(()),
         }
     }
@@ -501,10 +508,7 @@ impl Inner {
             // This write is refused; the lease stands (the next check looks again).
             Err(Fence::Unsure(reason)) => {
                 self.doubt();
-                return Err(LeaseLost {
-                    reason,
-                    transient: true,
-                });
+                return Err(LeaseLost::unsure(reason));
             }
         }
         self.deadline()?;
@@ -518,27 +522,24 @@ impl Inner {
     }
 
     /// Marks the lease lost (the first reason stays) and returns why it is lost.
-    fn set_lost(&self, reason: String) -> LeaseLost {
-        self.set_lost_as(reason, false)
+    fn set_lost(&self, kind: LostKind, reason: String) -> LeaseLost {
+        self.set_lost_as(kind, reason, false)
     }
 
     /// [`Inner::set_lost`], noting `moved` if this loss is the first ([`Status::moved`]).
-    fn set_lost_as(&self, reason: String, moved: bool) -> LeaseLost {
+    fn set_lost_as(&self, kind: LostKind, reason: String, moved: bool) -> LeaseLost {
         let mut s = lock(&self.status);
         s.moved |= s.lost.is_none() && moved;
-        self.lose(&mut s, reason);
-        LeaseLost {
-            transient: false,
-            reason: s.lost.clone().unwrap_or_default(),
-        }
+        self.lose(&mut s, kind, reason);
+        s.lost.clone().unwrap_or_default()
     }
 
     /// A lost lease never writes again (every write re-checks `lost`), except the release,
     /// after a fresh fence in the folder acquired (`release`), so this process may re-acquire
     /// at once even if its heartbeat thread is still stuck in I/O.
-    fn lose(&self, s: &mut Status, reason: String) {
+    fn lose(&self, s: &mut Status, kind: LostKind, reason: String) {
         if s.lost.is_none() {
-            s.lost = Some(reason);
+            s.lost = Some(LeaseLost::lost(kind, reason));
             registry::stopped(&self.key, self.epoch);
         }
         self.wake.notify_all();

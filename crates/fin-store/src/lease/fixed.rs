@@ -27,10 +27,7 @@ impl FixedLease {
     }
 
     fn lost() -> LeaseLost {
-        LeaseLost {
-            transient: false,
-            reason: "the test lease is lost".to_string(),
-        }
+        LeaseLost::lost(super::LostKind::Evidence, "the test lease is lost")
     }
 
     fn checked(epoch: u64, held: bool) -> Result<u64, LeaseLost> {
@@ -58,7 +55,7 @@ impl HeldLease for FixedLease {
     fn state(&self) -> LeaseState {
         match self.check() {
             Ok(epoch) => LeaseState::Held { epoch },
-            Err(l) => LeaseState::Lost { reason: l.reason },
+            Err(l) => l.into(),
         }
     }
 

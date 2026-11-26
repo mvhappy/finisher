@@ -11,7 +11,9 @@ use super::{
     FixedLease, FolderLeaseAuthority, HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope,
 };
 use crate::export::StoreLease;
-use crate::lease::{FakeClock, HangPoint, Lease, LeaseLost, LeaseState, Params, ServerLock};
+use crate::lease::{
+    FakeClock, HangPoint, Lease, LeaseLost, LeaseState, LostKind, Params, ServerLock,
+};
 use crate::storage_kind::StorageKind;
 
 const A: &str = "servera";
@@ -84,10 +86,7 @@ fn eventually(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 fn let_go() -> LeaseLost {
-    LeaseLost {
-        transient: false,
-        reason: "this server let the lease go".to_string(),
-    }
+    LeaseLost::lost(LostKind::LetGo, "this server let the lease go")
 }
 
 #[test]
@@ -192,13 +191,10 @@ fn a_floor_that_fails_refuses_the_claim_and_the_next_attempt_claims() {
     let auth = authority(&dot, &c);
     let mut a = contender(&auth, A);
     let mut cut = || {
-        Err(LeaseLost {
-            transient: true,
-            reason: "the segments cannot be listed in full".to_string(),
-        })
+        Err(LeaseLost::unsure("the segments cannot be listed in full"))
     };
     match a.try_acquire(&mut cut) {
-        Err(LeaseState::Lost { reason }) => assert!(reason.contains("segments"), "{reason}"),
+        Err(LeaseState::Lost { reason, .. }) => assert!(reason.contains("segments"), "{reason}"),
         other => panic!("{other:?}"),
     }
     let claims: Vec<_> = std::fs::read_dir(&dot)
@@ -263,9 +259,7 @@ fn the_fixed_lease_checks_as_before() {
     assert_eq!(lease(7, true).state(), LeaseState::Held { epoch: 7 });
     assert_eq!(
         lease(7, false).state(),
-        LeaseState::Lost {
-            reason: "the test lease is lost".to_string()
-        }
+        LeaseState::lost(LostKind::Evidence, "the test lease is lost")
     );
     // A fence of a test lease is current for any test lease with the same values (as the
     // variants compared), never for no lease or another epoch.

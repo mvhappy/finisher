@@ -19,7 +19,9 @@ use fin_store::lease::authority::{
 use fin_store::lease::branch::BranchLease;
 use fin_store::lease::record::{self, BranchRecord};
 use fin_store::lease::scheduler::Handle;
-use fin_store::lease::{FakeClock, LeaseState, Params, fail_branch_record_writes_for_test, names};
+use fin_store::lease::{
+    FakeClock, LeaseState, LostKind, Params, fail_branch_record_writes_for_test, names,
+};
 use fin_store::storage_kind::StorageKind;
 use tempfile::TempDir;
 
@@ -168,7 +170,9 @@ fn released_after(kind: StorageKind, beats: u32) {
     f.beat(&t);
     eventually("the idle release", || f.record("main").released);
     eventually("the lease learns it", || !held(&*l));
-    assert!(l.check().is_err(), "a released lease fences nothing");
+    assert_eq!(l.state().lost_kind(), Some(LostKind::IdleReleased));
+    let refused = l.check().unwrap_err();
+    assert_eq!(refused.kind, LostKind::IdleReleased, "a released lease fences nothing");
     assert_eq!(t.idle_released(), 1);
     assert_eq!(t.held(), 0, "its entry left the table");
 }
@@ -307,6 +311,7 @@ fn a_bound_lease_is_still_lost_by_evidence() {
     f.beat(&t);
     let lost = l.quick_check().unwrap_err();
     assert!(!lost.transient, "{lost:?}");
+    assert_eq!(lost.kind, LostKind::Evidence);
     f.beats(&t, 8);
     settle(&t);
     assert_eq!(f.record("main"), rival, "nothing of ours written over it");
@@ -327,7 +332,9 @@ fn a_bound_lease_is_still_lost_by_the_self_fence() {
         t.wait_attempts(n + 1);
     }
     eventually("self-fenced", || t.lost().is_some());
-    assert!(!l.quick_check().unwrap_err().transient);
+    let lost = l.quick_check().unwrap_err();
+    assert!(!lost.transient);
+    assert_eq!(lost.kind, LostKind::SelfFenced);
     assert!(!f.record("main").released, "a fenced table writes nothing");
 }
 
@@ -394,8 +401,8 @@ fn no_fence_passes_after_a_failed_holder_release() {
     let fence = l.fence();
     fail_branch_record_writes_for_test(&f.leases(), "main", 1);
     assert!(!l.release(), "the write failed");
-    assert!(fence.check().is_err());
-    assert!(fence.quick_check().is_err());
+    assert_eq!(fence.check().unwrap_err().kind, LostKind::LetGo);
+    assert_eq!(fence.quick_check().unwrap_err().kind, LostKind::LetGo);
     // A fence of the lease left keeps its release waiting (no write past a fence, #429).
     drop(fence);
     f.beat(&t);
@@ -522,5 +529,5 @@ fn a_takeover_just_before_an_idle_release_write_is_not_ours() {
     f.beats(&t, 6);
     eventually("the lease learns it", || !held(&*l));
     assert_eq!((t.idle_released(), t.let_go_not_ours()), (0, 1));
-    assert!(l.check().is_err());
+    assert_eq!(l.check().unwrap_err().kind, LostKind::Evidence);
 }

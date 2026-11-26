@@ -134,7 +134,7 @@ impl Node<'_> {
                 json!({ "record": p.record, "damaged": p.damaged, "claims": p.claims })
             });
             let reason = match &l {
-                LeaseState::Lost { reason } => json!(reason),
+                LeaseState::Lost { reason, .. } => json!(reason),
                 _ => Value::Null,
             };
             self.em.emit(

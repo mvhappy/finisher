@@ -411,9 +411,7 @@ impl LeaseContender for Refusing {
         &mut self,
         _floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, LeaseState> {
-        Err(LeaseState::Lost {
-            reason: self.0.clone(),
-        })
+        Err(LeaseState::lost(super::LostKind::Unavailable, self.0.clone()))
     }
 
     fn takeover(

@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use super::super::authority::{FencePass, FenceVerdict};
 use super::super::claim::{self, ClaimFile};
 use super::super::clock::lock;
-use super::super::names;
+use super::super::{LeaseLost, LostKind, names};
 use super::super::record::{self, BranchRecord, Seen};
 use super::{Handle, Shared};
 
@@ -83,8 +83,9 @@ impl Handle {
         fence_in(&self.shared, branch, epoch, max_age)
     }
 
-    /// Why `(branch, epoch)` is lost if a pass found evidence against it.
-    pub(crate) fn evicted(&self, branch: &str, epoch: u64) -> Option<String> {
+    /// Why `(branch, epoch)` is lost if a pass found evidence against it (or the per-branch bound
+    /// lost it).
+    pub(crate) fn evicted(&self, branch: &str, epoch: u64) -> Option<LeaseLost> {
         lock(&self.shared.state)
             .evicted
             .get(&(branch.to_string(), epoch))
@@ -106,7 +107,7 @@ pub(super) fn fence_in(
         let now = s.now();
         let st = lock(&s.state);
         if let Some(why) = st.evicted.get(&entry) {
-            return FenceVerdict::Lost(why.clone());
+            return FenceVerdict::Lost(why.reason.clone());
         }
         let fresh = |t: &Instant| max_age.is_some_and(|m| now.saturating_duration_since(*t) <= m);
         if st.trust.get(&entry).is_some_and(fresh) {
@@ -123,7 +124,7 @@ pub(super) fn fence_in(
     let pass = run(s, &held, Some(&entry));
     // Lost by the bound in this very pass (its verdict there is only `Unsure`).
     if let Some(why) = lock(&s.state).evicted.get(&entry) {
-        return FenceVerdict::Lost(why.clone());
+        return FenceVerdict::Lost(why.reason.clone());
     }
     let scope = super::super::authority::LeaseScope::Branch(entry.0);
     pass.verdict(&scope, epoch).cloned().unwrap_or_else(|| {
@@ -327,7 +328,8 @@ fn apply(s: &Shared, started: Instant, since: (u64, u64), pass: &FencePass) {
                 let let_go = st.let_go.len() != owed;
                 st.forget(&entry);
                 if !let_go {
-                    st.evicted.insert(entry, why.clone());
+                    st.evicted
+                        .insert(entry, LeaseLost::lost(LostKind::Evidence, why.clone()));
                 }
             }
         }
@@ -360,6 +362,7 @@ fn bound(s: &Shared, st: &mut super::State) {
         st.trust.remove(&entry);
         st.menders.remove(&entry);
         st.owed.insert(entry.clone());
-        st.evicted.insert(entry, why);
+        st.evicted
+            .insert(entry, LeaseLost::lost(LostKind::Bound, why));
     }
 }

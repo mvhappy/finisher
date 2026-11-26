@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use super::super::beat::{self, Beat};
 use super::super::clock::lock;
-use super::super::names;
+use super::super::{LeaseLost, LostKind, names};
 use super::{Failed, Shared, pass};
 use crate::fsio;
 
@@ -102,11 +102,14 @@ fn read_counter(s: &Shared) -> u64 {
 
 /// A read-back naming our device hash under another run: a live twin (module docs). The id
 /// is marked shared so every store open under it refuses writes until the next open renews it.
-fn twin(s: &Shared, run: &str) -> String {
+fn twin(s: &Shared, run: &str) -> LeaseLost {
     if let Some(data) = &s.server_data {
         let _ = crate::server_id::mark_shared(data, &s.server_id);
     }
-    format!(
-        "SERVER_ID_SHARED: the beat read back under another run ({run}): another live server uses this server's id; every branch lease is let go until the next open renews the id"
+    LeaseLost::lost(
+        LostKind::Twin,
+        format!(
+            "SERVER_ID_SHARED: the beat read back under another run ({run}): another live server uses this server's id; every branch lease is let go until the next open renews the id"
+        ),
     )
 }

@@ -37,7 +37,7 @@ use super::super::names;
 use super::super::record::BranchRecord;
 use super::super::registry;
 use super::super::scheduler::{Handle, Idle, LetGo, Mend, Released};
-use super::super::{LeaseLost, LeaseState, Params, Previous};
+use super::super::{LeaseLost, LeaseState, LostKind, Params, Previous};
 use super::ours::Ours;
 
 /// A held branch lease (module docs). Dropping it lets the lease go, released by the beat once
@@ -62,7 +62,7 @@ struct Inner {
 }
 
 struct Status {
-    lost: Option<String>,
+    lost: Option<LeaseLost>,
     /// The holder's release failed its write and is handed to the table ([`BranchLease::release`]):
     /// dropping the lease lets it go to be released from the next beat on.
     retry_release: bool,
@@ -120,8 +120,8 @@ impl BranchLease {
             .inner
             .sched
             .register(branch, epoch, stamped, parts.clone(), parts);
-        if let Err(reason) = registered {
-            lease.inner.set_lost(reason);
+        if let Err(lost) = registered {
+            lease.inner.set_lost(lost);
         }
         lease
     }
@@ -151,7 +151,7 @@ impl BranchLease {
             Ok(()) => LeaseState::Held {
                 epoch: self.epoch(),
             },
-            Err(l) => LeaseState::Lost { reason: l.reason },
+            Err(l) => l.into(),
         }
     }
 
@@ -184,11 +184,14 @@ impl BranchLease {
         inner.sched.untrust(branch, epoch);
         match done {
             Released::Written => {
-                inner.set_lost("released".to_string());
+                inner.set_lost(LeaseLost::lost(LostKind::Released, "released"));
                 true
             }
             Released::NotOurs => {
-                inner.set_lost("taken over by another server as it was released".to_string());
+                inner.set_lost(LeaseLost::lost(
+                    LostKind::Evidence,
+                    "taken over by another server as it was released",
+                ));
                 false
             }
             // Still held: `drop` hands it to the table.
@@ -275,11 +278,11 @@ impl Parts {
     }
 
     /// The lease is lost to `why` (a written idle release, or a takeover found right after).
-    fn lose(&self, why: &str) {
+    fn lose(&self, kind: LostKind, why: &str) {
         self.let_go.store(true, Ordering::SeqCst);
         let mut s = lock(&self.status);
         if s.lost.is_none() {
-            s.lost = Some(why.to_string());
+            s.lost = Some(LeaseLost::lost(kind, why));
             registry::stopped(&self.key, self.ours.mine.epoch);
         }
     }
@@ -311,10 +314,16 @@ impl Idle for Parts {
         match done {
             Released::Written => {
                 let idle = self.ours.params.idle_after.as_secs();
-                self.lose(&format!("released: the branch was idle for {idle} s"));
+                self.lose(
+                    LostKind::IdleReleased,
+                    &format!("released: the branch was idle for {idle} s"),
+                );
             }
             Released::NotOurs => {
-                self.lose("taken over by another server as it was released for being idle");
+                self.lose(
+                    LostKind::Evidence,
+                    "taken over by another server as it was released for being idle",
+                );
             }
             Released::Retry => {}
         }
@@ -363,33 +372,28 @@ impl Inner {
             .deadline()
             .and_then(|()| self.sched.evicted(branch, epoch).map_or(Ok(()), Err));
         let mut s = lock(&self.status);
-        if let (None, Err(reason)) = (&s.lost, table) {
-            s.lost = Some(reason);
+        if let (None, Err(lost)) = (&s.lost, table) {
+            s.lost = Some(lost);
             registry::stopped(&self.key, self.ours.mine.epoch);
             self.sched
                 .unregister(&self.ours.branch, self.ours.mine.epoch);
         }
         match &s.lost {
-            Some(reason) => Err(LeaseLost {
-                transient: false,
-                reason: reason.clone(),
-            }),
+            Some(l) => Err(l.clone()),
             None => Ok(()),
         }
     }
 
-    fn set_lost(&self, reason: String) -> LeaseLost {
+    /// The lease is lost to `lost` (the first loss stays): why it is lost.
+    fn set_lost(&self, lost: LeaseLost) -> LeaseLost {
         let mut s = lock(&self.status);
         if s.lost.is_none() {
-            s.lost = Some(reason);
+            s.lost = Some(lost);
             registry::stopped(&self.key, self.ours.mine.epoch);
             self.sched
                 .unregister(&self.ours.branch, self.ours.mine.epoch);
         }
-        LeaseLost {
-            transient: false,
-            reason: s.lost.clone().unwrap_or_default(),
-        }
+        s.lost.clone().unwrap_or_default()
     }
 
     fn check(&self, max_age: Option<Duration>) -> Result<u64, LeaseLost> {
@@ -403,13 +407,15 @@ impl Inner {
         let (branch, epoch) = (&self.ours.branch, self.ours.mine.epoch);
         match self.sched.fence(branch, epoch, max_age) {
             FenceVerdict::Held => {}
-            FenceVerdict::Lost(reason) => return Err(self.set_lost(reason)),
-            FenceVerdict::Unsure(reason) => {
-                return Err(LeaseLost {
-                    reason,
-                    transient: true,
-                });
+            // Evicted by the bound (its own kind) or by evidence.
+            FenceVerdict::Lost(reason) => {
+                let lost = self
+                    .sched
+                    .evicted(branch, epoch)
+                    .unwrap_or_else(|| LeaseLost::lost(LostKind::Evidence, reason));
+                return Err(self.set_lost(lost));
             }
+            FenceVerdict::Unsure(reason) => return Err(LeaseLost::unsure(reason)),
         }
         self.deadline()?;
         Ok(epoch)
@@ -468,10 +474,10 @@ struct BranchFence(Arc<Inner>);
 impl BranchFence {
     fn let_go(&self) -> Result<(), LeaseLost> {
         if self.0.let_go.load(Ordering::SeqCst) {
-            return Err(LeaseLost {
-                transient: false,
-                reason: "this server let the branch's lease go".to_string(),
-            });
+            return Err(LeaseLost::lost(
+                LostKind::LetGo,
+                "this server let the branch's lease go",
+            ));
         }
         Ok(())
     }
