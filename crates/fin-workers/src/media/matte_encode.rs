@@ -19,7 +19,7 @@
 //!   about every second; the policy refuses a `gpu` encoder: `CODEC_UNAVAILABLE {reason:
 //!   gpuForDistributed}` when nothing else encodes AV1) and muxed by `fin-container` with frame
 //!   `i` at the table's frame `i` (VFR kept; a first frame after 0 is an empty edit).
-//! - Progress every 1 % of frames; cancel between frames.
+//! - Progress every 1 % of frames; cancel between frames and in the encoder's waits (#113).
 
 use fin_codecs::{EncoderConfig, Gop, RateControl, RawFrame};
 use fin_core::{CoreError, Rational};
@@ -272,6 +272,10 @@ impl Frames for Source<'_, '_> {
             vec![128; chroma],
             vec![128; chroma],
         ))
+    }
+
+    fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        Some(self.ctx.cancel_token().cancel_flag())
     }
 
     fn between(&mut self, done: u64) -> Result<(), CoreError> {
