@@ -924,7 +924,7 @@
       "3/2",
       "11/2"
     ],
-    "blake3": "d5e1a94c6ea626e664496c759fe4604f147df1f522e2a4975e2a0ac77effd1e2"
+    "blake3": "b3832bb297cf5623aceedcd875e9ad211b8a23c9db027ea2c3d31cfd81b675e2"
   },
   {
     "case": "21-audio-effects",
@@ -932,7 +932,7 @@
       "5",
       "37/4"
     ],
-    "blake3": "597a05bff6eb58adabb1fba542b36f74628b64415d36901dda95e7fc58a18a2e"
+    "blake3": "71da5aabfa63e29d668f7c1cadf028ab94f391a180bbcc1634e93d5ee90dbef7"
   },
   {
     "case": "21-audio-effects",
@@ -940,7 +940,7 @@
       "7",
       "8"
     ],
-    "blake3": "7dc8e8802ce414bbf5071b3e76f3a8fd20246abe15c0271943e1e19bd5c0fc4b"
+    "blake3": "7c94463779461b67e6f9b6235314f05e2741c7f592722903fe1a9045b8b9ae9d"
   },
   {
     "case": "22-caption-animation",

@@ -33,12 +33,13 @@ pub enum Provider {
 /// directly in `.finisher/`.
 pub fn is_lease_name(name: &str) -> bool {
     let all = |s: &str, f: fn(u8) -> bool| !s.is_empty() && s.bytes().all(f);
-    name == "lease.json"
+    use crate::lease::names::{PROBE_PREFIX, PROJECT_CLAIM_PREFIX, RECORD};
+    name == RECORD
         || name
-            .strip_prefix("lease.claim-")
+            .strip_prefix(PROJECT_CLAIM_PREFIX)
             .is_some_and(|e| all(e, |b| b.is_ascii_digit()))
         || name
-            .strip_prefix("lease.probe-")
+            .strip_prefix(PROBE_PREFIX)
             .is_some_and(|id| all(id, |b| b.is_ascii_alphanumeric()))
 }
 

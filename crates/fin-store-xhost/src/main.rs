@@ -240,7 +240,10 @@ fn create(a: &Args, em: &mut Emitter) -> Result<(), String> {
     em.emit(
         "created",
         Some(&lease),
-        json!({ "projectId": s.project_id(), "storage": s.storage_kind() }),
+        json!({
+            "projectId": s.project_id(), "storage": s.storage_kind(),
+            "deviceHash": fin_store::devices::device_hash(s.project_id(), s.server_id()),
+        }),
     );
     s.close().map_err(|e| e.to_string())?;
     if a.free {

@@ -24,10 +24,9 @@ use crate::{Journal, encode, key};
 
 /// The largest blob in this phase (4 MiB).
 pub const MAX_BLOB_BYTES: usize = 4 << 20;
-/// How long the writer keeps a blob no entry has referenced yet.
+/// How long the writer keeps a blob no entry has referenced yet; what it keeps of such blobs
+/// at most is [`crate::JournalOptions::pending_blob_bytes`].
 const PENDING_FOR: Duration = Duration::from_secs(10);
-/// What the writer keeps of such blobs at most.
-const PENDING_BYTES: usize = 8 << 20;
 
 pub(crate) const BLOB_DIR: &str = "blobs";
 
@@ -48,6 +47,8 @@ pub(crate) struct Blobs {
     sizes: HashMap<String, u64>,
     pending: VecDeque<(BlobData, Instant)>,
     pending_bytes: usize,
+    /// The most `pending` holds ([`crate::JournalOptions::pending_blob_bytes`]).
+    pending_max: usize,
     /// Blobs of the line being written: a rotation's collection must not take them before
     /// the line counts its references.
     pinned: Vec<String>,
@@ -65,8 +66,15 @@ fn is_blob_name(n: &str) -> bool {
 }
 
 impl Blobs {
+    pub fn new(pending_max: usize) -> Blobs {
+        Blobs {
+            pending_max,
+            ..Blobs::default()
+        }
+    }
+
     pub fn clear(&mut self) {
-        *self = Blobs::default();
+        *self = Blobs::new(self.pending_max);
     }
 
     /// Training went: blobs no entry has referenced yet are never written.
@@ -148,7 +156,7 @@ impl Blobs {
         }
         self.pending_bytes += b.bytes.len();
         self.pending.push_back((b, Instant::now()));
-        while self.pending_bytes > PENDING_BYTES
+        while self.pending_bytes > self.pending_max
             && let Some((old, _)) = self.pending.pop_front()
         {
             self.pending_bytes -= old.bytes.len();
