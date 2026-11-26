@@ -186,7 +186,10 @@ mod tests {
                 "/h/.local/share/mise/installs/node/lts/bin",
                 "/h/.local/share/mise/installs/node/26.13.0/bin",
             ),
-            ("/h/.nvm/versions/node/v22/bin", "/h/.nvm/versions/node/v22/bin"),
+            (
+                "/h/.nvm/versions/node/v22/bin",
+                "/h/.nvm/versions/node/v22/bin",
+            ),
             ("/h/bin", "/h/bin"),
             ("/usr/bin", "/usr/bin"),
             ("/bin", "/usr/bin"),
@@ -322,9 +325,13 @@ mod tests {
             // A home-list entry linked into the dotfiles that hold a secret.
             ("/h/.config/mise", "/h/dotfiles"),
         ]);
-        let path: Vec<String> = ["/h/dotfiles/npm", "/h/dotfiles/ssh/bin", "/h/dotfiles/tools"]
-            .map(String::from)
-            .to_vec();
+        let path: Vec<String> = [
+            "/h/dotfiles/npm",
+            "/h/dotfiles/ssh/bin",
+            "/h/dotfiles/tools",
+        ]
+        .map(String::from)
+        .to_vec();
         let i = input(Harness::Codex);
         let got = user_toolchains_with(Os::Linux, &i, &path, &fs);
         assert_eq!(strs(&got), ["/h/dotfiles/tools"], "{got:?}");

@@ -437,7 +437,10 @@ fn agent_tcp_connects_to_any_port_and_never_binds() {
     allowed(&req, &["connect-tcp", &fin.to_string()]);
     allowed(&req, &["connect-tcp", &other.to_string()]);
     // Without a `fin` endpoint too.
-    allowed(&t.agent(Harness::Codex, None), &["connect-tcp", &other.to_string()]);
+    allowed(
+        &t.agent(Harness::Codex, None),
+        &["connect-tcp", &other.to_string()],
+    );
     denied(&req, &["bind-tcp", "0"]);
     // Decision 6a: `listen` on an unbound socket would bind an ephemeral port without passing
     // Landlock's `bind` check (observed through ABI 8); the seccomp filter refuses `listen`.
