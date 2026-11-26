@@ -118,6 +118,13 @@ for (const mode of [false, true]) {
     const r = await rule(mode, {}, "codex");
     expect(inventory(r, hostEnv()).ids.has(hostEnv().fileId(source)!.key)).toBe(f.walk === "whole");
   });
+  // A nested entry (#793: `.tmp/plugins/`) classifies its parent's subfolder; any other is walked.
+  for (const [name, f] of Object.entries(CODEX_SUBFOLDERS)) for (const [sub, g] of Object.entries(f.sub === undefined ? {} : { ...f.sub, "a-future-folder": { walk: "whole" as const, why: "unclassified", cite: "-" } })) test(`table: Codex ${name}/${sub}/ is ${g.walk} (${mode})`, async () => {
+    const source = put(join(home, ".codex", name, sub, "x.json")); const loose = put(join(home, ".codex", name, "loose.json"));
+    const r = await rule(mode, {}, "codex"); const ids = inventory(r, hostEnv()).ids;
+    expect(ids.has(hostEnv().fileId(source)!.key)).toBe(g.walk === "whole");
+    expect(ids.has(hostEnv().fileId(loose)!.key)).toBe(true);
+  });
 }
 test("the default ~/.claude/ide is the CLI's too when CLAUDE_CONFIG_DIR is set (2.1.321 zTr), confined", async () => {
   const dir = join(home, "custom-claude"); const source = put(join(cfg, "ide", "1.lock"));

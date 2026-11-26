@@ -3,13 +3,13 @@
 //!
 //! Client ops: `asset.add`, `item.insert`, `item.trim`, `item.delete`, `item.slip`,
 //! `item.split`, `item.move`, `item.slide`, `item.link`, `item.unlink`, `transition.set`,
-//! `transition.remove`, `track.add|remove|move|set`, `timeline.add|set|remove`,
+//! `transition.remove`, `track.add|remove|move|set|closeRange`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
 //! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove|setSafeArea`,
 //! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
-//! `timeline.restore`, `effect.restore`, `keyframe.restore`, `caption.setWords`, and `item.trim` in `strict` mode
+//! `timeline.restore`, `track.openRange`, `effect.restore`, `keyframe.restore`, `caption.setWords`, and `item.trim` in `strict` mode
 //! or `alone`, `item.slide` with `sides`, `item.link` with a literal id); clients sending them
 //! get `INVALID_OP`.
 //!
@@ -82,7 +82,9 @@ mod timeline_remove;
 mod timeline_restore;
 mod timeline_set;
 mod track_add;
+mod track_close_range;
 mod track_move;
+mod track_open_range;
 mod track_remove;
 mod track_restore;
 mod track_set;
@@ -128,7 +130,9 @@ pub use timeline_remove::TimelineRemove;
 pub use timeline_restore::TimelineRestore;
 pub use timeline_set::TimelineSet;
 pub use track_add::TrackAdd;
+pub use track_close_range::TrackCloseRange;
 pub use track_move::TrackMove;
+pub use track_open_range::TrackOpenRange;
 pub use track_remove::TrackRemove;
 pub use track_restore::TrackRestore;
 pub use track_set::TrackSet;

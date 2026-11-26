@@ -247,6 +247,19 @@
       ],
       "type": "object"
     },
+    "CopyleftNotAccepted": {
+      "additionalProperties": false,
+      "description": "`COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft\nlicence (`spdx`).",
+      "properties": {
+        "spdx": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "spdx"
+      ],
+      "type": "object"
+    },
     "EditTooNew": {
       "additionalProperties": false,
       "description": "`EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step\nahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not\nfinal: the client stays writable, and its edits that use nothing new are committed at the\nserver's version. The fix is to update the server.",
@@ -367,6 +380,135 @@
       ],
       "type": "object"
     },
+    "ManifestProblem": {
+      "additionalProperties": false,
+      "description": "One violation of a validation report (`fin-plugin-api::Invalid`), carried in `errors` or\n`problems`: its code, message and that code's details; `class` is the server's wire stamp\n(#323 Task 3b), which reaches nested errors.",
+      "properties": {
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "details": true,
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "details"
+      ],
+      "type": "object"
+    },
+    "ManifestTooLarge": {
+      "additionalProperties": false,
+      "description": "`MANIFEST_TOO_LARGE` (8A): the manifest is `bytes` long, over `max` (256 KiB).",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bytes",
+        "max"
+      ],
+      "type": "object"
+    },
+    "ModelLicenceRefused": {
+      "additionalProperties": false,
+      "description": "`MODEL_LICENCE_REFUSED` (8C Decision 9): a bundled plugin's `model` is licensed `license`,\nwhich is not on the model licence list; `path` points at it in the manifest.",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "license": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "model",
+        "license"
+      ],
+      "type": "object"
+    },
     "MountCacheUnsafe": {
       "additionalProperties": false,
       "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
@@ -432,6 +574,50 @@
       ],
       "type": "string"
     },
+    "PackageTooLarge": {
+      "additionalProperties": false,
+      "description": "`PACKAGE_TOO_LARGE` (8A Task 2): the package has `got` of `reason` (bytes, files, …), over\nits `limit`.",
+      "properties": {
+        "got": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "limit",
+        "got"
+      ],
+      "type": "object"
+    },
+    "PackageUnsafe": {
+      "additionalProperties": false,
+      "description": "`PACKAGE_UNSAFE` (8A Task 2): archive `entry` is unsafe for `reason` (a link, an absolute or\nescaping name, a device). The entry name can look like a path, so a caller who may not see\nlocations gets it without.",
+      "properties": {
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "PendingFull": {
       "additionalProperties": false,
       "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586).",
@@ -468,6 +654,108 @@
         "records"
       ],
       "type": "string"
+    },
+    "PlanExpired": {
+      "additionalProperties": false,
+      "description": "`PLAN_EXPIRED` (8A Task 9b): `reason` `missing` (gone, used or never made), `expired` (at\n`expiresAt`, Unix ms) or `beforeStart` (made before the server started).",
+      "properties": {
+        "expiresAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "PluginAlreadyInstalled": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_ALREADY_INSTALLED` (8A Task 9b): the plan's `version` is the `installed` one, or an\nupdate was not asked for; a bundled `id` installed from elsewhere; a refill whose registry\npackage changed (`reason: treeChanged`).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginAuthorityRetired": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_AUTHORITY_RETIRED` (sp8b Task 7): always `retryable: true`.",
+      "properties": {
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "retryable"
+      ],
+      "type": "object"
+    },
+    "PluginBundled": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_BUNDLED` (8A Task 9b): bundled plugin `id` updates with the app and cannot be\nremoved.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginBundledMismatch": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_BUNDLED_MISMATCH` (8A Task 12c): a bundled plugin's files are not what the app was\nbuilt with (`reason: treeHash`, at staging), or the bundled `id`'s `version` was revoked for\nit (a content read).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "PluginCommandRenamed": {
       "additionalProperties": false,
@@ -528,6 +816,180 @@
       ],
       "type": "object"
     },
+    "PluginContributionUnsupported": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_CONTRIBUTION_UNSUPPORTED` (8A Task 3): a contribution `kind` this host does not\nconsume (`hostApi`, and the `feature` id that would), or a code plugin's `models` in\ndeveloper mode (`plugin`).",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hostApi": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PluginCrashLoop": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is\nstopped until its owner enables it.",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "PluginDisabled": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_DISABLED`: plugin `id` (a content read) or `plugin` (a run) is disabled.",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginDowngradeRefused": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_DOWNGRADE_REFUSED` (8A Task 9b): `version` is older than the `installed` one and\nthe downgrade was not allowed for that exact version; a downgrade of `id` that names no\nversion (`reason: noVersion`).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginHostApi": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_HOST_API` (#428, #742): the package's `hostApi` range (`wanted`) does not admit this\n`host`'s API, or it requires feature ids the host lacks (`missing`, sorted). Exactly\n`fin-plugin-api::Incompatible`, with the validator's relay keys.",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "missing": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "wanted": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "wanted",
+        "host"
+      ],
+      "type": "object"
+    },
     "PluginHostTooOld": {
       "additionalProperties": false,
       "description": "`PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host\ncannot use, refused before the download; the fix is to update Finisher.",
@@ -552,6 +1014,788 @@
         "id",
         "version",
         "keys"
+      ],
+      "type": "object"
+    },
+    "PluginManifestInvalid": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON\npointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the\nhost's own refusals (a command's args schema that does not compile, a store folder's manifest\ngone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.",
+      "properties": {
+        "admits": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "description": "An args or artifact schema's problem: where in the schema (`at`) and which (`problem`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "class": {
+          "description": "The licence's class (`fin-plugin-api::LicenceClass`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "event": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "field": {
+          "description": "`metadataMismatch`: the signed field the package disagrees with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "A package file the rule is about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hook": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Developer mode's `devPublisherRequired`: the id the manifest gives.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "A message key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "An analyzer's artifact kind.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "license": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "A template, alias or command name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needs": {
+          "description": "`hostApiTooLow`: the host API the features need and the lowest one the range admits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "The pointer of the name an alias collides with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "A JSON pointer into the manifest (`\"\"`: the manifest itself).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "A font catalog that does not merge: the catalog's rule and the entry it is about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "`versionMismatch`: the version asked for; the host's refusal: the plugin's version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginNodeVersion": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_NODE_VERSION` (#535): the plugin's Node range (`wanted`) does not admit the `node`\nthis host runs plugins on (`fin-plugin-api::NodeExcluded`).",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "node": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "wanted": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "wanted",
+        "node"
+      ],
+      "type": "object"
+    },
+    "PluginNotFound": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`\n(`version`) in `registryId`, or no trusted `target`; a request names no plugin (`reason`:\n`noVia`, `noVersion`, `pluginId`, `notBundled`, or a plugin id's parse error); a plugin's\nfolder or store package is gone (`plugin`, `reason`: `devDir`, `storeDir`, `manifest`; `path`\nfor developer mode); a job names a `version` that is not the `installed` one; a command\n`name` no enabled plugin serves (`fin` adds the commands or plugin ids `available`).",
+      "properties": {
+        "available": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registryId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginNotInstalled": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_NOT_INSTALLED` (8A Task 9b): nothing installed under `id`, or a removal or content\nread whose `reason` (`id`, `version`, `dir`) does not name an installed package.",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginPlatform": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_PLATFORM` (#481): the package's `platforms` (sorted, once each; a registry's may hold\none this host does not know) do not include this host's `platform`; the host's run of a code\nplugin with no executable for it names the `plugin` instead of `platforms`.",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "platform": {
+          "type": "string"
+        },
+        "platforms": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "type": "object"
+    },
+    "PluginRevoked": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_REVOKED` (8A Task 9b): a version a signed advisory revoked (`id`, `version`), or a\nrunning plugin stopped for it (`plugin`).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginRuntimeUnavailable": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_RUNTIME_UNAVAILABLE`: no runtime for this plugin here. A code plugin (`id`, `kind:\ncode`) on a server without one; a plugin that is not a code plugin or names a `runtime` this\nhost does not run (`plugin`, `reason: notCode`); a folder `path` Node's permission flags\ncannot take (`reason: pathCharacter`, `runtime: node`); a retired process holding its\ntemporary directory (`reason: tmpInUse`); a server that serves no plugin calls (`method`) or\ncommands (`{}`). `fin-plugin test` adds why it cannot start one (`reason`, `need`, `exec`).",
+      "properties": {
+        "exec": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "need": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runtime": {
+          "description": "The manifest's runtime type; `null` when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginTxInvalid": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_TX_INVALID` (sp8b Task 9): the transaction command `name` returned is refused, with\nfin-core's refusals as `problems` (each an error: `{code, message, details}`); inside them,\nfin-core's own `PLUGIN_TX_INVALID` names the `reason` (`absolutePath`, `readOnlyCommand`) and\nthe `op` index, never the path.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/TxProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PreviewStalled": {
+      "additionalProperties": false,
+      "description": "`PREVIEW_STALLED` (6F Global Constraints, Decision 14): the browser preview's video or audio\ncould not keep up (the audio rings ran dry, more read cursors than span slots, a source still\nbeing made or unreadable). A notice the engine raises, never thrown: the scheduler holds video\nrather than play silence silently.",
+      "properties": {
+        "asset": {
+          "description": "The asset, when one is to blame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "description": "The code of the failure behind it (`source`, `read`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "The item that is silent (`cursors`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job making the asset's audio (`making`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "millis": {
+          "description": "How long it stalled, in milliseconds (0 when not measured).",
+          "format": "double",
+          "type": "number"
+        },
+        "reason": {
+          "description": "Why: audio's `underrun`, `cursors`, `making`, `source` or `read`; video's `decoders`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "what": {
+          "description": "`video` or `audio`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "millis"
+      ],
+      "type": "object"
+    },
+    "RegistryAmbiguous": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was\ninstalled from has another root now (`reason: rootChanged`).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registries": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "registry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "RegistryExists": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_EXISTS`: a registry `id` is added already; the editor's folder holds one (`{}`).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RegistryInvalid": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_INVALID`: a registry whose metadata or files break a rule, by `reason` (`parse`\nof `role`, `tooLarge` over `max` at `path`, `tooManyRoots`, `tooManyDelegations`, `badPath`,\n`layout`, `custom` and `package` of `target`, `advisories` of `target` and its `field`,\n`config`, `freshness`, `id`, `noRoot`, `rootSha256`, `trustStore`, `inUse` by registry `id`,\n…). Every key is optional: `registry.list` names a registry it cannot open with\n`{id, code, message}` only, which reads as `{}`.",
+      "properties": {
+        "field": {
+          "description": "The advisory's field; `null` when the file does not parse.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RegistryNotFound": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_NOT_FOUND`: no registry `id`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "RegistryStale": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_STALE` (a warning): `role`'s metadata expired `days` ago, within the relaxed\npolicy's `maxStaleDays`; in `fin plugin ls`, `plugin`'s `registry` is `days` past its expiry.",
+      "properties": {
+        "days": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "maxStaleDays": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "days"
+      ],
+      "type": "object"
+    },
+    "RegistryUnreachable": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_UNREACHABLE`: the registry's file `path` is missing (`reason: notFound`) or\ncannot be read (`reason`: the transport's words).",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "description": "The role being fetched, when a transport error is wrapped in a TUF one\n(`fin-registry` `tuf/error.rs` adds it to whatever the inner error maps to).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RegistryUntrusted": {
+      "additionalProperties": false,
+      "description": "`REGISTRY_UNTRUSTED`: the root's SHA-256 is `got`, not the pinned `expected`.",
+      "properties": {
+        "expected": {
+          "type": "string"
+        },
+        "got": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expected",
+        "got"
       ],
       "type": "object"
     },
@@ -697,6 +1941,226 @@
       "required": [
         "serverSchema",
         "clientSchema"
+      ],
+      "type": "object"
+    },
+    "ThirdPartyCodeNotAccepted": {
+      "additionalProperties": false,
+      "description": "`THIRD_PARTY_CODE_NOT_ACCEPTED` (8A Task 9b): a plan of third-party code that runs\nunconfined (`confined: false`) approved without accepting it.",
+      "properties": {
+        "confined": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "confined"
+      ],
+      "type": "object"
+    },
+    "TooManyPlans": {
+      "additionalProperties": false,
+      "description": "`TOO_MANY_PLANS` (8A Task 9b): the principal's kind may hold `limit` open plans.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
+    "TooManySuggestions": {
+      "additionalProperties": false,
+      "description": "`TOO_MANY_SUGGESTIONS` (8A Task 12a): the principal's kind may hold `limit` suggestions per\nproject.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
+    "TufDelegation": {
+      "additionalProperties": false,
+      "description": "`TUF_DELEGATION`: delegated `role` breaks the registry's delegation rules, or lists `target`\noutside its path.",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "TufExpired": {
+      "additionalProperties": false,
+      "description": "`TUF_EXPIRED`: `role`'s metadata expired; past the freshness policy, `days` ago (and\n`maxStaleDays`, the relaxed policy's allowance).",
+      "properties": {
+        "days": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxStaleDays": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "TufRollback": {
+      "additionalProperties": false,
+      "description": "`TUF_ROLLBACK`: `role`'s version `got` is older than the `trusted` one, or not the one its\nparent names (`reason: mixAndMatch`); a role the snapshot no longer lists (`reason:\nroleMissing`, no versions).",
+      "properties": {
+        "got": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "trusted": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "TufSignature": {
+      "additionalProperties": false,
+      "description": "`TUF_SIGNATURE`: `role`'s metadata has no valid signature.",
+      "properties": {
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "TufTargetMismatch": {
+      "additionalProperties": false,
+      "description": "`TUF_TARGET_MISMATCH`: `target` (a metadata file of `role` when the transport found it)\ndoes not match its signed `reason` (`hash`, `length`).",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "TufThreshold": {
+      "additionalProperties": false,
+      "description": "`TUF_THRESHOLD`: `role` has `valid` valid signatures, `threshold` needed.",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "threshold": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "valid": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "role",
+        "threshold",
+        "valid"
+      ],
+      "type": "object"
+    },
+    "TxProblem": {
+      "additionalProperties": false,
+      "description": "One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,\nfix?, class?}` (`class`: the server's wire stamp, #323 Task 3b, which reaches nested errors).",
+      "properties": {
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "default": null
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
       ],
       "type": "object"
     },
@@ -1467,8 +2931,7 @@
       "class": "denied",
       "code": "COPYLEFT_NOT_ACCEPTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/CopyleftNotAccepted"
       },
       "feature": "plugins"
     },
@@ -2686,8 +4149,7 @@
       "class": "usage",
       "code": "MANIFEST_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ManifestTooLarge"
       },
       "feature": "plugins"
     },
@@ -2794,8 +4256,7 @@
       "class": "internal",
       "code": "MODEL_LICENCE_REFUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ModelLicenceRefused"
       },
       "feature": "plugins"
     },
@@ -2991,8 +4452,7 @@
       "class": "validation",
       "code": "PACKAGE_TOO_LARGE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PackageTooLarge"
       },
       "feature": "plugins"
     },
@@ -3000,8 +4460,7 @@
       "class": "validation",
       "code": "PACKAGE_UNSAFE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PackageUnsafe"
       },
       "feature": "plugins"
     },
@@ -3143,8 +4602,7 @@
       "class": "validation",
       "code": "PLAN_EXPIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PlanExpired"
       },
       "feature": "plugins"
     },
@@ -3170,8 +4628,7 @@
       "class": "validation",
       "code": "PLUGIN_ALREADY_INSTALLED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginAlreadyInstalled"
       },
       "feature": "plugins"
     },
@@ -3179,8 +4636,7 @@
       "class": "unavailable",
       "code": "PLUGIN_AUTHORITY_RETIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginAuthorityRetired"
       },
       "feature": "plugins"
     },
@@ -3188,8 +4644,7 @@
       "class": "validation",
       "code": "PLUGIN_BUNDLED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginBundled"
       },
       "feature": "plugins"
     },
@@ -3197,8 +4652,7 @@
       "class": "denied",
       "code": "PLUGIN_BUNDLED_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginBundledMismatch"
       },
       "feature": "plugins"
     },
@@ -3240,8 +4694,7 @@
       "class": "validation",
       "code": "PLUGIN_CONTRIBUTION_UNSUPPORTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginContributionUnsupported"
       },
       "feature": "plugins"
     },
@@ -3258,8 +4711,7 @@
       "class": "unavailable",
       "code": "PLUGIN_CRASH_LOOP",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginCrashLoop"
       },
       "feature": "plugins"
     },
@@ -3267,8 +4719,7 @@
       "class": "unavailable",
       "code": "PLUGIN_DISABLED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginDisabled"
       },
       "feature": "plugins"
     },
@@ -3276,8 +4727,7 @@
       "class": "validation",
       "code": "PLUGIN_DOWNGRADE_REFUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginDowngradeRefused"
       },
       "feature": "plugins"
     },
@@ -3285,8 +4735,7 @@
       "class": "validation",
       "code": "PLUGIN_HOST_API",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginHostApi"
       },
       "feature": "plugins"
     },
@@ -3302,8 +4751,7 @@
       "class": "validation",
       "code": "PLUGIN_MANIFEST_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginManifestInvalid"
       },
       "feature": "plugins"
     },
@@ -3311,8 +4759,7 @@
       "class": "validation",
       "code": "PLUGIN_NODE_VERSION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginNodeVersion"
       },
       "feature": "plugins"
     },
@@ -3320,8 +4767,7 @@
       "class": "validation",
       "code": "PLUGIN_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginNotFound"
       },
       "feature": "plugins"
     },
@@ -3329,8 +4775,7 @@
       "class": "validation",
       "code": "PLUGIN_NOT_INSTALLED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginNotInstalled"
       },
       "feature": "plugins"
     },
@@ -3356,8 +4801,7 @@
       "class": "validation",
       "code": "PLUGIN_PLATFORM",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginPlatform"
       },
       "feature": "plugins"
     },
@@ -3374,8 +4818,7 @@
       "class": "denied",
       "code": "PLUGIN_REVOKED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginRevoked"
       },
       "feature": "plugins"
     },
@@ -3383,8 +4826,7 @@
       "class": "unavailable",
       "code": "PLUGIN_RUNTIME_UNAVAILABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginRuntimeUnavailable"
       },
       "feature": "plugins"
     },
@@ -3401,8 +4843,7 @@
       "class": "validation",
       "code": "PLUGIN_TX_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/PluginTxInvalid"
       },
       "feature": "plugins"
     },
@@ -3430,6 +4871,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "PREVIEW_STALLED",
+      "details": {
+        "$ref": "#/$defs/PreviewStalled"
       },
       "feature": "media"
     },
@@ -3698,8 +5147,7 @@
       "class": "usage",
       "code": "REGISTRY_AMBIGUOUS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryAmbiguous"
       },
       "feature": "registry"
     },
@@ -3707,8 +5155,7 @@
       "class": "conflict",
       "code": "REGISTRY_EXISTS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryExists"
       },
       "feature": "registry"
     },
@@ -3716,8 +5163,7 @@
       "class": "validation",
       "code": "REGISTRY_INVALID",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryInvalid"
       },
       "feature": "registry"
     },
@@ -3725,8 +5171,7 @@
       "class": "validation",
       "code": "REGISTRY_NOT_FOUND",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryNotFound"
       },
       "feature": "registry"
     },
@@ -3734,8 +5179,7 @@
       "class": "unavailable",
       "code": "REGISTRY_STALE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryStale"
       },
       "feature": "registry"
     },
@@ -3743,8 +5187,7 @@
       "class": "unavailable",
       "code": "REGISTRY_UNREACHABLE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryUnreachable"
       },
       "feature": "registry"
     },
@@ -3752,8 +5195,7 @@
       "class": "denied",
       "code": "REGISTRY_UNTRUSTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/RegistryUntrusted"
       },
       "feature": "registry"
     },
@@ -4512,8 +5954,7 @@
       "class": "denied",
       "code": "THIRD_PARTY_CODE_NOT_ACCEPTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/ThirdPartyCodeNotAccepted"
       },
       "feature": "plugins"
     },
@@ -4620,8 +6061,7 @@
       "class": "unavailable",
       "code": "TOO_MANY_PLANS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TooManyPlans"
       },
       "feature": "plugins"
     },
@@ -4629,8 +6069,7 @@
       "class": "unavailable",
       "code": "TOO_MANY_SUGGESTIONS",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TooManySuggestions"
       },
       "feature": "plugins"
     },
@@ -4701,8 +6140,7 @@
       "class": "denied",
       "code": "TUF_DELEGATION",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TufDelegation"
       },
       "feature": "registry"
     },
@@ -4710,8 +6148,7 @@
       "class": "denied",
       "code": "TUF_EXPIRED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TufExpired"
       },
       "feature": "registry"
     },
@@ -4719,8 +6156,7 @@
       "class": "denied",
       "code": "TUF_ROLLBACK",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TufRollback"
       },
       "feature": "registry"
     },
@@ -4728,8 +6164,7 @@
       "class": "denied",
       "code": "TUF_SIGNATURE",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TufSignature"
       },
       "feature": "registry"
     },
@@ -4737,8 +6172,7 @@
       "class": "denied",
       "code": "TUF_TARGET_MISMATCH",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TufTargetMismatch"
       },
       "feature": "registry"
     },
@@ -4746,8 +6180,7 @@
       "class": "denied",
       "code": "TUF_THRESHOLD",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/TufThreshold"
       },
       "feature": "registry"
     },

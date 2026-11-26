@@ -59,7 +59,9 @@ pub use transition_kind::{
 /// D40; a breaking step, arch D39), the `generator` item kind, and a transition's open `kind`
 /// name and `params` (arch D47, #314). 10: a caption style's copied `safeArea` and its
 /// `origin`, `style.add`'s `safeArea` and `origin`, and the `style.setSafeArea` op (arch D48,
-/// #316; an additive step, arch D39).
+/// #316; an additive step, arch D39). 11: the `track.closeRange` op and its internal inverse
+/// `track.openRange` (#724; a breaking step, arch D39: the op moves and trims items older
+/// readers know).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
@@ -69,7 +71,7 @@ pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
 
 /// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
 /// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
-pub const REAL_SCHEMA_VERSION: u32 = 10;
+pub const REAL_SCHEMA_VERSION: u32 = 11;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.

@@ -1,5 +1,5 @@
 //! `LEASE_TAKEOVER_REFUSED`, with `details.reason` and a fix per reason (see
-//! [`super::Contender::takeover`]).
+//! [`super::branch::BranchContender::takeover`]).
 
 use fin_core::CoreError;
 use serde_json::json;

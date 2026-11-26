@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 use super::clock::unix_ms;
 use super::names;
@@ -55,19 +56,61 @@ pub fn list(dir: &Path) -> io::Result<Vec<ClaimFile>> {
 
 /// [`list`] of `claims` in `dir` (`leases/` for a branch's: only that branch's claims).
 pub fn list_in(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
-    let found = retried(|| list_once(dir, &|n| claims.parse(n).map(|e| ((), e))))?;
+    let found = retried(|| {
+        list_once(dir, &|n| claims.parse(n).map(|e| ((), e)), &|keep| {
+            entries_at(dir, keep)
+        })
+    })?;
     Ok(found.into_iter().map(|((), c)| c).collect())
+}
+
+/// [`list_in`] of the directory `entries` lists (the names `keep` takes, each with its mtime):
+/// a directory read through a handle (`super::folder`). `dir` is its path, for the test hooks.
+pub(super) fn list_by(dir: &Path, claims: Claims, entries: &Entries) -> io::Result<Vec<ClaimFile>> {
+    let found = retried(|| list_once(dir, &|n| claims.parse(n).map(|e| ((), e)), entries))?;
+    Ok(found.into_iter().map(|((), c)| c).collect())
+}
+
+/// A directory's names that the filter takes, each with its mtime (`None`: not read).
+pub(super) type Entries<'a> =
+    dyn Fn(&dyn Fn(&str) -> bool) -> io::Result<Vec<(String, Option<SystemTime>)>> + 'a;
+
+/// [`Entries`] of the directory at `dir`: on Linux each mtime asked of the server
+/// ([`ClaimFile::server_ms`]), elsewhere from the listing.
+fn entries_at(
+    dir: &Path,
+    keep: &dyn Fn(&str) -> bool,
+) -> io::Result<Vec<(String, Option<SystemTime>)>> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let Some(name) = e
+            .file_name()
+            .to_str()
+            .filter(|n| keep(n))
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        #[cfg(target_os = "linux")]
+        let mtime = fs::File::open(e.path())
+            .and_then(|f| fsio::modified_on_server(&f))
+            .ok();
+        #[cfg(not(target_os = "linux"))]
+        let mtime = e.metadata().and_then(|m| m.modified()).ok();
+        out.push((name, mtime));
+    }
+    Ok(out)
 }
 
 /// Every branch's claims in `leases/` `dir`, by branch, from one listing (the shared fence
 /// pass, spec 4 §4.9.3 step 2), each branch's by epoch.
 pub fn list_branches(dir: &Path) -> io::Result<BTreeMap<String, Vec<ClaimFile>>> {
-    let found = retried(|| {
-        list_once(dir, &|n| match names::parse_leases_entry(n) {
-            Some(names::LeaseFile::Claim(b, e)) => Some((b, e)),
-            _ => None,
-        })
-    })?;
+    let parse = |n: &str| match names::parse_leases_entry(n) {
+        Some(names::LeaseFile::Claim(b, e)) => Some((b, e)),
+        _ => None,
+    };
+    let found = retried(|| list_once(dir, &parse, &|keep| entries_at(dir, keep)))?;
     let mut out: BTreeMap<String, Vec<ClaimFile>> = BTreeMap::new();
     for (b, c) in found {
         out.entry(b).or_default().push(c);
@@ -89,11 +132,12 @@ fn retried<T>(list: impl Fn() -> io::Result<T>) -> io::Result<T> {
     }
 }
 
-/// One listing of `dir`: the claims `parse` names (a key and the epoch), sorted by key and
-/// epoch.
+/// One listing of `dir` (its entries from `entries`): the claims `parse` names (a key and the
+/// epoch), sorted by key and epoch.
 fn list_once<K: Ord>(
     dir: &Path,
     parse: &dyn Fn(&str) -> Option<(K, u64)>,
+    entries: &Entries,
 ) -> io::Result<Vec<(K, ClaimFile)>> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(kind) = hook(dir, |h| {
@@ -102,18 +146,13 @@ fn list_once<K: Ord>(
     }) {
         return Err(io::Error::new(kind, "injected listing failure"));
     }
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = dir;
     let mut out = vec![];
-    for e in fs::read_dir(dir)? {
-        let e = e?;
-        let Some((key, epoch)) = e.file_name().to_str().and_then(parse) else {
+    for (name, mtime) in entries(&|n| parse(n).is_some())? {
+        let Some((key, epoch)) = parse(&name) else {
             continue;
         };
-        #[cfg(target_os = "linux")]
-        let mtime = fs::File::open(e.path())
-            .and_then(|f| fsio::modified_on_server(&f))
-            .ok();
-        #[cfg(not(target_os = "linux"))]
-        let mtime = e.metadata().and_then(|m| m.modified()).ok();
         #[cfg(any(test, feature = "test-hooks"))]
         if hidden(dir, mtime) {
             continue;
@@ -186,7 +225,7 @@ fn hidden(dir: &Path, mtime: Option<std::time::SystemTime>) -> bool {
     mtime.is_none_or(|t| t.elapsed().map_or(true, |age| age < lag))
 }
 
-/// What [`claim_next`] got.
+/// What [`claim_next_in`] got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Claimed {
     pub epoch: u64,
@@ -200,44 +239,21 @@ pub struct Claimed {
 /// lease.
 ///
 /// Transient errors ([`fsio::is_transient`]) are retried as listings are. On Windows that
-/// covers a name still pending deletion (a claimant that backed off, or `remove_below`,
+/// covers a name still pending deletion (a claimant that backed off, or `remove_below_in`,
 /// deleting it while a handle is open), whose `create_new` fails with `ERROR_ACCESS_DENIED`
 /// rather than `AlreadyExists`. Every attempt is a `create_new` of that one name, which the
 /// file server decides, so retrying never gives the name two owners: once the delete is done
 /// one claimant creates it and any other gets `AlreadyExists`. Still failing after the
 /// retries is an error, and the caller tries again on its next attempt.
 ///
-/// Never adopts a claim it finds taken ([`claim_next_with`] does, under the server-data lock).
-pub fn claim_next(dir: &Path, base: u64, server_id: &str) -> io::Result<Claimed> {
-    claim_next_in(dir, Claims::Project, base, server_id)
-}
-
-/// [`claim_next`] among `claims` in `dir` (`leases/` for a branch's), writing `server_id` (a
-/// branch claim's is the device hash). Never adopts a claim it finds taken.
+/// Among `claims` in `dir` (`leases/` for a branch's), writing `server_id` (a branch claim's is
+/// the device hash). Never adopts a claim it finds taken, even one naming us (a create that
+/// landed with a lost reply, #57: backed off from, it goes stale).
 pub fn claim_next_in(
     dir: &Path,
     claims: Claims,
     base: u64,
     server_id: &str,
-) -> io::Result<Claimed> {
-    claim_next_with(dir, claims, base, server_id, false)
-}
-
-/// [`claim_next_in`]. A `create_new` can land and still report a transient error (a lost reply,
-/// #57): the retry then finds the name taken. With `adopt_own`, a name holding our server id
-/// is that earlier attempt's claim, and it is ours: kept, not backed off from (an orphan claim
-/// of ours would hold every acquisition off for 45 s). The caller passes `adopt_own` only while
-/// the server-data lock proves no other acquisition under our id runs (`super::server_lock`:
-/// held, on local server data), in this process or another of this server data (the lease
-/// registry does not serialise acquisitions in progress; the lock does). Two live servers
-/// sharing an id are refused as `SERVER_ID_SHARED` (`authority` docs, the invariant stage 3
-/// keeps).
-pub(crate) fn claim_next_with(
-    dir: &Path,
-    claims: Claims,
-    base: u64,
-    server_id: &str,
-    adopt_own: bool,
 ) -> io::Result<Claimed> {
     let epoch = base + 1;
     if epoch > MAX_EPOCH {
@@ -252,14 +268,6 @@ pub(crate) fn claim_next_with(
             Err(e) if attempt < fsio::RETRIES && fsio::is_transient(&e) => {
                 attempt += 1;
                 std::thread::sleep(fsio::RETRY_DELAY);
-            }
-            Err(e)
-                if adopt_own
-                    && attempt > 0
-                    && e.kind() == io::ErrorKind::AlreadyExists
-                    && owner_in(dir, claims, epoch).as_deref() == Some(server_id) =>
-            {
-                return Ok(Claimed { epoch });
             }
             result => return result.map(|()| Claimed { epoch }),
         }
@@ -292,11 +300,6 @@ fn create(dir: &Path, path: &Path, server_id: &str) -> io::Result<()> {
     result
 }
 
-/// Who wrote claim `epoch`, if readable.
-pub fn owner(dir: &Path, epoch: u64) -> Option<String> {
-    owner_in(dir, Claims::Project, epoch)
-}
-
 /// Who wrote claim `epoch` among `claims` in `dir`, if readable.
 pub fn owner_in(dir: &Path, claims: Claims, epoch: u64) -> Option<String> {
     let bytes = fsio::read_uncached_once(&dir.join(claims.name(epoch))).ok()?;
@@ -305,12 +308,8 @@ pub fn owner_in(dir: &Path, claims: Claims, epoch: u64) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// Removes our own claim `epoch` (an acquisition that backed off). Best effort.
-pub fn remove(dir: &Path, epoch: u64) {
-    remove_in(dir, Claims::Project, epoch);
-}
-
-/// [`remove`] among `claims` in `dir`.
+/// Removes our own claim `epoch` among `claims` in `dir` (an acquisition that backed off).
+/// Best effort.
 pub fn remove_in(dir: &Path, claims: Claims, epoch: u64) {
     #[cfg(any(test, feature = "test-hooks"))]
     if hook(dir, |h| h.keep_backed_off) {
@@ -322,14 +321,9 @@ pub fn remove_in(dir: &Path, claims: Claims, epoch: u64) {
     let _ = fs::remove_file(dir.join(claims.name(epoch)));
 }
 
-/// Removes every claim below `epoch`, so a missing `lease.json` beside an old claim does not
-/// read as "held" forever. Best effort: what fails is retried after the next acquisition.
-pub fn remove_below(dir: &Path, epoch: u64) {
-    remove_below_in(dir, Claims::Project, epoch);
-}
-
-/// [`remove_below`] among `claims` in `dir`: a branch's acquisition removes only its own
-/// branch's older claims.
+/// Removes every claim below `epoch` among `claims` in `dir`, so a missing record beside an old
+/// claim does not read as "held" forever: a branch's acquisition removes only its own branch's
+/// older claims. Best effort: what fails is retried after the next acquisition.
 pub fn remove_below_in(dir: &Path, claims: Claims, epoch: u64) {
     for c in list_in(dir, claims).unwrap_or_default() {
         if c.epoch < epoch && crate::reserved::no_links(dir).is_ok() {
@@ -338,20 +332,9 @@ pub fn remove_below_in(dir: &Path, claims: Claims, epoch: u64) {
     }
 }
 
-/// The highest epoch in a segment name under `<dir>/segments/*/` (0 if none or unreadable).
-/// With every lease file gone (deleted, or a damaged record whose claims were removed), the
-/// segments still carry the epochs used, so a new one never repeats them.
-pub(super) fn highest_segment_epoch(dir: &Path) -> u64 {
-    crate::reserved::subdirs(&dir.join("segments"))
-        .into_iter()
-        // The project lease's fallback reads what it can (unchanged until plan Task 5a).
-        .map(|b| highest_in(&b).unwrap_or(0))
-        .max()
-        .unwrap_or(0)
-}
-
-/// [`highest_segment_epoch`] of branch `branch` alone: `<dir>/segments/<branch>/` (spec 4
-/// §4.9.3: epochs are per branch), by the store's floor rules (`SegmentStore`'s
+/// The highest epoch in a segment name of branch `branch`: `<dir>/segments/<branch>/` (spec 4
+/// §4.9.3: epochs are per branch; with every lease file gone, the segments still carry the
+/// epochs used, so a new one never repeats them), by the store's floor rules (`SegmentStore`'s
 /// `highest_branch_segment_epoch`): a directory that is not there, or a link where it
 /// belongs, reads 0; a listing that fails or is cut short is an error, so no claim is made
 /// below an epoch the branch already used. The fallback of a branch contender asked without
