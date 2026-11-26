@@ -3,7 +3,8 @@
 //! read timeout 30 s. `https` only, except plain `http` to loopback in `test-hooks` builds
 //! when asked (fonts only).
 //!
-//! **Proxies** (fonts only; a [`ModelPolicy`] goes direct) are `ureq::Proxy::try_from_env`'s:
+//! **Proxies** for fonts are `ureq::Proxy::try_from_env`'s (a [`ModelPolicy`] has its own,
+//! [`crate::proxy`]: a `CONNECT` tunnel to the checked address):
 //! - the first of `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` (and their lowercase forms) that
 //!   parses is used for every request, so `ALL_PROXY` wins over `HTTPS_PROXY`; `NO_PROXY`
 //!   (exact hosts, `*.x`, `.x`, `*`) bypasses it. An HTTP proxy is used with `CONNECT`;
@@ -19,9 +20,11 @@ use std::time::Duration;
 
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::resolver::DefaultResolver;
-use ureq::unversioned::transport::DefaultConnector;
+use ureq::unversioned::transport::{Connector, DefaultConnector, RustlsConnector, TcpConnector};
 
 use crate::policy::{AddressRefused, MAX_REDIRECTS, ModelPolicy, PolicyResolver, join};
+use crate::proxy::tunnel::{ProxyFailed, TunnelConnector};
+use crate::proxy::{Proxies, ProxySettings};
 use crate::{Failure, is_loopback_http};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,7 +48,8 @@ pub struct HttpOptions {
     pub user_agent: String,
     /// Plain `http` to loopback; honoured only in `test-hooks` builds and without a policy.
     pub allow_loopback_http: bool,
-    /// Proxies from the environment (and the Windows system proxy); ignored under a policy.
+    /// Proxies from the environment (and the Windows system proxy) for fonts; ignored under a
+    /// policy, whose `proxies` decide.
     pub proxy_from_env: bool,
     /// The model fetch policy; `None` for fonts.
     pub policy: Option<ModelPolicy>,
@@ -55,6 +59,8 @@ pub struct Http {
     agent: ureq::Agent,
     allow_loopback_http: bool,
     policy: Option<ModelPolicy>,
+    /// A model policy's proxy setting that could not be read: every fetch fails with it.
+    proxy_error: Option<Failure>,
 }
 
 impl Http {
@@ -97,13 +103,31 @@ impl Http {
             .timeout_per_read(Some(READ_TIMEOUT))
             .user_agent(opts.user_agent.as_str())
             .build();
-        let agent = match &opts.policy {
-            Some(p) => ureq::Agent::with_parts(
+        let (proxy, proxy_error) = match opts.policy.as_ref().map(|p| &p.proxies) {
+            Some(Proxies::System) => match ProxySettings::from_system() {
+                Ok(p) => (p, None),
+                Err(f) => (None, Some(f)),
+            },
+            Some(Proxies::Fixed(p)) => (Some(p.clone()), None),
+            Some(Proxies::Direct) | None => (None, None),
+        };
+        let agent = match (&opts.policy, proxy) {
+            (Some(p), Some(proxy)) => ureq::Agent::with_parts(
+                config,
+                TunnelConnector {
+                    proxy,
+                    user_agent: opts.user_agent.clone(),
+                }
+                .chain(TcpConnector::default())
+                .chain(RustlsConnector::default()),
+                PolicyResolver { policy: p.clone() },
+            ),
+            (Some(p), None) => ureq::Agent::with_parts(
                 config,
                 DefaultConnector::default(),
                 PolicyResolver { policy: p.clone() },
             ),
-            None => ureq::Agent::with_parts(
+            (None, _) => ureq::Agent::with_parts(
                 config,
                 DefaultConnector::default(),
                 DefaultResolver::default(),
@@ -113,6 +137,7 @@ impl Http {
             agent,
             allow_loopback_http,
             policy: opts.policy,
+            proxy_error,
         }
     }
 
@@ -143,6 +168,9 @@ impl Http {
                 Hop::Redirect(_) => unreachable!("ureq follows redirects without a policy"),
             });
         };
+        if let Some(f) = &self.proxy_error {
+            return Err(f.clone());
+        }
         let mut url = url.to_string();
         for hop in 0..=MAX_REDIRECTS {
             self.check_url(&url)?;
@@ -235,9 +263,14 @@ enum Hop {
 
 /// A failed call's reason and whether the same URL is worth another attempt: TLS and
 /// certificate errors, redirect loops, refused redirects, refused addresses and bad URLs fail
-/// at once; network trouble is retried.
+/// at once; network trouble is retried; a proxy's failure says itself ([`ProxyFailed`]).
 fn classify(e: &ureq::Error) -> (&'static str, bool) {
     use ureq::Error as E;
+    if let E::Io(io) = e
+        && let Some(p) = io.get_ref().and_then(|i| i.downcast_ref::<ProxyFailed>())
+    {
+        return (p.reason, p.retry);
+    }
     match e {
         E::Rustls(_) | E::Tls(_) | E::Pem(_) | E::TlsRequired => ("tls", false),
         E::Io(io) if io.get_ref().is_some_and(|i| i.is::<rustls::Error>()) => ("tls", false),

@@ -18,6 +18,7 @@ import type { ExportCheckParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 import { isHost, MEDIA_PROBE_MEMORY, MEDIA_PROBE_TIMEOUT_S, pathRequest } from "./media.probe.ts";
 import { mediaJournal } from "./media.journal.ts";
@@ -53,3 +54,6 @@ export function mediaExportCheckKind(over: { readonly timeoutS?: number; readonl
       ),
   };
 }
+
+/** Registers the kind: a render's export over the in-process sample limit, checked cold (#778; #230 plan Task 8). */
+export const register: MediaKindRegister = (registry) => registry.registerKind(mediaExportCheckKind());

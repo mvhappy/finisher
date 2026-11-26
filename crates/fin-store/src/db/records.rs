@@ -119,6 +119,7 @@ pub(crate) fn link_row(branch: &str, record: &Record) -> Result<Option<LinkRow>,
             merge_id: m,
             from: f,
             origin: o,
+            ..
         } => {
             (merge_id, from, origin) = (Some(m), Some(f), Some(o));
             None

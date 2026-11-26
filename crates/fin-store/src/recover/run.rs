@@ -260,10 +260,7 @@ impl<'a, 'c, 'w> Runner<'a, 'c, 'w> {
             return Ok(());
         }
         let kids = self.tree_children(g);
-        let needs_branch = group
-            .rows
-            .iter()
-            .any(|&i| rows[i].record.as_ref().is_some_and(|r| forest.in_place(r)));
+        let needs_branch = super::makes_branch(forest, group);
         if needs_branch
             && let Some((at_branch, at)) = &start.at
             && let Some(first) = rows[group.rows[0]].record.as_ref()
@@ -277,7 +274,8 @@ impl<'a, 'c, 'w> Runner<'a, 'c, 'w> {
         let mut remap = start.remap.clone();
         // The branch the rows go on: made now, or (planning, or nothing to make) none.
         let mut branch = None;
-        let mut seq = start.shown.seq;
+        // A branch made for the group starts with its own `branch` record at its fork + 1.
+        let mut seq = start.shown.seq + u64::from(needs_branch);
         if needs_branch
             && let Some(name) = self.create.get(&g).cloned()
             && self.ctx.is_some()

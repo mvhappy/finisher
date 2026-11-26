@@ -1,7 +1,7 @@
 //! `open_absolute` (#583): a file named by an absolute path, opened as the look worker opens a
 //! manifest's original (its directory the root, its name the one component), checked against the
 //! recorded size, mtime and id with no device (the handle must be on the directory's volume).
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(any(unix, windows))]
 

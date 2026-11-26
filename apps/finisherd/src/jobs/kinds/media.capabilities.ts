@@ -5,6 +5,7 @@
 // submissions coalesce while one is queued or running (`dedupe`). The RPC caches the answer
 // for the server's run (`apps/finisherd/src/media/caps.ts`).
 import type { KindSpec } from "../kinds.ts";
+import type { MediaKindRegister } from "./media.look.ts";
 
 export const MEDIA_CAPABILITIES = "media.capabilities";
 
@@ -26,3 +27,6 @@ export function mediaCapabilitiesKind(): KindSpec<Record<string, never>, unknown
     dedupe: () => MEDIA_CAPABILITIES,
   };
 }
+
+/** Registers the kind (#230 plan Task 8; the order is `media.register.ts`'s). */
+export const register: MediaKindRegister = (registry) => registry.registerKind(mediaCapabilitiesKind());

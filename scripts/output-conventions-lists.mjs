@@ -49,6 +49,7 @@ export const STORED_DEFS = new Map([
   ["CommittedTx", "an op-log record as stored (tx.get, branch.create, history pages, a merge's committed)"],
   ["Conflict", "a merge conflict as control.db stores it in a review's subject (review.subject.conflicts[])"],
   ["FramePlan", "fin-core's frame plan, the renderer's model (eval.frame's plan)"],
+  ["LogPos", "a record link's `{seq, hash}` as stored, format 4 (log atHead, sourceAt)"],
   ["ModelInfo", "a model manager row as fin-plugin-api's model store gives it (models.list|fetch's models[])"],
   ["Op", "an op as stored (log tx.ops[], presence drag ops[])"],
   ["ParamValue", "a parameter value, untagged by design (value, params, overrides, set)"],
@@ -57,6 +58,7 @@ export const STORED_DEFS = new Map([
   ["Probe", "fin-probe's Probe as stored in the library (probe)"],
   ["Project", "the whole project model (project.create --dry-run's project), as snapshot.get's"],
   ["Shift", "a committed diff's ripple shift (diff.shifts[], log tx.shifts[])"],
+  ["Transcript", "a transcript artifact as the analysis cache stores it (analysis.get's transcript: a slice of its items)"],
   ["VideoInfo", "an asset's video stream as the model stores it (asset.reprobe's video; its display keeps its name)"],
 ]);
 

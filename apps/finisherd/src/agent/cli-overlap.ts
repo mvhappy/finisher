@@ -24,7 +24,7 @@ import { hostEnv, type PathEnv } from "./cli-paths.ts";
 import { listWorkspaceRoots, type Overlap, ruleOverlap as overlapNow } from "./cli-overlap-core.ts";
 import { LATE } from "./path-job.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
-import { under } from "./path-worker-serve.ts";
+import { under } from "../mounts.ts";
 
 export { bothSpellings, type Overlap, overlapOf, WORKSPACE_LISTING_BOUND } from "./cli-overlap-core.ts";
 

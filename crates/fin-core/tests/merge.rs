@@ -103,6 +103,7 @@ fn candidates_exclude_merged_cherry_picked_and_merge_records() {
         merge_id: "mt".into(),
         from: "main".into(),
         origin: "t2".into(),
+        source_at: None,
     };
     log.append_link("br1", "mt-1", "alice", m, vec![op]);
     edit(&mut log, "br1", "e3");
@@ -112,6 +113,7 @@ fn candidates_exclude_merged_cherry_picked_and_merge_records() {
         merge_id: "mb".into(),
         from: "br1".into(),
         origin: "e1".into(),
+        source_at: None,
     };
     log.append_link("main", "mb-1", "alice", m, vec![op]);
     let e2 = log.find("e2").unwrap().unwrap();
@@ -320,6 +322,7 @@ fn merge_copies_keep_ids_and_take_merging_author() {
             merge_id: "mg".into(),
             from: "br1".into(),
             origin: "e1".into(),
+            source_at: None,
         }
     );
     assert_eq!(copy.record.intent.branch, "main");

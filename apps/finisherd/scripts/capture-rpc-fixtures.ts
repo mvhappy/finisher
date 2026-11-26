@@ -265,21 +265,21 @@ try {
   const onBranch = (id: string, branch: string, baseRev: number, ops: unknown[]) => ({ tx: { ...tx(id, baseRev, ops), branch } });
   const clip = (at: number) => insert(at, 5);
   await rpc("tx.commit", { tx: tx("fx-m0", 4, [clip(0)]) }); // c2, main rev 5
-  await unary("branch-create", "branch.create", { txId: "fx-b1", ...who, name: "feature", from: "main" }); // br1 forks at 5; main rev 6
+  await unary("branch-create", "branch.create", { txId: "fx-b1", ...who, name: "feature", from: "main" }); // br1 forks at 5, its own record at br1 rev 6
   await unary("branch-list", "branch.list", { all: true });
-  await rpc("tx.commit", onBranch("fx-e1", id("br1"), 5, [{ op: "clip.delete", clip: id("c2") }])); // br1 rev 6
-  await rpc("tx.commit", onBranch("fx-e2", id("br1"), 6, [clip(20)])); // br1 rev 7
-  await rpc("tx.commit", { tx: tx("fx-m1", 6, [{ op: "clip.delete", clip: id("c2") }]) }); // main rev 7
+  await rpc("tx.commit", onBranch("fx-e1", id("br1"), 6, [{ op: "clip.delete", clip: id("c2") }])); // br1 rev 7
+  await rpc("tx.commit", onBranch("fx-e2", id("br1"), 7, [clip(20)])); // br1 rev 8
+  await rpc("tx.commit", { tx: tx("fx-m1", 5, [{ op: "clip.delete", clip: id("c2") }]) }); // main rev 6
   await unary("history-merge-conflict", "history.merge", { txId: "fx-mg0", ...who, from: "feature", into: "main" }, "CONFLICT");
-  await unary("history-merge", "history.merge", { txId: "fx-mg1", ...who, from: "feature", into: "main", skipConflicting: true }); // main rev 8
-  await unary("history-undo", "history.undo", { txId: "fx-u1", ...who, branch: "main" }); // rev 9
-  await unary("history-redo", "history.redo", { txId: "fx-r1", ...who, branch: "main" }); // rev 10
-  await unary("history-checkpoint", "history.checkpoint", { txId: "fx-c1", ...who, branch: "main", name: "v1" }); // rev 11
-  await rpc("branch.create", { txId: "fx-b2", ...who, name: "other", from: "main" }); // br2 forks at 11; main rev 12
+  await unary("history-merge", "history.merge", { txId: "fx-mg1", ...who, from: "feature", into: "main", skipConflicting: true }); // main rev 7
+  await unary("history-undo", "history.undo", { txId: "fx-u1", ...who, branch: "main" }); // rev 8
+  await unary("history-redo", "history.redo", { txId: "fx-r1", ...who, branch: "main" }); // rev 9
+  await unary("history-checkpoint", "history.checkpoint", { txId: "fx-c1", ...who, branch: "main", name: "v1" }); // rev 10
+  await rpc("branch.create", { txId: "fx-b2", ...who, name: "other", from: "main" }); // br2 forks at 10, its own record at br2 rev 11
   await rpc("tx.commit", onBranch("fx-p1", id("br2"), 11, [clip(40)])); // br2 rev 12
-  await unary("history-cherry-pick", "history.cherryPick", { txId: "fx-pk1", ...who, origin: "fx-p1", into: "main" }); // main rev 13
-  await unary("history-revert", "history.revert", { txId: "fx-rv1", ...who, mergeId: "fx-mg1", branch: "main" }); // main rev 14
-  await unary("branch-set", "branch.set", { txId: "fx-s1", ...who, branch: "feature", name: "polish" }); // main rev 15
+  await unary("history-cherry-pick", "history.cherryPick", { txId: "fx-pk1", ...who, origin: "fx-p1", into: "main" }); // main rev 11
+  await unary("history-revert", "history.revert", { txId: "fx-rv1", ...who, mergeId: "fx-mg1", branch: "main" }); // main rev 12
+  await unary("branch-set", "branch.set", { txId: "fx-s1", ...who, branch: "feature", name: "polish" }); // on br1 itself, br1 rev 9
   await unary("project-recover-dismiss-unknown", "project.recover", { txId: "fx-rc2", ...who, dismiss: "000000000000" }, "NOT_FOUND");
   await unary("project-recover-groups", "project.recover", { txId: "fx-rc1", ...who, create: "all", dryRun: true });
 

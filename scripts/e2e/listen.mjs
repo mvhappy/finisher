@@ -32,6 +32,16 @@ async function jobsDone(server, kind, count) {
   return done;
 }
 
+// The "listen" scenario (scripts/e2e/listen*.mjs) puts a WAV (two tones around a silence) and an MP4
+// with Opus audio (on Linux also AAC-LC) on two audio tracks with an EQ, a compressor and a fade,
+// makes their `media.pcm` and `media.waveform` entries (`fin cache status`), checks `fin listen
+// --json` against `listen-golden/listen.json` (±0.2 LU, ±0.2 dB, silence edges exact at the
+// detector's 10 ms), `fin view`, the audio `media` of the journal's `job.done`, the audio phases of
+// `render.stats` and that no payload names a path (`E2E_LISTEN_BLESS=1` rewrites the golden,
+// refused under CI; plan 6C Task 22).
+// Builds the Opus (and, on Linux, AAC-LC) MP4 writer.
+export const SCENARIO = { order: 100, builds: [["cargo", ["build", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_audio_fixture"]]] };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-listen-");

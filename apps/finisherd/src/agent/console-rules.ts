@@ -70,7 +70,7 @@ export function adoptionBlock(rules: readonly ListedRule[], rootsHash?: string):
   const unmapped = own.filter((r) => r.rootState === "unmapped" && r.remembered !== true && r.adoptable !== true && r.declined !== true).length;
   const ids = adopting.map((r) => r.id);
   if (adopting.length + declined + foreign + unmapped === 0) return { adopting: 0, ids };
-  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier${unmapped === 0 ? "" : `, ${unmapped} name a folder or library not mapped here (\`media folder map\`, \`library add --id\`)`}.`;
+  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier${unmapped === 0 ? "" : `, ${unmapped} name a folder or library not mapped here (\`finisherd folder map <id> <dir>\`, or a \`library.add\` request with that \`id\`)`}.`;
   if (adopting.length === 0) return { text: `Adopted with this trust: none.\n${not}`, adopting: 0, ids };
   const line = (r: ListedRule) => {
     const { adoptable: _, ...shown } = r;

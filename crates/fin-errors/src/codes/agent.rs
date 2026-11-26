@@ -105,6 +105,10 @@ pub const CODES: &[Entry] = &[
     // A rollback's transactions are undone but a write after them failed twice (the
     // conversation's, the notice's): a warning in the answer, never the error it exits with.
     Entry::typed::<RollbackIncomplete>(F, Unavailable),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "LOCAL_ENDPOINT_UNENCRYPTED", Internal),
+    Entry::open(F, "TOOL_NAME_COLLISION", Internal),
 ];
 
 /// `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but

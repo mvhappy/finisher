@@ -1,6 +1,6 @@
 //! `fonts.rs`: the font cache opens regular files only, and the kept bytes are given only while
 //! their file is the one read, unchanged (#584: ctime, the handle's stamp, eviction to fit).
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 #[cfg(unix)]

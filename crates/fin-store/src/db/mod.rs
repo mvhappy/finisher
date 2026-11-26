@@ -210,6 +210,7 @@ pub(crate) fn init(
         ("minReaderVersion", &min_reader),
         ("createdBy", &by),
         ("lastOpenedBy", &by),
+        (crate::branch::authority::READY, "1"),
     ] {
         set_meta(&txn, key, value)?;
     }

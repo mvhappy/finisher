@@ -16,7 +16,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
 import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf, runHook } from "../src/jobs/hooks.ts";
 import { type KindSpec, makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaFamily, registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaFamily } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { COMMIT_BASE_S, COMMIT_FLOOR_BYTES_PER_S, commitError, MEDIA_RENDER, mediaRenderKind, RENDER_STALL_S, RENDER_TIMEOUT_S, renderDedupe, renderHookTimeoutS, type RenderKindDeps } from "../src/jobs/kinds/media.render.ts";
 import type { RunnerEnv } from "../src/jobs/runner.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
@@ -474,18 +475,20 @@ describe("a real export (fin-workers media)", () => {
       const r = await rig(longClip, "8", { clock: clock.clock });
       const params = await paramsFor(r.serverData, r.p);
       const v = await r.t.submit(MEDIA_RENDER, params, { project: r.p.id });
-      const proc = await procOf(r.t, v.id);
-      await until(() => r.t.events.some((e) => e.type === "progress" && e.job.id === v.id) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
-      const early = r.t.jobs.get(v.id);
-      if (early?.finishedAt !== undefined && noGpu(early)) return;
       // A crash mid-render (the export's file begun): the second attempt starts again in an
-      // emptied `out/` (5C) from frame 0.
+      // emptied `out/` (5C) from frame 0. Progress comes before the GPU is asked for, so a host
+      // without an adapter ends the job (`GPU_UNAVAILABLE`) before the file appears (#7).
       const out = join(r.serverData, "jobs", v.id, "out");
-      await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000);
-      // Progress comes before the GPU is asked for, so a host without an adapter fails here.
+      await until(() => (existsSync(out) && readdirSync(out).includes("export.mp4")) || r.t.jobs.get(v.id)?.finishedAt !== undefined, 300_000).catch((e: Error) => {
+        throw new Error(`${e.message}: the job is ${JSON.stringify(r.t.jobs.get(v.id))}`);
+      });
       const begun = r.t.jobs.get(v.id);
       if (begun?.finishedAt !== undefined && noGpu(begun)) return;
+      expect(begun?.error).toBeUndefined();
       expect(begun?.finishedAt).toBeUndefined();
+      // The worker is writing the file: its process is up now (looked up only here, so a slow
+      // spawn on a loaded host does not use up `procOf`'s wait first).
+      const proc = await procOf(r.t, v.id);
       hostOf(r.t.engine).killProcForTest?.(proc);
       const done = await waitThroughBackoff(r.t, clock, v.id, [], 600_000);
       expect(done.error).toBeUndefined();

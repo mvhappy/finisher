@@ -23,7 +23,7 @@ import { openControlStore } from "../src/control/db.ts";
 import { finError, toFinError } from "../src/errors.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import {
   MEDIA_MATTE_ENCODE,
   MEDIA_TEST_MATTE_PRODUCER,
@@ -368,6 +368,31 @@ describe("the job", () => {
     expect(v.state).toBe("failed");
     expect(v.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "producer" } });
     expect(readdirSync(outside)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
+  }, 300_000);
+
+  // #641: the project folder is the store's; a request whose roots name another one (a decoy
+  // holding another clip at the same path) reads the store's file all the same.
+  test("matteSource and prepareMatteJob read a project source from the store's folder, whatever the request's roots name", async () => {
+    const { p, t, serverData } = await setup();
+    const rel = "media/clip.mp4";
+    mkdirSync(join(p.dir, "media"), { recursive: true });
+    copyFileSync(media, join(p.dir, rel));
+    const decoy = mkdtempSync(join(work, "decoy-"));
+    mkdirSync(join(decoy, "media"));
+    copyFileSync(media2, join(decoy, rel));
+    const pr = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
+    const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
+    const op = { op: "asset.add", id: "$p", location: { root: { kind: "project" }, path: rel }, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+    const c = JSON.parse(await p.engine.commit(JSON.stringify({ txId: "tp1", author: "test", branch: "main", baseRev: head.rev, schemaVersion: SCHEMA_VERSION, ops: [op] }))) as { bindings: Record<string, string> };
+    const source = c.bindings.$p!;
+    const roots = JSON.stringify({ project: decoy, libraries: {}, folders: { [WORK_FOLDER]: work } });
+    expect(JSON.parse(await p.engine.matteSource(roots, "main", source))).toMatchObject({ fingerprint: pr.fingerprint, frames: FRAMES, width: 160, height: 90 });
+    const produced = await t.runJob(MEDIA_TEST_MATTE_PRODUCER, { frames: FRAMES, width: 160, height: 90 }, { project: p.projectId });
+    expect(produced.state, JSON.stringify(produced.error)).toBe("succeeded");
+    const inDir = mkdtempSync(join(work, "in-"));
+    const job = params({ projectId: p.projectId, source, width: 160, height: 90, producer: produced.id, txId: "txd1", branch: "main" });
+    const prepared = JSON.parse(await p.engine.prepareMatteJob(roots, "main", JSON.stringify(job), matteStaging(serverData, produced.id), inDir)) as { fingerprint: string; frames: number };
+    expect(prepared).toMatchObject({ fingerprint: pr.fingerprint, frames: FRAMES });
   }, 300_000);
 });
 

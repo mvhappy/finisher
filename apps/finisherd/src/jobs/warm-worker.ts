@@ -45,7 +45,10 @@ export interface Worker {
   readonly memoryBytes: number | undefined;
   readonly dir: string;
   /** Under a sandbox, its project's read roots (`FamilySpec.warmReads`, plan 7C Decision 19), canonical. */
-  readonly reads: ReadonlyArray<string>;
+  /** Its read roots (fixed once known: `pendingReads` resolves them before the process starts). */
+  reads: ReadonlyArray<string>;
+  /** The read roots while they resolve off the loop (#218: a family's `warmReads` may answer later). */
+  pendingReads?: Promise<ReadonlyArray<string>>;
   /** The plugin its `worker.exit` names (sp8b Decision 3b): its family's, else its first job's `via`. */
   readonly plugin: string | undefined;
   readonly spawnedAt: number;

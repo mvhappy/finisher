@@ -1,0 +1,167 @@
+ADMIT	apps/finisherd/src/auth/dpop.ts	the DPoP check's own result tag (auth/dpop.ts); the refusal it carries is answered with its own code
+AGENT_HARNESSES	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_MODELS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_PROVIDERS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_ROLES	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_TOOLS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_TRIGGERS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_UPSTREAMS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+AGENT_WEIGHTS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+ALREADY_PRESENT	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+ALREADY_REVERTED	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+APPROVAL_KINDS	crates/fin-core/src/events/agent_names.rs	a name table's own name (journal event names), not a code
+BACKUP_CANCELLED	crates/fin-store/src/backup/job.rs	never reported: a cancelled backup ends as `BackupOutcome::Cancelled`, not an error
+BUNDLED_PLUGINS	crates/fin-core/src/events/plugin_names.rs	a name table's own name (journal event names), not a code
+CACHED	apps/finisherd/src/library/pump.ts	a library stage row's state code, a row with no message, never sent as an error
+CATCHING_UP	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+CELT_SOURCES	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+CHAIN_FORK	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+CHANGED_SINCE_SEEN	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+CLAUDE_CODE_GIT_BASH_PATH	apps/finisherd/src/agent/claude/git-bash.ts	an environment variable's name
+CLI_COMMANDS	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
+CLI_FLAGS	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
+CLOCK_BOOTTIME	crates/fin-store-xhost/src/emit.rs	a clock's name
+CLOCK_MONOTONIC	crates/fin-store-xhost/src/emit.rs	a clock's name
+CLOUD_ONLY	crates/fin-library/src/walk/mod.rs	a library walk entry's reason, not an error code
+CONFIRM_REQUIRED	crates/fin-store/src/lease/acquire/mod.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
+CONFLICT_COPY	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+CONFLICT_COPY	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
+CONFLICT_COPY	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+DEPENDS_ON_SKIPPED	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+DETAIL_KEYS	crates/fin-core/src/events/names_details.rs	a name table's own name (journal event names), not a code
+DIVERGED_TAIL	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
+DIVERGED_TAIL	crates/fin-store/src/status/warnings.rs	a quarantine reason named in the QUARANTINE warning's message, not a code
+DO_NOT_TRACK	crates/fin-journal/src/consent.rs	an environment variable's name
+ELOOP	apps/finisherd/src/fs-links.ts	an errno name on a Node error, read back by the caller (fs-links.ts)
+ENCODER_NOT_HARDWARE	crates/fin-workers/src/media/encoder_quality.rs	an encoder qualification verdict's `code` (no message), never sent as an error
+ENDED	apps/finisherd/src/auth/pair-http.ts	an admit refusal's tag inside the pairing flow (auth/pair-http.ts), never sent as an error
+ENOENT	apps/finisherd/src/media/asset-url.ts	an errno name on a Node error, read back by the caller (media/asset-url.ts)
+ENOTREG	apps/finisherd/src/media/svg-verdict.ts	an errno-style name on a Node error, read back by the caller (media/svg-verdict.ts)
+ENTRY_UNREADABLE	crates/fin-library/src/walk/mod.rs	a library walk entry's reason, not an error code
+ESRCH	apps/finisherd/src/sandbox/marked-sweep.ts	an errno name on a Node error, read back by the caller (sandbox/marked-sweep.ts)
+EVAL_KEYS	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
+EXCLUDE_GLOB	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+EXEC_FAILED	crates/fin-sandbox/src/bin/fin-sandbox-exec.rs	the sandbox launcher's stderr line (`failure_line`, no message), which the server does not relay
+FIN_ALLOW_NONLOCAL_SERVER_DATA	crates/fin-store/src/locality.rs	an environment variable's name
+FIN_CACHE_DIR	crates/fin/src/commands/plugin_cmd.rs	an environment variable's name
+FIN_CALL	crates/fin/src/agent_env.rs	an environment variable's name
+FIN_CALL_IDEM	crates/fin/src/agent_env.rs	an environment variable's name
+FIN_CREDENTIAL	crates/fin/src/auth.rs	an environment variable's name
+FIN_D3D11VA_ADAPTER	crates/fin-codecs/src/d3d11va/adapter.rs	an environment variable's name
+FIN_DEADLINE_S	crates/fin/src/deadline.rs	an environment variable's name
+FIN_DIAGNOSTICS	crates/fin-journal/src/consent.rs	an environment variable's name
+FIN_FONTS_TEST_BACKOFF_MS	crates/fin-node/src/fonts/mod.rs	an environment variable's name
+FIN_FONTS_TEST_RETRY_MS	crates/fin-node/src/fonts/mod.rs	an environment variable's name
+FIN_GPU_ADAPTER	apps/finisherd/src/media/caps.ts	an environment variable's name
+FIN_OFFLINE_SNAPSHOT	crates/fin/src/backend.rs	an environment variable's name
+FIN_PLUGIN_PACKAGE	apps/finisherd/src/plugins/host/family.ts	an environment variable's name
+FIN_PLUGIN_PACKAGE	crates/fin-sandbox/src/spawner/grants/plugin.rs	an environment variable's name
+FIN_PROJECT_DIR	apps/finisherd/src/agent/builtin/fin-tool.ts	an environment variable's name
+FIN_PROJECT_DIR	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
+FIN_PROJECT_DIR	crates/fin/src/agent_paths.rs	an environment variable's name
+FIN_QOS	crates/fin-jobs/src/qos.rs	an environment variable's name
+FIN_SANDBOX_NODE_GUARD	crates/fin-sandbox/src/windows/launcher.rs	an environment variable's name
+FIN_SANDBOX_SCOPE	apps/finisherd/src/sandbox/marked-sweep.ts	an environment variable's name
+FIN_SELF_SANDBOX	crates/fin-jobs/src/sandbox.rs	an environment variable's name
+FIN_SERVER	crates/fin/src/endpoint.rs	an environment variable's name
+FIN_SERVER_DATA	crates/fin/src/endpoint.rs	an environment variable's name
+FIN_SESSION	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
+FIN_SESSION_MARK	crates/fin-jobhost/src/seatbelt_mark.rs	an environment variable's name
+FIN_SESSION_MARK_NOT	crates/fin-jobhost/src/seatbelt_mark.rs	an environment variable's name
+FIN_TEST_AUTH_GATE	crates/fin/src/auth.rs	an environment variable's name
+FIN_TEST_COMMIT_GATE	crates/fin/src/backend_hooks.rs	an environment variable's name
+FIN_TEST_DIAG_BUDGET_MS	crates/fin/src/diag.rs	an environment variable's name
+FIN_TEST_FAKE_SCRIPTS	apps/finisherd/src/agent/wiring.ts	an environment variable's name
+FIN_TEST_FAKE_SELF_SANDBOX	crates/fin-workers/src/test_family/mod.rs	an environment variable's name
+FIN_TEST_PANIC	crates/fin/src/diag.rs	an environment variable's name
+FIN_TEST_SANDBOX_NAMESPACES	crates/fin-sandbox/src/linux/namespace/mod.rs	an environment variable's name
+FIN_TEST_SANDBOX_NETWORK	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TEST_SANDBOX_READY	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TEST_SANDBOX_STATUS	crates/fin-sandbox/src/status.rs	an environment variable's name
+FIN_TRAINING	crates/fin-journal/src/consent.rs	an environment variable's name
+GIT_CONFIG_COUNT	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
+GIT_CONFIG_GLOBAL	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
+GIT_CONFIG_NOSYSTEM	apps/finisherd/src/agent/sandbox-env.ts	an environment variable's name
+ID_COLLISION	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+ID_COLLISION	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
+IMPORT_ERROR	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+JOB_KINDS	crates/fin-core/src/events/names_jobs.rs	a name table's own name (journal event names), not a code
+JOB_LOST	apps/finisherd/src/library/pump.ts	a library stage row's state code, a row with no message, never sent as an error
+JOURNAL_DISK_FULL	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
+JOURNAL_IO	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
+JOURNAL_IO	crates/fin/src/commands/diagnostics.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
+JOURNAL_PANIC	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
+JOURNAL_UNWRITABLE	crates/fin-journal/src/disk.rs	a journal suspension reason (`report.code`); the error sent is JOURNAL_UNAVAILABLE
+KIND_FILTER	crates/fin-library/src/params.rs	a library walk's exclusion reason, not an error code
+LEASE_HELD	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+MEDIA_AUDIO_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
+MEDIA_BACKENDS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
+MEDIA_CODECS	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
+MEDIA_EXTS	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
+MEDIA_PROFILES	crates/fin-core/src/events/names_media.rs	a name table's own name (journal event names), not a code
+MEDIA_TYPES	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
+METADATA_ONLY	apps/finisherd/src/library/pump.ts	a library probe row's state code, a row with no message, never sent as an error
+MOVED_SINCE_SEEN	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+NODE_OPTIONS	crates/fin-sandbox/src/windows/launcher.rs	an environment variable's name
+NOTHING_TO_RECOVER	crates/fin-store/src/recover/run.rs	a recover plan's problem or note reason (a conflict `reason`), not an error code
+NOT_APPLICABLE	apps/finisherd/src/library/pump.ts	a library stage row's state code, a row with no message, never sent as an error
+NOT_A_DIRECTORY	crates/fin-library/src/volume/mod.rs	a root probe's reason, not an error code
+NOT_INCLUDED	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+NOT_INCLUDED	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+NO_COMMON_HISTORY	crates/fin-store/src/recover/run.rs	a recover plan's problem or note reason (a conflict `reason`), not an error code
+OLD_LAYOUT	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+OPUS_LT_AGE	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+OPUS_LT_CURRENT	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+OPUS_LT_REVISION	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+OPUS_SOURCES	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+OPUS_SOURCES_FLOAT	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+OP_KINDS	crates/fin-core/src/events/names.rs	a name table's own name (journal event names), not a code
+ORT_DISABLE_TELEMETRY	crates/fin-plugin-sdk/src/onnx_telemetry.rs	an environment variable's name
+OS_JUNK	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+PERMISSION_DENIED	crates/fin-library/src/volume/mod.rs	a root probe's reason, not an error code
+PLUGIN_ACTIONS	crates/fin-core/src/events/plugin_names.rs	a name table's own name (journal event names), not a code
+PLUGIN_METHOD_FAMILIES	crates/fin-core/src/events/plugin_names.rs	a name table's own name (journal event names), not a code
+PROBE_FAILED	apps/finisherd/src/library/offline.ts	a root probe's state code; the library goes offline as ROOT_UNREACHABLE
+PROJECT_INTERNAL	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+PROVIDER_USAGE_LIMIT	crates/fin-eval/src/process.rs	a placeholder for the stop code Codex's adapter will name (7E Task 13): read by the eval runner, raised by nothing here
+PR_CAPBSET_DROP	crates/fin-sandbox/src/linux/namespace/caps.rs	a prctl name in an OS error's message
+PR_CAP_AMBIENT_CLEAR_ALL	crates/fin-sandbox/src/linux/namespace/caps.rs	a prctl name in an OS error's message
+PR_SET_CHILD_SUBREAPER	crates/fin-sandbox/src/linux/reaper.rs	a prctl name in an OS error's message
+PR_SET_PDEATHSIG	crates/fin-sandbox/src/linux/reaper.rs	a prctl name in an OS error's message
+PR_SET_SECUREBITS	crates/fin-sandbox/src/linux/namespace/caps.rs	a prctl name in an OS error's message
+REMOTE_OWNER	crates/fin-store/src/import/report.rs	a `details.reason` of PROJECT_READ_ONLY, not a code
+RPC_METHODS	crates/fin-core/src/events/names_rpc.rs	a name table's own name (journal event names), not a code
+SAME_EDGE	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+SAME_PARAM	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+SANDBOX_VIOLATION	crates/fin-sandbox/src/launch.rs	the sandbox launcher's stderr line (`violation_line`, no message), never sent as an error
+SCREAMING_SNAKE_CASE	crates/fin-store/src/import/report.rs	a serde rename rule
+SECCOMP_RET_ERRNO	crates/fin-sandbox/src/linux/seccomp.rs	a seccomp action's name
+SECCOMP_RET_KILL_PROCESS	crates/fin-sandbox/src/linux/seccomp.rs	a seccomp action's name
+SEEN_TOO_OLD	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+SEGMENT_CORRUPT	crates/fin-store/src/verify/folder.rs	an entry of `fin project verify`'s report, no message, never sent as an error
+SEGMENT_LOCKED	crates/fin-store/src/verify/folder.rs	an entry of `fin project verify`'s report, no message, never sent as an error
+SESSION_QUEUED	apps/finisherd/src/agent/live-limits.ts	an agent notice node's payload, no message, never sent as an error
+SILK_SOURCES	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+SILK_SOURCES_FLOAT	crates/fin-opus-sys/src/version.rs	a vendored build file's variable, read by the version check
+SOURCE_NOT_FOUND	crates/fin-store/src/recover/rows.rs	a recover plan's problem or note reason (a conflict `reason`), not an error code
+STAGE_ITEM_UNANSWERED	apps/finisherd/src/library/stage-outcome.ts	a library stage outcome's code, kept on a stage row, never sent as an error
+STALE_EPOCH	crates/fin-store/src/import/quarantine.rs	a quarantine reason, not an error code
+STALE_UNCONFIRMED	crates/fin-store/src/lease/acquire/mod.rs	a `details.reason` of LEASE_TAKEOVER_REFUSED, not a code
+STRADDLES_CHECKPOINT	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+STRETCH_EXTREME	crates/fin-media/src/jobs/listen.rs	a render result's skip kind (a serde tag), not an error code
+STRETCH_EXTREME	crates/fin/src/commands/media_result_out.rs	a render result's skip kind (a serde tag), not an error code
+STUB_SHADOWED	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+SYNC_TEMP	crates/fin-library/src/exclude.rs	a library walk's exclusion reason, not an error code
+THORVG_AVX_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_FILE_IO_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_LOG_ENABLED	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_LOTTIE_EXPRESSIONS_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_NEON_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_OPENMP_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_PARTIAL_RENDER_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THORVG_THREAD_SUPPORT	crates/fin-thorvg-sys/src/version.rs	a vendored build file's variable, read by the version check
+THREAD	crates/fin-node/src/library/rootprobe.rs	a root probe's state code (fin-node rootprobe); the library goes offline as ROOT_UNREACHABLE
+UNDOES_TARGET_RECORDS	crates/fin-core/src/rebase/conflict.rs	a rebase conflict's `reason`, not an error code
+WATCH_ROOT_GONE	crates/fin-library/src/watch.rs	a watch's stop reason (`watchReason`), not an error code
+WATCH_UNSUPPORTED	crates/fin-node/src/library/watch.rs	a watch's stop reason (`watchReason`), not an error code
+WORKER_FAMILIES	crates/fin-core/src/events/names_jobs.rs	a name table's own name (journal event names), not a code

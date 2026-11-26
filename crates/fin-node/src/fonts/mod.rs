@@ -509,9 +509,10 @@ impl Handle {
         }
     }
 
-    /// Sets where the font assets' locations lead (`Engine.setRoots`) and reads every branch
-    /// again with them.
+    /// Sets where the font assets' locations lead (`Engine.setRoots`; the project folder the
+    /// store's, [`Roots::in_store`]) and reads every branch again with them.
     pub(crate) fn set_roots(&self, store: &Store, roots: Roots) {
+        let roots = roots.in_store(store.project_dir());
         let changed = match lock(&self.manager.engines).get_mut(&self.key) {
             Some(a) if a.roots != roots => {
                 a.roots = roots;

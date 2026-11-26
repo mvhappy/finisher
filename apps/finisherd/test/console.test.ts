@@ -157,6 +157,11 @@ describe("dispatch and connection", () => {
     expect(exitCodeOf("MODEL_HASH_MISMATCH")).toBe(4);
   });
 
+  test("8C's artifact and analysis codes exit as the plan says (Task 17, read half)", () => {
+    for (const code of ["ARTIFACT_NOT_FOUND", "ANALYZER_NOT_FOUND", "ANALYSIS_LANGUAGE_UNSUPPORTED", "WORD_RANGE_INVALID"]) expect(exitCodeOf(code), code).toBe(3);
+    for (const code of ["ARTIFACT_STALE", "ANALYSIS_FAILED"]) expect(exitCodeOf(code), code).toBe(4);
+  });
+
   test("codes_reserved: 7G's reserved codes exit 3 (Task 1)", () => {
     for (const code of ["ASSET_UPDATE_INVALID", "GUIDE_TOPIC_UNKNOWN"]) expect(exitCodeOf(code), code).toBe(3);
   });
@@ -197,6 +202,7 @@ describe("the terminal gate and confirmations", () => {
     ["library", "add", "/nowhere/library"],
     ["library", "rm", "nothing"],
     ["library", "set", "nothing", "--hydrate", "on"],
+    ["folder", "map", "01aaaaaaaaaaaaaaaaaaaaaaaa", "/nowhere/folder"],
   ];
 
   test("non_tty_is_console_needs_tty", { timeout: 120_000 }, async () => {

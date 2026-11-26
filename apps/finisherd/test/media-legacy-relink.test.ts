@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { sampledFingerprintOf } from "../src/media/asset-url.ts";
 import { HASH_AUTHOR } from "../src/media/hash-fill.ts";
-import { LegacyRelink } from "../src/media/legacy-relink.ts";
+import { LegacyRelink, RELINK_HASH_MAX } from "../src/media/legacy-relink.ts";
 
 let work: string;
 beforeAll(() => {
@@ -156,6 +156,16 @@ describe("legacy assets (Task 15)", () => {
     await expect(flip("a4")).resolves.toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a4" } });
     await expect(flip("a9")).resolves.toMatchObject({ code: "ASSET_NOT_FOUND" });
     expect(commits).toHaveLength(1);
+  });
+
+  test("asset.relink hashes a file whole only up to RELINK_HASH_MAX; a larger one's hash is the hash fill's (#218: within fin's call)", async () => {
+    const { relink, assets, dir } = await setup();
+    const big = join(dir, "footage", "big.wav");
+    writeFileSync(big, Buffer.alloc(RELINK_HASH_MAX + 1, 9));
+    assets.a5 = { kind: "media", location: { root: { kind: "legacy" }, path: relative(dir, big) }, fingerprint: await fp(big, "fp1"), duration: "10", audio: { sampleRate: 48000, channels: 2 } };
+    expect(await Effect.runPromise(relink.relink("p", "main", "a5"))).toMatchObject({ asset: "a5", relinked: true });
+    expect(assets.a5.fingerprint).toBe(await fp(big, "fp2"));
+    expect(assets.a5.contentHash).toBeUndefined();
   });
 
   test("a user's edit landing while an asset is converted is kept (review B4)", async () => {

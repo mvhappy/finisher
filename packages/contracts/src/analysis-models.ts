@@ -21,7 +21,13 @@ export type ModelsList = { readonly models: ReadonlyArray<ModelInfo> };
  */
 export const ModelsFetchPayload = Schema.Struct({ models: Models });
 
-/** `models.watch {}`: every model's state change and progress, as they happen. */
+/**
+ * Open `models.watch` streams one principal may hold at once, a count of their own (not
+ * `jobs.watch`'s); past it `TOO_MANY_WATCHES {limit}` (exit 5: end one, then retry).
+ */
+export const MODEL_WATCHES_MAX = 16;
+
+/** `models.watch {}`: every model's state change and progress, as they happen (`MODEL_WATCHES_MAX` open per principal). */
 export const ModelsWatchPayload = Schema.Struct({});
 export { ModelEventWire as ModelEventSchema } from "./rpc-results.ts";
 export type ModelWatchEvent = Omit<ModelEvent, "verified">;

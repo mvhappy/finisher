@@ -49,6 +49,7 @@ import type { GpuAdapter, ShaderCacheResult, WorkerInfo } from "@finisher/core-t
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
+import type { MediaKindRegister } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { jobDirs } from "../jobs/files.ts";
 
@@ -425,3 +426,8 @@ export function mediaShaderCacheKind(cache: ShaderCache, jobsRoot: string): Kind
     onSucceeded: (ctx) => Effect.tryPromise({ try: () => cache.publish(jobDirs(jobsRoot, ctx.job.id).job, ctx.result), catch: toFinError }).pipe(Effect.asVoid),
   };
 }
+
+/** Registers `media.shaderCache` given `shaderCache` (spec 6 §26.7 answer 8; #230 plan Task 8). */
+export const registerShaderCacheKind: MediaKindRegister = (registry, deps) => {
+  if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
+};

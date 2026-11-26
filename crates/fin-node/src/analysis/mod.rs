@@ -11,12 +11,16 @@
 //!   last use; with a project, only an artifact serving it), `serve(projectId, ref)`,
 //!   `projectsOf(ref)`, `pin`/`unpin(ref, holder)`, `release(holder)`, `pinsOf(ref)`,
 //!   `status()`, `gc(targetBytes?)`, `setCap(capBytes?)`, `fileOf(ref)`.
+//! - `transcriptPage(ref, cursor, maxBytes, expect?)`, `transcriptMarks(ref, set, fromMs, toMs,
+//!   maxMarks)`, `listing(fingerprints, projectId?)`: the read side (8C Task 17, `read.rs`),
+//!   untouched; the caller finds the entry by reach first.
 //! - `close()` runs after every call before it and drops the index, so a stopped server holds
 //!   no file in the cache; every later call rejects with `CACHE_IO {reason: io}`.
 
 mod adopt;
 mod commit;
 mod index;
+mod read;
 mod store;
 
 use std::path::PathBuf;
@@ -41,6 +45,8 @@ pub struct AnalysisCache {
     worker: Worker,
     root: PathBuf,
     report: String,
+    /// The transcript read last (`read.rs`): a builder reads one page by page.
+    memo: Arc<Mutex<read::Memo>>,
 }
 
 fn bytes_arg(field: &str, v: Option<f64>) -> Result<Option<u64>> {
@@ -69,6 +75,21 @@ fn parse<T: serde::de::DeserializeOwned>(
 
 fn json_of(value: &impl serde::Serialize) -> std::result::Result<String, CoreError> {
     serde_json::to_string(value).map_err(|e| CoreError::new("INTERNAL", e.to_string()))
+}
+
+/// A JS number that is a count (an integer, 0 or more): `INVALID_REQUEST {field}` otherwise.
+fn count_arg(field: &str, v: f64) -> Result<u64> {
+    if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= u64::MAX as f64 {
+        Ok(v as u64)
+    } else {
+        Err(reject(
+            CoreError::new(
+                "INVALID_REQUEST",
+                format!("{field} is an integer, 0 or more"),
+            )
+            .with_details(json!({ "field": field })),
+        ))
+    }
 }
 
 /// `CACHE_IO {reason: io}`: a call after `close`.
@@ -148,6 +169,7 @@ pub fn analysis_cache_open<'e>(
                     cache: Arc::new(Mutex::new(Some(cache))),
                     worker: keep,
                     report,
+                    memo: Arc::default(),
                 })
             }),
             Err(e) => deferred.reject(e),
@@ -170,11 +192,13 @@ impl AnalysisCache {
     pub fn close<'e>(&self, env: &'e Env) -> Result<Object<'e>> {
         let (deferred, promise) = env.create_deferred::<(), _>()?;
         let cache = self.cache.clone();
+        let memo = self.memo.clone();
         self.worker.submit(Box::new(move || {
             let done = guarded(
                 || {
                     let dropped = cache.lock().unwrap_or_else(|p| p.into_inner()).take();
                     drop(dropped);
+                    *memo.lock().unwrap_or_else(|p| p.into_inner()) = read::Memo::default();
                     Ok(())
                 },
                 || {},
@@ -299,6 +323,83 @@ impl AnalysisCache {
     pub fn gc<'e>(&self, env: &'e Env, target_bytes: Option<f64>) -> Result<Object<'e>> {
         let target = bytes_arg("targetBytes", target_bytes)?;
         self.run(env, move |c| json_of(&c.gc(target)?))
+    }
+
+    /// The page of transcript `ref` from word `cursor` within `maxBytes` (`read.rs`), after
+    /// `expect` (the first page's `contentBlake3`) is checked: the reply's JSON.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn transcript_page<'e>(
+        &self,
+        env: &'e Env,
+        artifact: String,
+        cursor: f64,
+        max_bytes: f64,
+        expect: Option<String>,
+    ) -> Result<Object<'e>> {
+        let cursor = count_arg("cursor", cursor)?;
+        let max_bytes = count_arg("maxBytes", max_bytes)?;
+        read::check_max_bytes(max_bytes).map_err(reject)?;
+        let memo = self.memo.clone();
+        self.run(env, move |c| {
+            read::check_expect(&c.entry_of(&artifact)?, expect.as_deref())?;
+            let mut m = memo.lock().unwrap_or_else(|p| p.into_inner());
+            let (entry, t) = c.transcript(&artifact, &mut m)?;
+            json_of(&read::page(&entry, &t, cursor, max_bytes)?)
+        })
+    }
+
+    /// fin-core's `marks` of transcript `ref` (Decision 3; `maxMarks` at most 2000), with the
+    /// `artifact` and its `contentBlake3`: the reply's JSON.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn transcript_marks<'e>(
+        &self,
+        env: &'e Env,
+        artifact: String,
+        set: String,
+        from_ms: f64,
+        to_ms: f64,
+        max_marks: f64,
+    ) -> Result<Object<'e>> {
+        let from = count_arg("fromMs", from_ms)?;
+        let to = count_arg("toMs", to_ms)?;
+        let max = count_arg("maxMarks", max_marks)?;
+        if !(1..=2000).contains(&max) {
+            return Err(reject(
+                CoreError::new("INVALID_REQUEST", "maxMarks is 1 to 2000")
+                    .with_details(json!({ "field": "maxMarks" })),
+            ));
+        }
+        let memo = self.memo.clone();
+        self.run(env, move |c| {
+            let set = fin_core::analysis::MarkSet::parse(&set)?;
+            let mut m = memo.lock().unwrap_or_else(|p| p.into_inner());
+            let (entry, t) = c.transcript(&artifact, &mut m)?;
+            let m = fin_core::analysis::marks(&t, set, from, to, max as u32);
+            json_of(&json!({
+                "artifact": entry.artifact.to_string(),
+                "contentBlake3": entry.content_blake3,
+                "set": m.set,
+                "fromMs": m.from_ms,
+                "toMs": m.to_ms,
+                "total": m.total,
+                "every": m.step,
+                "marks": m.marks,
+            }))
+        })
+    }
+
+    /// The entries made from any of `fingerprints` or serving `projectId`, untouched, by
+    /// fingerprint, kind and newest first: `[entry]` JSON.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn listing<'e>(
+        &self,
+        env: &'e Env,
+        fingerprints: Vec<String>,
+        project_id: Option<String>,
+    ) -> Result<Object<'e>> {
+        self.run(env, move |c| {
+            json_of(&c.listing(&fingerprints, project_id.as_deref())?)
+        })
     }
 
     /// Sets the cap (`analysis.cacheMaxGiB`; absent: 2 GiB) and evicts down to it.

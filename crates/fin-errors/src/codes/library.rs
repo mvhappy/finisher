@@ -58,6 +58,30 @@ pub const CODES: &[Entry] = &[
     // `fontPinned`, `tooShort`, `slotsMissing`, `sameContent`); a `fin guide` topic the server
     // does not have (`details.topic`, `topics`).
     Entry::open(F, "ASSET_UPDATE_INVALID", Validation),
+    // Raised before the catalogue knew them (#100, #669): rows at the class they had, `internal`
+    // (exit 6), details `Open`; another class is a listed break (D39).
+    Entry::open(F, "CATALOG_ARGS_INVALID", Internal),
+    Entry::open(F, "CATALOG_ARG_NOT_CLONEABLE", Internal),
+    Entry::open(F, "CATALOG_EXTENSION_UNKNOWN", Internal),
+    Entry::open(F, "CATALOG_OP_FAILED", Internal),
+    Entry::open(F, "CATALOG_OP_UNKNOWN", Internal),
+    Entry::open(F, "CATALOG_RESULT_NOT_CLONEABLE", Internal),
+    Entry::open(F, "CATALOG_TEST_FAULT", Internal),
+    Entry::open(F, "CATALOG_THREAD_EXITED", Internal),
+    Entry::open(F, "CATALOG_THREAD_FAILED", Internal),
+    Entry::open(F, "FILE_NOT_LISTED", Internal),
+    Entry::open(F, "LIBRARY_BATCH_INVALID", Internal),
+    Entry::open(F, "LIBRARY_BATCH_REFUSED", Internal),
+    // #100: the refusal to accept a root that looks unmounted or empty, and a listing that would
+    // mark most of a library missing after an accepted volume (the library goes offline): wait,
+    // or the owner confirms the root, as `ROOT_EMPTY_SUSPECT` (exit 5). `WATCH_LIMIT` is a
+    // `watchReason`, never sent as an error: the catalog's directories do not fit the kernel's
+    // watch limit, so the library falls back to polling until the limit is raised, as the other
+    // `WATCH_*` warnings (its sibling reasons `ENOSPC`, `EACCES`, `EMFILE`, `WATCH_ROOT_GONE`
+    // are reasons, not codes).
+    Entry::open(F, "LIBRARY_ROOT_SUSPECT", Unavailable),
+    Entry::open(F, "ROOT_DROP_SUSPECT", Unavailable),
+    Entry::open(F, "WATCH_LIMIT", Unavailable),
 ];
 
 /// `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.

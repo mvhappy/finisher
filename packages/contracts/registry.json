@@ -2081,6 +2081,18 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "server",
+      "id": "server.reset-id",
+      "identity": [],
+      "mutates": true,
+      "name": "server.reset-id",
+      "rpcs": [],
+      "toolName": "server_reset-id",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "media",
       "id": "media.probe",
       "identity": [

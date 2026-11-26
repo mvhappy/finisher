@@ -340,7 +340,8 @@ fn checkpoint_names_unique_per_branch() {
     assert_eq!(s.find_checkpoint(&br, "v1").unwrap(), (MAIN.into(), 3));
     let k = checkpoint(&mut s, "k4", "feature", "v1");
     assert_eq!(k.tx.branch, br);
-    assert_eq!(s.find_checkpoint("feature", "V1").unwrap(), (br.clone(), 4));
+    // Above br's fork (3) and its branch record (4).
+    assert_eq!(s.find_checkpoint("feature", "V1").unwrap(), (br.clone(), 5));
     assert_eq!(s.find_checkpoint(MAIN, "v1").unwrap(), (MAIN.into(), 3));
     // Names with digits that are not all digits are fine.
     checkpoint(&mut s, "k5", MAIN, "v2.0-rc1");
@@ -380,15 +381,15 @@ fn branch_from_checkpoint() {
         .unwrap();
     assert_eq!(made.branch.fork_seq, k.rev);
     assert_eq!(made.branch.parent.as_deref(), Some(MAIN));
-    assert_eq!(made.branch.head, k.rev);
+    assert_eq!(made.branch.head, k.rev + 1, "its branch record");
     assert_eq!(state(&s, &made.branch.id), at_cp);
     let Some(Link::Branch { fork_seq, .. }) = made.record.link.as_deref() else {
         panic!("{:?}", made.record.link)
     };
     assert_eq!(*fork_seq, k.rev);
-    // The branch's first record continues from the checkpoint.
+    // The branch's first edit continues above its branch record, right above the checkpoint.
     let f = edit(&mut s, "from-v1", "f1", "alice", vec![delete(&t, "c3")]);
-    assert_eq!(f.rev, k.rev + 1);
+    assert_eq!(f.rev, k.rev + 2);
     assert_verifies(&s);
 }
 
@@ -790,7 +791,8 @@ fn checkpoints_follow_and_rebuild() {
     assert!(rep.verify.ok, "{:#?}", rep.verify);
     e.poll(&mut f);
     assert_eq!(rows(&f), want);
-    assert_eq!(f.find_checkpoint(&br, "v1").unwrap(), (br.clone(), 4));
+    // br forks at main's k1 (3); its branch record is 4, its own v1 5.
+    assert_eq!(f.find_checkpoint(&br, "v1").unwrap(), (br.clone(), 5));
     assert_eq!(f.find_checkpoint(MAIN, "V1").unwrap(), (MAIN.into(), 3));
     assert_verifies(&f);
 }

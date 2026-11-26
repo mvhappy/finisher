@@ -1,7 +1,7 @@
 //! 6C Task 20 re-check: `fin_media::jobs::audio_decoder_for_proxy` (the proxy key's audio half,
 //! planned by the host without `fin-codecs`) names exactly the backend `open_audio_decoder`
 //! opens for an MP4 audio track of each codec, and `None` exactly where it refuses with
-//! `CODEC_UNAVAILABLE`. Tasks 15–16 change the routing; this pins the table to it.
+//! `CODEC_UNAVAILABLE`, on each OS (AAC: symphonia, AudioToolbox, Media Foundation).
 
 use fin_codecs::audio::{AudioConfig, AudioEncoderConfig, open_audio_decoder, open_audio_encoder};
 use fin_container::CodecConfig;

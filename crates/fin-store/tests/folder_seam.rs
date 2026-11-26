@@ -132,10 +132,12 @@ fn writes_reach_the_folder_only_through_the_trait() {
     );
 }
 
-/// Until the lease has its own seam, a folder that is not the directory the store is given
-/// is refused at once (`DB_ERROR`), and nothing is written anywhere.
+/// Without a lease authority of its own (`Backends::authority`), a folder that is not the
+/// directory the store is given is refused at once (`DB_ERROR`), and nothing is written
+/// anywhere: the default authority keeps the lease in that directory. With one, it is served
+/// (`tests/lease_seam.rs`).
 #[test]
-fn a_folder_elsewhere_is_refused_until_the_lease_has_a_seam() {
+fn a_folder_elsewhere_without_an_authority_is_refused() {
     let e = env();
     let elsewhere: PathBuf = e.root.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
@@ -311,8 +313,9 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         .filter(|e| matches!(e, fin_store::scan::Entry::Segment { .. }))
         .count();
     assert_eq!(segs, 3);
-    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`.
-    assert_eq!(count("list"), 5, "{:?}", rec.calls());
+    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`, `devices` (its
+    // conflict copies are listed, spec 4 §4.9.2).
+    assert_eq!(count("list"), 6, "{:?}", rec.calls());
     assert_eq!(count("list_names"), 0);
     assert_eq!(count("stat"), 0);
     assert_eq!(count("read"), 3);
@@ -324,7 +327,7 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         !again.contains(&"read"),
         "a cached scan reads nothing: {again:?}"
     );
-    assert_eq!(again.iter().filter(|m| **m == "list").count(), 5);
+    assert_eq!(again.iter().filter(|m| **m == "list").count(), 6);
 }
 
 /// A second implementation passes the suite `LocalFolder` passes (plan Step 5.6).
@@ -445,4 +448,63 @@ fn measure_listing_costs() {
     for i in 0..n {
         let _ = fs::remove_file(dir.join(format!("f{i:05}.fseg")));
     }
+}
+
+/// The store takes its lease from the authority it was given (`Backends::authority`, plan
+/// Task 6): a double that counts its contenders and hands out a test lease at epoch 7. The
+/// store commits and exports at that epoch, and no lease file appears in the folder.
+#[test]
+fn a_store_takes_its_lease_from_the_authority_it_was_given() {
+    use fin_store::lease::LeaseState;
+    use fin_store::lease::authority::{
+        FixedLease, HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope, Observed,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[derive(Debug, Default)]
+    struct Counting(AtomicUsize);
+    struct HandsOut;
+    impl LeaseContender for HandsOut {
+        fn try_acquire(
+            &mut self,
+            _floor: &mut dyn FnMut() -> Result<u64, fin_store::lease::LeaseLost>,
+        ) -> Result<Box<dyn HeldLease>, LeaseState> {
+            Ok(Box::new(FixedLease::new(7, true)))
+        }
+        fn takeover(
+            &mut self,
+            _confirm: bool,
+            _floor: &mut dyn FnMut() -> Result<u64, fin_store::lease::LeaseLost>,
+        ) -> Result<Box<dyn HeldLease>, CoreError> {
+            Ok(Box::new(FixedLease::new(7, true)))
+        }
+    }
+    impl LeaseAuthority for Counting {
+        fn contender(&self, scope: &LeaseScope, who: &Holder) -> Box<dyn LeaseContender> {
+            assert_eq!(*scope, LeaseScope::Project);
+            assert!(!who.server_id.is_empty());
+            self.0.fetch_add(1, SeqCst);
+            Box::new(HandsOut)
+        }
+        fn observe(&self, _scope: &LeaseScope) -> Observed {
+            Observed {
+                record_present: true,
+            }
+        }
+    }
+
+    let e = env();
+    let auth = Arc::new(Counting::default());
+    let mut opts = e.opts();
+    opts.backends.authority = Some(auth.clone());
+    let mut a = create(&e, "a", opts).unwrap();
+    assert_eq!(auth.0.load(SeqCst), 1, "one contender, at create");
+    assert_eq!(held_epoch(&a), Some(7));
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    let segs = segments(&e.dir);
+    assert_eq!(segs.len(), 1);
+    assert_eq!(segs[0].1.epoch(), 7, "written at the authority's epoch");
+    let on_disk: Vec<String> = walk(&e.dir).into_keys().collect();
+    assert!(!on_disk.iter().any(|k| lease_file(k)), "{on_disk:?}");
 }

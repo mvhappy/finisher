@@ -455,6 +455,9 @@ pub fn plan_merge_limited(
             merge_id: merge_id.to_string(),
             from: from.to_string(),
             origin: r.tx_id.clone(),
+            // The store stamps the source head it merged (spec 4 §4.9.2) on the copies it
+            // writes; the plan does not know the source's hashes.
+            source_at: None,
         };
         seq += 1;
         let copy = CommittedTx {

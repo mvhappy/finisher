@@ -33,6 +33,7 @@
 //   when an agent session starts or takes a prompt while its sandbox is not enforced (the
 //   runtime's `unconfinedOf`), and at start when the last run left such a session live.
 import { stat } from "node:fs/promises";
+import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { FinError, Principal } from "@finisher/contracts";
 import type { AssetLocation, CommittedTx } from "@finisher/core-types";
@@ -282,9 +283,10 @@ const field = (v: unknown, k: string): unknown => (v !== null && typeof v === "o
 /** A regular file's identity, `undefined` for anything else or when it cannot be read. */
 export async function fileIdOf(path: string): Promise<FileId | undefined> {
   try {
-    const st = await stat(path, { bigint: true });
+    const st = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true }));
     return st.isFile() ? { dev: String(st.dev), ino: String(st.ino) } : undefined;
-  } catch {
+  } catch (e) {
+    if (isBusy(e)) throw e;
     return undefined;
   }
 }
@@ -508,8 +510,15 @@ export class VettedOriginals {
     }
   }
 
-  /** The canonical path `location` leads to under the server's roots now, `undefined` when it leads nowhere. */
+  /**
+   * The canonical path `location` leads to under the server's roots now, `undefined` when it leads
+   * nowhere or cannot be read now (a stalled volume, #218: the row it would keep is dropped, fail closed).
+   */
   async #pathOf(projectId: string, location: AssetLocation): Promise<string | undefined> {
+    return this.#pathNow(projectId, location).catch(() => undefined);
+  }
+
+  async #pathNow(projectId: string, location: AssetLocation): Promise<string | undefined> {
     const known = this.#roots?.(projectId);
     if (known === undefined) return undefined;
     const folders = Object.fromEntries((this.#folders?.list() ?? []).map((f) => [f.id, f.root]));

@@ -406,6 +406,11 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 - [ ] 4. Verify: `pnpm --filter finisherd typecheck`; `pnpm exec vitest run apps/finisherd/test/media-kinds-pin.test.ts apps/finisherd/test/media-look.test.ts`; `pnpm gates`.
 - [ ] 5. Commit `refactor(finisherd): each media kind registers itself`.
 
+**As built (2026-11-26, `xcut-t8-media-register`).**
+- `registerMediaKinds` moved from `media.look.ts` to `media.register.ts`; its caller is `apps/finisherd/src/server-kinds.ts` (`serverKinds`), so `main.ts` is untouched. Each kind module exports `register: MediaKindRegister` (`(registry, deps: MediaKindDeps) => void`, declared beside `MediaKindDeps` in `media.look.ts`; kind modules import it as a type only, so no runtime import cycle) holding its condition; `media.shaderCache`, which has no kind module, registers from `media/shader-cache.ts` (`registerShaderCacheKind`); `media.matteEncode.ts` holds two kinds and two registrars (`register`, `registerTestMatteProducer`, the latter in test builds only).
+- The family and its #238 `onCall` (`templateSizeOnCall`, keyed by `media.look` and `media.previewFrames`) stay in `registerMediaFamily` (`media.look.ts`), which `media.register.ts` calls first: a family has one `onCall`, so it cannot be split per kind.
+- The pin (`media-kinds-pin.test.ts`) records each kind as `kind@version` in order and the family with its optional hooks (`warmReads`, `spawnExtras`, `onCall`), under `{}`, `{proxy}`, `{shaderCache}`, `{svgChecks}`, `{proxy, svgChecks, templateChecks, shaderCache}`, the full set, `{templateChecks, templateJobs}`, `{templateJobs}`, `{onBranch}`, `{proxy, onBranch}`, `{onBranch, every matte read}` and `{onBranch, the matte reads but resolveBranch}`. What `media.render` and `media.previewFrames` are handed is pinned too (`renderKindDeps`, `previewFramesKindDeps`), and a `RenderKindDeps` field `MediaKindDeps` also names but `renderKindDeps` drops is a compile error.
+
 ---
 
 ## Task 9: build lists (#230)
@@ -426,6 +431,11 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 - [ ] 3. Implement; split the entries; delete the central file.
 - [ ] 4. Verify: `pnpm test:gates`; `pnpm gates`.
 - [ ] 5. Commit `build(scripts): per-crate clippy allow lists`.
+
+**As built (2026-11-26, `xcut-t9-build-lists`).**
+- Step 1: replaying every merge reachable from `home/sp4c-edit-breadth` whose two sides both changed `scripts/e2e.mjs` found the 7 conflicted merges (2026-11-08 to 2026-11-14: `1fb6c4927`, `6614de826`, `cf70f5939`, `09d6e70a9`, `618807b5a`, `a922802d6`, `780d0d38b`). All 25 hunks were in the scenario list: the `Usage` line (7 merges of 7), the `SCENARIOS` map (7), the scenario's `import` (5), its paragraph in the head comment (4) and its `names.includes` build line (2); none in a shared helper. The scenario bodies were already `scripts/e2e/<scenario>.mjs`; the list was not, so the split applies.
+- Scenarios: a module of `scripts/e2e/` with a line starting `export const SCENARIO = { order, builds?, deadlineFactor? }` is the scenario named after its file (`scripts/e2e/scenarios.mjs`, which never imports a helper). `order` (steps of 10, ties run in name order, as arch §4 rule 4) reproduces today's run order; a bad declaration, or a module exporting `run()` without one, is `E2E_SCENARIO_FORM`. The `names.includes` builds became each scenario's `builds` (the five drawing scenarios share `FIXTURE_BUILDS`; a command runs once, after the shared builds); the claude scenario's doubled deadline is its `deadlineFactor: 2`. Each head-comment paragraph moved above its scenario's declaration. `scripts/e2e.mjs` names no scenario.
+- Clippy: the 74 entries (73 after merging the duplicate) went to eight `crates/<crate>/clippy-allow.json` (fin-node 46, fin-workers 19, fin-library 3, and one each in fin-media, fin-codecs, fin-audio, fin-speech, fin-graphics), paths relative to the crate, order kept. A path that leaves its crate (`../`, absolute, or `crates/…`) is `CLIPPY_ALLOW_WRONG_CRATE`; a `scripts/clippy-allow.json` is `CLIPPY_ALLOW_CENTRAL`; a path listed twice is `CLIPPY_ALLOW_DUPLICATE` (fin-node's two `src/test_registry.rs` entries became one); a list anywhere but `crates/<crate>/` is `CLIPPY_ALLOW_MISPLACED`; a list that is not an array is `CLIPPY_CONFIG`. The convention is recorded in the architecture spec under rule (7). The check scans only `crates/`, as before, and no Rust outside it allows the lint, so no list lives elsewhere. The crates' comments that cited the central file now cite their own list.
 
 ---
 

@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use fin_core::branch::BranchState;
 use fin_core::history::EntryStatus;
 use fin_core::{
-    CommittedTx, CoreError, Edge, Link, Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo,
-    apply_committed,
+    CommittedTx, CoreError, Edge, Link, LogPos, Op, Project, Rational, SCHEMA_VERSION, Tx,
+    VideoInfo, apply_committed,
 };
 use fin_store::{
     BranchCreate, DropReq, HistoryReq, MAIN, MergeReport, MergeReq, ReviewPlan, Store, StoreError,
@@ -240,7 +240,9 @@ fn merge_child_without_target_edits_applies_all() {
         "nothing of br1 is left"
     );
     assert_eq!(state(&s, MAIN), state(&s, &br1));
-    assert_eq!(s.head(MAIN), 3 + 3, "after the branch record");
+    // The setup's two records, then the three merged (the branch record is br1's own first
+    // record since U2 stage 2, not main's).
+    assert_eq!(s.head(MAIN), 2 + 3);
     let v = s.verify();
     assert!(v.ok, "{v:?}");
 }
@@ -357,6 +359,18 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
     let r = merge(&mut s, "m", &br1, MAIN);
     assert_eq!(r.merge_id, "m");
     assert_eq!(tx_ids(&r.committed), ["m-1", "m-2"]);
+    // Each record names the source head it merged (format 4 `sourceAt`): br1's branch record
+    // at 3 (forkSeq 2 + 1), then e1 and e2.
+    let source_head = s.head(&br1);
+    assert_eq!(source_head, 5);
+    let source_hash: String = Connection::open(s.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = ?2",
+            rusqlite::params![br1, source_head as i64],
+            |r| r.get(0),
+        )
+        .unwrap();
     for (c, origin) in r.committed.iter().zip(["e1", "e2"]) {
         assert_eq!(
             c.link.as_deref(),
@@ -364,6 +378,10 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
                 merge_id: "m".into(),
                 from: br1.clone(),
                 origin: origin.into(),
+                source_at: Some(LogPos {
+                    seq: source_head,
+                    hash: source_hash.clone(),
+                }),
             })
         );
         assert_eq!(
@@ -371,7 +389,8 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
             ("carol", MAIN)
         );
     }
-    assert_eq!(s.ops_since(MAIN, 3).unwrap(), r.committed);
+    // Main was at 2 (no branch record on it since U2 stage 2).
+    assert_eq!(s.ops_since(MAIN, 2).unwrap(), r.committed);
     assert!(rows(&s).contains(&"m-2:merge:m".to_string()));
     // The group is one unit of the merging author on the target.
     let st = s.undo_stacks(MAIN, &stack_key("carol")).unwrap();
@@ -1070,4 +1089,48 @@ fn review_plan_truncates() {
     assert_eq!(whole.entries.len(), 5);
     assert_eq!(s.review_plan(&br1, MAIN).unwrap(), whole);
     assert_eq!(fin_store::REVIEW_PLAN_MAX, 10_000);
+}
+
+/// `asset.hash` of the setup's asset `a1` (store tag `t`), as the server commits it.
+fn hash(t: &str) -> Op {
+    fin_core::AssetHash {
+        id: id(t, "a1"),
+        fingerprint: "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f".into(),
+        content_hash: Some(format!("blake3:{}", "b".repeat(64))),
+    }
+    .into()
+}
+
+/// #639: the source records a merge leaves out because the target holds their file edit
+/// (arch D40) are in the report as `present`; a retry answers from the log without them, and
+/// a merge with none omits the key.
+#[test]
+fn a_merge_reports_the_file_edits_the_target_holds_as_present() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    let br1 = id(&t, "br1");
+    edit(&mut s, MAIN, "h-main", "system:media", vec![hash(&t)]);
+    edit(&mut s, &br1, "h-br", "system:media", vec![hash(&t)]);
+    edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
+    let r = merge(&mut s, "m", "feature", MAIN);
+    assert_eq!(r.merged, ["e1"]);
+    assert_eq!(r.present, ["h-br"]);
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["present"], serde_json::json!(["h-br"]), "{v}");
+    let again = merge(&mut s, "m", "feature", MAIN);
+    assert!(again.present.is_empty(), "{again:?}");
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    edit(
+        &mut s,
+        &id(&t, "br1"),
+        "e1",
+        "alice",
+        vec![trim(&t, "c1", -1)],
+    );
+    let none = merge(&mut s, "m", "feature", MAIN);
+    let v = serde_json::to_value(&none).unwrap();
+    assert!(v.get("present").is_none(), "{v}");
 }

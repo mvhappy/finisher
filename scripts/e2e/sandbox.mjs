@@ -27,6 +27,7 @@ import { TEST_NATIVE_DIR } from "./fixture.mjs";
 import { FIN, ROOT, assertEqual, connectWs, consoleRpc, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 /** A `server.status` warning's profile and reason (`details`). */
@@ -82,6 +83,14 @@ function deniedChild(c, what) {
   // Landlock answers EACCES ("Permission denied"), Seatbelt EPERM ("Operation not permitted").
   if (c.code === 0 || !/Permission denied|Operation not permitted/.test(c.stderr)) throw new Error(`${what}: expected a denial, got ${JSON.stringify(c)}`);
 }
+
+// The "sandbox" scenario (scripts/e2e/sandbox.mjs) runs a `fake` session whose turn starts a scripted
+// child through the session sandbox (Linux: the launcher, its subreaper and Landlock): `fin` lands
+// on the session's branch over the agent listener, `auth/local.key` and writes outside the
+// workspace are denied, `/etc/hosts` is `PATH_NOT_ALLOWED`, no `before7C` warning; with a GPU, a
+// warm look per project under the worker profile (plan 7C Task 14).
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 130, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const required = process.env.FIN_REQUIRE_LANDLOCK === "1";

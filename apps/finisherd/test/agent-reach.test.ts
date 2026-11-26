@@ -219,9 +219,9 @@ describe("reach on a server", () => {
     const root = s1.rootBranch!;
     const call = "01CALL00000000000000000000";
     const c1 = id();
-    ok(await a.call("tx.commit", { projectId, tx: { ...tx(c1, 1, [insert(0, 1, asset)]), branch: root }, generation: await generation(a, projectId, root) }, [["fin-actor-call", call]]));
+    ok(await a.call("tx.commit", { projectId, tx: { ...tx(c1, 2, [insert(0, 1, asset)]), branch: root }, generation: await generation(a, projectId, root) }, [["fin-actor-call", call]]));
     const c2 = id();
-    ok(await commit(a, projectId, { ...tx(c2, 2, [insert(0, 1, asset)]), branch: root }));
+    ok(await commit(a, projectId, { ...tx(c2, 3, [insert(0, 1, asset)]), branch: root }));
     // A dry run lands nothing and records nothing.
     ok(await write(a, "history.undo", { projectId, branch: root, dryRun: true }));
     const undone = committedOf(ok(await write(a, "history.undo", { projectId, branch: root }))).map((c) => c.tx.txId);

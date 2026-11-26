@@ -49,7 +49,7 @@ const handlers = Group.toLayer({
     node
       ? Stream.make({ type: "turnFailed", error: asData("REV_GAP", { have: 1 }) })
       : Stream.concat(Stream.make({ seq: 1 }), Stream.fail(finErrorRaw("WATCH_LAGGING", "lagging", "not an object"))),
-  // A code the catalogue does not list is not checked.
+  // A code the catalogue does not list (#100, #669: refused in strict mode).
   "test.unknown": () => Effect.fail(finErrorRaw("A_PLUGINS_OWN_CODE", "m", UNDECLARED)),
 });
 
@@ -155,8 +155,13 @@ describe("strict errors at the encode point", () => {
     expect(refusals(exit)[0]).toMatchObject({ code: "REV_GAP", path: "$.values[0].error.details" });
   });
 
-  test("a code the catalogue does not list is not checked", async () => {
-    expect(errorOf(await call("strict", "test.unknown", {}))).toMatchObject({ code: "A_PLUGINS_OWN_CODE", details: UNDECLARED });
+  // #100, #669: every code sent has a row, so none falls back to `internal` unseen.
+  test("a code the catalogue does not list is refused", async () => {
+    const exit = await call("strict", "test.unknown", {});
+    expect(errorOf(exit)).toMatchObject({ code: "INTERNAL" });
+    expect(refusals(exit)[0]).toMatchObject({ code: "A_PLUGINS_OWN_CODE", path: "$.exit.cause[0].error.code", reason: expect.stringContaining("no catalogue row") });
+    expect(errorOf(exit)?.message).toMatch(/^an error's code has no catalogue row \(FIN_STRICT_ERRORS\): A_PLUGINS_OWN_CODE at /);
+    expect(errorOf(await call("lax", "test.unknown", {}))).toMatchObject({ code: "A_PLUGINS_OWN_CODE", details: UNDECLARED });
   });
 
   // #323 Task 3b: every error a frame carries is stamped with its row's class, after the check.
@@ -191,6 +196,8 @@ describe("strictFrame and refusedErrors", () => {
   test("missing details are {}; warnings and nested errors are errors too", () => {
     expect(refusedErrors({ code: "LIBRARY_ID_TAKEN", message: "m" })).toMatchObject([{ path: "$.details" }]);
     expect(refusedErrors({ code: "CONFLICT", message: "m" })).toEqual([]);
+    // A code with no row is refused wherever it sits, a warning's too.
+    expect(refusedErrors({ warnings: [asData("NO_SUCH_CODE", {})] })).toMatchObject([{ code: "NO_SUCH_CODE", path: "$.warnings[0].code" }]);
     expect(refusedErrors({ a: [{ warnings: [asData("REV_GAP", { have: 1, got: 2, more: 3 })] }] })).toMatchObject([{ code: "REV_GAP", path: "$.a[0].warnings[0].details" }]);
     // Not an error: no message, or a code outside the grammar.
     expect(refusedErrors({ code: "REV_GAP", details: {} })).toEqual([]);

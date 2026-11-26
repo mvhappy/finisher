@@ -1,0 +1,6 @@
+[
+  {
+    "path": "tests/a0.rs",
+    "reason": "The A0 corpus reads its committed plan and expected files (and optional debug dumps) under the package directory; none is a library reader."
+  }
+]

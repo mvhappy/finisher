@@ -238,7 +238,8 @@ describe("provenance and attribution", () => {
         if (!f.endsWith(".jsonl") && !f.startsWith("blobs/")) continue;
         const text = readFileSync(join(dir, sub, f), "utf8");
         expect(text).not.toContain(LOCAL_URL);
-        expect(text).not.toContain("11434");
+        // The port as a number of its own, never digits inside a hash (`k1:65a2f…11434…`).
+        expect(text).not.toMatch(/(?<![0-9A-Za-z])11434(?![0-9A-Za-z])/);
       }
     }
   });

@@ -922,3 +922,28 @@ fn originals_under_roots_and_a_legacy_fp1() {
         "the file's fp2"
     );
 }
+
+/// The store's project folder is the project's (#641): a request whose `Roots.project` names
+/// another folder cannot redirect a project-relative location there.
+#[test]
+fn the_store_folder_is_the_project_root_whatever_the_request_names() {
+    let e = env();
+    let (s, a1) = stored(&e);
+    let decoy = e._tmp.path().join("decoy");
+    let decoy_fp = write(&decoy, "media/a.mov", 9);
+    let r = facts::read(&s, MAIN, None, Roots::project_only(&decoy)).unwrap();
+    assert_eq!(
+        r.roots.project,
+        s.project_dir(),
+        "the request's folder kept"
+    );
+    let f = facts(&r, "tl1", None, None, None).unwrap();
+    let row = f.originals.iter().find(|o| o.asset == a1).unwrap();
+    assert_eq!(row.state, OriginalState::Ok);
+    assert_eq!(
+        row.fingerprint_matches,
+        Some(true),
+        "the decoy's file was read"
+    );
+    assert_ne!(row.fingerprint.as_deref(), Some(decoy_fp.as_str()));
+}

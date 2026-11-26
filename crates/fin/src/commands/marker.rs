@@ -61,7 +61,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &MarkerCmd, suffix: &str) -> Result<Value,
                 None => addr::timeline(&b.work, None)?,
             };
             let (tl_id, rate) = (tl.id.clone(), tl.rate);
-            let timeline = b.timeline.clone().unwrap_or(tl_id);
+            let timeline = (b.timeline.clone()).unwrap_or_else(|| b.placeholder_of(&tl_id));
             let at = addr::time_at(rate, "at", &a.at)?;
             let duration = a
                 .dur

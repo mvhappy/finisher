@@ -21,7 +21,7 @@ import { exitCodeOf } from "@finisher/contracts/errors";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError, finErrorRaw } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_RULES, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
 import { makeLookCheckQueue } from "../src/media/look-check-queue.ts";
 import type { CheckEngine } from "../src/media/svg-check.ts";

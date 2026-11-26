@@ -37,6 +37,12 @@ function hostName() {
   return out.status === 0 && out.stdout.trim() ? out.stdout.trim() : hostname();
 }
 
+// The "diagnostics" scenario (scripts/e2e/diagnostics*.mjs) drives the diagnostics journal by
+// `fin` with an agent session: off by env, on by default, every commit outcome, the join of
+// `log.commit`, `cli.command` and the op log, the leak grep, a `never` project on two servers,
+// training by env only, withdrawal and `purge --all` (plan D7).
+export const SCENARIO = { order: 50 };
+
 export async function run() {
   const started = Date.now();
   const saved = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));

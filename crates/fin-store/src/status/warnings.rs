@@ -47,7 +47,7 @@ impl Store {
             );
             warn("QUARANTINE", m);
         }
-        for (code, m) in rewind_warnings(&self.conn, &self.server_id).unwrap_or_default() {
+        for (code, m) in rewind_warnings(&self.conn, &self.device_hash()).unwrap_or_default() {
             warn(code, m);
         }
         if let Some(m) = ignored_records(&self.conn).ok().flatten() {
@@ -394,14 +394,20 @@ fn rewind_warnings(
     let now = crate::commit::now_ms();
     let mut out = vec![];
     let listed: std::collections::HashSet<String> = db::branches(conn)?.into_iter().collect();
-    // Every recorded rewind, also of a branch taken out whole since (a cascade): it was
+    // Every recorded rewind, also of a branch taken out whole since (an orphan): it was
     // that branch's, whatever holds the id now.
     for branch in crate::history::rewound_ids(conn)? {
         for r in crate::history::rewinds(conn, &branch)? {
             if !r.shown(now) {
                 continue;
             }
-            let list = |v: Vec<String>| v.join(", ");
+            // Writers by device hash, first 8 hex (spec 4 §4.9.2 "Privacy").
+            let list = |v: Vec<String>| {
+                v.iter()
+                    .map(|w| crate::devices::short(w))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             let which = if r.retired {
                 format!(
                     "an earlier branch {branch:?} (taken out whole; the id names another branch now)"
@@ -411,19 +417,40 @@ fn rewind_warnings(
             } else {
                 format!("branch {branch:?}")
             };
-            let mut m = format!(
-                "{which} was rewound from rev {} (generation {}): {} record(s) written by {} at epoch {} lost to a line at epoch {} and are set aside (SUPERSEDED)",
-                r.from_rev,
-                r.generation,
-                r.count,
-                list(r.writers.clone()),
-                list(r.epochs.iter().map(u64::to_string).collect()),
-                r.winner_epoch,
-            );
+            let mut m = if r.orphaned {
+                format!(
+                    "{which} was orphaned from rev {} (generation {}): the line it forked from lost to a line at epoch {}, so its {} record(s) written by {} at epoch {} are set aside (ORPHANED)",
+                    r.from_rev,
+                    r.generation,
+                    r.winner_epoch,
+                    r.count,
+                    list(r.writers.clone()),
+                    list(r.epochs.iter().map(u64::to_string).collect()),
+                )
+            } else if r.kind == "transferred" {
+                format!(
+                    "{which} was rewound from rev {} (generation {}): {} record(s) written by {} lost to a transfer of the branch to another device and are set aside (TRANSFERRED)",
+                    r.from_rev,
+                    r.generation,
+                    r.count,
+                    list(r.writers.clone()),
+                )
+            } else {
+                format!(
+                    "{which} was rewound from rev {} (generation {}): {} record(s) written by {} at epoch {} lost to a line at epoch {} and are set aside (SUPERSEDED)",
+                    r.from_rev,
+                    r.generation,
+                    r.count,
+                    list(r.writers.clone()),
+                    list(r.epochs.iter().map(u64::to_string).collect()),
+                    r.winner_epoch,
+                )
+            };
             if r.own > 0 {
                 m.push_str(&format!(
-                    "; {} of them are this server's own edits ({server_id}), which other servers never applied",
-                    r.own
+                    "; {} of them are this server's own edits ({}), which other servers never applied",
+                    r.own,
+                    crate::devices::short(server_id)
                 ));
             }
             let code = if r.split_brain() {

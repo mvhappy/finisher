@@ -36,17 +36,15 @@
 // that copy without opening the original again; concurrent requests for one path and
 // fingerprint share one copy.
 //
-// Copies run outside the lock, at most `MAX_COPIES` at once (the others wait their turn), each
-// within `COPY_DEADLINE_MS` of its request (`SERVER_TIMEOUT`, retryable). A filesystem call
-// cannot be cancelled: a copy past its deadline still holds one of libuv's threads (4 by default,
-// shared with every `fs`, crypto, zlib and DNS call of the server) until its call returns. So it
-// keeps its slot until then, and its path (and its file, by device and inode, once opened) is
-// answered `SERVER_TIMEOUT` at once, without a call, while it hangs; with every slot held by a
-// hung copy, any other copy is refused the same way, and an abandoned copy that comes back stops
-// at its next step. So asset URLs hold at most `MAX_COPIES` (2) of those threads, never the
-// pool: that bounds this route only (other callers, such as the SVG check's staging and the
-// thumbnails' `realpath`, have no such cap; a process-wide one is a follow-up). A handle opened
-// after the deadline is closed as the copy stops. Only the sweep (staged files no live token
+// Copies run outside the lock, each as one call under the shared limiter for originals (#218,
+// `original-fs.ts`): its stat, open, reads and checks of the original take one place in the
+// process's budget for originals and end within `COPY_DEADLINE_MS` (25 s, inside the preview
+// client's 30 s call) of the request, its wait for a place included (`SERVER_TIMEOUT`, retryable,
+// as any refusal of the limiter here: the answer names no path). A filesystem call cannot be
+// cancelled: a copy past its deadline keeps its place until its call returns, its place (the
+// folder holding the file, `original-fs.ts`) is stuck meanwhile (every copy under it is answered
+// `SERVER_TIMEOUT` at once, without a call), and an abandoned copy that comes back stops at its
+// next step, its handle closed. Only the sweep (staged files no live token
 // names, and `.tmp` files no copy in flight owns), the rename and the mint run under the lock, so
 // a sweep never removes a file being minted. The start sweeps too.
 import { createHash, randomUUID } from "node:crypto";
@@ -57,6 +55,7 @@ import type { FinError } from "@finisher/contracts";
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
+import { isBusy, ORIGINAL_FS, type OriginalFs } from "./original-fs.ts";
 import type { Principal } from "../principal.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type AssetUrlService, type CapTokens, reaches } from "./cap-tokens.ts";
@@ -66,10 +65,8 @@ import { assetFile } from "./roots.ts";
 export const GRAPHIC_ASSET_KINDS: ReadonlySet<string> = new Set(["image", "svg", "lottieTemplate", "lut", "matte"]);
 /** The largest original served. */
 export const MAX_ASSET_URL_BYTES = 64 * 1024 * 1024;
-/** How long a URL's copy (its wait for a slot included) may take before it is `SERVER_TIMEOUT`. */
-export const COPY_DEADLINE_MS = 30_000;
-/** Copies at once, hung ones included: below libuv's default pool of 4. */
-export const MAX_COPIES = 2;
+/** How long a URL's copy may take (and wait for a place) before it is `SERVER_TIMEOUT`: within the preview client's 30 s call. */
+export const COPY_DEADLINE_MS = 25_000;
 /** A staged file's name: the SHA-256 of its bytes, in lower-case hex. */
 const STAGED = /^[0-9a-f]{64}$/;
 /** fin-probe's fast fingerprint: files under this are hashed whole, else 64 KiB at three places. */
@@ -94,8 +91,8 @@ export interface AssetUrlsDeps {
   readonly maxBytes?: number;
   /** Tests lower the deadline (`COPY_DEADLINE_MS`). */
   readonly copyDeadlineMs?: number;
-  /** Tests change the copies at once (`MAX_COPIES`). */
-  readonly maxCopies?: number;
+  /** The limiter for originals (tests: their own; default the process's, `ORIGINAL_FS`). */
+  readonly originals?: OriginalFs;
   /** Where a refusal's reason goes (the answer never says it). */
   readonly log?: (message: string) => void;
   /** Stats an original by its path (default `fs.stat`, links followed). */
@@ -211,7 +208,6 @@ export async function fingerprintMatches(expected: string, fh: FileHandle, size:
 
 type Ident = { size: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint; dev: bigint };
 const sameFile = (a: Ident, b: Ident): boolean => a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.ino === b.ino && a.dev === b.dev;
-const idOf = (s: Ident): string => `${s.dev}:${s.ino}`;
 const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 
 /** A refusal, built for each request on a copy with its own asset id (never another's). */
@@ -231,7 +227,7 @@ class Abandoned {}
 export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
   const max = deps.maxBytes ?? MAX_ASSET_URL_BYTES;
   const deadline = deps.copyDeadlineMs ?? COPY_DEADLINE_MS;
-  const slots = Math.max(1, deps.maxCopies ?? MAX_COPIES);
+  const originals = deps.originals ?? ORIGINAL_FS;
   const statOriginal = deps.statOriginal ?? ((p: string) => stat(p, { bigint: true }));
   const openOriginal = deps.openOriginal ?? open;
   const openStage = deps.openStage ?? ((p: string) => open(p, "wx+", 0o600));
@@ -257,27 +253,6 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
   const reuse = new Map<string, { readonly name: string; readonly ident: Ident }>();
   /** The copies running, by key. */
   const jobs = new Map<string, Job>();
-  /** Slots taken (hung copies included), and the copies waiting for one. */
-  let taken = 0;
-  const waiting: Array<{ readonly go: () => void; cancelled: boolean }> = [];
-  /** Copies past their deadline whose call has not returned: by path, and by file once opened. */
-  const hungPaths = new Map<string, number>();
-  const hungFiles = new Map<string, number>();
-  let hung = 0;
-  const bump = (m: Map<string, number>, k: string, by: number) => {
-    const n = (m.get(k) ?? 0) + by;
-    if (n <= 0) m.delete(k);
-    else m.set(k, n);
-  };
-  const release = () => {
-    taken--;
-    for (let w = waiting.shift(); w !== undefined; w = waiting.shift()) {
-      if (w.cancelled) continue;
-      taken++;
-      return w.go();
-    }
-  };
-
   const sweepNow = async (): Promise<void> => {
     const live = deps.tokens.liveFiles("asset");
     for (const [k, r] of reuse) if (!live.has(r.name)) reuse.delete(k);
@@ -303,9 +278,7 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
     fingerprint: string,
     key: string,
     tmp: string,
-    onFile: (id: string) => boolean,
     over: () => boolean,
-    waited: () => number,
   ): Promise<Copied> => {
     let fh: FileHandle | undefined;
     let keep = false;
@@ -331,10 +304,6 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
       const src = fh;
       const before = await step(refusing(src.stat({ bigint: true })));
       if (!before.isFile()) throw new Refused("notAFile");
-      if (!onFile(idOf(before))) {
-        const ms = waited();
-        return failed((a) => timedOut(a, ms));
-      }
       // An empty file's fingerprint is its size (and mtime) alone: nothing a crafted path could not know.
       if (before.size === 0n) throw new Refused("empty");
       // The model's file, or not a byte copied (nor the time a copy takes spent).
@@ -382,22 +351,14 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
     }
   };
 
-  /** Runs the copy of `job` (in a slot, within the deadline), then mints for every request on it. */
+  /** Runs the copy of `job` under the limiter (module docs), then mints for every request on it. */
   const run = (job: Job, path: string, fingerprint: string, key: string): void => {
     const asset = job.on[0]!.asset;
     let over = false;
-    let started = false;
     let closed = false;
-    let holding = false;
-    let file: string | undefined;
     const since = Date.now();
     const tmpName = `.${randomUUID()}.tmp`;
     const tmp = join(deps.stageDir, tmpName);
-    const free = () => {
-      if (!holding) return;
-      holding = false;
-      release();
-    };
     /** The answer of every request on the job (none joins after), delivered by the call it returns. */
     const close = (r: (p: Principal, asset: string) => Minted | FinError): (() => void) => {
       if (closed) return () => undefined;
@@ -408,24 +369,7 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
       return () => job.on.forEach((j, i) => j.done(out[i]!));
     };
     const refuse = (f: (asset: string) => FinError) => close((_, a) => f(a))();
-    let unhung = false;
-    /** A hung copy's call returned: its path and file are free again (once). */
-    const unhang = () => {
-      if (unhung) return;
-      unhung = true;
-      hung--;
-      bump(hungPaths, path, -1);
-      if (file !== undefined) bump(hungFiles, file, -1);
-    };
     const settled = async (r: Copied) => {
-      free();
-      if (over) {
-        // What it staged is dropped.
-        unhang();
-        if ("tmp" in r) await rm(r.tmp, { force: true }).catch(() => undefined);
-        return;
-      }
-      clearTimeout(timer);
       if ("fail" in r) {
         inFlight.delete(tmpName);
         return refuse(r.fail);
@@ -455,66 +399,36 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
         }
       });
     };
-    const start = () => {
-      holding = true;
-      if (over) return free();
-      started = true;
-      inFlight.add(tmpName);
-      // Called within the deadline only (the copy stops at the call past it, before its file is
-      // known): the file learnt here is the one the deadline registers as hung.
-      const onFile = (id: string) => {
-        if (hungFiles.has(id)) return false;
-        file = id;
-        return true;
-      };
-      void copy(asset, path, fingerprint, key, tmp, onFile, () => over, () => Date.now() - since)
-        .then(settled)
-        .catch((e: unknown) => {
-          // A copy or a settle that threw (a log that throws, a rejection with nothing): the slot
-          // is freed and every request answered, never left waiting.
-          free();
-          clearTimeout(timer);
-          if (over) unhang();
-          inFlight.delete(tmpName);
-          void rm(tmp, { force: true }).catch(() => undefined);
-          refuse((a) => ioError(a, e));
-        });
-    };
-    const ticket = { go: start, cancelled: false };
-    const timer = setTimeout(() => {
-      over = true;
-      ticket.cancelled = true;
-      if (started && holding) {
-        // The copy's call may never return (a stalled mount): it keeps its slot, and its path and
-        // file are refused at once until it does. Its `.tmp` goes now.
-        hung++;
-        bump(hungPaths, path, 1);
-        if (file !== undefined) bump(hungFiles, file, 1);
+    inFlight.add(tmpName);
+    // A copy that comes back after its deadline stops at its next step; what it staged is dropped.
+    const discard = (r: Copied) => ("tmp" in r ? rm(r.tmp, { force: true }).catch(() => undefined) : undefined);
+    originals
+      .call(path, () => copy(asset, path, fingerprint, key, tmp, () => over), { deadlineMs: deadline, discard })
+      .then(settled, (e: unknown) => {
+        over = true;
         inFlight.delete(tmpName);
-        refusedLog(asset, path, `not read within ${deadline} ms`);
-        const deliver = close((_, a) => timedOut(a, deadline));
-        return void rm(tmp, { force: true }).catch(() => undefined).finally(deliver);
-      }
-      refuse((a) => timedOut(a, deadline));
-    }, deadline);
-    timer.unref?.();
-    if (taken < slots) {
-      taken++;
-      start();
-    } else if (hung >= taken) {
-      // Every slot is held by a hung copy: refused at once, no call made.
-      clearTimeout(timer);
-      refuse((a) => timedOut(a, 0));
-    } else {
-      waiting.push(ticket);
-    }
+        if (!isBusy(e)) {
+          // A copy that threw (a log that throws, a rejection with nothing): every request answered.
+          void rm(tmp, { force: true }).catch(() => undefined);
+          return refuse((a) => ioError(a, e));
+        }
+        // Past its deadline, under a stuck mount, or no place in time: the reason to the log, the answer names no path.
+        const waitedMs = Number((e as { details?: { waitedMs?: unknown } }).details?.waitedMs ?? Date.now() - since) || 0;
+        // Logged once, by the copy that ran past its deadline; a refusal at once (its mount stuck) is not.
+        if (waitedMs > 0) refusedLog(asset, path, `not read within ${deadline} ms (${(e as { message?: unknown }).message})`);
+        const deliver = close((_, a) => timedOut(a, waitedMs));
+        void rm(tmp, { force: true }).catch(() => undefined).finally(deliver);
+      })
+      .catch((e: unknown) => {
+        // A settle that threw: every request answered, never left waiting.
+        inFlight.delete(tmpName);
+        refuse((a) => ioError(a, e));
+      });
   };
 
   /** The URL of `path`'s bytes at `fingerprint`, for `principal`. */
   const stageAndMint = (principal: Principal, asset: string, path: string, fingerprint: string): Promise<Minted | FinError> =>
     new Promise((done) => {
-      // A path whose copy hangs is not touched again until that call returns.
-      if (hungPaths.has(path)) return done(timedOut(asset, 0));
       const key = `${path}\0${fingerprint}`;
       const running = jobs.get(key);
       if (running !== undefined) return void running.on.push({ principal, asset, done });

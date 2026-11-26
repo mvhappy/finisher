@@ -233,7 +233,7 @@ fn from_cache(dir: &DirInput, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
     if !is_sha256(sha256) {
         return None;
     }
-    // The server's own cache directory, never a library path (`scripts/clippy-allow.json`).
+    // The server's own cache directory, never a library path (`clippy-allow.json`).
     #[allow(clippy::disallowed_methods)]
     let m = std::fs::symlink_metadata(dir.path().join(sha256)).ok()?;
     if !m.file_type().is_file() || m.len() > MAX_FILE_SIZE {

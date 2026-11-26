@@ -14,7 +14,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
 import { MEDIA_FRAMES, framesDedupe, framesItems, mediaFramesKind } from "../src/jobs/kinds/media.frames.ts";
-import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
+import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { checkFeedEntry, decodeFeedIndex } from "../src/media/frames-entry.ts";
 import { type FramesServiceDeps, capabilityReprobe, makeFramesService } from "../src/media/frames.ts";

@@ -96,10 +96,12 @@ pub fn plan(b: &mut Builder<'_>, cmd: &StyleCmd, suffix: &str) -> Result<Value, 
                     (copy_of(f)?.add(&id, &a.name, own), None)
                 }
                 other => {
+                    // The reference as given: `push` maps a placeholder an earlier line bound
+                    // for its working copy, and the commit binds it (#670).
                     let add = StyleAdd {
                         id: id.clone(),
                         name: a.name.clone(),
-                        from: other.map(|f| b.id(f)),
+                        from: other.map(str::to_owned),
                         set: own,
                         safe_area: None,
                         origin: None,

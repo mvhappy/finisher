@@ -25,6 +25,7 @@ import { realCache, seedFonts } from "./reel-real.mjs";
 import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, TIMELINE_SIZE, vfrPts } from "./look-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
+import { FIXTURE_BUILDS } from "./scenarios.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -76,6 +77,16 @@ function replay(binary, dir) {
 }
 
 const same = (a, b) => readFileSync(a).equals(readFileSync(b));
+
+// The "look" scenario (scripts/e2e/look*.mjs) renders a project of two generated AV1 clips (CFR,
+// and VFR rotated 90°) with `fin look` through the real media worker: plan hashes against
+// `scripts/e2e/look-golden/`, frame ids read back from the PNGs against the nearest-frame rule,
+// every PNG against the CPU reference over a copy of the job directory (tolerance T1, T0 hashes
+// per fixture set), `fin-workers media --replay`, `skipped`, and a worker killed mid-job and
+// retried (`E2E_LOOK_BLESS=1` rewrites the goldens, refused under CI). It needs a GPU adapter
+// (`FIN_GPU=software` on lavapipe) and is skipped without one unless `FIN_REQUIRE_GPU=1`.
+// Builds the fixture writer and the CPU reference (run with `cargo run`, which finds them built).
+export const SCENARIO = { order: 90, builds: FIXTURE_BUILDS };
 
 export async function run() {
   const started = Date.now();
@@ -427,8 +438,22 @@ async function killedLook(sd, project, tmp, jobs, root) {
   // Windows keeps the early listing: a second CIM query could outlast the job.
   const workers = WIN && warm.length > 0 ? warm : mediaWorkers(root);
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
-  for (const pid of workers) process.kill(pid, "SIGKILL");
-  log(`killed media worker(s) ${workers.join(", ")}`);
+  // A listed worker may exit before the kill (#382: an idle warm worker, or one the engine
+  // replaced): ESRCH is "already gone". The job's `attempts: 2` in the journal (checked
+  // below) proves its own worker died.
+  const gone = [];
+  const killed = workers.filter((pid) => {
+    try {
+      process.kill(pid, "SIGKILL");
+      return true;
+    } catch (e) {
+      if (e?.code !== "ESRCH") throw e;
+      gone.push(pid);
+      return false;
+    }
+  });
+  if (killed.length === 0) throw new Error(`every listed media worker (${workers.join(", ")}) had exited before the kill`);
+  log(`killed media worker(s) ${killed.join(", ")}${gone.length > 0 ? `; already gone: ${gone.join(", ")}` : ""}`);
   const r = await pending;
   if (r.status !== 0) throw new Error(`the killed look did not succeed (exit ${r.status}): ${r.text} ${r.stderr}`);
   assertEqual(r.json.stills.length, 64, "frames after the retry");

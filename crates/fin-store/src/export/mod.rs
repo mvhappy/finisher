@@ -180,6 +180,8 @@ pub(crate) struct ExportState {
     pub(crate) lease: StoreLease,
     /// Missing segments re-written ([`restore`]).
     pub(crate) restore: RestoreState,
+    /// Per branch: what its records so far need ([`rows::chain_need`]).
+    chain_need: std::collections::HashMap<String, rows::ChainNeed>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fail_at: Option<FailPoint>,
 }
@@ -198,7 +200,8 @@ pub(crate) fn close(store: &mut Store, now: Instant) -> Result<ExportReport, Sto
     let report = export_pending(store, now, true)?;
     let flushed =
         report.error.is_none() && pending_branches(&store.conn).is_ok_and(|b| b.is_empty());
-    if flushed && let StoreLease::Lease(lease) = std::mem::take(&mut store.export.lease) {
+    // A test lease is taken and dropped too (it has nothing to mark).
+    if flushed && let Some(lease) = std::mem::take(&mut store.export.lease).0 {
         lease.release();
     }
     Ok(report)
@@ -360,6 +363,13 @@ fn after_sweep(
     }
     let mut out = Vec::with_capacity(branches.len());
     for b in branches {
+        // A branch read-only by its subtree stops; the rest export (`crate::scope`). A
+        // `REMOTE_OWNER` branch exports too: its rows were committed while this folder could
+        // append, and fail-closed refuses new writes, never the export of committed ones
+        // (spec 4 §4.9.4 "Branch authority").
+        if store.import.scopes.contains_key(&b) {
+            continue;
+        }
         if let Some(last) = last_pending(&store.conn, &b)? {
             out.push((b, last));
         }
@@ -384,6 +394,11 @@ enum Step {
     Failed(CoreError),
 }
 
+/// [`rows::chain_need`] with the store's cache.
+fn chain_need(store: &mut Store, branch: &str, first: u64) -> Result<u32, StoreError> {
+    rows::chain_need(&store.conn, &mut store.export.chain_need, branch, first)
+}
+
 /// Under the lock: the next segment of `branch` to write (or adopt), from its unexported rows
 /// up to seq `last`.
 fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, StoreError> {
@@ -405,7 +420,7 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
     });
     Ok(Planned::Io(Box::new(StepIo {
         branch: branch.to_string(),
-        prep: Prep::of(store, branch, first)?,
+        prep: Prep::of(store, branch, first)?.after(chain_need(store, branch, first)?),
         rows,
         prev,
         folder: store.folder.clone(),
@@ -530,7 +545,11 @@ impl Store {
         };
         let lease_epoch = self.export.lease.check()?;
         let prev = prev_segment(&self.conn, branch, first)?;
-        let a = Prep::of(self, branch, first)?.encode(branch, &rows, lease_epoch, prev)?;
+        let need = chain_need(self, branch, first)?;
+        let a =
+            Prep::of(self, branch, first)?
+                .after(need)
+                .encode(branch, &rows, lease_epoch, prev)?;
         let name = a.name.clone();
         self.export.attempt = Some(a);
         Ok(Some(name))

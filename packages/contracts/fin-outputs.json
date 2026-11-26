@@ -44127,12 +44127,33 @@
         "LogEntry": {
           "description": "One record (`fin log <txId>`): its ops and changes (`fin_core`'s), with `shifts` and\n`bindings`, each cut to 20 with `<key>Total`.",
           "properties": {
+            "appender": {
+              "default": null,
+              "description": "A `branch` record's creating device, or a transfer's new appender (spec 4 §4.9.4).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "archived": {
               "default": null,
               "type": [
                 "boolean",
                 "null"
               ]
+            },
+            "atHead": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LogPos"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A transfer's or foreign archive's `{seq, hash}`, the link's `at` (spec 4 §4.9.4;\nrenamed: `at` is a string elsewhere, #571).",
+              "x-stored": true
             },
             "author": {
               "type": "string"
@@ -44277,6 +44298,14 @@
                 "null"
               ]
             },
+            "parent": {
+              "default": null,
+              "description": "A `branch` record's parent and creating device's hash (format 4, spec 4 §4.9.2).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "recovers": {
               "default": null,
               "type": [
@@ -44318,6 +44347,19 @@
                 "integer",
                 "null"
               ]
+            },
+            "sourceAt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LogPos"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A `merge` record's source head, `{seq, hash}` (format 4).",
+              "x-stored": true
             },
             "txId": {
               "type": "string"
@@ -44389,12 +44431,33 @@
         "LogLine": {
           "description": "One record in a page: how many ops and changes it holds (`fin log <txId>` lists them).",
           "properties": {
+            "appender": {
+              "default": null,
+              "description": "A `branch` record's creating device, or a transfer's new appender (spec 4 §4.9.4).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "archived": {
               "default": null,
               "type": [
                 "boolean",
                 "null"
               ]
+            },
+            "atHead": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LogPos"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A transfer's or foreign archive's `{seq, hash}`, the link's `at` (spec 4 §4.9.4;\nrenamed: `at` is a string elsewhere, #571).",
+              "x-stored": true
             },
             "author": {
               "type": "string"
@@ -44502,6 +44565,14 @@
                 "null"
               ]
             },
+            "parent": {
+              "default": null,
+              "description": "A `branch` record's parent and creating device's hash (format 4, spec 4 §4.9.2).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "recovers": {
               "default": null,
               "type": [
@@ -44527,6 +44598,19 @@
                 "string",
                 "null"
               ]
+            },
+            "sourceAt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LogPos"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A `merge` record's source head, `{seq, hash}` (format 4).",
+              "x-stored": true
             },
             "txId": {
               "type": "string"
@@ -44590,6 +44674,24 @@
             "branch",
             "opsTotal",
             "changesTotal"
+          ],
+          "type": "object"
+        },
+        "LogPos": {
+          "description": "A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a\n`merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve\nonly by arch D39's floors, so a later additive member is read as an unknown key like any\nother (counted by the tolerant read, ignored at this version), never refused.",
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "seq",
+            "hash"
           ],
           "type": "object"
         },
@@ -50538,6 +50640,26 @@
                 "null"
               ]
             },
+            "present": {
+              "default": null,
+              "description": "The source txIds left out as already present: the target's assets hold the values their\n`asset.hash` and `asset.update` ops set (arch D40, #639).",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "presentTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "recordsTotal": {
               "format": "uint",
               "minimum": 0,
@@ -55385,6 +55507,24 @@
     },
     "project.status": {
       "$defs": {
+        "BranchReadOnly": {
+          "description": "Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/ReadOnlyReason",
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`)."
+            },
+            "scope": {
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "scope"
+          ],
+          "type": "object"
+        },
         "BranchState": {
           "enum": [
             "active",
@@ -55426,6 +55566,17 @@
                 "string",
                 "null"
               ]
+            },
+            "readOnly": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BranchReadOnly"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),\nwith the branch that caused it; absent when writable by subtree."
             },
             "rewinds": {
               "description": "Bumped whenever an import takes records out of this branch's history (a rewind): the\ngeneration's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a\nclient reads a branch at).",
@@ -55973,19 +56124,28 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
-          "enum": [
-            "LEASE_HELD",
-            "LEASE_LOST",
-            "CHAIN_FORK",
-            "CONFLICT_COPY",
-            "NEWER_FORMAT",
-            "OLD_LAYOUT",
-            "IMPORT_ERROR",
-            "CATCHING_UP",
-            "DISCONNECTED"
-          ],
-          "type": "string"
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+          "oneOf": [
+            {
+              "enum": [
+                "LEASE_HELD",
+                "LEASE_LOST",
+                "CHAIN_FORK",
+                "CONFLICT_COPY",
+                "NEWER_FORMAT",
+                "OLD_LAYOUT",
+                "IMPORT_ERROR",
+                "CATCHING_UP",
+                "DISCONNECTED"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "REMOTE_OWNER",
+              "description": "The branch's effective appender is not claimed in this folder (U2 stage 2, spec 4\n§4.9.4 \"Branch authority\"): per branch, after the subtree reasons and before the\nlease's.",
+              "type": "string"
+            }
+          ]
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -56058,6 +56218,24 @@
     },
     "project.takeover": {
       "$defs": {
+        "BranchReadOnly": {
+          "description": "Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/ReadOnlyReason",
+              "description": "`CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`)."
+            },
+            "scope": {
+              "description": "The branch whose fork or conflict copy caused it: this one or an ancestor.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "scope"
+          ],
+          "type": "object"
+        },
         "BranchState": {
           "enum": [
             "active",
@@ -56099,6 +56277,17 @@
                 "string",
                 "null"
               ]
+            },
+            "readOnly": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BranchReadOnly"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),\nwith the branch that caused it; absent when writable by subtree."
             },
             "rewinds": {
               "description": "Bumped whenever an import takes records out of this branch's history (a rewind): the\ngeneration's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a\nclient reads a branch at).",
@@ -56646,19 +56835,28 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
-          "enum": [
-            "LEASE_HELD",
-            "LEASE_LOST",
-            "CHAIN_FORK",
-            "CONFLICT_COPY",
-            "NEWER_FORMAT",
-            "OLD_LAYOUT",
-            "IMPORT_ERROR",
-            "CATCHING_UP",
-            "DISCONNECTED"
-          ],
-          "type": "string"
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+          "oneOf": [
+            {
+              "enum": [
+                "LEASE_HELD",
+                "LEASE_LOST",
+                "CHAIN_FORK",
+                "CONFLICT_COPY",
+                "NEWER_FORMAT",
+                "OLD_LAYOUT",
+                "IMPORT_ERROR",
+                "CATCHING_UP",
+                "DISCONNECTED"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "REMOTE_OWNER",
+              "description": "The branch's effective appender is not claimed in this folder (U2 stage 2, spec 4\n§4.9.4 \"Branch authority\"): per branch, after the subtree reasons and before the\nlease's.",
+              "type": "string"
+            }
+          ]
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -63053,7 +63251,7 @@
               "type": "object"
             },
             {
-              "description": "A copy of `origin` from branch `from`, in merge group `merge_id`.",
+              "description": "A copy of `origin` from branch `from`, in merge group `merge_id`. `source_at` (format\n4, required there): the source head the merge merged (spec 4 §4.9.2).",
               "properties": {
                 "from": {
                   "type": "string"
@@ -63067,6 +63265,16 @@
                 },
                 "origin": {
                   "type": "string"
+                },
+                "sourceAt": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/LogPos"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -63151,8 +63359,14 @@
               "type": "object"
             },
             {
-              "description": "Creates branch `branch_id` forking from this record's branch at `fork_seq` (whose\ntxHash is `fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the\nquarantined `branch` record a recovered branch stands for.",
+              "description": "Creates branch `branch_id` forking from its parent at `fork_seq` (whose txHash is\n`fork_hash`, absent at 0), committed at lease epoch `epoch`. `recovers`: the\nquarantined `branch` record a recovered branch stands for.\n\nFormat 4 (U2 stage 2, spec 4 §4.9.2): the record is the first of the new branch's own\nlog and names its `parent` and `appender` (the creating device's hash), both or\nneither. Without them it is an older folder's record, on its parent's log.",
               "properties": {
+                "appender": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "branchId": {
                   "type": "string"
                 },
@@ -63179,6 +63393,12 @@
                 "name": {
                   "type": "string"
                 },
+                "parent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "recovers": {
                   "type": [
                     "string",
@@ -63196,16 +63416,38 @@
               "type": "object"
             },
             {
-              "description": "Renames, archives or restores branch `branch_id`. `recovers`: the quarantined\n`branchSet` record a recovered one stands for.",
+              "description": "Renames, archives or restores branch `branch_id`. `recovers`: the quarantined\n`branchSet` record a recovered one stands for.\n\nSpec 4 §4.9.4 \"Branch authority\": a **transfer** names the new `appender`, the\neffective appender it takes over `from` (`\"home\"` for an untransferred `main`) and\nthe position `at` it is written on; a **foreign archive** is `archived: true` with\n`at` (the archived branch's head) and no `appender`.",
               "properties": {
+                "appender": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "archived": {
                   "type": [
                     "boolean",
                     "null"
                   ]
                 },
+                "at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/LogPos"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "branchId": {
                   "type": "string"
+                },
+                "from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "kind": {
                   "const": "branchSet",
@@ -63266,6 +63508,24 @@
               "type": "object"
             }
           ]
+        },
+        "LogPos": {
+          "description": "A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a\n`merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve\nonly by arch D39's floors, so a later additive member is read as an unknown key like any\nother (counted by the tolerant read, ignored at this version), never refused.",
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "seq",
+            "hash"
+          ],
+          "type": "object"
         },
         "LottieInfo": {
           "description": "A dotLottie template: its canvas, timing, replaceable slots and the font families it names.",
@@ -63469,7 +63729,7 @@
           "type": "object"
         },
         "MergeReport": {
-          "description": "The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on\nthe target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds\nthey copy; `skipped`: the candidates that conflict and were left on the source (with\n`skipConflicting`; they are offered again by the next merge); `excluded`: source records\nnever offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the\ncandidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E\nDecision 6; omitted when empty); `source_state`: the source branch's state after\nthe merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a\ncopy), first seen first (7A Decision 27). A retry of a committed merge answers from the\nlog: its records and their origins, `skipped`, `excluded` and `not_included` empty,\n`dry_run` false.\nNothing left to merge is an empty answer, not an error.",
+          "description": "The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on\nthe target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds\nthey copy; `skipped`: the candidates that conflict and were left on the source (with\n`skipConflicting`; they are offered again by the next merge); `excluded`: source records\nnever offered (`DROPPED`, `UNDOES_TARGET_RECORDS`); `not_included`: the origin roots of the\ncandidates the merge's `include` and `sourceUpTo` left on the source, oldest first (plan 5E\nDecision 6; omitted when empty); `present`: the source txIds left out as already present\nbecause the target's assets hold the values their `asset.hash` and `asset.update` ops set\n(arch D40, #639; omitted when empty); `source_state`: the source branch's state after\nthe merge; `origins`: `merged` with the records their `origin` chains lead to (a copy of a\ncopy), first seen first (7A Decision 27). A retry of a committed merge answers from the\nlog: its records and their origins, `skipped`, `excluded`, `not_included` and `present` empty,\n`dry_run` false.\nNothing left to merge is an empty answer, not an error.",
           "properties": {
             "committed": {
               "items": {
@@ -63513,6 +63773,12 @@
               "description": "As [`HistoryResult::placements`], each with its copy's txId, plus the `conflict`\nplacements of skipped candidates (a retry answers with the copies' stored ones only, as\nits `skipped` is empty).",
               "items": {
                 "$ref": "#/$defs/Placement"
+              },
+              "type": "array"
+            },
+            "present": {
+              "items": {
+                "type": "string"
               },
               "type": "array"
             },
@@ -67545,6 +67811,44 @@
       "title": "search",
       "type": "object"
     },
+    "server.reset-id": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin server reset-id`: whether an id was marked for renewal at the next start, and which\n(absent when the server data has no id yet: nothing to reset).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "serverId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reset"
+      ],
+      "title": "server.reset-id",
+      "type": "object"
+    },
     "status": {
       "$defs": {
         "BranchRef": {
@@ -67869,19 +68173,28 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
-          "enum": [
-            "LEASE_HELD",
-            "LEASE_LOST",
-            "CHAIN_FORK",
-            "CONFLICT_COPY",
-            "NEWER_FORMAT",
-            "OLD_LAYOUT",
-            "IMPORT_ERROR",
-            "CATCHING_UP",
-            "DISCONNECTED"
-          ],
-          "type": "string"
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).\n\nScopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own\nfile, make only that branch's subtree read-only (`BranchStatus::read_only`); any other\nconflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the\nproject's. A write's reason is the project's, else its subtree's, else the lease's\n(`Store::read_only_for`).",
+          "oneOf": [
+            {
+              "enum": [
+                "LEASE_HELD",
+                "LEASE_LOST",
+                "CHAIN_FORK",
+                "CONFLICT_COPY",
+                "NEWER_FORMAT",
+                "OLD_LAYOUT",
+                "IMPORT_ERROR",
+                "CATCHING_UP",
+                "DISCONNECTED"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "REMOTE_OWNER",
+              "description": "The branch's effective appender is not claimed in this folder (U2 stage 2, spec 4\n§4.9.4 \"Branch authority\"): per branch, after the subtree reasons and before the\nlease's.",
+              "type": "string"
+            }
+          ]
         },
         "SeenNotice": {
           "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
@@ -68063,7 +68376,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`).",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`); `readOnly` is the project's, else\nthe branch's own `branches[].readOnly` (`{reason, scope}`, a fork or conflict copy in its\nsubtree).",
       "properties": {
         "assets": {
           "items": {
@@ -73654,6 +73967,26 @@
               "type": "array"
             },
             "placementsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "present": {
+              "default": null,
+              "description": "The source txIds left out as already present: the target's assets hold the values their\n`asset.hash` and `asset.update` ops set (arch D40, #639).",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "presentTotal": {
               "default": null,
               "format": "uint",
               "minimum": 0,

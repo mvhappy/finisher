@@ -30,6 +30,16 @@ const need = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 
+// The "hooks" scenario (scripts/e2e/hooks*.mjs) runs `fake` sessions whose turns run `fin item trim`
+// against a project's `finisher.hooks.json` and a user-layer `PreMerge` hook: untrusted hooks do
+// nothing and the start warns `PROJECT_HOOKS_UNTRUSTED`; trust binds the file's hash; a
+// `PreCommand` hook blocks the trim (`HOOK_BLOCKED`, exit 7, one `hook.block` row); a `UserPrompt`
+// hook's context is a `notice {hookContext}` in `agent.watch`; a person's merge is refused by
+// `PreMerge`; editing the file turns the hooks off until trusted again; `server.status.hookStats`
+// counts the runs. On Linux a probe hook runs under the `hook` profile's launcher and cannot write
+// the project folder (plan 7F Task 11).
+export const SCENARIO = { order: 170 };
+
 export async function run() {
   const started = Date.now();
   const tmp = scenarioTmp("finisher-e2e-hooks-");

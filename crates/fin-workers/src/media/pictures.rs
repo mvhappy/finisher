@@ -7,7 +7,8 @@
 //! Adjustment and nested layers have no picture a provider gives (the compositor makes groups
 //! itself, 6D Decision 3): a nested group's children come through this same provider, which
 //! the walk tells the group's frame and target size while it draws them ([`Ctx::frame`],
-//! [`Ctx::out`]). What a drawn layer's picture leaves out (an SVG's unpinned text, #275) is
+//! [`Ctx::out`]). What a drawn layer's picture leaves out (an SVG's unpinned text, #275; an
+//! image's colour drawn as sRGB, #128) is
 //! asked once it is drawn ([`PictureProvider::notes`]) and reported as its part skips.
 //!
 //! Each module keeps its own `State` (its caches), held by the warm worker in [`States`] and
@@ -217,11 +218,14 @@ impl PictureProvider for Pictures<'_> {
         luts::lut(&mut self.states.luts, &ctx, asset)
     }
 
-    /// An SVG layer's text left out (`FONT_UNPINNED`, `svgUnchecked {why: otherFaces}`; #275).
+    /// An SVG layer's text left out (`FONT_UNPINNED`, `svgUnchecked {why: otherFaces}`; #275);
+    /// an image's colour drawn as sRGB (`COLOUR_PROFILE_UNSUPPORTED`; #128).
     fn notes(&mut self, l: &Layer) -> Vec<LayerIssue> {
         if l.kind != ItemKind::Image {
             return Vec::new();
         }
-        svgs::notes(&mut self.states.svgs, l)
+        let mut notes = svgs::notes(&mut self.states.svgs, l);
+        notes.extend(images::notes(&mut self.states.images, l));
+        notes
     }
 }

@@ -5,7 +5,9 @@
 //! sibling), reverts, and partial imports by a follower along the way. Replaying each branch
 //! from its first snapshot (`apply_committed`) gives its live head; the writer verifies; and the
 //! follower, after a last import, has the same heads, branch index, `merged` states and undo
-//! stacks, and verifies.
+//! stacks, and verifies. Branches are on their own logs (U2 stage 2, spec 4 §4.9.6 "Done"): no
+//! `branch` or `branchSet` record sits on any log but its own branch's, in either database or
+//! in the folder's segments (foreign archives excepted).
 //!
 //! The log also carries 4C ops (overwrite inserts, every trim mode, slip, split, ripple and
 //! overwrite moves across tracks, slide, links, transitions, params, effects, keyframes,
@@ -56,6 +58,7 @@ proptest! {
         }
         let mut s = run.s;
         assert_replays(&s)?;
+        assert_own_logs(&s, &e.dir)?;
         prop_assert_eq!(is::bare_minted_id(&s), None);
         let v = s.verify();
         prop_assert!(v.ok, "{v:?}");
@@ -65,6 +68,7 @@ proptest! {
         e.poll(&mut f);
         prop_assert_eq!(heads(&f), heads(&s));
         assert_replays(&f)?;
+        assert_own_logs(&f, &e.dir)?;
         prop_assert_eq!(is::bare_minted_id(&f), None);
         for b in s.branches(true).unwrap() {
             for a in AUTHORS {

@@ -5,6 +5,7 @@ import { rpcHandlers as m_agent$rules_rpc } from "../agent/rules-rpc.ts";
 import { rpcHandlers as m_agent$saved_prompts_rpc } from "../agent/saved-prompts-rpc.ts";
 import { rpcHandlers as m_agent$workspace$rpc } from "../agent/workspace/rpc.ts";
 import { rpcHandlers as m_analysis$models_rpc } from "../analysis/models-rpc.ts";
+import { rpcHandlers as m_analysis$rpc } from "../analysis/rpc.ts";
 import { rpcHandlers as m_auth$device_rpc } from "../auth/device-rpc.ts";
 import { rpcHandlers as m_auth$rpc } from "../auth/rpc.ts";
 import { rpcHandlers as m_branch_seen_rpc } from "../branch-seen-rpc.ts";
@@ -33,6 +34,7 @@ export const HANDLER_MODULES = [
   ["agent/saved-prompts-rpc.ts", m_agent$saved_prompts_rpc],
   ["agent/workspace/rpc.ts", m_agent$workspace$rpc],
   ["analysis/models-rpc.ts", m_analysis$models_rpc],
+  ["analysis/rpc.ts", m_analysis$rpc],
   ["auth/device-rpc.ts", m_auth$device_rpc],
   ["auth/rpc.ts", m_auth$rpc],
   ["branch-seen-rpc.ts", m_branch_seen_rpc],

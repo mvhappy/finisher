@@ -1,9 +1,9 @@
-// What a stuck path worker thread makes the others avoid (#530 review; `path-worker-serve.ts`):
+// What a stuck call makes others avoid (#530 review; #218: `mounts.ts`, shared by the agent path worker and the media limiter):
 // a place at or under a stuck one (`under`), and the mount a stuck place lies on (`mountOf`), on
 // every OS's spelling, so the Windows rules run on any host.
 import { posix, win32 } from "node:path";
 import { describe, expect, test } from "vitest";
-import { mountOf, under, winForm } from "../src/agent/path-worker-serve.ts";
+import { mountOf, under, winForm } from "../src/mounts.ts";
 
 const linux = { platform: "linux" as const, path: posix };
 const windows = { platform: "win32" as const, path: win32 };
