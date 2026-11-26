@@ -162,8 +162,12 @@ mod tests {
             None,
             "a server at this version: no floor"
         );
-        let floor = send_floor(SCHEMA_VERSION - 1).expect("the last step is additive");
-        assert_eq!(Some(floor), floor_for(SCHEMA_VERSION));
+        assert_eq!(send_floor(SCHEMA_VERSION - 1), floor_for(SCHEMA_VERSION));
+        // After a breaking last step (schema 11, #724) no server behind reads this build's
+        // edits: nothing to send it a floor with, so the rest needs an additive last step.
+        let Some(floor) = send_floor(SCHEMA_VERSION - 1) else {
+            return;
+        };
         let tmp = tempfile::tempdir().unwrap();
         let rate = fin_core::Rational::from_int(30);
         let mut store = fin_store::Store::create(
