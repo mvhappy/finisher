@@ -145,8 +145,8 @@ fn is_mark(c: char) -> bool {
 /// No full NFC composition is needed: every precomposed Latin letter in [`letters`] maps to
 /// its base letter's output, so dropping the mark gives the same result. The Cyrillic letters
 /// of the table whose output differs from their base's are composed here by a fixed list
-/// (`і` + U+0308 → `ї` `YI`, `е` + U+0308 → `ё` `YO`; `и` + U+0306 → `й` for clarity, both
-/// `Y`). Any other mark is dropped and ends nothing. No Unicode tables are consulted.
+/// (`і` + U+0308 → `ї`, `YI` at the start of a word; `е` + U+0308 → `ё` `YO`; `и` + U+0306 →
+/// `й` for clarity, `Y` at the start of a word). Any other mark is dropped and ends nothing. No Unicode tables are consulted.
 fn compose(text: &str) -> Vec<char> {
     let mut out: Vec<char> = Vec::with_capacity(text.len());
     for c in text.chars() {
@@ -177,8 +177,8 @@ fn is_latin(c: char) -> bool {
 }
 
 /// The aligner words of a spoken text. An apostrophe between two Latin letters is kept
-/// (`DON'T`, `L'HOMME`); elsewhere it is dropped inside a word (`п'ять` → `PYAT`, as the
-/// Ukrainian national transliteration does) and ends nothing. Digits, which verbalisation
+/// (`DON'T`, `L'HOMME`); elsewhere it is dropped inside a word (`п'ять` → `PIAT`, as the
+/// 2010 Ukrainian romanisation does) and ends nothing. Digits, which verbalisation
 /// never leaves, are not letters.
 pub fn normalise(text: &str) -> Vec<String> {
     let chars = compose(text);

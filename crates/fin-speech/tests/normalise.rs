@@ -1,5 +1,5 @@
-//! The aligner's normalisation (plan 8C Task 7, Decision 7): accents stripped, Cyrillic
-//! transliterated by a fixed table, digits verbalised first, and only wav2vec2-base-960h's
+//! The aligner's normalisation (plan 8C Task 7, Decision 7): accents stripped, Ukrainian
+//! romanised by the official 2010 rules (#158), digits verbalised first, and only wav2vec2-base-960h's
 //! letters (`A`–`Z`, `'`) and the word separator `|` left.
 
 use fin_speech::normalise::{ALPHABET, WORD_SEPARATOR, align_words, aligner_text, normalise};
@@ -61,6 +61,10 @@ fn normalise_transliterates_cyrillic() {
         ("люди", "LIUDY"),
         ("ГРИВНЯ", "HRYVNIA"),
         ("Іван", "IVAN"),
+        // A hyphen splits a word, so the letter after it starts one (the 2010 rules say
+        // nothing of hyphens; the aligner splits on them anyway).
+        ("Івано-Франківськ", "IVANO FRANKIVSK"),
+        ("Ньютон", "NIUTON"),
         // Russian letters ASR may give keep the fixed table (the 2010 rules are Ukrainian's).
         ("ёж", "YOZH"),
         ("эхо", "EKHO"),
@@ -168,8 +172,8 @@ fn aligner_text_joins_with_the_separator() {
 
 /// Review fix: a combining mark (decomposed input, NFD) is part of the letter before it, not a
 /// word break, so decomposed text normalises like the precomposed text. Ukrainian `й`, `ї` and
-/// Russian `ё` decompose to a base plus a mark, and the fixed table maps them (`ї` → `YI`), so
-/// those pairs are composed first; any other mark is dropped, as the accent of a precomposed
+/// Russian `ё` decompose to a base plus a mark, and the romanisation maps them (`ї` → `YI` at
+/// the start of a word, `I` elsewhere), so those pairs are composed first; any other mark is dropped, as the accent of a precomposed
 /// Latin letter is.
 #[test]
 fn normalise_decomposed_like_composed() {
