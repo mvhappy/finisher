@@ -23,13 +23,13 @@ const withFake = test.skipIf(WIN || (!existsSync(FAKE) && !REQUIRE));
 const VERSION = "2.1.321";
 const UUID_VAR = "$session_id";
 
-const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
+const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY, home: process.env.HOME };
 beforeAll(() => {
   process.env.FIN_TEST_HOOKS = "1";
   process.env.FIN_TEST_SANDBOX_READY = "agent";
 });
 afterAll(() => {
-  for (const [k, v] of [["FIN_TEST_HOOKS", saved.hooks], ["FIN_TEST_SANDBOX_READY", saved.ready]] as const) {
+  for (const [k, v] of [["FIN_TEST_HOOKS", saved.hooks], ["FIN_TEST_SANDBOX_READY", saved.ready], ["HOME", saved.home]] as const) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
@@ -40,6 +40,13 @@ let server: AgentServer | undefined;
 let restore: (() => SandboxStatus) | undefined;
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "agent-claude-auto-")));
+  // A home of the test's own (#793), as `codex-session.ts` `ownHome` gives Codex's: unconfined,
+  // the CLI-home guard lists the real `~/.claude` and `~/.codex` for credential identities on every
+  // file-tool decision (`cli-home-rule.ts` `credentialScanDirs`), so with the runner's home a Read's
+  // check took as long as those folders are large (a Codex `.tmp/` of 10,000 entries: 0.2 s idle,
+  // near the path worker's 1 s run bound under load, past it a `decisionLate` deny and no card).
+  process.env.HOME = join(tmp, "home");
+  mkdirSync(process.env.HOME);
 });
 afterEach(async () => {
   await server?.stop();
@@ -119,7 +126,11 @@ const settle = (id: string) => until(() => (["idle", "interrupted", "ended"].inc
 const nodes = (id: string): Node[] => store().nodes(id, 1, 1000) as Node[];
 const approvalNodes = (id: string) => nodes(id).filter((n) => n.kind === "approval").map((n) => n.payload as Record<string, unknown>);
 const noticesOf = (id: string, name: string) => nodes(id).flatMap((n) => (n.kind === "notice" && Object.hasOwn(n.payload as object, name) ? [(n.payload as Record<string, unknown>)[name]] : []));
-const openCard = (id: string) => until(() => store().approvals(id).find((a: Approval) => a.status === "open"));
+/** The session's open card; none in time names what was decided instead (a deny, #793's `decisionLate`). */
+const openCard = (id: string) =>
+  until(() => store().approvals(id).find((a: Approval) => a.status === "open")).catch((e: Error) => {
+    throw new Error(`${e.message}: no open card; session ${store().get(id)?.status}, decided ${JSON.stringify(approvalNodes(id))}`);
+  });
 const errorsOf = (id: string) => nodes(id).filter((n) => n.kind === "error").map((n) => n.payload as { code: string; details: Record<string, unknown> });
 const answers = (r: Running) => {
   const p = join(claudeHomeOf(r.serverData), "observed.json");

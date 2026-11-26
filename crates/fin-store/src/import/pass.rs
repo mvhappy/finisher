@@ -21,6 +21,7 @@ use super::first::{self, Candidate};
 use super::{Key, Verdict, apply, known, orphaned, rewind};
 use crate::branch::index;
 use crate::chain::{SegRef, resolve};
+use crate::lease::tops::LeaseTops;
 use crate::storage_kind::StorageKind;
 use crate::{Head, Rewind, ServedTx, StoreError, db, refresh};
 
@@ -46,7 +47,7 @@ pub(super) fn resolve_branches(
     by_branch: &mut HashMap<String, Vec<SegRef>>,
     held: Option<u64>,
     holds: bool,
-    lease_top: Option<u64>,
+    tops: &LeaseTops,
     kind: StorageKind,
 ) -> Result<PassOut, StoreError> {
     let mut cache = HashMap::new();
@@ -117,7 +118,7 @@ pub(super) fn resolve_branches(
             segs: segs.iter().map(|s| s.hash().to_string()).collect(),
             line,
             held,
-            lease_top,
+            lease_top: tops.top_for(&branch),
             kind,
             fork: fork.clone(),
             record,
@@ -136,7 +137,7 @@ pub(super) fn resolve_branches(
         let mut res = resolve(&segs, &build(ctx, &key.line)?);
         resolves += 1;
         let mut rewound = vec![];
-        if let Some(lost) = rewind::eligible(ctx, &branch, &res, held, lease_top, kind)? {
+        if let Some(lost) = rewind::eligible(ctx, &branch, &res, held, key.lease_top, kind)? {
             rewound.push(rewind::run(ctx, &branch, &lost, &segs)?);
             let cause = orphaned::Cause::applied_line(lost.winner_epoch());
             rewound.extend(orphaned::orphan(ctx, by_branch, lost.children(), &cause)?);

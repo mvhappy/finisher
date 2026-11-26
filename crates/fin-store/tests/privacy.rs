@@ -327,8 +327,12 @@ fn a_copy_starts_as_a_new_device() {
         // rewound (rewind.rs (c)).
         ins(&mut w, "win", MAIN, 1);
         export(&mut w);
-        let claim = e.dir.join(".finisher").join("lease.claim-00000005");
-        fs::write(&claim, w.server_id()).unwrap();
+        let claim = e
+            .dir
+            .join(".finisher")
+            .join("leases")
+            .join("main.claim-00000005");
+        fs::write(&claim, w.device_hash_for_test()).unwrap();
         w.close().unwrap();
         b.import().unwrap();
         let (origin, reason): (String, String) = Connection::open(b.db_path())
@@ -350,7 +354,7 @@ fn a_copy_starts_as_a_new_device() {
     }
 }
 
-/// Change 3, the ordering wait: with `lease.json` gone, a copy opened on the folder takes
+/// Change 3, the ordering wait: with the lease files gone (`leases/`, the probes), a copy opened on the folder takes
 /// the segments its source wrote as another writer's, so it waits out the directory-cache
 /// window (`CATCHING_UP`) before writing; a reset server data takes them as its own and does
 /// not wait.
@@ -364,6 +368,7 @@ fn a_copy_waits_for_its_sources_files() {
         commit(&mut a, "t1", vec![asset("/m/a.mov")]);
         e.flush(&mut a);
         a.close().unwrap();
+        fs::remove_dir_all(e.dir.join(".finisher").join("leases")).unwrap();
         for f in fs::read_dir(e.dir.join(".finisher")).unwrap() {
             let p = f.unwrap().path();
             if p.file_name()

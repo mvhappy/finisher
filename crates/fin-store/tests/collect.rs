@@ -137,15 +137,11 @@ fn unreadable_project_file_keeps_cached_collect() {
 
 #[test]
 fn set_collect_refused_when_the_lease_went_between_ticks() {
-    use fin_store::lease::record;
     let e = env();
     let mut a = e.create("a");
     assert_eq!(a.read_only(), None, "a holds the lease");
-    // Another server takes the record over; `a` has not ticked since.
-    let dot = e.dir.join(".finisher");
-    let mut r = record::decode(&fs::read(dot.join("lease.json")).unwrap()).unwrap();
-    (r.server_id, r.epoch) = ("serverb".into(), r.epoch + 1);
-    fin_store::fsio::write_in_place(&dot.join("lease.json"), &record::encode(&r)).unwrap();
+    // Another server takes `main`'s record over; `a` has not ticked since.
+    fin_store::lease::take_over_branch_record_for_test(&e.dir.join(".finisher"), fin_store::MAIN);
     let before = fs::read(e.dir.join("finisher.project.json")).unwrap();
     let err = fin_core::CoreError::from(a.set_collect(CollectPolicy::Never).unwrap_err());
     assert_eq!(err.code, "PROJECT_READ_ONLY", "{err:?}");

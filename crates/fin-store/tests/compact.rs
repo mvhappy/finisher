@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use fin_core::SCHEMA_VERSION;
 use fin_store::conflict_names::Provider;
+use fin_store::lease::authority::HeldLease;
 use fin_store::names::ManifestName;
 use fin_store::segment::{self, Header, Replaced, Segment};
 use fin_store::storage_kind::StorageKind;
@@ -271,7 +272,13 @@ fn interrupted_at_each_phase_is_safe() {
             let err = fin_core::CoreError::from(a.compact(false).unwrap_err());
             assert_eq!(err.code, "TEST_FAULT", "{point:?}");
         }
-        // The process dies here. A fresh reader sees the whole history, no fork.
+        // The process dies here: its lease is left held, as after a crash (dropped, a store's
+        // lease with nothing unexported is let go and released by its table, U2 stage 3 Task
+        // 5a, racing the reader's open). A fresh reader sees the whole history, no fork.
+        let lease = a.lease().expect("holding");
+        HeldLease::activity(lease)
+            .expect("main's")
+            .set_unexported(true);
         drop(a);
         let mut g = e.open("g");
         assert_eq!(g.head(MAIN), 4, "{point:?}");
@@ -628,7 +635,7 @@ fn lease_lost_between_deletes_stops() {
     segs(&e, &mut a, "t", 4);
     a.compact(true).unwrap();
     e.advance(GRACE.as_secs() + 1);
-    let lease_file = e.dir.join(".finisher").join("lease.json");
+    let lease_file = e.dir.join(".finisher").join("leases").join("main.json");
     a.on_compaction_delete_for_test(Box::new(move |_| {
         let _ = fs::remove_file(&lease_file);
     }));
@@ -912,9 +919,11 @@ fn phase_one_leaves_the_predecessor_of_a_malformed_file_alone() {
     assert_eq!(a.read_only(), None);
     assert_eq!(reasons(&a), aside);
     let g = e.open("g");
+    // A's real lease, replaced by its test lease before any commit, was let go and
+    // released (U2 stage 3 Task 5a): G takes it and catches up.
     assert_eq!(
         (g.head(MAIN), g.read_only()),
-        (5, Some(ReadOnlyReason::LeaseHeld))
+        (5, Some(ReadOnlyReason::CatchingUp))
     );
     assert_eq!(reasons(&g), aside);
 }
@@ -940,9 +949,11 @@ fn a_malformed_file_landing_between_phases_stays_malformed() {
     assert_eq!(a.read_only(), None);
     assert_eq!(reasons(&a), aside);
     let g = e.open("g");
+    // A's real lease, replaced by its test lease before any commit, was let go and
+    // released (U2 stage 3 Task 5a): G takes it and catches up.
     assert_eq!(
         (g.head(MAIN), g.read_only()),
-        (5, Some(ReadOnlyReason::LeaseHeld))
+        (5, Some(ReadOnlyReason::CatchingUp))
     );
     assert_eq!(reasons(&g), aside);
 }
@@ -1105,9 +1116,11 @@ fn a_lying_pack_is_never_chained_from() {
     e.poll(&mut a);
     assert_eq!((a.read_only(), a.head(MAIN)), (None, 4));
     let g = e.open("g");
+    // A's real lease, replaced by its test lease before any commit, was let go and
+    // released (U2 stage 3 Task 5a): G takes it and catches up.
     assert_eq!(
         (g.head(MAIN), g.read_only()),
-        (4, Some(ReadOnlyReason::LeaseHeld))
+        (4, Some(ReadOnlyReason::CatchingUp))
     );
 }
 
@@ -1216,9 +1229,11 @@ fn a_malformed_file_arriving_after_deletion_stays_malformed() {
     assert_eq!(aside.len(), 1);
     assert_eq!(aside[0].1, "MALFORMED");
     let g = e.open("g");
+    // A's real lease, replaced by its test lease before any commit, was let go and
+    // released (U2 stage 3 Task 5a): G takes it and catches up.
     assert_eq!(
         (g.head(MAIN), g.read_only()),
-        (5, Some(ReadOnlyReason::LeaseHeld))
+        (5, Some(ReadOnlyReason::CatchingUp))
     );
     assert_eq!(reasons(&g), aside);
 }
