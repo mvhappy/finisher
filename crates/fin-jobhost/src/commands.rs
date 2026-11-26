@@ -243,34 +243,36 @@ fn spawn_in(
     });
     // Kept here should the waiter not start (`no_waiter` then needs the process handle).
     let slot = Arc::new(std::sync::Mutex::new(Some(os_proc)));
-    #[cfg(feature = "test-hooks")]
-    let no_thread = inner.opts.fail_waiter_thread_for_test;
-    #[cfg(not(feature = "test-hooks"))]
-    let no_thread = false;
-    let waiter = !no_thread
-        && thread("jobhost-wait", {
-            let (p, w, slot) = (p.clone(), w.clone(), slot.clone());
-            move || {
-                let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(os) = os {
-                    proc::wait_exit(p, w, os, drain, reap);
-                }
+    let waiter = thread(inner, "jobhost-wait", {
+        let (p, w, slot) = (p.clone(), w.clone(), slot.clone());
+        move || {
+            let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(os) = os {
+                proc::wait_exit(p, w, os, drain, reap);
             }
-        });
+        }
+    });
     let started = [
-        thread("jobhost-out", {
+        thread(inner, "jobhost-out", {
             let (p, w) = (p.clone(), w.clone());
             move || proc::read_stdout(p, w, stdout, expect)
         }),
-        thread("jobhost-err", {
+        thread(inner, "jobhost-err", {
             let p = p.clone();
             move || proc::read_stderr(p, stderr)
         }),
-        thread("jobhost-in", {
+        thread(inner, "jobhost-in", {
             let p = p.clone();
             move || p.writer.run(stdin)
         }),
     ];
+    // A reader that did not start dropped its pipe: nothing is left to drain, and the waiter
+    // must not wait for its EOF (it would never send the `Exit`, #267).
+    for (ok, gauge) in [(started[0], &p.out), (started[1], &p.err)] {
+        if !ok {
+            gauge.set_eof();
+        }
+    }
     if !waiter {
         let os = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         no_waiter(inner, &p, os);
@@ -308,7 +310,12 @@ fn no_waiter(inner: &Arc<Inner>, p: &Arc<Proc>, os: Option<os::OsProc>) {
     inner.exited(p);
 }
 
-fn thread(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
+#[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
+fn thread(inner: &Inner, name: &'static str, f: impl FnOnce() + Send + 'static) -> bool {
+    #[cfg(feature = "test-hooks")]
+    if inner.opts.fail_thread_for_test == Some(name) {
+        return false;
+    }
     std::thread::Builder::new()
         .name(name.into())
         .spawn(f)

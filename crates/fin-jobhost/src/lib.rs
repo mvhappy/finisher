@@ -149,9 +149,10 @@ pub struct HostOptions {
     /// answers before `send` returns).
     #[cfg(feature = "test-hooks")]
     pub after_send_for_test: Option<AfterSendHook>,
-    /// The waiter thread of each spawn does not start (tests: the spawn thread's fallback).
+    /// The thread of each spawn this names (`jobhost-wait`, `jobhost-out`, `jobhost-err` or
+    /// `jobhost-in`) does not start (tests: a host short of threads, `EAGAIN`).
     #[cfg(feature = "test-hooks")]
-    pub fail_waiter_thread_for_test: bool,
+    pub fail_thread_for_test: Option<&'static str>,
     /// [`Host::start`] panics (tests: a caller's answer that is never given).
     #[cfg(feature = "test-hooks")]
     pub panic_on_start_for_test: bool,
@@ -209,7 +210,7 @@ impl HostOptions {
             #[cfg(feature = "test-hooks")]
             after_send_for_test: None,
             #[cfg(feature = "test-hooks")]
-            fail_waiter_thread_for_test: false,
+            fail_thread_for_test: None,
             #[cfg(feature = "test-hooks")]
             panic_on_start_for_test: false,
             #[cfg(feature = "test-hooks")]

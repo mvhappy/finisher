@@ -694,14 +694,34 @@ fn an_answer_before_send_returns_is_on_its_job() {
 /// it and still reports its `Exit` (through its handle on Windows, its pid on Unix).
 #[test]
 fn a_missing_waiter_thread_still_reports_the_exit() {
-    let mut h = host_with(|o| o.fail_waiter_thread_for_test = true);
+    let exit = exit_without_thread("jobhost-wait");
+    assert!(killed(&exit), "{exit:?}");
+}
+
+/// A spawn whose pipe thread does not start (`EAGAIN` on a host short of threads, #267): the
+/// process is killed (or, its stdin closed, exits first) and its `Exit` still goes out, the
+/// waiter not waiting for ever on a pipe nobody reads.
+#[test]
+fn a_missing_pipe_thread_still_reports_the_exit() {
+    for name in ["jobhost-out", "jobhost-err", "jobhost-in"] {
+        exit_without_thread(name);
+    }
+}
+
+/// The `Exit` of a worker whose thread `name` did not start.
+fn exit_without_thread(name: &'static str) -> ExitInfo {
+    let mut h = host_with(|o| o.fail_thread_for_test = Some(name));
     let g = h.group();
     let p = h.worker(g);
     let exit = h.exit(p);
-    assert_eq!(exit.reason, ExitReason::SpawnFailed("thread".into()));
-    assert!(killed(&exit), "{exit:?}");
+    assert_eq!(
+        exit.reason,
+        ExitReason::SpawnFailed("thread".into()),
+        "{name}"
+    );
     h.group_empty(g);
     h.host.close_group(g);
+    exit
 }
 
 /// A `background` worker (spawned at utility with `FIN_QOS=background` on macOS) in a group.

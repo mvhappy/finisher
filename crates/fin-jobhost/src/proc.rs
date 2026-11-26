@@ -49,7 +49,7 @@ impl Gauge {
         self.eof.load(Ordering::Acquire)
     }
 
-    fn set_eof(&self) {
+    pub(crate) fn set_eof(&self) {
         self.eof.store(true, Ordering::Release);
     }
 
