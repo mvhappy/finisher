@@ -58,7 +58,7 @@ fn authority(dot: &Path, c: &Arc<FakeClock>, project: &str, run: &str) -> Folder
         poll: Duration::from_millis(2),
         ..Params::for_kind(StorageKind::Local)
     };
-    FolderLeaseAuthority::new(dot, params, None)
+    FolderLeaseAuthority::new(dot, params)
         .for_project(project)
         .with_run(run)
 }
@@ -140,7 +140,7 @@ fn eventually(what: &str, f: impl Fn() -> bool) {
 impl Env {
     /// `main` taken by this server, with `activity`, and its table's first beat done.
     fn take(&self, activity: &Activity) -> (Box<dyn HeldLease>, Arc<Handle>) {
-        let l = take(&self.a, Holder::new(ME, "t").with_activity(activity));
+        let l = take(&self.a, Holder::new(ME).with_activity(activity));
         let t = table(&*l);
         assert!(t.wait_attempts(1) >= 1);
         (l, t)
@@ -170,7 +170,7 @@ impl Env {
         fs::rename(&self.p, self.away()).unwrap();
         let (_, qdot) = project(self.tmp.path(), "Q");
         let b = authority(&qdot, &self.c, PROJECT_Q, RUN_B);
-        let theirs = take(&b, Holder::new(OTHER, "t").with_activity(&Activity::new()));
+        let theirs = take(&b, Holder::new(OTHER).with_activity(&Activity::new()));
         fs::rename(self.tmp.path().join("Q"), &self.p).unwrap();
         let r = rec(&self.dot);
         (theirs, r)
@@ -398,7 +398,7 @@ fn a_let_go_release_never_writes_into_a_folder_swapped_in_before_its_write() {
     // Bound: never idle-released itself while the clock runs.
     let busy = Activity::new();
     let _bound = busy.bind();
-    let other = take(&b, Holder::new(OTHER, "t").with_activity(&busy));
+    let other = take(&b, Holder::new(OTHER).with_activity(&busy));
     let theirs = rec(&qdot);
     let swapped = e.swap_before_the_next_release_write(&t);
     drop(l);
@@ -444,7 +444,7 @@ fn an_idle_release_never_writes_into_a_folder_swapped_in_before_its_write() {
     // Bound: never idle-released itself while the clock runs.
     let busy = Activity::new();
     let _bound = busy.bind();
-    let other = take(&b, Holder::new(OTHER, "t").with_activity(&busy));
+    let other = take(&b, Holder::new(OTHER).with_activity(&busy));
     let theirs = rec(&qdot);
     let swapped = e.swap_before_the_next_release_write(&t);
     e.beats_until(&t, 7, || swapped.load(Ordering::SeqCst));
@@ -491,7 +491,7 @@ impl Env {
         self.a
             .contender(
                 &LeaseScope::Branch("main".into()),
-                &Holder::new(ME, "t").with_activity(&Activity::new()),
+                &Holder::new(ME).with_activity(&Activity::new()),
             )
             .try_acquire(&mut || Ok(0))
     }
@@ -609,6 +609,6 @@ fn a_stopped_lease_reached_through_a_renamed_parent_is_re_taken_at_once() {
     let q = e.tmp.path().join("Q");
     fs::rename(&e.p, &q).unwrap();
     let a = authority(&q.join(".finisher"), &e.c, PROJECT, &e.run);
-    let l = take(&a, Holder::new(ME, "t").with_activity(&Activity::new()));
+    let l = take(&a, Holder::new(ME).with_activity(&Activity::new()));
     assert_eq!(l.epoch(), 2);
 }

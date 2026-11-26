@@ -15,7 +15,8 @@
 //!    cannot be reached to tell (`PROJECT_ORIGINAL_UNREACHABLE`; [`copies`]).
 //! 4. Migrate; record `lastOpenedBy` and `projectDir`.
 //! 5. Detect the storage kind (`storageOverride` wins).
-//! 6. Try to acquire the lease ([`Contender::try_acquire`](crate::lease::Contender)); a
+//! 6. Try to acquire `main`'s lease
+//!    ([`BranchContender::try_acquire`](crate::lease::branch::BranchContender::try_acquire)); a
 //!    follower keeps its contender for `tick`.
 //! 7. Import ([`Store::import`]). The read-only state (fork, conflict copy, newer format, lease
 //!    held elsewhere, not caught up) is therefore in place before `open` returns: no commit
@@ -146,14 +147,13 @@ impl OpenOptions {
         let dot = project_dir.join(".finisher");
         match lock {
             Some((params, project_id, beat)) => Arc::new(
-                FolderLeaseAuthority::new(&dot, params, None)
+                FolderLeaseAuthority::new(&dot, params)
                     .for_project(&project_id)
                     .with_beat_lock(beat),
             ),
             None => Arc::new(FolderLeaseAuthority::new(
                 &dot,
                 self.params(StorageKind::Local),
-                None,
             )),
         }
     }

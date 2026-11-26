@@ -1,6 +1,6 @@
 //! Maintenance never reaches through a link in place of `.finisher/` or a directory reserved in
 //! it (sub-project 4 spec §3.6.1 "Never followed"): compaction writes and deletes, the lease
-//! (acquisition, takeover, heartbeat). The scan and export cases are in `reserved_links.rs`.
+//! (acquisition, takeover, beat). The scan and export cases are in `reserved_links.rs`.
 #![cfg(unix)]
 
 mod integration_support;
@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fin_store::lease::record;
-use fin_store::lease::{FakeClock, Lease, LeaseState, Params};
+use fin_store::lease::branch::{BranchContender, BranchLease};
+use fin_store::lease::{FakeClock, LeaseState, Params, names};
 use fin_store::storage_kind::StorageKind;
 use fin_store::{MAIN, Store, fail_link_checks_for_test};
 use integration_support::*;
@@ -114,13 +114,17 @@ fn the_store_never_takes_the_lease_through_a_linked_finisher() {
     assert_eq!(fs::read(moved.join(&main_record)).unwrap(), lease);
 }
 
-fn lease_at(dir: &Path, clock: &Arc<FakeClock>) -> Lease {
+fn lease_at(dot: &Path, clock: &Arc<FakeClock>) -> BranchLease {
     let p = Params {
         clock: clock.clone(),
         poll: Duration::from_millis(2),
         ..Params::for_kind(StorageKind::Local)
     };
-    Lease::acquire(dir, "servera", "holder a", p).unwrap()
+    fs::create_dir_all(dot.join(names::LEASES_DIR)).unwrap();
+    let project = "01jprojectprojectprojectpr";
+    BranchContender::new(dot, project, MAIN, "01jserveraserveraserveraaa", p)
+        .try_acquire()
+        .unwrap()
 }
 
 fn eventually(what: &str, mut f: impl FnMut() -> bool) {
@@ -134,45 +138,61 @@ fn eventually(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-fn heartbeat_in(dir: &Path) -> u64 {
-    record::decode(&fs::read(dir.join(record::FILE)).unwrap())
+/// The beat files in `leases/` of `dot`, with their bytes.
+fn beats(dot: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut v: Vec<_> = fs::read_dir(dot.join(names::LEASES_DIR))
         .unwrap()
-        .heartbeat
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".beat"))
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    v.sort();
+    v
 }
 
 #[test]
-fn a_heartbeat_loses_the_lease_on_a_linked_finisher() {
+fn a_beat_never_writes_through_a_linked_finisher() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join(".finisher");
-    fs::create_dir(&dir).unwrap();
+    let dot = tmp.path().join(".finisher");
+    fs::create_dir(&dot).unwrap();
     let c = FakeClock::new();
-    let a = lease_at(&dir, &c);
-    let (_out, moved) = link_out(&dir);
+    let a = lease_at(&dot, &c);
+    let t = a.scheduler().clone();
+    t.wait_attempts(1);
+    let (_out, moved) = link_out(&dot);
+    let before = beats(&moved);
     c.advance(Duration::from_secs(5));
+    eventually("a failed beat", || a.failed_heartbeats() >= 1);
+    assert_eq!(beats(&moved), before, "no beat beyond the link");
+    // Beats that keep failing fence the table at its deadline.
+    c.advance(Duration::from_secs(21));
     eventually("the lease is lost", || {
         matches!(a.state(), LeaseState::Lost { .. })
     });
-    let LeaseState::Lost { reason, .. } = a.state() else {
-        unreachable!()
-    };
-    assert!(reason.contains("link"), "{reason}");
-    assert_eq!(heartbeat_in(&moved), 0, "no heartbeat beyond the link");
+    assert_eq!(beats(&moved), before);
 }
 
 #[test]
 fn a_failed_link_check_is_a_failed_beat_not_a_lost_lease() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join(".finisher");
-    fs::create_dir(&dir).unwrap();
+    let dot = tmp.path().join(".finisher");
+    fs::create_dir(&dot).unwrap();
     let c = FakeClock::new();
-    let a = lease_at(&dir, &c);
-    fail_link_checks_for_test(&dir, true);
+    let a = lease_at(&dot, &c);
+    let t = a.scheduler().clone();
+    t.wait_attempts(1);
+    let beats_before = a.heartbeats();
+    fail_link_checks_for_test(&dot.join(names::LEASES_DIR), true);
     c.advance(Duration::from_secs(5));
     eventually("the failed beat", || a.failed_heartbeats() >= 1);
     assert_eq!(a.state(), LeaseState::Held { epoch: 1 });
-    fail_link_checks_for_test(&dir, false);
+    fail_link_checks_for_test(&dot.join(names::LEASES_DIR), false);
     c.advance(Duration::from_secs(1));
-    eventually("the retry", || a.heartbeats() >= 1);
+    eventually("the retry", || a.heartbeats() > beats_before);
     assert_eq!(a.check(), Ok(1));
-    assert!(heartbeat_in(&dir) >= 1);
 }

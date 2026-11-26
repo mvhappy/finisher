@@ -1,8 +1,8 @@
 //! The per-branch lease (spec 4 §4.9.3; U2 stage 3 Task 2): [`BranchContender`], a server that
 //! wants one branch's lease, and [`BranchLease`], what it holds.
 //!
-//! §3.5's mechanism carries over per branch (the module docs of [`super::acquire`] for the
-//! project lease): claims and epochs, staleness over two counting rounds ≥ 5 s apart with the
+//! §3.5's mechanism carries over per branch (the module docs of [`super`] for its rules): claims
+//! and epochs, staleness over two counting rounds ≥ 5 s apart with the
 //! evidence unchanged for 25 s, release, takeover, storage-kind parameters. What differs:
 //!
 //! - **Files.** `leases/<branch>.json` (record v4, [`super::record::BranchRecord`]),
@@ -15,7 +15,7 @@
 //!     moves is fresh evidence every time, so a live holder is never stale);
 //!   - its beat names another run → that server restarted: held until this contender has seen
 //!     the same record and the same new run for self-fence + beat (25 s), then stale
-//!     ([`super::acquire::evidence::judge_dead_run`]), so the restarted server has the first
+//!     ([`super::evidence::judge_dead_run`]), so the restarted server has the first
 //!     chance (its own shortcut is Task 3's);
 //!   - no beat → judged by the record's `stampServerMs`, like a claim beside a missing record;
 //!   - bytes that are not one valid beat of that server (torn by a crash mid-rewrite, damaged,
@@ -58,9 +58,9 @@ mod take;
 pub use held::BranchLease;
 pub(crate) use restart::{Restart, restart};
 
-use super::acquire::evidence::Evidence;
 use super::activity::Activity;
 use super::clock::{ProbeSample, ServerClock};
+use super::evidence::Evidence;
 use super::names;
 use super::record::BranchRecord;
 use super::refusal::refused;
@@ -280,9 +280,9 @@ impl BranchContender {
         }
     }
 
-    /// `fin project takeover --branch <b> [--confirm]`, as the project's
-    /// ([`super::Contender::takeover`]): with `confirm` on a sync folder it takes the branch
-    /// whatever its state; with `confirm` anywhere it replaces a damaged record.
+    /// `fin project takeover --branch <b> [--confirm]` (spec §3.5 "Takeover"): with `confirm` on
+    /// a sync folder it takes the branch whatever its state; with `confirm` anywhere it replaces
+    /// a damaged record.
     pub fn takeover(&mut self, confirm: bool) -> Result<BranchLease, CoreError> {
         let (dot, branch) = (self.dot.clone(), self.branch.clone());
         self.takeover_with(confirm, &mut || segment_floor(&dot, &branch))
@@ -407,7 +407,7 @@ fn segment_floor(dot: &Path, branch: &str) -> Result<u64, LeaseLost> {
 
 /// Why our own newest claim at `epoch`, beside a missing record, is lost to this server
 /// (`here`: this process held it; else an earlier run's, no process of this server data holding
-/// a lease), as the project lease says it (`acquire::own_lost`). Others see the branch as held.
+/// a lease). Others see the branch as held.
 fn own_lost(epoch: u64, here: bool, p: &Params) -> String {
     let what = if here {
         format!("this server's lease at epoch {epoch} was lost (its record was deleted)")

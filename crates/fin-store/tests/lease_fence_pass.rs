@@ -100,7 +100,7 @@ fn folder() -> Folder {
         idle_after: Duration::from_secs(1 << 40),
         ..Params::for_kind(StorageKind::Local)
     };
-    let a = FolderLeaseAuthority::new(&dot, params, None)
+    let a = FolderLeaseAuthority::new(&dot, params)
         .for_project(PROJECT)
         .with_run(RUN_A);
     Folder {
@@ -144,7 +144,7 @@ impl Fixture for Folder {
 
     fn take(&self, b: &str) -> Box<dyn HeldLease> {
         self.a
-            .contender(&scope(b), &Holder::new(ME, "test"))
+            .contender(&scope(b), &Holder::new(ME))
             .try_acquire(&mut || Ok(0))
             .unwrap()
     }
@@ -215,7 +215,7 @@ impl Fixture for Mem {
 
     fn take(&self, b: &str) -> Box<dyn HeldLease> {
         self.a
-            .contender(&scope(b), &Holder::new(ME, "test"))
+            .contender(&scope(b), &Holder::new(ME))
             .try_acquire(&mut || Ok(0))
             .unwrap()
     }
@@ -223,7 +223,7 @@ impl Fixture for Mem {
     fn rival_takes(&self, b: &str) {
         let _gone = self
             .a
-            .contender(&scope(b), &Holder::new(OTHER, "rival"))
+            .contender(&scope(b), &Holder::new(OTHER))
             .takeover(true, &mut || Ok(0))
             .unwrap();
     }

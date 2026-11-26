@@ -1,28 +1,25 @@
-//! [`Acquired`]: the `.finisher` folder a lease was acquired in, kept as that folder, not its
-//! path, so a clean close releases the record it acquired (#629).
+//! [`Acquired`]: the `.finisher` folder a branch lease was acquired in, kept as that folder,
+//! not its path, so every release and mend of the lease writes the record it acquired (#629,
+//! spec §3.5 "The folder released is the folder acquired"; `super::branch::ours`).
 //!
-//! The lease reaches `lease.json` by path (spec §3.5): a heartbeat or fence that finds
-//! another folder's record there (the project folder renamed away and another put at its
-//! path) loses the lease, as before (marked `moved`, so that loss alone does not stop a
-//! release). The release alone goes through the folder acquired:
+//! The lease reaches its record by path (spec §3.5): a beat's pass or a fence that finds
+//! another folder's record there loses the lease. A release or mend instead runs at the folder
+//! acquired:
 //! - while the path still reaches it (the same device and inode on Unix, volume serial and
-//!   file id on Windows), the path, as before;
-//! - else, on Linux and macOS, the folder's path now, read from a directory handle kept
+//!   file id on Windows), there;
+//! - else, on Linux and macOS, at the folder's path now, read from a directory handle kept
 //!   open since the acquisition (`/proc/self/fd`, `F_GETPATH`) and accepted only when it is
-//!   still that folder; the release then runs its usual looks there (our record, no newer
-//!   claim). A Unix handle does not stop the folder being renamed or removed;
+//!   still that folder. A Unix handle does not stop the folder being renamed or removed;
 //! - else (Windows, where a handle kept open would block renaming the project folder; other
 //!   Unixes; a folder removed for good) nothing is released, and the record left behind is
 //!   held until it goes stale, as after a crash. Never another folder's record, even one
 //!   that names our server id and epoch (a copy made while held).
 //!
-//! The release's own write and read-back of `lease.json` go through the handle on Unix
-//! (`openat`), so a folder swapped in after its last look is never written. A branch lease's
-//! releases and mends do the same with `leases/<b>.json` (`openat` of `leases`, then of the
-//! record: [`Acquired::read_lease_file`], [`Acquired::write_lease_file`];
-//! `super::branch::ours`).
+//! On Unix the record is read and written through the handle (`openat` of `leases`, then of
+//! the record: [`Acquired::read_lease_file`], [`Acquired::write_lease_file`]), so a folder
+//! swapped in after the last look is never written.
 //!
-//! When no identity could be taken (a file system without one), the path is used, as before.
+//! When no identity could be taken (a file system without one), the path is used.
 
 #[cfg(unix)]
 use std::fs::File;
@@ -110,34 +107,6 @@ impl Acquired {
 }
 
 impl Acquired {
-    /// `lease.json` of the folder acquired, read uncached: through the handle on Unix (the
-    /// path cannot reach another folder put there), else at `path`.
-    pub(super) fn read_record(&self, path: &Path) -> io::Result<Vec<u8>> {
-        #[cfg(unix)]
-        {
-            let _ = path;
-            read_at(&self.handle, super::record::FILE)
-        }
-        #[cfg(not(unix))]
-        {
-            crate::fsio::read_uncached_once(path)
-        }
-    }
-
-    /// [`crate::fsio::write_in_place`] of `lease.json` in the folder acquired: through the
-    /// handle on Unix (never creating it), else at `path`.
-    pub(super) fn write_record(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            let _ = path;
-            write_at(&|| self.handle.try_clone(), super::record::FILE, bytes)
-        }
-        #[cfg(not(unix))]
-        {
-            crate::fsio::write_in_place(path, bytes)
-        }
-    }
-
     /// `name` in `leases/` of the folder acquired, read uncached: through the handle on Unix
     /// (`openat` of `leases`, then of `name`, never through a link), else at `path`.
     pub(super) fn read_lease_file(&self, name: &str, path: &Path) -> io::Result<Vec<u8>> {

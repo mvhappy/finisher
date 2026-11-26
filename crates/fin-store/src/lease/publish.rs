@@ -40,17 +40,17 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
 #[cfg(doc)]
-use super::super::record::Seen;
+use super::record::Seen;
 use crate::{fsio, names};
 
 /// Creates `dir/lease.json` (`path`) holding `bytes` (module docs). `AlreadyExists` if another
 /// record holds the name. An error means our record is not in place: a publish reported as
 /// failed that did land (a lost reply) is recognised by reading the record back. The temp
-/// file is removed on every path but a crash; [`remove_temps`] sweeps those.
+/// file is removed on every path but a crash; [`remove_old_temps`] sweeps those.
 pub(in crate::lease) fn create_record(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = stage(dir, bytes)?;
     #[cfg(any(test, feature = "test-hooks"))]
-    if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
+    if super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_before_publish)) {
         return Err(io::Error::other(
             "injected crash before publishing lease.json",
         ));
@@ -112,7 +112,7 @@ fn published_or_ours(dir: &Path, path: &Path, bytes: &[u8], r: io::Result<()>) -
 /// by the server (module docs).
 fn publish(dir: &Path, tmp: &Path, path: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
-    if super::super::hooks::faults(dir, |f| f.no_links) {
+    if super::hooks::faults(dir, |f| f.no_links) {
         return Err(ErrorKind::Unsupported.into());
     }
     #[cfg(not(any(test, feature = "test-hooks")))]
@@ -144,7 +144,7 @@ fn publish(dir: &Path, tmp: &Path, path: &Path) -> io::Result<()> {
 fn name_then_move(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     drop(OpenOptions::new().write(true).create_new(true).open(path)?);
     #[cfg(any(test, feature = "test-hooks"))]
-    if super::super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_after_placeholder)) {
+    if super::hooks::faults(dir, |f| std::mem::take(&mut f.crash_after_placeholder)) {
         return Err(io::Error::other("injected crash after naming lease.json"));
     }
     #[cfg(not(any(test, feature = "test-hooks")))]
@@ -209,11 +209,11 @@ fn rename_refused(e: &io::Error) -> bool {
 fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(dir) = path.parent()
-        && let Some(e) = super::super::hooks::faults(dir, |f| {
+        && let Some(e) = super::hooks::faults(dir, |f| {
             f.renames += 1;
             if f.busy_renames > 0 {
                 f.busy_renames -= 1;
-                Some(super::super::hooks::busy_error())
+                Some(super::hooks::busy_error())
             } else {
                 f.refuse_rename.then(|| ErrorKind::PermissionDenied.into())
             }
@@ -222,22 +222,6 @@ fn rename(tmp: &Path, path: &Path) -> io::Result<()> {
         return Err(e);
     }
     std::fs::rename(tmp, path)
-}
-
-/// Best effort, once we hold the lease: removes temp files in `dir` left by a
-/// [`create_record`] that crashed. Only that writes temp files directly in `.finisher/`, and
-/// with `lease.json` in place any creation still in progress fails anyway.
-pub(in crate::lease) fn remove_temps(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        if e.file_name().to_str().is_some_and(names::is_temp)
-            && crate::reserved::no_links(dir).is_ok()
-        {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
 }
 
 /// [`remove_temps`] for `leases/`, which every branch's acquisition publishes in: only the
@@ -258,7 +242,7 @@ pub(in crate::lease) fn remove_old_temps(dir: &Path, server_now: Option<i64>, ol
         let mtime = std::fs::File::open(e.path()).and_then(|f| fsio::modified_on_server(&f));
         #[cfg(not(target_os = "linux"))]
         let mtime = e.metadata().and_then(|m| m.modified());
-        let old = mtime.is_ok_and(|m| now - super::super::clock::unix_ms(m) > older_ms);
+        let old = mtime.is_ok_and(|m| now - super::clock::unix_ms(m) > older_ms);
         if old && crate::reserved::no_links(dir).is_ok() {
             let _ = std::fs::remove_file(e.path());
         }

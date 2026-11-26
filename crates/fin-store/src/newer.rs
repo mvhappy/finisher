@@ -7,9 +7,10 @@
 //! the older Finisher would hold the lease it cannot write under and lock out the machine that
 //! can (it would wait out the staleness, or need a confirmed takeover on a sync folder).
 //!
-//! Letting go drops the [`crate::lease::Lease`]: its heartbeat thread stops and is joined,
-//! and the record is left as it is (dropping releases nothing; others take over once it is
-//! stale, lease module docs). While newer, nothing of the lease touches `.finisher/`: no
+//! Letting go drops the store's lease ([`crate::lease::branch::BranchLease`]): its fence
+//! refuses from then on, and its table releases the record once no fence of it remains, unless
+//! the database holds rows not yet exported (then it is left to go stale; U2 stage 3 Task 5a).
+//! While newer, nothing of the lease touches `.finisher/`: no
 //! claim, no `lease.json` write and no clock probe (`lease.probe-*`), since the probe exists
 //! only to judge staleness for an acquisition, and reading the folder needs none.
 

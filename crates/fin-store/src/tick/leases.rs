@@ -11,7 +11,7 @@ use crate::export::StoreLease;
 use crate::lease::activity::{Activity, Binding};
 use crate::lease::authority::{HeldLease, Holder, LeaseAuthority, LeaseContender, LeaseScope};
 use crate::lease::branch::BranchLease;
-use crate::lease::{LeaseLost, LeaseState, LostKind, Params, describe_holder};
+use crate::lease::{LeaseLost, LeaseState, LostKind, Params};
 use crate::{Store, StoreError};
 
 /// Whether commits and exports wait for an import (module docs, "The ordering rule").
@@ -28,7 +28,6 @@ pub(crate) enum Gate {
 /// `ExportState::lease`.
 pub(crate) struct LeaseCtl {
     pub(crate) params: Params,
-    holder: String,
     /// Kept between attempts while not holding: staleness needs observations over time.
     contender: Option<Box<dyn LeaseContender>>,
     /// The last attempt's answer while not holding.
@@ -56,7 +55,6 @@ impl LeaseCtl {
             _bound: activity.bind(),
             activity,
             params,
-            holder: describe_holder(env!("CARGO_PKG_VERSION")),
             contender: None,
             seen: LeaseState::lost(LostKind::Unavailable, "not acquired yet"),
             gate: Gate::Open,
@@ -136,12 +134,11 @@ impl Store {
     fn contender(&mut self) -> &mut dyn LeaseContender {
         let LeaseCtl {
             contender,
-            holder,
             authority,
             activity,
             ..
         } = &mut self.ctl;
-        let who = Holder::new(self.server_id.clone(), holder.clone())
+        let who = Holder::new(self.server_id.clone())
             .in_project(&self.project_id)
             .with_activity(activity);
         let main = LeaseScope::Branch(fin_core::branch::MAIN.to_string());

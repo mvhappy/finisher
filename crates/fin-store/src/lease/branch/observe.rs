@@ -6,10 +6,10 @@ use std::io;
 use std::path::Path;
 use std::time::Instant;
 
-use super::super::acquire::evidence::{self, Fingerprint, Judged};
 use super::super::beat::{self, Beat};
 use super::super::claim::{self, ClaimFile};
 use super::super::clock::unix_ms;
+use super::super::evidence::{self, Fingerprint, Judged};
 use super::super::record::{self, BranchRecord, Seen};
 use super::super::registry::{self, Mine};
 use super::super::scheduler;
@@ -32,8 +32,8 @@ enum BeatSeen {
 
 impl BranchContender {
     /// One observation. `Err`: the folder cannot be reached. `quiet`: a poll, which on a sync
-    /// folder skips the probe while it could not change the verdict (as the project's,
-    /// [`super::super::Contender`]: every probe write there is an upload).
+    /// folder skips the probe while it could not change the verdict (every probe write there is
+    /// an upload).
     pub(super) fn observe(&mut self, quiet: bool) -> Result<Verdict, String> {
         self.own_lost = None;
         if !valid_server_id(&self.server_id) || !names::is_branch_id(&self.branch) {
@@ -181,8 +181,7 @@ impl BranchContender {
 
     /// On a sync folder, whether a poll's probe could change nothing: the record is another
     /// server's, live-looking, and what this contender judges it by has been seen unchanged
-    /// for less than [`super::super::Params::min_unchanged`] (as the project's,
-    /// `Contender::probe_needless`).
+    /// for less than [`super::super::Params::min_unchanged`].
     fn probe_needless(&mut self) -> bool {
         if self.params.auto_takeover {
             return false;
@@ -209,7 +208,7 @@ impl BranchContender {
 
     /// No record (missing, or `placeholder`: an empty name a publish never completed): free
     /// without claims, else held by the newest claim, aged by its mtime (and the placeholder's),
-    /// as the project's (`acquire::missing`).
+    /// as spec §3.5 "Record" says.
     fn no_record(
         &mut self,
         placeholder: bool,
@@ -268,7 +267,7 @@ impl BranchContender {
     }
 
     /// Our own newest claim at `epoch` beside a missing record: whether no lease of this server
-    /// holds it (`acquire::own_lost`): this process held that epoch and lost it, or it holds
+    /// holds it: this process held that epoch and lost it, or it holds
     /// `beat.lock` on local server data (the attempt joined its table), so no other process of
     /// this server data holds a lease. A lease of ours still running here keeps it held.
     fn own_claim_lost(&self, epoch: u64) -> Option<(u64, bool)> {

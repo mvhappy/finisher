@@ -53,7 +53,7 @@ pub(super) struct Ours {
     pub clock: ServerClock,
 }
 
-/// Why a look refused (as `super::super::super::fence::Fence`).
+/// Why a look refused.
 pub(super) enum Look {
     /// The record is not this lease's any more (or a young claim above it exists).
     Lost,
@@ -153,7 +153,7 @@ impl Site<'_> {
     }
 
     /// No claim of the branch above our epoch younger than stale-after (an unknown age counts
-    /// as young), as the project lease's (`super::super::super::fence`).
+    /// as young).
     pub fn no_newer_claim(&self) -> Result<(), Look> {
         let o = self.ours;
         let claims = Claims::Branch(&o.branch);

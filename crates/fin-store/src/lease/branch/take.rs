@@ -1,14 +1,14 @@
-//! [`BranchContender::take`]: claiming a fresh epoch of the branch and writing our record, as
-//! the project's `Contender::take` does (module docs of [`super::super::acquire`], "Taking"),
-//! over the branch's own record and claims in `leases/`.
+//! [`BranchContender::take`]: claiming a fresh epoch of the branch and writing our record over
+//! the branch's own record and claims in `leases/` (spec §3.5 "Claims and epochs", per branch
+//! by §4.9.3; the record's first publish is `super::super::publish`'s).
 
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::super::acquire::publish::{create_record, remove_old_temps, replace_placeholder};
 use super::super::claim;
 use super::super::clock::counted_server_ms;
+use super::super::publish::{create_record, remove_old_temps, replace_placeholder};
 use super::super::record::{self, BranchRecord, Seen};
 use super::super::registry;
 use super::super::scheduler::Handle;

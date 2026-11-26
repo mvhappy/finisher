@@ -32,7 +32,7 @@
 //! **`beat.lock`** ([`super::BeatLock`]): a table is made only by the process that holds its
 //! server data's `beat.lock`, so the beat file has one writer per server data; another process
 //! of the same server data finds it busy and follows. The process holds it for its whole life
-//! (§4.9.3): one hold (`server_lock::BeatHold`) is shared by every table of the run on that
+//! (§4.9.3): one hold (`beat_lock::BeatHold`) is shared by every table of the run on that
 //! lock and so by every lease and fence of them, and goes only with the last. A fenced table
 //! keeps it while its leases live; its successor in this process shares it.
 
@@ -56,8 +56,8 @@ pub(crate) use let_go::{LetGo, Released};
 use let_go::{Pending, releases};
 pub(crate) use pass::Mend;
 
+use super::beat_lock::{self, BeatHold, BeatLock};
 use super::clock::{ServerClock, lock};
-use super::server_lock::{self, BeatHold, BeatLock};
 use super::{JOIN_WAIT, LeaseLost, LostKind, Params, RETRY_AFTER, names};
 
 /// What makes one table: the folder (`.finisher/`, as spelled), the device hash and the run.
@@ -112,7 +112,7 @@ struct Shared {
     beat_lock: Option<BeatHold>,
     /// Where a twin is marked.
     server_data: Option<PathBuf>,
-    /// The restart shortcut may use this table's `beat.lock` (module docs of `server_lock`).
+    /// The restart shortcut may use this table's `beat.lock` (module docs of `beat_lock`).
     shortcut: bool,
     /// One fence pass at a time ([`pass`]), so fences asking together share one.
     passing: Mutex<()>,
@@ -205,7 +205,7 @@ pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>
     }
     let (held, shortcut) = match lock {
         None => (None, false),
-        Some(l) => match server_lock::hold_beat(&l.path, who.run) {
+        Some(l) => match beat_lock::hold_beat(&l.path, who.run) {
             Ok(Some(h)) => (Some(h), l.shortcut && l.id == who.server_id),
             Ok(None) => (None, false),
             Err(()) => return Err(Busy),

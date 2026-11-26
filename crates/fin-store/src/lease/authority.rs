@@ -3,19 +3,20 @@
 //!
 //! - [`LeaseAuthority`] hands out a [`LeaseContender`] per scope and lets a caller
 //!   [`observe`](LeaseAuthority::observe) whether a lease was ever taken, without contending.
-//! - A [`LeaseContender`] keeps its evidence of staleness between attempts (as
-//!   [`Contender`] does) and gives a [`HeldLease`] on success.
-//! - A [`HeldLease`] is owned by one store: dropping it lets the lease go without releasing it
-//!   (others wait out its staleness, as after a crash); [`HeldLease::release`] consumes it and
-//!   marks it released. [`HeldLease::fence`] is the handle a tick's folder I/O takes without the
-//!   store: it refuses once the owner is gone ([`LeaseFence`]).
+//! - A [`LeaseContender`] keeps its evidence of staleness between attempts and gives a
+//!   [`HeldLease`] on success.
+//! - A [`HeldLease`] is owned by one store: dropping it lets the lease go (a branch lease's
+//!   table releases it once no fence of it remains, unless the branch has rows unexported);
+//!   [`HeldLease::release`] consumes it and marks it released. [`HeldLease::fence`] is the
+//!   handle a tick's folder I/O takes without the store: it refuses once the owner is gone
+//!   ([`LeaseFence`]).
 //!
-//! [`FolderLeaseAuthority`] is the only implementation that ships: lease v3 on the lease's own
-//! files in `.finisher/` (the module docs of [`super`]), untouched by the seam. The store takes
-//! `main`'s branch lease ([`LeaseScope::Branch`], U2 stage 3 Task 5a); the project scope
-//! remains for its observers. Its contender
-//! wraps [`Contender`], its held lease is [`Lease`] and its fence [`FolderLeaseFence`]. The lease
-//! files are the local authority's own: they do not go through `SegmentStore`.
+//! [`FolderLeaseAuthority`] is the only implementation that ships: branch leases on the lease's
+//! own files in `.finisher/leases/` ([`super::branch`]), untouched by the seam. The store takes
+//! `main`'s branch lease ([`LeaseScope::Branch`], U2 stage 3 Task 5a). The project scope
+//! (`lease.json`, the lease before stage 3) is only observed now ([`LeaseAuthority::observe`]:
+//! a creator of an older build); a contender for it refuses. The lease files are the local
+//! authority's own: they do not go through `SegmentStore`.
 //!
 //! What stage 3 (#216, sub-project 4 §4.9.3) adds, recorded so it does not re-cut the trait:
 //! [`LeaseScope::Branch`] (built, Task 2: [`super::branch`], on `.finisher/leases/`; the
@@ -29,19 +30,13 @@
 //! (built, Task 5: the table's step 5 reads the store's [`Activity`], handed over by
 //! [`HeldLease::set_activity`], in memory) and the release retry.
 //!
-//! **Invariant stage 3 must keep (#57 review F3): one live writer per server id.** A claim
-//! holds only its claimant's server id, and `claim::claim_next_with` adopts a claim whose
-//! `create_new` reported a transient error when the name holds our id (the create landed; the
-//! reply was lost), but only while the acquisition holds the server-data lock on local server
-//! data (`ServerLock::shortcut`). That is sound only while no other live acquirer writes our
-//! id: another process of this server data is kept out by that lock, and a twin server (a
-//! cloned server data sharing the id) is refused `SERVER_ID_SHARED` once its first write
-//! reads back the other's nonce. Until then, a twin that retries the same claim after a
-//! transient error could adopt its twin's claim. The claim format is not extended with a
-//! per-attempt nonce because older readers take the whole file as the owner's id (`owner`);
-//! so `relayFor` (a holder acting for another server) must never claim under the other
-//! server's id, and anything that lets two processes acquire under one id must add that
-//! nonce first.
+//! **Invariant (#57 review F3): one live writer per server id.** A claim holds only its
+//! claimant's device hash, and a branch claim found taken is never adopted, even one naming us
+//! (a create that landed with a lost reply is backed off from and goes stale). The claim format
+//! is not extended with a per-attempt nonce because older readers take the whole file as the
+//! owner's id (`owner`); so `relayFor` (a holder acting for another server) must never claim
+//! under the other server's id, and anything that adopts a claim naming us must add that nonce
+//! first.
 
 use std::any::Any;
 use std::fmt::Debug;
@@ -56,25 +51,21 @@ use super::branch::{self, BranchContender, Keep};
 use super::clock::lock;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use super::fixed::FixedLease;
-pub use super::handle::FolderLeaseFence;
 use super::refusal::refused;
-use super::{
-    BeatLock, Contender, Lease, LeaseLost, LeaseState, Params, Previous, ServerLock, names,
-};
+use super::{BeatLock, LeaseLost, LeaseState, Params, Previous, names};
 
 /// What a lease covers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LeaseScope {
     /// The whole project: one writer (`lease.json`). The store took it until U2 stage 3's
-    /// switch (Task 5a: it takes `Branch("main")`); kept for its observers (`OLD_LAYOUT`
-    /// folders, a creator of an older build) and its own tests.
+    /// switch (Task 5a: it takes `Branch("main")`); only observed now (a creator of an older
+    /// build, `OLD_LAYOUT` folders): a contender for it refuses.
     Project,
     /// One branch, by id (spec 4 §4.9.3: `leases/<branch>.json`).
     Branch(String),
 }
 
-/// Who contends: this server's id and the description recorded for others to read
-/// (`describe_holder`).
+/// Who contends: this server's id (a branch lease's files name it by its device hash).
 ///
 /// Non-exhaustive: stage 3 adds `relayFor` (a holder acting for another server), so build one
 /// with [`Holder::new`].
@@ -82,7 +73,6 @@ pub enum LeaseScope {
 #[non_exhaustive]
 pub struct Holder {
     pub server_id: String,
-    pub description: String,
     /// The branch's activity signal ([`Holder::with_activity`]).
     pub activity: Option<Activity>,
     /// The project contended for ([`Holder::in_project`]).
@@ -90,10 +80,9 @@ pub struct Holder {
 }
 
 impl Holder {
-    pub fn new(server_id: impl Into<String>, description: impl Into<String>) -> Self {
+    pub fn new(server_id: impl Into<String>) -> Self {
         Self {
             server_id: server_id.into(),
-            description: description.into(),
             activity: None,
             project_id: None,
         }
@@ -110,7 +99,7 @@ impl Holder {
     /// The same, handing a branch lease it takes `activity` at its acquisition (the store's
     /// per-branch signal, [`Activity`]), so its idle window reads the branch from the start.
     /// Without one a branch lease starts on a fresh activity (idle from its acquisition) until
-    /// [`HeldLease::set_activity`]. The project lease has no idle release and ignores it.
+    /// [`HeldLease::set_activity`]. A lease with no idle release ignores it.
     pub fn with_activity(mut self, activity: &Activity) -> Self {
         self.activity = Some(activity.clone());
         self
@@ -174,19 +163,19 @@ pub trait LeaseAuthority: Send + Sync + Debug {
     fn fence_pass(&self, held: &[(LeaseScope, u64)]) -> FencePass;
 }
 
-/// One server's attempts at a lease ([`Contender`]). `floor` gives the highest epoch the
+/// One server's attempts at a lease. `floor` gives the highest epoch the
 /// project's data already uses (its segments); it is asked right before each claim, so data
 /// written between attempts raises the next epoch. An error refuses that claim
 /// (`LeaseState::Lost`; a takeover's `LEASE_TAKEOVER_REFUSED` `UNAVAILABLE`): a floor that may be
 /// too low is never claimed above (plan Task 7, 7.2).
 pub trait LeaseContender: Send {
-    /// One attempt ([`Contender::try_acquire`]).
+    /// One attempt.
     fn try_acquire(
         &mut self,
         floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, LeaseState>;
 
-    /// `fin project takeover [--confirm]` ([`Contender::takeover`]).
+    /// `fin project takeover [--confirm]`.
     fn takeover(
         &mut self,
         confirm: bool,
@@ -198,29 +187,27 @@ pub trait LeaseContender: Send {
 pub trait HeldLease: Send + Sync + Debug {
     fn epoch(&self) -> u64;
 
-    /// The full fence ([`Lease::check`]): may do I/O; never under a database lock.
+    /// The full fence: may do I/O; never under a database lock.
     fn check(&self) -> Result<u64, LeaseLost>;
 
-    /// The in-memory part of the fence ([`Lease::quick_check`]).
+    /// The in-memory part of the fence.
     fn quick_check(&self) -> Result<u64, LeaseLost>;
 
-    /// [`Lease::check_recent`]: a full check up to `max_age` old is trusted (commits only).
+    /// A full check up to `max_age` old is trusted (commits only).
     fn check_recent(&self, max_age: Duration) -> Result<u64, LeaseLost>;
 
-    /// `Held` or `Lost`, without I/O ([`Lease::state`]).
+    /// `Held` or `Lost`, without I/O.
     fn state(&self) -> LeaseState;
 
     /// What this acquisition replaced ([`Previous`]).
     fn previous(&self) -> &Previous;
 
-    /// Lets the lease go and marks it released, so others take it at once
-    /// ([`Lease::release`]): whether it was marked.
+    /// Lets the lease go and marks it released, so others take it at once: whether it was
+    /// marked.
     ///
     /// A release whose write fails is not final for a branch lease: its table keeps it and
     /// retries it from the next beat on, and the record reads held (beaten for) until the write
     /// lands (sub-project 4 spec §4.9.3 step 5); it returns `false` and the caller never re-sends.
-    /// The project lease (`lease.json`) has no such retry: `false`, the lease is gone either way
-    /// and others wait out its staleness (the store-side caller's contract, `export::close`).
     fn release(self: Box<Self>) -> bool;
 
     /// The fence for I/O run without the owner ([`LeaseFence`]).
@@ -243,7 +230,7 @@ pub trait HeldLease: Send + Sync + Debug {
     }
 
     /// The activity signal the lease's idle release reads (`None`: a lease with no idle
-    /// release, the project lease and the test leases).
+    /// release, the test leases).
     fn activity(&self) -> Option<Activity> {
         None
     }
@@ -256,8 +243,8 @@ pub trait HeldLease: Send + Sync + Debug {
     /// but the store's rule is one signal per branch). A lease with no idle release ignores it.
     fn set_activity(&self, _activity: &Activity) {}
 
-    /// The concrete lease, for what only one implementation has (the local [`Lease`]'s
-    /// heartbeat counters and test hooks, `Store::lease`).
+    /// The concrete lease, for what only one implementation has (the local branch lease's
+    /// table, its counters and test hooks, `Store::lease`).
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -270,13 +257,11 @@ pub trait LeaseFence: Send + Sync {
     fn is(&self, lease: &dyn HeldLease) -> bool;
 }
 
-/// Lease v3 on the lease's own files in `dot` (`.finisher/`): the local authority.
+/// Branch leases on the lease's own files in `dot` (`.finisher/`): the local authority.
 #[derive(Debug, Clone)]
 pub struct FolderLeaseAuthority {
     dot: PathBuf,
     params: Params,
-    /// The server-data lock every acquisition takes ([`ServerLock`]).
-    lock: Option<ServerLock>,
     /// The project's id: a branch's lease files name this server by its device hash in it.
     project_id: Option<String>,
     /// `beat.lock`, taken by every branch attempt ([`BeatLock`]).
@@ -289,11 +274,10 @@ pub struct FolderLeaseAuthority {
 }
 
 impl FolderLeaseAuthority {
-    pub fn new(dot: &Path, params: Params, lock: Option<ServerLock>) -> FolderLeaseAuthority {
+    pub fn new(dot: &Path, params: Params) -> FolderLeaseAuthority {
         FolderLeaseAuthority {
             dot: dot.to_path_buf(),
             params,
-            lock,
             project_id: None,
             beat_lock: None,
             run: None,
@@ -399,16 +383,10 @@ impl LeaseAuthority for FolderLeaseAuthority {
                 )),
             };
         }
-        let c = Contender::new(
-            &self.dot,
-            &who.server_id,
-            &who.description,
-            self.params.clone(),
-        );
-        Box::new(match &self.lock {
-            Some(l) => c.with_server_lock(l.clone()),
-            None => c,
-        })
+        Box::new(Refusing(
+            "the project lease (lease.json) is no longer taken: the store takes branch leases"
+                .to_string(),
+        ))
     }
 
     fn observe(&self, scope: &LeaseScope) -> Observed {
@@ -499,63 +477,6 @@ impl LeaseContender for Refusing {
         _floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
     ) -> Result<Box<dyn HeldLease>, CoreError> {
         Err(refused("UNAVAILABLE", &self.0, None))
-    }
-}
-
-impl LeaseContender for Contender {
-    fn try_acquire(
-        &mut self,
-        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
-    ) -> Result<Box<dyn HeldLease>, LeaseState> {
-        self.try_acquire_with(floor)
-            .map(|l| Box::new(l) as Box<dyn HeldLease>)
-    }
-
-    fn takeover(
-        &mut self,
-        confirm: bool,
-        floor: &mut dyn FnMut() -> Result<u64, LeaseLost>,
-    ) -> Result<Box<dyn HeldLease>, CoreError> {
-        self.takeover_with(confirm, floor)
-            .map(|l| Box::new(l) as Box<dyn HeldLease>)
-    }
-}
-
-impl HeldLease for Lease {
-    fn epoch(&self) -> u64 {
-        Lease::epoch(self)
-    }
-
-    fn check(&self) -> Result<u64, LeaseLost> {
-        Lease::check(self)
-    }
-
-    fn quick_check(&self) -> Result<u64, LeaseLost> {
-        Lease::quick_check(self)
-    }
-
-    fn check_recent(&self, max_age: Duration) -> Result<u64, LeaseLost> {
-        Lease::check_recent(self, max_age)
-    }
-
-    fn state(&self) -> LeaseState {
-        Lease::state(self)
-    }
-
-    fn previous(&self) -> &Previous {
-        Lease::previous(self)
-    }
-
-    fn release(self: Box<Self>) -> bool {
-        Lease::release(*self)
-    }
-
-    fn fence(&self) -> Arc<dyn LeaseFence> {
-        Arc::new(self.folder_fence())
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
     }
 }
 
