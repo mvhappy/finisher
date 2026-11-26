@@ -1508,14 +1508,19 @@ A branch's whole life is on its own log.
 
 **The holder: one scheduler thread per open project.** The thread beats every 5 s (60 s on a sync folder) and runs the shared fence pass. It is not a thread per lease. It is one per project folder, so a hung share fences only its own projects. Each beat:
 1. re-probes if due (§3.5);
-2. runs the **shared fence pass**: one uncached listing of `leases/` and an uncached read of each held record. For each held `(b, e)`, the record must still name `(S, run, e)`, and no claim of `b` above `e` may be younger than 45 s. A branch that fails is lost on its own (evidence, §3.5). The others are unaffected;
+2. runs the **shared fence pass**: one uncached listing of `leases/` and an uncached read of each held record. For each held `(b, e)`, the record must still name `(S, run, e)`, and no claim of `b` above `e` may be younger than 45 s. The verdict is per branch:
+   - **evidence** (§3.5) loses that branch alone, at once;
+   - **a record that cannot be read** (a failed read, no valid record after 10 re-reads 20 ms apart, an empty placeholder) is not evidence and does not fail the beat: that branch's trust is withdrawn, so its fences refuse (`transient`) until a pass reads it held again. Our own torn record is repaired as in §3.5 (#55). A branch no pass has read held for 2×TTL (from its last such pass, or its acquisition) is lost alone (`LEASE_LOST`). Nothing is written over its record; step 5 owes it a release, written once the record reads as ours again;
+   - **a listing error** (`LEASE_CHECK`) tells nothing about any branch: a failed beat (§3.5).
+
+   In every case the other branches are unaffected.
 3. checks in memory that the self-fence deadline has not passed;
 4. rewrites the beat with `beat + 1` and reads it back. A foreign `run` is `SERVER_ID_SHARED` (§4.9.1), and every lease is lost;
 5. performs the idle releases that are due, and retries any release whose write failed. Until such a release lands, the lease reads as held.
 
-The self-fence deadline is the last beat that passed every step + 2×TTL, for all held leases at once.
+The self-fence deadline is the last beat that passed every step + 2×TTL, for all held leases at once. A branch whose record could not be read does not fail step 2; it has its own bound (step 2). While our beat is live, a branch lost that way still reads as held to other servers until its release lands, a `takeover --confirm`, or this process's end: only availability of that one branch suffers.
 
-**Fencing rides on the shared beat.** A commit to branch set `B` trusts a shared fence pass that passed within 1 s (§3.5's window) for every branch in `B`. When the last pass is older, it runs one pass, outside the database lock as today. So N branches cost at most one listing and N small reads per second on a NAS, not N checks. An export round runs one fresh pass and writes every branch that pass still holds. Each compaction write and delete runs its own pass, as today.
+**Fencing rides on the shared beat.** A commit to branch set `B` trusts a shared fence pass that passed within 1 s (§3.5's window) for every branch in `B`. When the last pass is older, it runs one pass, outside the database lock as today. So N branches cost at most one listing and N small reads per second on a NAS, not N checks. An export round runs one fresh pass and writes every branch that pass still holds. Each compaction write and delete runs its own pass, as today. A branch the last pass could not read is not covered by it: its commits refuse (`transient`); the set's other branches do not make it pass.
 
 **Acquisition on demand.**
 - **Acquiring.** A write to a branch this server does not hold acquires its lease first, synchronously and outside the database lock, by §3.5 "Take" over that branch's claims. `base` is the highest of the branch's record, its claims, its segment names' epochs and the last epoch this process held for it.

@@ -8,14 +8,16 @@
 //! others wait out [`MemLeaseAuthority::STALE_AFTER`]; a fence that refuses once its owner is
 //! gone or the record moved on. A held lease beats on each full check (there is no heartbeat
 //! thread). The shared fence pass (U2 stage 3 Task 4) is one "listing" and one "read" per held
-//! record, counted, with a listing or a read that can be made to fail once; a fence trusts a
-//! pass that covered it within its `max_age`, and otherwise runs one over every lease this
-//! authority holds (a fresh check, over its own lease only). What it does not model: storage kinds (no takeover confirmation, no
+//! record, counted, with a listing that can be made to fail once and reads that can be made to
+//! fail; a fence trusts a pass that covered it within its `max_age`, and otherwise runs one over
+//! every lease this authority holds (a fresh check, over its own lease only). A failed read
+//! withdraws that lease's trust only; a lease no pass read held for
+//! [`MemLeaseAuthority::SELF_FENCE`] (from its acquisition) is lost alone. What it does not model: storage kinds (no takeover confirmation, no
 //! `CONFIRM_REQUIRED`/`STALE_UNCONFIRMED`/`CONTENDED`), claim files (`Previous::claims` stays
 //! empty), damaged records, self-fencing, the server-data lock.
 
 use std::any::Any;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -49,9 +51,14 @@ struct Passes {
     listings: u64,
     reads: u64,
     fail_listing: bool,
-    fail_reads: HashSet<LeaseScope>,
+    /// Reads of each scope's record still to fail.
+    fail_reads: HashMap<LeaseScope, u32>,
     /// When a pass last found each held lease held.
     trust: HashMap<(LeaseScope, u64), Instant>,
+    /// When a pass last read each held lease held, or its acquisition (the per-lease bound).
+    seen: HashMap<(LeaseScope, u64), Instant>,
+    /// Leases lost by the bound, and why.
+    lost: HashMap<(LeaseScope, u64), String>,
     /// Every lease handed out, while its owner lives.
     held: Vec<(LeaseScope, u64, Weak<AtomicBool>)>,
 }
@@ -63,6 +70,8 @@ pub struct MemLeaseAuthority(Arc<Shared>);
 impl MemLeaseAuthority {
     /// A record not beaten for this long is stale (the folder authority's local figure).
     pub const STALE_AFTER: Duration = Duration::from_secs(45);
+    /// A held lease no pass read held for this long is lost (the folder's local 2×TTL).
+    pub const SELF_FENCE: Duration = Duration::from_secs(20);
 
     pub fn new(clock: Arc<dyn MonoClock>) -> MemLeaseAuthority {
         MemLeaseAuthority(Arc::new(Shared {
@@ -89,7 +98,17 @@ impl MemLeaseAuthority {
 
     /// The next pass's read of `scope`'s record fails.
     pub fn fail_next_read(&self, scope: &LeaseScope) {
-        self.0.pass.lock().unwrap().fail_reads.insert(scope.clone());
+        self.fail_reads(scope, 1);
+    }
+
+    /// The next `n` reads of `scope`'s record fail (0: none).
+    pub fn fail_reads(&self, scope: &LeaseScope, n: u32) {
+        self.0
+            .pass
+            .lock()
+            .unwrap()
+            .fail_reads
+            .insert(scope.clone(), n);
     }
 }
 
@@ -138,8 +157,23 @@ impl Shared {
         let mut verdicts = Vec::new();
         for (scope, epoch) in held {
             p.reads += 1;
-            let v = if p.fail_reads.remove(scope) {
-                FenceVerdict::Unsure("the read failed".to_string())
+            let key = (scope.clone(), *epoch);
+            let failing = p.fail_reads.get_mut(scope).filter(|n| **n > 0);
+            let v = if let Some(n) = failing {
+                *n -= 1;
+                let unseen = p
+                    .seen
+                    .get(&key)
+                    .is_some_and(|t| now >= *t + MemLeaseAuthority::SELF_FENCE);
+                if unseen || p.lost.contains_key(&key) {
+                    let why = "no pass read the record held for 2×TTL".to_string();
+                    p.lost.entry(key.clone()).or_insert_with(|| why.clone());
+                    FenceVerdict::Lost(why)
+                } else {
+                    FenceVerdict::Unsure("the read failed".to_string())
+                }
+            } else if let Some(why) = p.lost.get(&key) {
+                FenceVerdict::Lost(why.clone())
             } else {
                 match records.get(scope) {
                     Some(r) if r.epoch == *epoch && !r.released => FenceVerdict::Held,
@@ -147,9 +181,11 @@ impl Shared {
                     None => FenceVerdict::Lost("the record is gone".to_string()),
                 }
             };
-            let key = (scope.clone(), *epoch);
             match v {
-                FenceVerdict::Held => p.trust.insert(key, now),
+                FenceVerdict::Held => {
+                    p.seen.insert(key.clone(), now);
+                    p.trust.insert(key, now)
+                }
                 _ => p.trust.remove(&key),
             };
             verdicts.push((scope.clone(), *epoch, v));
@@ -185,9 +221,9 @@ impl Shared {
             held
         };
         let pass = self.fence_pass(&held);
-        pass.verdict(scope, epoch)
-            .cloned()
-            .unwrap_or(FenceVerdict::Held)
+        pass.verdict(scope, epoch).cloned().unwrap_or_else(|| {
+            FenceVerdict::Unsure("the fence pass did not cover the lease".to_string())
+        })
     }
 }
 
@@ -251,6 +287,8 @@ impl MemContender {
             let mut p = self.shared.pass.lock().unwrap();
             p.held
                 .push((self.scope.clone(), epoch, Arc::downgrade(&owner)));
+            p.seen
+                .insert((self.scope.clone(), epoch), self.shared.clock.now());
             drop(p);
             return Ok(Box::new(MemHeld {
                 shared: self.shared.clone(),
@@ -330,6 +368,15 @@ fn checked(
 ) -> Result<u64, LeaseLost> {
     if !owner.load(SeqCst) {
         return Err(lost("this server let the lease go"));
+    }
+    if let Some(why) = shared
+        .pass
+        .lock()
+        .unwrap()
+        .lost
+        .get(&(scope.clone(), epoch))
+    {
+        return Err(lost(why.clone()));
     }
     let mut records = shared.records.lock().unwrap();
     match records.get_mut(scope) {

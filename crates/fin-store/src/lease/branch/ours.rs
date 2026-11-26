@@ -7,7 +7,8 @@
 //! too leaves our record torn: every byte that of our record or of it released. That record,
 //! and only that (§3.5's exception for our own torn record, #55), is mended by writing it
 //! released, when no claim above our epoch exists (of any age) and the path still reaches the
-//! folder ([`Ours::mend_released`]).
+//! folder ([`Ours::mend_released`]). A held lease's own record torn so is written back held, by
+//! its table's fence pass ([`Ours::mend_held`]).
 
 use std::path::PathBuf;
 
@@ -83,7 +84,7 @@ impl Ours {
     /// Marks the record released (after the caller's looks passed): whether it reads back so.
     /// A failed write puts our record back (best effort).
     pub fn mark_released(&self) -> bool {
-        self.write_released(true)
+        self.write_record(&self.released(), true)
     }
 
     /// Writes the release over `seen` (the record read, not decoding) when that is provably our
@@ -91,28 +92,44 @@ impl Ours {
     pub fn mend_released(&self, seen: &[u8]) -> bool {
         let mine = record::encode_branch(&self.mine);
         let released = record::encode_branch(&self.released());
-        if !record::provably_ours(seen, &mine, &released) {
-            return false;
-        }
-        let claims = claim::list_in(&self.dir, Claims::Branch(&self.branch));
-        claims.is_ok_and(|c| c.iter().all(|c| c.epoch <= self.mine.epoch))
-            && self.write_released(false)
+        record::provably_ours(seen, &mine, &released)
+            && self.no_claim_above()
+            && self.write_record(&self.released(), false)
     }
 
-    /// The release written in place (our record put back after a failed write, if `put_back`),
-    /// unless the path no longer reaches the folder: whether it reads back released.
-    fn write_released(&self, put_back: bool) -> bool {
+    /// Writes our record back over `seen` (the record read, not decoding) when every byte of it
+    /// is that of our record or of it released (a write of ours landed in part, either way),
+    /// no claim above our epoch exists (of any age) and the path still reaches the folder: the
+    /// lease is held, so it is its held record that goes back (module docs). Whether it reads
+    /// back so.
+    pub fn mend_held(&self, seen: &[u8]) -> bool {
+        let mine = record::encode_branch(&self.mine);
+        let released = record::encode_branch(&self.released());
+        let ours = record::provably_ours(seen, &mine, &released)
+            || record::provably_ours(seen, &released, &mine);
+        ours && self.no_claim_above() && self.write_record(&self.mine, false)
+    }
+
+    /// No claim of the branch above our epoch, of any age (every acquirer claims above every
+    /// epoch first); a listing that fails says no.
+    fn no_claim_above(&self) -> bool {
+        claim::list_in(&self.dir, Claims::Branch(&self.branch))
+            .is_ok_and(|c| c.iter().all(|c| c.epoch <= self.mine.epoch))
+    }
+
+    /// `r` written in place (our record put back after a failed write, if `put_back`), unless
+    /// the path no longer reaches the folder: whether it reads back as `r`.
+    fn write_record(&self, r: &BranchRecord, put_back: bool) -> bool {
         if crate::reserved::no_links(&self.dir).is_err() {
             return false;
         }
         let path = self.path();
-        let released = self.released();
-        if fsio::write_in_place(&path, &record::encode_branch(&released)).is_err() {
+        if fsio::write_in_place(&path, &record::encode_branch(r)).is_err() {
             if put_back {
                 let _ = fsio::write_in_place(&path, &record::encode_branch(&self.mine));
             }
             return false;
         }
-        matches!(record::read_branch_settled(&path), Ok(Seen::Valid(r)) if r == released)
+        matches!(record::read_branch_settled(&path), Ok(Seen::Valid(v)) if v == *r)
     }
 }

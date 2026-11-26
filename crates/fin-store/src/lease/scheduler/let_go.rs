@@ -69,9 +69,7 @@ pub(super) fn releases(s: &Shared) {
             Released::Retry => {}
         }
         if !matches!(done, Released::Retry) || evicted {
-            st.leases.remove(&entry);
-            st.trust.remove(&entry);
-            st.evicted.remove(&entry);
+            st.forget(&entry);
         }
         drop(st);
         s.wake.notify_all();

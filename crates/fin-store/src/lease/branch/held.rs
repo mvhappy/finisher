@@ -11,8 +11,11 @@
 //! (`super::super::scheduler::pass`), run now over this lease alone: one listing of `leases/`
 //! and a read of its record; [`HeldLease::check_recent`] trusts a pass that covered it within
 //! `max_age` (§3.5's 1 s), else runs one over the whole table, and [`BranchLease::quick_check`]
-//! stays in memory (the deadline, and evidence a pass found). A pass that cannot tell refuses
-//! the write only ([`LeaseLost::transient`]). The release's looks ([`Ours`]) stay the lease's own.
+//! stays in memory (the deadline, and evidence a pass found). A pass that cannot read its record
+//! held refuses the write only ([`LeaseLost::transient`]); one finding our own record torn has
+//! the lease write it back ([`Mender`]). A lease no pass read held for 2×TTL is lost alone, and
+//! when dropped is let go like a held one, so its release is still written (`scheduler::pass`).
+//! The release's looks ([`Ours`]) stay the lease's own.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +27,7 @@ use super::super::clock::{ServerClock, lock};
 use super::super::names;
 use super::super::record::BranchRecord;
 use super::super::registry;
-use super::super::scheduler::{Handle, LetGo, Released};
+use super::super::scheduler::{Handle, LetGo, Mend, Released};
 use super::super::{LeaseLost, LeaseState, Params, Previous};
 use super::ours::{Look, Ours};
 
@@ -39,10 +42,10 @@ struct Inner {
     key: registry::Key,
     previous: Previous,
     /// Every look at and write of the record, so a check never reads half of the release.
-    io: Mutex<()>,
-    status: Mutex<Status>,
+    io: Arc<Mutex<()>>,
+    status: Arc<Mutex<Status>>,
     /// Dropped or released: its fence refuses from now on.
-    let_go: AtomicBool,
+    let_go: Arc<AtomicBool>,
     /// The table this lease is an entry of, which beats for it.
     sched: Arc<Handle>,
 }
@@ -64,8 +67,7 @@ impl BranchLease {
         sched: Arc<Handle>,
     ) -> BranchLease {
         let (key, _) = registry::started(dot, Some(branch), &mine.server_id, mine.epoch);
-        // A table fenced since this attempt joined it: the lease is lost from the start.
-        let lost = sched.register(branch, mine.epoch, stamped).err();
+        let epoch = mine.epoch;
         let lease = BranchLease {
             inner: Arc::new(Inner {
                 ours: Arc::new(Ours {
@@ -77,13 +79,21 @@ impl BranchLease {
                 }),
                 key,
                 previous,
-                io: Mutex::new(()),
-                status: Mutex::new(Status { lost: None }),
-                let_go: AtomicBool::new(false),
+                io: Arc::default(),
+                status: Arc::new(Mutex::new(Status { lost: None })),
+                let_go: Arc::default(),
                 sched,
             }),
         };
-        if let Some(reason) = lost {
+        let inner = &lease.inner;
+        let mender = Arc::new(Mender {
+            ours: inner.ours.clone(),
+            io: inner.io.clone(),
+            status: inner.status.clone(),
+            let_go: inner.let_go.clone(),
+        });
+        // A table fenced since this attempt joined it: the lease is lost from the start.
+        if let Err(reason) = lease.inner.sched.register(branch, epoch, stamped, mender) {
             lease.inner.set_lost(reason);
         }
         lease
@@ -146,15 +156,16 @@ impl BranchLease {
 
 impl Drop for BranchLease {
     /// Lets the lease go (its fence refuses from now on). Held until now (neither released nor
-    /// lost), its entry stays in the table, beaten for, until the beat thread finds no fence of
-    /// it left and writes its release ([`Dropped`]).
+    /// lost), or lost by the per-branch bound (owed a release), its entry stays in the table,
+    /// beaten for, until the beat thread finds no fence of it left and writes its release
+    /// ([`Dropped`]).
     fn drop(&mut self) {
         let inner = &self.inner;
         inner.let_go.store(true, Ordering::SeqCst);
         let (branch, epoch) = (&inner.ours.branch, inner.ours.mine.epoch);
         let held = lock(&inner.status).lost.is_none();
         registry::stopped(&inner.key, epoch);
-        if held {
+        if held || inner.sched.owes(branch, epoch) {
             let dropped = Dropped {
                 ours: inner.ours.clone(),
                 lease: Arc::downgrade(inner),
@@ -190,6 +201,31 @@ impl LetGo for Dropped {
             Err(Look::Lost) => Released::NotOurs,
             Ok(()) | Err(Look::Torn(_) | Look::Unsure) => Released::Retry,
         }
+    }
+}
+
+/// A held lease's repair of its own torn record, lent to its table's passes (§3.5's #55
+/// exception, [`Ours::mend_held`]). It shares the lease's parts, not the lease, so a pass never
+/// ends up holding (and dropping) the last of a lease or its table.
+struct Mender {
+    ours: Arc<Ours>,
+    io: Arc<Mutex<()>>,
+    status: Arc<Mutex<Status>>,
+    let_go: Arc<AtomicBool>,
+}
+
+impl Mend for Mender {
+    /// Only while the lease is held (not let go, not lost) and nothing of it looks at or writes
+    /// the record: a check or the release holding `io` may be waiting for this very pass, so a
+    /// busy lease is left to a later pass.
+    fn mend(&self, seen: &[u8]) -> bool {
+        let Ok(_io) = self.io.try_lock() else {
+            return false;
+        };
+        if self.let_go.load(Ordering::SeqCst) || lock(&self.status).lost.is_some() {
+            return false;
+        }
+        self.ours.mend_held(seen)
     }
 }
 

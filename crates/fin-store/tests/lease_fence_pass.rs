@@ -68,6 +68,10 @@ trait Fixture {
     fn fail_next_listing(&self);
     /// The next read of `b`'s record fails (not transient).
     fn fail_next_read(&self, b: &str);
+    /// Every read of `b`'s record fails from now on (`false`: none does).
+    fn fail_reads(&self, b: &str, failing: bool);
+    /// Advances the clock by `by`, and then one pass runs over `held` (the folder's beat).
+    fn beat(&self, held: &[Box<dyn HeldLease>], by: Duration);
     /// Listings and record reads so far.
     fn io(&self) -> (u64, u64);
     fn advance(&self, by: Duration);
@@ -162,6 +166,16 @@ impl Fixture for Folder {
         fault_branch_record_reads_for_test(&self.leases(), b, 0, fault, 1);
     }
 
+    fn fail_reads(&self, b: &str, failing: bool) {
+        let fault = ReadFault::Error(ErrorKind::PermissionDenied);
+        let n = if failing { 100_000 } else { 0 };
+        fault_branch_record_reads_for_test(&self.leases(), b, 0, fault, n);
+    }
+
+    fn beat(&self, held: &[Box<dyn HeldLease>], by: Duration) {
+        beat_after(&self.c, &table(&*held[0]), by);
+    }
+
     fn io(&self) -> (u64, u64) {
         let leases = self.leases();
         (
@@ -218,6 +232,16 @@ impl Fixture for Mem {
 
     fn fail_next_read(&self, b: &str) {
         self.a.fail_next_read(&scope(b));
+    }
+
+    fn fail_reads(&self, b: &str, failing: bool) {
+        self.a
+            .fail_reads(&scope(b), if failing { u32::MAX } else { 0 });
+    }
+
+    fn beat(&self, held: &[Box<dyn HeldLease>], by: Duration) {
+        self.c.advance(by);
+        let _ = self.a.fence_pass(&keys(held));
     }
 
     fn io(&self) -> (u64, u64) {
@@ -375,6 +399,54 @@ fn a_failed_pass_leaves_nothing_to_trust(f: &dyn Fixture) {
     assert_eq!(f.io().0 - io.0, 1);
 }
 
+/// A record that cannot be read withdraws that branch's trust alone (spec 4 §4.9.3 step 2,
+/// ruling of 2026-11-26): its fences refuse (`transient`) while the others pass; once a pass
+/// reads it held again, it is trusted again.
+fn an_unreadable_record_withdraws_that_branchs_trust_only(f: &dyn Fixture) {
+    let held = take_n(f, 2);
+    f.fail_reads("br1", true);
+    f.beat(&held, s(5));
+    let io = f.io();
+    assert_eq!(held[0].check_recent(WINDOW).unwrap(), held[0].epoch());
+    assert_eq!(f.io(), io, "main trusts the pass");
+    let refused = held[1].check_recent(WINDOW).unwrap_err();
+    assert!(refused.transient, "{refused:?}");
+    assert!(held[1].check().unwrap_err().transient);
+    assert_eq!(held[1].quick_check().unwrap(), held[1].epoch(), "not lost");
+    f.fail_reads("br1", false);
+    f.beat(&held, s(5));
+    let io = f.io();
+    assert_eq!(held[1].check_recent(WINDOW).unwrap(), held[1].epoch());
+    assert_eq!(f.io(), io, "br1 trusts the pass that read it held again");
+}
+
+/// A branch no pass has read held for 2×TTL (from its acquisition here) is lost alone
+/// (`LEASE_LOST`, not transient); the others stay held at their epochs.
+fn unread_for_two_ttl_lost_alone(f: &dyn Fixture) {
+    let held = take_n(f, 3);
+    f.fail_reads("br1", true);
+    for _ in 0..3 {
+        f.beat(&held, s(5));
+        assert!(held[1].check_recent(WINDOW).unwrap_err().transient);
+        assert!(held[1].quick_check().is_ok(), "15 s: not lost yet");
+    }
+    f.beat(&held, s(5));
+    let lost = held[1].check_recent(WINDOW).unwrap_err();
+    assert!(!lost.transient, "{lost:?}");
+    assert!(lost.reason.contains("2×TTL"), "{lost:?}");
+    assert!(!held[1].quick_check().unwrap_err().transient);
+    let code = fin_core::CoreError::from(lost).code;
+    assert_eq!(code, "LEASE_LOST");
+    for i in [0, 2] {
+        assert_eq!(held[i].check().unwrap(), held[i].epoch());
+        assert_eq!(held[i].quick_check().unwrap(), held[i].epoch());
+    }
+    // Read held again, it stays lost.
+    f.fail_reads("br1", false);
+    f.beat(&held, s(5));
+    assert!(!held[1].check_recent(WINDOW).unwrap_err().transient);
+}
+
 macro_rules! on_both {
     ($($name:ident => $body:expr;)*) => {
         mod folder_authority {
@@ -398,6 +470,9 @@ on_both! {
     fences_trust_a_pass_within_one_second => a_fence_trusts_a_covering_pass_within_one_second;
     trust_needs_a_pass_that_covered_the_branch => a_pass_trusted_only_for_the_branches_it_covered;
     a_failed_pass_is_not_trusted => a_failed_pass_leaves_nothing_to_trust;
+    an_unreadable_record_withdraws_its_branchs_trust_only =>
+        an_unreadable_record_withdraws_that_branchs_trust_only;
+    a_branch_unread_for_two_ttl_is_lost_alone => unread_for_two_ttl_lost_alone;
 }
 
 // --- the folder's own: torn reads and the beat's pass -----------------------------------------
@@ -463,19 +538,27 @@ fn a_listing_error_in_the_beat_is_a_failed_beat() {
     assert_eq!(t.failed_beats(), failed + 1, "the retry passed");
 }
 
-/// A torn record of one branch fails the beat's pass for it: no evidence, but no beat either
-/// (§3.5: the deadline runs from the last beat that passed every step).
+/// A record of one branch that cannot be read fails no beat (ruling of 2026-11-26): the beat
+/// passes and stays live past 2×TTL, the other branches keep writing; that branch alone is lost
+/// at 2×TTL.
 #[test]
-fn an_unsure_branch_in_the_beat_is_a_failed_beat() {
+fn an_unreadable_branch_in_the_beat_fails_no_beat() {
     let f = folder();
     let held = take_n(&f, 2);
     let t = table(&*held[0]);
-    let failed = t.failed_beats();
-    let fault = ReadFault::Error(ErrorKind::PermissionDenied);
-    fault_branch_record_reads_for_test(&f.leases(), "br1", 0, fault, 1);
-    beat_after(&f.c, &t, s(5));
-    assert_eq!(t.failed_beats(), failed + 1);
-    assert!(held.iter().all(|l| l.quick_check().is_ok()));
+    let (beats, failed) = (t.beats(), t.failed_beats());
+    f.fail_reads("br1", true);
+    for _ in 0..8 {
+        beat_after(&f.c, &t, s(5));
+        assert_eq!(held[0].check_recent(WINDOW).unwrap(), held[0].epoch());
+    }
+    assert!(t.lost().is_none(), "fenced: {:?}", t.lost());
+    assert_eq!((t.beats(), t.failed_beats()), (beats + 8, failed));
+    assert!(
+        !held[1].quick_check().unwrap_err().transient,
+        "br1 lost alone"
+    );
+    assert_eq!(held[0].check().unwrap(), held[0].epoch());
 }
 
 /// The beat's pass is stored: a fence within 1 s of it trusts it; a failed beat leaves nothing
@@ -634,7 +717,8 @@ fn a_let_go_lease_evicted_by_a_pass_keeps_no_eviction() {
 }
 
 /// §3.5: after a failed beat the next commit runs a full check, including when a pass was still
-/// running as the beat failed: that pass is not stored as trust.
+/// running as the beat failed: that pass is not stored as trust. The beat fails from inside the
+/// pass (a test hook between its I/O and its storing), so the order is fixed.
 #[test]
 fn a_pass_running_when_the_beat_failed_is_not_trusted() {
     let f = folder();
@@ -643,29 +727,20 @@ fn a_pass_running_when_the_beat_failed_is_not_trusted() {
     beat_after(&f.c, &t, s(5));
     // Past the beat's pass's window, so main's next check_recent runs a pass of its own.
     f.c.advance(s(2));
-    // br1's read is torn 10 times (10 real 20 ms re-reads), then settles: a slow pass.
-    fault_branch_record_reads_for_test(&f.leases(), "br1", 0, ReadFault::Torn, 10);
-    let r0 = f.io().1;
-    let mut held: Vec<Arc<dyn HeldLease>> = held.into_iter().map(Arc::from).collect();
-    let _br1 = held.pop().unwrap();
-    let main = held.pop().unwrap();
-    let m2 = main.clone();
-    let th = std::thread::spawn(move || m2.check_recent(WINDOW).is_ok());
-    while f.io().1 < r0 + 2 {
-        std::thread::yield_now();
-    }
-    // The pass is running (br1 re-reading). The beat now fails.
-    t.fail_beats(1);
+    let (t2, c2) = (t.clone(), f.c.clone());
+    t.during_next_pass(move || {
+        t2.fail_beats(1);
+        beat_after(&c2, &t2, s(5));
+    });
     let failed = t.failed_beats();
-    f.c.advance(s(5));
-    eventually("the beat fails", || t.failed_beats() > failed);
-    assert!(
-        !th.is_finished(),
-        "the pass ended before the beat failed: rerun"
+    assert_eq!(held[0].check_recent(WINDOW).unwrap(), held[0].epoch());
+    assert_eq!(
+        t.failed_beats(),
+        failed + 1,
+        "the beat failed during the pass"
     );
-    assert!(th.join().unwrap());
     let io = f.io();
-    assert!(main.check_recent(s(10)).is_ok());
+    assert!(held[0].check_recent(s(10)).is_ok());
     assert_eq!(
         f.io().0 - io.0,
         1,
@@ -691,4 +766,89 @@ fn a_fresh_check_reads_its_own_record_only_on_the_folder() {
 #[test]
 fn a_fresh_check_reads_its_own_record_only_on_the_double() {
     a_fresh_check_reads_its_own_record_only(&mem());
+}
+
+// --- the per-branch rule for a record that cannot be read (ruling of 2026-11-26) -------------
+
+/// `b`'s record torn as our own write landing in part: the first bytes of it released, the
+/// rest of it held (it does not decode).
+fn torn_ours(f: &Folder, b: &str) -> Vec<u8> {
+    let mine = f.record(b);
+    let released = BranchRecord {
+        released: true,
+        ..mine.clone()
+    };
+    let (old, new) = (
+        record::encode_branch(&mine),
+        record::encode_branch(&released),
+    );
+    let cut = old.iter().zip(&new).position(|(o, n)| o != n).unwrap() + 1;
+    let mut torn = old.to_vec();
+    torn[..cut].copy_from_slice(&new[..cut]);
+    assert!(
+        record::decode_branch(&torn).is_none(),
+        "the mix must not decode"
+    );
+    torn
+}
+
+/// Our own held record torn (§3.5's #55 exception): the beat's pass writes it back held, the
+/// branch stays trusted and no beat fails.
+#[test]
+fn our_own_torn_held_record_is_mended_by_the_pass() {
+    let f = folder();
+    let held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let mine = f.record("br1");
+    overwrite(&f, "br1", &torn_ours(&f, "br1"));
+    let failed = t.failed_beats();
+    beat_after(&f.c, &t, s(5));
+    assert_eq!(f.record("br1"), mine, "written back held");
+    assert_eq!(t.failed_beats(), failed);
+    let io = f.io();
+    assert_eq!(held[1].check_recent(WINDOW).unwrap(), held[1].epoch());
+    assert_eq!(f.io(), io, "trusted: the pass read it held");
+}
+
+/// A record torn by another server's write (not every byte ours) is never written over: the
+/// branch refuses (`transient`), and at 2×TTL it is lost alone. Its release waits until the
+/// lease is dropped and the record reads as ours again, and is then written by step 5.
+#[test]
+fn a_branch_lost_unread_is_released_once_its_record_reads_ours_again() {
+    let f = folder();
+    let mut held = take_n(&f, 2);
+    let t = table(&*held[0]);
+    let path = f.leases().join(names::branch_record("br1"));
+    let good = fs::read(&path).unwrap();
+    let mut bad = good.clone();
+    bad[10] ^= 0xff;
+    overwrite(&f, "br1", &bad);
+    beat_after(&f.c, &t, s(5));
+    assert!(held[1].check_recent(WINDOW).unwrap_err().transient);
+    for _ in 0..4 {
+        beat_after(&f.c, &t, s(5));
+    }
+    assert!(
+        !held[1].quick_check().unwrap_err().transient,
+        "lost at 2×TTL"
+    );
+    assert_eq!(t.held(), 2, "kept, owed a release");
+    let br1 = held.pop().unwrap();
+    let fence = br1.fence();
+    drop(br1);
+    beat_after(&f.c, &t, s(5));
+    drop(fence);
+    for _ in 0..3 {
+        beat_after(&f.c, &t, s(5));
+    }
+    assert_eq!(fs::read(&path).unwrap(), bad, "nothing written over it");
+    assert_eq!((t.released(), t.held()), (0, 2));
+    overwrite(&f, "br1", &good);
+    // Step 5's next try (1 s after the last).
+    f.c.advance(s(2));
+    eventually("step 5 releases br1", || t.released() == 1);
+    assert!(f.record("br1").released);
+    assert_eq!(t.held(), 1);
+    assert!(t.lost().is_none());
+    assert_eq!(held[0].check().unwrap(), held[0].epoch());
 }
