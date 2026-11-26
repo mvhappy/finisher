@@ -15,7 +15,9 @@
 // drop-ins are read (`settingsSources`, outside the CLI home); finisherd never reads a file under
 // the CLI home (spec §8.6.1, review B1), so a loosening no managed file holds is named "your
 // Claude settings" (user or project settings), after the policy's non-file sources when listed.
-// The answer also hides `allowLocalBinding`: a managed file's `true` is loosened.
+// The answer also hides `allowLocalBinding`, `enableWeakerNestedSandbox` and the proxy ports:
+// Finisher's `--settings` pins the first two to false (a flag scalar wins over the user's), and
+// a managed file's value of any of them (a policy outranks the flags) is loosened.
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { Loosened, Posture, SandboxSettings } from "./bash-sandbox.ts";
@@ -129,9 +131,16 @@ export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources
   };
   const listed = (setting: string, values: readonly string[]): Loosened[] => (values.length === 0 ? [] : [{ setting, values, from: from(setting, values) }]);
   const flag = (setting: string, on: boolean): Loosened[] => (on ? [{ setting, from: from(setting) }] : []);
+  /** A scalar the answer hides: loosened where a managed file sets it (it outranks Finisher's `--settings`). */
+  const managedOnly = (setting: string, loose: (v: unknown) => boolean): Loosened[] => {
+    const hits = sources.filter((s) => loose(at(s.settings, setting)));
+    if (hits.length === 0) return [];
+    const v = at(hits[0]!.settings, setting);
+    return [{ setting, ...(typeof v === "number" ? { values: [String(v)] } : {}), from: hits.map((s) => s.file) }];
+  };
   const ours = new Set([...(keys.network?.allowedDomains ?? []), ...(keys.network?.allowUnixSockets ?? [])]);
   const domains = d.allowedDomains.filter((x) => !ours.has(x));
-  const localBinding = sources.some((s) => at(s.settings, "sandbox.network.allowLocalBinding") === true);
+  const port = (v: unknown) => typeof v === "number";
   const loosened = [
     ...listed("sandbox.excludedCommands", d.excludedCommands),
     ...flag("sandbox.autoAllowBashIfSandboxed", d.autoAllow),
@@ -139,7 +148,10 @@ export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources
     ...listed("sandbox.filesystem.allowWrite", d.allowWrite),
     ...listed("sandbox.network.allowUnixSockets", d.unixSockets.filter((x) => !ours.has(x))),
     ...flag("sandbox.network.allowAllUnixSockets", d.allowAllUnixSockets),
-    ...flag("sandbox.network.allowLocalBinding", localBinding),
+    ...managedOnly("sandbox.network.allowLocalBinding", (v) => v === true),
+    ...managedOnly("sandbox.enableWeakerNestedSandbox", (v) => v === true),
+    ...managedOnly("sandbox.network.httpProxyPort", port),
+    ...managedOnly("sandbox.network.socksProxyPort", port),
     ...listed("sandbox.network.allowedDomains", domains.filter(localHost)),
   ];
   return { started: true, loosened, sites: domains.filter((x) => !localHost(x)) };

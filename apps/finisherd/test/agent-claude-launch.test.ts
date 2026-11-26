@@ -633,12 +633,13 @@ describe("Claude Code's own Bash sandbox (AM-18, owner Q-B and Q-W)", () => {
   test("bash_sandbox_allows_fin_server", () => {
     // Only the reach `fin` needs (#296, owner Q2): the agent listener's one host:port (through
     // the sandbox's proxy), the socket by name on macOS, and never every Unix socket on Linux.
-    expect(sandboxKeys("linux", "tcp:127.0.0.1:4711")?.network).toEqual({ allowedDomains: ["127.0.0.1:4711"] });
-    expect(sandboxKeys("darwin", "tcp:127.0.0.1:4711")?.network).toEqual({ allowedDomains: ["127.0.0.1:4711"] });
-    expect(sandboxKeys("darwin", "/Users/x/run/fin.sock")?.network).toEqual({ allowUnixSockets: ["/Users/x/run/fin.sock"] });
-    expect(sandboxKeys("linux", "/srv/run/fin.sock")?.network).toBeUndefined();
+    // Local binding pinned off (review B3).
+    expect(sandboxKeys("linux", "tcp:127.0.0.1:4711")?.network).toEqual({ allowLocalBinding: false, allowedDomains: ["127.0.0.1:4711"] });
+    expect(sandboxKeys("darwin", "tcp:127.0.0.1:4711")?.network).toEqual({ allowLocalBinding: false, allowedDomains: ["127.0.0.1:4711"] });
+    expect(sandboxKeys("darwin", "/Users/x/run/fin.sock")?.network).toEqual({ allowLocalBinding: false, allowUnixSockets: ["/Users/x/run/fin.sock"] });
+    expect(sandboxKeys("linux", "/srv/run/fin.sock")?.network).toEqual({ allowLocalBinding: false });
     for (const os of ["linux", "darwin"] as const) {
-      for (const server of ["tcp:127.0.0.1:4711", "/x.sock"]) expect(JSON.stringify(sandboxKeys(os, server))).not.toMatch(/allowAllUnixSockets|allowLocalBinding/);
+      for (const server of ["tcp:127.0.0.1:4711", "/x.sock"]) expect(JSON.stringify(sandboxKeys(os, server))).not.toMatch(/allowAllUnixSockets|"allowLocalBinding":true/);
     }
   });
 

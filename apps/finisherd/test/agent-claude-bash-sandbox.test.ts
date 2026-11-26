@@ -140,9 +140,22 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
     expect(p.sites).toEqual(["example.com"]);
   });
 
-  test("allow_local_binding_from_a_managed_file: the dialog does not show it", () => {
-    const managed = { file: MANAGED, settings: { sandbox: { network: { allowLocalBinding: true } } } };
-    expect(classifyPosture(dialog({}), KEYS, [managed]).loosened).toEqual([{ setting: "sandbox.network.allowLocalBinding", from: [MANAGED] }]);
+  test("managed_scalars_the_dialog_hides: local binding, weaker nesting, own proxy ports (review B3)", () => {
+    // `--settings` writes these as false and unset; a managed policy outranks it and the dialog does not show them.
+    const managed = { file: MANAGED, settings: { sandbox: { enableWeakerNestedSandbox: true, network: { allowLocalBinding: true, httpProxyPort: 8888, socksProxyPort: 1080 } } } };
+    expect(classifyPosture(dialog({}), KEYS, [managed]).loosened).toEqual([
+      { setting: "sandbox.network.allowLocalBinding", from: [MANAGED] },
+      { setting: "sandbox.enableWeakerNestedSandbox", from: [MANAGED] },
+      { setting: "sandbox.network.httpProxyPort", values: ["8888"], from: [MANAGED] },
+      { setting: "sandbox.network.socksProxyPort", values: ["1080"], from: [MANAGED] },
+    ]);
+    expect(classifyPosture(dialog({}), KEYS, [{ file: MANAGED, settings: { sandbox: { enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } } } }]).loosened).toEqual([]);
+  });
+
+  test("keys_pin_the_scalars_the_dialog_hides (review B3): a --settings scalar wins over the user's", () => {
+    for (const os of ["linux", "darwin"] as const) expect(sandboxKeys(os, "tcp:127.0.0.1:4100")).toMatchObject({ enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } });
+    expect(sandboxKeys("darwin", "/run/fin.sock")).toMatchObject({ enableWeakerNestedSandbox: false, network: { allowLocalBinding: false, allowUnixSockets: ["/run/fin.sock"] } });
+    expect(sandboxKeys("linux", "/run/fin.sock")).toMatchObject({ enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } });
   });
 
   test("scalars_a_policy_overrides: auto-allow and the per-call escape", () => {

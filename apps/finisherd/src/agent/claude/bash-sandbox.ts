@@ -15,8 +15,11 @@
 //   `listenerFor`): Linux has no per-socket allowance (seccomp refuses `socket(AF_UNIX)` unless
 //   every socket is allowed), so `allowAllUnixSockets` is never written. macOS keeps the Unix
 //   socket by name (`network.allowUnixSockets: [<socket>]`, enforced per path, verified).
-//   `allowLocalBinding` is never written (on macOS it opens every loopback port), nor
-//   `failIfUnavailable` (Gitea #49, an opt-in strict mode left as it is).
+//   `allowLocalBinding` and `enableWeakerNestedSandbox` are written `false` (on macOS the first
+//   opens every loopback port; the second drops Linux's fresh `/proc`): `get_sandbox_dialog` does
+//   not show them and a `--settings` scalar wins over the user's (review B3; both keys in the
+//   2.1.321 and 2.1.327 bundles). `failIfUnavailable` is never written (Gitea #49, an opt-in
+//   strict mode left as it is).
 // - **No keys** on native Windows (Q-W: `Bash` runs through Git Bash unsandboxed), when the
 //   setting is off, when the CLI process runs under Finisher's own agent profile (Linux with
 //   `CLAUDE_CONFIG_DIR`: there the profile confines `Bash`, and its seccomp filter refuses the
@@ -48,7 +51,11 @@ export interface SandboxSettings {
   readonly enabled: true;
   readonly autoAllowBashIfSandboxed: false;
   readonly allowUnsandboxedCommands: false;
-  readonly network?: {
+  /** Pinned: the dialog does not show it, and a `--settings` scalar wins over the user's (#296 review B3). */
+  readonly enableWeakerNestedSandbox: false;
+  readonly network: {
+    /** Pinned like `enableWeakerNestedSandbox`: on macOS `true` opens every loopback port. */
+    readonly allowLocalBinding: false;
     readonly allowUnixSockets?: readonly string[];
     readonly allowedDomains?: readonly string[];
   };
@@ -106,12 +113,13 @@ export function underFinisherProfile(box: Pick<SessionSandbox, "mode" | "status"
 /** The keys for `os` with `fin` reaching `finServer` (module docs); undefined on Windows. */
 export function sandboxKeys(os: NodeJS.Platform, finServer: string | undefined): SandboxSettings | undefined {
   if (os === "win32") return undefined;
-  const base = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
-  if (finServer === undefined || finServer === "") return base;
+  const base = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false } as const;
+  const network = { allowLocalBinding: false } as const;
+  if (finServer === undefined || finServer === "") return { ...base, network };
   // The listener's one host:port, reached through the sandbox's proxy (module docs).
-  if (finServer.startsWith("tcp:")) return { ...base, network: { allowedDomains: [finServer.slice("tcp:".length)] } };
+  if (finServer.startsWith("tcp:")) return { ...base, network: { ...network, allowedDomains: [finServer.slice("tcp:".length)] } };
   // A Linux session is given the listener; a socket there gets no allowance (never every socket).
-  return os === "darwin" ? { ...base, network: { allowUnixSockets: [finServer] } } : base;
+  return os === "darwin" ? { ...base, network: { ...network, allowUnixSockets: [finServer] } } : { ...base, network };
 }
 
 /** The placeholder endpoint of each `FIN_SERVER` kind, for the probe's flags hash (paths fixed). */

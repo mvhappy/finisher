@@ -387,7 +387,7 @@ describe("the probe", () => {
   });
 
   withFake("probe_asks_sandbox_status_only_with_keys: the CLI's own Bash sandbox posture, cost-free (2.1.321+)", async () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowedDomains: ["127.0.0.1:1"] } } as const;
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false, network: { allowLocalBinding: false, allowedDomains: ["127.0.0.1:1"] } } as const;
     const V = SANDBOX_STATUS_SINCE;
     const { binary } = install(UNSIGNED, V);
     expect((await run(probe(detection(V), "s0", probeDeps(binary)))).bashSandbox).toBeUndefined();
@@ -404,7 +404,7 @@ describe("the probe", () => {
   });
 
   withFake("probe_skips_sandbox_status_before_2_1_321 (review S5): an older CLI is not asked; the sandbox is unavailable", async () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } } as const;
     const inv = join(tmp, "invocations.log");
     const { binary } = install(UNSIGNED, "2.1.320");
     writeFileSync(join(binary, "..", "fake-claude.json"), JSON.stringify({ script: "script.json", observed: join(tmp, "observed.json"), version: "2.1.320", invocations: [inv] }));
@@ -416,7 +416,7 @@ describe("the probe", () => {
   });
 
   test("flags_hash_follows_the_sandbox_helpers (review nit): a bwrap or socat appearing probes again", () => {
-    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } as const;
+    const keys = { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, enableWeakerNestedSandbox: false, network: { allowLocalBinding: false } } as const;
     const base = probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap"] });
     expect(probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap", "socat"] })).not.toBe(base);
     expect(probeFlagsHash("linux", { mode: "auto", bashSandboxKeys: keys, helpers: ["bwrap"] })).toBe(base);
