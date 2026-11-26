@@ -1,0 +1,247 @@
+//! The `CONNECT` tunnel, first in the model client's connector chain (`ureq` knows no proxy).
+//!
+//! `ureq` resolves the target through the model policy's resolver before any connector runs,
+//! so `details.addrs` are the checked, pinned addresses. For a target the bypass list does not
+//! name, this connector resolves the proxy with the system resolver (unchecked: a proxy may
+//! well be private), connects to it (TLS for an `https` proxy), asks `CONNECT <address>:<port>`
+//! for the first checked address (the next one when the proxy answers 502, 503 or 504), and
+//! hands the tunnel on; `ureq`'s TLS connector then runs TLS to the target's name inside it.
+
+use std::fmt;
+use std::io::{self, Write};
+
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, Resolver};
+use ureq::unversioned::transport::{
+    Buffers, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
+    TransportAdapter,
+};
+
+use super::ProxySettings;
+
+/// The longest proxy answer head read.
+const MAX_HEAD: usize = 16 * 1024;
+
+/// A proxy failure (`classify` reads `reason` and `retry`); the message never holds credentials.
+#[derive(Debug)]
+pub(crate) struct ProxyFailed {
+    pub reason: &'static str,
+    pub retry: bool,
+    pub message: String,
+}
+
+impl fmt::Display for ProxyFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProxyFailed {}
+
+fn failed(reason: &'static str, retry: bool, message: String) -> ureq::Error {
+    ureq::Error::Io(io::Error::other(ProxyFailed {
+        reason,
+        retry,
+        message,
+    }))
+}
+
+#[derive(Debug)]
+pub(crate) struct TunnelConnector {
+    pub proxy: ProxySettings,
+    pub user_agent: String,
+}
+
+/// A transport inside a tunnel: not TLS yet, whatever carries it (so the target's TLS runs).
+#[derive(Debug)]
+pub(crate) struct Tunnel(Box<dyn Transport>);
+
+impl Transport for Tunnel {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.0.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.0.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        self.0.await_input(timeout)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.0.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        false
+    }
+}
+
+impl Connector<()> for TunnelConnector {
+    type Out = Tunnel;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        _chained: Option<()>,
+    ) -> Result<Option<Tunnel>, ureq::Error> {
+        let host = details.uri.host().unwrap_or("");
+        let port = details.uri.port_u16().unwrap_or(443);
+        if self.proxy.bypasses(host, port) {
+            return Ok(None);
+        }
+        let mut last = None;
+        for addr in details.addrs.iter() {
+            match self.tunnel(details, &addr.to_string()) {
+                Ok(t) => return Ok(Some(t)),
+                Err(Next(e)) => last = Some(e),
+                Err(Stop(e)) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or(ureq::Error::HostNotFound))
+    }
+}
+
+/// Whether another target address is worth a tunnel.
+enum Attempt {
+    Next(ureq::Error),
+    Stop(ureq::Error),
+}
+use Attempt::{Next, Stop};
+
+impl TunnelConnector {
+    fn tunnel(&self, details: &ConnectionDetails, target: &str) -> Result<Tunnel, Attempt> {
+        let url = &self.proxy.url;
+        let shown = self.proxy.describe();
+        let unreachable = |e: &dyn fmt::Display| {
+            Stop(failed(
+                "proxy",
+                true,
+                format!("could not reach the proxy {shown}: {e}"),
+            ))
+        };
+        let uri: Uri = url.to_string().parse().map_err(|e| unreachable(&e))?;
+        let addrs = DefaultResolver::default()
+            .resolve(&uri, details.config, details.timeout)
+            .map_err(|e| unreachable(&e))?;
+        let at = ConnectionDetails {
+            uri: &uri,
+            addrs,
+            config: details.config,
+            request_level: details.request_level,
+            resolver: details.resolver,
+            now: details.now,
+            timeout: details.timeout,
+            current_time: details.current_time.clone(),
+            run_connector: details.run_connector.clone(),
+            register_shutdown: details.register_shutdown.clone(),
+        };
+        let tcp = Connector::<()>::connect(&TcpConnector::default(), &at, None)
+            .map_err(|e| unreachable(&e))?
+            .ok_or_else(|| unreachable(&"no connection"))?;
+        let transport: Box<dyn Transport> = if url.tls {
+            let tls = RustlsConnector::default()
+                .connect(&at, Some(tcp))
+                .map_err(|e| {
+                    Stop(failed(
+                        "proxy",
+                        false,
+                        format!("TLS to the proxy {shown} failed: {e}"),
+                    ))
+                })?
+                .ok_or_else(|| unreachable(&"no TLS connection"))?;
+            tls.boxed()
+        } else {
+            tcp.boxed()
+        };
+
+        let mut w = TransportAdapter::new(transport, details.current_time.clone());
+        w.set_timeout(details.timeout);
+        let mut head = format!(
+            "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: {}\r\n",
+            self.user_agent
+        );
+        if let Some(auth) = url.authorization() {
+            head.push_str(&format!("Proxy-Authorization: {auth}\r\n"));
+        }
+        head.push_str("\r\n");
+        w.write_all(head.as_bytes())
+            .and_then(|()| w.flush())
+            .map_err(|e| unreachable(&e))?;
+        let mut transport = w.into_inner();
+
+        let status = loop {
+            let input = transport.buffers().input();
+            if let Some(end) = input.windows(4).position(|w| w == b"\r\n\r\n") {
+                let status = status_of(&input[..end]);
+                transport.buffers().input_consume(end + 4);
+                break status;
+            }
+            if input.len() > MAX_HEAD {
+                break None;
+            }
+            match transport.await_input(details.timeout) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(Stop(failed(
+                        "proxy",
+                        true,
+                        format!("the proxy {shown} closed the connection before answering CONNECT"),
+                    )));
+                }
+                Err(e) => return Err(unreachable(&e)),
+            }
+        };
+        match status {
+            Some(200..=299) => Ok(Tunnel(transport)),
+            Some(407) => Err(Stop(failed(
+                "proxyAuth",
+                false,
+                format!("the proxy {shown} asks for credentials (407)"),
+            ))),
+            Some(s @ (502..=504)) => Err(Next(failed(
+                "proxy",
+                true,
+                format!("the proxy {shown} could not reach {target} ({s})"),
+            ))),
+            Some(s) => Err(Stop(failed(
+                "proxy",
+                s >= 500,
+                format!("the proxy {shown} refused CONNECT to {target} ({s})"),
+            ))),
+            None => Err(Stop(failed(
+                "proxy",
+                false,
+                format!("the proxy {shown} did not answer CONNECT with HTTP"),
+            ))),
+        }
+    }
+}
+
+/// The status code of an HTTP/1.x status line (`HTTP/1.1 200 …`).
+fn status_of(head: &[u8]) -> Option<u16> {
+    let line = head.split(|b| *b == b'\r').next()?;
+    let line = std::str::from_utf8(line).ok()?;
+    let mut parts = line.split(' ');
+    let version = parts.next()?;
+    if !version.starts_with("HTTP/1.") {
+        return None;
+    }
+    let code = parts.next()?;
+    (code.len() == 3).then(|| code.parse().ok()).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_of;
+
+    #[test]
+    fn reads_status_lines() {
+        assert_eq!(status_of(b"HTTP/1.1 200 Connection established"), Some(200));
+        assert_eq!(status_of(b"HTTP/1.0 407 Proxy Auth\r\nX: y"), Some(407));
+        assert_eq!(status_of(b"HTTP/1.1 200"), Some(200));
+        assert_eq!(status_of(b"SSH-2.0-x"), None);
+        assert_eq!(status_of(b"HTTP/1.1 2000 x"), None);
+    }
+}
