@@ -73,6 +73,17 @@ pub fn mapped(p: &Project, c: &CommittedTx, ours: &[Shift]) -> (CommittedTx, Vec
     (c, members)
 }
 
+/// The items record `c` moves, each with its target track.
+pub fn moves(c: &CommittedTx) -> Vec<(String, String)> {
+    c.tx.ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::ItemMove(m) => Some((m.item.clone(), m.track.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The track item `id` is on in `p`.
 pub fn track_of(p: &Project, id: &str) -> Option<String> {
     p.timelines
@@ -104,11 +115,12 @@ fn group_of(p: &Project, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// `ours` (closes: each a removal of `[from + by, from)`) carried over record `c`, which ran in
-/// the frame without them: each range's ends through `c`'s shifts, its start after and its end
-/// before what `c` inserted there (an item put at a range's edge stays outside it).
-pub fn carried(ours: &[Shift], c: &CommittedTx) -> Vec<Shift> {
-    let map = StepMap::from_shifts(c.diff.shifts.clone());
+/// `ours` (closes: each a removal of `[from + by, from)`) carried over a record whose shifts
+/// are `theirs`, made in the frame without them: each range's ends through those shifts, its
+/// start after and its end before what the record inserted there (an item put at a range's
+/// edge stays outside it).
+pub fn carried(ours: &[Shift], theirs: &[Shift]) -> Vec<Shift> {
+    let map = StepMap::from_shifts(theirs.to_vec());
     ours.iter()
         .map(|s| {
             let start = s.from.checked_add(s.by).unwrap();
@@ -403,4 +415,48 @@ fn a_close_past_an_overwrite_append_is_refused() {
     assert!(matches!(got, super::Case::Refused), "{got:?}");
     let moved = "MOVED_SINCE_SEEN".to_string();
     assert_eq!(refusal(&log, base), vec![(moved, Some("r0".into()))]);
+}
+
+/// A later record moves an item the linked member carved: `t1`: c1|c2|c3 (48, 12, 16 frames),
+/// `t2`: c4|c5, `t4`: c6|c7|c8; c1 linked with c4. Bob ripple-deletes c5, overwrite-moves c4 to
+/// `t4` at 17/6 (c1 on `t1` follows, past the range ours closes on `t4`, [0, 1/3)), ripple-moves
+/// c3 to `t2` and ripple-deletes c2. c1 lands 1/3 apart on the two sides, so its overwrite cuts
+/// c3 differently, and c3 carries that cut to `t2` (`Case::LinkedMapped`; seed 219 of
+/// `measure_closes`).
+#[test]
+fn an_item_the_linked_member_carved_moved_on_is_linked_mapped() {
+    use crate::common::gen4c::{Shape, base4c};
+    use crate::common::moves::move_to;
+    use fin_core::InsertMode::{Overwrite, Ripple};
+    let s = Shape {
+        lens: vec![vec![48, 12, 16], vec![12, 12], vec![12, 12, 39]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let p = base4c(&s);
+    let on = |i: &str| super::item_on(&p, i).map(|(t, _)| t);
+    assert_eq!((on("c3"), on("c4")), (Some("t1".into()), Some("t2".into())));
+    let mut log = super::Log::new(p);
+    let delete = |id: &str| -> Op {
+        fin_core::ItemDelete {
+            item: id.into(),
+            mode: fin_core::DeleteMode::Ripple,
+        }
+        .into()
+    };
+    log.commit("bob", "b1", vec![delete("c5")]);
+    log.commit("bob", "b2", vec![move_to("c4", "t4", r("17/6"), Overwrite)]);
+    log.commit("bob", "b3", vec![move_to("c3", "t2", r("0"), Ripple)]);
+    log.commit("bob", "b4", vec![delete("c2")]);
+    let close: Op = TrackCloseRange {
+        track: "t4".into(),
+        from: r("0"),
+        to: r("1/3"),
+    }
+    .into();
+    let got = super::commutes_ops(&log, (0, 4), vec![close]).unwrap();
+    assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
 }

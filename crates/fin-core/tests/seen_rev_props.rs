@@ -957,3 +957,48 @@ fn measure_closes() {
     }
     assert_eq!(failed, 0, "{failed} runs failed");
 }
+
+/// `measure_closes` seed 504's minimal case: on `t2` (c1|c2|c3), bob appends c4, undoes it, alice
+/// inserts at 0 and bob redoes c4 (a ripple restore). Ours closes `t2` past c2 at seen 1, base 4.
+#[test]
+fn close_seed_504() {
+    let s = Shape {
+        lens: vec![vec![], vec![12, 12, 50], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let ins = |t| G::Insert {
+        t,
+        k: None,
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    };
+    let first = G::Insert {
+        t: 1,
+        k: Some(0),
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    };
+    let gs = [ins(1), ins(0), first, ins(0)];
+    let log = mixed(&base4c(&s), &gs, &[false, false, true], &[true]);
+    let n = log.records.len();
+    let (w, b): (usize, usize) = (8816705629966967269, 2076397098141688952);
+    let base = n.saturating_sub(b % 2);
+    let seen = w % (base / 2 + 1);
+    let close = G::Range {
+        t: 1,
+        k: Some(2),
+        off: 5,
+        len: 55,
+        open: false,
+    };
+    let c = commutes(&log, (seen, base), &[close]).unwrap();
+    assert!(!matches!(c, Case::Refused), "{c:?}");
+}

@@ -818,6 +818,8 @@ fn check(
     let mut without = start.clone();
     // A record of bob's whose places ours' ripples moved.
     let mut moved = false;
+    // `without` follows his records (a write that closes ranges).
+    let mut without_ok = true;
     for (k, &r) in replayed.iter().enumerate() {
         let as_was = put_back_as_was(log, r);
         let c = &log.records[r];
@@ -835,7 +837,33 @@ fn check(
                 linked_mapped.extend(members);
                 rec = std::borrow::Cow::Owned(x);
             }
-            ours_shifts = closes::carried(&ours_shifts, c);
+            // An item his record moves off a member's track carries what the member's
+            // overwrite cut there to its new track: the sides may differ there too.
+            if !linked_mapped.is_empty() {
+                for (item, to) in closes::moves(c) {
+                    let from = closes::track_of(&log.states[r], &item);
+                    if from.is_some_and(|t| linked_tracks.contains(&t)) {
+                        linked_tracks.push(to);
+                    }
+                }
+            }
+            // His shifts as his record makes them on the state below it without ours: with
+            // her records hoisted below his, not the ones he recorded, whose frame lacks hers
+            // (`measure_closes` seed 504); where it does not run there, the recorded ones.
+            let theirs = match without_ok
+                .then(|| fin_core::apply_committed(&without, &c.tx, &c.bindings).ok())
+                .flatten()
+            {
+                Some(a) => {
+                    without = a.project;
+                    a.diff.shifts
+                }
+                None => {
+                    without_ok = false;
+                    c.diff.shifts.clone()
+                }
+            };
+            ours_shifts = closes::carried(&ours_shifts, &theirs);
         } else if ripples && !uncarried {
             match ripple::carried(&without, frame, ours, &shifts[k..], c, (mode, &union)) {
                 Some(x) => {
