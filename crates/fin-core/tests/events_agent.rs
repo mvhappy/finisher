@@ -308,8 +308,14 @@ fn blob_refs_listed() {
             "{}",
             spec.name
         );
+        // The schema walk goes in key order (`images` first), so compare it unordered.
         let v = serde_json::to_value(&p).unwrap();
-        assert_eq!(blob_refs(spec, &v), want, "{}", spec.name);
+        let key = |b: &BlobRef| format!("{b:?}");
+        let mut walked = blob_refs(spec, &v);
+        walked.sort_by_key(key);
+        let mut want = want;
+        want.sort_by_key(key);
+        assert_eq!(walked, want, "{}", spec.name);
     }
 }
 
