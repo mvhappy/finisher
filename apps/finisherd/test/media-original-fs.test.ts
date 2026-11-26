@@ -167,21 +167,30 @@ describe("the limiter's bounds", () => {
     expect(fs.stuck()).toEqual([]);
   });
 
-  test("a stuck place is taken as its mount", () => {
+  test("a stuck place is taken as its mount by the agent path worker's rule (mounts.ts, #530; its cases: mounts.test.ts)", () => {
     const linux = new OriginalFs({ platform: "linux", mounts: () => ["/", "/mnt/nas", "/mnt/nas/deep"] });
     expect(linux.mountOf("/mnt/nas/deep/a.mov")).toBe("/mnt/nas/deep");
-    expect(linux.mountOf("/mnt/nas/a.mov")).toBe("/mnt/nas");
-    // The root file system is never one mount: the path itself is kept.
+    // Never the root file system: the path itself is kept; nor a table that cannot be read.
     expect(linux.mountOf("/home/u/a.mov")).toBe("/home/u/a.mov");
     const unreadable = new OriginalFs({ platform: "linux", mounts: () => {
       throw new Error("EACCES");
     } });
     expect(unreadable.mountOf("/mnt/nas/a.mov")).toBe("/mnt/nas/a.mov");
-    const mac = new OriginalFs({ platform: "darwin", mounts: () => undefined });
-    expect(mac.mountOf("/Volumes/Share/clips/a.mov")).toBe("/Volumes/Share");
-    expect(mac.mountOf("/Users/u/a.mov")).toBe("/Users/u/a.mov");
-    const win = new OriginalFs({ platform: "win32", mounts: () => undefined });
-    expect(win.mountOf("\\\\nas\\media\\clips\\a.mov")).toBe("\\\\nas\\media\\");
+    const win = new OriginalFs({ platform: "win32", systemDrive: "C:" });
+    expect(win.mountOf("\\\\?\\UNC\\nas\\media\\clips\\a.mov")).toBe("\\\\nas\\media\\");
     expect(win.mountOf("D:\\clips\\a.mov")).toBe("D:\\");
+    expect(win.mountOf("C:\\Users\\u\\a.mov")).toBe("C:\\Users\\u\\a.mov");
+  });
+
+  test("a mount stuck and answering again go to the server log, path and mount included", async () => {
+    const lines: string[] = [];
+    const fs = new OriginalFs({ budget: 1, deadlines: { meta: 50 }, mounts: () => ["/mnt/nas"], log: (m) => lines.push(m) });
+    let answer!: () => void;
+    const e = await failed(fs.call("/mnt/nas/a.mov", () => new Promise<void>((r) => (answer = r))));
+    expect(e.details).toMatchObject({ path: "/mnt/nas/a.mov", mount: "/mnt/nas" });
+    expect(lines.join("\n")).toContain('"/mnt/nas/a.mov" did not answer in 50 ms; its mount "/mnt/nas" is stuck');
+    answer();
+    await until(() => fs.stuck().length === 0);
+    expect(lines.at(-1)).toContain('the mount "/mnt/nas" answers again');
   });
 });

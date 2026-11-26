@@ -16,6 +16,8 @@ import { ORIGINAL_FS, OriginalFs } from "../src/media/original-fs.ts";
 import { mediaProbeWorker, workerBackedProbe } from "../src/media/probe-worker.ts";
 import { makeSvgChecks } from "../src/media/svg-check.ts";
 import { probeFor } from "../src/probe.ts";
+import { finError } from "../src/errors.ts";
+import { scrubPath } from "../src/media/proxy.ts";
 
 let work: string;
 beforeAll(() => {
@@ -96,5 +98,16 @@ describe("in-process probes", () => {
 
     const exit = await Effect.runPromiseExit(probeFor(LOCAL, projects, undefined, file));
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain("MEDIA_BUSY");
+  });
+});
+
+describe("a client's error", () => {
+  test("names neither the original's path nor its mount (#212), as `scrubPath` hides the path", () => {
+    const path = "/mnt/nas/clips/a.mov";
+    const e = finError("MEDIA_BUSY", "the volume holding the file is not answering: no answer in 10000 ms (/mnt/nas)", { reason: "stalled", path, mount: "/mnt/nas" }, "check /mnt/nas");
+    const out = scrubPath(e, path, "a1");
+    expect(out.code).toBe("MEDIA_BUSY");
+    expect(out.details).toEqual({ reason: "stalled", asset: "a1" });
+    expect(JSON.stringify([out.message, out.details, out.fix])).not.toContain("/mnt/nas");
   });
 });

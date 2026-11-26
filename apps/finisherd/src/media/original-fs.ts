@@ -13,21 +13,25 @@
 //   `READ_DEADLINE_MS` a whole-file read, `PROBE_DEADLINE_MS` a probe): past it the caller fails
 //   `MEDIA_BUSY {reason: "stalled", path, mount}` at once. The native call cannot be cancelled, so
 //   it keeps its place in the budget (its thread is taken) until it returns.
-// - **Stuck mounts**: a call past its deadline marks its mount (`mountOf`: Windows its drive or
-//   UNC share; elsewhere its mount point from the host's table, or on darwin without one its
-//   `/Volumes/<name>`; else the path itself) stuck. Every later call at or under a stuck mount,
+// - **Stuck mounts**: a call past its deadline marks its mount stuck (`mounts.ts` `mountOf`, the
+//   agent path worker's rule, #530: a UNC share or a drive other than the system drive, its root;
+//   elsewhere the longest mount point of the host's table, never one folding to `/`; else the path
+//   itself). Every later call at or under a stuck mount,
 //   and every queued one, fails `MEDIA_BUSY {reason: "stalled"}` at once, so a dead mount costs
 //   the calls that reached it first, not one per file on it, while other mounts run as before.
 //   When every stuck call under it has returned, the mount is forgotten (it answers again).
+//
+// - **Scrubbed for clients**: `path` and `mount` are host paths (#212). The server log gets both
+//   (`setLog`: a mount stuck and answering again); a caller that hides an original's path from
+//   its client hides `mount` the same way (`proxy.ts` `scrubPath`).
 //
 // fin-probe's parse permits (`gate.rs`) let go of a holder stalled past `PERMIT_HOLD`; a probe's
 // deadline here is that plus the permit wait, so a probe that waited for a permit is never taken
 // for a stuck one.
 import type { FinError } from "@finisher/contracts";
 import { lstat, realpath, stat } from "node:fs/promises";
-import { posix, win32 } from "node:path";
-import { foldFor, hostEnv } from "../agent/cli-kernel.ts";
 import { finError } from "../errors.ts";
+import { hostMountPoints, mountOf, type PlatformSep, under } from "../mounts.ts";
 
 /** A metadata call's deadline (`realpath`, `lstat`, `stat`, `open`): a healthy share answers in ms. */
 export const META_DEADLINE_MS = 10_000;
@@ -52,8 +56,12 @@ export interface OriginalFsOptions {
   /** Each kind's deadline (tests); default `META_DEADLINE_MS`, `READ_DEADLINE_MS`, `PROBE_DEADLINE_MS`. */
   readonly deadlines?: Partial<Record<CallKind, number>>;
   readonly platform?: NodeJS.Platform;
-  /** The host's mount points (tests); default its table (`cli-kernel.ts` `hostEnv`). */
+  /** The host's mount points (tests); default its table (`mounts.ts` `hostMountPoints`). */
   readonly mounts?: () => readonly string[] | undefined;
+  /** The system drive on Windows (tests); default `%SystemDrive%`. */
+  readonly systemDrive?: string;
+  /** The server log (also `setLog`). */
+  readonly log?: (message: string) => void;
 }
 
 export interface CallOptions<T = unknown> {
@@ -82,7 +90,9 @@ export class OriginalFs {
   readonly #platform: NodeJS.Platform;
   readonly #deadlines: Readonly<Record<CallKind, number>>;
   readonly #mounts: () => readonly string[] | undefined;
-  readonly #fold: (x: string) => string;
+  readonly #sep: PlatformSep;
+  readonly #systemDrive: string | undefined;
+  #log: (message: string) => void;
   #running = 0;
   readonly #queue: Queued[] = [];
   readonly #stuck = new Map<string, number>();
@@ -91,8 +101,15 @@ export class OriginalFs {
     this.budget = o.budget ?? budgetFor();
     this.#platform = o.platform ?? process.platform;
     this.#deadlines = { ...DEADLINES, ...o.deadlines };
-    this.#mounts = o.mounts ?? (() => hostMounts(this.#platform));
-    this.#fold = foldFor(this.#platform);
+    this.#mounts = o.mounts ?? (() => hostMountPoints(this.#platform));
+    this.#sep = { platform: this.#platform, path: { sep: this.#platform === "win32" ? "\\" : "/" } };
+    this.#systemDrive = o.systemDrive;
+    this.#log = o.log ?? (() => undefined);
+  }
+
+  /** Where a mount stuck, and answering again, are logged (the server log: `media/wiring.ts`). */
+  setLog(log: (message: string) => void): void {
+    this.#log = log;
   }
 
   /** `f`, a call on the original at `path`, under the budget, its deadline and the stuck mounts (module docs). */
@@ -143,7 +160,9 @@ export class OriginalFs {
     let late: string | undefined;
     const timer = setTimeout(() => {
       late = this.mountOf(path);
-      this.#stuck.set(late, (this.#stuck.get(late) ?? 0) + 1);
+      const n = (this.#stuck.get(late) ?? 0) + 1;
+      this.#stuck.set(late, n);
+      this.#say(`originals: ${JSON.stringify(path)} did not answer in ${deadlineMs} ms; its mount ${JSON.stringify(late)} is stuck (${n} call${n === 1 ? "" : "s"})`);
       reject(stalled(path, late, `no answer in ${deadlineMs} ms`));
       this.#failQueuedUnder(late);
     }, deadlineMs);
@@ -154,7 +173,10 @@ export class OriginalFs {
       if (late !== undefined) {
         const n = (this.#stuck.get(late) ?? 1) - 1;
         if (n > 0) this.#stuck.set(late, n);
-        else this.#stuck.delete(late);
+        else {
+          this.#stuck.delete(late);
+          this.#say(`originals: the mount ${JSON.stringify(late)} answers again`);
+        }
       }
       this.#next();
     };
@@ -198,31 +220,27 @@ export class OriginalFs {
   }
 
   #under(p: string, place: string): boolean {
-    const sep = this.#platform === "win32" ? "\\" : "/";
-    const a = this.#fold(p);
-    const b = this.#fold(place);
-    return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+    return under(p, place, this.#sep);
   }
 
-  /** The mount `path` lies on (module docs); never throws. */
+  #say(message: string): void {
+    try {
+      this.#log(message);
+    } catch {
+      // The answer never depends on the log.
+    }
+  }
+
+  /** The mount `path` lies on (module docs; `mounts.ts` `mountOf`); never throws. */
   mountOf(path: string): string {
-    if (this.#platform === "win32") return win32.parse(path).root || path;
     let mounts: readonly string[] | undefined;
     try {
-      mounts = this.#mounts();
+      mounts = this.#platform === "win32" ? undefined : this.#mounts();
     } catch {
       mounts = undefined;
     }
-    let best: string | undefined;
-    for (const m of mounts ?? []) if (m !== "/" && this.#under(path, m) && (best === undefined || m.length > best.length)) best = m;
-    if (best !== undefined) return best;
-    const volume = this.#platform === "darwin" ? /^\/Volumes\/[^/]+/i.exec(posix.normalize(path))?.[0] : undefined;
-    return volume ?? path;
+    return this.#systemDrive === undefined ? mountOf(path, this.#platform, mounts) : mountOf(path, this.#platform, mounts, this.#systemDrive);
   }
-}
-
-function hostMounts(platform: NodeJS.Platform): readonly string[] | undefined {
-  return platform === process.platform ? hostEnv(platform).mounts?.() : undefined;
 }
 
 const FIX = "try again in a moment; if it keeps happening, a media volume may be stalled (check network shares and removable drives)";
