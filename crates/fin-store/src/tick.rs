@@ -393,6 +393,17 @@ impl Store {
             };
             return false;
         }
+        // Read after `.finisher/` (a create writes its project file first): a folder at our path
+        // holding another project (ours moved away, another created here, #401) is not ours to
+        // lease; taking it left the newcomer's create read-only. An unreadable file: no change.
+        if let Ok(f) = crate::project_file::read_once_in(self.folder.as_ref())
+            && f.id != self.project_id
+        {
+            self.ctl.seen = LeaseState::Lost {
+                reason: format!("{} holds project {} now", self.project_dir.display(), f.id),
+            };
+            return false;
+        }
         let mut floor = self.segment_floor();
         match self.contender().try_acquire(&mut floor) {
             Ok(lease) => {

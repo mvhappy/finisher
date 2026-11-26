@@ -524,3 +524,52 @@ fn a_store_whose_folder_was_moved_away_releases_the_folder_it_acquired() {
     assert!(String::from_utf8_lossy(&lease).contains("\"released\":true"));
     assert!(!e.dir.exists());
 }
+
+#[test]
+fn a_store_whose_folder_moved_away_takes_no_lease_in_another_project_at_its_path() {
+    // #401: the folder renamed away, then another project created at its path by this same
+    // server. A create writes its project file (its commit point) before it makes `.finisher/`
+    // and takes its lease; a poll of the old store in that window (its own lease lost:
+    // `lease.json` is missing at the path) took the lease there, and the newcomer opened
+    // read-only (`LEASE_HELD`).
+    let e = env();
+    let mut a = e.create("a");
+    let away = e.dir.with_file_name("away");
+    fs::rename(&e.dir, &away).unwrap();
+    // The newcomer's create, between its commit point and its lease: made elsewhere, its
+    // project file put at the old path beside an empty `.finisher/`.
+    let other = e.root.join("other");
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &other,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    b.close().unwrap();
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    fs::copy(
+        other.join("finisher.project.json"),
+        e.dir.join("finisher.project.json"),
+    )
+    .unwrap();
+    for _ in 0..3 {
+        e.advance(2);
+        e.poll(&mut a);
+    }
+    assert_eq!(held_epoch(&a), None);
+    let dot: Vec<_> = fs::read_dir(e.dir.join(".finisher"))
+        .unwrap()
+        .map(|d| d.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("lease.json") || n.starts_with("lease.claim"))
+        .collect();
+    assert_eq!(
+        dot,
+        Vec::<String>::new(),
+        "no lease taken in the newcomer's folder"
+    );
+    // The folder it acquired, where it went, is untouched by the polls.
+    assert!(away.join(".finisher").join("lease.json").exists());
+}
