@@ -374,12 +374,17 @@ impl AnalysisCache {
             let set = fin_core::analysis::MarkSet::parse(&set)?;
             let mut m = memo.lock().unwrap_or_else(|p| p.into_inner());
             let (entry, t) = c.transcript(&artifact, &mut m)?;
-            let mut v =
-                serde_json::to_value(fin_core::analysis::marks(&t, set, from, to, max as u32))
-                    .map_err(|e| CoreError::new("INTERNAL", e.to_string()))?;
-            v["artifact"] = json!(entry.artifact.to_string());
-            v["contentBlake3"] = json!(entry.content_blake3);
-            json_of(&v)
+            let m = fin_core::analysis::marks(&t, set, from, to, max as u32);
+            json_of(&json!({
+                "artifact": entry.artifact.to_string(),
+                "contentBlake3": entry.content_blake3,
+                "set": m.set,
+                "fromMs": m.from_ms,
+                "toMs": m.to_ms,
+                "total": m.total,
+                "every": m.step,
+                "marks": m.marks,
+            }))
         })
     }
 

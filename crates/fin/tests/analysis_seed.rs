@@ -190,9 +190,9 @@ fn a_seeded_transcript_answers_analysis_get_after_a_restart() {
         json!({ "projectId": project, "asset": asset, "kind": "transcript" }),
     );
     assert_eq!(page["artifact"], artifact);
-    assert_eq!(page["next"], Value::Null);
-    let words: Vec<TWord> = serde_json::from_value(page["words"].clone()).unwrap();
-    assert_eq!(words, t.words);
+    assert_eq!(page["nextCursor"], Value::Null);
+    let got: Transcript = serde_json::from_value(page["transcript"].clone()).unwrap();
+    assert_eq!(got, t);
 }
 
 #[test]

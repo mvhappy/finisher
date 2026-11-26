@@ -80,9 +80,8 @@ test("a transcript adopted at open answers analysis.get by asset", { timeout: 12
 
   c = await start();
   const page = ok<AnalysisPage>(await c.call("analysis.get", { projectId, asset, kind: "transcript" }));
-  expect(page).toMatchObject({ artifact: ref, fingerprint, contentBlake3: meta.contentBlake3, wordCount: 2, next: null, language: "en" });
-  expect(page.words).toEqual(transcript.words);
-  expect(page.silences).toEqual(transcript.silences);
+  expect(page).toMatchObject({ artifact: ref, fingerprint, contentBlake3: meta.contentBlake3, wordCount: 2, nextCursor: null, analyzer: "transcribe" });
+  expect(page.transcript).toEqual(transcript);
   // It now serves the project: by ref too, and the status lists it with its asset.
   expect(ok<AnalysisPage>(await c.call("analysis.get", { projectId, ref })).artifact).toBe(ref);
   const status = ok<{ ready: Array<{ artifact: string; assets: string[] }> }>(await c.call("analysis.status", { projectId }));

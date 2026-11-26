@@ -82,6 +82,8 @@ const ROOTS = [
   "RegistryList",
   "RegistryStatus",
   "WaveResult",
+  // 8C Task 17: `analysis.marks`'s marks (`contracts/analysis.ts`).
+  "Marks",
 ];
 // Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
 const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"];

@@ -1,8 +1,9 @@
 // The analysis RPCs' payloads (plan 8C Task 17, Decisions 3, 17 and 20; read half): the RPCs,
 // their rules and scopes are the analysis feature module's (`rpc/analysis.ts`, #230). Replies are
 // envelopes of fin-core's generated types (`Transcript`'s parts, `Marks`, `AnalysisEntry`).
-import type { AnalysisCacheStatus, MarkSet, Marks, MsSpan, Recipe, TranscriptModels, TranscriptSegment, TranscriptWord } from "@finisher/core-types";
 import { Schema } from "effect";
+import type { Transcript } from "@finisher/core-types";
+import { MarkSchema, MarkSetSchema, stored } from "./generated/schemas.ts";
 
 /** A page of `analysis.get` holds at least this many bytes of JSON when the artifact has more… */
 export const ANALYSIS_PAGE_MIN_BYTES = 64 * 1024;
@@ -38,27 +39,34 @@ export const AnalysisGetPayload = Schema.Struct({
 });
 export type AnalysisGetRequest = typeof AnalysisGetPayload.Type;
 
-/** A page of a transcript: its entry's fields, the transcript's header, the words from `cursor` with their segments and silences. */
-export interface AnalysisPage {
-  readonly artifact: string;
-  readonly kind: string;
-  readonly fingerprint: string;
-  readonly contentBlake3: string;
-  readonly bytes: number;
-  readonly durationMs: number;
-  readonly createdAt: number;
-  readonly recipe: Recipe;
-  readonly language: string;
-  readonly models: TranscriptModels;
-  readonly wordCount: number;
-  readonly cursor: number;
-  readonly from: { readonly words: number; readonly segments: number; readonly silences: number };
-  readonly next: number | null;
-  readonly words: ReadonlyArray<TranscriptWord>;
-  readonly segments: ReadonlyArray<TranscriptSegment>;
-  readonly silences: ReadonlyArray<MsSpan>;
-}
-export const AnalysisGetSuccess = Schema.Unknown;
+const Int = Schema.Number.check(Schema.isInt());
+
+/**
+ * A page of a transcript: its entry's fields, the analyzer that made it, and `transcript`, the
+ * slice of the stored transcript this page holds (its `language` and `models`, and its items
+ * from `cursor`: words, the segments starting at them, the silences up to the next word).
+ * `firstWord`, `firstSegment` and `firstSilence` say where they start in the transcript's arrays;
+ * `nextCursor` is the next page's cursor, `null` after the last.
+ */
+export const AnalysisGetSuccess = Schema.Struct({
+  artifact: Schema.String,
+  kind: Schema.String,
+  fingerprint: Schema.String,
+  contentBlake3: Schema.String,
+  bytes: Count,
+  durationMs: Count,
+  createdAt: Int,
+  analyzer: Schema.String,
+  analyzerVersion: Schema.String,
+  wordCount: Count,
+  cursor: Count,
+  nextCursor: Schema.NullOr(Count),
+  firstWord: Count,
+  firstSegment: Count,
+  firstSilence: Count,
+  transcript: stored<Transcript>("Transcript"),
+});
+export type AnalysisPage = typeof AnalysisGetSuccess.Type;
 
 /**
  * `analysis.marks {projectId, ref, set, fromMs, toMs, maxMarks}` (`project.read`; Decision 3):
@@ -75,8 +83,21 @@ export const AnalysisMarksPayload = Schema.Struct({
   maxMarks: Count.check(Schema.isBetween({ minimum: 1, maximum: ANALYSIS_MARKS_MAX })),
 });
 export type AnalysisMarksRequest = typeof AnalysisMarksPayload.Type;
-export type AnalysisMarksReply = Marks & { readonly artifact: string; readonly contentBlake3: string; readonly set: MarkSet };
-export const AnalysisMarksSuccess = Schema.Unknown;
+/**
+ * fin-core's `Marks` of the window, with the transcript's ref and content hash: `total` marks
+ * are in it, every `every`-th is kept (fin-core's `step`).
+ */
+export const AnalysisMarksSuccess = Schema.Struct({
+  artifact: Schema.String,
+  contentBlake3: Schema.String,
+  set: MarkSetSchema,
+  fromMs: Count,
+  toMs: Count,
+  total: Count,
+  every: Count,
+  marks: Schema.Array(MarkSchema),
+});
+export type AnalysisMarksReply = typeof AnalysisMarksSuccess.Type;
 
 /**
  * `analysis.status {projectId?, branch?}`: with a project (`project.read`), what it can get
@@ -91,20 +112,30 @@ export const AnalysisStatusPayload = Schema.Struct({
   branch: Schema.optional(Schema.String),
 });
 export type AnalysisStatusRequest = typeof AnalysisStatusPayload.Type;
-export interface AnalysisReady {
-  readonly artifact: string;
-  readonly kind: string;
-  readonly fingerprint: string;
-  readonly assets: ReadonlyArray<string>;
+export const AnalysisReadySchema = Schema.Struct({
+  artifact: Schema.String,
+  kind: Schema.String,
+  fingerprint: Schema.String,
+  assets: Schema.Array(Schema.String),
   /** It serves the project: `analysis.get {ref}` answers it (else ask by asset and kind). */
-  readonly served: boolean;
-  readonly bytes: number;
-  readonly createdAt: number;
-  readonly lastUseAt: number;
-}
-export interface AnalysisStatusReply {
-  readonly ready: ReadonlyArray<AnalysisReady>;
-  readonly making: ReadonlyArray<unknown>;
-  readonly cache?: AnalysisCacheStatus;
-}
-export const AnalysisStatusSuccess = Schema.Unknown;
+  served: Schema.Boolean,
+  bytes: Count,
+  createdAt: Int,
+  lastUseAt: Int,
+});
+export type AnalysisReady = typeof AnalysisReadySchema.Type;
+/** The analysis cache's totals (fin-node's status): its artifacts, their bytes and the cap, those pinned, by kind. */
+export const AnalysisCacheTotals = Schema.Struct({
+  artifacts: Count,
+  bytes: Count,
+  capBytes: Count,
+  pinnedArtifacts: Count,
+  byKind: Schema.Record(Schema.String, Count),
+});
+/** `making` stays empty until 17-run, which types its rows. */
+export const AnalysisStatusSuccess = Schema.Struct({
+  ready: Schema.Array(AnalysisReadySchema),
+  making: Schema.Tuple([]),
+  cache: Schema.optionalKey(AnalysisCacheTotals),
+});
+export type AnalysisStatusReply = typeof AnalysisStatusSuccess.Type;

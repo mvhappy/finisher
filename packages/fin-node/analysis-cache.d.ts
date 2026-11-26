@@ -6,14 +6,12 @@ import type {
   AnalysisEntry,
   AnalysisGcResult,
   ArtifactKind,
-  Marks,
-  MsSpan,
+  Mark,
+  MarkSet,
   Recipe,
   RuntimeClass,
   SchemaSubset,
-  TranscriptModels,
-  TranscriptSegment,
-  TranscriptWord,
+  Transcript,
 } from "@finisher/core-types";
 
 export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult };
@@ -36,19 +34,32 @@ export interface TranscriptPage {
   readonly bytes: number;
   readonly durationMs: number;
   readonly createdAt: number;
-  readonly recipe: Recipe;
-  readonly language: string;
-  readonly models: TranscriptModels;
+  /** The recipe's analyzer (`spec.analyzer`) and its version. */
+  readonly analyzer: string;
+  readonly analyzerVersion: string;
   readonly wordCount: number;
   /** The items (words, segments, silences in reading order) read before this page. */
   readonly cursor: number;
-  /** Where this page's words, segments and silences start in the transcript's arrays. */
-  readonly from: { readonly words: number; readonly segments: number; readonly silences: number };
   /** The next page's cursor; `null` after the last item. */
-  readonly next: number | null;
-  readonly words: TranscriptWord[];
-  readonly segments: TranscriptSegment[];
-  readonly silences: MsSpan[];
+  readonly nextCursor: number | null;
+  /** Where this page's words, segments and silences start in the transcript's arrays. */
+  readonly firstWord: number;
+  readonly firstSegment: number;
+  readonly firstSilence: number;
+  /** The slice of the stored transcript: its language and models, and this page's items. */
+  readonly transcript: Transcript;
+}
+
+/** `transcriptMarks`'s answer: fin-core's `Marks` (`step` as `every`) with the ref and content hash. */
+export interface TranscriptMarks {
+  readonly artifact: string;
+  readonly contentBlake3: string;
+  readonly set: MarkSet;
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly total: number;
+  readonly every: number;
+  readonly marks: Mark[];
 }
 
 /** What the adoption at open did. */
@@ -155,7 +166,7 @@ export declare class AnalysisCache {
    */
   transcriptPage(ref: string, cursor: number, maxBytes: number, expect?: string): Promise<TranscriptPage>;
   /** fin-core's `marks` of transcript `ref` (`maxMarks` 1 to 2000), with its `artifact` and `contentBlake3`. */
-  transcriptMarks(ref: string, set: string, fromMs: number, toMs: number, maxMarks: number): Promise<Marks & { artifact: string; contentBlake3: string }>;
+  transcriptMarks(ref: string, set: string, fromMs: number, toMs: number, maxMarks: number): Promise<TranscriptMarks>;
   /**
    * The newest entry of each kind made from any of `fingerprints` and every entry serving
    * `projectId` (`served`), untouched: by fingerprint, kind, newest first.

@@ -941,6 +941,24 @@ export const LutInfoSchema = Schema.Struct({
   size: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const lutInfoMatches: Same<typeof LutInfoSchema.Type, T.LutInfo> = true;
+export const MarkSchema = Schema.Struct({
+  endMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  index: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  startMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  text: Schema.optionalKey(Schema.String),
+});
+export const markMatches: Same<typeof MarkSchema.Type, T.Mark> = true;
+export const MarkSetSchema = Schema.Literals(["words", "segments", "silences", "fillers"]);
+export const markSetMatches: Same<typeof MarkSetSchema.Type, T.MarkSet> = true;
+export const MarksSchema = Schema.Struct({
+  fromMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  marks: Schema.mutable(Schema.Array(MarkSchema)),
+  set: MarkSetSchema,
+  step: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  toMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  total: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const marksMatches: Same<typeof MarksSchema.Type, T.Marks> = true;
 export const MatteEncodeResultSchema = Schema.Struct({
   backend: Schema.String,
   codec: VideoCodecSchema,

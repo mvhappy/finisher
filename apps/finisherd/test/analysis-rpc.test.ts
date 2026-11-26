@@ -146,15 +146,14 @@ interface Page {
   kind: string;
   fingerprint: string;
   contentBlake3: string;
-  language: string;
-  models: Transcript["models"];
+  analyzer: string;
   wordCount: number;
   cursor: number;
-  from: { words: number; segments: number; silences: number };
-  next: number | null;
-  words: Word[];
-  segments: Transcript["segments"];
-  silences: Transcript["silences"];
+  nextCursor: number | null;
+  firstWord: number;
+  firstSegment: number;
+  firstSilence: number;
+  transcript: Transcript;
 }
 
 /** Every page of `ref` at `maxBytes`, each checked against the bound and pinned to the first page's hash. */
@@ -166,20 +165,20 @@ async function readAll(h: ReturnType<typeof rpc>, ref: string, maxBytes: number)
     const p: Page = valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref, cursor, maxBytes, ...(pinned === undefined ? {} : { expect: pinned }) }));
     expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThanOrEqual(maxBytes);
     expect(p.cursor).toBe(cursor);
-    expect(p.words.length + p.segments.length + p.silences.length).toBeGreaterThanOrEqual(1);
+    expect(p.transcript.words.length + p.transcript.segments.length + p.transcript.silences.length).toBeGreaterThanOrEqual(1);
     pinned ??= p.contentBlake3;
     expect(p.contentBlake3).toBe(pinned);
     pages.push(p);
-    cursor = p.next;
+    cursor = p.nextCursor;
     expect(pages.length).toBeLessThan(10_000);
   }
   return pages;
 }
 
 const joined = (pages: Page[]) => ({
-  words: pages.flatMap((p) => p.words),
-  segments: pages.flatMap((p) => p.segments),
-  silences: pages.flatMap((p) => p.silences),
+  words: pages.flatMap((p) => p.transcript.words),
+  segments: pages.flatMap((p) => p.transcript.segments),
+  silences: pages.flatMap((p) => p.transcript.silences),
 });
 
 describe("analysis.get", () => {
@@ -190,10 +189,8 @@ describe("analysis.get", () => {
     const h = rpc(analyses);
     // Committed for no project: an asset of the project reaches it by its fingerprint, and then it serves the project.
     const page = valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, asset: "a1", kind: "transcript" }));
-    expect(page).toMatchObject({ artifact: ref, kind: "transcript", fingerprint: "fp1", language: "en", wordCount: 20, cursor: 0, next: null });
-    expect(page.words).toEqual(t.words);
-    expect(page.segments).toEqual(t.segments);
-    expect(page.silences).toEqual(t.silences);
+    expect(page).toMatchObject({ artifact: ref, kind: "transcript", fingerprint: "fp1", analyzer: "transcribe", wordCount: 20, cursor: 0, nextCursor: null });
+    expect(page.transcript).toEqual(t);
     expect(await Effect.runPromise(analyses.get(ref, A))).toMatchObject({ artifact: ref });
     // By ref: only where it serves the project.
     expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).artifact).toBe(ref);
@@ -230,13 +227,14 @@ describe("analysis.get", () => {
     expect(joined(pages)).toEqual({ words: t.words, segments: t.segments, silences: t.silences });
     let at = { words: 0, segments: 0, silences: 0 };
     for (const p of pages) {
-      expect(p.from).toEqual(at);
-      at = { words: at.words + p.words.length, segments: at.segments + p.segments.length, silences: at.silences + p.silences.length };
+      expect({ words: p.firstWord, segments: p.firstSegment, silences: p.firstSilence }).toEqual(at);
+      expect(p.transcript.language).toBe("en");
+      at = { words: at.words + p.transcript.words.length, segments: at.segments + p.transcript.segments.length, silences: at.silences + p.transcript.silences.length };
     }
     // The whole artifact by default (it fits 768,000 bytes); a hash other than the first page's is stale.
     const whole = transcript(30);
     const small = await commit(analyses, "fp9", whole, 1, [A]);
-    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref: small })).words).toHaveLength(30);
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref: small })).transcript.words).toHaveLength(30);
     expect(errorOf(await h.call(1, "analysis.get", { projectId: A, ref, cursor: 1, expect: "0".repeat(64) }))).toMatchObject({
       code: "ARTIFACT_STALE",
       details: { artifact: ref, reason: "content", expected: "0".repeat(64), actual: expect_ },
@@ -295,10 +293,10 @@ describe("analysis.get", () => {
     const analyses = await open();
     const h = rpc(analyses);
     const ref = await commit(analyses, "fp1", transcript(4), 1, [A]);
-    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).words).toHaveLength(4);
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).transcript.words).toHaveLength(4);
     expect((await Effect.runPromise(analyses.gc(0))).evicted).toBe(1);
     expect(await commit(analyses, "fp1", transcript(6), 1, [A])).toBe(ref);
-    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).words).toHaveLength(6);
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).transcript.words).toHaveLength(6);
   });
 
   test("the binding's argument errors are INVALID_REQUEST, never INTERNAL (review 5)", async () => {
@@ -341,13 +339,13 @@ describe("analysis.marks", () => {
     const h = rpc(analyses);
     const marks = (p: Record<string, unknown>) => h.call(1, "analysis.marks", { projectId: A, ref, fromMs: 1000, toMs: 2000, maxMarks: 2000, set: "words", ...p });
     // Words 10..19 are in [1000, 2000).
-    const all = valueOf<{ artifact: string; total: number; step: number; marks: Array<{ index: number; text?: string }> }>(await marks({}));
-    expect(all).toMatchObject({ artifact: ref, set: "words", total: 10, step: 1 });
+    const all = valueOf<{ artifact: string; total: number; every: number; marks: Array<{ index: number; text?: string }> }>(await marks({}));
+    expect(all).toMatchObject({ artifact: ref, set: "words", total: 10, every: 1 });
     expect(all.marks.map((m) => m.index)).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     expect(all.marks[0]!.text).toBe("word10");
     // Capped: every k-th, k = ⌈10 / 4⌉ = 3, the first and the last kept.
-    const capped = valueOf<{ step: number; marks: Array<{ index: number }> }>(await marks({ maxMarks: 4 }));
-    expect(capped.step).toBe(3);
+    const capped = valueOf<{ every: number; marks: Array<{ index: number }> }>(await marks({ maxMarks: 4 }));
+    expect(capped.every).toBe(3);
     expect(capped.marks.map((m) => m.index)).toEqual([10, 13, 16, 19]);
     expect(valueOf<{ marks: Array<{ index: number }> }>(await marks({ set: "fillers" })).marks.map((m) => m.index)).toEqual([10, 17]);
     expect(valueOf<{ total: number }>(await marks({ set: "silences" })).total).toBe(2);
@@ -403,7 +401,7 @@ describe("analysis.status", () => {
     expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: B, ref: elsewhere })).artifact).toBe(elsewhere);
     expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, asset: "a1", kind: "transcript" })).artifact).toBe(newer);
     // Without a project: the cache's totals.
-    expect(valueOf<{ cache: { entries: number } }>(await h.call(1, "analysis.status", {})).cache.entries).toBe(3);
+    expect(valueOf<{ cache: { artifacts: number } }>(await h.call(1, "analysis.status", {})).cache.artifacts).toBe(3);
   });
 });
 

@@ -9,9 +9,10 @@
 //!   the error). The last one read is kept ([`Memo`]): a builder reads one artifact page by page.
 //! - [`page`]: the transcript's items in reading order (each word, the segments starting at it,
 //!   the silences up to the next word), from item `cursor` while the reply's JSON stays within
-//!   `maxBytes` (at least one item; a long run of silences continues onto later pages). Each
-//!   page says where its words, segments and silences start (`from`), and the pages joined are
-//!   the artifact. A page is bounded in bytes, not words.
+//!   `maxBytes` (at least one item; a long run of silences continues onto later pages), as a
+//!   slice of the transcript (`transcript`: its language, models and the page's items). Each
+//!   page says where its words, segments and silences start (`firstWord`, `firstSegment`,
+//!   `firstSilence`), and the pages joined are the artifact. A page is bounded in bytes, not words.
 //! - [`Cache::listing`]: the newest entry of each kind made from some fingerprints, and the
 //!   entries serving a project (`served`), untouched: what the project can get.
 //!
@@ -281,16 +282,21 @@ pub fn page(
         "bytes": entry.bytes,
         "durationMs": entry.duration_ms,
         "createdAt": entry.created_at,
-        "recipe": entry.recipe,
-        "language": t.language,
-        "models": t.models,
+        "analyzer": entry.recipe.spec.analyzer,
+        "analyzerVersion": entry.recipe.spec.analyzer_version,
         "wordCount": t.words.len(),
         "cursor": cursor,
-        "next": u32::MAX,
-        "from": { "words": w0, "segments": s0, "silences": z0 },
-        "words": [],
-        "segments": [],
-        "silences": [],
+        "nextCursor": u32::MAX,
+        "firstWord": w0,
+        "firstSegment": s0,
+        "firstSilence": z0,
+        "transcript": {
+            "language": t.language,
+            "models": t.models,
+            "words": [],
+            "segments": [],
+            "silences": [],
+        },
     });
     let mut used = len_of(&reply);
     let (mut w1, mut s1, mut z1) = (w0, s0, z0);
@@ -312,9 +318,9 @@ pub fn page(
             Item::Silence(_) => z1 += 1,
         }
     }
-    reply["next"] = if end < total { json!(end) } else { Value::Null };
-    reply["words"] = json!(t.words[w0..w1]);
-    reply["segments"] = json!(t.segments[s0..s1]);
-    reply["silences"] = json!(t.silences[z0..z1]);
+    reply["nextCursor"] = if end < total { json!(end) } else { Value::Null };
+    reply["transcript"]["words"] = json!(t.words[w0..w1]);
+    reply["transcript"]["segments"] = json!(t.segments[s0..s1]);
+    reply["transcript"]["silences"] = json!(t.silences[z0..z1]);
     Ok(reply)
 }

@@ -25,9 +25,10 @@ import {
   type AnalysisCommitted,
   type AnalysisEntry,
   type AnalysisGcResult,
+  type TranscriptMarks,
   type TranscriptPage,
 } from "@finisher/fin-node";
-import type { ArtifactKind, Marks, RuntimeClass } from "@finisher/core-types";
+import type { ArtifactKind, RuntimeClass } from "@finisher/core-types";
 import { Context, Effect, type Scope } from "effect";
 import { settingsPath } from "../config.ts";
 import { attempt, finError } from "../errors.ts";
@@ -63,7 +64,7 @@ export interface AnalysesService {
   /** The page of transcript `ref` from word `cursor` within `maxBytes`, `expect` checked (fin-node's `transcriptPage`). */
   readonly page: (ref: string, cursor: number, maxBytes: number, expect?: string) => Effect.Effect<TranscriptPage, FinError>;
   /** fin-core's marks of transcript `ref` (fin-node's `transcriptMarks`). */
-  readonly marks: (ref: string, set: string, fromMs: number, toMs: number, maxMarks: number) => Effect.Effect<Marks & { artifact: string; contentBlake3: string }, FinError>;
+  readonly marks: (ref: string, set: string, fromMs: number, toMs: number, maxMarks: number) => Effect.Effect<TranscriptMarks, FinError>;
   /** The newest entry of each kind of `fingerprints`, and the entries serving `projectId` (`served`), untouched. */
   readonly listing: (fingerprints: ReadonlyArray<string>, projectId?: string) => Effect.Effect<ReadonlyArray<AnalysisEntry & { served: boolean }>, FinError>;
   /** Evicts down to the cap, or to `toGiB` when lower. */

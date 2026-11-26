@@ -99,7 +99,11 @@ export function analysisHandlers({ analyses, assets, guard }: AnalysisRpcDeps) {
       guard(
         "analysis.status",
         Effect.gen(function* () {
-          if (p.projectId === undefined) return { ready: [], making: [], cache: yield* analyses.status() } satisfies AnalysisStatusReply;
+          if (p.projectId === undefined) {
+            const c = yield* analyses.status();
+            const cache = { artifacts: c.entries, bytes: c.bytes, capBytes: c.capBytes, pinnedArtifacts: c.pinned, byKind: c.byKind };
+            return { ready: [], making: [], cache } satisfies AnalysisStatusReply;
+          }
           const all = yield* assets(p.projectId, p.branch ?? "main");
           const byFingerprint = new Map<string, string[]>();
           for (const [id, a] of Object.entries(all)) {
