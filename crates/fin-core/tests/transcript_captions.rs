@@ -297,49 +297,6 @@ fn set_words_source_must_be_a_transcript() {
     }
 }
 
-/// A re-run of a stored client record ([`ApplyMode::ClientSchema8`], what a copy of unknown
-/// origin runs in) judges a `caption.setWords` as an inverse's (structure only), and every
-/// other op by the client's policy (#728 O2).
-#[test]
-fn stored_rerun_judges_set_words_alone_as_internal() {
-    let p = with_captions(); // cap1: 4/5 s long
-    let run = |ops: Vec<Op>| {
-        apply_tx_mode(
-            &p,
-            &tx(ops),
-            &mut MemIds::after(&p),
-            ApplyMode::ClientSchema8,
-        )
-    };
-    // An undo's words: times outside the item and a word over the byte cap.
-    let undo = set_words(
-        "cap1",
-        vec![
-            w("a", "-1", "1/5"),
-            w(
-                &"x".repeat(fin_core::analysis::MAX_WORD_BYTES + 1),
-                "1/5",
-                "2",
-            ),
-        ],
-        None,
-    );
-    assert!(run(vec![undo.clone()]).is_ok());
-    // A literal new id is refused from clients, beside the setWords too.
-    let marker: Op = fin_core::MarkerAdd {
-        id: "mk9".into(),
-        timeline: p.timelines[0].id.clone(),
-        at: r("0"),
-        duration: None,
-        label: "m".into(),
-        color: None,
-    }
-    .into();
-    let e = run(vec![undo, marker]).unwrap_err();
-    assert_eq!(e.code, "INVALID_OP", "{e:?}");
-    assert_eq!(e.details["opIndex"], json!(1));
-}
-
 fn start_trim(item: &str, delta: &str) -> Op {
     ItemTrim {
         item: item.into(),

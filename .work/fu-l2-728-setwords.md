@@ -1,7 +1,7 @@
 # fu-l2-728-setwords
 
-Goal: #728 O3 (setWords per-word byte cap, transcript-only source) and O2 (per-op rerun judgement).
-Status: O3 + O2 implemented with tests; targeted fin-core tests, clippy, fmt pass.
-Next step: gates, fresh-agent review, merge integration, land into sp4c-edit-breadth, edit #728.
+Goal: #728 O3 (setWords per-word byte cap, transcript-only source); O2 judged not contained.
+Status: O3 done with tests; O2 reverted after review (inverse-only shapes in client ops).
+Next step: gates, merge integration, land into sp4c-edit-breadth, edit #728.
 Blockers/questions: none.
-Last verification: cargo test -p fin-core (lib + 19 suites) pass; clippy -D warnings clean.
+Last verification: cargo test -p fin-core lib + 10 suites pass; clippy -D warnings clean; fmt ok.

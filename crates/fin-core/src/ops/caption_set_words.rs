@@ -17,9 +17,8 @@
 //!   holds no artifact index.
 //! - Inverses and other internal applies keep times outside the item (an undo restores what a
 //!   start trim moved out, Decision 13) and are not re-judged: they only restore words a
-//!   caption held. A re-run of a stored client record (a copy of unknown origin,
-//!   `history::rerun`) judges this op alone the same way; its other ops keep the client's
-//!   checks (#728 O2).
+//!   caption held. A copy of unknown origin that holds this op re-runs as internal, as before
+//!   8C (`history::rerun`).
 //!
 //! The word times are item-relative, so a rebase maps them through the content offsets of the
 //! steps between (Decision 16); a stale client op whose mapped times leave the shown range is
@@ -75,12 +74,12 @@ pub(crate) fn apply(
     };
     let id = bindings.resolve(&s.item)?;
     let (ti, i) = caption_at(project, &id)?;
-    if !bindings.words_as_inverse() {
+    if !bindings.internal() {
         check_unlocked(ti.get(project), Some(&id), bindings)?;
     }
     check_word_count(&id, s.words.len(), bindings)?;
     check_caption_words(&s.words, None)?;
-    if !bindings.words_as_inverse() {
+    if !bindings.internal() {
         check_client(s, ti.get(project).items[i].duration)?;
     }
     let track = ti.get(project).id.clone();
