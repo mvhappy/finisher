@@ -11,12 +11,12 @@
   `cli_apply::keyed_retry_from_the_log_echoes_each_edits_placeholders`.
 
 ## Next step
-- Review, then merge into sp4c-edit-breadth (owner/parent).
+- Gates, then merge into sp4c-edit-breadth.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-26: `cargo test -p fin --test cli_apply --test cli_batch --test cli_idem_echo`
+- 2026-11-26 (review fixes): `cargo test -p fin --test cli_apply --test cli_batch --test cli_idem_echo`
   (FIN_REQUIRE_SERVER=1) 11/22/12 ok; `--bin fin -- echo_owner echo commands::tests::
-  builder apply batch` 58 ok; `cargo clippy -p fin --all-targets -D warnings` clean.
+  builder apply batch` 58 ok, `echo_owner committed_echo` 9 ok; `cargo clippy -p fin --all-targets -D warnings` clean.

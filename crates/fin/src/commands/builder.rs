@@ -65,7 +65,7 @@ pub struct Builder<'a> {
     behind: Option<u64>,
 }
 
-/// `$name` with a batch line's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
+/// `$name` with a step's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
 pub(super) fn suffixed(placeholder: &str, suffix: &str) -> String {
     if suffix.is_empty() {
         placeholder.to_string()

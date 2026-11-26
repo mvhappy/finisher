@@ -156,6 +156,19 @@ fn exact_ownership_needs_the_planned_ops() {
     assert_eq!(exact(&sent, &other, 0, &[0, 1]), None);
 }
 
+/// Steps keyed by neither `index` nor `line` have no known numbering: their commit owns
+/// nothing rather than borrowing batch's rule; one command (not an array) owns all.
+#[test]
+fn unnumbered_steps_own_nothing() {
+    let ops = [track("$track1")];
+    let inputs = [input("track.add", json!({}))];
+    let steps = json!([{ "step": 0 }]);
+    assert_eq!(owner(&steps, None, &ops, &inputs), vec![None]);
+    assert_eq!(owner(&json!({}), None, &ops, &inputs), vec![Some(0)]);
+    let by_line = json!([{ "line": 1 }]);
+    assert_eq!(owner(&by_line, None, &ops, &inputs), vec![Some(0)]);
+}
+
 /// A keyframe's key is the user's (`--key $transition3`) or `$kf<line>`, never a kind's
 /// allocation: it must not make two transition lines' alignment look unique.
 #[test]

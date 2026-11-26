@@ -49,14 +49,14 @@ pub(super) enum Suffix {
 
 impl Suffix {
     /// The numbering of a write whose step echo is `resolved`: `None` for one command (not an
-    /// array), else what its steps are keyed by (`lines::result`: `index` or `line`).
-    fn of(resolved: &Value) -> Option<Suffix> {
-        let steps = resolved.as_array()?;
-        let by_index = steps.first().is_some_and(|s| s.get("index").is_some());
-        Some(if by_index {
-            Suffix::Index
-        } else {
-            Suffix::Line
+    /// array), else what its steps are keyed by (`lines::result`: `index` or `line`), or
+    /// `Some(None)` for steps keyed by neither, whose placeholders no rule numbers.
+    fn of(resolved: &Value) -> Option<Option<Suffix>> {
+        let first = resolved.as_array()?.first();
+        Some(match first {
+            Some(s) if s.get("index").is_some() => Some(Suffix::Index),
+            Some(s) if s.get("line").is_some() => Some(Suffix::Line),
+            _ => None,
         })
     }
 }
@@ -64,7 +64,8 @@ impl Suffix {
 /// The ownership of `committed`'s ops, for the write whose step echo is `resolved`: one
 /// command (not an array) owns all; a commit of several steps this attempt `sent` (its ops,
 /// font pins and each op's step) is owned as planned when it is that plan ([`exact`]), else by
-/// what it proves ([`derive`], numbered as the steps are: [`Suffix::of`]).
+/// what it proves ([`derive`], numbered as the steps are: [`Suffix::of`]; steps it cannot
+/// number own nothing).
 pub(super) fn owner(
     resolved: &Value,
     sent: Option<(&[Op], usize, &[usize])>,
@@ -75,12 +76,15 @@ pub(super) fn owner(
         return vec![Some(0); committed.len()];
     };
     sent.and_then(|(ops, pins, steps)| exact(ops, committed, pins, steps))
-        .unwrap_or_else(|| derive(committed, inputs, suffix))
+        .unwrap_or_else(|| match suffix {
+            Some(suffix) => derive(committed, inputs, suffix),
+            None => vec![None; committed.len()],
+        })
 }
 
-/// A placeholder's kind, without the batch line a step's suffix gave it (`$split2_3` →
-/// `$split`, `$clip3` → `$clip`, `$audio` → `$audio`) nor a paper edit's member number
-/// (`$cut2_1_3` → `$cut`).
+/// A placeholder's kind, without the number a step's suffix gave it (a batch line or an
+/// apply edit: `$split2_3` → `$split`, `$clip3` → `$clip`, `$audio` → `$audio`) nor a paper
+/// edit's member number (`$cut2_1_3` → `$cut`).
 pub(super) fn root(placeholder: &str) -> &str {
     let head = match placeholder.rsplit_once('_') {
         Some((head, line)) if digits(line) => head,
