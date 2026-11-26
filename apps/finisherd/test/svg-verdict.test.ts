@@ -15,7 +15,7 @@ import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
-import { type CheckEngine, type EnsureOutcome, makeSvgChecks } from "../src/media/svg-check.ts";
+import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgChecks } from "../src/media/svg-check.ts";
 import type { SvgVerdict } from "../src/media/svg-check-verdict.ts";
 import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_OBSERVATIONS_KEPT, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type FileId, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
@@ -67,13 +67,13 @@ function fixture(given: Record<string, unknown>, verdicts: Map<string, SvgVerdic
     },
     ...(withChecks
       ? {
-          checks: {
+          checks: tracked<Pick<SvgChecks, "verdict" | "ensure">>({
             verdict: async (blake3) => verdicts.get(blake3),
             ensure: async (fp, path, blake3) => {
               ensured.push([fp, path, blake3]);
               return outcome;
             },
-          },
+          }),
         }
       : {}),
     digest: (bytes) => {
@@ -116,8 +116,30 @@ function writerMeets(fifo: string): string {
   }
 }
 const reasonOf = (e: FinError) => [e.code, (e.details as { reason?: string }).reason];
-/** Lets a background `ensure` settle. */
-const settle = () => new Promise((r) => setTimeout(r, 20));
+/** Every `ensure` a tracked store has started (the checks a verdict starts run in the background). */
+const started = new Set<Promise<unknown>>();
+/** `checks` with each `ensure` it starts recorded, for [`settle`]. */
+function tracked<C extends Pick<SvgChecks, "verdict" | "ensure">>(checks: C): C {
+  const ensure: SvgChecks["ensure"] = (...a) => {
+    const running = checks.ensure(...a);
+    started.add(running);
+    return running;
+  };
+  return { ...checks, ensure };
+}
+/**
+ * Waits until every tracked background `ensure` has ended and its outcome is kept: the outcome is
+ * recorded in promise callbacks of the ended `ensure`, which all run before the next macrotask.
+ * Not a fixed sleep: a loaded machine's staging can take longer than any (#398).
+ */
+const settle = async () => {
+  while (started.size > 0) {
+    const now = [...started];
+    await Promise.allSettled(now);
+    for (const p of now) started.delete(p);
+  }
+  await new Promise((r) => setImmediate(r));
+};
 
 describe("media.svgVerdict", () => {
   test("svg_verdict_same_blake3_only", async () => {
@@ -214,14 +236,14 @@ describe("media.svgVerdict", () => {
     const assets = { p: { id: "p", kind: "svg", path: "p.svg", fingerprint: "fp1:p" } };
     const registry = fixture(assets, new Map()).deps.registry;
     const digest = (b: Uint8Array) => hashOf(b);
-    for (const checks of [makeSvgChecks({}), makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:p" })) })]) {
+    for (const checks of [makeSvgChecks({}), makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:p" })) })].map(tracked)) {
       const deps: SvgVerdictDeps = { registry, checks, digest };
       expect((await ok(deps, "p")).state).toBe("checking");
       await settle();
       const e = await err(deps, "p");
       expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["SVG_UNCHECKED", "workerUnavailable"]);
     }
-    const drifted = makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:other" })) });
+    const drifted = tracked(makeSvgChecks({ serverData: mkdtempSync(join(dir, "sd-")), stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:other" })) }));
     const deps: SvgVerdictDeps = { registry, checks: drifted, digest };
     expect((await ok(deps, "p")).state).toBe("checking");
     await settle();
@@ -451,13 +473,13 @@ describe("media.svgVerdict", () => {
     writeFileSync(join(dir, "s2.svg"), svg("#111"));
     const assets = { a1: { id: "a1", kind: "svg", path: "s1.svg", fingerprint: "fp1:s" }, a2: { id: "a2", kind: "svg", path: "s2.svg", fingerprint: "fp1:s" } };
     const { deps, ensured } = fixture(assets, new Map());
-    const checks = {
+    const checks = tracked({
       verdict: async () => undefined,
       ensure: async (fp: string, path: string, blake3?: string): Promise<EnsureOutcome> => {
         ensured.push([fp, path, blake3]);
         return path.endsWith("s1.svg") ? { kind: "changed" } : { kind: "unchecked", error: finError("SVG_UNCHECKED", "no", { fingerprint: fp, reason: "workerUnavailable" }) };
       },
-    };
+    });
     const d: SvgVerdictDeps = { ...deps, checks };
     expect((await ok(d, "a1")).state).toBe("checking");
     await settle();
@@ -651,7 +673,7 @@ describe("media.svgVerdict", () => {
     });
     const { deps } = fixture({ o3: { id: "o3", kind: "svg", path: "o3.svg", fingerprint: "fp1:o3" } }, new Map());
     // The production digest (BLAKE3), the one the check keys the staged bytes by.
-    const real: SvgVerdictDeps = { registry: deps.registry, checks };
+    const real: SvgVerdictDeps = { registry: deps.registry, checks: tracked(checks) };
     const first = await ok(real, "o3");
     expect(first.state).toBe("checking");
     let next = first;
@@ -690,7 +712,7 @@ describe("media.svgVerdict", () => {
     await Effect.runPromise(checks.check("fp1:fc", join(dir, "fc.svg"), faces));
     expect(submitted).toHaveLength(1);
     const { deps } = fixture({ fc: { id: "fc", kind: "svg", path: "fc.svg", fingerprint: "fp1:fc" } }, new Map());
-    const real: SvgVerdictDeps = { registry: deps.registry, checks };
+    const real: SvgVerdictDeps = { registry: deps.registry, checks: tracked(checks) };
     const first = await ok(real, "fc");
     expect(first.state).toBe("checking");
     let next = first;
