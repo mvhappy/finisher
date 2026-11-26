@@ -255,9 +255,7 @@ export interface ErrorDetails {
   CONTROL_DB_TOO_NEW: {
     [k: string]: unknown;
   };
-  COPYLEFT_NOT_ACCEPTED: {
-    [k: string]: unknown;
-  };
+  COPYLEFT_NOT_ACCEPTED: CopyleftNotAccepted;
   CREDENTIAL_EXPIRED: {
     [k: string]: unknown;
   };
@@ -653,9 +651,7 @@ export interface ErrorDetails {
   LUT_INVALID: {
     [k: string]: unknown;
   };
-  MANIFEST_TOO_LARGE: {
-    [k: string]: unknown;
-  };
+  MANIFEST_TOO_LARGE: ManifestTooLarge;
   MATTE_MISSING: {
     [k: string]: unknown;
   };
@@ -689,9 +685,7 @@ export interface ErrorDetails {
   MODEL_IN_USE: {
     [k: string]: unknown;
   };
-  MODEL_LICENCE_REFUSED: {
-    [k: string]: unknown;
-  };
+  MODEL_LICENCE_REFUSED: ModelLicenceRefused;
   MODEL_MISSING: {
     [k: string]: unknown;
   };
@@ -753,12 +747,8 @@ export interface ErrorDetails {
   OVERWRITE_SPLITS_ITEM: {
     [k: string]: unknown;
   };
-  PACKAGE_TOO_LARGE: {
-    [k: string]: unknown;
-  };
-  PACKAGE_UNSAFE: {
-    [k: string]: unknown;
-  };
+  PACKAGE_TOO_LARGE: PackageTooLarge;
+  PACKAGE_UNSAFE: PackageUnsafe;
   PAIRING_EXPIRED: {
     [k: string]: unknown;
   };
@@ -802,27 +792,17 @@ export interface ErrorDetails {
   PIPE_UNSUPPORTED: {
     [k: string]: unknown;
   };
-  PLAN_EXPIRED: {
-    [k: string]: unknown;
-  };
+  PLAN_EXPIRED: PlanExpired;
   PLAN_MISMATCH: {
     [k: string]: unknown;
   };
   PLUGINS_UNCONFINED: {
     [k: string]: unknown;
   };
-  PLUGIN_ALREADY_INSTALLED: {
-    [k: string]: unknown;
-  };
-  PLUGIN_AUTHORITY_RETIRED: {
-    [k: string]: unknown;
-  };
-  PLUGIN_BUNDLED: {
-    [k: string]: unknown;
-  };
-  PLUGIN_BUNDLED_MISMATCH: {
-    [k: string]: unknown;
-  };
+  PLUGIN_ALREADY_INSTALLED: PluginAlreadyInstalled;
+  PLUGIN_AUTHORITY_RETIRED: PluginAuthorityRetired;
+  PLUGIN_BUNDLED: PluginBundled;
+  PLUGIN_BUNDLED_MISMATCH: PluginBundledMismatch;
   PLUGIN_COMMAND_ARGS: {
     [k: string]: unknown;
   };
@@ -831,61 +811,35 @@ export interface ErrorDetails {
   };
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamed;
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointed;
-  PLUGIN_CONTRIBUTION_UNSUPPORTED: {
-    [k: string]: unknown;
-  };
+  PLUGIN_CONTRIBUTION_UNSUPPORTED: PluginContributionUnsupported;
   PLUGIN_CRASHED: {
     [k: string]: unknown;
   };
-  PLUGIN_CRASH_LOOP: {
-    [k: string]: unknown;
-  };
-  PLUGIN_DISABLED: {
-    [k: string]: unknown;
-  };
-  PLUGIN_DOWNGRADE_REFUSED: {
-    [k: string]: unknown;
-  };
-  PLUGIN_HOST_API: {
-    [k: string]: unknown;
-  };
+  PLUGIN_CRASH_LOOP: PluginCrashLoop;
+  PLUGIN_DISABLED: PluginDisabled;
+  PLUGIN_DOWNGRADE_REFUSED: PluginDowngradeRefused;
+  PLUGIN_HOST_API: PluginHostApi;
   PLUGIN_HOST_TOO_OLD: PluginHostTooOld;
-  PLUGIN_MANIFEST_INVALID: {
-    [k: string]: unknown;
-  };
-  PLUGIN_NODE_VERSION: {
-    [k: string]: unknown;
-  };
-  PLUGIN_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  PLUGIN_NOT_INSTALLED: {
-    [k: string]: unknown;
-  };
+  PLUGIN_MANIFEST_INVALID: PluginManifestInvalid;
+  PLUGIN_NODE_VERSION: PluginNodeVersion;
+  PLUGIN_NOT_FOUND: PluginNotFound;
+  PLUGIN_NOT_INSTALLED: PluginNotInstalled;
   PLUGIN_OUTPUT_INVALID: {
     [k: string]: unknown;
   };
   PLUGIN_PERMISSION_DENIED: {
     [k: string]: unknown;
   };
-  PLUGIN_PLATFORM: {
-    [k: string]: unknown;
-  };
+  PLUGIN_PLATFORM: PluginPlatform;
   PLUGIN_PROTOCOL: {
     [k: string]: unknown;
   };
-  PLUGIN_REVOKED: {
-    [k: string]: unknown;
-  };
-  PLUGIN_RUNTIME_UNAVAILABLE: {
-    [k: string]: unknown;
-  };
+  PLUGIN_REVOKED: PluginRevoked;
+  PLUGIN_RUNTIME_UNAVAILABLE: PluginRuntimeUnavailable;
   PLUGIN_TIMEOUT: {
     [k: string]: unknown;
   };
-  PLUGIN_TX_INVALID: {
-    [k: string]: unknown;
-  };
+  PLUGIN_TX_INVALID: PluginTxInvalid;
   POISON_ITEM: {
     [k: string]: unknown;
   };
@@ -982,27 +936,13 @@ export interface ErrorDetails {
   RECORD_TOO_LARGE: {
     [k: string]: unknown;
   };
-  REGISTRY_AMBIGUOUS: {
-    [k: string]: unknown;
-  };
-  REGISTRY_EXISTS: {
-    [k: string]: unknown;
-  };
-  REGISTRY_INVALID: {
-    [k: string]: unknown;
-  };
-  REGISTRY_NOT_FOUND: {
-    [k: string]: unknown;
-  };
-  REGISTRY_STALE: {
-    [k: string]: unknown;
-  };
-  REGISTRY_UNREACHABLE: {
-    [k: string]: unknown;
-  };
-  REGISTRY_UNTRUSTED: {
-    [k: string]: unknown;
-  };
+  REGISTRY_AMBIGUOUS: RegistryAmbiguous;
+  REGISTRY_EXISTS: RegistryExists;
+  REGISTRY_INVALID: RegistryInvalid;
+  REGISTRY_NOT_FOUND: RegistryNotFound;
+  REGISTRY_STALE: RegistryStale;
+  REGISTRY_UNREACHABLE: RegistryUnreachable;
+  REGISTRY_UNTRUSTED: RegistryUntrusted;
   REPLAY_FAILED: {
     [k: string]: unknown;
   };
@@ -1245,9 +1185,7 @@ export interface ErrorDetails {
   TEST_FAULT: {
     [k: string]: unknown;
   };
-  THIRD_PARTY_CODE_NOT_ACCEPTED: {
-    [k: string]: unknown;
-  };
+  THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAccepted;
   TICKET_INVALID: {
     [k: string]: unknown;
   };
@@ -1281,12 +1219,8 @@ export interface ErrorDetails {
   TOOL_TIMEOUT: {
     [k: string]: unknown;
   };
-  TOO_MANY_PLANS: {
-    [k: string]: unknown;
-  };
-  TOO_MANY_SUGGESTIONS: {
-    [k: string]: unknown;
-  };
+  TOO_MANY_PLANS: TooManyPlans;
+  TOO_MANY_SUGGESTIONS: TooManySuggestions;
   TOO_MANY_WATCHES: {
     [k: string]: unknown;
   };
@@ -1308,24 +1242,12 @@ export interface ErrorDetails {
   TRANSITION_NO_HANDLES: {
     [k: string]: unknown;
   };
-  TUF_DELEGATION: {
-    [k: string]: unknown;
-  };
-  TUF_EXPIRED: {
-    [k: string]: unknown;
-  };
-  TUF_ROLLBACK: {
-    [k: string]: unknown;
-  };
-  TUF_SIGNATURE: {
-    [k: string]: unknown;
-  };
-  TUF_TARGET_MISMATCH: {
-    [k: string]: unknown;
-  };
-  TUF_THRESHOLD: {
-    [k: string]: unknown;
-  };
+  TUF_DELEGATION: TufDelegation;
+  TUF_EXPIRED: TufExpired;
+  TUF_ROLLBACK: TufRollback;
+  TUF_SIGNATURE: TufSignature;
+  TUF_TARGET_MISMATCH: TufTargetMismatch;
+  TUF_THRESHOLD: TufThreshold;
   TX_SET_ASIDE: {
     [k: string]: unknown;
   };
@@ -1547,6 +1469,16 @@ export interface CommandRetired {
   use: string;
 }
 /**
+ * `COPYLEFT_NOT_ACCEPTED` (8A Task 9b): a plan approved without accepting its copyleft
+ * licence (`spdx`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CopyleftNotAccepted".
+ */
+export interface CopyleftNotAccepted {
+  spdx: string;
+}
+/**
  * `EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step
  * ahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not
  * final: the client stays writable, and its edits that use nothing new are committed at the
@@ -1642,6 +1574,50 @@ export interface LoginPathUnread {
   shell: string;
 }
 /**
+ * `MANIFEST_TOO_LARGE` (8A): the manifest is `bytes` long, over `max` (256 KiB).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ManifestTooLarge".
+ */
+export interface ManifestTooLarge {
+  bytes: number;
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  max: number;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+}
+/**
+ * One violation of a validation report (`fin-plugin-api::Invalid`), carried in `errors` or
+ * `problems`: its code, message and that code's details; `class` is the server's wire stamp
+ * (#323 Task 3b), which reaches nested errors.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ManifestProblem".
+ */
+export interface ManifestProblem {
+  class?: string | null;
+  code: string;
+  details: unknown;
+  message: string;
+}
+/**
+ * `MODEL_LICENCE_REFUSED` (8C Decision 9): a bundled plugin's `model` is licensed `license`,
+ * which is not on the model licence list; `path` points at it in the manifest.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ModelLicenceRefused".
+ */
+export interface ModelLicenceRefused {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  license: string;
+  model: string;
+  path?: string | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+}
+/**
  * `MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its
  * client serve the lease files and listings from a cache longer than the lease's timing allows
  * (cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,
@@ -1659,6 +1635,30 @@ export interface MountCacheUnsafe {
    * The offending options, as the mount table spells them.
    */
   options: string[];
+}
+/**
+ * `PACKAGE_TOO_LARGE` (8A Task 2): the package has `got` of `reason` (bytes, files, …), over
+ * its `limit`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PackageTooLarge".
+ */
+export interface PackageTooLarge {
+  got: number;
+  limit: number;
+  reason: string;
+}
+/**
+ * `PACKAGE_UNSAFE` (8A Task 2): archive `entry` is unsafe for `reason` (a link, an absolute or
+ * escaping name, a device). The entry name can look like a path, so a caller who may not see
+ * locations gets it without.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PackageUnsafe".
+ */
+export interface PackageUnsafe {
+  entry?: string | null;
+  reason: string;
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -1683,6 +1683,63 @@ export interface PendingFull {
    * since the frame of a held queue.
    */
   what: "transactions" | "bytes" | "records";
+}
+/**
+ * `PLAN_EXPIRED` (8A Task 9b): `reason` `missing` (gone, used or never made), `expired` (at
+ * `expiresAt`, Unix ms) or `beforeStart` (made before the server started).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PlanExpired".
+ */
+export interface PlanExpired {
+  expiresAt?: number | null;
+  reason: string;
+}
+/**
+ * `PLUGIN_ALREADY_INSTALLED` (8A Task 9b): the plan's `version` is the `installed` one, or an
+ * update was not asked for; a bundled `id` installed from elsewhere; a refill whose registry
+ * package changed (`reason: treeChanged`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginAlreadyInstalled".
+ */
+export interface PluginAlreadyInstalled {
+  id?: string | null;
+  installed?: string | null;
+  reason?: string | null;
+  version?: string | null;
+}
+/**
+ * `PLUGIN_AUTHORITY_RETIRED` (sp8b Task 7): always `retryable: true`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginAuthorityRetired".
+ */
+export interface PluginAuthorityRetired {
+  retryable: boolean;
+}
+/**
+ * `PLUGIN_BUNDLED` (8A Task 9b): bundled plugin `id` updates with the app and cannot be
+ * removed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginBundled".
+ */
+export interface PluginBundled {
+  id: string;
+}
+/**
+ * `PLUGIN_BUNDLED_MISMATCH` (8A Task 12c): a bundled plugin's files are not what the app was
+ * built with (`reason: treeHash`, at staging), or the bundled `id`'s `version` was revoked for
+ * it (a content read).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginBundledMismatch".
+ */
+export interface PluginBundledMismatch {
+  id?: string | null;
+  reason?: string | null;
+  version?: string | null;
 }
 /**
  * `PLUGIN_COMMAND_RENAMED` (#727, owner decision (a) on #550): a version breaks the alias
@@ -1767,6 +1824,74 @@ export interface RepointedName {
   was: string;
 }
 /**
+ * `PLUGIN_CONTRIBUTION_UNSUPPORTED` (8A Task 3): a contribution `kind` this host does not
+ * consume (`hostApi`, and the `feature` id that would), or a code plugin's `models` in
+ * developer mode (`plugin`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginContributionUnsupported".
+ */
+export interface PluginContributionUnsupported {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  feature?: string | null;
+  hostApi?: string | null;
+  kind: string;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+}
+/**
+ * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is
+ * stopped until its owner enables it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginCrashLoop".
+ */
+export interface PluginCrashLoop {
+  plugin: string;
+}
+/**
+ * `PLUGIN_DISABLED`: plugin `id` (a content read) or `plugin` (a run) is disabled.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginDisabled".
+ */
+export interface PluginDisabled {
+  id?: string | null;
+  plugin?: string | null;
+}
+/**
+ * `PLUGIN_DOWNGRADE_REFUSED` (8A Task 9b): `version` is older than the `installed` one and
+ * the downgrade was not allowed for that exact version; a downgrade of `id` that names no
+ * version (`reason: noVersion`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginDowngradeRefused".
+ */
+export interface PluginDowngradeRefused {
+  id?: string | null;
+  installed?: string | null;
+  reason?: string | null;
+  version?: string | null;
+}
+/**
+ * `PLUGIN_HOST_API` (#428, #742): the package's `hostApi` range (`wanted`) does not admit this
+ * `host`'s API, or it requires feature ids the host lacks (`missing`, sorted). Exactly
+ * `fin-plugin-api::Incompatible`, with the validator's relay keys.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginHostApi".
+ */
+export interface PluginHostApi {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  host: string;
+  missing?: string[] | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  wanted: string;
+}
+/**
  * `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host
  * cannot use, refused before the download; the fix is to update Finisher.
  *
@@ -1787,6 +1912,312 @@ export interface PluginHostTooOld {
    * The version refused.
    */
   version: string;
+}
+/**
+ * `PLUGIN_MANIFEST_INVALID` (8A Tasks 2–3): a manifest or package that breaks a rule, at JSON
+ * pointer `path` for `reason`; the rest name what the rule is about. Every key is optional: the
+ * host's own refusals (a command's args schema that does not compile, a store folder's manifest
+ * gone) carry only some, `fin-node`'s args compile carries none when the schema is not JSON.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginManifestInvalid".
+ */
+export interface PluginManifestInvalid {
+  admits?: string | null;
+  /**
+   * An args or artifact schema's problem: where in the schema (`at`) and which (`problem`).
+   */
+  at?: string | null;
+  bytes?: number | null;
+  /**
+   * The licence's class (`fin-plugin-api::LicenceClass`).
+   */
+  class?: string | null;
+  count?: number | null;
+  dir?: string | null;
+  entry?: string | null;
+  errors?: ManifestProblem[] | null;
+  event?: string | null;
+  feature?: string | null;
+  features?: string[] | null;
+  /**
+   * `metadataMismatch`: the signed field the package disagrees with.
+   */
+  field?: string | null;
+  /**
+   * A package file the rule is about.
+   */
+  file?: string | null;
+  hook?: string | null;
+  /**
+   * Developer mode's `devPublisherRequired`: the id the manifest gives.
+   */
+  id?: string | null;
+  /**
+   * A message key.
+   */
+  key?: string | null;
+  /**
+   * An analyzer's artifact kind.
+   */
+  kind?: string | null;
+  license?: string | null;
+  max?: number | null;
+  model?: string | null;
+  /**
+   * A template, alias or command name.
+   */
+  name?: string | null;
+  /**
+   * `hostApiTooLow`: the host API the features need and the lowest one the range admits.
+   */
+  needs?: string | null;
+  /**
+   * The pointer of the name an alias collides with.
+   */
+  owner?: string | null;
+  /**
+   * A JSON pointer into the manifest (`""`: the manifest itself).
+   */
+  path?: string | null;
+  plugin?: string | null;
+  problem?: string | null;
+  problems?: ManifestProblem[] | null;
+  reason?: string | null;
+  /**
+   * A font catalog that does not merge: the catalog's rule and the entry it is about.
+   */
+  rule?: string | null;
+  sha256?: string | null;
+  /**
+   * `versionMismatch`: the version asked for; the host's refusal: the plugin's version.
+   */
+  version?: string | null;
+}
+/**
+ * `PLUGIN_NODE_VERSION` (#535): the plugin's Node range (`wanted`) does not admit the `node`
+ * this host runs plugins on (`fin-plugin-api::NodeExcluded`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginNodeVersion".
+ */
+export interface PluginNodeVersion {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  node: string;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  wanted: string;
+}
+/**
+ * `PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`
+ * (`version`) in `registryId`, or no trusted `target`; a request names no plugin (`reason`:
+ * `noVia`, `noVersion`, `pluginId`, `notBundled`, or a plugin id's parse error); a plugin's
+ * folder or store package is gone (`plugin`, `reason`: `devDir`, `storeDir`, `manifest`; `path`
+ * for developer mode); a job names a `version` that is not the `installed` one; a command
+ * `name` no enabled plugin serves (`fin` adds the commands or plugin ids `available`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginNotFound".
+ */
+export interface PluginNotFound {
+  available?: string[] | null;
+  id?: string | null;
+  installed?: string | null;
+  name?: string | null;
+  path?: string | null;
+  plugin?: string | null;
+  reason?: string | null;
+  registryId?: string | null;
+  target?: string | null;
+  version?: string | null;
+}
+/**
+ * `PLUGIN_NOT_INSTALLED` (8A Task 9b): nothing installed under `id`, or a removal or content
+ * read whose `reason` (`id`, `version`, `dir`) does not name an installed package.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginNotInstalled".
+ */
+export interface PluginNotInstalled {
+  id?: string | null;
+  reason?: string | null;
+}
+/**
+ * `PLUGIN_PLATFORM` (#481): the package's `platforms` (sorted, once each; a registry's may hold
+ * one this host does not know) do not include this host's `platform`; the host's run of a code
+ * plugin with no executable for it names the `plugin` instead of `platforms`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginPlatform".
+ */
+export interface PluginPlatform {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  platform: string;
+  platforms?: string[] | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+}
+/**
+ * `PLUGIN_REVOKED` (8A Task 9b): a version a signed advisory revoked (`id`, `version`), or a
+ * running plugin stopped for it (`plugin`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginRevoked".
+ */
+export interface PluginRevoked {
+  id?: string | null;
+  plugin?: string | null;
+  version?: string | null;
+}
+/**
+ * `PLUGIN_RUNTIME_UNAVAILABLE`: no runtime for this plugin here. A code plugin (`id`, `kind:
+ * code`) on a server without one; a plugin that is not a code plugin or names a `runtime` this
+ * host does not run (`plugin`, `reason: notCode`); a folder `path` Node's permission flags
+ * cannot take (`reason: pathCharacter`, `runtime: node`); a retired process holding its
+ * temporary directory (`reason: tmpInUse`); a server that serves no plugin calls (`method`) or
+ * commands (`{}`). `fin-plugin test` adds why it cannot start one (`reason`, `need`, `exec`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginRuntimeUnavailable".
+ */
+export interface PluginRuntimeUnavailable {
+  exec?: string | null;
+  id?: string | null;
+  kind?: string | null;
+  method?: string | null;
+  need?: string | null;
+  path?: string | null;
+  plugin?: string | null;
+  reason?: string | null;
+  /**
+   * The manifest's runtime type; `null` when it names none.
+   */
+  runtime?: string | null;
+}
+/**
+ * `PLUGIN_TX_INVALID` (sp8b Task 9): the transaction command `name` returned is refused, with
+ * fin-core's refusals as `problems` (each an error: `{code, message, details}`); inside them,
+ * fin-core's own `PLUGIN_TX_INVALID` names the `reason` (`absolutePath`, `readOnlyCommand`) and
+ * the `op` index, never the path.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginTxInvalid".
+ */
+export interface PluginTxInvalid {
+  name?: string | null;
+  op?: number | null;
+  problems?: TxProblem[] | null;
+  reason?: string | null;
+}
+/**
+ * One of fin-core's refusals of a plugin's transaction: an error, `{code, message, details,
+ * fix?, class?}` (`class`: the server's wire stamp, #323 Task 3b, which reaches nested errors).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TxProblem".
+ */
+export interface TxProblem {
+  class?: string | null;
+  code: string;
+  details?: unknown;
+  fix?: string | null;
+  message: string;
+}
+/**
+ * `REGISTRY_AMBIGUOUS`: several `registries` list plugin `id`, or the `registry` it was
+ * installed from has another root now (`reason: rootChanged`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryAmbiguous".
+ */
+export interface RegistryAmbiguous {
+  id: string;
+  reason?: string | null;
+  registries?: string[] | null;
+  registry?: string | null;
+}
+/**
+ * `REGISTRY_EXISTS`: a registry `id` is added already; the editor's folder holds one (`{}`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryExists".
+ */
+export interface RegistryExists {
+  id?: string | null;
+}
+/**
+ * `REGISTRY_INVALID`: a registry whose metadata or files break a rule, by `reason` (`parse`
+ * of `role`, `tooLarge` over `max` at `path`, `tooManyRoots`, `tooManyDelegations`, `badPath`,
+ * `layout`, `custom` and `package` of `target`, `advisories` of `target` and its `field`,
+ * `config`, `freshness`, `id`, `noRoot`, `rootSha256`, `trustStore`, `inUse` by registry `id`,
+ * …). Every key is optional: `registry.list` names a registry it cannot open with
+ * `{id, code, message}` only, which reads as `{}`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryInvalid".
+ */
+export interface RegistryInvalid {
+  /**
+   * The advisory's field; `null` when the file does not parse.
+   */
+  field?: string | null;
+  id?: string | null;
+  max?: number | null;
+  path?: string | null;
+  reason?: string | null;
+  role?: string | null;
+  target?: string | null;
+}
+/**
+ * `REGISTRY_NOT_FOUND`: no registry `id`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryNotFound".
+ */
+export interface RegistryNotFound {
+  id: string;
+}
+/**
+ * `REGISTRY_STALE` (a warning): `role`'s metadata expired `days` ago, within the relaxed
+ * policy's `maxStaleDays`; in `fin plugin ls`, `plugin`'s `registry` is `days` past its expiry.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryStale".
+ */
+export interface RegistryStale {
+  days: number;
+  maxStaleDays?: number | null;
+  plugin?: string | null;
+  registry?: string | null;
+  role?: string | null;
+}
+/**
+ * `REGISTRY_UNREACHABLE`: the registry's file `path` is missing (`reason: notFound`) or
+ * cannot be read (`reason`: the transport's words).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryUnreachable".
+ */
+export interface RegistryUnreachable {
+  path?: string | null;
+  reason?: string | null;
+  /**
+   * The role being fetched, when a transport error is wrapped in a TUF one
+   * (`fin-registry` `tuf/error.rs` adds it to whatever the inner error maps to).
+   */
+  role?: string | null;
+}
+/**
+ * `REGISTRY_UNTRUSTED`: the root's SHA-256 is `got`, not the pinned `expected`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RegistryUntrusted".
+ */
+export interface RegistryUntrusted {
+  expected: string;
+  got: string;
 }
 /**
  * `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
@@ -1881,6 +2312,104 @@ export interface ServerTooOld {
    * The model schema the server runs.
    */
   serverSchema: number;
+}
+/**
+ * `THIRD_PARTY_CODE_NOT_ACCEPTED` (8A Task 9b): a plan of third-party code that runs
+ * unconfined (`confined: false`) approved without accepting it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ThirdPartyCodeNotAccepted".
+ */
+export interface ThirdPartyCodeNotAccepted {
+  confined: boolean;
+}
+/**
+ * `TOO_MANY_PLANS` (8A Task 9b): the principal's kind may hold `limit` open plans.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TooManyPlans".
+ */
+export interface TooManyPlans {
+  limit: number;
+}
+/**
+ * `TOO_MANY_SUGGESTIONS` (8A Task 12a): the principal's kind may hold `limit` suggestions per
+ * project.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TooManySuggestions".
+ */
+export interface TooManySuggestions {
+  limit: number;
+}
+/**
+ * `TUF_DELEGATION`: delegated `role` breaks the registry's delegation rules, or lists `target`
+ * outside its path.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TufDelegation".
+ */
+export interface TufDelegation {
+  role: string;
+  target?: string | null;
+}
+/**
+ * `TUF_EXPIRED`: `role`'s metadata expired; past the freshness policy, `days` ago (and
+ * `maxStaleDays`, the relaxed policy's allowance).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TufExpired".
+ */
+export interface TufExpired {
+  days?: number | null;
+  maxStaleDays?: number | null;
+  role: string;
+}
+/**
+ * `TUF_ROLLBACK`: `role`'s version `got` is older than the `trusted` one, or not the one its
+ * parent names (`reason: mixAndMatch`); a role the snapshot no longer lists (`reason:
+ * roleMissing`, no versions).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TufRollback".
+ */
+export interface TufRollback {
+  got?: number | null;
+  reason?: string | null;
+  role: string;
+  trusted?: number | null;
+}
+/**
+ * `TUF_SIGNATURE`: `role`'s metadata has no valid signature.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TufSignature".
+ */
+export interface TufSignature {
+  role: string;
+}
+/**
+ * `TUF_TARGET_MISMATCH`: `target` (a metadata file of `role` when the transport found it)
+ * does not match its signed `reason` (`hash`, `length`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TufTargetMismatch".
+ */
+export interface TufTargetMismatch {
+  reason: string;
+  role?: string | null;
+  target?: string | null;
+}
+/**
+ * `TUF_THRESHOLD`: `role` has `valid` valid signatures, `threshold` needed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "TufThreshold".
+ */
+export interface TufThreshold {
+  role: string;
+  threshold: number;
+  valid: number;
 }
 /**
  * `WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller
@@ -1980,6 +2509,10 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const CopyleftNotAcceptedSchema = Schema.Struct({
+  spdx: Schema.String,
+});
+export const copyleftNotAcceptedMatches: Same<typeof CopyleftNotAcceptedSchema.Type, CopyleftNotAccepted> = true;
 export const EditTooNewSchema = Schema.Struct({
   clientSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -2008,6 +2541,32 @@ export const LoginPathUnreadSchema = Schema.Struct({
   shell: Schema.String,
 });
 export const loginPathUnreadMatches: Same<typeof LoginPathUnreadSchema.Type, LoginPathUnread> = true;
+export const ManifestProblemSchema = Schema.Struct({
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.String,
+  details: Schema.Unknown,
+  message: Schema.String,
+});
+export const manifestProblemMatches: Same<typeof ManifestProblemSchema.Type, ManifestProblem> = true;
+export const ManifestTooLargeSchema = Schema.Struct({
+  bytes: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+});
+export const manifestTooLargeMatches: Same<typeof ManifestTooLargeSchema.Type, ManifestTooLarge> = true;
+export const ModelLicenceRefusedSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  license: Schema.String,
+  model: Schema.String,
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+});
+export const modelLicenceRefusedMatches: Same<typeof ModelLicenceRefusedSchema.Type, ModelLicenceRefused> = true;
 export const MountCacheUnsafeSchema = Schema.Struct({
   fsType: Schema.String,
   options: Schema.mutable(Schema.Array(Schema.String)),
@@ -2023,6 +2582,17 @@ export const NameChangeSchema = Schema.Struct({
 export const nameChangeMatches: Same<typeof NameChangeSchema.Type, NameChange> = true;
 export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
 export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
+export const PackageTooLargeSchema = Schema.Struct({
+  got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  reason: Schema.String,
+});
+export const packageTooLargeMatches: Same<typeof PackageTooLargeSchema.Type, PackageTooLarge> = true;
+export const PackageUnsafeSchema = Schema.Struct({
+  entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.String,
+});
+export const packageUnsafeMatches: Same<typeof PackageUnsafeSchema.Type, PackageUnsafe> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -2031,6 +2601,32 @@ export const PendingFullSchema = Schema.Struct({
   what: PendingFullWhatSchema,
 });
 export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;
+export const PlanExpiredSchema = Schema.Struct({
+  expiresAt: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  reason: Schema.String,
+});
+export const planExpiredMatches: Same<typeof PlanExpiredSchema.Type, PlanExpired> = true;
+export const PluginAlreadyInstalledSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  installed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginAlreadyInstalledMatches: Same<typeof PluginAlreadyInstalledSchema.Type, PluginAlreadyInstalled> = true;
+export const PluginAuthorityRetiredSchema = Schema.Struct({
+  retryable: Schema.Boolean,
+});
+export const pluginAuthorityRetiredMatches: Same<typeof PluginAuthorityRetiredSchema.Type, PluginAuthorityRetired> = true;
+export const PluginBundledSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const pluginBundledMatches: Same<typeof PluginBundledSchema.Type, PluginBundled> = true;
+export const PluginBundledMismatchSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginBundledMismatchMatches: Same<typeof PluginBundledMismatchSchema.Type, PluginBundledMismatch> = true;
 export const PluginCommandRenamedSchema = Schema.Struct({
   changes: Schema.mutable(Schema.Array(NameChangeSchema)),
   from: Schema.String,
@@ -2050,12 +2646,195 @@ export const PluginCommandRepointedSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginCommandRepointedMatches: Same<typeof PluginCommandRepointedSchema.Type, PluginCommandRepointed> = true;
+export const PluginContributionUnsupportedSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  feature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hostApi: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.String,
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+});
+export const pluginContributionUnsupportedMatches: Same<typeof PluginContributionUnsupportedSchema.Type, PluginContributionUnsupported> = true;
+export const PluginCrashLoopSchema = Schema.Struct({
+  plugin: Schema.String,
+});
+export const pluginCrashLoopMatches: Same<typeof PluginCrashLoopSchema.Type, PluginCrashLoop> = true;
+export const PluginDisabledSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginDisabledMatches: Same<typeof PluginDisabledSchema.Type, PluginDisabled> = true;
+export const PluginDowngradeRefusedSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  installed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginDowngradeRefusedMatches: Same<typeof PluginDowngradeRefusedSchema.Type, PluginDowngradeRefused> = true;
+export const PluginHostApiSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  host: Schema.String,
+  missing: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  wanted: Schema.String,
+});
+export const pluginHostApiMatches: Same<typeof PluginHostApiSchema.Type, PluginHostApi> = true;
 export const PluginHostTooOldSchema = Schema.Struct({
   id: Schema.String,
   keys: Schema.mutable(Schema.Array(Schema.String)),
   version: Schema.String,
 });
 export const pluginHostTooOldMatches: Same<typeof PluginHostTooOldSchema.Type, PluginHostTooOld> = true;
+export const PluginManifestInvalidSchema = Schema.Struct({
+  admits: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  event: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  feature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  features: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hook: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  license: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  needs: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  owner: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginManifestInvalidMatches: Same<typeof PluginManifestInvalidSchema.Type, PluginManifestInvalid> = true;
+export const PluginNodeVersionSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  node: Schema.String,
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  wanted: Schema.String,
+});
+export const pluginNodeVersionMatches: Same<typeof PluginNodeVersionSchema.Type, PluginNodeVersion> = true;
+export const PluginNotFoundSchema = Schema.Struct({
+  available: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  installed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  registryId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginNotFoundMatches: Same<typeof PluginNotFoundSchema.Type, PluginNotFound> = true;
+export const PluginNotInstalledSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginNotInstalledMatches: Same<typeof PluginNotInstalledSchema.Type, PluginNotInstalled> = true;
+export const PluginPlatformSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  platform: Schema.String,
+  platforms: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+});
+export const pluginPlatformMatches: Same<typeof PluginPlatformSchema.Type, PluginPlatform> = true;
+export const PluginRevokedSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginRevokedMatches: Same<typeof PluginRevokedSchema.Type, PluginRevoked> = true;
+export const PluginRuntimeUnavailableSchema = Schema.Struct({
+  exec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  method: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  need: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  runtime: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginRuntimeUnavailableMatches: Same<typeof PluginRuntimeUnavailableSchema.Type, PluginRuntimeUnavailable> = true;
+export const TxProblemSchema = Schema.Struct({
+  class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  code: Schema.String,
+  details: Schema.optionalKey(Schema.Unknown),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  message: Schema.String,
+});
+export const txProblemMatches: Same<typeof TxProblemSchema.Type, TxProblem> = true;
+export const PluginTxInvalidSchema = Schema.Struct({
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  op: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(TxProblemSchema)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginTxInvalidMatches: Same<typeof PluginTxInvalidSchema.Type, PluginTxInvalid> = true;
+export const RegistryAmbiguousSchema = Schema.Struct({
+  id: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  registries: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  registry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const registryAmbiguousMatches: Same<typeof RegistryAmbiguousSchema.Type, RegistryAmbiguous> = true;
+export const RegistryExistsSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const registryExistsMatches: Same<typeof RegistryExistsSchema.Type, RegistryExists> = true;
+export const RegistryInvalidSchema = Schema.Struct({
+  field: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const registryInvalidMatches: Same<typeof RegistryInvalidSchema.Type, RegistryInvalid> = true;
+export const RegistryNotFoundSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const registryNotFoundMatches: Same<typeof RegistryNotFoundSchema.Type, RegistryNotFound> = true;
+export const RegistryStaleSchema = Schema.Struct({
+  days: Schema.Number.check(Schema.isInt()),
+  maxStaleDays: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  registry: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const registryStaleMatches: Same<typeof RegistryStaleSchema.Type, RegistryStale> = true;
+export const RegistryUnreachableSchema = Schema.Struct({
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const registryUnreachableMatches: Same<typeof RegistryUnreachableSchema.Type, RegistryUnreachable> = true;
+export const RegistryUntrustedSchema = Schema.Struct({
+  expected: Schema.String,
+  got: Schema.String,
+});
+export const registryUntrustedMatches: Same<typeof RegistryUntrustedSchema.Type, RegistryUntrusted> = true;
 export const RevGapSchema = Schema.Struct({
   got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -2083,6 +2862,52 @@ export const ServerTooOldSchema = Schema.Struct({
   serverSchema: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const serverTooOldMatches: Same<typeof ServerTooOldSchema.Type, ServerTooOld> = true;
+export const ThirdPartyCodeNotAcceptedSchema = Schema.Struct({
+  confined: Schema.Boolean,
+});
+export const thirdPartyCodeNotAcceptedMatches: Same<typeof ThirdPartyCodeNotAcceptedSchema.Type, ThirdPartyCodeNotAccepted> = true;
+export const TooManyPlansSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const tooManyPlansMatches: Same<typeof TooManyPlansSchema.Type, TooManyPlans> = true;
+export const TooManySuggestionsSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const tooManySuggestionsMatches: Same<typeof TooManySuggestionsSchema.Type, TooManySuggestions> = true;
+export const TufDelegationSchema = Schema.Struct({
+  role: Schema.String,
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const tufDelegationMatches: Same<typeof TufDelegationSchema.Type, TufDelegation> = true;
+export const TufExpiredSchema = Schema.Struct({
+  days: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  maxStaleDays: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  role: Schema.String,
+});
+export const tufExpiredMatches: Same<typeof TufExpiredSchema.Type, TufExpired> = true;
+export const TufRollbackSchema = Schema.Struct({
+  got: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.String,
+  trusted: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+});
+export const tufRollbackMatches: Same<typeof TufRollbackSchema.Type, TufRollback> = true;
+export const TufSignatureSchema = Schema.Struct({
+  role: Schema.String,
+});
+export const tufSignatureMatches: Same<typeof TufSignatureSchema.Type, TufSignature> = true;
+export const TufTargetMismatchSchema = Schema.Struct({
+  reason: Schema.String,
+  role: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  target: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const tufTargetMismatchMatches: Same<typeof TufTargetMismatchSchema.Type, TufTargetMismatch> = true;
+export const TufThresholdSchema = Schema.Struct({
+  role: Schema.String,
+  threshold: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  valid: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const tufThresholdMatches: Same<typeof TufThresholdSchema.Type, TufThreshold> = true;
 export const WordRangeInvalidSchema = Schema.Struct({
   candidates: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   clip: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -2106,20 +2931,59 @@ export const ERROR_DETAILS_SCHEMA = {
   ASSET_HASH_MISSING: AssetHashMissingSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
+  COPYLEFT_NOT_ACCEPTED: CopyleftNotAcceptedSchema,
   EDIT_TOO_NEW: EditTooNewSchema,
   FONT_MISSING: FontMissingSchema,
   JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LOGIN_PATH_UNREAD: LoginPathUnreadSchema,
+  MANIFEST_TOO_LARGE: ManifestTooLargeSchema,
+  MODEL_LICENCE_REFUSED: ModelLicenceRefusedSchema,
   MOUNT_CACHE_UNSAFE: MountCacheUnsafeSchema,
+  PACKAGE_TOO_LARGE: PackageTooLargeSchema,
+  PACKAGE_UNSAFE: PackageUnsafeSchema,
   PENDING_FULL: PendingFullSchema,
+  PLAN_EXPIRED: PlanExpiredSchema,
+  PLUGIN_ALREADY_INSTALLED: PluginAlreadyInstalledSchema,
+  PLUGIN_AUTHORITY_RETIRED: PluginAuthorityRetiredSchema,
+  PLUGIN_BUNDLED: PluginBundledSchema,
+  PLUGIN_BUNDLED_MISMATCH: PluginBundledMismatchSchema,
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,
+  PLUGIN_CONTRIBUTION_UNSUPPORTED: PluginContributionUnsupportedSchema,
+  PLUGIN_CRASH_LOOP: PluginCrashLoopSchema,
+  PLUGIN_DISABLED: PluginDisabledSchema,
+  PLUGIN_DOWNGRADE_REFUSED: PluginDowngradeRefusedSchema,
+  PLUGIN_HOST_API: PluginHostApiSchema,
   PLUGIN_HOST_TOO_OLD: PluginHostTooOldSchema,
+  PLUGIN_MANIFEST_INVALID: PluginManifestInvalidSchema,
+  PLUGIN_NODE_VERSION: PluginNodeVersionSchema,
+  PLUGIN_NOT_FOUND: PluginNotFoundSchema,
+  PLUGIN_NOT_INSTALLED: PluginNotInstalledSchema,
+  PLUGIN_PLATFORM: PluginPlatformSchema,
+  PLUGIN_REVOKED: PluginRevokedSchema,
+  PLUGIN_RUNTIME_UNAVAILABLE: PluginRuntimeUnavailableSchema,
+  PLUGIN_TX_INVALID: PluginTxInvalidSchema,
+  REGISTRY_AMBIGUOUS: RegistryAmbiguousSchema,
+  REGISTRY_EXISTS: RegistryExistsSchema,
+  REGISTRY_INVALID: RegistryInvalidSchema,
+  REGISTRY_NOT_FOUND: RegistryNotFoundSchema,
+  REGISTRY_STALE: RegistryStaleSchema,
+  REGISTRY_UNREACHABLE: RegistryUnreachableSchema,
+  REGISTRY_UNTRUSTED: RegistryUntrustedSchema,
   REV_GAP: RevGapSchema,
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
   SERVER_TOO_OLD: ServerTooOldSchema,
+  THIRD_PARTY_CODE_NOT_ACCEPTED: ThirdPartyCodeNotAcceptedSchema,
+  TOO_MANY_PLANS: TooManyPlansSchema,
+  TOO_MANY_SUGGESTIONS: TooManySuggestionsSchema,
+  TUF_DELEGATION: TufDelegationSchema,
+  TUF_EXPIRED: TufExpiredSchema,
+  TUF_ROLLBACK: TufRollbackSchema,
+  TUF_SIGNATURE: TufSignatureSchema,
+  TUF_TARGET_MISMATCH: TufTargetMismatchSchema,
+  TUF_THRESHOLD: TufThresholdSchema,
   WORD_RANGE_INVALID: WordRangeInvalidSchema,
 } as const;

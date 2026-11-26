@@ -57,6 +57,12 @@ export function storeDirOf(serverData: string, row: Pick<InstalledFull, "id" | "
   return join(serverData, "plugins", ...parts);
 }
 
+/** A manifest runtime's `type` as `PLUGIN_RUNTIME_UNAVAILABLE` names it: `null` when it names none as text. */
+function runtimeType(rt: unknown): string | null {
+  const t = (rt as { type?: unknown } | undefined)?.type;
+  return typeof t === "string" ? t : null;
+}
+
 /** A package path (`/`-separated, relative, no `.`/`..` part) inside `dir`. */
 function inPackage(dir: string, path: string, plugin: string): string {
   const parts = path.split("/");
@@ -130,5 +136,5 @@ export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, dat
     const main = inPackage(storeDir, rt.main, id);
     return { row, storeDir, runtime: "node", path: deps.execPath ?? process.execPath, args: nodeArgs({ pluginDir: storeDir, main, tmp, ...(data === undefined ? {} : { data }) }) };
   }
-  throw finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} has no runtime this host runs`, { plugin: id, runtime: (rt as { type?: unknown } | undefined)?.type ?? null });
+  throw finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} has no runtime this host runs`, { plugin: id, runtime: runtimeType(rt) });
 }
