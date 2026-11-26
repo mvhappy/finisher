@@ -3,7 +3,7 @@
 //! matte time) is drawn by the GPU compositor within T1 of the CPU reference over the same
 //! pictures and matte; the matte's file gone draws the clip unmasked with a drawn
 //! `MATTE_MISSING` skip.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

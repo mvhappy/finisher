@@ -193,7 +193,7 @@ fn lexical(p: &Path) -> Result<Vec<String>, Option<&'static str>> {
 /// name that is not there (or a link that leads nowhere) is looked up in the resolved
 /// directory, where a dangling link is [`LINK`] and a stub can be told from nothing. Callers
 /// have set the dataless policy first ([`deny_dataless`]).
-// The one place an original's path is resolved with `std::fs` (`scripts/clippy-allow.json`):
+// The one place an original's path is resolved with `std::fs` (`clippy-allow.json`):
 // an absolute original is the user's file wherever it is, and its content is checked through
 // the handle opened below the resolved directory.
 #[allow(clippy::disallowed_methods)]

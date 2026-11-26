@@ -6,7 +6,7 @@
 //! with a notice too, unless `FIN_REQUIRE_CGROUP=1` (CI) makes that a failure.
 
 // Tests drive the host and inspect job directories and process state by path; none is a
-// library reader (`scripts/clippy-allow.json`).
+// library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(target_os = "linux")]
 

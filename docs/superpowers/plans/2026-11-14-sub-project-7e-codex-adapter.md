@@ -366,7 +366,7 @@ Detection = `codexBinary()`, `--version` parsed `^codex-cli (\d+\.\d+\.\d+)$` (0
 
 ### Task 18: e2e `codex` scenario — tier: sonnet — 7E-3, after Tasks 10–16
 
-**Files:** Create `scripts/e2e/codex.mjs` (+ `codex-lib.mjs`, reusing `claude-lib.mjs`'s helpers by import). Modify `scripts/e2e.mjs`.
+**Files:** Create `scripts/e2e/codex.mjs` (+ `codex-lib.mjs`, reusing `claude-lib.mjs`'s helpers by import); `codex.mjs` declares `export const SCENARIO = {...}` (#230 Task 9: `scripts/e2e.mjs` lists no scenario).
 
 - [ ] **Step 1: Write the scenario** (release `finisherd` and `fin`, `fake-codex` as `FIN_CODEX_BIN`, from the console): `finisherd agent providers` shows Codex bundled, pinned and signed in; `provider signin codex` prints and runs nothing; a person adds `ask tool:Bash(curl *)` and starts an `editor` session on `codex`; the fake edits through `fin` via `shell` (exact attribution on the commit), patches a workspace file, asks for `curl`, the person answers, the call runs; a steer joins; an interrupt; `finisherd` restarted mid-shell and the session resumed with no repeated commit; a rollback to run 1 reverts the thread; an account change refuses the next start until confirmed; a budget stop opens an approval; the session ends and the credential is revoked. On Linux again under the launcher.
 - [ ] **Step 2: Run** `rtk pnpm e2e` → PASS. **Commit** `test(e2e): Codex sessions`.

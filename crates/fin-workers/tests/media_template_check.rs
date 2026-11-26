@@ -6,7 +6,7 @@
 //! warm worker refuses the kind; the worker exits after its one job (the throwaway worker of
 //! spec §11.1). With `test-hooks`, a marker in the template's JSON makes the check crash or hang,
 //! the ends finisherd maps to `TEMPLATE_INVALID {reason: crashed|hung}`.
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod support;

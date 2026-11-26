@@ -3,7 +3,7 @@
 //! failed decode is a skip with its code, the decoder's class is checked, cancel stops it, and
 //! the packets are muxed beside the frames in time order, again in full when the video restarts
 //! on another encoder.
-// The scratch file is checked by path (`scripts/clippy-allow.json`).
+// The scratch file is checked by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::io::Write;

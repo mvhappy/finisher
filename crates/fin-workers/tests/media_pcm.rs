@@ -3,7 +3,7 @@
 //! entries, the feed equal to an independent decode → canonical → resample, mono kept as one
 //! channel, the key the worker recomputes, a worker death mid-entry retried byte for byte, and
 //! the typed refusals. Fixtures are synthetic WAV files written at test time.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

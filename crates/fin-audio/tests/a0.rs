@@ -37,7 +37,7 @@
 //! runner needs only `--dir .`. A panic aborts on wasm32-wasip1, so the harness shows its
 //! message only with `-- --nocapture` (which CI passes).
 
-// Reads the committed corpus files by path (`scripts/clippy-allow.json`).
+// Reads the committed corpus files by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

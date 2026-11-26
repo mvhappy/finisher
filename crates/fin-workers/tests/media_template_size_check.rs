@@ -5,7 +5,7 @@
 //! kind, other bytes are `JOB_INPUT_INVALID`, a side that is no class `JOB_PARAMS_INVALID`. The
 //! worker's address space is the class's (`template_size_limits`), and a plan past the frame's
 //! budget is `MEDIA_LIMIT` (finisherd: `TEMPLATE_INVALID {reason: memory}`).
-// Tests build fixtures by path (`scripts/clippy-allow.json`).
+// Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod support;

@@ -1,5 +1,5 @@
 //! Helpers of the Windows source, opener and Cloud Files tests (plan 5D Task 3).
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![allow(dead_code)]
 

@@ -1,7 +1,7 @@
 //! The Windows source (plan 5D Task 3, Decisions 7, 8, 10, 15, 17): listings from directory
 //! handles, the fallback chain, reparse points, names Win32 would rewrite, long paths, and
 //! volume identity.
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(windows)]
 

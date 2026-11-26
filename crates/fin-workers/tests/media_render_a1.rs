@@ -21,7 +21,7 @@
 //!
 //! The 10 min A/V range also runs only with `FIN_LONG_TESTS=1`; without it the same check runs
 //! over three pairs in 6 s. Each row prints its measurements (`A1 <row>: …`).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

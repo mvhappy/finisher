@@ -51,6 +51,13 @@ async function failure(call, code) {
   throw new Error(`expected ${code}, but the call succeeded`);
 }
 
+// The "plugins" scenario (scripts/e2e/plugins*.mjs) drives the plugin lifecycle end to end with
+// `fin-plugin`-built registries (a plain folder and a git clone the run resets): the console adds
+// them by their root's hash, a person installs, `fin` and agents are refused, packs, fonts and
+// code plugins, widening updates, advisories, a `TUF_ROLLBACK`, trust kept on removal, the bundled
+// pack's owner switch across tampering, the journal's free-text grep and each step's audit row.
+export const SCENARIO = { order: 60 };
+
 export async function run() {
   const started = Date.now();
   const saved = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));

@@ -6,7 +6,7 @@
 //! that reads a less-trusted process's bytes). End to end: the test producer's chunks, encoded,
 //! mask a clip in `media.look` within T1 of the CPU reference (GPU; skipped without an adapter,
 //! failed with `FIN_REQUIRE_GPU=1`).
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

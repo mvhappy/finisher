@@ -1,5 +1,5 @@
 //! The safe opener on Windows (plan 5D Task 3, Decision 19).
-// Tests build and inspect trees by path; never a library reader (`scripts/clippy-allow.json`).
+// Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(windows)]
 

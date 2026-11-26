@@ -186,7 +186,7 @@ fn location_of(
 
 /// A directory here, no link followed at its last segment (the cache's and the server's own
 /// folders above it are the host's).
-#[allow(clippy::disallowed_methods)] // the host's own folders (`scripts/clippy-allow.json`)
+#[allow(clippy::disallowed_methods)] // the host's own folders (`clippy-allow.json`)
 fn is_dir(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
 }

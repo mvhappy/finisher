@@ -4,7 +4,7 @@
 //! with `FIN_TEST_FAKE_DECODER=videotoolbox:av1` has a VideoToolbox-named AV1 decoder first that
 //! opens but fails every packet, on any machine (deterministic: no Mac or AV1 hardware needed);
 //! the report would have dropped it, and a job told to avoid it decodes with dav1d.
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

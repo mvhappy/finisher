@@ -1,5 +1,5 @@
 //! `sources.rs`'s unit tests.
-// Canonicalises a temporary directory (`scripts/clippy-allow.json`).
+// Canonicalises a temporary directory (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 use super::*;

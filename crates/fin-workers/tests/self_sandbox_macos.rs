@@ -4,7 +4,7 @@
 //! observed `EPERM` (a job error quoting the OS's "Operation not permitted"), never an absence
 //! of output, and each has an unsandboxed control.
 #![cfg(target_os = "macos")]
-// Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
 mod media_support;

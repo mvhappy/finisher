@@ -56,7 +56,7 @@ fn os_build() -> Option<String> {
 
 #[cfg(target_os = "linux")]
 fn os_build() -> Option<String> {
-    // OS files, never a library or project path (`scripts/clippy-allow.json`).
+    // OS files, never a library or project path (`clippy-allow.json`).
     #[allow(clippy::disallowed_methods)]
     let read = |name: &str| std::fs::read_to_string(format!("/proc/sys/kernel/{name}")).ok();
     let (release, version) = (read("osrelease")?, read("version")?);
