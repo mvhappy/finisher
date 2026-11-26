@@ -444,3 +444,29 @@ fn a_batch_names_an_earlier_lines_preset_copy_by_its_placeholder() {
         }
     }
 }
+
+/// #670: `style add --from` naming a style an earlier line of the batch added commits that
+/// line's placeholder, never the working id the builder's `MemIds` guessed for it.
+#[test]
+fn a_batch_style_add_from_an_earlier_line_names_its_placeholder() {
+    let backend = Recording::blank();
+    let ops = batch_ops(
+        &backend,
+        &[
+            &["style", "add", "--name", "A"],
+            &["style", "add", "--name", "B", "--from", "$style1"],
+        ],
+    );
+    let adds: Vec<_> = ops
+        .iter()
+        .filter_map(|op| match op {
+            fin_core::Op::StyleAdd(s) => Some((s.id.as_str(), s.from.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        adds,
+        [("$style1", None), ("$style2", Some("$style1"))],
+        "{ops:#?}"
+    );
+}
