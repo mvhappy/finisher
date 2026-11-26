@@ -857,53 +857,53 @@ const ADDED: &[&str] = &[
 /// stable-keyframe-ids bump), 0006 (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the
 /// model-v6 bump), 0009 (the model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's
 /// namespaces), 0012 (the model-v9 bump), 0013 (U2 stage 2), 0014 (#639), 0015 (the
-/// model-v11 bump) and 0016 (U2 stage 3) are frozen: on the 4B fixture (a v2 database) they add the `drops` table and index, the `id_counters` table, the `txs_newer` index and `lease_branches`,
-/// and change nothing else.
+/// model-v11 bump) and 0016 (U2 stage 3) are frozen: on the 4B fixture (a v2 database) they
+/// add exactly the tables and indexes in `ADDED` and change nothing else.
 #[test]
-fn migrations_0003_to_0013_are_frozen() {
+fn migrations_0003_to_0016_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4b(tmp.path());
     assert_frozen_from(&data, &folder, 2, ADDED);
 }
 
-/// Migrations 0004 to 0013 are frozen: on the 4C fixture (a v3 database) they add the
-/// `drops` table and index and the `id_counters` table, and change nothing else.
+/// Migrations 0004 to 0016 are frozen: on the 4C fixture (a v3 database) they add exactly
+/// the tables and indexes in `ADDED` and change nothing else.
 #[test]
-fn migrations_0004_to_0013_are_frozen() {
+fn migrations_0004_to_0016_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
     let (data, folder) = integration_support::fixture_4c(tmp.path());
     assert_frozen_from(&data, &folder, 3, ADDED);
 }
 
-/// Migrations 0005 to 0013: a 5E database (version 4) becomes version 16 with only the
+/// Migrations 0005 to 0016: a 5E database (version 4) becomes version 16 with only the
 /// version keys changed.
 #[test]
 fn migration_0005_from_a_v4_database() {
     bump_only_from(4);
 }
 
-/// Migrations 0006 to 0013 (spec §5.13): a keyframe-ids database (version 5) becomes version
+/// Migrations 0006 to 0016 (spec §5.13): a keyframe-ids database (version 5) becomes version
 /// 16 with only the version keys changed.
 #[test]
 fn migration_0006_from_a_v5_database() {
     bump_only_from(5);
 }
 
-/// Migrations 0007 to 0013 (plan 6B-1 Task 11): a model-v4 database (version 6) becomes
+/// Migrations 0007 to 0016 (plan 6B-1 Task 11): a model-v4 database (version 6) becomes
 /// version 16 with only the version keys changed.
 #[test]
 fn migration_0007_from_a_v6_database() {
     bump_only_from(6);
 }
 
-/// Migrations 0008 to 0013 (plan 6C Task 5): a model-v5 database (version 7) becomes version
+/// Migrations 0008 to 0016 (plan 6C Task 5): a model-v5 database (version 7) becomes version
 /// 16 with only the version keys changed.
 #[test]
 fn migration_0008_from_a_v7_database() {
     bump_only_from(7);
 }
 
-/// Migrations 0009 to 0013 (plan 6D Task 4): a model-v6 database (version 8) becomes version
+/// Migrations 0009 to 0016 (plan 6D Task 4): a model-v6 database (version 8) becomes version
 /// 16 with only the version keys changed (a database with `id_counters` already, as a fresh one
 /// has it).
 #[test]
@@ -911,21 +911,21 @@ fn migration_0009_from_a_v8_database() {
     bump_only_from(8);
 }
 
-/// Migrations 0010 to 0013 (plan 7G Task 9, version only): a model-v7 database (version 9)
+/// Migrations 0010 to 0016 (plan 7G Task 9, version only): a model-v7 database (version 9)
 /// becomes version 16 with only the version keys changed.
 #[test]
 fn migration_0010_from_a_v9_database() {
     bump_only_from(9);
 }
 
-/// Migrations 0011 to 0013 (U2 stage 1, spec 4 §4.9.5): an `asset.update` database (version
+/// Migrations 0011 to 0016 (U2 stage 1, spec 4 §4.9.5): an `asset.update` database (version
 /// 10) becomes version 16.
 #[test]
 fn migration_0011_from_a_v10_database() {
     bump_only_from(10);
 }
 
-/// Migrations 0012 and 0013 (plan arch-schema9 Task 8): a model-v8 database (version 11)
+/// Migrations 0012 to 0016 (plan arch-schema9 Task 8): a model-v8 database (version 11)
 /// becomes version 16 with only the version keys changed (a fresh database has `txs_newer`).
 #[test]
 fn migration_0012_from_a_v11_database() {

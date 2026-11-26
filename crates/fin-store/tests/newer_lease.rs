@@ -177,9 +177,10 @@ fn newer_segment_lets_go_of_the_lease() {
 
 /// U2 stage 3 (spec §4.9.5): a stage-2 build (project file 3) meets the project file this
 /// build writes as `NEWER_FORMAT`, so it follows the folder and never takes its root
-/// `lease.json` beside a branch lease. Over the exact bytes written: stage 2's rule
-/// (`ProjectFile::is_newer` at its `FORMAT_VERSION` 3) is `minReaderVersion > 3`, and a
-/// `NEWER_FORMAT` project is never leased (`newer.rs`, as this file's other tests show).
+/// `lease.json` beside a branch lease. Checked on the project file this build writes with a copy
+/// of stage 2's rule (`ProjectFile::is_newer` at its `FORMAT_VERSION` 3: `minReaderVersion > 3`;
+/// format 4 adds no field), and a `NEWER_FORMAT` project is never leased (`newer.rs`, as this
+/// file's other tests show).
 #[test]
 fn a_stage_2_build_meets_project_file_4_as_newer() {
     const STAGE_2_FORMAT_VERSION: u64 = 3;

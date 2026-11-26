@@ -151,6 +151,15 @@ fn u2s2_opens_old_layout_with_its_expected_state() {
     assert!(reasons.contains(&"SUPERSEDED"), "{reasons:?}");
     assert!(reasons.contains(&"ORPHANED"), "{reasons:?}");
     assert!(!got["dropped"].as_array().unwrap().is_empty());
+    // The project's reason comes before every branch's own (`handed`'s `REMOTE_OWNER`).
+    for v in index {
+        let id = v["id"].as_str().unwrap();
+        assert_eq!(
+            store.read_only_for(id),
+            Some(ReadOnlyReason::OldLayout),
+            "{id}"
+        );
+    }
     assert_eq!(got["verify"]["ok"], true);
     // Read-only: a commit on `main` is refused, and nothing in the folder changes.
     let asset = asset_id(&store);
