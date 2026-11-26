@@ -405,7 +405,7 @@ fn intervening_removal_inside_a_pair_stays_removed() {
 }
 
 #[test]
-fn later_map_removal_without_a_counterpart_stays_removed() {
+fn later_map_removal_off_the_inverse_insert_stays_removed() {
     // Our op re-run at the head also removes [12, 16) on t1, where its inverse inserted nothing
     // (a link group the head has): content our op's frame had, so 15 is lost.
     let maps = vec![
@@ -420,7 +420,7 @@ fn later_map_removal_without_a_counterpart_stays_removed() {
         );
         assert_eq!(m.map("t2", q(2), Assoc::After), Ok(q(2)));
     }
-    // Nor a removal larger than the insert it mirrors (11 is 15 through the inverse).
+    // A removal larger than the inverse inserted also loses 11 (15 through the inverse).
     let maps = vec![
         step(&[("t1", 4, -4)]).invert().unwrap(),
         StepMap::default(),
