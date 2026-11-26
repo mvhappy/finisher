@@ -233,9 +233,11 @@ const fn animation_name(a: CaptionAnimation) -> &'static str {
 }
 
 fn unknown(path: &str) -> CoreError {
-    CoreError::new("PARAM_UNKNOWN", format!("a style has no parameter {path}"))
-        .with_details(json!({ "path": path, "scope": "style", "alternatives": [] }))
-        .with_fix("fin schema param --scope style lists every path")
+    crate::params::spec_only(
+        CoreError::new("PARAM_UNKNOWN", format!("a style has no parameter {path}"))
+            .with_details(json!({ "path": path, "scope": "style", "alternatives": [] }))
+            .with_fix("fin schema param --scope style lists every path"),
+    )
 }
 
 const fn align_name(a: Align) -> &'static str {

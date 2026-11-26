@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use fin_core::events::Code;
 use fin_core::events::names::EVAL_KEYS;
-use fin_core::{CoreError, Op, Project, Rational};
+use fin_core::{CoreError, Project, Rational};
 use fin_journal::Metric;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -131,18 +131,20 @@ fn eval(store: &Shared, call: Call) -> Result<Reply> {
             let plan = fin_core::eval::eval_audio(&project, &timeline, from, to).map_err(reject)?;
             Ok(Reply::Json(encode(&plan)?))
         }
-        Call::FontsPlan { branch, ops_json } => {
-            let ops: Vec<Op> = serde_json::from_str(&ops_json).map_err(|e| {
-                reject(
-                    CoreError::new("INVALID_OP", format!("ops do not decode: {e}"))
-                        .with_details(json!({ "reason": e.to_string() }))
-                        .with_fix("send the ops of the tx about to be committed"),
-                )
-            })?;
+        Call::FontsPlan {
+            branch,
+            ops_json,
+            schema_version,
+            min_schema_version,
+        } => {
+            // The tx's ops as `tx.commit` would read them: a client a step ahead gets the same
+            // strict read and the same `EDIT_TOO_NEW` here as at the commit (#720).
+            let (ops, ahead) =
+                crate::tx_input::parse_ops(&ops_json, schema_version, min_schema_version)?;
             let (_, project) = head(store, &branch)?;
             let manager = store.fonts.manager();
-            let planned =
-                fin_fonts::plan::plan_pins(&project, &ops, &manager.catalog()).map_err(reject)?;
+            let planned = fin_fonts::plan::plan_pins(&project, &ops, &manager.catalog())
+                .map_err(|e| reject(crate::tx_input::at_apply(ahead, e)))?;
             // Decision 34: planned files are fetched at once (in the background).
             let value = serde_json::to_value(&planned).unwrap_or(Value::Null);
             manager.request(planned_shas(&value).into_iter());
@@ -208,8 +210,21 @@ impl Engine {
 
     /// Resolves to the `FontsPlan` JSON (`{ops, notes}`) for the ops (JSON array) about to be
     /// committed on `branch`: the `font.pin` ops to prepend. Planned files are fetched.
+    /// `schemaVersion` and `minSchemaVersion`: the tx's, when the client sends them (#720): ops
+    /// of a client one additive step ahead are read as `commit` reads its tx.
     #[napi(catch_unwind)]
-    pub fn fonts_plan(&self, branch: String, ops_json: String) -> AsyncTask<StoreTask> {
-        self.task(Call::FontsPlan { branch, ops_json })
+    pub fn fonts_plan(
+        &self,
+        branch: String,
+        ops_json: String,
+        schema_version: Option<u32>,
+        min_schema_version: Option<u32>,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::FontsPlan {
+            branch,
+            ops_json,
+            schema_version,
+            min_schema_version,
+        })
     }
 }

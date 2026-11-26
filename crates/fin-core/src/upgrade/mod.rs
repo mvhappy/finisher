@@ -31,6 +31,7 @@
 //! Stored diffs (`txs.diff`) are not versioned themselves: [`upcast_diff`] reads their shape
 //! (plan 4C Decision 5, [`diff_v1`]).
 
+mod ahead;
 pub mod client_ops;
 mod client_ops_v8;
 mod committed;
@@ -57,6 +58,7 @@ mod tolerant;
 
 use serde_json::{Value, json};
 
+pub use ahead::{SPEC_ONLY_CODES, accept_ahead, edit_too_new, too_new_at_apply};
 pub use committed::upcast_committed;
 pub use floor::{
     RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format, served_floor, served_project,

@@ -78,6 +78,7 @@ impl Backend for Scripted {
             rev: 1,
             project: new_project("p".into(), "P".into(), rate)?,
             generation: None,
+            served_schema: None,
         })
     }
     fn commit(

@@ -58,6 +58,7 @@
 mod acquire;
 pub mod authority;
 pub mod beat;
+pub mod branch;
 pub mod claim;
 pub mod clock;
 mod fence;
@@ -266,7 +267,7 @@ impl Lease {
         previous: Previous,
         server_lock: Option<server_lock::Held>,
     ) -> Lease {
-        let (key, acquired) = registry::started(dir, server_id, &record);
+        let (key, acquired) = registry::started(dir, None, server_id, record.epoch);
         let inner = Arc::new(Inner {
             dir: dir.to_path_buf(),
             acquired,

@@ -38,7 +38,8 @@ mod style;
 
 pub use access::{get, set};
 pub(crate) use check::fill as fill_fix;
-pub use check::{check_range, check_shape, validate};
+pub use check::{SPEC_ONLY, check_range, check_shape, validate};
+pub(crate) use check::{not_spec_only, spec_only};
 pub(crate) use effects::of as effect_specs;
 pub use effects::{EffectDomain, effect_domain, effect_kinds};
 pub use item::slot_spec;

@@ -7,12 +7,15 @@
 //!   `bindings` beside it, as a stored record holds them; no step may change them.
 //! - **The diff** is not versioned: [`super::upcast_diff`] reads its shape, with the intent's
 //!   ops as served.
+//! - **The floor** (`minSchemaVersion`) is the one beside the tx's new version
+//!   ([`super::floor_for`]), as the client's own store would hold the record; the served one was
+//!   the older version's.
 //! - A version with no path up is `SCHEMA_VERSION` naming both (`schemaVersion`,
 //!   `supported`); one above this code is not for here (the tolerant reader's).
 
 use serde_json::{Value, json};
 
-use super::{RECORD_STEPS, upcast, upcast_diff};
+use super::{RECORD_STEPS, floor_for, upcast, upcast_diff};
 use crate::error::CoreError;
 use crate::model::SCHEMA_VERSION;
 use crate::record::invalid_format;
@@ -50,6 +53,7 @@ pub fn upcast_committed(mut item: Value) -> Result<CommittedTx, CoreError> {
     let mut committed: CommittedTx =
         serde_json::from_value(item).map_err(|e| invalid_format(what, e))?;
     committed.diff = diff;
+    committed.min_schema_version = floor_for(SCHEMA_VERSION);
     Ok(committed)
 }
 
@@ -77,6 +81,18 @@ mod tests {
         assert_eq!(c.tx.schema_version, SCHEMA_VERSION);
         assert_eq!(c.rev, 3);
         assert_eq!(c.bindings.get("$m").map(String::as_str), Some("m1"));
+    }
+
+    /// The served floor was the older version's; the upcast record carries this version's, as
+    /// this code would write it beside a tx at `SCHEMA_VERSION`.
+    #[test]
+    fn an_older_items_floor_is_restamped_for_this_version() {
+        let mut served = item(SCHEMA_VERSION - 1);
+        served["minSchemaVersion"] = json!(1);
+        let c = upcast_committed(served).unwrap();
+        assert_eq!(c.min_schema_version, floor_for(SCHEMA_VERSION));
+        let c = upcast_committed(item(SCHEMA_VERSION - 1)).unwrap();
+        assert_eq!(c.min_schema_version, floor_for(SCHEMA_VERSION));
     }
 
     #[test]

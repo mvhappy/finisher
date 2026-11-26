@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::model::{Marker, ParamValue, Resolution, Timeline, Track};
 use crate::params::access::{boolean, number, rational, text, time, vec2, wrong};
-use crate::params::check::unknown;
+use crate::params::check::{spec_only, unknown};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
 use crate::time::Rational;
 
@@ -158,21 +158,23 @@ pub(super) fn find(
         return Ok(s);
     }
     let candidates: Vec<String> = list.iter().map(|s| s.path.to_string()).collect();
-    Err(unknown(
+    Err(spec_only(unknown(
         format!("a {scope} has no parameter {path}"),
         path,
         json!({ "scope": scope }),
         &candidates,
-    ))
+    )))
 }
 
 fn missing(scope: &str, path: &str) -> CoreError {
-    CoreError::new(
-        "PARAM_UNKNOWN",
-        format!("a {scope} has no parameter {path}"),
+    spec_only(
+        CoreError::new(
+            "PARAM_UNKNOWN",
+            format!("a {scope} has no parameter {path}"),
+        )
+        .with_details(json!({ "path": path, "scope": scope, "alternatives": [] }))
+        .with_fix("fin schema param lists every path"),
     )
-    .with_details(json!({ "path": path, "scope": scope, "alternatives": [] }))
-    .with_fix("fin schema param lists every path")
 }
 
 /// `name` has no default to reset to.

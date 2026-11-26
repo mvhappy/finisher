@@ -84,7 +84,7 @@ pub(crate) use check::damaged;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use files::fail_next_rebuild_swap_for_test;
 pub use live::{Built, RebuildCancel, SeedRebuild, SeedRebuildOutcome};
-pub(crate) use live::{Commits, watch_commits};
+pub(crate) use live::{Commits, restore_rows_pending, rows_pending, watch_commits};
 pub(crate) use salvage::{incomplete, set_incomplete};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use store::fail_next_rebuild_reconnect_for_test;

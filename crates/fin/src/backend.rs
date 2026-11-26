@@ -6,9 +6,9 @@
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
-use fin_core::{CommittedTx, CoreError, Op, Project, Rational, Tx};
+use fin_core::{CommittedTx, CoreError, Op, Rational, Tx};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::client::Client;
@@ -26,29 +26,11 @@ use hooks::read_hook;
 pub use hooks::test_hook;
 #[path = "backend_plan.rs"]
 mod plan;
-pub use plan::{DEDUPED_CAPABILITY, DRY_RUN_CAPABILITY, ServerPlan};
+pub use plan::{
+    CommitOpts, DEDUPED_CAPABILITY, DRY_RUN_CAPABILITY, ServerPlan, Snapshot, send_floor,
+};
 
 const PROJECT_FILE: &str = "finisher.project.json";
-
-/// A project at a revision. `generation` (`{incarnation, n}`, read together with `rev`) is
-/// sent back with the commit, so a branch rewound or a database rebuilt in between refuses it
-/// with `HISTORY_REWOUND` instead of rebasing it over a history this command never saw.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub rev: u64,
-    pub project: Project,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generation: Option<Value>,
-}
-
-/// How a commit is sent, beyond the tx: `expect_rev`, the branch head the edits were written
-/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`); `seen_generation`, the
-/// generation `tx.seenRev` was read at (`seenGeneration`, arch D41, `seen::write`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommitOpts {
-    pub expect_rev: Option<u64>,
-    pub seen_generation: Option<Value>,
-}
 
 /// What became of a tx id (`tx.get`).
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +130,15 @@ pub trait Backend {
     }
     /// The font pins the server plans for `ops` on `branch` (`fonts.plan`). It never alters
     /// the tx: the client prepends what it answers.
-    fn fonts_plan(&self, _branch: &str, _ops: &[Op]) -> Result<FontPlan, CoreError> {
+    /// `floor`: the floor sent beside this build's tx to a server behind it (#720,
+    /// [`CommitOpts::min_schema_version`]), sent with this build's `schemaVersion` so the server
+    /// reads the ops as it will the tx.
+    fn fonts_plan(
+        &self,
+        _branch: &str,
+        _ops: &[Op],
+        _floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
         Ok(FontPlan::default())
     }
     /// A server-level RPC (`fonts.catalog`, `fonts.status`): no project needed. Offline it is
@@ -379,10 +369,11 @@ struct ProjectRef {
 impl Backend for Online {
     fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
         let project_id = self.project_ref()?;
-        self.call_as(
+        let v = self.call(
             "snapshot.get",
             json!({ "projectId": project_id, "branch": branch }),
-        )
+        )?;
+        Snapshot::from_served(v.clone()).map_err(|e| unexpected("snapshot.get", e, &v))
     }
 
     fn config_scope(&self) -> Result<Option<(PathBuf, String)>, CoreError> {
@@ -505,8 +496,19 @@ impl Backend for Online {
         self.call("project.open", payload)
     }
 
-    fn fonts_plan(&self, branch: &str, ops: &[Op]) -> Result<FontPlan, CoreError> {
-        let value = self.project_call("fonts.plan", json!({ "branch": branch, "ops": ops }))?;
+    fn fonts_plan(
+        &self,
+        branch: &str,
+        ops: &[Op],
+        floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
+        let mut payload = json!({ "branch": branch, "ops": ops });
+        // #720: to a server behind this build, the ops' version and floor, as the tx carries them.
+        if let Some(floor) = floor {
+            payload["schemaVersion"] = json!(fin_core::SCHEMA_VERSION);
+            payload[fin_core::upgrade::RECORD_FLOOR_KEY] = json!(floor);
+        }
+        let value = self.project_call("fonts.plan", payload)?;
         serde_json::from_value(value.clone()).map_err(|e| unexpected("fonts.plan", e, &value))
     }
 

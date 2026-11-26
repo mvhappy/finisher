@@ -9,7 +9,11 @@
 /// 4: the `dissolve` mixes premultiplied linear light, each side weighed by its alpha
 /// (RENDER-5): mixes of sides with different alpha move; opaque and equal-alpha mixes keep
 /// their bytes.
-pub const RENDER_VERSION: u32 = 4;
+///
+/// 5: captions and text slots paint `COLR` colour glyphs (version 1 paint graphs and version 0
+/// layers, #203) instead of their outlines: a raster drawn with a `COLR` font moves; every
+/// other T0 hash keeps its bytes.
+pub const RENDER_VERSION: u32 = 5;
 
 /// The audio version (6C plan Global Constraints): to audio what [`RENDER_VERSION`] is to
 /// frames, a copy of `fin_audio::AUDIO_VERSION` (which the A0 golden test guards; `fin-audio`

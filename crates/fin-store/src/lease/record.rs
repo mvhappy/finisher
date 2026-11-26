@@ -222,16 +222,16 @@ pub(crate) fn provably_ours(seen: &[u8], prev: &[u8], tried: &[u8]) -> bool {
             .all(|(i, b)| *b == tried[i] || prev.get(i) == Some(b))
 }
 
-/// What a read of `lease.json` found.
+/// What a read of `lease.json` (or, as `Seen<BranchRecord>`, of a branch's record) found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Seen {
+pub(crate) enum Seen<R = LeaseRecord> {
     Missing,
     /// Present and empty: the name a publish without hard links created before it moved its
     /// record in (`acquire::publish`). No record; a crash between the two leaves it.
     Placeholder,
     /// Present, but not one valid record (bad CRC, torn, newer version): the raw bytes.
     Corrupt(Vec<u8>),
-    Valid(LeaseRecord),
+    Valid(R),
 }
 
 /// Reads `path` uncached ([`fsio::read_uncached_once`], with delete sharing on Windows), retrying
@@ -247,10 +247,31 @@ pub(crate) fn read_with(path: &Path, bytes: &dyn Fn() -> io::Result<Vec<u8>>) ->
     // Read only by the test faults: a build without them still takes it (#649).
     #[cfg(not(any(test, feature = "test-hooks")))]
     let _ = path;
+    #[cfg(any(test, feature = "test-hooks"))]
+    let faults = || injected(path);
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let faults = || None;
+    read_faulted(bytes, decode, &faults)
+}
+
+/// One read of the record `bytes` gives, decoded by `decode`, retrying transient errors as
+/// [`read`] does (a branch's record: [`decode_branch`]).
+pub(crate) fn read_as<R>(
+    bytes: &dyn Fn() -> io::Result<Vec<u8>>,
+    decode: fn(&[u8]) -> Option<R>,
+) -> io::Result<Seen<R>> {
+    read_faulted(bytes, decode, &|| None)
+}
+
+/// [`read_as`], asking `faults` before every attempt for a scripted outcome (test hooks).
+fn read_faulted<R>(
+    bytes: &dyn Fn() -> io::Result<Vec<u8>>,
+    decode: fn(&[u8]) -> Option<R>,
+    faults: &dyn Fn() -> Option<io::Result<Seen<R>>>,
+) -> io::Result<Seen<R>> {
     let mut attempt = 0;
     loop {
-        #[cfg(any(test, feature = "test-hooks"))]
-        if let Some(seen) = injected(path) {
+        if let Some(seen) = faults() {
             return seen;
         }
         match bytes() {
@@ -291,14 +312,22 @@ pub(crate) fn read_settled_with(
     path: &Path,
     bytes: &dyn Fn() -> io::Result<Vec<u8>>,
 ) -> io::Result<Seen> {
-    let read = |path: &Path| read_with(path, bytes);
-    let mut seen = read(path);
+    settled(&|| read_with(path, bytes))
+}
+
+/// A branch's record at `path`, uncached, re-read as [`read_settled`] does.
+pub(crate) fn read_branch_settled(path: &Path) -> io::Result<Seen<BranchRecord>> {
+    settled(&|| read_as(&|| fsio::read_uncached_once(path), decode_branch))
+}
+
+fn settled<R>(read: &dyn Fn() -> io::Result<Seen<R>>) -> io::Result<Seen<R>> {
+    let mut seen = read();
     for _ in 0..SETTLE_READS {
         if !matches!(seen, Ok(Seen::Corrupt(_) | Seen::Placeholder)) {
             break;
         }
         std::thread::sleep(SETTLE_DELAY);
-        seen = read(path);
+        seen = read();
     }
     seen
 }
