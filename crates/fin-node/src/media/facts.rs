@@ -62,7 +62,7 @@ pub struct Read {
 }
 
 /// The project on `branch` at `rev` (the head when `None`), with the `roots` its locations are
-/// resolved under.
+/// resolved under: the request's, the project folder always the store's ([`Roots::in_store`]).
 pub fn read(
     store: &Store,
     branch: &str,
@@ -77,7 +77,7 @@ pub fn read(
         rev,
         tx_hash,
         project,
-        roots,
+        roots: roots.in_store(store.project_dir()),
     })
 }
 
