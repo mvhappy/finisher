@@ -14,7 +14,7 @@
 //! her records alike: across a range she closed at an edge, what abuts it is her neighbour
 //! there, not what she removed (which the span then covers, the safe side). It is compared
 //! only where the item does not overlap the span on its track on either side of a record
-//! ([`lies`], [`Reads::mask`]): where it does, the neighbour read is the one that holds (a
+//! ([`read`], [`Reads::mask`]): where it does, the neighbour read is the one that holds (a
 //! change to the far edge of a neighbour the read meets refuses nothing, #753).
 
 use crate::apply::{Applier, ApplyEnv, ApplyMode};
@@ -26,7 +26,7 @@ use crate::time::Rational;
 use crate::tx::Tx;
 
 use super::map::Assoc;
-use super::seen_reads::{At, Plan, Reads, at, track};
+use super::seen_reads::{At, Plan, Reads, at_on, track};
 
 /// The range an op's edit sweeps for one item whose neighbours it reads, in the op's frame:
 /// the item, its track and the span `[from, to)`.
@@ -85,34 +85,26 @@ pub(super) fn assoc(plan: &Plan, i: usize) -> (Assoc, Assoc) {
 }
 
 /// What swept range `[p, to)` of `item` on `track_id` reads in `project`: nothing but that
-/// the item lies there ([`lies`]), or what a position with that span reads and the item
-/// starting at its end.
+/// the item lies there, overlapping it (the neighbour read meets what the edit meets there), or
+/// what a position with that span reads and the item starting at its end.
 pub(super) fn read(project: &Project, item: &str, track_id: &str, p: Rational, to: Rational) -> At {
-    if lies(project, item, track_id, p, to) {
+    let Some(t) = track(project, track_id) else {
+        return At::default();
+    };
+    let lies = (t.items.iter().find(|i| i.id == item))
+        .and_then(|i| Some((i.start, i.end().ok()?)))
+        .is_some_and(|(s, e)| s < to && p < e);
+    if lies {
         return At {
             lies: true,
             ..At::default()
         };
     }
-    let next = track(project, track_id)
-        .and_then(|t| t.items.iter().find(|i| i.start == to))
-        .map(|i| i.id.clone());
+    let next = t.items.iter().find(|i| i.start == to).map(|i| i.id.clone());
     At {
         next,
-        ..at(project, track_id, p, Some(to))
+        ..at_on(t, p, Some(to))
     }
-}
-
-/// Whether item `id` lies on `track_id` in `project`, overlapping `[from, to)`: there the
-/// neighbour read meets what the edit meets.
-fn lies(project: &Project, id: &str, track_id: &str, from: Rational, to: Rational) -> bool {
-    track(project, track_id).is_some_and(|t| {
-        t.items
-            .iter()
-            .find(|i| i.id == id)
-            .and_then(|i| Some((i.start, i.end().ok()?)))
-            .is_some_and(|(s, e)| s < to && from < e)
-    })
 }
 
 impl Reads {

@@ -1,6 +1,7 @@
 //! A timing of the seen-rev judgment (arch D41, #303, #609): one rewind-and-judge pass over the
 //! largest window judged (`SEEN_WINDOW_MAX` records) and over four times as many, on a large
-//! project. Ignored: run it by hand,
+//! project, for a write with no trims, with 2 and with 40 (each reads its swept range, #789).
+//! Ignored: run it by hand,
 //! `cargo test --release -p fin-core --test seen_rev_bench -- --ignored --nocapture`.
 
 mod common;
@@ -66,11 +67,13 @@ fn large() -> Project {
 fn rewind_and_judge_a_full_window() {
     let base = large();
     for window in [SEEN_WINDOW_MAX, 4 * SEEN_WINDOW_MAX] {
-        time(&base, window);
+        for trims in [0, 2, 40] {
+            time(&base, window, trims);
+        }
     }
 }
 
-fn time(base: &Project, window: usize) {
+fn time(base: &Project, window: usize, trims: usize) {
     let items: Vec<String> = base.timelines[0]
         .tracks
         .iter()
@@ -107,8 +110,9 @@ fn time(base: &Project, window: usize) {
         inverses.push(a.inverse);
         head = a.project;
     }
-    // Alice read rev 0 and writes at the head: an overwrite on track 3 and an opacity.
-    let mut t = tx(vec![
+    // Alice read rev 0 and writes at the head: an overwrite on track 3, an opacity and
+    // `trims` ripple trims of the end of some clip.
+    let mut ops = vec![
         clip("$x", &base.timelines[0].tracks[3].id, 5),
         ParamSet {
             item: items[1].clone(),
@@ -116,7 +120,15 @@ fn time(base: &Project, window: usize) {
             value: Some(ParamValue::Number(0.3)),
         }
         .into(),
-    ]);
+    ];
+    for k in 0..trims {
+        ops.push(trim(
+            &items[(k * 53 + 11) % items.len()],
+            Edge::End,
+            secs(-1),
+        ));
+    }
+    let mut t = tx(ops);
     t.author = "alice".into();
     t.base_rev = window as u64;
     let own = apply_tx_mode(&head, &t, &mut MemIds::after(&head), ApplyMode::Client)
@@ -153,7 +165,7 @@ fn time(base: &Project, window: usize) {
     }
     let clones = c.elapsed();
     eprintln!(
-        "{window} records, {ITEMS} items on {TRACKS} tracks: {total:?} in all \
+        "{window} records, {ITEMS} items on {TRACKS} tracks, {trims} trims: {total:?} in all \
          (rewind {rewound:?}; judge steps {stepped:?}; {window} project clones would take \
          {clones:?}); conflicts: {}",
         found.map_or(0, |c| c.as_slice().len())

@@ -487,51 +487,46 @@ pub(super) fn track<'a>(project: &'a Project, id: &str) -> Option<&'a Track> {
 /// What position `p` on `track` reads in `project`; `to`: the end of the span from it an
 /// overwrite covers.
 pub(super) fn at(project: &Project, track_id: &str, p: Rational, to: Option<Rational>) -> At {
-    let Some(t) = track(project, track_id) else {
-        return At {
-            track: false,
-            inside: None,
-            start: None,
-            end: None,
-            cut: None,
-            past_end: None,
-            covered: Vec::new(),
-            next: None,
-            lies: false,
-        };
-    };
-    let ends = |i: &Item| i.end().ok();
-    let end = end_of(t);
-    At {
+    track(project, track_id).map_or_else(At::default, |t| at_on(t, p, to))
+}
+
+/// What position `p` reads on track `t` ([`at`]), in one pass over its items.
+pub(super) fn at_on(t: &Track, p: Rational, to: Option<Rational>) -> At {
+    let mut out = At {
         track: true,
-        inside: t
-            .items
-            .iter()
-            .find(|i| i.start < p && ends(i).is_some_and(|e| p < e))
-            .and_then(|i| Some((i.id.clone(), p.checked_sub(i.start).ok()?))),
-        start: t.items.iter().find(|i| i.start == p).map(|i| i.id.clone()),
-        end: t
-            .items
-            .iter()
-            .find(|i| ends(i) == Some(p))
-            .map(|i| i.id.clone()),
-        cut: t
-            .transitions
-            .iter()
-            .find(|x| t.items.iter().find(|i| i.id == x.between[0]).and_then(ends) == Some(p))
-            .map(|x| x.id.clone()),
-        past_end: (p >= end).then_some(end),
-        covered: to.map_or_else(Vec::new, |to| {
-            t.items
-                .iter()
-                .filter_map(|i| Some((i, ends(i)?)))
-                .filter(|(i, e)| i.start < to && p < *e)
-                .map(|(i, e)| (i.id.clone(), i.start, e))
-                .collect()
-        }),
-        next: None,
-        lies: false,
+        ..At::default()
+    };
+    let (mut end, mut inside) = (None, false);
+    for i in &t.items {
+        let e = i.end().ok();
+        end = end.max(e);
+        if !inside && i.start < p && e.is_some_and(|e| p < e) {
+            inside = true;
+            out.inside = p.checked_sub(i.start).ok().map(|d| (i.id.clone(), d));
+        }
+        if out.start.is_none() && i.start == p {
+            out.start = Some(i.id.clone());
+        }
+        if out.end.is_none() && e == Some(p) {
+            out.end = Some(i.id.clone());
+        }
+        if let (Some(to), Some(e)) = (to, e)
+            && i.start < to
+            && p < e
+        {
+            out.covered.push((i.id.clone(), i.start, e));
+        }
     }
+    // A cut at `p` is one whose first item ends there: only where one does.
+    if out.end.is_some() {
+        let ends = |id: &str| t.items.iter().find(|i| i.id == id).map(Item::end);
+        out.cut = (t.transitions.iter())
+            .find(|x| ends(&x.between[0]).is_some_and(|e| e.ok() == Some(p)))
+            .map(|x| x.id.clone());
+    }
+    let end = end.unwrap_or_else(Rational::zero);
+    out.past_end = (p >= end).then_some(end);
+    out
 }
 
 /// The end of `track` before a record when the record only appended to it (`before` → `after`):
@@ -539,6 +534,10 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, to: Option<Rati
 /// that end. A trim that grows the last item is no append.
 pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Option<Rational> {
     let (b, a) = (track(before, track_id)?, track(after, track_id)?);
+    // Every item kept and one new: more items after it (ids are unique on a track).
+    if a.items.len() <= b.items.len() {
+        return None;
+    }
     let old = end_of(b);
     let kept = b
         .items

@@ -2,8 +2,8 @@
 //! op names is read in the frame of each state the judge compares: from the base down, it is
 //! read back through each record's shifts ([`back_as`]), or, where a record of another author only
 //! appended to its track and it is at or past the new end, it follows to the old end
-//! ([`exempt`]): an append after an append passes. What of a record moved the positions is
-//! [`geometry`].
+//! ([`Appends::exempt`]): an append after an append passes. What of a record moved the
+//! positions is [`geometry`].
 
 use crate::error::CoreError;
 use crate::model::Project;
@@ -13,17 +13,43 @@ use crate::tx::{Change, CommittedTx, EntityKind, Shift};
 use super::footprint::Footprint;
 use super::map::{Assoc, StepMap};
 
-/// The end of `track` before record (`before` → `after`) when it only appended to the track
-/// and `p` is at or past the new end: the position is unhit and follows to that old end.
-pub(super) fn exempt(
-    before: &Project,
-    after: &Project,
-    track: &str,
-    p: Rational,
-) -> Option<Rational> {
-    let old = super::seen_reads::append(before, after, track)?;
-    let t = super::seen_reads::track(after, track)?;
-    (p >= super::seen_reads::end_of(t)).then_some(old)
+/// Per track, whether a record (`before` → `after`) only appended to it, computed once per
+/// track for all the positions of every op the record is compared for (#789: an op's swept
+/// ranges add a position per item it trims or slides).
+pub(super) struct Appends<'p> {
+    before: &'p Project,
+    after: &'p Project,
+    /// Per track asked of: its end before the record and after it, when it only appended.
+    ends: Vec<(String, Option<(Rational, Rational)>)>,
+}
+
+impl<'p> Appends<'p> {
+    pub fn new(before: &'p Project, after: &'p Project) -> Appends<'p> {
+        Appends {
+            before,
+            after,
+            ends: Vec::new(),
+        }
+    }
+
+    /// The end of `track` before the record when it only appended to the track and `p` is at
+    /// or past the new end: the position is unhit and follows to that old end.
+    pub fn exempt(&mut self, track: &str, p: Rational) -> Option<Rational> {
+        let k = match self.ends.iter().position(|(t, _)| t == track) {
+            Some(k) => k,
+            None => {
+                let (before, after) = (self.before, self.after);
+                let ends = super::seen_reads::append(before, after, track).and_then(|old| {
+                    let t = super::seen_reads::track(after, track)?;
+                    Some((old, super::seen_reads::end_of(t)))
+                });
+                self.ends.push((track.to_string(), ends));
+                self.ends.len() - 1
+            }
+        };
+        let (old, new) = self.ends[k].1?;
+        (p >= new).then_some(old)
+    }
 }
 
 /// Position `p` on `track` read back through record `c`'s shifts there, latest first

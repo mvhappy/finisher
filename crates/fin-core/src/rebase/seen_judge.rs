@@ -32,7 +32,7 @@
 //! compared record) is compared as another author's, read back through its shifts only. An
 //! entity it put back is still compared below it, where it existed (an undo of a removal
 //! hides no earlier change); where it did not, it reads absent both before and after. A record
-//! of another author that only appended to a track ([`super::seen_pos::exempt`]) leaves a
+//! of another author that only appended to a track ([`super::seen_pos::Appends`]) leaves a
 //! position at or past the new end unhit, and the position follows to the old end; one with
 //! a span (an overwrite's, a swept range) is read back through the shifts instead, so its
 //! span still covers what the write meets at the seen frame (#724, #789).
@@ -58,7 +58,7 @@ use super::seen::{Hit, Window, infer_mode, judged, own_frames};
 use super::seen_entity::{label, removed_changes};
 use super::seen_frame::{earlier, follow, neighbours_differ, own_record, span_end};
 use super::seen_legs::{groups, legs, unshift};
-use super::seen_pos::{back_as, exempt, geometry, slot_changes};
+use super::seen_pos::{Appends, back_as, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
 use super::seen_sweep::{assoc, sweeps};
 
@@ -269,19 +269,18 @@ impl<'a> Judge<'a> {
             return Ok(());
         }
         let mut theirs: Option<Vec<Footprint>> = None;
+        // Positions at or past the end an append made: unhit, they follow to the old end.
+        // Not past a record of ours' author compared here: through its shifts only, as below
+        // one of hers that only moves the frame (#714).
+        let theirs_only = c.tx.author != self.author;
+        let mut appends = Appends::new(before, after);
         for k in 0..self.plans.len() {
             let plan = &self.plans[k];
-            // Positions at or past the end an append made: unhit, they follow to the old end.
-            // Not past a record of ours' author compared here: through its shifts only, as
-            // below one of hers that only moves the frame (#714).
-            let theirs_only = c.tx.author != self.author;
-            let exempt: Vec<Option<Rational>> = if addresses {
-                plan.positions
-                    .iter()
-                    .map(|(t, p)| exempt(before, after, t, *p).filter(|_| theirs_only))
-                    .collect()
-            } else {
-                Vec::new()
+            let exempt: Vec<Option<Rational>> = match addresses {
+                true => (plan.positions.iter())
+                    .map(|(t, p)| theirs_only.then(|| appends.exempt(t, *p)).flatten())
+                    .collect(),
+                false => Vec::new(),
             };
             let (b, mut a) = (
                 Reads::of(plan, before, addresses),
