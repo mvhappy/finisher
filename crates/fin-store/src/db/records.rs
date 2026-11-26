@@ -155,6 +155,16 @@ pub(crate) fn link_row(branch: &str, record: &Record) -> Result<Option<LinkRow>,
             from = Some(f);
             None
         }
+        // The txIds it marks present are its targets (#639).
+        Link::Present {
+            merge_id: m,
+            from: f,
+            present,
+            ..
+        } => {
+            (merge_id, from) = (Some(m), Some(f));
+            Some(present)
+        }
     };
     Ok(Some(LinkRow {
         tx_id: record.tx_id.clone(),

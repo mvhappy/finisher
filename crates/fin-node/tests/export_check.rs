@@ -24,7 +24,7 @@ use fin_core::CoreError;
 use fin_media::jobs::ExportReport;
 use fin_media::{Size, VideoCodec};
 use fin_probe::fixtures::{write_export_mp4, write_fragmented_mp4, write_sample_table_mp4};
-use fin_probe::{CONTAINER_MAX_SAMPLES, IN_PROCESS_MAX_SAMPLES};
+use fin_probe::{IN_PROCESS_MAX_SAMPLES, WORKER_MAX_SAMPLES};
 
 struct Counting;
 
@@ -181,21 +181,21 @@ fn an_export_over_the_in_process_limit_is_handed_to_a_worker_unexpanded() {
     );
 }
 
-/// A file that declares more samples than the worker reads too (the container's default limit,
-/// what this check read before #778) is refused here as the worker refuses it, unexpanded.
+/// A file that declares more samples than the worker reads too (`WORKER_MAX_SAMPLES`, #224) is
+/// refused here as the worker refuses it, unexpanded.
 #[test]
 fn an_export_over_the_worker_limit_is_refused_here() {
     let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (_t, dir) = tmp();
     let base = write_export_mp4(&dir.join("small.mp4"), 30);
     let huge = dir.join("huge.mp4");
-    write_sample_table_mp4(&huge, CONTAINER_MAX_SAMPLES + 1);
+    write_sample_table_mp4(&huge, WORKER_MAX_SAMPLES + 1);
     let report = sized(base, &huge);
     let (out, peak) = peak_of(|| export_verify::check(&huge, &report, report.bytes));
     let e = out.unwrap_err();
     assert_eq!(what(&e), "container", "{e:?}");
     assert_eq!(e.details["actual"], "MEDIA_LIMIT", "{e:?}");
     assert_eq!(e.details["limit"], "maxSamples", "{e:?}");
-    assert_eq!(e.details["max"], CONTAINER_MAX_SAMPLES, "{e:?}");
+    assert_eq!(e.details["max"], WORKER_MAX_SAMPLES, "{e:?}");
     assert!(peak < 8 * MIB, "{} MiB", peak / MIB);
 }

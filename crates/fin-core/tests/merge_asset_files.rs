@@ -204,7 +204,8 @@ fn hash(a: &Asset, c: char) -> Op {
 }
 
 /// B2: the server hashed the same file on both branches. The merge copies nothing and
-/// conflicts with nothing; the target's history is as it was and its own hash still undoes.
+/// conflicts with nothing; the target's state is as it was (its history gains the merge's
+/// `present` mark only, #639) and its own hash still undoes.
 #[test]
 fn the_same_hash_on_both_branches_merges_clean() {
     let genesis = with_clips(&[4]);
@@ -219,7 +220,10 @@ fn the_same_hash_on_both_branches_merges_clean() {
         plan.planned.is_empty() && plan.conflicts.is_empty(),
         "{plan:?}"
     );
-    assert_eq!((log.head_seq("main"), log.state("main")), before);
+    assert_eq!(
+        (log.head_seq("main"), log.state("main")),
+        (before.0 + 1, before.1)
+    );
     log.undo("main", "system:media", "u1").unwrap();
     assert_eq!(the_asset(&log.state("main")).content_hash, None);
     // A pick of it is already present too.
@@ -264,8 +268,8 @@ fn converted_on_both() -> (MemLog, Asset, Op) {
     (log, base, conv)
 }
 
-/// B2: the same legacy conversion on both branches merges clean, and the target's undo of its
-/// own conversion still restores the `legacy` file.
+/// B2: the same legacy conversion on both branches merges clean (the target gains the mark
+/// only), and the target's undo of its own conversion still restores the `legacy` file.
 #[test]
 fn the_same_legacy_conversion_on_both_branches_merges_clean() {
     let (mut log, base, _) = converted_on_both();
@@ -275,7 +279,10 @@ fn the_same_legacy_conversion_on_both_branches_merges_clean() {
         plan.planned.is_empty() && plan.conflicts.is_empty(),
         "{plan:?}"
     );
-    assert_eq!((log.head_seq("main"), log.state("main")), before);
+    assert_eq!(
+        (log.head_seq("main"), log.state("main")),
+        (before.0 + 1, before.1)
+    );
     log.undo("main", "system:media", "u1").unwrap();
     assert_eq!(the_asset(&log.state("main")).location, base.location);
 }

@@ -7,6 +7,7 @@
 
 mod format;
 mod link;
+mod present;
 
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ use crate::tx::Tx;
 
 pub use format::{FROM_HOME, check_record_format, is_device_hash};
 pub use link::{Link, MAX_DROP_IDS, kind_name};
+pub use present::{MAX_PRESENT_IDS, PRESENT_FORMAT};
 
 /// A record's position on a branch's log, `{seq, hash}`: a `branchSet`'s `at` and a
 /// `merge`'s `sourceAt` (spec 4 §4.9.2, §4.9.4). Not `deny_unknown_fields`: records evolve
@@ -32,23 +34,29 @@ pub struct LogPos {
     pub hash: String,
 }
 
-/// Version of the record line format written by this code, every kind (U2 stage 2, owner
-/// decision C, spec 4 §4.9.2): no record is written at 2 or 3 any more. Later evolution goes
-/// by arch D39's schema floors only, never by another record format. Readers keep decoding 1-3
-/// for older folders ([`check_record_format`]).
+/// Version of the record line format written by this code for every kind but `present` (U2
+/// stage 2, owner decision C, spec 4 §4.9.2): no record is written at 2 or 3 any more. The one
+/// format step since is the `present` mark's ([`PRESENT_FORMAT`], #639, owner 2026-11-26); other
+/// evolution goes by arch D39's schema floors. Readers keep decoding 1-3 for older folders
+/// ([`check_record_format`]).
 pub const RECORD_FORMAT: u32 = 4;
-/// The oldest reader that can read every record this code writes.
+/// The oldest reader that can read every record of a kind other than `present`.
 pub const MIN_READER: u32 = 4;
 
 /// The record format a record of `kind` is written at and the oldest reader that reads it:
-/// [`RECORD_FORMAT`] and [`MIN_READER`] for every kind ("the version follows the content" of
-/// 4B Decision 4 and 5E Decision 4 is dropped for new writes).
-pub fn record_format(_kind: RecordKind) -> (u32, u32) {
-    (RECORD_FORMAT, MIN_READER)
+/// [`PRESENT_FORMAT`] for a `present` mark (an older reader must stop at it, "update needed",
+/// rather than derive a merged state without it), [`RECORD_FORMAT`] and [`MIN_READER`] for
+/// every other kind.
+pub fn record_format(kind: RecordKind) -> (u32, u32) {
+    match kind {
+        RecordKind::Present => (PRESENT_FORMAT, PRESENT_FORMAT),
+        _ => (RECORD_FORMAT, MIN_READER),
+    }
 }
 
 /// What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to
-/// `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).
+/// `branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3); #639 adds
+/// `present` (a merge's mark of what it left out as already present, record format 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -63,6 +71,7 @@ pub enum RecordKind {
     Branch,
     BranchSet,
     Drop,
+    Present,
 }
 
 impl RecordKind {
@@ -79,11 +88,16 @@ impl RecordKind {
         )
     }
 
-    /// Whether the record carries ops: not `checkpoint`, `branch`, `branchSet` or `drop`.
+    /// Whether the record carries ops: not `checkpoint`, `branch`, `branchSet`, `drop` or
+    /// `present`.
     pub fn has_ops(self) -> bool {
         !matches!(
             self,
-            RecordKind::Checkpoint | RecordKind::Branch | RecordKind::BranchSet | RecordKind::Drop
+            RecordKind::Checkpoint
+                | RecordKind::Branch
+                | RecordKind::BranchSet
+                | RecordKind::Drop
+                | RecordKind::Present
         )
     }
 
@@ -99,7 +113,7 @@ impl RecordKind {
 /// - `resolved`: `intent.ops` with `bindings` substituted ([`resolve_ops`]).
 /// - `inverse`: the ops that undo it, with bound ids.
 /// - `parent_hash`: the previous record's hash on the branch, `None` for the first.
-/// - `undoes` … `undrops`: the kind's fields, read as a [`Link`] ([`Record::link`]).
+/// - `undoes` … `present`: the kind's fields, read as a [`Link`] ([`Record::link`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
@@ -170,9 +184,13 @@ pub struct Record {
     /// `branchSet`: a transfer's or a foreign archive's position `{seq, hash}` (§4.9.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<LogPos>,
-    /// `merge` (format 4): the source head it merged (§4.9.2).
+    /// `merge` (format 4), `present`: the source head it merged (§4.9.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_at: Option<LogPos>,
+    /// `present` (format 5, #639): the source txIds the merge left out as already present,
+    /// and the undos, redos and reverts it excluded because of them; sorted, deduplicated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<Vec<String>>,
     /// `undo`, `redo`, `cherryPick`, `revert`, `merge`: where each item a ripple restore or
     /// move put back landed, and why when it was relocated (owner decision of 2026-11-09,
     /// `rebase::placement`), so a retry answers with them. Ignored by replay. Absent when
@@ -231,6 +249,7 @@ impl PartialEq for Record {
             appender,
             at,
             source_at,
+            present,
             placements,
             schema_version,
             min_schema_version,
@@ -266,6 +285,7 @@ impl PartialEq for Record {
             && *appender == o.appender
             && *at == o.at
             && *source_at == o.source_at
+            && *present == o.present
             && *placements == o.placements
             && *schema_version == o.schema_version
             && *min_schema_version == o.min_schema_version
@@ -318,6 +338,7 @@ impl Record {
             appender: None,
             at: None,
             source_at: None,
+            present: None,
             placements: Vec::new(),
             schema_version,
             min_schema_version: crate::upgrade::floor_for(schema_version),

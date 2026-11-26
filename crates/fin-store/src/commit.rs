@@ -200,6 +200,8 @@ fn plan(
     opts: &CommitOpts,
 ) -> Result<CommittedTx, StoreError> {
     let txn = ctx.txn;
+    #[cfg(any(test, feature = "test-hooks"))]
+    probe::mark(0);
     // A txId that names a merge group would make the group's undo unit ambiguous.
     crate::history_ops::merge_id_taken(txn, &tx.tx_id)?;
     // The branch by id (the stored intent holds it); an archived or guarded one takes no
@@ -220,6 +222,18 @@ fn plan(
         && expected != head.rev
     {
         return Err(head_moved(tx, expected, head.rev).into());
+    }
+    if opts.active_only && crate::branch::index::get(txn, &tx.branch)?.is_some_and(|i| i.merged) {
+        return Err(CoreError::new(
+            "CONFLICT",
+            format!(
+                "branch {} is merged: the commit asked for an active branch",
+                tx.branch
+            ),
+        )
+        .with_details(json!({ "reason": "branchMerged", "txId": tx.tx_id, "branch": tx.branch }))
+        .with_fix("commit it on an active branch, or without activeOnly")
+        .into());
     }
     if tx.base_rev > head.rev {
         return Err(CoreError::new("BASE_REV_AHEAD", format!("baseRev {} is ahead of head {}", tx.base_rev, head.rev))
@@ -294,6 +308,10 @@ fn plan(
         _ => None,
     };
     let author = tx.author.clone();
+    #[cfg(any(test, feature = "test-hooks"))]
+    probe::mark(1);
+    // A matte this server placed is referenced from here on (#363): its record entry goes.
+    crate::placed_mattes::forget_named(txn, &tx)?;
     let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,
@@ -311,6 +329,43 @@ fn plan(
     Ok(committed)
 }
 
+/// Test hook (U2 stage 3 Task 0's writer benchmark, `tests/writer_bench.rs`): when this
+/// thread's last commit started planning (inside the write transaction, after the dedupe and
+/// the fence) and when its planning ended (before the append, the derived rows and the
+/// commit). Thread-local, so concurrent stores on other threads do not mix.
+#[cfg(any(test, feature = "test-hooks"))]
+mod probe {
+    use std::cell::Cell;
+    use std::time::Instant;
+
+    thread_local! {
+        static MARKS: Cell<[Option<Instant>; 2]> = const { Cell::new([None, None]) };
+    }
+
+    pub(super) fn mark(i: usize) {
+        MARKS.with(|m| {
+            let mut v = m.get();
+            v[i] = Some(Instant::now());
+            m.set(v);
+        });
+    }
+
+    pub(super) fn take() -> Option<(Instant, Instant)> {
+        let [a, b] = MARKS.with(|m| m.replace([None, None]));
+        Some((a?, b?))
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Store {
+    /// Test hook: `(planning started, planning ended)` of this thread's last commit, cleared
+    /// by the read ([`probe`]).
+    #[doc(hidden)]
+    pub fn take_plan_marks_for_test() -> Option<(std::time::Instant, std::time::Instant)> {
+        probe::take()
+    }
+}
+
 /// How a commit is made, beyond the tx itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitOpts {
@@ -321,6 +376,10 @@ pub struct CommitOpts {
     /// write lock as a base's generation is, against `seenRev`. Required with `seenRev`;
     /// ignored without one (`branch::seen_window::check_cursor` says why).
     pub seen_generation: Option<Generation>,
+    /// Refuse the commit on a branch that is `merged` (`CONFLICT {reason: branchMerged}`),
+    /// checked in the write transaction: the server's own file facts (#639), which must not make
+    /// a merged branch active again, whenever a merge lands.
+    pub active_only: bool,
 }
 
 /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4): the store's refusal

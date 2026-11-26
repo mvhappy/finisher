@@ -64,6 +64,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
     if p.files != fin_library::params::FILES_FILE {
         return Err(params_invalid("params.files: not a granted file"));
     }
+    // A cold probe reads up to the workers' sample limit, as `media.probe` does, so it runs under
+    // the same address-space limit (#224): an allocation past it aborts the worker, and the host
+    // isolates the file in flight (`POISON_ITEM`). `finisherd` never runs the kind warm.
+    if !warm {
+        crate::media::svg_check::limit_address_space(crate::media::media_probe::ADDRESS_SPACE)?;
+    }
     // Only a cold job of a hydrating library lets the OS download (Decision 6).
     if p.hydrate && !warm {
         allow_dataless_materialisation()

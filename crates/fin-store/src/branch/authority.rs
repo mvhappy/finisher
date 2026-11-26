@@ -329,7 +329,8 @@ pub(crate) fn foreign_archived(conn: &Connection, branch: &str) -> Result<bool, 
     Ok(archives.iter().any(|at| at.seq == seq && at.hash == hash))
 }
 
-/// Whether `log`'s records below `before` hold a merge of `from` whose `sourceAt` is `at`.
+/// Whether `log`'s records below `before` hold a merge of `from` whose `sourceAt` is `at`: a
+/// copy, or a `present` mark (#639), which counts as the merge.
 fn merged_at(
     conn: &Connection,
     log: &str,
@@ -338,15 +339,23 @@ fn merged_at(
     at: &fin_core::record::LogPos,
 ) -> Result<bool, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT record_bytes FROM txs WHERE branch = ?1 AND seq < ?2 AND kind = 'merge'",
+        "SELECT record_bytes FROM txs WHERE branch = ?1 AND seq < ?2
+         AND kind IN ('merge', 'present')",
     )?;
     let rows = stmt.query_map(params![log, before], |r| r.get::<_, Vec<u8>>(0))?;
     for bytes in rows {
-        if let Some(Link::Merge {
-            from: f,
-            source_at: Some(s),
-            ..
-        }) = link_of(&bytes?)
+        if let Some(
+            Link::Merge {
+                from: f,
+                source_at: Some(s),
+                ..
+            }
+            | Link::Present {
+                from: f,
+                source_at: Some(s),
+                ..
+            },
+        ) = link_of(&bytes?)
             && f == from
             && s == *at
         {

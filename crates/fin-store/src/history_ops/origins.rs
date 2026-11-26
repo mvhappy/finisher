@@ -51,6 +51,17 @@ pub(crate) fn merge_group(conn: &Connection, merge_id: &str) -> Result<Vec<Strin
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Every record a merge `merge_id` wrote: its group's copies, then its `present` marks (#639),
+/// in branch and seq order.
+pub(crate) fn merge_records(conn: &Connection, merge_id: &str) -> Result<Vec<String>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT tx_id FROM record_links WHERE kind IN ('merge', 'present') AND merge_id = ?1
+         ORDER BY branch, seq",
+    )?;
+    let rows = stmt.query_map(params![merge_id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Undo units as records: a unit that is a merge group (named by its mergeId, which is never a
 /// record's txId) becomes the group's records; any other is a record already.
 pub(crate) fn units(conn: &Connection, ids: &[String]) -> Result<Vec<String>, StoreError> {

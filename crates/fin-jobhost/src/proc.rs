@@ -49,7 +49,7 @@ impl Gauge {
         self.eof.load(Ordering::Acquire)
     }
 
-    fn set_eof(&self) {
+    pub(crate) fn set_eof(&self) {
         self.eof.store(true, Ordering::Release);
     }
 
@@ -92,6 +92,9 @@ pub(crate) struct ProcState {
     pub last_progress: Instant,
     /// The reason it will be reported with, once the host decided to kill it.
     pub kill: Option<ExitReason>,
+    /// The protocol error its stdout reader saw, its kill posted: the reason should it exit
+    /// before the kill marks one.
+    pub broke: Option<ExitReason>,
     pub exited: bool,
     /// The waiter released its pid (`waitpid`; not a Unix leader): the pid may be reused.
     pub reaped: bool,
@@ -156,6 +159,7 @@ impl Proc {
                 hung_gen: 0,
                 last_progress: started,
                 kill: None,
+                broke: None,
                 exited: false,
                 reaped: false,
                 abandoned: false,
@@ -289,9 +293,14 @@ pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, ex
                 }
             }
             Frame::Fail(reason) => {
+                p.state().broke = Some(reason.clone());
                 if let Some(i) = inner.upgrade() {
                     i.kill_for(p.id, reason);
                 }
+                // The pipe stays open until the kill lands, its lines dropped: closed, the
+                // worker's next write would end it on EPIPE before the kill, and its own exit
+                // would hide the protocol error.
+                let _ = io::copy(&mut r, &mut io::sink());
                 break;
             }
         }

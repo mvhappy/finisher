@@ -45,6 +45,7 @@ import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { analysisRpcsLive, modelRpcsLive } from "./analysis/wiring.ts";
+import { cataloguedIn, fingerprintReach, liveMatchIn } from "./analysis/reach.ts";
 import { PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -204,8 +205,10 @@ export const makeHandlerCtx = Effect.gen(function* () {
   const chained: { current: Record<string, ChainedHandler> } = { current: {} };
   // The `models.*` handlers over the control store, when the server has one (8C Task 13).
   const models = yield* modelRpcsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) });
-  // The `analysis.*` read handlers over the server's analysis cache (8C Task 17, read half).
-  const analysis = yield* analysisRpcsLive({ guard, assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
+  // The `analysis.*` read handlers over the server's analysis cache (8C Task 17, read half); a
+  // cross-project hit only on the server's evidence (`fingerprintReach`, Gitea #684).
+  const reachEvidence = { vetted, catalogued: cataloguedIn(library), liveMatch: liveMatchIn(registry) };
+  const analysis = yield* analysisRpcsLive({ guard, reach: (ask) => fingerprintReach(reachEvidence, ask), assets: (projectId, branch) => Effect.map(registry.snapshot(projectId, branch), (s) => ((s.project as { assets?: Record<string, { fingerprint?: unknown }> } | null)?.assets ?? {})) });
   return {
     registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents,
     agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks,

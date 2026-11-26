@@ -238,6 +238,7 @@ pub fn commit_form(s: &mut Server, form: SendForm) -> Result<CommittedTx, CoreEr
     let opts = CommitOpts {
         expect_rev: None,
         seen_generation,
+        active_only: false,
     };
     s.sent_base.insert(form.tx.tx_id.clone(), form.tx.base_rev);
     s.store.commit_expecting(form.tx, None, &opts).map_err(core)

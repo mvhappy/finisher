@@ -4,7 +4,7 @@
 //! fingerprint included; a file over the in-process limit is read here; one over the worker's
 //! limit is `MEDIA_LIMIT`; a fingerprint other than the params' is `FILE_CHANGED`; a warm worker
 //! refuses the kind. Its sibling `media.exportCheck` (#778) checks an export over the in-process
-//! limit against its report at the container's default limit.
+//! limit against its report at the worker's limit (#224).
 // Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -168,7 +168,7 @@ fn check(args: &[&str], path: &Path, p: &ExportCheckParams) -> Run {
 }
 
 /// An export over the in-process limit, which `finisherd` hands off, passes the worker's check
-/// (it read up to the container's default limit before #778); a report that differs is the
+/// (at the worker's limit, #224); a report that differs is the
 /// check's `PLAN_MISMATCH`.
 #[test]
 fn an_export_over_the_in_process_limit_is_checked_by_the_worker() {
@@ -190,15 +190,14 @@ fn an_export_over_the_in_process_limit_is_checked_by_the_worker() {
     assert_eq!(e.details["what"], "frames", "{e:?}");
 }
 
-/// Past the container's default limit the worker refuses the export as the host did before #778,
-/// unexpanded; another fingerprint is `FILE_CHANGED`; a warm worker refuses the kind.
+/// Past the worker's limit the worker refuses the export as the host does, unexpanded; another fingerprint is `FILE_CHANGED`; a warm worker refuses the kind.
 #[test]
 fn the_worker_refuses_what_its_check_refused_before() {
     let dir = tempfile::tempdir().unwrap();
     let small = dir.path().join("small.mp4");
     let report = write_export_mp4(&small, 30);
     let huge = dir.path().join("huge.mp4");
-    write_sample_table_mp4(&huge, fin_probe::CONTAINER_MAX_SAMPLES + 1);
+    write_sample_table_mp4(&huge, fin_probe::WORKER_MAX_SAMPLES + 1);
     let p = |path: &Path| ExportCheckParams {
         fingerprint: fin_probe::fingerprint(path).unwrap(),
         expect: fin_media::jobs::ExportExpect {
@@ -211,7 +210,7 @@ fn the_worker_refuses_what_its_check_refused_before() {
     assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
     assert_eq!(e.details["what"], "container", "{e:?}");
     assert_eq!(e.details["actual"], "MEDIA_LIMIT", "{e:?}");
-    assert_eq!(e.details["max"], fin_probe::CONTAINER_MAX_SAMPLES, "{e:?}");
+    assert_eq!(e.details["max"], fin_probe::WORKER_MAX_SAMPLES, "{e:?}");
     let changed = ExportCheckParams {
         fingerprint: "fp2:0000".into(),
         ..p(&small)

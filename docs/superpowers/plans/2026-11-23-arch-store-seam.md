@@ -327,6 +327,12 @@ Branches are cut from the integration branch `sp4c-edit-breadth` unless "Sequenc
 - [ ] **8.3 Review (Codex)**; close #326 after the merge, citing the merge commit; comment on #215 and #216 that their code is written against `fin_store::folder` and `fin_store::lease::authority`.
 - **Review fixes (Codex, 2026-11-23; finding 7, holds):** the proof runs before the traits are declared built, in two halves: the folder half as Step 5.6 on `arch-326-segment-store` (before batch A merges and #215 is told), the lease half (`MemLeaseAuthority`, `two_stores_share_a_project_through_memory`) on `arch-326-lease-authority` before Step 7.3. `arch-326-seam-proof` then holds only what is left (the review and closing #326), or is dropped if nothing is. `MemLeaseAuthority` implements the owner/fence split and `observe`.
 
+**As built (#326, 2026-11-26, branch `arch-326-t8-seam-proof`; the lease half ran after Step 7.3, not before it):**
+- `tests/seam_support/mem_lease.rs`: `MemLeaseAuthority`, one record (holder, epoch, released, last beat) behind a mutex, claimed by compare-and-swap on what was read (the floor is asked outside the lock, right before the claim; an error refuses it: `Lost`, a takeover's `UNAVAILABLE`); epoch = max(last, floor) + 1; a released record is taken at once, a live one is `HeldElsewhere` (a plain takeover `HELD`, `--confirm` takes it), one not beaten for `STALE_AFTER` (45 s on the injected clock) is taken; a held lease beats on each full check; dropping it releases nothing; its fence refuses once the owner is gone or the record moved on. Not modelled: storage kinds (no confirmation rules), claim files (`Previous::claims` empty), damaged records, self-fencing, the server-data lock.
+- `MemFolder` lost its on-disk lease directory (`with_lease_at`, Step 5.6's stand-in): `local_root` is `None`, so a store on it needs an authority beside it.
+- Tests: `tests/lease_seam.rs` `the_mem_authority_*` (through the traits only); `tests/folder_seam.rs` `two_stores_share_a_project_through_memory` (create, follow, a conflict copy in memory, A's close hands the lease to B above A's epoch, B commits and exports, A reopens and imports it; the store's path is never made) and `a_dropped_store_leaves_the_memory_lease_to_go_stale`.
+- No trait gap: everything passed against `folder/mod.rs` and `lease/authority.rs` as Tasks 2–7 left them; no production file changed.
+
 ---
 
 ## File ownership
@@ -377,6 +383,6 @@ No task edits `crates/fin-node`, `apps/finisherd`, `packages/contracts` or any g
 
 ## Owner questions
 
-**Decided (owner, 2026-11-23; D1 question 2):** schema 9 keeps store migration `m0012`; U2 stage 2 renumbers to `m0013` and stage 3 to `m0014`. Tasks 3–7 cite the U2 migrations by those numbers once stage 2 has renumbered.
+**Decided (owner, 2026-11-23; D1 question 2):** schema 9 keeps store migration `m0012`; U2 stage 2 renumbers to `m0013` and stage 3 to `m0014`. Tasks 3–7 cite the U2 migrations by those numbers once stage 2 has renumbered. (Later, 2026-11-26: #639's present mark took `m0014`; stage 3 is `m0015`/15, sub-project 4 §4.9.5.)
 
 None for D55 itself. Two things need people, not an owner decision on this plan: S1's owner says whether stage 2 has code yet (the base of Tasks 3–5), and S1's migrations are `m0013` and `m0014` (decided above; the sub-project 4 §4.9.5 stage table is corrected).

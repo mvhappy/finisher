@@ -5,8 +5,10 @@
 // `Engine.sweepMattes` removes those that no record of the log names (any branch, archived ones
 // and undone records included), keeping every file on any doubt (an unreadable branch, a
 // compacted log, a sole-writer chain broken or not started, a file younger than the least age).
+// On sync or network storage only the files this server placed (recorded by `Engine.placeMatte`
+// before they appear) are considered; every other doubt still applies (owner decision 2026-11-26).
 // - In the project's matte turn (`matte-turn.ts`): a replayed hook may reuse an existing orphan
-//   (`placeContentOnce`, `created: false`) and commit it; the turn keeps the sweep out meanwhile.
+//   (`Engine.placeMatte`, `created: false`) and commit it; the turn keeps the sweep out meanwhile.
 // - Under the commit lock (`ProjectRegistryShape.locked`): no commit or history write lands
 //   between the log's read and an unlink. The turn is taken first, as the hook takes it before
 //   its commit takes the lock, so the two never wait on each other the other way round.

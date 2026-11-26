@@ -1,7 +1,7 @@
-//! MP4/MOV/M4A audio through `fin-container`'s demuxer (its limits, its first audio track):
-//! samples in decode order with their composition time, and the track's `AudioTrackInfo`
-//! (priming and padding from the edit list, Opus pre-skip) with what the track presents
-//! (`fin-container`'s `AudioRun`s, which the reader trims to and pads with silence).
+//! MP4/MOV/M4A audio through `fin-container`'s demuxer (its limits, its first audio track, the
+//! only one it reads): samples in decode order with their composition time, and the track's
+//! `AudioTrackInfo` (priming and padding from the edit list, Opus pre-skip) with what the track
+//! presents (`fin-container`'s `AudioRun`s, which the reader trims to and pads with silence).
 
 use std::io::{Read, Seek};
 
@@ -55,7 +55,8 @@ pub(crate) fn open<R: Read + Seek + Send + 'static>(
     r: R,
     limits: &Limits,
 ) -> Result<Opened, CoreError> {
-    let demux = Demuxer::open(r, limits)?;
+    // The audio track alone (#224): a source's video reader holds its video table.
+    let demux = Demuxer::open_audio(r, limits)?;
     let (Some(info), Some(track)) = (demux.info().audio.clone(), demux.audio()) else {
         return Err(fin_container::error::invalid(
             "the file has no audio track",

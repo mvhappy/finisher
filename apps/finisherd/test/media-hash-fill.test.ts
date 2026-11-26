@@ -65,7 +65,7 @@ async function setup() {
   engines.push(engine);
   const submitted: Array<{ readonly kind: string; readonly params: unknown; readonly host: MediaHashHost }> = [];
   /** The project's status, and a commit refusal to answer instead of committing. */
-  const state: { readOnly: boolean; refuse?: FinError | undefined; catchingUp?: string[] | undefined; rebuildFailed?: string | undefined } = { readOnly: false };
+  const state: { readOnly: boolean; refuse?: FinError | undefined; catchingUp?: string[] | undefined; rebuildFailed?: string | undefined; branchState?: Record<string, string> | undefined } = { readOnly: false };
   const logged: string[] = [];
   const registry = {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
@@ -75,6 +75,12 @@ async function setup() {
         : Effect.tryPromise({ try: async () => JSON.parse(await engine.commit(JSON.stringify(t), undefined, meta === undefined ? undefined : JSON.stringify(meta))), catch: toFinError }),
     dirOf: () => dir,
     rootsOf: () => ({ project: dir, libraries: {}, folders: {} }),
+    // The store's branches, a state set by the test standing in for a merge or an archive.
+    branches: (_: string, all: boolean) =>
+      Effect.tryPromise({
+        try: async () => ({ branches: (JSON.parse(await engine.branches(all)) as Array<{ id: string; state: string }>).map((b) => ({ ...b, state: state.branchState?.[b.id] ?? b.state })) }),
+        catch: toFinError,
+      }),
     status: () =>
       Effect.succeed({
         ...(state.readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
@@ -411,6 +417,58 @@ describe("a branch catching up (#762)", () => {
     expect(failed.fix).toMatch(/fin project rebuild/);
     // Another branch is hashed.
     expect(await Effect.runPromise(fill.hashNow("p", feature, id))).toEqual({ asset: id, job: "j1" });
+  }, 60_000);
+});
+
+describe("a merged or archived branch (#639)", () => {
+  test("is not filled: its record would make it active again", async () => {
+    const { fill, submitted, asset, addLarge, branch, state, rev, runJob } = await setup();
+    const { id } = await addLarge("big.bin", MiB);
+    for (const s of ["merged", "archived"]) {
+      const feature = await branch(`f-${s}`);
+      state.branchState = { [feature]: s };
+      const before = await rev(feature);
+      await fill.used("p", feature);
+      expect(submitted).toHaveLength(0);
+      expect(await rev(feature)).toBe(before);
+      expect((await asset(id, feature)).contentHash).toBeUndefined();
+    }
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(1);
+    await runJob(0);
+  }, 60_000);
+
+  test("a job's hash is not committed on a branch merged while it ran; the active one gets it", async () => {
+    const { engine, fill, submitted, runJob, asset, addLarge, branch, rev, logged, add } = await setup();
+    const { path, id } = await addLarge("big.bin", MiB);
+    const feature = await branch("feature");
+    await fill.used("p", "main");
+    await fill.used("p", feature);
+    expect(submitted).toHaveLength(1);
+    // The merge lands while the job reads: the store's guard, not a read before it, refuses.
+    await add({ kind: "image", location: { root: { kind: "project" }, path: "other.png" }, fingerprint: `fp2:${"1".repeat(64)}`, image: { width: 16, height: 16 } }, feature);
+    await engine.merge(JSON.stringify({ txId: "m-feature", author: "test", from: feature, into: "main" }));
+    const states = JSON.parse(await engine.branches(true)) as Array<{ id: string; state: string }>;
+    expect(states.find((b) => b.id === feature)?.state).toBe("merged");
+    const before = await rev(feature);
+    const view = await runJob(0);
+    const settled = (view.result as { settled: Record<string, unknown> }).settled;
+    expect(settled[feature]).toEqual({ skipped: "inactive" });
+    expect(await rev(feature)).toBe(before);
+    expect((await asset(id, feature)).contentHash).toBeUndefined();
+    expect((await asset(id)).contentHash).toBe(hashOf(path));
+    expect(logged).toEqual([]);
+  }, 60_000);
+
+  test("hashNow on a merged branch records it: an explicit edit, as any other", async () => {
+    const { engine, fill, asset, addLarge, branch, add } = await setup();
+    const { path, id } = await addLarge("big.bin", MiB);
+    const feature = await branch("feature");
+    await add({ kind: "image", location: { root: { kind: "project" }, path: "other.png" }, fingerprint: `fp2:${"1".repeat(64)}`, image: { width: 16, height: 16 } }, feature);
+    await engine.merge(JSON.stringify({ txId: "m-feature", author: "test", from: feature, into: "main" }));
+    const r = await Effect.runPromise(fill.hashNow("p", feature, id, { wait: true }));
+    expect(r).toMatchObject({ asset: id, contentHash: hashOf(path) });
+    expect((await asset(id, feature)).contentHash).toBe(hashOf(path));
   }, 60_000);
 });
 

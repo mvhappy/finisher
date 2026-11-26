@@ -98,18 +98,25 @@ struct Shape {
 }
 
 /// Checks a stored record's bytes against the record format of the file that holds them
-/// (§4.9.6): at format 4 a `branch` record needs `parent` and `appender` and a `merge` needs
+/// (§4.9.6): a `present` record needs format 5 ([`super::PRESENT_FORMAT`], #639); at format 4
+/// a `branch` record needs `parent` and `appender` and a `merge` or `present` needs
 /// `sourceAt`; below 4 none of the format-4 fields (`parent`, `appender`, `at`, `sourceAt`, a
 /// `branchSet`'s `from`) may appear. Older shapes keep decoding at 1-3. `INVALID_FORMAT` for
 /// bytes that are not a record object.
 pub fn check_record_format(bytes: &[u8], format: u32) -> Result<(), CoreError> {
     let s: Shape = serde_json::from_slice(bytes).map_err(bad)?;
     let kind = s.kind.ok_or_else(|| bad("a record needs kind"))?;
+    if kind == RecordKind::Present && format < super::PRESENT_FORMAT {
+        return Err(bad(format!(
+            "a present record needs format {}, not {format}",
+            super::PRESENT_FORMAT
+        )));
+    }
     if format >= BRANCH_LOGS {
         let missing = match kind {
             RecordKind::Branch if s.parent.is_none() => Some("parent"),
             RecordKind::Branch if s.appender.is_none() => Some("appender"),
-            RecordKind::Merge if s.source_at.is_none() => Some("sourceAt"),
+            RecordKind::Merge | RecordKind::Present if s.source_at.is_none() => Some("sourceAt"),
             _ => None,
         };
         if let Some(field) = missing {
