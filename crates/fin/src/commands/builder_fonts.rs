@@ -54,6 +54,37 @@ impl Builder<'_> {
             Some(json!({ "planned": planned, "notes": plan.notes })),
         ))
     }
+
+    /// `resolved.fonts` of the answer: `planned`, this attempt's, for a commit it sent; for a
+    /// commit answered from the log (`replayed`: a keyed retry, #682), as its first answer
+    /// said: the pins `ops` (the commit's) hold before the command's own, and the notes of
+    /// `fonts.plan` on the branch now (asked with no ops: a note is of the project, so it is the
+    /// commit's while the head is). Nothing for a tx without caption text or styles, nor when
+    /// `fonts.plan` fails: the commit is the answer all the same.
+    pub(super) fn answered_fonts(
+        &self,
+        replayed: bool,
+        ops: &[Op],
+        planned: Option<Value>,
+    ) -> Option<Value> {
+        if !replayed {
+            return planned;
+        }
+        if !needs_fonts(ops) || self.backend.dry_run_only() {
+            return None;
+        }
+        // The pins fin prepended; a command whose own ops start with pins (`fonts pin` first in
+        // a batch) keeps those.
+        let lead = |ops: &[Op]| {
+            ops.iter()
+                .take_while(|op| matches!(op, Op::FontPin(_)))
+                .count()
+        };
+        let pins = lead(ops).saturating_sub(lead(&self.ops));
+        let notes = self.backend.fonts_plan(&self.branch, &[]).ok()?.notes;
+        let planned: Vec<Value> = ops[..pins].iter().map(pin_echo).collect();
+        Some(json!({ "planned": planned, "notes": notes }))
+    }
 }
 
 /// Whether `ops` may need font pins (plan 4C Decision 35): caption text or styles. Other ops
