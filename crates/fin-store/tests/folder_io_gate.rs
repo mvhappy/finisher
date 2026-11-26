@@ -67,6 +67,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("copies.rs", "canonical", "fs::canonicalize", 1, LocalImpl),
     ("copies.rs", "check", "project_file::read_project_file_once", 1, LocalImpl),
     ("copies.rs", "is_mount_root", "fs::metadata", 2, LocalImpl),
+    ("copies.rs", "mounted", ".is_dir", 1, LocalImpl),
     ("copies.rs", "reachable", ".exists", 1, LocalImpl),
     ("copies.rs", "reachable", "fs::read_dir", 1, LocalImpl),
     ("create.rs", "build", "fs::remove_file", 1, ServerData),
