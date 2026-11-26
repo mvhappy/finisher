@@ -137,7 +137,7 @@ pub struct AnalysisFindReply {
     pub r#ref: Option<ArtifactRef>,
 }
 
-/// `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `analyze`
+/// `job.submit` (`jobs:submit`): one of the calling plugin's own kinds (in 8C, `plugin.analyze`
 /// naming one of its own analyzers), owned by the invoker with invoker ∩ grants; at most
 /// [`MAX_JOB_SUBMITS`] per job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

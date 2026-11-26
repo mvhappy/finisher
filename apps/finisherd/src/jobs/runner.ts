@@ -21,7 +21,7 @@ import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
 import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict, refusedBySandbox, sandboxRefusal } from "./host.ts";
-import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryAllowance, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
+import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryAllowance, type MemoryRule, memoryOf, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
 import { inputReadsOf, materialiseFor, withInputReads } from "./materialiser.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
@@ -96,7 +96,7 @@ export interface AttemptFacts {
 
 /** The memory rule of a job's group: the kind's, else the family's for its class (Decision 20). */
 export function memoryRule(kind: KindSpec, family: FamilySpec, view: JobView): MemoryRule | undefined {
-  if (kind.memory !== undefined) return resolveOrFn(kind.memory, view.params as never);
+  if (kind.memory !== undefined) return memoryOf(kind, view);
   return view.priority === "interactive" ? family.memory?.interactive : family.memory?.batch;
 }
 
