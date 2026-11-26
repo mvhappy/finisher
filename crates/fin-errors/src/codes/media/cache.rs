@@ -114,6 +114,10 @@ pub struct CacheIo {
     pub needed_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for CacheIo {
@@ -129,6 +133,8 @@ pub struct ProxyUnavailable {
     pub tier: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ProxyUnavailable {
@@ -158,6 +164,8 @@ pub struct ShmRefused {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 impl Details for ShmRefused {

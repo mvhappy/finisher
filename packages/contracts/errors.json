@@ -129,6 +129,12 @@
         "artifact": {
           "type": "string"
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "current": {
           "type": [
             "string",
@@ -141,7 +147,19 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -291,12 +309,30 @@
       "additionalProperties": false,
       "description": "`ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "assets": {
           "description": "The assets without a hash.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -315,6 +351,18 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "root": {
           "description": "The location's root as the record holds it (`fin_core`'s `AssetRoot`)."
         }
@@ -328,11 +376,29 @@
       "additionalProperties": false,
       "description": "`AUDIO_EFFECT_UNAVAILABLE` (an export's mix, `render_audio_skips.rs`): the effects of kinds\nthis build does not know, as `items`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/ExportSkippedEffect"
           },
           "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -346,6 +412,18 @@
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "samples": {
           "format": "uint64",
@@ -363,8 +441,26 @@
       "additionalProperties": false,
       "description": "`AUDIO_STRETCH_EXTREME` (an export's warning): `item` plays at `speed`, outside the 1/4 to\n4 the time stretch does well.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "item": {
           "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "speed": {
           "type": "string"
@@ -380,7 +476,19 @@
       "additionalProperties": false,
       "description": "`CACHE_IO` (6B-1 plan Decision 12): the media or the analysis (`cache: analysis`) cache could\nnot take or keep an entry: its volume is full (`reason: full`, `freeBytes`, `neededBytes`),\nits directory or index failed (`reason: io | index`), or it did not open. A frame feed's job\nadds the `job`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cache": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -427,6 +535,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -454,6 +568,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -473,6 +593,12 @@
       "additionalProperties": false,
       "description": "`CAPTIONS_UNMEASURED`: captions without a layout. The preflight lists the `items`, their font\n`keys` and each block (`captions`); a caption's skip names its `reason` (`fontMissing`,\n`fontFetchFailed`, `fontUnpinned`, `noMeasurer`; `null` when the plan says none), `keys` and\nitem; a render frame's refusal adds `at`, `frame` and its skip rows as `items`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
           "type": [
             "string",
@@ -485,6 +611,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -502,6 +634,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -588,6 +726,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -959,6 +1103,12 @@
       "additionalProperties": false,
       "description": "`COLOUR_PROFILE_UNSUPPORTED` (a warning, `fin-graphics`): an image whose colour profile is\nneither sRGB nor Display P3, drawn as sRGB: why (`reason`), the image `format`, and a PNG's\ncolour `chunk`. Drawn in an export, it gains the decode's `message`, the layer `item` and\nthe time `at`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
           "type": [
             "string",
@@ -971,10 +1121,32 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "format": {
           "type": "string"
         },
         "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "An export preflight's layer verdicts of this code (`export/preflight/items.rs`).",
+          "items": {
+            "$ref": "#/$defs/ExportSkipRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -1142,6 +1314,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "format": {
           "description": "A fourcc.",
           "type": [
@@ -1192,6 +1370,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1355,6 +1539,12 @@
             "null"
           ]
         },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "message": {
           "type": [
             "string",
@@ -1371,11 +1561,29 @@
       "additionalProperties": false,
       "description": "`EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step\nahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not\nfinal: the client stays writable, and its edits that use nothing new are committed at the\nserver's version. The fix is to update the server.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "clientSchema": {
           "description": "The model schema the client wrote the edit at.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "key": {
           "description": "The key the server's strict read did not read, or, for an edit that failed at apply,\nthe parameter path (or effect kind) the server has no spec for.",
@@ -1418,10 +1626,22 @@
             }
           ]
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "backend": {
           "type": "string"
         },
         "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -1437,6 +1657,18 @@
       "additionalProperties": false,
       "description": "`EXPORT_ASPECT_FIT` (a warning, `fit::aspect_fit_warning`): the `timeline` (`[w, h]`) is\nfitted into the `template`'s `frame` at `viewport`, on black bars.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "frame": {
           "items": {
             "format": "uint32",
@@ -1446,6 +1678,12 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "template": {
           "type": "string"
@@ -1487,6 +1725,12 @@
       "additionalProperties": false,
       "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cause": {
           "type": [
             "string",
@@ -1507,6 +1751,18 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
           ]
         },
         "lines": {
@@ -1691,11 +1947,29 @@
       "additionalProperties": false,
       "description": "`EXPORT_QUALITY_LOW` (a warning, `render_verify.rs`): `what: video`, a sampled `frame`\ndecoding below T5 (`psnr` in dB, absent or `null` for identical planes; `ssim`), or `what:\nloudness`, the exported audio `lu` LU from the mix.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "frame": {
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1858,6 +2132,12 @@
       "additionalProperties": false,
       "description": "`EXPORT_TEMPLATE_UNSUPPORTED`: no allowed encoder here produces the `template`, or its output\ncannot be encoded. `reason` (`encoder`, `softwareOnly`, `size`, `level`, `codec`) and every\nproblem in `missing`; `offer: av1-web` when that template is the way out; a `size` out of\nbounds or without an H.264 level (`bps`), the level it `needs` past what the `backends`\nsignal, the template's field `path` (a JSON pointer) for a codec no export produces.\nfinisherd adds `checking: true` while a hardware encoder's quality check runs.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "backends": {
           "items": {
             "type": "string"
@@ -1878,6 +2158,18 @@
         "checking": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -2133,6 +2425,24 @@
       "additionalProperties": false,
       "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "key": {
           "description": "The face key.",
           "type": "string"
@@ -2178,6 +2488,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "frame": {
           "format": "uint64",
           "minimum": 0,
@@ -2192,6 +2508,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -2219,11 +2541,29 @@
       "additionalProperties": false,
       "description": "`FORMAT_TEMPLATE_INVALID` (fin-media `template::parse`): the field at JSON pointer `path`\n(`\"\"`: the document) fails `reason`; `shape` names the parser's `line` and `column`; the\n`template`'s name when it has a usable one.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "column": {
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -2258,6 +2598,18 @@
       "additionalProperties": false,
       "description": "`GPU_DEVICE_LOST`: the compositor's device was lost (wgpu's `reason`), retried once on a\nfresh worker. A test job's (`test.fail`) has no details.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -2277,8 +2629,20 @@
       "additionalProperties": false,
       "description": "`GPU_OUT_OF_MEMORY`: a GPU allocation failed (wgpu's `error` text), retried with backoff.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "error": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "job": {
           "type": [
@@ -2463,6 +2827,12 @@
         "code": {
           "type": "string"
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "helper": {
           "type": "string"
         },
@@ -2489,6 +2859,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -2503,6 +2879,12 @@
       "description": "`JOB_CANCELLED`: a job cancelled (`{}`, from the engine, a worker or a plugin), a kind's\n`hook` stopped, a plugin command `name`'s `job` cancelled, a job ended for a `reason`\n(`lookBackstop`, `takenOver`), or `fin render`'s Ctrl-C (`job`, and the `state` the cancel\nanswered).",
       "properties": {
         "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -2545,6 +2927,18 @@
       "additionalProperties": false,
       "description": "`JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended\n(or `running` past its last cancellable phase, the hooks).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": "string"
         },
@@ -2590,6 +2984,12 @@
           ]
         },
         "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -2738,6 +3138,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "found": {
           "type": [
             "string",
@@ -2834,6 +3240,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -2859,6 +3271,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -2878,6 +3296,18 @@
       "additionalProperties": false,
       "description": "`JOB_NOT_FOUND`: no `job` of this id the caller may see (another owner's is answered alike).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": "string"
         }
@@ -2958,6 +3388,24 @@
       "additionalProperties": false,
       "description": "`JOB_QUEUE_FULL`: the engine's `limit` of unfinished jobs reached, or the owner's own\n(`reason: owner`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "limit": {
           "format": "uint64",
           "minimum": 0,
@@ -2992,6 +3440,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -3021,6 +3475,12 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -3124,6 +3584,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "frame": {
           "format": "uint64",
           "minimum": 0,
@@ -3138,6 +3604,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -3263,6 +3735,24 @@
       "additionalProperties": false,
       "description": "`LOUDNESS_TARGET_UNREACHABLE` (a warning, fin-audio `normalise`): the `target` LUFS cannot\nbe reached from the `measured` loudness (`null`: silent).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "measured": {
           "default": null,
           "format": "double",
@@ -3285,7 +3775,19 @@
       "additionalProperties": false,
       "description": "`LUT_INVALID`: a LUT an effect cannot use, by `reason`: `missing` (with the opener's `open`\nand `message` when it refused), `notALut`, `tooLarge` (`maxBytes`), `table`, `domain`, or a\n`.cube` parse error at `line` (`keyword` for an unknown one). Raised as a skip; a render\nframe's refusal adds `at`, `frame`, `items`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -3308,6 +3810,12 @@
             "null"
           ]
         },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "keyword": {
           "type": [
             "string",
@@ -3319,6 +3827,15 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -3342,8 +3859,37 @@
             "null"
           ]
         },
+        "picked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportTemplatePick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "type": "string"
+        },
+        "refusals": {
+          "description": "As the export's first preflight refusal: the whole report (`media/render.ts`) and\n`fin render --check`'s lines and pick (`commands/render.rs` `checked`).",
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3431,6 +3977,12 @@
       "additionalProperties": false,
       "description": "`MATTE_MISSING` (6D Decision 2): the `matte` of `item`'s mask (which the compositor names\nagain as `mask`) gives no frame, `reason`: `notAMatte`, `missing`, `noVideo`, `open` (the\nreader's refusal: its code as `open`, its details, any code's, as `openDetails`), `decode`\n(the decoder's code and `message`) or `format` (a decoded pixel `format` without luma). A\nlook draws the layer unmasked; an export's render fails (`at`, `frame`, `items`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
           "type": [
             "string",
@@ -3438,6 +3990,12 @@
           ]
         },
         "decode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -3462,7 +4020,22 @@
         },
         "items": {
           "items": {
-            "$ref": "#/$defs/SkipOfFrame"
+            "$ref": "#/$defs/ExportSkipRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "items": {
+            "type": "string"
           },
           "type": [
             "array",
@@ -3491,8 +4064,37 @@
           ]
         },
         "openDetails": true,
+        "picked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportTemplatePick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "type": "string"
+        },
+        "refusals": {
+          "description": "As the export's first preflight refusal: the whole report (`media/render.ts`) and\n`fin render --check`'s lines and pick (`commands/render.rs` `checked`).",
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3506,6 +4108,24 @@
       "additionalProperties": false,
       "description": "`MATTE_PRODUCER_UNAVAILABLE` (6D Task 17): `media.matte.encode` of the video asset `source`\non a server with no matte producer.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "source": {
           "type": "string"
         }
@@ -4170,6 +4790,24 @@
       "additionalProperties": false,
       "description": "`MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is\n`fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,\n`tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": "string"
         },
@@ -4187,8 +4825,26 @@
       "additionalProperties": false,
       "description": "`MODEL_HASH_MISMATCH` (8C Decision 10): a fetched body of `model` is not its pinned SHA-256\n(`fin-fetch`), or a placed `file` of it was found changed (`fin-node`'s store, `reason`:\n`digest`, `changedWhileHashing`, `missing`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "file": {
           "description": "The file's name in the model's directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -4307,9 +4963,27 @@
       "additionalProperties": false,
       "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "fsType": {
           "description": "The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).",
           "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "options": {
           "description": "The offending options, as the mount table spells them.",
@@ -4413,6 +5087,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -4577,6 +5257,12 @@
       "description": "`PLAN_MISMATCH`: what was planned is not what is there now. Raised by two families:\n\n- **Plugins** (8A Task 9b): the plan's `digest` or `registry`, or the `installed` version\n  or grants (a font catalog id taken since: `field: catalogIds`, its `rule`, the `entry`),\n  changed since the plan (`fin-registry`'s `plan` and tree checks too).\n- **Media** (host and worker disagree): a plan sample's `hash` or `malformed` hash, or none\n  (`noSample`, `extraSample`) at `at` / output `frame` (`want` the host's, `got` the\n  worker's; `what: audio` for an export's audio plan; `what: factsDigest` for an export's\n  facts); a cache `cacheKey` (`expected` the host's `key`, the worker's `decoderClass`,\n  `layout`, `audio`, `audioDecoder`, `audioClass`; `key` and `got` at a commit) or\n  `cacheEntry` (`file`); a frame feed's `frames` (`planned` against the sample `table`'s\n  count) or `display`, thumbnails' `sprites` (`expected` and `found`); a render manifest's\n  `proxyInRender` (`assets`); `encoderQuality` (`backend`, `checkVersion`,\n  `workerCheckVersion`, `stale`; or `pool: hwenc`); a caption's `glyphs` (`layout: null`, the\n  `words` counts `{layout, shaped, plan}`, a `word`'s `plan` and `shaped` boxes `{line, x,\n  width}`, or a `font` file's SHA-256 and `face`); an export file's `exportReport` (`what`\n  differs: `expected`, `actual`; a container over the check's sample limit copies\n  `MEDIA_LIMIT`'s `limit`, `max`, `value`).\n\n`expected`, `actual` and `found` are JSON values: their type is the fact's (`what` or\n`reason` says which): a key, a digest or a class as text, a count as a number, a size as\n`{width, height}`, an export fact as its report gives it. `audio` is the proxy's source\naudio (`none`, `unavailable` or `{decoded: <class>}`). The relays: a worker's `fix`\n(`job_error`), `retryable: true` from a preview frame's re-plan (`media/preview-frames.ts`).",
       "properties": {
         "actual": true,
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "assets": {
           "items": {
             "type": "string"
@@ -4675,6 +5361,12 @@
           ]
         },
         "got": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -5837,6 +6529,24 @@
       "additionalProperties": false,
       "description": "`PLUGIN_TX_INVALID` (sp8b Task 9): the transaction command `name` returned is refused, with\nfin-core's refusals as `problems` (each an error: `{code, message, details}`); inside them,\nfin-core's own `PLUGIN_TX_INVALID` names the `reason` (`absolutePath`, `readOnlyCommand`) and\nthe `op` index, never the path.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": [
             "string",
@@ -5873,11 +6583,29 @@
       "additionalProperties": false,
       "description": "`POISON_ITEM` (an item error, `jobs/retry.ts`): the `item` crashed the worker alone; `cause`\nis the crash's code.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cause": {
           "type": "string"
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "item": {
           "type": "string"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5947,6 +6675,12 @@
       "properties": {
         "asset": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "job": {
           "type": [
@@ -6225,6 +6959,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -6259,6 +6999,12 @@
       "description": "`RESULT_TOO_LARGE` (fin-jobs): a worker's answer too large for the envelope (`{}`).",
       "properties": {
         "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"
@@ -6300,13 +7046,31 @@
       "additionalProperties": false,
       "description": "`REV_UNAVAILABLE` (fin-store `project_at`): `branch` cannot be read at `rev` (its `head`\nrev), `reason` `afterHead` or `folded`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "head": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "type": "string"
@@ -6427,6 +7191,12 @@
       "additionalProperties": false,
       "description": "`SHM_REFUSED` (sub-project 6 spec §17): a job's mapped or staged `file` failed `fin-shm`'s\nchecks; `reason`: `link`, `hardLinked`, `notRegular`, `overCap`, `sizeMismatch`, `truncated`,\n`changed`, `exists`, `cancelled`, `io` (with the OS error as `cause`) …. A staged matte chunk\nnames its `producer` (or null), `media.matte.encode` a chunk's `size` and the `cap`. A job's\ncommit names the file relative to the job; a worker adds its `fix`, a frame feed's job the\n`job`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cap": {
           "format": "uint64",
           "minimum": 0,
@@ -6507,11 +7277,39 @@
       "additionalProperties": false,
       "description": "`SOURCE_OUT_OF_RANGE` (an export's warning, spec §10.2): `item`'s source `time` fell outside\nits original's frames at the timeline's `at`, so its first or last frame was drawn.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
           "type": "string"
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "item": {
           "type": "string"
+        },
+        "items": {
+          "description": "An export preflight's layer verdicts of this code (`export/preflight/items.rs`).",
+          "items": {
+            "$ref": "#/$defs/ExportSkipRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "time": {
           "type": "string"
@@ -6547,6 +7345,12 @@
       "additionalProperties": false,
       "description": "`SVG_INVALID` (6D Decision 13): the SVG does not parse or convert, is not UTF-8 or has no\nsize in px (`reason`, the text cut to 200 characters, with the worker's `fix` where it gave\none), or `media.svgCheck` crashed or hung on it (`reason: crashed|hung`, with the `job` and\nits end's code as `cause`); `finisherd` adds the `fingerprint` checked. A look's skip carries\nthe `reason` only; an export's render failure adds `at`, `frame` and `items`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
           "type": [
             "string",
@@ -6607,6 +7411,12 @@
       "additionalProperties": false,
       "description": "`SVG_UNCHECKED` (6D Task 14): the SVG of `fingerprint` has no verdict, `reason`: how its check\nended (`workerUnavailable`, `cancelled`, `timeout`, `failed`, `interrupted`, `changed`) or\n`backedOff`; `cause` is the code the check ended with, when it recorded one.\n`asset.svgVerdict` adds `retryable: true` and `retryAfterMs`, the time left before it checks\nagain.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cause": {
           "type": [
             "string",
@@ -6615,6 +7425,18 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "type": "string"
@@ -6644,6 +7466,12 @@
       "additionalProperties": false,
       "description": "`SVG_UNSAFE` (6D Decision 13): the pre-pass or the conversion refused the SVG (`reason`, the\nrefusal's text cut to 200 characters, with the worker's `fix`), or `media.svgCheck` ran out\nof memory (`reason: memory`, with the `job` and its end's code as `cause`); `finisherd` adds\nthe `fingerprint` checked. A look's skip carries the `reason` only; an export's render\nfailure adds `at`, `frame` and `items`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
           "type": [
             "string",
@@ -6744,7 +7572,7 @@
         },
         "items": {
           "items": {
-            "$ref": "#/$defs/SkipOfFrame"
+            "$ref": "#/$defs/ExportSkipRow"
           },
           "type": [
             "array",
@@ -6757,8 +7585,37 @@
             "null"
           ]
         },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "picked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportTemplatePick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "type": "string"
+        },
+        "refusals": {
+          "description": "As the export's first preflight refusal: the whole report (`media/render.ts`) and\n`fin render --check`'s lines and pick (`commands/render.rs` `checked`).",
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "result": {
           "format": "int64",
@@ -6778,6 +7635,15 @@
         "slot": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ReportError"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -6818,6 +7684,12 @@
         "fingerprint": {
           "type": "string"
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "frame": {
           "format": "uint64",
           "minimum": 0,
@@ -6832,6 +7704,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -7166,6 +8044,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -7336,6 +8220,12 @@
             "null"
           ]
         },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "layout": {
           "type": [
             "string",
@@ -7453,6 +8343,12 @@
       "additionalProperties": false,
       "description": "`WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller\naddressed (a range or a quote); `reason`: `syntax`, `reversed`, `outOfRange`\n(`transcriptWords`), `outsideClip` (`clip`), `quoteNotFound` / `quoteAmbiguous`\n(`candidates`, a few, and `count`), `remapEmpty` / `remapAmbiguous` (`sourceMs`, `current`,\n`remapped`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "candidates": {
           "items": {
             "type": "string"
@@ -7478,6 +8374,18 @@
         },
         "current": {
           "description": "The current transcript's ref.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -7567,6 +8475,12 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -7697,6 +8611,12 @@
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "type": [
             "string",
@@ -7726,6 +8646,12 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -7769,6 +8695,12 @@
           ]
         },
         "expected": true,
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "got": true,
         "host": {
           "type": [
@@ -7816,6 +8748,12 @@
           ]
         },
         "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
           "type": [
             "string",
             "null"

@@ -77,6 +77,8 @@ pub struct WorkerCrashed {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for WorkerCrashed {
@@ -96,6 +98,8 @@ pub struct WorkerHung {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for WorkerHung {
@@ -120,6 +124,8 @@ pub struct JobTimeout {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobTimeout {
@@ -138,6 +144,8 @@ pub struct HelperFailed {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for HelperFailed {
@@ -172,6 +180,8 @@ pub struct WorkerUnavailable {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for WorkerUnavailable {
@@ -199,6 +209,8 @@ pub struct WorkerProtocolMismatch {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for WorkerProtocolMismatch {
@@ -221,6 +233,8 @@ pub struct ResourceStuck {
     pub waited_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ResourceStuck {
@@ -245,6 +259,8 @@ pub struct WorkerOom {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for WorkerOom {
@@ -261,6 +277,8 @@ pub struct CallLimit {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for CallLimit {
@@ -276,6 +294,8 @@ pub struct CallTooLarge {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for CallTooLarge {
@@ -293,6 +313,8 @@ pub struct CheckpointTooLarge {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for CheckpointTooLarge {
@@ -307,6 +329,8 @@ pub struct HostGone {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for HostGone {
@@ -321,6 +345,8 @@ pub struct ResultTooLarge {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ResultTooLarge {
@@ -336,6 +362,8 @@ pub struct UnknownMessage {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for UnknownMessage {

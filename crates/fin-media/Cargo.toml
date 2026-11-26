@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+# The preflight tests check each refusal against its catalogue row (#323 Task 4c review S1).
+fin-errors = { path = "../fin-errors" }
 # `captions::presets::with_catalogue`: a catalogue without a zone the compiled-in templates name.
 fin-core = { path = "../fin-core", features = ["test-work"] }
 fin-media = { path = ".", features = ["testing"] }

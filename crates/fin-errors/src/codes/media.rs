@@ -146,6 +146,12 @@ pub struct FontMissing {
     pub sha256: String,
     /// Why it is missing.
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for FontMissing {
@@ -162,6 +168,10 @@ pub struct AssetRootUnmapped {
     pub asset: Option<String>,
     /// The location's root as the record holds it (`fin_core`'s `AssetRoot`).
     pub root: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AssetRootUnmapped {
@@ -174,6 +184,12 @@ impl Details for AssetRootUnmapped {
 pub struct AssetHashMissing {
     /// The assets without a hash.
     pub assets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AssetHashMissing {

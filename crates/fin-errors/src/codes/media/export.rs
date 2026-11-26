@@ -128,6 +128,12 @@ pub struct ExportDestination {
     pub lines: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<ExportTemplatePick>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ExportDestination {
@@ -182,6 +188,8 @@ pub struct OriginalsMissing {
     pub lines: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<ExportTemplatePick>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 impl Details for OriginalsMissing {
@@ -233,6 +241,12 @@ pub struct CaptionsUnmeasured {
     pub lines: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<ExportTemplatePick>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for CaptionsUnmeasured {
@@ -263,6 +277,22 @@ pub struct LutInvalid {
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<ExportSkipRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// As the export's first preflight refusal: the whole report (`media/render.ts`) and
+    /// `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusals: Option<Vec<ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<ExportTemplatePick>,
 }
 
 impl Details for LutInvalid {
@@ -314,6 +344,10 @@ pub struct LayerUnavailable {
     pub lines: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<ExportTemplatePick>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for LayerUnavailable {
@@ -329,6 +363,12 @@ pub struct RevUnavailable {
     pub rev: u64,
     pub head: u64,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for RevUnavailable {
@@ -349,6 +389,12 @@ pub struct FormatTemplateInvalid {
     pub column: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for FormatTemplateInvalid {
@@ -370,6 +416,12 @@ pub struct ExportSkippedEffect {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AudioEffectUnavailable {
     pub items: Vec<ExportSkippedEffect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AudioEffectUnavailable {
@@ -435,6 +487,12 @@ pub struct ExportTemplateUnsupported {
     pub lines: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<ExportTemplatePick>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ExportTemplateUnsupported {
@@ -460,6 +518,12 @@ pub struct ExportAspectFit {
     pub frame: [u32; 2],
     pub template: String,
     pub viewport: ExportViewport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ExportAspectFit {
@@ -481,6 +545,12 @@ pub struct ExportQualityLow {
     pub ssim: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lu: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ExportQualityLow {
@@ -495,6 +565,12 @@ pub struct LoudnessTargetUnreachable {
     #[serde(default)]
     pub measured: Option<f64>,
     pub target: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for LoudnessTargetUnreachable {

@@ -75,6 +75,10 @@ pub const CODES: &[Entry] = &[
 pub struct JobEnded {
     pub job: String,
     pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobEnded {

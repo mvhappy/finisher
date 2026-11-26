@@ -7,6 +7,9 @@
 //! and that end's code as `cause`. A look skips a layer with the same code and the refusal's own
 //! details; an export's render fails on a frame's first refusing skip (`render_video.rs`
 //! `refusal`) with that skip's details plus `at`, `frame` and `items` ([`SkipOfFrame`]).
+//! `TEMPLATE_INVALID` and `MATTE_MISSING` are also layer verdicts an export's preflight groups
+//! (`export/preflight/items.rs`): the first entry's details and every entry as `items`, so their
+//! `items` are [`super::ExportSkipRow`]s, which a frame's skip fits too.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,6 +51,8 @@ pub struct SvgUnsafe {
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<SkipOfFrame>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 impl Details for SvgUnsafe {
@@ -77,6 +82,8 @@ pub struct SvgInvalid {
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<SkipOfFrame>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 impl Details for SvgInvalid {
@@ -99,6 +106,12 @@ pub struct SvgUnchecked {
     pub retryable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for SvgUnchecked {
@@ -140,7 +153,17 @@ pub struct TemplateInvalid {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<SkipOfFrame>>,
+    pub items: Option<Vec<super::ExportSkipRow>>,
+    /// As the export's first preflight refusal: the whole report (`media/render.ts`) and
+    /// `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusals: Option<Vec<super::ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<super::ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<super::ExportTemplatePick>,
 }
 
 impl Details for TemplateInvalid {
@@ -172,6 +195,10 @@ pub struct TemplateUnchecked {
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<SkipOfFrame>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for TemplateUnchecked {
@@ -208,6 +235,10 @@ pub struct FontUnpinned {
     pub at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for FontUnpinned {
@@ -220,6 +251,12 @@ impl Details for FontUnpinned {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MatteProducerUnavailable {
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for MatteProducerUnavailable {
@@ -254,7 +291,23 @@ pub struct MatteMissing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<SkipOfFrame>>,
+    pub items: Option<Vec<super::ExportSkipRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// As the export's first preflight refusal: the whole report (`media/render.ts`) and
+    /// `fin render --check`'s lines and pick (`commands/render.rs` `checked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusals: Option<Vec<super::ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<super::ReportError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<super::ExportTemplatePick>,
 }
 
 impl Details for MatteMissing {

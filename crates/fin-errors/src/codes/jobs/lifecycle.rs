@@ -2,9 +2,11 @@
 //!
 //! A job's error reaches its caller through relays that add keys: `fin render` and the GPU
 //! re-probe (`media/frames.ts`) add the `job` id, and a media probe's caller (`scrubPath` in
-//! `media/proxy.ts`) drops `path` and adds the `asset`. Every code a job can end with declares
-//! those two as optional. A plugin caller gets details without path keys (`plugins/scrub.ts`), so
-//! `path` and `file` are optional throughout.
+//! `media/proxy.ts`) drops `path` and adds the `asset`; the media worker moves a raised error's
+//! `fix` into its details (fin-workers' `job_error`). Every code a job can end with, in any
+//! feature, declares those three as optional (`tests/job_codes.rs` finds the codes by the
+//! sources that run a job). A plugin caller gets details without path keys
+//! (`plugins/scrub.ts`), so `path` and `file` are optional throughout.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,8 @@ pub struct JobKindUnknown {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobKindUnknown {
@@ -70,6 +74,10 @@ impl Details for JobParamsInvalid {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct JobNotFound {
     pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobNotFound {
@@ -153,6 +161,8 @@ pub struct JobFailed {
     /// every field the jobs contract adds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 /// One job `fin wait` found not succeeded: its id, state and error code (none for a job that
@@ -189,6 +199,8 @@ pub struct JobCancelled {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobCancelled {
@@ -203,6 +215,8 @@ pub struct JobInterrupted {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobInterrupted {
@@ -222,6 +236,8 @@ pub struct JobStalled {
     pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobStalled {
@@ -235,6 +251,12 @@ impl Details for JobStalled {
 pub struct PoisonItem {
     pub item: String,
     pub cause: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for PoisonItem {
@@ -249,6 +271,12 @@ pub struct JobQueueFull {
     pub limit: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for JobQueueFull {
@@ -298,6 +326,8 @@ pub struct JobInputInvalid {
     pub loaded: Option<Vec<(String, u64)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 /// A font face an SVG check names: the font file's SHA-256 and the face's index in it.
@@ -311,4 +341,3 @@ pub struct SvgCheckFace {
 impl Details for JobInputInvalid {
     const CODE: &'static str = "JOB_INPUT_INVALID";
 }
-

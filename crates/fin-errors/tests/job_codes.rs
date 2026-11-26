@@ -1,0 +1,217 @@
+//! Every code a job can end with declares the job relays' keys (#323 Task 4c review B1, B2):
+//! `fin render` adds the `job` id to the error a `media.render` job ends with
+//! (`render_follow.rs`), and the GPU re-probe does too (`media/frames.ts`); a media probe's
+//! caller adds the `asset` (`scrubPath` in `media/proxy.ts`); the media worker puts a raised
+//! error's `fix` in its details (fin-workers' `job_error`). A typed row refuses a key it does
+//! not declare, so each of those rows declares all three.
+//!
+//! A code a job can end with is taken to be a catalogue code whose literal stands in the non-test
+//! sources of what runs a job: the worker (`fin-workers` and every crate it links by path), the
+//! prepare and the commit of a media kind (fin-node's `media/`, the store it reads revs from) and
+//! the server's job engine and kinds (`apps/finisherd/src/{jobs,media}`). Any literal counts (a
+//! code matched on as well as raised): a row taking the keys it never gets costs nothing, one
+//! refusing a key it does get fails strict mode.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use fin_errors::{catalogue, entries};
+use serde_json::Value;
+
+/// The keys the job relays add.
+const RELAYED: [&str; 3] = ["job", "asset", "fix"];
+
+/// Beside the worker's crates: the host side of a job.
+const HOST: [&str; 4] = [
+    "crates/fin-node/src/media",
+    "crates/fin-store/src",
+    "apps/finisherd/src/jobs",
+    "apps/finisherd/src/media",
+];
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The crates `name` links by path (`[dependencies]` and target dependencies, not dev or build).
+fn path_deps(name: &str) -> Vec<String> {
+    let toml = std::fs::read_to_string(repo().join("crates").join(name).join("Cargo.toml"))
+        .unwrap_or_else(|e| panic!("{name}/Cargo.toml: {e}"));
+    let mut linked = false;
+    let mut out = Vec::new();
+    for line in toml.lines().map(str::trim) {
+        if line.starts_with('[') {
+            linked = line == "[dependencies]"
+                || (line.starts_with("[target.") && line.ends_with(".dependencies]"));
+            continue;
+        }
+        if let (true, Some(at)) = (linked, line.find("path = \"../")) {
+            let rest = &line[at + "path = \"../".len()..];
+            out.push(rest[..rest.find('"').unwrap()].to_string());
+        }
+    }
+    out
+}
+
+/// `fin-workers` and every crate it links by path, transitively.
+fn worker_crates() -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut queue = vec!["fin-workers".to_string()];
+    while let Some(name) = queue.pop() {
+        if seen.insert(name.clone()) {
+            queue.extend(path_deps(&name));
+        }
+    }
+    seen
+}
+
+fn is_test(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    name.ends_with("_tests.rs")
+        || name.ends_with("_test.rs")
+        || name == "tests.rs"
+        || name.contains(".test.")
+        || path.components().any(|c| {
+            matches!(
+                c.as_os_str().to_str(),
+                Some("test" | "tests" | "generated" | "benches" | "examples" | "node_modules")
+            )
+        })
+}
+
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read {
+        let path = entry.unwrap().path();
+        if is_test(&path) {
+            continue;
+        }
+        if path.is_dir() {
+            sources(&path, out);
+        } else if matches!(path.extension().and_then(|e| e.to_str()), Some("rs" | "ts")) {
+            out.push(path);
+        }
+    }
+}
+
+/// The code-shaped literals of `text` before its first `#[cfg(test)]` module (they close files).
+fn literals(text: &str) -> BTreeSet<String> {
+    let text = text
+        .find("#[cfg(test)]\nmod ")
+        .map_or(text, |at| &text[..at]);
+    text.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| {
+            s.len() >= 3
+                && s.starts_with(|c: char| c.is_ascii_uppercase())
+                && s.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Each catalogue code a job can end with, with a file it stands in.
+fn job_codes() -> BTreeMap<String, String> {
+    let root = repo();
+    let mut dirs: Vec<PathBuf> = worker_crates()
+        .iter()
+        .map(|c| root.join("crates").join(c).join("src"))
+        .collect();
+    dirs.extend(HOST.iter().map(|d| root.join(d)));
+    let mut files = Vec::new();
+    for d in &dirs {
+        assert!(d.is_dir(), "{} is gone: update the scope", d.display());
+        sources(d, &mut files);
+    }
+    let known: BTreeSet<&str> = entries().map(|e| e.code).collect();
+    let mut out = BTreeMap::new();
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap();
+        for code in literals(&text) {
+            if known.contains(code.as_str()) {
+                let at = f.strip_prefix(&root).unwrap().display().to_string();
+                out.entry(code).or_insert(at);
+            }
+        }
+    }
+    out
+}
+
+/// The keys a typed row's details declare (its `$defs` entry's `properties`).
+fn declared(cat: &Value, details: &Value) -> BTreeSet<String> {
+    let schema = match details["$ref"].as_str() {
+        Some(r) => &cat["$defs"][r.rsplit('/').next().unwrap()],
+        None => details,
+    };
+    schema["properties"]
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn every_code_a_job_can_end_with_declares_the_relayed_keys() {
+    let cat = catalogue();
+    let rows: BTreeMap<&str, &Value> = cat["codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["code"].as_str().unwrap(), &r["details"]))
+        .collect();
+    let codes = job_codes();
+    // The scan sees the render's own refusals; an empty or tiny set is a broken scan.
+    for code in [
+        "ORIGINALS_MISSING",
+        "AUDIO_EFFECT_UNAVAILABLE",
+        "REV_UNAVAILABLE",
+    ] {
+        assert!(codes.contains_key(code), "the scan misses {code}");
+    }
+    let mut missing = Vec::new();
+    for (code, file) in &codes {
+        let row = entries().find(|e| e.code == code).unwrap();
+        if row.open {
+            continue;
+        }
+        let keys = declared(&cat, rows[code.as_str()]);
+        let lacks: Vec<&str> = RELAYED.into_iter().filter(|k| !keys.contains(*k)).collect();
+        if !lacks.is_empty() {
+            missing.push(format!("{code} lacks {} (in {file})", lacks.join(", ")));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "codes a job can end with must declare job, asset and fix optional:\n{}",
+        missing.join("\n")
+    );
+}
+
+/// The relays' shapes pass strict mode: `fin render`'s `job` on the export's first refusal, the
+/// worker's `fix` on a skipped audio effect, `scrubPath`'s `asset` on a full queue.
+#[test]
+fn relayed_details_pass_their_rows() {
+    let check = |code: &str, details: Value| {
+        let row = entries().find(|e| e.code == code).unwrap();
+        (row.check)(&details).unwrap_or_else(|e| panic!("{code} {details}: {e}"));
+    };
+    check(
+        "ORIGINALS_MISSING",
+        serde_json::json!({ "assets": [{ "asset": "a1", "reason": "missing" }], "job": "01J" }),
+    );
+    check(
+        "AUDIO_EFFECT_UNAVAILABLE",
+        serde_json::json!({
+            "items": [{ "item": "i1", "effect": "e1", "kind": "reverb2" }],
+            "fix": "update finisher, or remove or disable the effect",
+            "job": "01J",
+        }),
+    );
+    check(
+        "JOB_QUEUE_FULL",
+        serde_json::json!({ "limit": 64, "asset": "a1" }),
+    );
+}

@@ -105,6 +105,10 @@ pub struct GpuDeviceLost {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for GpuDeviceLost {
@@ -118,6 +122,10 @@ pub struct GpuOutOfMemory {
     pub error: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for GpuOutOfMemory {
@@ -135,6 +143,10 @@ pub struct EncoderHung {
     pub adapter: Option<CodecAdapter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 impl Details for EncoderHung {
@@ -162,6 +174,8 @@ pub struct DecoderHung {
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<SkipOfFrame>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 impl Details for DecoderHung {
@@ -265,6 +279,10 @@ pub struct DecodeFailed {
     pub at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<SkipOfFrame>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for DecodeFailed {
@@ -304,6 +322,8 @@ pub struct UnsupportedPixelFormat {
     pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<SkipOfFrame>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 impl Details for UnsupportedPixelFormat {
@@ -327,6 +347,15 @@ pub struct ColourProfileUnsupported {
     pub item: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// An export preflight's layer verdicts of this code (`export/preflight/items.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<super::ExportSkipRow>>,
 }
 
 impl Details for ColourProfileUnsupported {
@@ -340,6 +369,10 @@ impl Details for ColourProfileUnsupported {
 pub struct AudioNonFinite {
     pub asset: String,
     pub samples: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AudioNonFinite {
@@ -353,6 +386,12 @@ impl Details for AudioNonFinite {
 pub struct AudioStretchExtreme {
     pub item: String,
     pub speed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AudioStretchExtreme {
@@ -367,9 +406,17 @@ pub struct SourceOutOfRange {
     pub item: String,
     pub time: String,
     pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// An export preflight's layer verdicts of this code (`export/preflight/items.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<super::ExportSkipRow>>,
 }
 
 impl Details for SourceOutOfRange {
     const CODE: &'static str = "SOURCE_OUT_OF_RANGE";
 }
-
