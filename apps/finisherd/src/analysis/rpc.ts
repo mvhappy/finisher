@@ -5,8 +5,10 @@
 //   2026-11-26, Gitea #684) whether the server has its own evidence the project holds that file.
 //   With it, the newest artifact of the kind made from the fingerprint with no project filter,
 //   which then serves the project; without it, only the newest that already serves the project,
-//   else the miss's own `ARTIFACT_NOT_FOUND` (no serve link). The evidence is asked before the
-//   cache, whatever it holds. No runtime class narrows the find while the host loads no ONNX
+//   else the miss's own `ARTIFACT_NOT_FOUND` (no serve link). The evidence is asked whatever
+//   other projects' artifacts the cache holds (its file is read only while nothing serves the
+//   project); evidence that cannot be read (a stalled volume) is that error unless something
+//   serves the project. No runtime class narrows the find while the host loads no ONNX
 //   Runtime (17-run prefers a matching one). Pages and `expect` are fin-node's (`transcriptPage`).
 // - `analysis.marks`: fin-core's marks of a transcript that serves the project.
 // - `analysis.status`: the ready half (what the project can get: the newest artifact of each kind
@@ -75,9 +77,10 @@ export function analysisHandlers({ analyses, assets, reach, guard }: AnalysisRpc
       if (a === undefined) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${asset} on ${p.branch ?? "main"}`, { asset }, "use the id of an existing asset"));
       const fingerprint = a.fingerprint;
       if (typeof fingerprint !== "string") return yield* Effect.fail(notCached(asset, kind));
-      // The evidence first, whatever the cache holds (no answer or timing tells of other projects').
-      const reached = yield* Effect.result(reach({ principal: principalOf(options), projectId: p.projectId, assets: [{ asset, record: a, fingerprint }], live: true }));
+      // What already serves the project, then the evidence, whatever else the cache holds (no answer
+      // or timing tells of other projects'). The file is not read when the project is served already.
       const own = yield* analyses.find(fingerprint, kind, { projectId: p.projectId });
+      const reached = yield* Effect.result(reach({ principal: principalOf(options), projectId: p.projectId, assets: [{ asset, record: a, fingerprint }], live: own === undefined }));
       if (reached._tag === "Failure") {
         // Evidence that could not be read (a stalled volume): what serves the project still answers.
         if (own !== undefined) return own.artifact;

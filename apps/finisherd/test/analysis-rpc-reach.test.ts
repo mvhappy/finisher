@@ -5,7 +5,7 @@
 // `ARTIFACT_NOT_FOUND`, and no serve link. `analysis.status` lists only what the project reaches.
 // Over fin-node's real cache, a real control store's vetted record, real files, and the library
 // lookup over a stub catalogue reader.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,7 +130,7 @@ async function rig(assets: Record<string, Record<string, unknown>>) {
   const projects = { isOpen: () => true, dirOf: roots.dirOf, resolveBranch: () => Effect.succeed("main"), branches: () => Effect.succeed([{ id: "main", author: "user" }]) };
   const h = chainHarness({ [READER]: agent(["project.read"]), [LIBRARIAN]: agent(["project.read", "library.read"]) }, { projects } as never, () => handlers as unknown as Record<string, unknown>);
   const get = async (who: number, projectId: string, asset: string) => h.call(who, "analysis.get", { projectId, asset, kind: "transcript" });
-  const ready = async (projectId: string) => ((await h.call(READER, "analysis.status", { projectId })) as unknown as { value: { ready: Array<{ artifact: string }> } }).value.ready.map((r) => r.artifact);
+  const ready = async (projectId: string, who = READER) => ((await h.call(who, "analysis.status", { projectId })) as unknown as { value: { ready: Array<{ artifact: string }> } }).value.ready.map((r) => r.artifact);
   return { analyses, get, ready, h };
 }
 
@@ -176,12 +176,14 @@ describe("fingerprint reach", () => {
   });
 
   test("a library file reaches the artifact for a caller who reads the library, and only then", async () => {
-    const { analyses, get } = await rig({ b1: media(LIBRARY_FP, "nothing.mov"), b2: media(GONE_FP, "nothing.mov") });
+    const { analyses, get, ready } = await rig({ b1: media(LIBRARY_FP, "nothing.mov"), b2: media(GONE_FP, "nothing.mov") });
     // Made at the library stage: it serves no project.
     const ref = await commit(analyses, LIBRARY_FP);
     const gone = await commit(analyses, GONE_FP);
     expect(errorOf(await get(READER, B, "b1"))).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { asset: "b1" } });
     expect(await served(analyses, ref, B)).toBe(false);
+    expect(await ready(B)).toEqual([]);
+    expect(await ready(B, LIBRARIAN)).toEqual([ref]);
     expect(artifactOf(await get(LIBRARIAN, B, "b1"))).toBe(ref);
     expect(await served(analyses, ref, B)).toBe(true);
     // A row the catalogue marks missing is no evidence.
@@ -203,6 +205,23 @@ describe("fingerprint reach", () => {
     await file("pb", "changed.mov", "footage after the edit!");
     expect(errorOf(await get(READER, B, "b2"))).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { asset: "b2" } });
     expect(await served(analyses, old, B)).toBe(false);
+  });
+
+  test("the live check counts only a file inside the root its location names", async () => {
+    const fa = await file("pa", "a.mov", "A's original");
+    // A link in B's folder to A's original; and locations the live check never reads.
+    symlinkSync(join(tmp, "pa", "media", "a.mov"), join(tmp, "pb", "media", "link.mov"));
+    const libraryAt = { root: { kind: "library", id: "01libraryaaaaaaaaaaaaaaaaa" }, path: "a.mov" };
+    const legacy = { root: { kind: "legacy" }, path: join(tmp, "pa", "media", "a.mov") };
+    const { analyses, get } = await rig({
+      b1: media(fa, "link.mov"),
+      b2: { kind: "media", fingerprint: fa, location: libraryAt },
+      b3: { kind: "media", fingerprint: fa, location: legacy },
+      b4: { kind: "media", fingerprint: fa, location: { root: { kind: "project" }, path: "../pa/media/a.mov" } },
+    });
+    const ref = await commit(analyses, fa, [A]);
+    for (const asset of ["b1", "b2", "b3", "b4"]) expect(errorOf(await get(LIBRARIAN, B, asset)), asset).toMatchObject({ code: "ARTIFACT_NOT_FOUND", details: { asset } });
+    expect(await served(analyses, ref, B)).toBe(false);
   });
 
   test("an artifact already serving the project stays readable without evidence", async () => {

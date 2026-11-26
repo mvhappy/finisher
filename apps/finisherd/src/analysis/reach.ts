@@ -8,10 +8,14 @@
 //    principal that probed);
 // 2. **catalogued**: a live library catalogue row with that fingerprint in a library the caller
 //    reaches (`libraryReach`, `library.read`, cp §7.6), read as `library.lookup` reads it;
-// 3. **live**: the asset's file, at its location under the project's roots now, still matches
-//    the fingerprint, by the media path's own sampled check (`media/hash-fill.ts` `sampledMatch`,
-//    fin-probe's `fingerprint_matches`). A `blake3:` fingerprint is not read whole here: it needs
-//    evidence 1 or 2. Skipped where a caller cannot afford a read per asset (`analysis.status`).
+// 3. **live**: the asset's file still matches the fingerprint now, by the media path's sampled
+//    check (`media/hash-fill.ts` `sampledMatch`, fin-probe's `fingerprint_matches`). Only a
+//    location under the project's own folder or a linked folder counts, and only when the file's
+//    real path (links followed) stays inside that folder's real path: a link out of it (to
+//    another project's original) is no evidence. A `library` location is evidence 2's (the
+//    caller's `library.read`), a `legacy` path none. A `blake3:` fingerprint is not read whole
+//    here: it needs evidence 1 or 2. Skipped where a caller cannot afford a read per asset
+//    (`analysis.status`), or where what serves the project already answers (`rpc.ts`).
 // Without evidence a caller answers only what already serves the project, and a refusal is the
 // miss's own `ARTIFACT_NOT_FOUND`. The evidence is gathered before the cache is asked, whether or
 // not it holds anything, so the time and the answer say nothing of other projects' artifacts.
@@ -24,10 +28,13 @@ import type { FinError, Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { LibraryService } from "../library/service.ts";
 import { lookupLibraries, MAX_KEYS } from "../library/lookup.ts";
+import { relUnder } from "../library/locate.ts";
 import { reachable } from "../library/reach.ts";
 import { toFinError } from "../errors.ts";
 import { sampledMatch, statOf } from "../media/hash-fill.ts";
-import { assetPath, type RootsSource, rootsOfProject } from "../media/roots.ts";
+import { forClient, isBusy } from "../media/original-fs.ts";
+import { asLocation, locationPath, type RootsSource, rootsOfProject } from "../media/roots.ts";
+import { realPathUtf8 } from "../chain/resolve.ts";
 import type { VettedOriginals } from "../media/vetted.ts";
 
 /** An asset of the asking project and the fingerprint its record holds. */
@@ -94,18 +101,33 @@ export function cataloguedIn(svc: Pick<LibraryService, "registry" | "deps">): No
     });
 }
 
+/** `p`'s real path; `undefined` when it does not resolve or has no UTF-8 spelling (a stalled volume throws, for the client). */
+const realOf = (p: string): Promise<string | undefined> =>
+  realPathUtf8(p).catch((e: unknown) => {
+    if (isBusy(e)) throw forClient(e);
+    return undefined;
+  });
+
 /**
- * Evidence 3 over the projects' roots: the file the record's `location` names, a regular file
+ * Evidence 3 over the projects' roots (module docs): the file the record's `location` names under
+ * the project's folder or a linked folder, by its real path inside that folder's, a regular file
  * whose samples match (a stalled volume fails `MEDIA_BUSY`, retryable, as the media path does).
  */
 export function liveMatchIn(roots: RootsSource): NonNullable<FingerprintReachDeps["liveMatch"]> {
   return (projectId, record, fingerprint) =>
     Effect.tryPromise({
       try: async () => {
-        const path = assetPath(record, rootsOfProject(roots, projectId));
-        if (path === undefined) return false;
-        const s = await statOf(path);
-        return s !== undefined && (await sampledMatch(path, fingerprint, s)) === true;
+        const known = rootsOfProject(roots, projectId);
+        const location = asLocation((record as { location?: unknown } | null)?.location);
+        if (known === undefined || location === undefined) return false;
+        const id = (location.root as { id?: unknown }).id;
+        const base = location.root.kind === "project" ? known.project : location.root.kind === "folder" && typeof id === "string" && Object.hasOwn(known.folders, id) ? known.folders[id] : undefined;
+        const path = locationPath(known, location);
+        if (base === undefined || path === undefined) return false;
+        const [realBase, real] = await Promise.all([realOf(base), realOf(path)]);
+        if (realBase === undefined || real === undefined || relUnder(realBase, real) === undefined) return false;
+        const s = await statOf(real);
+        return s !== undefined && (await sampledMatch(real, fingerprint, s)) === true;
       },
       catch: toFinError,
     });
