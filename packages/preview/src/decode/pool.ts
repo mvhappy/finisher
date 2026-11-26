@@ -193,7 +193,10 @@ export class DecoderPool {
     const seq = ++r.seq;
     const dragging = opts.dragging === true;
     const fast = this.#fast(r, t.num / t.den) && dragging;
-    for (let attempt = 0; ; attempt++) {
+    // `attempt` counts retries after a failure (one H.264 fallback, one freed entry); getting a lane
+    // again after one went (evicted, released) is not a retry, bounded on its own.
+    let attempt = 0;
+    for (let lanesLost = 0; lanesLost <= MAX_DECODERS; ) {
       const picked = await this.#pick(r, fast ? ["540", "1080"] : ["1080", "540"]);
       if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) return this.#stale(r, "superseded");
       if (!("entry" in picked)) return this.#stale(r, picked.making ? "proxyUnavailable" : "error");
@@ -214,7 +217,10 @@ export class DecoderPool {
       }
       if (this.#closed || seq !== r.seq || this.#readers.get(r.key) !== r) return this.#stale(r, "superseded");
       // Its lane went meanwhile (evicted): ask for a lane again.
-      if (!this.#lanes.has(lane)) continue;
+      if (!this.#lanes.has(lane)) {
+        lanesLost++;
+        continue;
+      }
       lane.busy++;
       lane.lastUse = ++this.#uses;
       if (opts.tick !== undefined) {
@@ -233,15 +239,21 @@ export class DecoderPool {
         r.good = { frame, index, tier: lane.tier, lane };
         return { frame, index, tier: lane.tier, stale: false, outOfRange: at[1] === 1 };
       } catch (e) {
+        // The lane went under the request (its owner released, it evicted) while the request is still the reader's newest: ask again.
+        if (e instanceof Superseded && !this.#closed && seq === r.seq && this.#readers.get(r.key) === r && !this.#lanes.has(lane)) {
+          lanesLost++;
+          continue;
+        }
         if (e instanceof Superseded || this.#closed) return this.#stale(r, "superseded");
         if (e instanceof Stalled) return this.#stale(r, "stalled");
         // The entry was freed under this request (another reader's H.264 fallback): try again on its successor.
         if (e instanceof DOMException && e.name === "AbortError") {
-          if (attempt === 0) continue;
+          if (attempt++ === 0) continue;
           return this.#stale(r, "superseded");
         }
         const failure = e instanceof DecodeFailure ? e : new DecodeFailure(e, false);
         if (entry.codec === "h264" && !lane.sawOutput && attempt === 0) {
+          attempt++;
           this.#entries.fallBack(asset, lane.tier, failure.configure ? "configure" : "decode");
           continue;
         }
@@ -257,6 +269,8 @@ export class DecoderPool {
         this.#touch(lane);
       }
     }
+    // Lanes kept going away under it (a pool churning past its caps): the last good frame stays.
+    return this.#stale(r, "superseded");
   }
 
   /**
@@ -418,7 +432,8 @@ export class DecoderPool {
       this.#remove(lane);
       for (const key of readers) {
         const r = this.#readers.get(key);
-        if (r !== undefined && r.own.size === 0 && r.shared.size === 0) this.release(key);
+        // A reader with a request in flight (waiting for another tier's entry) is left to its own idle timer.
+        if (r !== undefined && r.inFlight === 0 && r.own.size === 0 && r.shared.size === 0) this.release(key);
       }
     }, this.#idleMs);
   }

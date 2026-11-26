@@ -802,4 +802,24 @@ describe("DecoderPool", () => {
     expect(log.filter((l) => l.startsWith("d3:decode 45"))).toEqual([]);
     pool.close();
   });
+
+  it("a lane idling out leaves alone a reader whose seek is in flight on another tier", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pool, caps, clock } = setup();
+    const shown = await pool.seek("a1", T(5), { reader: "x" }); // the 1080 lane, used at t0
+    vi.advanceTimersByTime(4_900);
+    let open!: () => void;
+    caps.gate = (t) => ("key" in t && t.key.includes("-540-") ? new Promise<void>((r) => (open = r)) : Promise.resolve());
+    clock.t += 100;
+    const drag = pool.seek("a1", T(60), { reader: "x", dragging: true }); // fast: waits on the 540 entry opening
+    await settle();
+    vi.advanceTimersByTime(100); // the 1080 lane idles out now
+    await settle();
+    expect(pool.report().lanes).toBe(0);
+    expect((shown.frame as FakeFrame).closed).toBe(false);
+    caps.gate = undefined;
+    open();
+    expect(await drag).toMatchObject({ stale: false, tier: "540", index: 60 });
+    pool.close();
+  });
 });
