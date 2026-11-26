@@ -34,7 +34,7 @@
 // payload's `seenGeneration`, the generation it was read at (#690), else at the pinned
 // snapshot's (`HostCommit.seenGeneration`), so a rewind between the reader's read and the pin
 // is the store's `HISTORY_REWOUND`, never a judgment over history it did not read.
-import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
+import { type ErrorDetails, FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
@@ -124,7 +124,7 @@ export function commandTimeout(entry: CommandEntry): FinError {
   );
 }
 
-function txInvalid(name: string, problems: ReadonlyArray<unknown>): FinError {
+function txInvalid(name: string, problems: NonNullable<ErrorDetails["PLUGIN_TX_INVALID"]["problems"]>): FinError {
   return finError("PLUGIN_TX_INVALID", `the transaction ${name} returned is not valid`, { name, problems }, "The plugin proposed a change Finisher refuses: report it to the plugin's publisher.");
 }
 
