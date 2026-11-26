@@ -296,8 +296,9 @@ pub(super) fn release_hook(s: &Shared) {
 /// Stores `pass` (begun at `started`, after `since`: the failed beats and the release writes so
 /// far) in the table: for the leases found held, when (the bound's clock) and trust unless a
 /// beat failed meanwhile (§3.5: the next fence runs a full check) or a release was written
-/// meanwhile (its record may read released already: [`Shared::untrust`]); no trust for those it could not read held; evidence
-/// evicts its lease (and any release owed to it). A lease let go is only dropped: its `Drop`
+/// meanwhile (its record may read released already: [`Shared::untrust`]); no trust for those
+/// it could not read held; evidence evicts its lease (and any release owed to it). A lease let
+/// go is only dropped: its `Drop`
 /// ran, so nothing would ever unregister an eviction kept for it, and its fences refuse
 /// already. Then every held lease no pass has read held for 2×TTL is lost alone ([`bound`]).
 fn apply(s: &Shared, started: Instant, since: (u64, u64), pass: &FencePass) {
