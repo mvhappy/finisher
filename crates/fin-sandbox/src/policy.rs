@@ -76,9 +76,10 @@ pub enum ReadPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Net {
-    /// Outbound IP open (the `agent` profile, owner decision 5) except loopback, which reaches
-    /// only these ports (Finisher's agent listener on Linux; spec §8.3, §8.7). Linux at Landlock
-    /// ABI ≥ 4 also limits TCP `connect` to these ports plus 80 and 443.
+    /// Outbound IP open (the `agent` profile, owner decision 5). On macOS loopback reaches only
+    /// these ports (Finisher's agent listener; spec §8.3, §8.7); on Linux TCP `connect` is not
+    /// limited (Landlock scopes it by port alone, whatever the address: owner decision
+    /// 2026-11-26, #551) and `bind` is refused.
     Open { loopback: Vec<u16> },
     /// No outbound IP but loopback to these ports (a `hook` that declares `fin`, Linux).
     Loopback { ports: Vec<u16> },

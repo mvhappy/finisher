@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::error::CoreError;
 use crate::model::{Item, ItemBody, LottieInfo};
-use crate::params::check::unknown;
+use crate::params::check::{spec_only, unknown};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope, effect_path, effects};
 
 const ALL: &[&str] = &[
@@ -451,10 +451,10 @@ pub(super) fn find(
     for e in &item.common.effects {
         candidates.extend(effects::params_of(&e.kind).map(|p| format!("effects.{}.{p}", e.id)));
     }
-    Err(unknown(
+    Err(spec_only(unknown(
         format!("a {kind} item has no parameter {path}"),
         path,
         json!({ "item": item.id, "kind": kind }),
         &candidates,
-    ))
+    )))
 }

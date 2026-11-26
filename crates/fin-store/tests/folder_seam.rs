@@ -558,6 +558,12 @@ fn a_store_takes_its_lease_from_the_authority_it_was_given() {
                 record_present: true,
             }
         }
+        fn fence_pass(
+            &self,
+            _held: &[(LeaseScope, u64)],
+        ) -> fin_store::lease::authority::FencePass {
+            unreachable!("the store does not run a shared pass on its project lease")
+        }
     }
 
     let e = env();

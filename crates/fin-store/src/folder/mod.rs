@@ -301,6 +301,24 @@ impl dyn SegmentStore + '_ {
     /// a link where a directory belongs as before (0, as [`Self::subdirs`]: the link check
     /// refuses the store's own folder I/O).
     pub(crate) fn highest_segment_epoch(&self) -> Result<u64, crate::lease::LeaseLost> {
+        self.highest_segment_epoch_in(None)
+    }
+
+    /// [`Self::highest_segment_epoch`] of `branch` alone (`.finisher/segments/<branch>/`, spec 4
+    /// §4.9.3: epochs are per branch), by the same rules; other branches' entries are not
+    /// looked at. A branch's lease floor ([`crate::lease::branch::BranchContender`]).
+    #[cfg_attr(not(test), allow(dead_code))] // the store's caller comes with plan Task 6
+    pub(crate) fn highest_branch_segment_epoch(
+        &self,
+        branch: &str,
+    ) -> Result<u64, crate::lease::LeaseLost> {
+        self.highest_segment_epoch_in(Some(branch))
+    }
+
+    fn highest_segment_epoch_in(
+        &self,
+        branch: Option<&str>,
+    ) -> Result<u64, crate::lease::LeaseLost> {
         fn whole<E>(l: io::Result<Listing<E>>) -> io::Result<Vec<E>> {
             match l {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -313,11 +331,10 @@ impl dyn SegmentStore + '_ {
         }
         let partial = |dir: &FolderKey| {
             let dir = dir.to_string();
-            move |e: io::Error| crate::lease::LeaseLost {
-                transient: true,
-                reason: format!(
+            move |e: io::Error| {
+                crate::lease::LeaseLost::unsure(format!(
                     "cannot list {dir} in full: {e}; fix the folder's permissions or mount"
-                ),
+                ))
             }
         };
         let root = FolderKey::segments_root();
@@ -328,6 +345,9 @@ impl dyn SegmentStore + '_ {
         }
         let mut max = 0;
         for b in whole(self.list_names(&root, true)).map_err(partial(&root))? {
+            if branch.is_some_and(|want| b.name != want) {
+                continue;
+            }
             let is_dir = match b.what {
                 Some(Ok(w)) => w == What::Dir,
                 Some(Err(e)) => {

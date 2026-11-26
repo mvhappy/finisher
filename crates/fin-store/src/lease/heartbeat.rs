@@ -63,7 +63,10 @@ enum Failed {
 
 pub(super) fn run(inner: &Arc<Inner>) {
     if catch_unwind(AssertUnwindSafe(|| beat_until_stopped(inner))).is_err() {
-        inner.set_lost("the heartbeat thread panicked".to_string());
+        inner.set_lost(
+            super::LostKind::Unavailable,
+            "the heartbeat thread panicked".to_string(),
+        );
     }
     exited(inner);
 }
@@ -232,7 +235,6 @@ fn beat(inner: &Inner) -> Result<Instant, Failed> {
     // A beat that started before the deadline but finished after it revives nothing: the
     // deadline is still measured from the previous success.
     inner.deadline().map_err(|l| Failed::Lost(l.reason))?;
-    registry::wrote(&inner.key, &next);
     io.last = next;
     io.torn = None;
     drop(io);

@@ -34,13 +34,17 @@ use crate::conflict_names::Provider;
 
 mod classify;
 mod classify_win;
+mod dir_cache;
 pub mod local_disk;
+mod mount;
 mod probe;
 #[cfg(test)]
 mod tests;
 
 pub use classify::*;
 pub use classify_win::*;
+pub use dir_cache::*;
+pub use mount::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StorageKind {
@@ -80,20 +84,11 @@ impl StorageKind {
     }
 }
 
-/// Whether `kind` is a network share mounted by macOS: its client (smbfs; the measured case)
-/// serves a directory listing from a cache for up to 60 s (`dir_cache_max`, `man nsmb.conf`),
-/// to every process on the machine. The ordering rule waits longer there
-/// (`tick::dir_cache_window`) and each scan refreshes the listings it follows from
-/// (`scan::Scanner::scan_for`). A sync folder on macOS is a local file system (its provider
-/// syncs it), so it is not affected.
-pub fn slow_dir_cache(kind: StorageKind) -> bool {
-    slow_dir_cache_on(kind, cfg!(target_os = "macos"))
-}
-
-/// [`slow_dir_cache`] as on macOS (`is_macos`) or elsewhere: apart from the `cfg`, so both
-/// answers are tested on every OS.
-pub fn slow_dir_cache_on(kind: StorageKind, is_macos: bool) -> bool {
-    is_macos && kind == StorageKind::Network
+/// What the mount table says about the mount `dir` is on: a Linux NFS mount's directory
+/// caching ([`DirCache`]) and options that break the lease's timing ([`UnsafeCache`]).
+/// Nothing on other OSes, or when the table cannot be read.
+pub fn mount_facts(dir: &Path) -> MountFacts {
+    probe::mount_facts(dir)
 }
 
 fn provider_name(p: Provider) -> &'static str {
@@ -220,6 +215,12 @@ impl<'de> Deserialize<'de> for StorageKind {
 /// What targets without a probe answer (iOS, Android, any other; D1, SYNC-5): a sync folder of
 /// an unknown provider, never `local`.
 pub const UNPROBED: StorageKind = StorageKind::Sync(Provider::Unknown);
+
+/// Whether `dir` is on network storage by its file system's type, positively (`None`: cannot
+/// be told; never the probe's `Network` fallback). See `probe::network_fs`.
+pub fn is_network_fs(dir: &Path) -> Option<bool> {
+    probe::network_fs(dir)
+}
 
 /// The storage kind of `dir`: `override_` when given, else what the OS reports. Never fails.
 pub fn detect(dir: &Path, override_: Option<StorageKind>) -> StorageKind {

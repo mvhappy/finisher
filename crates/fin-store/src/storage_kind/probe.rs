@@ -335,3 +335,64 @@ pub(super) fn fallback(_dir: &Path) -> StorageKind {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(super) use self::fallback as probe;
+
+/// Whether `dir`'s file system is network storage, told positively by its type alone:
+/// `Some(true)` network, `Some(false)` not, `None` when it cannot be told (`statfs` failed, a
+/// FUSE mount, a Windows path that is not UNC, any other OS). Unlike [`probe`], which falls
+/// back to `Network` when its probe fails, this never guesses (the copy check words a share
+/// or a drive by it, #52 review D3).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn network_fs(dir: &Path) -> Option<bool> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(real_path(dir).as_os_str().as_bytes()).ok()?;
+    // SAFETY: `c` is a valid NUL-terminated path and `st` is a properly sized out-parameter.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    let kind = {
+        let f_type = (st.f_type as u64) & 0xFFFF_FFFF;
+        if f_type == super::FUSE_SUPER_MAGIC {
+            return None;
+        }
+        super::classify_linux_fs(f_type, super::SyncMarkers::default(), None)
+    };
+    #[cfg(target_os = "macos")]
+    let kind = {
+        // SAFETY: `f_fstypename` is NUL-terminated by the kernel.
+        let name = unsafe { std::ffi::CStr::from_ptr(st.f_fstypename.as_ptr()) };
+        let name = name.to_string_lossy();
+        if name.to_ascii_lowercase().contains("fuse") {
+            return None;
+        }
+        super::classify_macos_fs(&name)
+    };
+    Some(kind == StorageKind::Network)
+}
+
+/// [`network_fs`] on Windows: a UNC path is a share; anything else cannot be told here.
+#[cfg(windows)]
+pub(super) fn network_fs(dir: &Path) -> Option<bool> {
+    super::is_unc(&super::normalize_windows(&dir.to_string_lossy())).then_some(true)
+}
+
+/// [`network_fs`] elsewhere: never told.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub(super) fn network_fs(_dir: &Path) -> Option<bool> {
+    None
+}
+
+/// What the mount table says about the mount `dir` is on (Linux; elsewhere nothing, and an
+/// unreadable table is nothing too).
+pub(super) fn mount_facts(dir: &Path) -> super::MountFacts {
+    #[cfg(target_os = "linux")]
+    if let Ok(info) = std::fs::read_to_string("/proc/self/mountinfo")
+        && let Some(m) = super::mount_of(&info, &real_path(dir))
+    {
+        return super::MountFacts::of(&m);
+    }
+    let _ = dir;
+    super::MountFacts::default()
+}

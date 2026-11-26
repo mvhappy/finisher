@@ -92,7 +92,12 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PLUGINS_UNCONFINED", Unavailable),
     // Windows: the no-network firewall filter is not installed (#441): a warning too.
     Entry::typed::<SandboxNetworkUnfiltered>(F, Unavailable),
-    // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
+    // The user's login shell did not answer its `PATH` (owner answer O11, #551): sessions run
+    // with the server's own `PATH` until a later read answers. A warning too.
+    Entry::typed::<LoginPathUnread>(F, Unavailable),
+    // Retired (plan 7C Task 4): the launcher could not hide Unix sockets on this host. The
+    // seccomp filter now refuses them wherever the profile is enforced, so nothing sends it;
+    // kept so a reply from an older server still names a known code.
     Entry::open(F, "SANDBOX_SOCKETS_EXPOSED", Unavailable),
     Entry::open(F, "TOOL_TIMEOUT", Unavailable),
     Entry::open(F, "HOOK_TIMEOUT", Unavailable),
@@ -124,6 +129,25 @@ pub struct RollbackIncomplete {
 
 impl Details for RollbackIncomplete {
     const CODE: &'static str = "ROLLBACK_INCOMPLETE";
+}
+
+/// `LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not
+/// print its `PATH` within its limits, so CLI sessions run with `finisherd`'s own `PATH` and the
+/// toolchains it names; the server asks again after a backoff. A warning (`server.status`,
+/// `agent.providers`, a session's start), never the error a command exits with.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LoginPathUnread {
+    /// The shell asked.
+    pub shell: String,
+    /// The reads that failed in a row.
+    pub attempts: u32,
+    /// How long until the next read may start.
+    pub retry_in_ms: u64,
+}
+
+impl Details for LoginPathUnread {
+    const CODE: &'static str = "LOGIN_PATH_UNREAD";
 }
 
 /// `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong

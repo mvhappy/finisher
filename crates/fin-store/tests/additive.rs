@@ -6,7 +6,8 @@
 //!
 //! The values are synthetic (`schemaVersion = SCHEMA_VERSION + 1`, floor `SCHEMA_VERSION`), so
 //! they stay one step above whatever the current version is; 9 → 10 (#316) is the first real
-//! additive step, and since it this code writes the floor 9 beside its version.
+//! additive step (at 10 this code wrote the floor 9 beside its version), and the breaking
+//! 10 → 11 (#724) raised the floor to the version, so at 11 it writes none.
 
 mod additive_support;
 
@@ -97,9 +98,10 @@ fn a_newer_record_with_nothing_unknown_leaves_the_branch_writable() {
         mine["schemaVersion"], S,
         "older code writes at its own version"
     );
+    // With its own floor: omitted while it equals the version (11, #724).
     assert_eq!(
-        mine["minSchemaVersion"],
-        fin_core::MIN_READER_SCHEMA,
+        mine.get("minSchemaVersion").and_then(Value::as_u64),
+        fin_core::upgrade::floor_for(S).map(u64::from),
         "with its own floor"
     );
 }
@@ -283,7 +285,8 @@ fn a_breaking_record_is_reported_with_its_versions() {
 
 /// Blocker 6: a project created by an additive writer (its file one model version up, with
 /// this Finisher's floor) opens writable; without the floor it is newer. The file this code
-/// writes carries its own floor (9 since the additive 9 → 10, #316).
+/// writes carries its own floor, omitted while it equals the version (9 at 10 after the additive
+/// 9 → 10, #316; none at 11 after the breaking 10 → 11, #724).
 #[test]
 fn a_project_made_by_an_additive_writer_opens_writable() {
     let e = env();
@@ -293,8 +296,8 @@ fn a_project_made_by_an_additive_writer_opens_writable() {
     let path = fin_store::project_file(&e.dir);
     let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
-        file["minSchemaVersion"],
-        fin_core::MIN_READER_SCHEMA,
+        file.get("minSchemaVersion").and_then(Value::as_u64),
+        fin_core::upgrade::floor_for(S).map(u64::from),
         "{file}"
     );
     file["schemaVersion"] = json!(S + 1);

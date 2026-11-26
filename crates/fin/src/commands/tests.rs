@@ -32,6 +32,7 @@ impl Backend for Rejecting {
             rev: 1,
             project: new_project("p".into(), "P".into(), rate)?,
             generation: Some(json!({ "incarnation": "g1", "n": 0 })),
+            served_schema: None,
         })
     }
     fn commit(&self, _: &Tx, g: Option<&Value>, _: &CommitOpts) -> Result<CommittedTx, CoreError> {
@@ -538,7 +539,7 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     ]);
     let asset = json!({ "cmd": "asset.add", "args": {} });
     let inputs = [asset, clip.clone(), clip];
-    let owner = super::echo_owner::derive(&ops, &inputs);
+    let owner = super::echo_owner::derive(&ops, &inputs, super::echo_owner::Suffix::Line);
     echo::from_commit(&mut batch, &inputs, &committed(&ops), None, &owner);
     assert_eq!(batch[0]["resolved"], planned);
     assert_eq!(

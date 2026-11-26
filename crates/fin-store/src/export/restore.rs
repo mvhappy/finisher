@@ -21,8 +21,9 @@
 //!   store cannot reproduce is tried again only with a writer id it has not tried.
 //!
 //! A segment is re-written only once the import has waited for it for the directory-cache
-//! window ([`crate::tick::dir_cache_window`], 10 s; 65 s on a macOS network share): a listing
-//! may not show a new file for that long, and a compaction's pack that the listing does not
+//! window ([`crate::Store::dir_cache`]: 10 s; 65 s on a macOS network share; a Linux NFS
+//! mount's directory attribute timeout plus 5 s): a listing may not show a new file for that
+//! long, and a compaction's pack that the listing does not
 //! show yet makes the originals it deleted look missing. On a sync folder only after
 //! [`crate::status::missing_after`] (10 min): its client may still be delivering the file,
 //! and a file written on two devices at once can come back as a conflict copy.
@@ -126,9 +127,9 @@ fn plan(
     }
     let kind = store.storage_kind();
     let after = if kind.is_sync() {
-        crate::status::missing_after(kind)
+        crate::status::missing_after(kind, store.dir_cache().window)
     } else {
-        crate::tick::dir_cache_window(kind)
+        store.dir_cache().window
     };
     let mut waiting: Vec<String> = store
         .follow

@@ -6,7 +6,7 @@
 //!   `MISSING_FROM_FOLDER` when it was exported but the folder no longer yields it (a
 //!   damaged or deleted segment file). Both stay current (nothing else holds them).
 //! - Its quarantine rows, with their reason; its id counters (never lowered); its
-//!   `projectDir`, server ids and `salvagedFrom`.
+//!   `projectDir` (and `projectMount`), server ids and `salvagedFrom`.
 //!
 //! The old file may be damaged anywhere. Tables are read by rowid ranges: after a read error
 //! the reader probes further rowids and resumes past the bad page (a binary search finds the
@@ -226,10 +226,12 @@ pub(super) fn run(src: &Path, new: &Connection, now: i64) -> Result<Outcome, Sto
     }
 
     // A fact about the project, not its history: its folder (each copy overwrites, as before).
-    match db::meta(&c, "projectDir") {
-        Ok(Some(v)) => db::set_meta(new, "projectDir", &v)?,
-        Ok(None) => {}
-        Err(e) => out.errors.push(format!("{name}: meta: {e}")),
+    for key in ["projectDir", crate::copies::MOUNT_KEY] {
+        match db::meta(&c, key) {
+            Ok(Some(v)) => db::set_meta(new, key, &v)?,
+            Ok(None) => {}
+            Err(e) => out.errors.push(format!("{name}: meta: {e}")),
+        }
     }
     if let Ok(ids) = crate::history::server_ids(&c) {
         for id in ids {

@@ -31,6 +31,10 @@
 //!
 //! A record with our server id that this process did not write (a previous run, or another
 //! process using the same server data) gets no shortcut: it is judged like anyone's.
+//!
+//! **Scope.** A key names the project lease or one branch's lease (spec 4 §4.9.3), so a
+//! branch's entries never answer for another branch or for the project. A branch's server id
+//! is this server's device hash in the project (`super::names::own_id`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,16 +42,18 @@ use std::sync::{Mutex, OnceLock};
 
 use super::clock::lock;
 use super::folder;
-use super::record::LeaseRecord;
 
+/// The folder (`.finisher/`, by spelling and identity), the server id, and the branch (`None`:
+/// the project lease).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Key(PathBuf, String, Option<String>);
+pub(super) struct Key(PathBuf, String, Option<String>, Option<String>);
 
 #[derive(Debug)]
 struct Entry {
     epoch: u64,
     live: bool,
-    last: LeaseRecord,
+    /// The server id our lease wrote its record with.
+    server_id: String,
 }
 
 fn table() -> &'static Mutex<HashMap<Key, Entry>> {
@@ -58,10 +64,16 @@ fn table() -> &'static Mutex<HashMap<Key, Entry>> {
 /// The folder at `dir` now: its path as one spelling and its identity where it has one
 /// (module docs).
 pub(super) fn key(dir: &Path, server_id: &str) -> Key {
+    branch_key(dir, None, server_id)
+}
+
+/// [`key`] of `branch`'s lease (`None`: the project's) in the folder at `dir` (`.finisher/`).
+pub(super) fn branch_key(dir: &Path, branch: Option<&str>, server_id: &str) -> Key {
     Key(
         spelling(dir),
         server_id.to_string(),
         folder::identity_at(dir),
+        branch.map(str::to_string),
     )
 }
 
@@ -72,36 +84,34 @@ fn spelling(dir: &Path) -> PathBuf {
         .unwrap_or_else(|_| dir.to_path_buf())
 }
 
-/// A lease of ours was acquired in `dir` with `record`: its key, with the identity of the
-/// folder acquired taken from its handle (module docs), and that folder.
+/// A lease of ours (of `branch`, `None`: the project's) was acquired in `dir` at `epoch` with
+/// `server_id`: its key, with the identity of the folder acquired taken from its handle
+/// (module docs), and that folder.
 pub(super) fn started(
     dir: &Path,
+    branch: Option<&str>,
     server_id: &str,
-    record: &LeaseRecord,
+    epoch: u64,
 ) -> (Key, Option<folder::Acquired>) {
     let acquired = folder::Acquired::open(dir);
     let key = match acquired.as_ref().map(folder::Acquired::identity) {
-        Some(id) => Key(spelling(dir), server_id.to_string(), id),
-        None => key(dir, server_id),
+        Some(id) => Key(
+            spelling(dir),
+            server_id.to_string(),
+            id,
+            branch.map(str::to_string),
+        ),
+        None => branch_key(dir, branch, server_id),
     };
     lock(table()).insert(
         key.clone(),
         Entry {
-            epoch: record.epoch,
+            epoch,
             live: true,
-            last: record.clone(),
+            server_id: server_id.to_string(),
         },
     );
     (key, acquired)
-}
-
-/// Our lease at `record.epoch` wrote `record`.
-pub(super) fn wrote(key: &Key, record: &LeaseRecord) {
-    if let Some(e) = lock(table()).get_mut(key)
-        && e.epoch == record.epoch
-    {
-        e.last = record.clone();
-    }
 }
 
 /// Our lease at `epoch` no longer writes (lost, dropped, or its heartbeat thread ended).
@@ -139,12 +149,11 @@ pub(super) fn stopped_at(key: &Key, epoch: u64) -> bool {
         .is_some_and(|e| !e.live && e.epoch == epoch)
 }
 
-pub(super) fn lookup(key: &Key, record: &LeaseRecord) -> Mine {
+/// What this process knows of a record naming `server_id` at `epoch` under `key`.
+pub(super) fn lookup(key: &Key, server_id: &str, epoch: u64) -> Mine {
     match lock(table()).get(key) {
         Some(e) if e.live => Mine::Live,
-        Some(e) if e.epoch == record.epoch && e.last.server_id == record.server_id => {
-            Mine::Leftover
-        }
+        Some(e) if e.epoch == epoch && e.server_id == server_id => Mine::Leftover,
         _ => Mine::Unknown,
     }
 }
@@ -161,35 +170,41 @@ pub fn forget_process_for_test(dir: &Path) {
 mod tests {
     use super::*;
 
-    fn record(epoch: u64) -> LeaseRecord {
-        LeaseRecord::new("s", epoch, 0, "holder s", 0)
-    }
-
     #[test]
     fn without_an_identity_the_path_alone_keys_a_lease() {
         // A folder that cannot be opened (here: missing) has no identity: the entry is keyed
         // by its path, and lookups by that path find it, live and then stopped.
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("gone").join(".finisher");
-        let (k, acquired) = started(&dir, "s", &record(3));
+        let (k, acquired) = started(&dir, None, "s", 3);
         assert!(acquired.is_none());
         assert_eq!(k, key(&dir, "s"));
         assert_eq!(k.2, None);
-        assert!(matches!(lookup(&key(&dir, "s"), &record(3)), Mine::Live));
+        assert!(matches!(lookup(&key(&dir, "s"), "s", 3), Mine::Live));
         stopped(&k, 3);
-        assert!(matches!(
-            lookup(&key(&dir, "s"), &record(3)),
-            Mine::Leftover
-        ));
+        assert!(matches!(lookup(&key(&dir, "s"), "s", 3), Mine::Leftover));
         assert!(stopped_at(&key(&dir, "s"), 3));
     }
 
     #[test]
     fn the_handle_and_the_path_name_one_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        let (k, acquired) = started(tmp.path(), "s", &record(1));
+        let (k, acquired) = started(tmp.path(), None, "s", 1);
         assert!(acquired.is_some());
         assert!(k.2.is_some(), "a temp dir has an identity");
         assert_eq!(k, key(tmp.path(), "s"), "found by a lookup at its path");
+    }
+
+    #[test]
+    fn a_branch_entry_answers_only_for_its_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (k, _) = started(tmp.path(), Some("br1"), "h", 4);
+        assert_eq!(k, branch_key(tmp.path(), Some("br1"), "h"));
+        assert_eq!(
+            last_epoch(&branch_key(tmp.path(), Some("br1"), "h")),
+            Some(4)
+        );
+        assert_eq!(last_epoch(&branch_key(tmp.path(), Some("main"), "h")), None);
+        assert_eq!(last_epoch(&key(tmp.path(), "h")), None);
     }
 }

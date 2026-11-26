@@ -17,7 +17,7 @@ export const STEPS = [
   "fin look and a 2-minute fin render; a 12-minute render asks and a person approves",
   "the drafts bin stream sees logo.svg registered once the session is merged",
   "after the session ends, a second session's workspace gc: approved, unregistered files go",
-  "paper edit by quote (skipped: 8C's compose::paper_edit is not merged)",
+  "paper edit by quote (skipped: no analyzer makes a transcript yet)",
   "D54: schema --registry rows carry id, schema status --output is a schema",
 ];
 

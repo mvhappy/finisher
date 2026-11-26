@@ -11,7 +11,8 @@
 //   no record: nothing here reads it.
 // - **Content** goes to the agent-trace store (`<server-data>/agent-traces`) only while
 //   training is on (only a person turns it on) and the project records: the same entries with
-//   their content fields (`messagesDelta`, `output`, `system`, `tools`, `bodyBlake3`; `args`;
+//   their content fields (`messagesDelta`, `output`, `system`, `tools`, `bodyBlake3`, `images`
+//   (#329: each image the request showed, once, as a blob); `args`;
 //   `output`; `subject`), large ones as blobs (`journal-content.ts`). Diagnostics entries never
 //   carry content. An eval session (`trigger: eval`, a child of one too: it inherits the tag)
 //   records nothing there at all (plan 7H Decision 12).
@@ -40,10 +41,10 @@
 //   statically; `argsHash` is still the hash of the raw input, so joins with v1 entries hold.
 import type { Approval, ApprovalKind, Harness, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { isKnownCode } from "@finisher/contracts/errors";
-import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals, SessionTrigger } from "@finisher/core-types";
+import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, SessionTotals, SessionTrigger } from "@finisher/core-types";
 import type { Journal } from "@finisher/fin-node";
 import type { Clock, Ids } from "./clock.ts";
-import { blobOf, bodyOf, type CaptureMeta, captureMeta, hashOf, splitRequest } from "./journal-content.ts";
+import { bodyOf, type CaptureMeta, captureMeta, hashOf, splitRequest, turnContent } from "./journal-content.ts";
 import type { RuntimeJournal } from "./runtime-deps.ts";
 import type { JournalPhase } from "./session.ts";
 import type { AgentStore } from "./store.ts";
@@ -303,14 +304,7 @@ export class AgentJournal implements RuntimeJournal {
         ...(cap?.request === undefined ? {} : { bodyHash: hashOf(cap.request) }),
       };
       const built = this.#emit("agent.turn", s, meta, {
-        content: () => {
-          if (cap?.request === undefined || split === undefined) return undefined;
-          const t = this.#d.traces;
-          const parts = [bodyOf(t, split.delta), bodyOf(t, cap.response), blobOf(t, split.system), blobOf(t, split.tools)];
-          if (parts.some((p) => p === undefined)) return undefined;
-          const [messagesDelta, output, system, tools] = parts.map((p) => p!.body) as [Body, Body, Body, Body];
-          return { bodyBlake3: hashOf(cap.request), messagesDelta, output, system, tools };
-        },
+        content: () => (cap?.request === undefined || split === undefined ? undefined : turnContent(this.#d.traces, cap.request, cap.response, split)),
       });
       if (built && split !== undefined && cap?.purpose !== "compaction") {
         run.previous = split.messages;

@@ -32,7 +32,10 @@ pub const WORKER_MAX_SAMPLES: u32 = fin_container::DEFAULT_MAX_SAMPLES;
 /// sized from it and from the cold worker's measured peaks; nothing reads it at run time. They
 /// live in `fin-workers` (`media/media_probe.rs` `ADDRESS_SPACE`, Linux `RLIMIT_AS`) and in
 /// `finisherd` (`media/memory.ts`: `MEDIA_PROBE_MEMORY`, the batch rules' caps); the spec's
-/// MEDIAIO-2 note (media engine §6.1) records the numbers.
+/// MEDIAIO-2 note (media engine §6.1) records the numbers. The per-track figures the test prints
+/// (each track alone, peak and held) are, divided by the cap, the bytes a sample costs in
+/// `finisherd`'s memory preflight of the batch media jobs (`media/table-memory.ts`
+/// `TABLE_BYTES`, #224).
 pub const WORKER_HEAP_PEAK: u64 = 3584 << 20;
 
 /// What such a demuxer holds once open (a decoder keeps it for its job): 2,304 MiB measured,

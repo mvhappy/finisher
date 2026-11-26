@@ -40,7 +40,7 @@ fn names(files: &BTreeMap<PathBuf, Vec<u8>>) -> Vec<String> {
 fn bump_schema(dir: &Path, v: u32) {
     edit_project_file(dir, |f| {
         f.insert("schemaVersion".into(), v.into());
-        // Breaking: no floor this code meets (it writes its own, 9, since #316).
+        // Breaking: no floor this code meets (it writes one only below its version: 9 at 10).
         f.remove("minSchemaVersion");
     });
 }

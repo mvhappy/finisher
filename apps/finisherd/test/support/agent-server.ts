@@ -44,7 +44,9 @@ export class AgentServer {
 
   constructor(serverData: string, agentOptions: AgentServeOptions = {}) {
     this.serverData = serverData;
-    this.agentOptions = { timers: false, fetch: loopbackFetch, ...agentOptions };
+    // No login shell per test server (owner answer O11's read, `sandbox/login-path.ts`): the
+    // sessions keep the test's own `PATH` unless a test gives one.
+    this.agentOptions = { timers: false, fetch: loopbackFetch, loginPath: async () => undefined, ...agentOptions };
   }
 
   /** The runtime, admin and adapters `main.ts` built (7A Task 12). */

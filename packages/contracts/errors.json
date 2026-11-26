@@ -247,6 +247,43 @@
       ],
       "type": "object"
     },
+    "EditTooNew": {
+      "additionalProperties": false,
+      "description": "`EDIT_TOO_NEW` (#720, owner ruling option 1): one edit of a client one additive model step\nahead that the server's strict read cannot read (an op or key of the newer step). Per edit, not\nfinal: the client stays writable, and its edits that use nothing new are committed at the\nserver's version. The fix is to update the server.",
+      "properties": {
+        "clientSchema": {
+          "description": "The model schema the client wrote the edit at.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "description": "The key the server's strict read did not read, or, for an edit that failed at apply,\nthe parameter path (or effect kind) the server has no spec for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "description": "The op the server cannot read, or the op holding the key it cannot read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serverSchema": {
+          "description": "The model schema the server runs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "serverSchema",
+        "clientSchema"
+      ],
+      "type": "object"
+    },
     "FontMissing": {
       "additionalProperties": false,
       "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
@@ -299,6 +336,56 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "LoginPathUnread": {
+      "additionalProperties": false,
+      "description": "`LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not\nprint its `PATH` within its limits, so CLI sessions run with `finisherd`'s own `PATH` and the\ntoolchains it names; the server asks again after a backoff. A warning (`server.status`,\n`agent.providers`, a session's start), never the error a command exits with.",
+      "properties": {
+        "attempts": {
+          "description": "The reads that failed in a row.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retryInMs": {
+          "description": "How long until the next read may start.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shell": {
+          "description": "The shell asked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shell",
+        "attempts",
+        "retryInMs"
+      ],
+      "type": "object"
+    },
+    "MountCacheUnsafe": {
+      "additionalProperties": false,
+      "description": "`MOUNT_CACHE_UNSAFE` (#43, #54), a status warning: the project folder's Linux mount lets its\nclient serve the lease files and listings from a cache longer than the lease's timing allows\n(cifs `cache=loose|singleclient|ro`, `actimeo`/`acdirmax`/`acregmax`/`closetimeo` above 1 s,\n`vers=1.0`; NFS `nocto`). The fix is a remount.",
+      "properties": {
+        "fsType": {
+          "description": "The mount's file-system type (`cifs`, `smb3`, `nfs`, `nfs4`).",
+          "type": "string"
+        },
+        "options": {
+          "description": "The offending options, as the mount table spells them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "fsType",
+        "options"
       ],
       "type": "object"
     },
@@ -1584,6 +1671,14 @@
       "feature": "core"
     },
     {
+      "class": "validation",
+      "code": "EDIT_TOO_NEW",
+      "details": {
+        "$ref": "#/$defs/EditTooNew"
+      },
+      "feature": "store"
+    },
+    {
       "class": "denied",
       "code": "EGRESS_DENIED",
       "details": {
@@ -2562,6 +2657,14 @@
       "feature": "store"
     },
     {
+      "class": "unavailable",
+      "code": "LOGIN_PATH_UNREAD",
+      "details": {
+        "$ref": "#/$defs/LoginPathUnread"
+      },
+      "feature": "agent"
+    },
+    {
       "class": "internal",
       "code": "LOUDNESS_TARGET_UNREACHABLE",
       "details": {
@@ -2731,6 +2834,14 @@
         "type": "object"
       },
       "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "MOUNT_CACHE_UNSAFE",
+      "details": {
+        "$ref": "#/$defs/MountCacheUnsafe"
+      },
+      "feature": "store"
     },
     {
       "class": "validation",

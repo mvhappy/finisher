@@ -48,8 +48,9 @@
 // job object (Task 9).
 // What the launcher itself reports, a failure to apply the policy (its line written back on
 // descriptor 3 before exit 78; a program's own exit 78 writes none), goes to `onViolation`
-// (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`) is not attributed: without the
-// filter (plan Task 4) every `SIGSYS` is one a process sent, and so could be forged.
+// (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`, plan Task 4) is not attributed:
+// the exit status of a process the filter killed is the same as one that sent itself `SIGSYS`,
+// so an agent could forge it.
 // On Windows the launcher's AppContainer reaches only what the ACL broker granted (plan 7C
 // Task 10): the agent table (`sandboxAgentGrants`: the masks follow the policy) is granted
 // before the first process starts (re-granting an entry the broker already holds is a no-op),
@@ -84,6 +85,7 @@ import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.
 import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
+import { withUserToolchains } from "./sandbox-toolchain.ts";
 import {
   canonical,
   checkInput,
@@ -168,9 +170,9 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
         const shared = await canonical(join(projectDir, "workspace", "shared"));
         const dirs = await ensureSessionDirs(join(deps.serverData, "agents"), s.id, { platform });
         const server = mode === "launcher" ? await launcherServer(deps, platform) : { env: deps.localEndpoint, fin: undefined };
-        const env = sessionEnv({ session: { id: s.id, harness }, server: server.env, projectDir, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
+        const own = sessionEnv({ session: { id: s.id, harness }, server: server.env, projectDir, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
         const libraries = await Promise.all((await (deps.libraryRoots?.(s.projectId) ?? Promise.resolve([]))).map(canonical));
-        const input: AgentInput = {
+        const given: AgentInput = {
           sessionId: s.id,
           mode: s.mode,
           harness,
@@ -184,6 +186,8 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           ...(server.fin === undefined ? {} : { fin: server.fin }),
         };
+        // The user's login `PATH` and the toolchain reads it adds (owner answer O11).
+        const { env, input } = await withUserToolchains(own, given, deps, platform);
         // The project's container reaches `fin` over the pipe (spec §8.11): its SID is allowed
         // there, whatever the grant table names.
         const beforeGrant = () => {
@@ -234,9 +238,8 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
             if (e.code !== "EEXIST") throw e;
           });
           await mkdir(workspace, { mode: 0o700 });
-          const env = hostEnv({ harness, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
-          assertSessionEnv(env, { id, harness }, { host: true, expect: env, platform });
-          const input: AgentInput = {
+          const own = hostEnv({ harness, dirs, platform, ...(deps.parent === undefined ? {} : { parent: deps.parent }) });
+          const given: AgentInput = {
             sessionId: id,
             mode: "plan",
             harness,
@@ -248,6 +251,9 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
             serverData: deps.serverData,
             home: await canonical(ownHome(platform, deps.parent ?? process.env)),
           };
+          // The CLI detection runs may itself be a script of the user's toolchain (owner answer O11).
+          const { env, input } = await withUserToolchains(own, given, deps, platform);
+          assertSessionEnv(env, { id, harness }, { host: true, expect: env, platform });
           return { env, workspace, roots: [workspace], input };
         },
         cleanup: async () => {

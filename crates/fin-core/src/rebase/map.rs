@@ -56,6 +56,11 @@ pub struct MapResult {
 }
 
 impl StepMap {
+    /// Whether one of its shifts is on `track`.
+    pub(crate) fn shifts_track(&self, track: &str) -> bool {
+        self.shifts.iter().any(|s| s.track == track)
+    }
+
     /// A map of `shifts` with no content offsets.
     pub fn from_shifts(shifts: Vec<Shift>) -> StepMap {
         StepMap::from_parts(shifts, Vec::new())

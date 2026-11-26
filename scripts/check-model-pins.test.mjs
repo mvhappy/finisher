@@ -282,6 +282,15 @@ test("the ORT pin names all four platforms, Microsoft's release URLs, and the ex
   assert.match(at(checkOrtPin(ortPin(), CARGO.replace('"api-31"', '"download-binaries"'))), /ORT_PIN: Cargo.toml.*download-binaries/);
   assert.match(at(checkOrtPin(ortPin(), CARGO.replace("default-features = false, ", ""))), /ORT_PIN: Cargo.toml.*default-features/);
   assert.match(at(checkOrtPin({ ...ortPin(), license: "Proprietary" }, CARGO)), /ORT_PIN: licence/);
+  // Backups (#791): a template whose host comes from the environment, naming the archive.
+  assert.deepEqual(checkOrtPin({ ...ortPin(), backups: ["${FIN_ORT_BACKUP}/onnxruntime/${version}/${archive}"] }, CARGO), []);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: ["https://forge.example/x/${archive}"] }, CARGO)), /ORT_PIN: backups/);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: ["${FIN_ORT_BACKUP}/onnxruntime/1.31.0"] }, CARGO)), /ORT_PIN: backups/);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: "${FIN_ORT_BACKUP}/${archive}" }, CARGO)), /ORT_PIN: backups/);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: null }, CARGO)), /ORT_PIN: backups/);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: ["${FIN_ORT_BACKUP}/${constructor}/${archive}"] }, CARGO)), /ORT_PIN: backups/);
+  assert.match(at(checkOrtPin({ ...ortPin(), tag: "v1.30.0" }, CARGO)), /ORT_PIN: tag must be v/);
+  assert.match(at(checkOrtPin({ ...ortPin(), backups: ["${FIN_ORT_BACKUP}/${ver-sion}/${archive}"] }, CARGO)), /ORT_PIN: backups/);
 });
 
 function corpora() {

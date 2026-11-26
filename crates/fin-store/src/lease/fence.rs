@@ -121,7 +121,7 @@ impl Inner {
         // Sampled after the fence's read: a real loss followed by a move is marked moved too,
         // which is harmless, since the release verifies the record in the folder acquired.
         let moved = self.acquired.as_ref().is_some_and(|a| !a.is_at(&self.dir));
-        self.set_lost_as(reason, moved)
+        self.set_lost_as(super::LostKind::Evidence, reason, moved)
     }
 
     /// A look could not tell: the next commit must not trust an earlier full check

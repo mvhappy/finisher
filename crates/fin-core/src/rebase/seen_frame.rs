@@ -247,7 +247,7 @@ pub(super) type Lengths = (Option<Side>, Option<Side>);
 /// on the prev side when her `item.move` named it (`moved`), even within its place: there her
 /// move set its start, and its facing end is its start plus its length. On the next side her
 /// move sets its facing start. Where the item does not exist (below the record that made it),
-/// ours meets nothing there.
+/// this read meets nothing; the range ours sweeps is read by position there (`seen_sweep`).
 ///
 /// Its facing edge is read with it, but for a neighbour her move set the start of (`moved`):
 /// on the prev side, one she moved; on the next side, one she moved off ours' item's own track,

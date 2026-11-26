@@ -34,7 +34,7 @@ use std::io::ErrorKind;
 
 use super::clock::lock;
 use super::record::{self, LeaseRecord, Seen};
-use super::{Fence, Inner, Lease, claim, registry};
+use super::{Fence, Inner, Lease, claim};
 use crate::fsio;
 
 impl Lease {
@@ -65,7 +65,10 @@ impl Inner {
         self.verify_at(&mut io, &path).map_err(refused)?;
         self.no_newer_claim_in(&dir, server_now).map_err(refused)?;
         self.releasable()?;
-        self.set_lost("released by a clean close".to_string());
+        self.set_lost(
+            super::LostKind::Released,
+            "released by a clean close".to_string(),
+        );
         #[cfg(any(test, feature = "test-hooks"))]
         self.hang.at(super::HangPoint::ReleaseBeforeWrite);
         crate::reserved::no_links(&dir).map_err(|e| e.to_string())?;
@@ -111,11 +114,6 @@ impl Inner {
         }
         match seen {
             Ok(Seen::Valid(r)) if r == next => {
-                // The registry knows the folder by its path at the acquisition: a release
-                // where the folder went is not that folder's record any more.
-                if dir == self.dir {
-                    registry::wrote(&self.key, &next);
-                }
                 io.last = next;
                 Ok(())
             }

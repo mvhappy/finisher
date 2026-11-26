@@ -96,6 +96,7 @@ pub fn open<'a>(a: &'a Args, em: &'a mut Emitter, role: &'static str) -> Result<
         Some(&lease),
         json!({
             "role": role, "projectId": n.store.project_id(), "storage": n.store.storage_kind(),
+            "deviceHash": fin_store::devices::device_hash(n.store.project_id(), n.store.server_id()),
             "openMs": t0.elapsed().as_millis() as u64, "head": n.store.head(MAIN),
             "readOnly": n.store.read_only(), "leaseDetail": lease,
         }),
@@ -133,7 +134,7 @@ impl Node<'_> {
                 json!({ "record": p.record, "damaged": p.damaged, "claims": p.claims })
             });
             let reason = match &l {
-                LeaseState::Lost { reason } => json!(reason),
+                LeaseState::Lost { reason, .. } => json!(reason),
                 _ => Value::Null,
             };
             self.em.emit(

@@ -41,6 +41,7 @@ import { provisional } from "./caps.ts";
 import { checkFeedEntry } from "./frames-entry.ts";
 import { PROXY_WAIT_MS, scrubPath } from "./proxy.ts";
 import { assetFile } from "./roots.ts";
+import { hostOf, sourceTables } from "./table-memory.ts";
 
 export interface FramesRequest {
   readonly projectId: string;
@@ -194,10 +195,11 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       );
       if (!present) return yield* Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline`, { asset, reason: "missing" }, "reconnect the drive that holds it, or relink the asset"));
       const json = yield* attempt(() => probe(path, projectId)).pipe(Effect.mapError((e) => scrubPath(e, path, asset)));
-      const media = (JSON.parse(json) as { media?: MediaInfo }).media;
+      const probed = JSON.parse(json) as { media?: MediaInfo };
+      const media = probed.media;
       const video = media?.video;
       if (media === undefined || video == null) return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", "the asset's file has no video track", { asset, reason: "noVideo" }, "ask for frame feeds of video assets"));
-      return { branch, fingerprint: a.fingerprint, media, video };
+      return { branch, fingerprint: a.fingerprint, media, video, tables: sourceTables(probed, asset) };
     });
 
   /** A re-probe's answer, standing in for the cached answer whose GPU (by content: the cache
@@ -321,7 +323,7 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       for (let attemptNo = 0; ; attemptNo++) {
         const cached = yield* hit(planned.key);
         if (cached !== undefined) return cached;
-        const job = yield* deps.engine.submit(owner, { kind: MEDIA_FRAMES, params: paramsOf(planned, feedOf), project: req.projectId, priority: "normal" });
+        const job = yield* deps.engine.submit(owner, { kind: MEDIA_FRAMES, params: paramsOf(planned, feedOf), project: req.projectId, priority: "normal", ...hostOf(src.tables) });
         if (job.state !== "succeeded" && !pending.has(job.id)) pending.set(job.id, feed);
         const failed = (view: JobView): Effect.Effect<FeedGpu, FinError> => {
           const e = errorOf(view);

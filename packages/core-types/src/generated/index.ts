@@ -556,6 +556,12 @@ export type Op =
   | (MaskRemove & {
       op: "mask.remove";
     })
+  | (TrackCloseRange & {
+      op: "track.closeRange";
+    })
+  | (TrackOpenRange & {
+      op: "track.openRange";
+    })
   | {
       asset: string;
       at: Rational;
@@ -1647,6 +1653,14 @@ export type CommandAliasState = "live" | "retired";
 export type CommandOut =
   | {
       kind: "tx";
+      /**
+       * The oldest model schema that reads these ops (#720, owner ruling option 1),
+       * `fin_core::upgrade::floor_for` of `schema_version`: a host one step behind the plugin
+       * that meets it reads the ops strictly and commits them at its own version. The SDKs
+       * set it only for a host announcing [`crate::features::TX_FLOOR`] (one built before it
+       * refuses the key); absent: `schema_version` itself.
+       */
+      minSchemaVersion?: number;
       ops: Op[];
       /**
        * The model schema the ops are written in: the plugin's own fin-core (or core-types),
@@ -3716,6 +3730,7 @@ export interface AgentTurn {
   costBasis: CostBasis;
   costMicros?: number;
   harness: StoredName;
+  images?: BlobRef[];
   inputTokens: number;
   latencyMs: number;
   messagesDelta?: Body;
@@ -5385,6 +5400,28 @@ export interface MaskRemove {
   item: string;
 }
 /**
+ * `track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TrackCloseRange".
+ */
+export interface TrackCloseRange {
+  from: Rational;
+  to: Rational;
+  track: string;
+}
+/**
+ * `track.openRange`: opens `duration` seconds of empty time on `track` at `at`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TrackOpenRange".
+ */
+export interface TrackOpenRange {
+  at: Rational;
+  duration: Rational;
+  track: string;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CliCommand".
  */
@@ -6449,8 +6486,10 @@ export interface AudioCodecFact {
   codec: AudioCodec;
 }
 /**
- * One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in
- * order; `values` are the params that do not move (enums, bools, text).
+ * One effect of an audio item: `numbers` cover the item's span without gaps, in order:
+ * `[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the
+ * item's whole evaluation (the first may start before that span and the last end after it);
+ * `values` are the params that do not move (enums, bools, text).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioEffectPlan".
@@ -6495,7 +6534,8 @@ export interface ParamSegment {
  * item of a nested timeline lists the nested items it sounds through in `via`, outermost
  * first (its `item` and `track` are its own, on the nested timeline). `effects` are its
  * enabled effects with their numbers as segments over `[from, to)`, or over
- * `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
+ * `[preRoll.from, to)` when the item has a pre-roll, uncut by that span like `gain` and
+ * `pan` (#567).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioItem".
@@ -15165,4 +15205,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;

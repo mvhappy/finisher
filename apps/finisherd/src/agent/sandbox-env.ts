@@ -93,6 +93,13 @@ const hasFolded = (names: Iterable<string>, k: string) => {
   return false;
 };
 
+/**
+ * The variables that point a toolchain manager's shims at the user's own root when the session's
+ * grants hold it (owner answer O11, `agent/sandbox-toolchain.ts`): the session's processes have a
+ * `HOME` of their own, where volta and asdf would otherwise look. Each to its root under the home.
+ */
+export const TOOLCHAIN_ROOT_ENV: Readonly<Record<string, string>> = { VOLTA_HOME: ".volta", ASDF_DATA_DIR: ".asdf", ELAN_HOME: ".elan", RUSTUP_HOME: ".rustup" };
+
 /** Every name `sessionEnv` adds on top of `childEnv`'s allow-list, by harness. */
 export function sessionKeys(harness: Harness, platform: NodeJS.Platform = process.platform): Set<string> {
   const keys = new Set<string>([
@@ -112,6 +119,11 @@ export function sessionKeys(harness: Harness, platform: NodeJS.Platform = proces
   if (platform === "win32") for (const k of ["TEMP", "TMP", "LOCALAPPDATA"]) keys.add(k);
   if (OWN_HOME.has(harness)) for (const k of platform === "win32" ? ["HOME", "USERPROFILE"] : ["HOME", "SHELL"]) keys.add(k);
   return keys;
+}
+
+/** The names a session's environment may carry but need not (`TOOLCHAIN_ROOT_ENV`, off Windows). */
+export function optionalSessionKeys(platform: NodeJS.Platform = process.platform): Set<string> {
+  return new Set(platform === "win32" ? [] : Object.keys(TOOLCHAIN_ROOT_ENV));
 }
 
 export interface SessionEnvInput {
@@ -284,6 +296,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   };
   const host = opts.host === true;
   const keys = host ? hostKeys(s.harness, platform) : sessionKeys(s.harness, platform);
+  const optional = optionalSessionKeys(platform);
   const cli = opts.cli;
   // The CLI process's home names: checked against `cli` below, not as the session's own paths.
   const homeVar = CLI_HOME_ENV[s.harness];
@@ -309,7 +322,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     }
     if (extra.has(k) && !keys.has(k)) continue;
     if (secretName(k)) fail("a secret", k);
-    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || callId)) fail("a variable outside the session's", k);
+    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || optional.has(k) || callId)) fail("a variable outside the session's", k);
   }
   const need = (k: string): string => {
     const v = env[k];
@@ -358,8 +371,13 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     if (need(`GIT_CONFIG_VALUE_${n}`) !== v) fail("not the session's git settings", `GIT_CONFIG_VALUE_${n}`);
   });
   if (!host && !path.isAbsolute(need("FIN_PROJECT_DIR"))) fail("not an absolute folder", "FIN_PROJECT_DIR");
+  for (const k of Object.keys(TOOLCHAIN_ROOT_ENV)) {
+    const v = env[k];
+    if (v !== undefined && (!path.isAbsolute(v) || path.normalize(v) !== v)) fail("not an absolute folder", k);
+  }
   if (opts.expect !== undefined) {
     for (const k of keys) if (!cliNames.has(k) && k !== homeVar && env[k] !== opts.expect[k]) fail("not the sandbox's value", k);
+    for (const k of optional) if (env[k] !== undefined && env[k] !== opts.expect[k]) fail("not the sandbox's value", k);
     if (opts.expect[SCOPE_ENV] !== undefined && env[SCOPE_ENV] !== opts.expect[SCOPE_ENV]) fail("not the sandbox's value", SCOPE_ENV);
   }
 }
@@ -382,7 +400,7 @@ export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Se
     // Names in any case: Windows reads `fin_session` as `FIN_SESSION`.
     if (neverInSession(k)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
-    if (hasFolded(session, k) || hasFolded(SESSION_ONLY, k) || hasFolded([SCOPE_ENV], k)) fail("a session variable", k);
+    if (hasFolded(session, k) || hasFolded(SESSION_ONLY, k) || hasFolded([SCOPE_ENV], k) || hasFolded(Object.keys(TOOLCHAIN_ROOT_ENV), k)) fail("a session variable", k);
     if (!allowed.includes(k)) fail("a variable outside the harness's", k);
   }
 }

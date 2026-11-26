@@ -33,6 +33,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { isMaking, isSuperseded, joinedView, systemJobs } from "./join.ts";
 import { CONTENT_FAILURES, MEDIA_SYSTEM_OWNER, scrubPath } from "./proxy.ts";
 import { assetFile } from "./roots.ts";
+import { hostOf, type SourceTables, sourceTables } from "./table-memory.ts";
 
 /** How long `media.pcm` waits for its job. */
 export const PCM_WAIT_MS = 10 * 60_000;
@@ -86,6 +87,8 @@ export interface PcmService {
   readonly used: (projectId: string, items?: ReadonlyArray<string>, branch?: string) => Promise<void>;
   /** The `pcm48` plan of an asset (6C Task 19: the waveform's key and decoder class follow it). */
   readonly planFeed: (projectId: string, branch: string, asset: string) => Effect.Effect<PcmParams, FinError>;
+  /** An asset's sample counts from its probe facts (#224: a waveform decoded from the original). */
+  readonly tablesOf?: (projectId: string, branch: string, asset: string) => Effect.Effect<SourceTables | undefined, FinError>;
 }
 
 interface AssetJson {
@@ -202,9 +205,9 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       return meta;
     });
 
-  /** Submits `p` (dedupe: its key); a job that already ended (a poisoned one) fails with its error. */
-  const submit = (owner: JobOwner, p: PcmParams, priority?: "normal"): Effect.Effect<JobView, FinError> =>
-    Effect.flatMap(deps.engine.submit(owner, { kind: MEDIA_PCM, params: p, project: p.projectId!, ...(priority === undefined ? {} : { priority }) }), (job) =>
+  /** Submits `p` of asset JSON `a` (dedupe: its key); a job that already ended (a poisoned one) fails with its error. */
+  const submit = (owner: JobOwner, p: PcmParams, a: unknown, priority?: "normal"): Effect.Effect<JobView, FinError> =>
+    Effect.flatMap(deps.engine.submit(owner, { kind: MEDIA_PCM, params: p, project: p.projectId!, ...(priority === undefined ? {} : { priority }), ...hostOf(sourceTables(a, p.asset ?? undefined)) }), (job) =>
       endedWithout(job) ? Effect.fail(errorOf(job)) : Effect.succeed(job),
     );
 
@@ -215,7 +218,8 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       const project = yield* assetsOf(req.projectId, branch);
       const assets = project.assets ?? {};
       const recipe = req.recipe ?? "pcm48";
-      const p = yield* plan(req.projectId, branch, req.asset, Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined, recipe);
+      const asset = Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined;
+      const p = yield* plan(req.projectId, branch, req.asset, asset, recipe);
       const base = { asset: req.asset, recipe, key: p.key };
       if ((yield* hit(p.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(p.key, {
@@ -230,7 +234,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
         const result = resultOf(ready, p.fingerprint);
         return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
-      const job = yield* submit(owner, p, "normal");
+      const job = yield* submit(owner, p, asset, "normal");
       // The first use's job was taken over: its waveform follows the caller's.
       if (isSuperseded(joined)) deps.afterPcm48?.(p, job.id);
       if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
@@ -260,14 +264,14 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
             Effect.gen(function* () {
               const p = yield* plan(projectId, branch, id, a, "pcm48");
               if ((yield* hit(p.key, projectId)) !== undefined) return deps.afterPcm48?.(p);
-              const job = yield* submit(MEDIA_SYSTEM_OWNER, p);
+              const job = yield* submit(MEDIA_SYSTEM_OWNER, p, a);
               system.note(p.key, job.id);
               deps.afterPcm48?.(p, job.id);
             }),
           );
           asking.delete(seen);
           // Asked for, or failed for good: not again this run. A transient failure is tried again.
-          if (asked._tag === "Success" || CONTENT_FAILURES.has(asked.failure.code) || asked.failure.code === "MEDIA_LIMIT") used.add(seen);
+          if (asked._tag === "Success" || CONTENT_FAILURES.has(asked.failure.code)) used.add(seen);
           if (asked._tag === "Failure") log(`finisherd: media pcm: no pcm48 of ${id} in ${projectId} (${asked.failure.code})`);
         }
       }),
@@ -279,7 +283,13 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       return yield* plan(projectId, branch, asset, Object.hasOwn(assets, asset) ? assets[asset] : undefined, "pcm48");
     });
 
-  return { request, used: usedHere, planFeed };
+  const tablesOf = (projectId: string, branch: string, asset: string): Effect.Effect<SourceTables | undefined, FinError> =>
+    Effect.map(assetsOf(projectId, branch), (project) => {
+      const assets = project.assets ?? {};
+      return sourceTables(Object.hasOwn(assets, asset) ? assets[asset] : undefined, asset);
+    });
+
+  return { request, used: usedHere, planFeed, tablesOf };
 }
 
 /** The stored probe's audio channels and codec (`probe.audio`, `probe.media.audio`), when the file has audio. */

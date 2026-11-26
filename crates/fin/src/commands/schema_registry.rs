@@ -139,6 +139,7 @@ mod tests {
             "keyframe.restore",
             "timeline.restore",
             "track.restore",
+            "track.openRange",
         ];
         // Client ops no command sends: the server commits them as the system author
         // (`asset.hash`, plan arch-schema9 Task 11; `fin asset hash` asks the server over RPC).

@@ -49,7 +49,7 @@ fn scan_for_refreshes_only_on_a_macos_network_share() {
     ] {
         let before = refreshes();
         Scanner::new().scan_for(tmp.path(), kind).unwrap();
-        let expected = if crate::storage_kind::slow_dir_cache(kind) {
+        let expected = if crate::storage_kind::dir_cache(tmp.path(), kind).refresh {
             2
         } else {
             0

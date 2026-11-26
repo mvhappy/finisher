@@ -1487,6 +1487,10 @@
             },
             {
               "$ref": "#/$defs/Edit_FontsUnpinCmd"
+            },
+            {
+              "$ref": "#/$defs/Edit_PaperCmd",
+              "description": "A paper edit (plan 7G Decision 8): `transcript.cut|keep`'s part."
             }
           ],
           "description": "One `apply` edit's result, by its command."
@@ -4553,6 +4557,80 @@
           ],
           "type": "object"
         },
+        "Edit_PaperCmd": {
+          "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
+          "properties": {
+            "cmd": {
+              "$ref": "#/$defs/PaperCmd"
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Deprecated"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "resolved": {
+              "description": "`transcript.cut` and `transcript.keep`: the clip, the mode, each range as resolved, each\nremoved piece (`cuts`) and the transcript read; `outcome: noop` when nothing is removed.",
+              "properties": {
+                "artifact": {
+                  "type": "string"
+                },
+                "clip": {
+                  "type": "string"
+                },
+                "cuts": {
+                  "items": {
+                    "$ref": "#/$defs/Cut"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ranges": {
+                  "items": {
+                    "$ref": "#/$defs/Words"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "clip",
+                "mode",
+                "ranges",
+                "cuts",
+                "artifact"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "index",
+            "cmd",
+            "resolved"
+          ],
+          "type": "object"
+        },
         "Edit_ParamSetCmd": {
           "description": "An `apply` edit's result: [`Line`] numbered by the edit's `index`.",
           "properties": {
@@ -5979,6 +6057,13 @@
           "description": "A step's `cmd`: `mask.set`.",
           "enum": [
             "mask.set"
+          ],
+          "type": "string"
+        },
+        "PaperCmd": {
+          "description": "An `apply` paper edit's `cmd`: `paper` (plan 7G Decision 8; not a `batch` line).",
+          "enum": [
+            "paper"
           ],
           "type": "string"
         },
@@ -22047,6 +22132,14 @@
             "harness": {
               "$ref": "#/$defs/StoredName"
             },
+            "images": {
+              "items": {
+                "$ref": "#/$defs/BlobRef"
+              },
+              "type": "array",
+              "x-fin-class": "content",
+              "x-fin-content": "modelInput"
+            },
             "inputTokens": {
               "format": "uint64",
               "minimum": 0,
@@ -26421,6 +26514,34 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -28033,6 +28154,26 @@
           ],
           "type": "object"
         },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "TrackKind": {
           "enum": [
             "video",
@@ -28056,6 +28197,26 @@
           "required": [
             "track",
             "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
           ],
           "type": "object"
         },
@@ -30114,7 +30275,7 @@
     "eval.audio": {
       "$defs": {
         "AudioEffectPlan": {
-          "description": "One effect of an audio item: `numbers` cover the item's span `[from, to)` without gaps, in\norder; `values` are the params that do not move (enums, bools, text).",
+          "description": "One effect of an audio item: `numbers` cover the item's span without gaps, in order:\n`[from, to)`, or `[preRoll.from, to)` when the item has a pre-roll, with the pieces of the\nitem's whole evaluation (the first may start before that span and the last end after it);\n`values` are the params that do not move (enums, bools, text).",
           "properties": {
             "id": {
               "type": "string"
@@ -30145,7 +30306,7 @@
           "type": "object"
         },
         "AudioItem": {
-          "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.",
+          "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll, uncut by that span like `gain` and\n`pan` (#567).",
           "properties": {
             "asset": {
               "type": "string"
@@ -48079,6 +48240,34 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -48636,6 +48825,26 @@
           ],
           "type": "object"
         },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "TrackKind": {
           "enum": [
             "video",
@@ -48659,6 +48868,26 @@
           "required": [
             "track",
             "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
           ],
           "type": "object"
         },
@@ -67363,6 +67592,34 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -68195,6 +68452,26 @@
           ],
           "type": "object"
         },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "TrackKind": {
           "enum": [
             "video",
@@ -68218,6 +68495,26 @@
           "required": [
             "track",
             "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
           ],
           "type": "object"
         },

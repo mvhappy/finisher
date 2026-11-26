@@ -13,8 +13,9 @@
 //! behind `expect.rev` (a server's rejection of a commit it took with `expectRev` is the edit's
 //! `APPLY_INVALID`). It is part of the args hash, so a keyed retry with another `expect` is
 //! `IDEM_KEY_REUSED`; a keyed retry of a commit that landed answers that commit.
-//! `fin apply` and `fin batch` share the planner: they differ in input, `expect` and (Task 5)
-//! paper edits.
+//! `fin apply` and `fin batch` share the planner: they differ in input, `expect` and paper
+//! edits (Task 5, `apply_paper.rs`: `{cmd: "paper", clip, quotes | words, mode, noFillers?}`,
+//! `fin transcript cut|keep` by another spelling, planned into the same transaction).
 
 use clap::Args;
 use fin_core::CoreError;
@@ -26,9 +27,17 @@ use super::{Builder, Globals, hashed_input, lines};
 use crate::backend::{Backend, CommitOpts};
 use crate::output::{USAGE, VALIDATION, exit_code};
 
+#[path = "apply_paper.rs"]
+pub mod apply_paper;
 #[path = "apply_spec.rs"]
 pub mod apply_spec;
-use apply_spec::Edit;
+use apply_spec::{Edit, Paper};
+
+/// An edit parsed for planning: a line, or a paper edit (its envelope already checked).
+enum Parsed<'s> {
+    Line(Box<lines::Line>),
+    Paper(&'s Paper),
+}
 
 #[derive(Debug, Clone, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -51,15 +60,23 @@ fn planned(backend: &dyn Backend, globals: &Globals, text: &str) -> Result<Value
     let project = globals.project.as_deref();
     let mut parsed = Vec::with_capacity(spec.edits.len());
     for (index, edit) in spec.edits.iter().enumerate() {
-        let Edit::Line { cmd, args } = edit;
-        let line = lines::parse(index, cmd, args, project).map_err(|e| at_edit(index, e))?;
-        parsed.push((index, line));
+        let p = match edit {
+            Edit::Line { cmd, args } => Parsed::Line(Box::new(
+                lines::parse(index, cmd, args, project).map_err(|e| at_edit(index, e))?,
+            )),
+            Edit::Paper(p) => Parsed::Paper(p),
+        };
+        parsed.push((index, p));
     }
     let mut b = Builder::new(backend, globals)?;
+    let branch = globals.branch.as_deref();
     let mut hashed: Vec<Value> = (parsed.iter())
-        .map(|(_, l)| {
-            let tl = l.timeline.as_deref().or(globals.timeline.as_deref());
-            hashed_input(&l.step, tl, globals.branch.as_deref())
+        .map(|(_, p)| match p {
+            Parsed::Line(l) => {
+                let tl = l.timeline.as_deref().or(globals.timeline.as_deref());
+                hashed_input(&l.step, tl, branch)
+            }
+            Parsed::Paper(p) => apply_paper::hashed(p, branch),
         })
         .collect();
     // The head the spec expects is part of what was asked for (Decision 6).
@@ -74,12 +91,16 @@ fn planned(backend: &dyn Backend, globals: &Globals, text: &str) -> Result<Value
     // answered as the dry run answers, `headMoved` (#477); the builder maps a held failure.
     b.refuse_behind(globals, spec.expect_rev);
     let mut resolved = Vec::with_capacity(parsed.len());
-    for (index, line) in &parsed {
+    for (index, p) in &parsed {
         // An edit's failure names its edit (`line`); one without (the key's verdict) is not
         // an edit's.
-        let r =
-            lines::plan(&mut b, line, Some(*index)).map_err(|e| by_edit(b.moved_or(globals, e)))?;
-        resolved.push(lines::result("index", *index, line, r));
+        let r = match p {
+            Parsed::Line(line) => lines::plan(&mut b, line, Some(*index))
+                .map(|r| lines::result("index", *index, line, r)),
+            Parsed::Paper(paper) => apply_paper::plan(&mut b, paper, *index)
+                .map(|r| json!({ "index": index, "cmd": "paper", "resolved": r })),
+        };
+        resolved.push(r.map_err(|e| by_edit(b.moved_or(globals, e)))?);
     }
     let opts = CommitOpts {
         expect_rev: spec.expect_rev,
@@ -164,8 +185,31 @@ pub fn spec_schema() -> Value {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": apply_spec::MAX_EDITS,
-                "items": crate::registry::batch_line(),
+                "items": { "oneOf": [crate::registry::batch_line(), paper_schema()] },
             },
+        },
+    })
+}
+
+/// A paper edit's schema (Decision 8): one of `quotes` and `words`.
+fn paper_schema() -> Value {
+    // Not blank: the envelope refuses an empty or all-space string.
+    let text = json!({ "type": "string", "pattern": "\\S" });
+    let strings = json!({ "type": "array", "minItems": 1, "items": text });
+    json!({
+        "title": "paper",
+        "description": "words of one clip cut or kept by its transcript, as fin transcript cut|keep",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cmd", "clip", "mode"],
+        "oneOf": [{ "required": ["quotes"] }, { "required": ["words"] }],
+        "properties": {
+            "cmd": { "const": "paper" },
+            "clip": text,
+            "quotes": strings,
+            "words": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^w:[0-9]+(\\.\\.w:[0-9]+)?$" } },
+            "mode": { "enum": ["cut", "keep"] },
+            "noFillers": { "type": "boolean" },
         },
     })
 }

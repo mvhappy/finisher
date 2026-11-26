@@ -13,6 +13,7 @@ import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import type { MediaRpcDeps } from "./look.ts";
 import { hdrWire, jobMediaWire } from "./wire-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
+import { hostOf, sourceTables } from "./table-memory.ts";
 
 /** How long the RPC is held, the capability answer it needs and the job together (the budget
  * table, D4: under the agent tool timeout; one deadline, `deadline.ts`). */
@@ -109,7 +110,7 @@ export function probeDeep(deps: ProbeDeepDeps, owner: JobOwner, req: ProbeDeepRe
       ...(typeof width === "number" && typeof height === "number" ? { display: { width, height } } : {}),
       ...(renderVersion === undefined ? {} : { renderVersion, capsDigest: capsDigest(report) }),
     };
-    const job = yield* deps.engine.submit(owner, { kind: MEDIA_PROBE_DEEP, params, project: req.projectId });
+    const job = yield* deps.engine.submit(owner, { kind: MEDIA_PROBE_DEEP, params, project: req.projectId, ...hostOf(sourceTables(a, req.asset)) });
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the probe keeps running: ask for its result with its job id") : e)),
     );

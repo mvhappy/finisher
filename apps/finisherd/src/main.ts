@@ -29,7 +29,7 @@ import { AuditTag, layerAudit } from "./control/audit.ts";
 import { makeTickets, TicketsTag } from "./auth/tickets.ts";
 import { ControlStoreTag, layerControlStore } from "./control/db.ts";
 import { DeviceStore } from "./auth/devices.ts";
-import { openSecrets } from "./secrets/vault.ts";
+import { openSecretsAtStart } from "./secrets/vault.ts";
 import { checkMoved } from "./env/moved.ts";
 import { CAPABILITIES } from "./handlers.ts";
 // Registers the `agent` control chain before the store opens (7A-2 Task 3b; 6b wires the runtime).
@@ -146,8 +146,9 @@ export const serve = ({
       // store, before any listener. A lost identity key revokes every device (a rotation).
       const devices = new DeviceStore(Context.get(control, ControlStoreTag), Context.get(control, AuditTag), credentialOptions?.clock);
       yield* Effect.addFinalizer(() => Effect.sync(() => devices.dispose()));
-      const secrets = yield* Effect.try({
-        try: () => openSecrets({ serverData, store: Context.get(control, ControlStoreTag), audit: Context.get(control, AuditTag), devices }),
+      // A Keychain dialog at start is waited on, not given up after 2 s (#76); a signal stops the wait.
+      const secrets = yield* Effect.tryPromise({
+        try: (signal) => openSecretsAtStart({ serverData, store: Context.get(control, ControlStoreTag), audit: Context.get(control, AuditTag), devices }, signal),
         catch: startFailure,
       });
       // New `local.key` and `console.key` (5A Task 2) before the socket is claimed: a key read

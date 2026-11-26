@@ -14,6 +14,17 @@ impl Store {
     ) -> Vec<Warning> {
         let f = &self.follow;
         let mut warnings = vec![];
+        if let Some(u) = &self.mount.unsafe_cache {
+            warnings.push(Warning {
+                code: "MOUNT_CACHE_UNSAFE".into(),
+                message: u.message(),
+                details: Some(serde_json::json!({
+                    "fsType": u.fstype,
+                    "options": u.options,
+                })),
+                fix: Some(u.fix().into()),
+            });
+        }
         let mut warn = |code: &str, message: String| {
             warnings.push(Warning {
                 code: code.to_string(),
@@ -273,9 +284,18 @@ impl Store {
 }
 
 /// How long the import waits for a missing segment before `SEGMENTS_MISSING` (module docs of
-/// [`super`]): a sync client may deliver a file minutes after the next one.
-pub(crate) fn missing_after(kind: crate::storage_kind::StorageKind) -> std::time::Duration {
-    std::time::Duration::from_secs(if kind.is_sync() { 600 } else { 60 })
+/// [`super`]) on a `kind` folder whose directory-cache window is `window`: a sync client may
+/// deliver a file minutes after the next one; elsewhere 60 s, or the window when a listing may
+/// miss a new file longer than that (a Linux NFS mount: 65 s by default).
+pub(crate) fn missing_after(
+    kind: crate::storage_kind::StorageKind,
+    window: std::time::Duration,
+) -> std::time::Duration {
+    if kind.is_sync() {
+        std::time::Duration::from_secs(600)
+    } else {
+        window.max(std::time::Duration::from_secs(60))
+    }
 }
 
 impl Store {
@@ -292,7 +312,7 @@ impl Store {
             .filter(|(_, at)| now.saturating_duration_since(*at) < shown)
             .map(|(n, _)| n.as_str())
             .collect();
-        let after = missing_after(self.storage_kind());
+        let after = missing_after(self.storage_kind(), self.dir_cache().window);
         let mut lost: Vec<String> = self
             .follow
             .waiting_for(now)

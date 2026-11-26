@@ -151,7 +151,7 @@ fn a_heartbeat_loses_the_lease_on_a_linked_finisher() {
     eventually("the lease is lost", || {
         matches!(a.state(), LeaseState::Lost { .. })
     });
-    let LeaseState::Lost { reason } = a.state() else {
+    let LeaseState::Lost { reason, .. } = a.state() else {
         unreachable!()
     };
     assert!(reason.contains("link"), "{reason}");

@@ -33,6 +33,8 @@ import type { KindSpec } from "../kinds.ts";
 import type { MediaKindDeps, MediaKindRegister } from "./media.look.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { bindInputs, INPUT_FILES, rootsJsonOf } from "../materialiser.ts";
+import { lookTables } from "../../media/prepared-tables.ts";
+import { LOOK_FRAMES_OPEN, memoryCheck } from "../../media/table-memory.ts";
 
 export const MEDIA_PREVIEW_FRAMES = "media.previewFrames";
 
@@ -94,6 +96,8 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
     ],
     dedupe: previewFramesDedupe,
     journal: mediaJournal,
+    // As a look's (`media.look.ts`): a warm worker's earlier sources make passing no guarantee.
+    memoryCheck: memoryCheck(MEDIA_PREVIEW_FRAMES, { frames: 1, framesOpen: LOOK_FRAMES_OPEN, frameBudget: true }),
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
@@ -120,7 +124,9 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(inDir, deps.svgChecks), catch: toFinError });
         const listed = (l: LookTemplateListing) => deps.templateJobs?.listed(ctx.job.id, l);
         yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(inDir, deps.templateChecks, listed), catch: toFinError });
-        return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.report?.()) } };
+        // Its sources' sample counts, for the memory preflight after `prepare` (#224).
+        const tables = yield* Effect.tryPromise({ try: () => lookTables(inDir), catch: toFinError });
+        return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.report?.()), ...tables } };
       }),
     onSucceeded: (ctx) =>
       Effect.gen(function* () {

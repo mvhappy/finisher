@@ -40,6 +40,7 @@ use serde_json::Value;
 use crate::journal::ctx::{
     RawActor, RawCtx, actor_of_meta, ctx_of, guard_of_meta, when_lost_of_meta,
 };
+use crate::tx_input::{ClientTx, at_apply};
 
 /// The most txIds one entry links (an `undo --to` of many units, a large merge).
 pub(crate) const MAX_LINKS: usize = 256;
@@ -448,12 +449,13 @@ impl Attempt {
 pub(crate) fn commit(
     s: &mut Store,
     j: &Journal,
-    tx: Tx,
+    tx: ClientTx,
     generation: Option<&Generation>,
     meta: Option<&str>,
     plan: bool,
     after: impl FnOnce(&Store, &CommittedTx),
 ) -> Result<String, CoreError> {
+    let ClientTx { tx, ahead } = tx;
     let guard = guard_of_meta(meta)?;
     let opts = crate::journal::ctx::commit_opts_of_meta(meta)?;
     let attempt = Attempt::edit(j, s.project_id(), &tx, meta);
@@ -487,7 +489,8 @@ pub(crate) fn commit(
             Ok(json)
         }
         Err(e) => {
-            let e = CoreError::from(e);
+            // What a client ahead names that only its model knows is that edit's refusal (#720).
+            let e = at_apply(ahead, CoreError::from(e));
             if let Some(a) = attempt {
                 a.failed(micros, &e);
             }

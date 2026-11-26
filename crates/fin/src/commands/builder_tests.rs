@@ -52,6 +52,7 @@ impl Backend for Planning {
             rev: 1,
             project,
             generation: None,
+            served_schema: None,
         })
     }
     fn commit(
@@ -93,7 +94,12 @@ impl Backend for Planning {
     fn dry_run_only(&self) -> bool {
         self.offline
     }
-    fn fonts_plan(&self, _branch: &str, _ops: &[Op]) -> Result<FontPlan, CoreError> {
+    fn fonts_plan(
+        &self,
+        _branch: &str,
+        _ops: &[Op],
+        _floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
         *self.asked.borrow_mut() += 1;
         Ok(FontPlan {
             ops: self.pins.clone(),
@@ -238,6 +244,7 @@ impl Backend for Canonical {
             rev: 1,
             project: Canonical::base(),
             generation: None,
+            served_schema: None,
         })
     }
     fn commit(
@@ -315,6 +322,7 @@ impl Backend for Racing {
             rev: 1,
             project: new_project("p".into(), "P".into(), Rational::from_int(30))?,
             generation: None,
+            served_schema: None,
         })
     }
     fn commit(
@@ -407,3 +415,93 @@ fn keyed_plan_error_looks_again() {
 
 #[path = "builder_keyed_tests.rs"]
 mod keyed;
+
+/// [`Planning`] whose snapshot comes off the wire at model `served` ([`Snapshot::from_served`],
+/// as `Online::snapshot` reads it); records the [`CommitOpts`] of each commit and the floor each
+/// `fonts.plan` was sent with.
+struct Behind {
+    inner: Planning,
+    served: u32,
+    opts: RefCell<Vec<crate::backend::CommitOpts>>,
+    floors: RefCell<Vec<Option<u32>>>,
+}
+
+impl Backend for Behind {
+    fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
+        let base = self.inner.snapshot(branch)?;
+        let mut project = serde_json::to_value(&base.project).unwrap();
+        project["schemaVersion"] = json!(self.served);
+        Ok(Snapshot::from_served(json!({ "rev": base.rev, "project": project })).unwrap())
+    }
+    fn commit(
+        &self,
+        tx: &Tx,
+        generation: Option<&Value>,
+        opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
+        self.opts.borrow_mut().push(opts.clone());
+        self.inner.commit(tx, generation, opts)
+    }
+    fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
+        self.inner.tx_get(tx_id)
+    }
+    fn project_call(&self, _tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        unreachable!()
+    }
+    fn probe(&self, _path: &Path) -> Result<Probed, CoreError> {
+        unreachable!()
+    }
+    fn create_project(
+        &self,
+        _dir: &Path,
+        _name: &str,
+        _rate: Rational,
+        _idem: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn fonts_plan(
+        &self,
+        branch: &str,
+        ops: &[Op],
+        floor: Option<u32>,
+    ) -> Result<FontPlan, CoreError> {
+        self.floors.borrow_mut().push(floor);
+        self.inner.fonts_plan(branch, ops, floor)
+    }
+}
+
+/// Review finding 1 (#720): the floor `fin` sends comes from the version the server served its
+/// snapshot at, read off the wire before anything upcasts it: a server one step behind gets
+/// `floor_for(SCHEMA_VERSION)` in the commit's opts and in `fonts.plan`; one at this build's
+/// version gets none. After a breaking last step (schema 11, #724) that floor is `None` too.
+#[test]
+fn a_server_behind_gets_the_floor_with_the_commit_and_the_font_plan() {
+    let floor = fin_core::upgrade::floor_for(fin_core::SCHEMA_VERSION);
+    for (served, want) in [
+        (fin_core::SCHEMA_VERSION - 1, floor),
+        (fin_core::SCHEMA_VERSION, None),
+    ] {
+        let backend = Behind {
+            inner: planning(false, Vec::new()),
+            served,
+            opts: RefCell::default(),
+            floors: RefCell::default(),
+        };
+        assert_eq!(
+            backend.snapshot("main").unwrap().served_schema,
+            Some(served)
+        );
+        write_caption_on(&backend, &Globals::default()).unwrap();
+        let opts = backend.opts.borrow();
+        assert_eq!(opts.len(), 1, "{served}");
+        assert_eq!(opts[0].min_schema_version, want, "{served}");
+        assert_eq!(*backend.floors.borrow(), [want], "{served}");
+    }
+}

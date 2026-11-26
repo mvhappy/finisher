@@ -781,9 +781,11 @@ model in `cards/`. Each licence was read at the pinned upstream commit.
   unchanged. Apache-2.0 §3's patent licence ends for anyone who brings a patent claim over the
   work; the licence text travels with the converted files.
 
-The three converted models are published by the project's owner to a model repository the owner
-controls, each with its card; until then the lock pins only their upstream files, and the models
-ship nothing (`scripts/check-model-pins.mjs`).
+The three converted models are published by the project's owner on Hugging Face, each with its
+own model card and `conversion.json`: `finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx` at
+`13bbdb22`, `finisher-editor/finisher-whisper-large-v3-turbo-onnx` at `fbf46977` and
+`finisher-editor/finisher-wav2vec2-base-960h-onnx` at `3d182528`; the lock pins those commits and
+each file's SHA-256 (`scripts/check-model-pins.mjs`).
 
 ## LanceDB (Apache-2.0)
 status: planned

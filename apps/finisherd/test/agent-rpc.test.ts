@@ -163,6 +163,8 @@ describe("agent session RPCs", () => {
   });
 
   test("the start codes: SESSION_NOT_FOUND, ROLE_UNKNOWN, MODE_INVALID, HARNESS_UNKNOWN, MODEL_UNKNOWN, PROVIDER_*", async () => {
+    // Codex off, so HARNESS_UNKNOWN holds whether or not `pnpm codex:pin` fetched the binary (#792).
+    writeFileSync(join(server.serverData, "settings.json"), JSON.stringify({ agents: { codex: { enabled: false } } }));
     await server.start();
     const local = await server.local();
     const projectId = await project(local);
