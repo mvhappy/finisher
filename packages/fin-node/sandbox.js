@@ -22,6 +22,10 @@ export function sandboxToolchainBase() {
   return native.sandboxToolchainBase();
 }
 
+export function sandboxUserToolchains(input, path) {
+  return native.sandboxUserToolchains(JSON.stringify(input), [...path]);
+}
+
 export function mountPoints() {
   return native.mountPoints();
 }

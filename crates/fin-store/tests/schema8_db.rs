@@ -1,5 +1,5 @@
 //! A model-8 database (version 11) whose records add and update an asset (plan arch-schema9
-//! Task 8 points 4, 7 and 8; review of Task 8, S4): it migrates to 12, its records replay to
+//! Task 8 points 4, 7 and 8; review of Task 8, S4): it migrates to 13, its records replay to
 //! the golden state below (each asset a `legacy` location, its `fp1:` kept), and the folder (a
 //! layout-2 project file, not `OLD_LAYOUT`) opens writable and takes a commit.
 //!
@@ -158,7 +158,7 @@ fn a_model_8_database_with_asset_updates_migrates_and_replays_to_the_golden() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     let (rev, head) = store.snapshot(MAIN).unwrap();
     assert_eq!((rev, head.schema_version), (2, SCHEMA_VERSION));
     let assets = serde_json::to_value(&head.assets).unwrap();

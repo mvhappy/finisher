@@ -68,15 +68,26 @@ impl Acquired {
     }
 
     /// Whether `dir` reaches the folder acquired.
-    #[cfg(unix)]
     pub(super) fn is_at(&self, dir: &Path) -> bool {
-        let here = std::fs::metadata(dir).ok().and_then(|m| id(&m));
-        here.is_some() && here == self.handle.metadata().ok().and_then(|m| id(&m))
+        self.reaches(dir) == Some(true)
+    }
+
+    /// Whether `dir` reaches the folder acquired: `Some(false)` when it reaches another folder
+    /// or none, `None` when that cannot be told now (a failed look, a share reconnecting).
+    #[cfg(unix)]
+    pub(super) fn reaches(&self, dir: &Path) -> Option<bool> {
+        let here = match std::fs::metadata(dir) {
+            Ok(m) => id(&m),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        };
+        let acquired = self.handle.metadata().ok().and_then(|m| id(&m))?;
+        Some(here == Some(acquired))
     }
 
     #[cfg(not(unix))]
-    pub(super) fn is_at(&self, dir: &Path) -> bool {
-        crate::identity::dir_identity(dir).as_ref() == Some(&self.id)
+    pub(super) fn reaches(&self, dir: &Path) -> Option<bool> {
+        crate::identity::dir_identity(dir).map(|id| id == self.id)
     }
 
     #[cfg(target_os = "linux")]

@@ -148,4 +148,11 @@ impl Mend for Parts {
             .site_here()
             .is_some_and(|site| site.mend_held(seen, before_write))
     }
+
+    fn here(&self) -> Option<bool> {
+        match &self.ours.acquired {
+            Some(a) => a.reaches(&self.ours.dot),
+            None => Some(true),
+        }
+    }
 }

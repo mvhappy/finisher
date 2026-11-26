@@ -420,19 +420,19 @@ fn an_idle_release_never_releases_a_copy_put_at_the_path() {
     let e = env();
     let (l, t) = e.take(&Activity::new());
     let copied = e.copy_put_at_the_path();
-    e.beats_until(&t, 8, || l.state().lost_kind().is_some());
+    // The path no longer reaches the folder acquired (#401): the next pass loses the lease, as
+    // a folder moved away with nothing at its path, before any idle window ends.
+    e.beat(&t);
+    eventually("the pass loses it", || l.state().lost_kind().is_some());
+    assert_eq!(l.state().lost_kind(), Some(LostKind::Evidence));
+    assert_eq!(t.held(), 0, "its entry left the table");
     assert_eq!(
         fs::read(record_path(&e.dot)).unwrap(),
         copied,
         "the copy untouched"
     );
-    if FOUND_BY_HANDLE {
-        eventually("the idle release", || rec(&e.away_dot()).released);
-        eventually("the lease learns it", || l.state().lost_kind().is_some());
-        assert_eq!(l.state().lost_kind(), Some(LostKind::IdleReleased));
-    } else {
-        assert!(!rec(&e.away_dot()).released);
-    }
+    // No idle release runs for it: held where it went until stale.
+    assert!(!rec(&e.away_dot()).released);
 }
 
 #[test]
@@ -478,6 +478,27 @@ fn a_torn_record_in_a_copy_at_the_path_is_never_mended() {
         "the copy's record untouched"
     );
     assert_eq!(rec(&e.away_dot()), mine, "the folder acquired untouched");
+}
+
+#[test]
+fn a_fence_never_trusts_a_copy_of_our_folder_put_at_the_path() {
+    // #401: the copy's record names our device hash, run and epoch, so the record alone passes
+    // it; the path no longer reaches the folder acquired, which is evidence.
+    let e = env();
+    let (l, t) = e.take(&Activity::new());
+    let copied = e.copy_put_at_the_path();
+    let lost = l.check().unwrap_err();
+    assert!(!lost.transient, "{lost:?}");
+    assert!(lost.reason.contains("no longer the folder"), "{lost:?}");
+    assert_eq!(t.held(), 0, "its entry left the table");
+    // The holder's release still runs at the folder acquired, where it went.
+    assert_eq!(l.release(), FOUND_BY_HANDLE);
+    assert_eq!(rec(&e.away_dot()).released, FOUND_BY_HANDLE);
+    assert_eq!(
+        fs::read(record_path(&e.dot)).unwrap(),
+        copied,
+        "the copy untouched"
+    );
 }
 
 // --- what this process knows of its own leases (#631) ----------------------------------------

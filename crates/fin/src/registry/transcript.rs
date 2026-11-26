@@ -5,8 +5,8 @@
 use crate::commands::transcript as tr;
 use crate::registry::{Command, Example, edit, read, schema_of};
 use crate::registry_output::output_of;
-use crate::registry_rpcs::{PB, Row, row, rpc};
-use crate::registry_rpcs_edit::{TX, op};
+use crate::registry_rpcs::{Match, PB, Row, RpcUse, row, rpc};
+use crate::registry_rpcs_edit::{OP, TX};
 
 /// The module's place in the generated index; registry order is each row's `ord`.
 pub const ORDER: u32 = 866;
@@ -58,9 +58,23 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
+/// A paper edit's transaction (`compose::paper_edit`): the `item.split`s at the cut ends inside
+/// items and the `track.closeRange`s that ripple the cut out (#724); a cut on item edges holds
+/// only the closes.
+const PAPER: &[RpcUse] = &[
+    RpcUse {
+        method: "tx.commit",
+        matches: &[(OP, Match::Eq("item.split"))],
+    },
+    RpcUse {
+        method: "tx.commit",
+        matches: &[(OP, Match::Eq("track.closeRange"))],
+    },
+];
+
 pub const ROWS: &[Row] = &[
     // A view over `analysis.get` pages, which name `analysis.get` (as `view` reads snapshots).
     row!("transcript.show", rpc!(), PB),
-    row!("transcript.cut", op!("item.split"), TX),
-    row!("transcript.keep", op!("item.split"), TX),
+    row!("transcript.cut", PAPER, TX),
+    row!("transcript.keep", PAPER, TX),
 ];

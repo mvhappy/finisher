@@ -5,6 +5,7 @@ mod integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use fin_store::lease::{LeaseState, record};
 use fin_store::{MAIN, ReadOnlyReason};
@@ -535,4 +536,207 @@ fn a_store_whose_folder_was_moved_away_releases_the_folder_it_acquired() {
     assert_eq!(report.error, None);
     assert!(released(&main_record(&away)));
     assert!(!e.dir.exists());
+}
+
+#[test]
+fn a_store_whose_folder_moved_away_takes_no_lease_in_another_project_at_its_path() {
+    // #401: the folder renamed away, then another project created at its path by this same
+    // server. A create writes its project file (its commit point) before it makes `.finisher/`
+    // and takes its lease; a poll of the old store in that window (its own lease lost:
+    // `leases/main.json` is missing at the path) took the lease there, and the newcomer opened
+    // read-only (`LEASE_HELD`).
+    let e = env();
+    let mut a = e.create("a");
+    let away = e.dir.with_file_name("away");
+    fs::rename(&e.dir, &away).unwrap();
+    // The newcomer's create, between its commit point and its lease: made elsewhere, its
+    // project file put at the old path beside an empty `.finisher/`.
+    let other = e.root.join("other");
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &other,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    b.close().unwrap();
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    fs::copy(
+        other.join("finisher.project.json"),
+        e.dir.join("finisher.project.json"),
+    )
+    .unwrap();
+    for _ in 0..3 {
+        e.advance(2);
+        e.poll(&mut a);
+    }
+    assert_eq!(held_epoch(&a), None);
+    assert_eq!(
+        lease_files(&e.dir),
+        Vec::<String>::new(),
+        "no lease taken in the newcomer's folder"
+    );
+    // The folder it acquired, where it went, is untouched by the polls.
+    assert!(main_record(&away).exists());
+}
+
+#[test]
+fn a_store_whose_folder_moved_away_exports_nothing_into_another_project_at_its_path() {
+    // #401: another project created at the old path by this same server starts at our epoch
+    // (1); on the project lease its `lease.json` named our server id and epoch and passed the
+    // fence (a branch record names the project's device hash; the fence also checks the
+    // folder, `Mend::here`). An export
+    // wrote our records into its folder, and the project then failed to open where it went
+    // (`PROJECT_ORIGINAL_UNREACHABLE`: the database knew a segment that folder lacks).
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let away = e.dir.with_file_name("away");
+    fs::rename(&e.dir, &away).unwrap();
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &e.dir,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    assert_eq!(held_epoch(&b), Some(1), "the newcomer is at our epoch");
+    assert_eq!(e.flush(&mut a), 0, "nothing exported");
+    assert!(
+        segments(&e.dir).is_empty(),
+        "the newcomer's folder untouched"
+    );
+    assert_eq!(held_epoch(&a), None, "the lease let go");
+    assert_eq!(held_epoch(&b), Some(1));
+    // Closed and opened where it went: it exports there.
+    drop(b.close().unwrap());
+    drop(a.close().unwrap());
+    let mut moved = e.try_open_at("a", &away).unwrap();
+    assert_eq!(moved.read_only(), None);
+    assert_eq!(e.flush(&mut moved), 1);
+    assert_eq!(segments(&away).len(), 1);
+}
+
+/// A project folder renamed away from `e.dir` while `a` holds it, and another project of the
+/// same server created at the path: at our epoch (1) (#401).
+fn newcomer_at_the_old_path(e: &Env) -> fin_store::Store {
+    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &e.dir,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    assert_eq!(held_epoch(&b), Some(1));
+    b
+}
+
+#[test]
+fn a_moved_stores_heartbeat_never_writes_another_projects_record_at_its_path() {
+    let e = env();
+    let a = e.create("a");
+    let b = newcomer_at_the_old_path(&e);
+    // The newcomer's own beats write nothing, so only `a` could change its record.
+    b.lease().unwrap().fail_heartbeats(u32::MAX);
+    let record = main_record(&e.dir);
+    let before = fs::read(&record).unwrap();
+    let l = a.lease().unwrap();
+    let seen = l.heartbeats();
+    e.advance(6);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while l.heartbeats() == seen
+        && matches!(l.state(), LeaseState::Held { .. })
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        matches!(l.state(), LeaseState::Lost { .. }),
+        "{:?}",
+        l.state()
+    );
+    assert_eq!(
+        fs::read(&record).unwrap(),
+        before,
+        "the newcomer's record untouched"
+    );
+}
+
+#[test]
+fn a_moved_store_never_rewrites_another_projects_project_file_at_its_path() {
+    let e = env();
+    let mut a = e.create("a");
+    let _b = newcomer_at_the_old_path(&e);
+    let file = e.dir.join("finisher.project.json");
+    let before = fs::read(&file).unwrap();
+    assert!(a.set_collect(fin_store::CollectPolicy::Never).is_err());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+/// The lease files in `dir`'s `.finisher/`: every file in `leases/` (records, claims, beats),
+/// and the project-scope `lease.json` and claims.
+fn lease_files(dir: &std::path::Path) -> Vec<String> {
+    let dot = dir.join(".finisher");
+    let mut found: Vec<String> = fs::read_dir(&dot)
+        .unwrap()
+        .map(|d| d.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("lease.json") || n.starts_with("lease.claim"))
+        .collect();
+    if let Ok(leases) = fs::read_dir(dot.join("leases")) {
+        found.extend(leases.map(|d| format!("leases/{}", d.unwrap().file_name().display())));
+    }
+    found
+}
+
+#[test]
+fn a_moved_store_takes_no_lease_in_a_folder_at_its_path_with_no_project_file() {
+    // #401: a copy of another project being made at the path (a file manager makes
+    // `.finisher/` before `finisher.project.json`). Our own folder always has its file.
+    let e = env();
+    let mut a = e.create("a");
+    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    for _ in 0..3 {
+        e.advance(2);
+        e.poll(&mut a);
+    }
+    assert_eq!(held_epoch(&a), None);
+    assert_eq!(lease_files(&e.dir), Vec::<String>::new());
+}
+
+#[test]
+fn a_moved_store_takes_no_lease_over_in_another_project_at_its_path() {
+    let e = env();
+    let mut a = e.create("a");
+    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    let other = e.root.join("other");
+    let b = fin_store::Store::create_with(
+        &e.data("a"),
+        &other,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    b.close().unwrap();
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    fs::copy(
+        other.join("finisher.project.json"),
+        e.dir.join("finisher.project.json"),
+    )
+    .unwrap();
+    e.advance(2);
+    e.poll(&mut a);
+    let err = fin_core::CoreError::from(a.takeover(true).unwrap_err());
+    assert_eq!(err.code, "LEASE_TAKEOVER_REFUSED", "{err:?}");
+    assert_eq!(held_epoch(&a), None);
+    assert_eq!(lease_files(&e.dir), Vec::<String>::new());
 }

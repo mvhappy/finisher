@@ -271,7 +271,7 @@ fn newer_project_file_opens_read_only() {
     let mut file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     file["schemaVersion"] = (SCHEMA_VERSION + 1).into();
-    // Breaking: no floor this code meets (it writes its own, 9, since #316).
+    // Breaking: no floor this code meets (it writes one only below its version: 9 at 10).
     file.as_object_mut().unwrap().remove("minSchemaVersion");
     std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
     let written = std::fs::read(&path).unwrap();

@@ -19,7 +19,7 @@ use super::footprint::{
 use super::map::{Assoc, Mapping, StepMap, Unmapped, content_of};
 use super::placement::{Ctx, Pending, Placement, WhenLost, item_of, left_first};
 use super::places::{Resolved, Slot, set_index};
-use super::rerun::{Ours, carve_conflict, rerun_conflict};
+use super::rerun::{Ours, carve_conflict, range_conflict, rerun_conflict};
 use super::steps::{Prepared, Step, steps_from};
 
 static NO_IDS: BTreeSet<String> = BTreeSet::new();
@@ -297,6 +297,19 @@ pub fn rebase_prepared(
         {
             return Err(Conflict::new(tx_id, k, reason, Some(against)));
         }
+        // A closed range may do at the head only what it did in its own frame (`range_conflict`).
+        if matches!(op, Op::TrackCloseRange(_))
+            && let Some((reason, against)) = range_conflict(
+                &fp,
+                &rerun,
+                run.bound(),
+                &created,
+                &theirs,
+                &shifters(r.steps),
+            )
+        {
+            return Err(Conflict::new(tx_id, k, reason, against));
+        }
         // An op that re-ran and puts an entity back whole would write its snapshot over a
         // later change of it (`overwrite_conflict`). One that wrote nothing at the head (a pin
         // of a file and place already held) loses nothing.
@@ -509,6 +522,18 @@ fn unmirrored_footprints(steps: &[Prepared]) -> Result<Vec<(&str, &Footprint)>, 
         }
     }
     Ok(out)
+}
+
+/// The txIds of the unmirrored steps, each with its map: what shifted a track
+/// (`range_conflict`'s blame).
+fn shifters(steps: &[Prepared]) -> Vec<(&str, Option<&StepMap>)> {
+    let paired = mirrored(steps).unwrap_or_else(|_| vec![false; steps.len()]);
+    steps
+        .iter()
+        .zip(paired)
+        .filter(|(_, p)| !p)
+        .map(|(s, _)| (&*s.tx_id, s.map.as_ref().ok()))
+        .collect()
 }
 
 /// Which steps are in a mirrored pair. A `mirror_of` must name an earlier step that is in no

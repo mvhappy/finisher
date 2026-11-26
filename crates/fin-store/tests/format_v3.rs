@@ -317,9 +317,9 @@ fn fixture_4c_opens_identically() {
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!((v, DB_VERSION), (14, 14));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("14"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("14"));
+    assert_eq!((v, DB_VERSION), (15, 15));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("15"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("15"));
     let rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM drops", [], |r| r.get(0))
         .unwrap();

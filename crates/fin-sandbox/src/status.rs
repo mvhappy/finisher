@@ -112,8 +112,21 @@ pub struct LauncherProbe {
 /// - `hook` on Linux: the escape suite passes, finisherd's hook, agent and sandbox tests and the
 ///   hooks e2e step pass with it, and a blocking hook starts within #190's p95 of 100 ms under
 ///   the launcher (64.2 ms; the namespace path is #547). Hooks are mandatory (owner, 2026-11-23,
-///   #425). `agent` waits for O11 (#236, #551): a confined agent process cannot run a toolchain
-///   installed under the home (mise, nvm, `~/.cargo`).
+///   #425).
+/// - `agent` on Linux (2026-11-26, #551), once a confined session runs the user's toolchains
+///   under the home (owner answer O11, `profile::user_toolchains`): with it in `READY` on a
+///   kernel 7.0 host (Landlock, no unprivileged user namespace, `FIN_REQUIRE_LANDLOCK=1`),
+///   `cargo test -p fin-sandbox --features test-hooks` (201 passed, the Linux escape cases among
+///   them) and the e2e claude (manual and auto, both under the launcher), hooks and sandbox steps
+///   pass; finisherd's agent, hook and sandbox tests (182 files) and `exports-pin`: 4,269 passed,
+///   12 skipped, 2 failed outside the row (`agent-command-of`'s `analysis.get`, the branch's base
+///   lacking 8C Task 20a; `agent-rpc`'s start codes where the pinned Codex is present, #792);
+///   `agent-claude-auto`'s card wait timed out once in an earlier loaded run (#793), not here.
+///   `pnpm sandbox:suite` on the merged tree (same host): agent 69 denied / 0 uncontrolled /
+///   20 allowed / 2 skipped (user namespace) / 0 failed, hook 30/0/4/0/0, worker 32/0/3/0/0,
+///   plugin 30/0/5/0/0; its OS suites (escape_common 6, escape_agent_linux 12,
+///   escape_worker_linux 9, linux_landlock 12, namespace_linux 10, launcher 5, reaper_linux 6,
+///   spawner_linux 7) all ok.
 /// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
 ///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
@@ -126,6 +139,7 @@ pub const READY: &[(Profile, Os)] = &[
     (Profile::Worker, Os::Linux),
     (Profile::Hook, Os::Linux),
     (Profile::Hook, Os::Macos),
+    (Profile::Agent, Os::Linux),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).

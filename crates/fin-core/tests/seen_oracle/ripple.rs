@@ -20,12 +20,14 @@ pub fn steps(t: &Tx, own: &Diff) -> Vec<Vec<Shift>> {
     diffs.into_iter().map(|d| d.shifts).collect()
 }
 
-/// `op` with its place (an insert's or move's) at `at`.
-fn set_place(op: &mut Op, at: Rational) {
+/// The places `op` names on a track that ours reads back, mutably: an insert's or move's `at`,
+/// and a closed range's two ends or an opened one's `at` (#724).
+fn ours_places(op: &mut Op) -> Vec<(String, &mut Rational)> {
     match op {
-        Op::ItemInsert(i) => i.at = at,
-        Op::ItemMove(m) => m.at = at,
-        _ => {}
+        Op::ItemInsert(_) | Op::ItemMove(_) | Op::TrackCloseRange(_) | Op::TrackOpenRange(_) => {
+            super::closes::positions(op)
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -89,14 +91,14 @@ pub fn below(
     let base = based(frame, sent, steps, (mode, union));
     let mut out = sent.clone();
     for k in 0..out.ops.len() {
-        let Some((track, at)) = placed(&out.ops[k]) else {
+        if ours_places(&mut out.ops[k].clone()).is_empty() {
             continue;
-        };
+        }
         if shifted_linked(&base[k], &flat) {
             continue;
         }
         // Ours' earlier ops as placed on `start`, re-run there.
-        let rerun = if steps[..k].iter().any(|s| !s.is_empty()) {
+        let rerun: Vec<Vec<Shift>> = if steps[..k].iter().any(|s| !s.is_empty()) {
             let prefix = Tx {
                 ops: out.ops[..k].to_vec(),
                 ..sent.clone()
@@ -109,25 +111,28 @@ pub fn below(
         } else {
             Vec::new()
         };
-        let maps: Vec<StepMap> = (0..k)
-            .rev()
-            .map(|j| StepMap::from_shifts(steps[j].clone()).invert().unwrap())
-            .chain([StepMap::from_shifts(read_back_all(shifts, &track))])
-            .chain((0..k).map(|j| StepMap::from_shifts(rerun.get(j).cloned().unwrap_or_default())))
-            .collect();
-        let mut m = Mapping::new();
-        for x in &maps {
-            m.push(x.clone());
+        for (track, at) in ours_places(&mut out.ops[k]) {
+            let maps: Vec<StepMap> = (0..k)
+                .rev()
+                .map(|j| StepMap::from_shifts(steps[j].clone()).invert().unwrap())
+                .chain([StepMap::from_shifts(read_back_all(shifts, &track))])
+                .chain(
+                    (0..k).map(|j| StepMap::from_shifts(rerun.get(j).cloned().unwrap_or_default())),
+                )
+                .collect();
+            let mut m = Mapping::new();
+            for x in &maps {
+                m.push(x.clone());
+            }
+            for j in 0..k {
+                m.set_own_mirror(k - 1 - j, k + 1 + j);
+            }
+            // A place no mirror recovers (inside what a record of bob's inserted) collapses.
+            *at = m.map(&track, *at, Assoc::After).unwrap_or_else(|_| {
+                maps.iter()
+                    .fold(*at, |p, x| x.map(&track, p, Assoc::After).unwrap().pos)
+            });
         }
-        for j in 0..k {
-            m.set_own_mirror(k - 1 - j, k + 1 + j);
-        }
-        // A place no mirror recovers (inside what a record of bob's inserted) collapses.
-        let p = m.map(&track, at, Assoc::After).unwrap_or_else(|_| {
-            maps.iter()
-                .fold(at, |p, x| x.map(&track, p, Assoc::After).unwrap().pos)
-        });
-        set_place(&mut out.ops[k], p);
     }
     out
 }
@@ -158,6 +163,8 @@ fn places_mut(op: &mut Op) -> Vec<(String, &mut Rational)> {
             let track = r.track.clone();
             vec![(track, &mut r.item.start)]
         }
+        // A closed range's two ends, an opened one's place (#724).
+        Op::TrackCloseRange(_) | Op::TrackOpenRange(_) => super::closes::positions(op),
         _ => Vec::new(),
     }
 }

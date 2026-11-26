@@ -12,7 +12,8 @@
 //   (our own file is under the same 7-day rule) and the licence its card carries;
 //   a row still `pendingPublication` always fails: nothing unpublished can pass this gate;
 // - the ONNX Runtime release: its publication date, and each pinned archive's SHA-256 against
-//   the digest GitHub publishes for the asset;
+//   the digest GitHub publishes for the asset; with no GitHub release page (#791), the date
+//   NuGet (else PyPI) published that version;
 // - corpora: the release dates recorded in `testdata/speech-gate/corpora.json`.
 // A date or licence the host cannot answer fails closed. `GITHUB_TOKEN`, if set, is sent to
 // api.github.com only (its value is never printed).
@@ -76,13 +77,25 @@ export async function checkAges({ locks, ort, corpora }, source, { now = new Dat
   }
   if (ort) {
     let rel = null;
+    let failed = false;
     try {
       rel = await source.release({ repo: "microsoft/onnxruntime", tag: ort.tag ?? `v${ort.version}` });
     } catch (e) {
+      failed = true;
       out.push(`ORT_AGE: ${ort.version}: ${e.message}`);
     }
-    if (!rel) out.push(`ORT_AGE: ${ort.version}: no release found`);
-    else {
+    if (!rel && !failed) {
+      // No release page on GitHub (#791): the age comes from the package registries' publish
+      // date; every fetch still checks the archives against the pinned digests.
+      try {
+        const pkg = await source.packageDate(ort.version);
+        const ms = pkg ? age(pkg.publishedAt, now) : null;
+        if (!pkg) out.push(`ORT_AGE: ${ort.version}: no release on GitHub, and neither NuGet nor PyPI gives a publish date`);
+        else if (ms === null || ms < min) out.push(`ORT_AGE: ${ort.version}: published ${pkg.publishedAt} on ${pkg.from}, need >= ${minDays} days`);
+      } catch (e) {
+        out.push(`ORT_AGE: ${ort.version}: no release on GitHub; ${e.message}`);
+      }
+    } else if (rel) {
       const ms = age(rel.publishedAt, now);
       if (ms === null || ms < min) out.push(`ORT_AGE: ${ort.version}: released ${rel.publishedAt}, need >= ${minDays} days`);
       if (ort.releaseDate && Date.parse(ort.releaseDate) !== Date.parse(rel.publishedAt)) out.push(`ORT_AGE: ${ort.version}: the pin records ${ort.releaseDate}, GitHub says ${rel.publishedAt}`);
@@ -126,6 +139,12 @@ export function httpSource(fetchFn = fetch, env = process.env) {
     if (!res.ok) throw new Error(`huggingface.co${path}: HTTP ${res.status}`);
     return json ? res.json() : res.text();
   };
+  const json = async (url) => {
+    const res = await fetchFn(url, { headers: { "User-Agent": "finisher-model-age-check" } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`${new URL(url).host}: HTTP ${res.status}`);
+    return res.json();
+  };
   return {
     async commitDate({ host, repo, commit }) {
       if (host === "github") return (await gh(`/repos/${repo}/commits/${commit}`))?.commit?.committer?.date ?? null;
@@ -140,6 +159,17 @@ export function httpSource(fetchFn = fetch, env = process.env) {
       }
       const readme = await hf(`/${repo}/raw/${commit}/README.md`, false);
       return readme === null ? null : hfLicence(readme);
+    },
+    /** ONNX Runtime `version`'s publish date when GitHub has no release page (#791): NuGet's
+     * listed Microsoft.ML.OnnxRuntime, else PyPI's earliest upload of an unyanked onnxruntime;
+     * null when neither has it. */
+    async packageDate(version) {
+      const nuget = await json(`https://api.nuget.org/v3/registration5-semver1/microsoft.ml.onnxruntime/${version}.json`);
+      if (nuget?.listed !== false && nuget?.published) return { publishedAt: nuget.published, from: "NuGet" };
+      const pypi = await json(`https://pypi.org/pypi/onnxruntime/${version}/json`);
+      if (!pypi || pypi.info?.yanked) return null;
+      const first = (pypi.urls ?? []).map((u) => u.upload_time_iso_8601).filter(Boolean).sort()[0];
+      return first ? { publishedAt: first, from: "PyPI" } : null;
     },
     async release({ repo, tag }) {
       const r = await gh(`/repos/${repo}/releases/tags/${tag}`);

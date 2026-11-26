@@ -28,6 +28,13 @@ export declare function sandboxSessionGitConfig(): string;
  */
 export declare function sandboxToolchainBase(): string[];
 /**
+ * The read roots the user's own toolchains add to a session input (owner answer O11, spec 7
+ * §8.6.5): the home list (`data/linux/toolchain-home.txt`) and the login `PATH` entries `path`,
+ * links resolved, an entry named `bin` with its install root, missing ones dropped, never the
+ * home, the project or a denied path (`fin_sandbox::profile::user_toolchains`). Empty off Linux.
+ */
+export declare function sandboxUserToolchains(input: AgentInput, path: readonly string[]): string[];
+/**
  * Every mount point of this host (macOS: `getfsstat(MNT_NOWAIT)`'s `f_mntonname`), for the
  * CLI-home guard's search check (review 7D codexo-16 A1). Throws where the table cannot be read,
  * and on any OS but macOS (finisherd reads Linux's table itself; Windows needs none).

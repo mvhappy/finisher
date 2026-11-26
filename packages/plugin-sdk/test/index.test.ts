@@ -166,11 +166,17 @@ describe("results", () => {
   // #720: what this SDK sends is accepted by a host one model step behind it, plain ops committed
   // at the host's version. That host is older code whose rule is relative to its version, so the
   // outcome is shifted up one step and given to this tree's host (fin-node's `pluginCommandOutcome`),
-  // as a host at `SCHEMA_VERSION` reads a plugin built one step ahead of it.
+  // as a host at `SCHEMA_VERSION` reads a plugin built one step ahead of it. After a breaking last
+  // step (schema 11, #724) there is no floor and no host behind reads the ops: the SDK sends the
+  // plain form, and the rest waits for an additive step.
   test("a_plugin_one_step_ahead_with_plain_ops_is_committed_at_the_hosts_version", () => {
-    if (MODEL_FLOOR === undefined) throw new Error("the last model step is additive: the floor is below the version");
-    expect(MODEL_FLOOR).toBeLessThan(MODEL_SCHEMA);
     const ops = [{ op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "m" }] as unknown as Op[];
+    if (MODEL_FLOOR === undefined) {
+      const plain = toCommandOut({ tx: ops }, { hasFeature: (id) => id === TX_FLOOR_FEATURE });
+      expect(plain).toEqual({ kind: "tx", ops, schemaVersion: MODEL_SCHEMA });
+      return;
+    }
+    expect(MODEL_FLOOR).toBeLessThan(MODEL_SCHEMA);
     const sent = toCommandOut({ tx: ops }, { hasFeature: (id) => id === TX_FLOOR_FEATURE });
     expect(sent).toEqual({ kind: "tx", ops, schemaVersion: MODEL_SCHEMA, minSchemaVersion: MODEL_FLOOR });
     const ahead = { ...sent, schemaVersion: MODEL_SCHEMA + 1, minSchemaVersion: MODEL_FLOOR + 1 };

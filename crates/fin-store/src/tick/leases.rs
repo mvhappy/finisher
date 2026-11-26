@@ -117,6 +117,11 @@ impl Store {
                 .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
                 .into());
             }
+            if let Some(why) = self.not_ours_here(true) {
+                return Err(CoreError::new("LEASE_TAKEOVER_REFUSED", why)
+                    .with_details(serde_json::json!({ "reason": "UNAVAILABLE" }))
+                    .into());
+            }
             self.ctl.fixed = false;
             let mut floor = self.segment_floor();
             let lease = self.contender().takeover(confirm, &mut floor)?;
@@ -166,6 +171,11 @@ impl Store {
                 LostKind::Unavailable,
                 format!("{} cannot be reached", self.project_dir.display()),
             );
+            return false;
+        }
+        if let Some(why) = self.not_ours_here(false) {
+            self.release_lost();
+            self.ctl.seen = LeaseState::lost(LostKind::Unavailable, why);
             return false;
         }
         let mut floor = self.segment_floor();

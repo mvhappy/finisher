@@ -236,6 +236,14 @@ export function checkOrtPin(pin, cargoToml) {
   if (pin?.license !== "MIT") bad(`licence must be MIT, not ${pin?.license}`);
   if (!/^\d+\.\d+\.\d+$/.test(pin?.version ?? "")) bad("version must be x.y.z");
   if (!Number.isInteger(pin?.apiVersion) || String(pin.apiVersion) !== pin.version?.split(".")[1]) bad("apiVersion must be the release's minor version (the C API version)");
+  // A backup names no host: its base is `${FIN_ORT_BACKUP}` from the environment (#791).
+  const backups = pin?.backups === undefined ? [] : pin.backups;
+  const template = (b) => typeof b === "string" && b.startsWith("${FIN_ORT_BACKUP}/") && b.includes("${archive}") && !b.replace(/\$\{(FIN_ORT_BACKUP|version|archive)\}/g, "").includes("$");
+  if (!Array.isArray(backups) || !backups.every(template))
+    bad("backups must be a list of templates that start with ${FIN_ORT_BACKUP}/, name ${archive} and use no other placeholder than ${version}");
+  // The age check reads GitHub's release by this tag; a missing page then falls back to NuGet's
+  // date (#791), so a tag that is not the version's would pass unnoticed.
+  if (pin?.tag !== undefined && pin.tag !== `v${pin.version}`) bad(`tag must be v${pin?.version}`);
   for (const p of PLATFORMS) {
     const e = pin?.platforms?.[p];
     if (!e) {

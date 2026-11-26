@@ -1,0 +1,338 @@
+// The user's login `PATH` (owner answer O11, spec 7 §8.6.5; `sandbox/login-path.ts`): read from
+// the user's own shell between markers, the interactive answer first, the plain login one when the
+// interactive shell is slow, nothing when neither answers; each shell's group is killed after. A
+// failed read is not kept: it is tried again after a backoff and warns `LOGIN_PATH_UNREAD` meanwhile.
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { SandboxStatus } from "@finisher/fin-node";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { agentWarnings } from "../src/agent/warnings.ts";
+import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginPath, pushLoginPathWarningSource, resolveLoginPath } from "../src/sandbox/login-path.ts";
+
+const WIN = process.platform === "win32";
+let tmp: string;
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "login-path-"));
+});
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+/**
+ * A stand-in login shell named `name`: it prints startup noise, prepends `/opt/<interactive|login>/bin`
+ * to `PATH` and runs its `-c` script with `/bin/sh`; `hang` makes that kind of shell sleep instead
+ * (its pid written to `<kind>.pid`).
+ */
+function fakeShell(name: string, hang: readonly ("interactive" | "login")[] = [], extra = ""): string {
+  const sh = join(tmp, name);
+  writeFileSync(
+    sh,
+    `#!/bin/sh
+echo "startup noise"
+${extra}
+kind=login
+for a in "$@"; do [ "$a" = -i ] && kind=interactive; done
+for last; do :; done
+case " ${hang.join(" ")} " in *" $kind "*) echo $$ > "${tmp}/$kind.pid"; exec sleep 300;; esac
+PATH="/opt/$kind/bin:$PATH"; export PATH
+/bin/sh -c "$last"
+echo "trailing noise"
+`,
+  );
+  chmodSync(sh, 0o755);
+  return sh;
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe.skipIf(WIN)("the login PATH", () => {
+  test("the_interactive_login_shells_path_is_read_between_the_markers", async () => {
+    const parent = { SHELL: fakeShell("zsh"), PATH: "/usr/bin:/bin" };
+    expect(await resolveLoginPath({ parent })).toBe("/opt/interactive/bin:/usr/bin:/bin");
+  });
+
+  test("a_shell_without_an_interactive_mode_is_asked_as_a_login_shell", async () => {
+    const parent = { SHELL: fakeShell("dash"), PATH: "/usr/bin:/bin" };
+    expect(await resolveLoginPath({ parent })).toBe("/opt/login/bin:/usr/bin:/bin");
+  });
+
+  test("a_slow_interactive_shell_gives_way_to_the_login_shell_and_is_killed", async () => {
+    const parent = { SHELL: fakeShell("bash", ["interactive"]), PATH: "/usr/bin:/bin" };
+    const t0 = Date.now();
+    expect(await resolveLoginPath({ parent, interactiveMs: 800 })).toBe("/opt/login/bin:/usr/bin:/bin");
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    const pid = Number(readFileSync(join(tmp, "interactive.pid"), "utf8"));
+    for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
+    expect(alive(pid)).toBe(false);
+  });
+
+  test("no_answer_leaves_finisherds_own_path", async () => {
+    const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/usr/bin:/bin" };
+    expect(await resolveLoginPath({ parent, interactiveMs: 300, loginMs: 300 })).toBeUndefined();
+    for (const kind of ["interactive", "login"]) {
+      const f = join(tmp, `${kind}.pid`);
+      if (!existsSync(f)) continue;
+      const pid = Number(readFileSync(f, "utf8"));
+      for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
+      expect(alive(pid), kind).toBe(false);
+    }
+    // A shell that does not exist: the account's own shell is asked instead (`loginShell`).
+    expect(loginShell({ SHELL: join(tmp, "missing") })).toBe(userInfo().shell ?? "/bin/sh");
+    expect(loginShell({ SHELL: "zsh" })).not.toBe("zsh");
+  });
+
+  test("windows_has_no_login_path", async () => {
+    expect(await resolveLoginPath({ platform: "win32", parent: { SHELL: fakeShell("zsh") } })).toBeUndefined();
+  });
+
+  test("an_answer_is_read_once_per_server", async () => {
+    const sh = fakeShell("zsh");
+    const once = loginPathResolver({ parent: { SHELL: sh, PATH: "/bin" } });
+    expect(await once()).toBe("/opt/interactive/bin:/bin");
+    writeFileSync(sh, "#!/bin/sh\nexit 1\n");
+    expect(await once()).toBe("/opt/interactive/bin:/bin");
+    expect(once.warning()).toBeUndefined();
+  });
+
+  test("a_grandchild_a_startup_file_left_running_goes_with_its_shell", async () => {
+    // A startup file that starts a daemon in the background, as an agent or a prompt helper does.
+    const parent = { SHELL: fakeShell("dash", [], `sleep 300 & echo $! > "${tmp}/grandchild.pid"`), PATH: "/usr/bin:/bin" };
+    expect(await resolveLoginPath({ parent })).toBe("/opt/login/bin:/usr/bin:/bin");
+    const pid = Number(readFileSync(join(tmp, "grandchild.pid"), "utf8"));
+    for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
+    expect(alive(pid)).toBe(false);
+  });
+
+  test("a_shell_that_exits_without_the_markers_answers_nothing_at_once", async () => {
+    const sh = join(tmp, "zsh");
+    writeFileSync(sh, "#!/bin/sh\necho 'no markers here'\nexit 0\n");
+    chmodSync(sh, 0o755);
+    const t0 = Date.now();
+    expect(await resolveLoginPath({ parent: { SHELL: sh, PATH: "/bin" } })).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(5_000);
+  });
+
+  test("the_probe_gets_no_display_or_password_prompt_helper", async () => {
+    // A startup file that opens a window or asks for a password must not reach the person (review O2).
+    const parent = { SHELL: fakeShell("dash", [], `env > "${tmp}/env.txt"`), PATH: "/bin", DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", SSH_ASKPASS: "/usr/bin/ask", HOME: "/h" };
+    expect(await resolveLoginPath({ parent })).toBe("/opt/login/bin:/bin");
+    const env = readFileSync(join(tmp, "env.txt"), "utf8");
+    expect(env).not.toMatch(/^(DISPLAY|WAYLAND_DISPLAY|SSH_ASKPASS)=/m);
+    expect(env).toMatch(/^HOME=\/h$/m);
+    expect(env).toMatch(/^FIN_RESOLVING_LOGIN_PATH=1$/m);
+  });
+
+  test("a_csh_family_shell_is_asked_without_login_flags", async () => {
+    // tcsh takes `-l` only as its sole argument, so `-l -c` and `-i -l -c` fail there; `-c`
+    // reads `.tcshrc` (or `.cshrc`), where csh users set `path`.
+    for (const name of ["tcsh", "csh"]) {
+      const parent = { SHELL: fakeShell(name, [], `printf '%s\\n' "$@" > "${tmp}/${name}.args"`), PATH: "/bin" };
+      expect(await resolveLoginPath({ parent }), name).toBe("/opt/login/bin:/bin");
+      expect(readFileSync(join(tmp, `${name}.args`), "utf8").split("\n")[0], name).toBe("-c");
+    }
+  });
+});
+
+/** Lets a read that settled at once finish its bookkeeping. */
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("a failed read", () => {
+  test("is_not_kept_but_tried_again_in_the_background_after_a_growing_backoff", async () => {
+    let now = 1_000_000;
+    const answers: Array<string | undefined> = [undefined, undefined, "/opt/x/bin:/bin"];
+    let reads = 0;
+    const logged: string[] = [];
+    const get = loginPathResolver({ parent: { SHELL: "/bin/zsh" }, now: () => now, log: (m) => logged.push(m), read: async () => answers[reads++] });
+    // The first read: the caller waits for it.
+    expect(await get()).toBeUndefined();
+    expect(reads).toBe(1);
+    expect(get.warning()).toMatchObject({ code: "LOGIN_PATH_UNREAD", details: { shell: "/bin/zsh", attempts: 1, retryInMs: LOGIN_RETRY_MIN_MS } });
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/LOGIN_PATH_UNREAD/);
+    // Within the backoff no shell is started, and the warning counts down.
+    now += LOGIN_RETRY_MIN_MS - 1000;
+    expect(await get()).toBeUndefined();
+    expect(reads).toBe(1);
+    expect(get.warning()?.details).toMatchObject({ retryInMs: 1000 });
+    // After it, a read starts in the background; the caller gets finisherd's PATH at once.
+    now += 1000;
+    expect(await get()).toBeUndefined();
+    expect(reads).toBe(2);
+    await settle();
+    expect(get.warning()?.details).toMatchObject({ attempts: 2, retryInMs: 2 * LOGIN_RETRY_MIN_MS });
+    now += 2 * LOGIN_RETRY_MIN_MS;
+    expect(await get()).toBeUndefined();
+    expect(reads).toBe(3);
+    await settle();
+    // The background read answered: the next caller gets it, and it is kept.
+    expect(await get()).toBe("/opt/x/bin:/bin");
+    expect(get.warning()).toBeUndefined();
+    expect(await get()).toBe("/opt/x/bin:/bin");
+    expect(reads).toBe(3);
+  });
+
+  test("a_session_start_never_waits_on_a_retry", async () => {
+    let now = 0;
+    let reads = 0;
+    let release!: (v: string) => void;
+    const hang = new Promise<string>((r) => (release = r));
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, read: async () => (reads++ === 0 ? undefined : hang) });
+    expect(await get()).toBeUndefined();
+    now += LOGIN_RETRY_MAX_MS;
+    // The retry hangs (an rc file that never returns): callers still answer at once, and only one read runs.
+    const t0 = Date.now();
+    expect(await get()).toBeUndefined();
+    expect(await get()).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(100);
+    expect(reads).toBe(2);
+    release("/late/bin");
+    await settle();
+    expect(await get()).toBe("/late/bin");
+  });
+
+  test("concurrent_first_callers_share_one_read_and_the_wait_is_capped", async () => {
+    let now = 0;
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, read: async () => (reads++, await gate, undefined) });
+    const both = Promise.all([get(), get()]);
+    release();
+    expect(await both).toEqual([undefined, undefined]);
+    expect(reads).toBe(1);
+    for (let n = 0; n < 20; n++) {
+      now += LOGIN_RETRY_MAX_MS;
+      await get();
+      await settle();
+    }
+    expect(reads).toBe(21);
+    expect(get.warning()?.details).toMatchObject({ attempts: 21, retryInMs: LOGIN_RETRY_MAX_MS });
+  });
+
+  test("the_fix_names_the_commands_and_limits_this_shell_is_asked_with", async () => {
+    const fix = async (shell: string) => {
+      const get = loginPathResolver({ parent: { SHELL: shell }, read: async () => undefined });
+      await get();
+      return get.warning()?.fix ?? "";
+    };
+    // Where the parent's SHELL does not exist, `loginShell` asks the account's: stand-ins on disk.
+    const zsh = join(tmp, "zsh");
+    const tcsh = join(tmp, "tcsh");
+    const dash = join(tmp, "dash");
+    for (const f of [zsh, tcsh, dash]) {
+      writeFileSync(f, "#!/bin/sh\n");
+      chmodSync(f, 0o755);
+    }
+    expect(await fix(zsh)).toContain(`${zsh} -i -l -c 'printenv PATH'`);
+    expect(await fix(zsh)).toMatch(/20 seconds/);
+    expect(await fix(zsh)).toContain(`${zsh} -l -c 'printenv PATH'`);
+    expect(await fix(zsh)).toMatch(/10 seconds/);
+    expect(await fix(tcsh)).toContain(`${tcsh} -c 'printenv PATH'`);
+    expect(await fix(tcsh)).not.toMatch(/-l/);
+    expect(await fix(dash)).toContain(`${dash} -l -c 'printenv PATH'`);
+    expect(await fix(dash)).not.toMatch(/-i/);
+  });
+
+  test("the_servers_failed_read_is_one_of_the_agent_runtimes_warnings", async () => {
+    const enforced = { kind: "enforced" } as const;
+    const status = { os: "linux", agent: enforced, hook: enforced, worker: enforced, plugin: enforced } as unknown as SandboxStatus;
+    let fail = true;
+    let now = 0;
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, read: async () => (fail ? undefined : "/bin") });
+    const remove = pushLoginPathWarningSource(get.warning);
+    try {
+      expect(loginPathWarning()).toBeUndefined();
+      expect(agentWarnings(status)).toEqual([]);
+      await get();
+      expect(agentWarnings(status)).toEqual([expect.objectContaining({ code: "LOGIN_PATH_UNREAD", details: expect.objectContaining({ shell: "/bin/sh" }) })]);
+      fail = false;
+      now += LOGIN_RETRY_MAX_MS;
+      await get();
+      await settle();
+      expect(await get()).toBe("/bin");
+      expect(agentWarnings(status)).toEqual([]);
+    } finally {
+      remove();
+    }
+  });
+
+  test("a_logger_that_throws_neither_fails_the_read_nor_leaves_a_rejection", async () => {
+    // Re-review O4: a background retry whose logger throws must not crash the server.
+    let now = 0;
+    let reads = 0;
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, now: () => now, log: () => { throw new Error("log down"); }, read: async () => (reads++, undefined) });
+    expect(await get()).toBeUndefined();
+    now += LOGIN_RETRY_MAX_MS;
+    expect(await get()).toBeUndefined();
+    await settle();
+    expect(reads).toBe(2);
+    expect(get.warning()?.details).toMatchObject({ attempts: 2 });
+  });
+
+  test("close_ends_a_read_in_flight_and_kills_its_shells", async () => {
+    // Re-review O5: a stopping server does not wait on a hanging startup file, nor leave it running.
+    const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
+    const get = loginPathResolver({ parent });
+    const pending = get();
+    for (let n = 0; n < 100 && !(existsSync(join(tmp, "interactive.pid")) && existsSync(join(tmp, "login.pid"))); n++) await new Promise((r) => setTimeout(r, 20));
+    const t0 = Date.now();
+    get.close();
+    expect(await pending).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    for (const kind of ["interactive", "login"]) {
+      const pid = Number(readFileSync(join(tmp, `${kind}.pid`), "utf8"));
+      for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
+      expect(alive(pid), kind).toBe(false);
+    }
+    // Closed: no further read starts.
+    expect(await get()).toBeUndefined();
+  });
+
+  test("a_read_in_flight_keeps_no_process_alive_and_its_shells_go_with_it", () => {
+    // Re-review O5: the shells' timers and pipes are unref'd, and an exiting process kills them.
+    const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
+    const mod = fileURLToPath(new URL("../src/sandbox/login-path.ts", import.meta.url));
+    const script = `import(${JSON.stringify(mod)}).then((m) => { void m.resolveLoginPath({ parent: ${JSON.stringify(parent)} }); });`;
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 15_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    for (const kind of ["interactive", "login"]) {
+      const f = join(tmp, `${kind}.pid`);
+      if (!existsSync(f)) continue;
+      const pid = Number(readFileSync(f, "utf8"));
+      expect(alive(pid), kind).toBe(false);
+    }
+  });
+
+  test("a_read_that_throws_counts_as_a_failure", async () => {
+    const get = loginPathResolver({ parent: { SHELL: "/bin/sh" }, read: async () => Promise.reject(new Error("boom")) });
+    expect(await get()).toBeUndefined();
+    expect(get.warning()?.code).toBe("LOGIN_PATH_UNREAD");
+  });
+});
+
+describe("the login PATH's parse and merge", () => {
+  test("only_absolute_entries_between_the_first_two_markers_count", () => {
+    const m = "__M__";
+    expect(parseLoginPath(`noise${m}/a/bin:rel/bin::/b:/a/bin\n${m}more${m}`, m)).toBe("/a/bin:/b");
+    expect(parseLoginPath(`${m}/a/bin`, m)).toBeUndefined();
+    expect(parseLoginPath(`${m}rel:.${m}`, m)).toBeUndefined();
+  });
+
+  test("the_login_path_comes_first_then_finisherds_own_entries_it_lacks", () => {
+    expect(mergePath("/h/.local/bin:/usr/bin", "/usr/bin:/opt/own/bin:")).toBe("/h/.local/bin:/usr/bin:/opt/own/bin");
+    expect(mergePath(undefined, "/usr/bin")).toBe("/usr/bin");
+    expect(mergePath(undefined, undefined)).toBeUndefined();
+  });
+});

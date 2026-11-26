@@ -26514,6 +26514,34 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -28126,6 +28154,26 @@
           ],
           "type": "object"
         },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "TrackKind": {
           "enum": [
             "video",
@@ -28149,6 +28197,26 @@
           "required": [
             "track",
             "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
           ],
           "type": "object"
         },
@@ -48172,6 +48240,34 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -48729,6 +48825,26 @@
           ],
           "type": "object"
         },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "TrackKind": {
           "enum": [
             "video",
@@ -48752,6 +48868,26 @@
           "required": [
             "track",
             "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
           ],
           "type": "object"
         },
@@ -67456,6 +67592,34 @@
               "type": "object"
             },
             {
+              "$ref": "#/$defs/TrackCloseRange",
+              "description": "Takes the time `[from, to)` out of a track, closing the gap (schema 11).",
+              "properties": {
+                "op": {
+                  "const": "track.closeRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/TrackOpenRange",
+              "description": "Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.",
+              "properties": {
+                "op": {
+                  "const": "track.openRange",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            {
               "description": "Client alias of `item.insert` of a clip in ripple mode.",
               "properties": {
                 "asset": {
@@ -68288,6 +68452,26 @@
           ],
           "type": "object"
         },
+        "TrackCloseRange": {
+          "description": "`track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
         "TrackKind": {
           "enum": [
             "video",
@@ -68311,6 +68495,26 @@
           "required": [
             "track",
             "index"
+          ],
+          "type": "object"
+        },
+        "TrackOpenRange": {
+          "description": "`track.openRange`: opens `duration` seconds of empty time on `track` at `at`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Rational"
+            },
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "track",
+            "at",
+            "duration"
           ],
           "type": "object"
         },

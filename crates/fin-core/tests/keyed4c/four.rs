@@ -74,7 +74,8 @@ pub fn base_4c(lens: &[Vec<i64>], linked: bool, trs: bool, x: (usize, bool, bool
 }
 
 /// [`intent`] and the other 4C edits: trims in every mode (start trims included), split,
-/// slip, opacity, keyframe set/remove, effect add/move, caption split/merge and font pins.
+/// slip, opacity, keyframe set/remove, effect add/move, caption split/merge, font pins and
+/// closed ranges (#724).
 pub fn intent_4c() -> impl Strategy<Value = Intent> {
     let t = 0usize..4;
     let c = 0usize..6;
@@ -102,6 +103,8 @@ pub fn intent_4c() -> impl Strategy<Value = Intent> {
         1 => (0usize..3).prop_map(|k| Intent::CapMerge { k }),
         1 => (0u8..3, prop::option::of(0u32..2))
             .prop_map(|(which, fallback)| Intent::Pin { which, fallback }),
+        2 => (t.clone(), c.clone(), 1usize..3)
+            .prop_map(|(track, clip, n)| Intent::Close { track, clip, n }),
     ]
 }
 

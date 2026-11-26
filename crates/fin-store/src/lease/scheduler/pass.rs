@@ -14,7 +14,10 @@
 //!   (every byte that of the lease's record or of it released, no claim above its epoch of any
 //!   age, the path still reaching the folder: §3.5's #55 exception) is written back held by the
 //!   lease ([`Mend`]), and held only if the claims, listed again after that write, still show
-//!   none above its epoch (an acquirer's record written meanwhile lost to ours). A branch no pass has read held for 2×TTL (from its last such pass, or
+//!   none above its epoch (an acquirer's record written meanwhile lost to ours). After a
+//!   record read as ours, the path must still reach the folder the lease was acquired in
+//!   ([`Mend::here`], #401): another folder (a copy of ours put at the path after it moved
+//!   away names us too) is evidence; a look that cannot tell withdraws its trust. A branch no pass has read held for 2×TTL (from its last such pass, or
 //!   its acquisition) is lost alone (`LEASE_LOST`): nothing is written over its record, and its
 //!   entry stays in the table, owed a release, which step 5 writes once no fence of the lease
 //!   remains and the record reads as ours again;
@@ -58,6 +61,11 @@ pub(crate) trait Mend: Send + Sync {
     /// age, listed after the write. `before_write` runs right before the write (a test hook's
     /// point).
     fn mend(&self, seen: &[u8], own_io: bool, before_write: &mut dyn FnMut()) -> bool;
+
+    /// Whether the path still reaches the `.finisher` folder the lease was acquired in (#401):
+    /// `Some(false)` when it reaches another folder or none, `None` when that cannot be told now.
+    /// A lease whose folder has no identity answers `Some(true)` (the record alone decides).
+    fn here(&self) -> Option<bool>;
 }
 
 impl Handle {
@@ -259,7 +267,25 @@ fn judge(s: &Shared, b: &str, e: u64, look: &Look<'_>) -> FenceVerdict {
                 "{what} fails its checksum (damaged, torn, or being rewritten by another server)"
             ));
         }
-        Ok(Seen::Valid(r)) if ours(&r) && !r.released => {}
+        Ok(Seen::Valid(r)) if ours(&r) && !r.released => {
+            // A copy of our folder put at the path after ours moved away names us too: the
+            // path must still reach the folder acquired, looked at after the read (#401).
+            match look.mend.map_or(Some(true), Mend::here) {
+                Some(true) => {}
+                Some(false) => {
+                    return FenceVerdict::Lost(format!(
+                        "{} is no longer the folder {b}'s lease was acquired in",
+                        s.dir.display()
+                    ));
+                }
+                None => {
+                    return FenceVerdict::Unsure(format!(
+                        "cannot tell whether {} is still the folder {b}'s lease was acquired in",
+                        s.dir.display()
+                    ));
+                }
+            }
+        }
         Ok(Seen::Valid(r)) => {
             return FenceVerdict::Lost(format!(
                 "{what} now names {} (run {}) at epoch {}{}; this lease was epoch {e}",

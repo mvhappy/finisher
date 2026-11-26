@@ -29,7 +29,9 @@ use crate::ops::timeline_remove::TimelineRemove;
 use crate::ops::timeline_restore::TimelineRestore;
 use crate::ops::timeline_set::TimelineSet;
 use crate::ops::track_add::TrackAdd;
+use crate::ops::track_close_range::TrackCloseRange;
 use crate::ops::track_move::TrackMove;
+use crate::ops::track_open_range::TrackOpenRange;
 use crate::ops::track_remove::TrackRemove;
 use crate::ops::track_restore::TrackRestore;
 use crate::ops::track_set::TrackSet;
@@ -225,6 +227,12 @@ pub enum Op {
     /// Takes an item's mask (and the keyframes of its params) off.
     #[serde(rename = "mask.remove")]
     MaskRemove(MaskRemove),
+    /// Takes the time `[from, to)` out of a track, closing the gap (schema 11).
+    #[serde(rename = "track.closeRange")]
+    TrackCloseRange(TrackCloseRange),
+    /// Internal (inverse of `track.closeRange`): opens empty time on a track at `at`.
+    #[serde(rename = "track.openRange")]
+    TrackOpenRange(TrackOpenRange),
     /// Client alias of `item.insert` of a clip in ripple mode.
     #[serde(rename = "clip.insert")]
     ClipInsert {
