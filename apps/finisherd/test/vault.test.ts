@@ -168,7 +168,7 @@ describe("the identity key", () => {
     // Past the deadline on macOS, most likely a Keychain dialog (#76): a reason of its own, and a
     // fix that says to unlock or answer it (no Always Allow: the probe's dialog is a password prompt).
     expect(keychainMissing("keychain", { kind: "file", reason: "keychainPrompt" })).toBe("keychainPrompt");
-    const prompt = "Unlock or answer the Keychain dialog on this Mac, then restart the server.";
+    const prompt = "If a Keychain dialog is showing on this Mac, unlock or answer it; then restart the server.";
     expect(keychainWarning("keychainPrompt")).toMatchObject({ details: { reason: "keychainPrompt" }, fix: prompt });
     expect(keychainWarning("keychainAbsent")).toMatchObject({ fix: "Unlock the system keychain, then restart the server." });
     // Every path that needs the missing identity key says the same (#76 review).
@@ -177,10 +177,11 @@ describe("the identity key", () => {
     // A file store chosen at a first start sticks: a restart does not move it, FIN_SECRETS=keychain does.
     for (const reason of ["keychainLocked", "keychainPrompt"]) {
       const fix = String(secretsWarnings({ kind: "file", reason: reason as "keychainLocked" })[0]!.fix);
-      expect(fix).toMatch(/^The secrets stay in these files when the server restarts\. .*FIN_SECRETS=keychain .*paired devices pair again/);
+      expect(fix).toMatch(/^The secrets stay in these files when the server restarts\. .*FIN_SECRETS=keychain: that starts a new store in the keychain, with a new identity key \(paired devices pair again\) and stored provider keys to set again; the old files under secrets\/ stay on disk\.$/);
+      expect(fix).not.toMatch(/\bmoves?\b/);
       expect(fix).not.toMatch(/Always Allow/);
     }
-    expect(String(secretsWarnings({ kind: "file", reason: "keychainPrompt" })[0]!.fix)).toMatch(/unlock or answer the Keychain dialog on this Mac/);
+    expect(String(secretsWarnings({ kind: "file", reason: "keychainPrompt" })[0]!.fix)).toMatch(/unlock or answer any Keychain dialog showing on this Mac/);
     // The environment refuses a rotation with the vault's reason and its fix.
     const silent = new Environment({ secrets: { identity: undefined, missing: "keychainPrompt" } } as unknown as EnvironmentDeps);
     let refused: unknown;

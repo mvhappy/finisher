@@ -103,7 +103,7 @@ pub fn choose(mode: Mode, kc: &dyn Keychain) -> Result<Choice, CoreError> {
 pub fn unavailable(e: &KcError) -> CoreError {
     let fix = match e {
         KcError::Prompt => {
-            "If a Keychain dialog is showing on this Mac, answer it (Always Allow lets the server in from now on); otherwise retry."
+            "If a Keychain dialog is showing on this Mac, unlock or answer it (an access dialog's Always Allow lets the server in from now on); then retry."
         }
         _ => {
             "Unlock the system keychain, or let the server keep its secrets in files in its private data folder."

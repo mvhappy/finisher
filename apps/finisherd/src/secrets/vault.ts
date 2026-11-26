@@ -14,8 +14,9 @@
 //   keychain that unlocks later never strands secrets in the files; and when the keychain that
 //   holds this environment's secrets does not answer (locked, absent), the server starts
 //   **without** an identity key or a usable secret box (`SECRETS_KEYCHAIN_UNAVAILABLE`), never
-//   reading the missing key as lost. Asking for another store (`FIN_SECRETS`, a key file) moves
-//   to it, and a key not found there is then a rotation.
+//   reading the missing key as lost. Asking for another store (`FIN_SECRETS`, a key file)
+//   switches to it, copying nothing: a key not found there is then a rotation, and a new data
+//   key leaves provider keys sealed before unreadable.
 // - At start a missing key is made, recorded, then stored: a crash in between is read as a lost
 //   key at the next start. A rotation or reset of a live key is staged, committed, promoted
 //   (`ServerSecrets.stageIdentity`, `recoverStaged`).
@@ -216,9 +217,9 @@ function unavailableBox(reason: string): SecretBox {
 /** What the person does when the keychain holding the secrets does not answer for `reason` (the vault's). */
 export function keychainFix(reason: string | undefined): string {
   // macOS, past the deadline (#76): most likely a Keychain dialog, which may be the locked
-  // keychain's password prompt (no Always Allow there).
+  // keychain's password prompt (no Always Allow there), or a slow `securityd`.
   return reason === "keychainPrompt"
-    ? "Unlock or answer the Keychain dialog on this Mac, then restart the server."
+    ? "If a Keychain dialog is showing on this Mac, unlock or answer it; then restart the server."
     : "Unlock the system keychain, then restart the server.";
 }
 
@@ -232,15 +233,17 @@ export function identityUnavailable(reason: string | undefined): { details: Reco
 
 /**
  * `SECRETS_FILE_STORE`'s fix. The file store chosen at a first start sticks (`meta.secretsBackend`;
- * `auto` stays on it), so a restart never moves the secrets: only `FIN_SECRETS=keychain` does, and
- * the identity key is then new (a rotation: paired devices pair again).
+ * `auto` stays on it), so a restart never changes it. `FIN_SECRETS=keychain` moves nothing: it
+ * starts a new, empty store in the keychain, so the identity key is new (a rotation: paired
+ * devices pair again) and so is the data key (`vault-box.ts`), under which provider keys sealed
+ * before no longer open (`SECRET_CORRUPT`: set them again); the old files stay on disk.
  */
 function fileStoreFix(reason: string | undefined): string {
-  const move = "and start the server with FIN_SECRETS=keychain (its identity key is then new: paired devices pair again).";
-  if (reason === "keychainLocked") return `The secrets stay in these files when the server restarts. To keep them in the system keychain instead, unlock it ${move}`;
-  if (reason === "keychainPrompt") {
-    return `The secrets stay in these files when the server restarts. To keep them in the system keychain instead, unlock or answer the Keychain dialog on this Mac ${move}`;
-  }
+  const start =
+    "start the server with FIN_SECRETS=keychain: that starts a new store in the keychain, with a new identity key (paired devices pair again) and stored provider keys to set again; the old files under secrets/ stay on disk.";
+  const stays = "The secrets stay in these files when the server restarts.";
+  if (reason === "keychainLocked") return `${stays} To use the system keychain instead, unlock it and ${start}`;
+  if (reason === "keychainPrompt") return `${stays} To use the system keychain instead, unlock or answer any Keychain dialog showing on this Mac and ${start}`;
   return "Keep the server-data folder private to your account; give the server a secrets key file to encrypt them.";
 }
 

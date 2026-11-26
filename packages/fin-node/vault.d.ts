@@ -2,7 +2,7 @@
 
 /**
  * Which store a vault uses; `reason` says why a file store stands in for the keychain
- * (`keychainPrompt`: the macOS Keychain is showing its access dialog, #76).
+ * (`keychainPrompt`: a macOS keychain call timed out, most likely behind a Keychain dialog, #76).
  */
 export interface VaultBackend {
   kind: "keychain" | "file" | "fileWrapped";

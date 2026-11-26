@@ -289,7 +289,7 @@ fn a_keychain_call_past_its_deadline_is_a_prompt_on_macos() {
         err.fix
             .as_deref()
             .unwrap()
-            .starts_with("If a Keychain dialog is showing on this Mac, answer it"),
+            .starts_with("If a Keychain dialog is showing on this Mac, unlock or answer it"),
         "{err:?}"
     );
     // In time, the call's own answer stands: an absent keychain stays absent.
