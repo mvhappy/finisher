@@ -17,9 +17,7 @@ import { ruledWorkspaceTools } from "../src/agent/builtin/workspace-rules.ts";
 import { type ProviderPermissions, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import type { ToolCall } from "../src/agent/runtime-deps.ts";
-import { holdProbeClock } from "./support/probe-clock.ts";
 
-holdProbeClock();
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: () => Rule[]): RuleSource => ({ layers: () => ({ rules: rules(), projects: new Map() }) });
@@ -61,7 +59,7 @@ const put = (rel: string) => {
   return join(dir, rel);
 };
 const dirOf = (p: string) => (p === "P1" ? dir : undefined);
-const look = (...files: string[]) => ({ ok: true, output: { exit: 0, stdout: { stills: files.map((file, i) => ({ at: `${i + 1}/1`, file, width: 8, height: 4 })) }, stderrTail: "" } });
+const look = (...files: string[]) => ({ ok: true, output: { exit: 0, stdout: { stills: files.map((path, i) => ({ at: `${i + 1}/1`, path, width: 8, height: 4 })) }, stderrTail: "" } });
 
 /** The reader as `wiring.ts` builds it: the session's rules decide each frame first. */
 function reader(sessions: Session[] = [S1, S9], rulesOf: RuleSource = source(() => rules)) {
