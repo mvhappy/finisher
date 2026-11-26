@@ -405,6 +405,13 @@ fn a_linux_nfs_share_retries_a_missing_project_file_for_its_negative_lookups() {
         negative_lookups: Some(Duration::from_secs(65)),
     };
     assert_eq!(network_retry(nfs), (Duration::from_secs(65), true));
+    // A long cache (`actimeo=600`) does not make a typo'd path wait ten minutes.
+    let long = DirCache {
+        window: Duration::from_secs(605),
+        refresh: false,
+        negative_lookups: Some(Duration::from_secs(605)),
+    };
+    assert_eq!(network_retry(long), (NFS_RETRY_CAP, true));
 }
 
 /// #58: on a macOS share (the test hook) a project whose parent another host makes after the

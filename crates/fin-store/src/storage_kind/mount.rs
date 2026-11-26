@@ -92,9 +92,10 @@ pub fn mount_of(mountinfo: &str, path: &Path) -> Option<Mount> {
                 _ => Some(l),
             })
     }
+    let ids: std::collections::HashSet<_> = lines.iter().map(|l| &l.id).collect();
     let roots = lines
         .iter()
-        .filter(|l| l.parent == l.id || !lines.iter().any(|p| p.id == l.parent));
+        .filter(|l| l.parent == l.id || !ids.contains(&l.parent));
     let mut at = first_reached(path, roots)?;
     // Each step goes to a child; the bound only guards a table with a cycle.
     for _ in 0..lines.len() {
@@ -123,7 +124,8 @@ pub struct NfsCache {
     /// `acdirmax` while they do not (fs/nfs/inode.c); the kernel does not clamp one to the
     /// other. Measured (spec 4 §3.6): a negative lookup under a directory unchanged for 70 s
     /// lasted 60 s at the defaults, and 30 s with `acdirmax=20` alone. Zero under `noac`, or
-    /// `acdirmin` and `acdirmax` both 0.
+    /// `acdirmin` and `acdirmax` both 0. With `acdirmin=0` alone the kernel caches nothing
+    /// either (the timeout doubles from 0), but this keeps `acdirmax`: it only waits longer.
     pub dir_attr_max: Duration,
     /// Close-to-open coherence (`cto`, the default; `nocto` turns it off): opening a file
     /// or a directory first revalidates its attributes with the server, so a fresh

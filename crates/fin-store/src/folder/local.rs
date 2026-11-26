@@ -372,14 +372,20 @@ pub(crate) fn missing_retry(
     }
 }
 
+/// The longest a missing project file is retried on a Linux NFS mount: the window at the
+/// kernel's default cache (`acdirmax` 60 s + 5 s).
+pub(crate) const NFS_RETRY_CAP: Duration = Duration::from_secs(65);
+
 /// How long a missing project file is retried on a network share whose directory cache is
 /// `cache`, and whether a hidden parent is too: a Linux NFS mount's negative lookups
 /// ([`storage_kind::DirCache::negative_lookups`]) hide the folder, and its parent, that long;
 /// elsewhere [`crate::project_file::NETWORK_RETRY`], a hidden parent only where the listing
-/// is refreshed (a macOS share).
+/// is refreshed (a macOS share). The NFS retry stops at [`NFS_RETRY_CAP`]: it only spares a
+/// person a second try, and a long cache (`actimeo=600`) would otherwise hold every typo'd
+/// path that long before `PROJECT_NOT_FOUND`.
 pub(crate) fn network_retry(cache: storage_kind::DirCache) -> (Duration, bool) {
     match cache.negative_lookups {
-        Some(w) => (w, true),
+        Some(w) => (w.min(NFS_RETRY_CAP), true),
         None => (crate::project_file::NETWORK_RETRY, cache.refresh),
     }
 }

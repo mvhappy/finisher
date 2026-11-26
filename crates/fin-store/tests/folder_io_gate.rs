@@ -88,7 +88,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("folder/local.rs", "meta", ".file_type", 1, LocalImpl),
     ("folder/local.rs", "meta", "fs::Metadata", 1, LocalImpl),
     ("folder/local.rs", "meta", "fsio::is_placeholder", 1, LocalImpl),
-        ("folder/local.rs", "publish_replacing", "File::create", 1, LocalImpl),
+    ("folder/local.rs", "publish_replacing", "File::create", 1, LocalImpl),
     ("folder/local.rs", "publish_replacing", "fs::remove_file", 1, LocalImpl),
     ("folder/local.rs", "publish_replacing", "fs::rename", 1, LocalImpl),
     ("folder/local.rs", "publish_replacing", "fsio::sync_dir", 1, LocalImpl),
