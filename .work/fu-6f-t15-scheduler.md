@@ -13,4 +13,4 @@
 - Scan-out has no number in §27.2: taken as half the nominal refresh (`SCAN_OUT_FRACTION`), for Batch H to measure.
 
 ## Last verification
-- `pnpm --filter @finisher/preview test`, `tsc -p packages/preview`, `node scripts/gates.mjs` (see the task report).
+- 2026-11-26: `pnpm --filter @finisher/preview test` 99 passed, 1 skipped; `tsc --noEmit` on all 4 preview tsconfigs clean; `node scripts/gates.mjs` 57/57.
