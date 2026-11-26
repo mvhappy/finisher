@@ -115,7 +115,7 @@ export interface ClaudeDeps {
   readonly toolRules?: (sessionId: string) => Promise<number> | number;
   /** The Bash sandbox's confinement proof (`ProbeDeps.bashSandboxProof`; default `bash-proof.ts`). */
   readonly bashSandboxProof?: import("./probe.ts").ProbeDeps["bashSandboxProof"];
-  /** The Claude settings files the session's own sandbox check names (default `settingsSources` of the server's environment; tests). */
+  /** The managed Claude settings files the session's own sandbox check reads (default `settingsSources`, never under the CLI home; tests). */
   readonly claudeSettingsFiles?: () => readonly string[];
   /** How long `get_sandbox_dialog`'s answer may take (default `DIALOG_TIMEOUT_MS`). */
   readonly sandboxDialogTimeoutMs?: number;
@@ -360,7 +360,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         if (sb.keys !== undefined) {
           const keys = sb.keys;
           const dialog = parseSandboxDialog(yield* Effect.promise(() => i.ask({ subtype: "get_sandbox_dialog" }, deps.sandboxDialogTimeoutMs ?? DIALOG_TIMEOUT_MS)));
-          const files = deps.claudeSettingsFiles?.() ?? settingsSources(os, deps.sandbox.parent ?? process.env);
+          const files = deps.claudeSettingsFiles?.() ?? settingsSources(os);
           const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)));
           i.notice(sandboxNotice(settleSandbox(sb, posture)));
         }

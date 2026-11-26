@@ -10,11 +10,12 @@
 // `classifyPosture` compares it with Finisher's keys (owner Q3): commands that skip the sandbox
 // (`excludedCommands`, a policy's `allowUnsandboxedCommands` or `autoAllowBashIfSandboxed`), extra
 // write folders (`filesystem.allowWrite`) and extra connections (Unix sockets,
-// `allowAllUnixSockets`, `allowLocalBinding`, local hosts or ports in `allowedDomains`) are
-// loosened; other domains are extra websites. The answer has no sources and no
-// `allowLocalBinding`, so the settings files are read too (`settingsSources`: the managed file and
-// its drop-ins, then the user's): each loosening names the files holding it, else the policy's
-// sources (`policy_origins`), else `unknown`.
+// `allowAllUnixSockets`, local hosts or ports in `allowedDomains`) are loosened; other domains
+// are extra websites. The answer names no sources, so the managed settings file and its
+// drop-ins are read (`settingsSources`, outside the CLI home); finisherd never reads a file under
+// the CLI home (spec §8.6.1, review B1), so a loosening no managed file holds is named "your
+// Claude settings" (user or project settings), after the policy's non-file sources when listed.
+// The answer also hides `allowLocalBinding`: a managed file's `true` is loosened.
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { Loosened, Posture, SandboxSettings } from "./bash-sandbox.ts";
@@ -66,12 +67,14 @@ export interface SettingsSource {
   readonly settings: unknown;
 }
 
-/** The files Claude Code reads under `--setting-sources user` besides Finisher's: the managed file, its drop-ins, the user's. */
-export function settingsSources(os: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>): string[] {
+/** The managed settings Claude Code reads (the file and its drop-ins): never a file under the CLI home (module docs). */
+export function settingsSources(os: NodeJS.Platform): string[] {
   const managed = os === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code";
-  const config = env.CLAUDE_CONFIG_DIR !== undefined && env.CLAUDE_CONFIG_DIR !== "" ? env.CLAUDE_CONFIG_DIR : posix.join(env.HOME ?? "", ".claude");
-  return [posix.join(managed, "managed-settings.json"), posix.join(managed, "managed-settings.d"), posix.join(config, "settings.json")];
+  return [posix.join(managed, "managed-settings.json"), posix.join(managed, "managed-settings.d")];
 }
+
+/** Where a loosening no managed file holds came from. */
+const YOURS = "your Claude settings";
 
 /** Each path read (a directory: its `*.json` files, sorted); a missing or unreadable one is skipped. */
 export async function readSettingsSources(paths: readonly string[]): Promise<SettingsSource[]> {
@@ -111,18 +114,21 @@ export function localHost(domain: string): boolean {
 
 /**
  * What the merged posture `d` loosened beyond Finisher's `keys` (module docs), each named with
- * its sources, and the extra websites.
+ * where it came from, and the extra websites.
  */
 export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources: readonly SettingsSource[]): Posture {
   if (!d.enabled) return { started: false, ...(d.unavailableReason === undefined ? {} : { reason: d.unavailableReason }), loosened: [], sites: [] };
-  const policy = d.policyOrigins.length > 0 ? [`managed policy (${d.policyOrigins.join(", ")})`] : ["unknown"];
-  const from = (setting: string, holds: (v: unknown) => boolean): string[] => {
-    const files = sources.filter((s) => holds(at(s.settings, setting))).map((s) => s.file);
-    return files.length > 0 ? files : policy;
+  const policy = d.policyOrigins.filter((o) => o !== "file");
+  const elsewhere = [...(policy.length > 0 ? [`managed policy (${policy.join(", ")})`] : []), YOURS];
+  /** The managed files holding `values` (or a true flag), then `elsewhere` for what none holds. */
+  const from = (setting: string, values?: readonly string[]): string[] => {
+    const held = (v: unknown) => (values === undefined ? v === true : Array.isArray(v) ? values.filter((x) => v.includes(x)) : []);
+    const files = sources.filter((s) => { const h = held(at(s.settings, setting)); return h === true || (Array.isArray(h) && h.length > 0); }).map((s) => s.file);
+    const covered = values === undefined ? files.length > 0 : values.every((x) => sources.some((s) => { const v = at(s.settings, setting); return Array.isArray(v) && v.includes(x); }));
+    return covered ? files : [...files, ...elsewhere];
   };
-  const listed = (setting: string, values: readonly string[]): Loosened[] =>
-    values.length === 0 ? [] : [{ setting, values, from: from(setting, (v) => Array.isArray(v) && v.some((x) => values.includes(x as string))) }];
-  const flag = (setting: string, on: boolean): Loosened[] => (on ? [{ setting, from: from(setting, (v) => v === true) }] : []);
+  const listed = (setting: string, values: readonly string[]): Loosened[] => (values.length === 0 ? [] : [{ setting, values, from: from(setting, values) }]);
+  const flag = (setting: string, on: boolean): Loosened[] => (on ? [{ setting, from: from(setting) }] : []);
   const ours = new Set([...(keys.network?.allowedDomains ?? []), ...(keys.network?.allowUnixSockets ?? [])]);
   const domains = d.allowedDomains.filter((x) => !ours.has(x));
   const localBinding = sources.some((s) => at(s.settings, "sandbox.network.allowLocalBinding") === true);

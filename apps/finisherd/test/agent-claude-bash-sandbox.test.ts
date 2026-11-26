@@ -120,54 +120,57 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
     expect(classifyPosture(d, KEYS, [])).toMatchObject({ started: false, reason: expect.stringMatching(/socat not installed/) });
   });
 
-  test("each_loosening_named_with_its_file", () => {
-    const user = { file: USER, settings: { sandbox: { excludedCommands: ["docker"], filesystem: { allowWrite: ["/tmp/x"] }, network: { allowAllUnixSockets: true, allowUnixSockets: ["/a.sock"], allowedDomains: ["localhost:5000", "example.com"] } } } };
-    const d = dialog({ top: { excluded_commands: ["docker"] }, r: { fs_allow_write: ["/tmp/x"], allow_all_unix_sockets: true, unix_sockets: ["/a.sock"], network_allowed_domains: ["localhost:5000", "example.com", "127.0.0.1:4100"] } });
-    const p = classifyPosture(d, KEYS, [user]);
+  // #296 review B1: finisherd reads no file under the CLI's home, so a user's (or project's)
+  // setting is named "your Claude settings"; only the managed files are read and named.
+  const MANAGED = "/etc/claude-code/managed-settings.json";
+  const YOURS = "your Claude settings";
+
+  test("each_loosening_named: managed files by path, the rest as your Claude settings", () => {
+    const managed = { file: MANAGED, settings: { sandbox: { excludedCommands: ["docker"], network: { allowAllUnixSockets: true } } } };
+    const d = dialog({ top: { excluded_commands: ["docker", "git"] }, r: { fs_allow_write: ["/tmp/x"], allow_all_unix_sockets: true, unix_sockets: ["/a.sock"], network_allowed_domains: ["localhost:5000", "example.com", "127.0.0.1:4100"] } });
+    const p = classifyPosture(d, KEYS, [managed]);
     expect(p.started).toBe(true);
     expect(p.loosened).toEqual([
-      { setting: "sandbox.excludedCommands", values: ["docker"], from: [USER] },
-      { setting: "sandbox.filesystem.allowWrite", values: ["/tmp/x"], from: [USER] },
-      { setting: "sandbox.network.allowUnixSockets", values: ["/a.sock"], from: [USER] },
-      { setting: "sandbox.network.allowAllUnixSockets", from: [USER] },
-      { setting: "sandbox.network.allowedDomains", values: ["localhost:5000"], from: [USER] },
+      { setting: "sandbox.excludedCommands", values: ["docker", "git"], from: [MANAGED, YOURS] },
+      { setting: "sandbox.filesystem.allowWrite", values: ["/tmp/x"], from: [YOURS] },
+      { setting: "sandbox.network.allowUnixSockets", values: ["/a.sock"], from: [YOURS] },
+      { setting: "sandbox.network.allowAllUnixSockets", from: [MANAGED] },
+      { setting: "sandbox.network.allowedDomains", values: ["localhost:5000"], from: [YOURS] },
     ]);
     expect(p.sites).toEqual(["example.com"]);
   });
 
-  test("allow_local_binding_read_from_the_files: the dialog does not show it", () => {
-    const managed = { file: "/etc/claude-code/managed-settings.json", settings: { sandbox: { network: { allowLocalBinding: true } } } };
-    expect(classifyPosture(dialog({}), KEYS, [managed]).loosened).toEqual([{ setting: "sandbox.network.allowLocalBinding", from: [managed.file] }]);
-    expect(classifyPosture(dialog({}), KEYS, [{ file: USER, settings: { sandbox: { network: { allowLocalBinding: false } } } }]).loosened).toEqual([]);
+  test("allow_local_binding_from_a_managed_file: the dialog does not show it", () => {
+    const managed = { file: MANAGED, settings: { sandbox: { network: { allowLocalBinding: true } } } };
+    expect(classifyPosture(dialog({}), KEYS, [managed]).loosened).toEqual([{ setting: "sandbox.network.allowLocalBinding", from: [MANAGED] }]);
   });
 
   test("scalars_a_policy_overrides: auto-allow and the per-call escape", () => {
     const d = dialog({ top: { mode: "auto-allow", unsandboxed_fallback: true, policy_origins: ["remote"] } });
     expect(classifyPosture(d, KEYS, []).loosened).toEqual([
-      { setting: "sandbox.autoAllowBashIfSandboxed", from: ["managed policy (remote)"] },
-      { setting: "sandbox.allowUnsandboxedCommands", from: ["managed policy (remote)"] },
+      { setting: "sandbox.autoAllowBashIfSandboxed", from: ["managed policy (remote)", YOURS] },
+      { setting: "sandbox.allowUnsandboxedCommands", from: ["managed policy (remote)", YOURS] },
     ]);
   });
 
-  test("unknown_source_is_said: neither file holds it and no policy is listed", () => {
-    expect(classifyPosture(dialog({ top: { excluded_commands: ["git"] } }), KEYS, []).loosened).toEqual([{ setting: "sandbox.excludedCommands", values: ["git"], from: ["unknown"] }]);
+  test("unread_source_is_your_settings: no managed file holds it and no other policy is listed", () => {
+    expect(classifyPosture(dialog({ top: { excluded_commands: ["git"], policy_origins: ["file"] } }), KEYS, []).loosened).toEqual([{ setting: "sandbox.excludedCommands", values: ["git"], from: [YOURS] }]);
   });
 
   test("local_hosts_are_connections_websites_are_sites", () => {
     const extra = ["127.0.0.2:80", "localhost", "[::1]:9", "*", "*.localhost", "0.0.0.0:1", "api.example.com", "*.github.com"];
     const p = classifyPosture(dialog({ r: { network_allowed_domains: [...extra, "127.0.0.1:4100"] } }), KEYS, []);
-    expect(p.loosened).toEqual([{ setting: "sandbox.network.allowedDomains", values: extra.slice(0, 6), from: ["unknown"] }]);
+    expect(p.loosened).toEqual([{ setting: "sandbox.network.allowedDomains", values: extra.slice(0, 6), from: [YOURS] }]);
     expect(p.sites).toEqual(["api.example.com", "*.github.com"]);
   });
-
   test("macos_finisher_socket_is_not_extra", () => {
     const keys = sandboxKeys("darwin", "/run/fin.sock")!;
     expect(classifyPosture(dialog({ r: { unix_sockets: ["/run/fin.sock"], network_allowed_domains: [] } }), keys, []).loosened).toEqual([]);
   });
 
-  test("settings_sources_follow_the_cli_home_and_os", () => {
-    expect(settingsSources("linux", { HOME: "/h" })).toEqual(["/etc/claude-code/managed-settings.json", "/etc/claude-code/managed-settings.d", "/h/.claude/settings.json"]);
-    expect(settingsSources("darwin", { HOME: "/h", CLAUDE_CONFIG_DIR: "/c" })).toEqual(["/Library/Application Support/ClaudeCode/managed-settings.json", "/Library/Application Support/ClaudeCode/managed-settings.d", "/c/settings.json"]);
+  test("settings_sources_are_the_managed_ones_only (review B1): never the CLI home", () => {
+    expect(settingsSources("linux")).toEqual(["/etc/claude-code/managed-settings.json", "/etc/claude-code/managed-settings.d"]);
+    expect(settingsSources("darwin")).toEqual(["/Library/Application Support/ClaudeCode/managed-settings.json", "/Library/Application Support/ClaudeCode/managed-settings.d"]);
   });
 
   test("read_settings_sources: drop-ins sorted, unreadable files skipped", async () => {
@@ -236,4 +239,5 @@ describe("a direct Linux session with Claude Code's sandbox gets the agent liste
       expect(box.env.FIN_SERVER).toBe(join(tmp, "data", "run", "fin.sock"));
     });
   });
+
 });
